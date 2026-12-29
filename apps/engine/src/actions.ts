@@ -5,7 +5,7 @@ import { type CatalogError, isToolResultError, type ToolResultError } from "@own
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp/contracts/grant";
 import type { RouteShown } from "@ownmcp/contracts/tailscale";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp/actions/registry";
+import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp/contracts/profile";
@@ -164,19 +164,25 @@ const turned = endedOrFailed(({ desktopControl }: { readonly desktopControl: boo
 
 const registrationOf = ({ issuer, clientId }: Registration): Registration => ({ issuer, clientId });
 
-const registrationShown = ({ registration, name, registeredAt, signedInAt, usedAt, answeredAt, desktopControl, fenced }: RegistrationEntry): ClientRegistration => ({
+const registrationShown = ({ registration, name, registeredAt, signedInAt, usedAt, answeredAt, endsAt, desktopControl, fenced }: RegistrationEntry): ClientRegistration => ({
   ...registration,
   name,
   registeredAt: DateTime.makeUnsafe(registeredAt),
   ...(signedInAt === undefined ? {} : { signedInAt: DateTime.makeUnsafe(signedInAt) }),
   ...(usedAt === undefined ? {} : { usedAt: DateTime.makeUnsafe(usedAt) }),
   ...(answeredAt === undefined ? {} : { answeredAt: DateTime.makeUnsafe(answeredAt) }),
+  ...(endsAt === undefined ? {} : { endsAt: DateTime.makeUnsafe(endsAt) }),
   desktopControl,
   ...(fenced ? { disconnected: true as const } : {}),
 });
 
+const unreadBecause = (error: CatalogError): RegistrationsUnread => {
+  if (error._tag === "StoreLocked" && error.keyringLocked === true) return "locked";
+  return error._tag === "StoreMissing" || (error._tag === "StoreRefused" && error.reason !== "newer_version") ? "lost" : "unknown";
+};
+
 const registrationsRead = (readBy: (entries: ReadonlyArray<RegistrationEntry>) => ReadonlyArray<RegistrationEntry>) =>
-  Effect.flatMap(Registrations, ({ all }) => Effect.match(all, { onFailure: () => ({}), onSuccess: (entries) => ({ registrations: readBy(entries).map(registrationShown) }) }));
+  Effect.flatMap(Registrations, ({ all }) => Effect.match(all, { onFailure: (error) => ({ registrationsUnread: unreadBecause(error) }), onSuccess: (entries) => ({ registrations: readBy(entries).map(registrationShown) }) }));
 
 const ownAmong = ({ clientId }: Registration) => (entries: ReadonlyArray<RegistrationEntry>) => entries.flatMap((entry) => (entry.registration.clientId === clientId ? [{ ...entry, answeredAt: undefined }] : []));
 
@@ -237,13 +243,14 @@ const handlers = {
       if (!shell.present) return { autostart: yield* change };
       return { autostart: yield* recorded(change, observedOrRefused, (outcome) => ({ action: "settings set", target: "autostart", wanted: autostart, outcome })) };
     }),
-  "client list": () =>
+  "client list": ({ profilesOnly = false }) =>
     Effect.gen(function* () {
       const profiles = yield* Profiles;
       const caller = yield* Principal;
+      const registered = (readBy: Parameters<typeof registrationsRead>[0]) => (profilesOnly ? Effect.succeed({}) : registrationsRead(readBy));
       switch (caller._tag) {
         case "Registration":
-          return { profiles: [], ...(yield* registrationsRead(ownAmong(caller))) };
+          return { profiles: [], ...(yield* registered(ownAmong(caller))) };
         case "Profile":
           return { profiles: Option.toArray(yield* profiles.find(caller.profile)).map(({ answeredAt: _answeredAt, ...profile }) => profile), registrations: [] };
         case "Owner": {
@@ -253,7 +260,7 @@ const handlers = {
               const programs = programsOf(profile.id);
               return programs.length === 0 ? profile : { ...profile, programs };
             }),
-            ...(yield* registrationsRead((entries) => entries)),
+            ...(yield* registered((entries) => entries)),
           };
         }
       }
@@ -400,7 +407,7 @@ const handlers = {
       const principal = yield* Principal;
       if (principal._tag !== "Owner") return yield* Effect.fail(grantDenied);
       const activity = yield* DeviceActivity;
-      return { attempts: yield* activity.attempts };
+      return { attempts: yield* activity.attempts, ...(yield* (yield* Registrations).named) };
     }),
   "activity writes": listWrites,
   "storage show": () => showStorage,

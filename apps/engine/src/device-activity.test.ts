@@ -149,7 +149,7 @@ test("activity device answers the owner, it and activity writes refuse a profile
   const theirs = await answeredAs(actingAs("default"), (client) => Effect.all([Effect.map(Effect.result(client["activity device"]({})), tagOf), Effect.map(Effect.result(client["activity writes"]({})), tagOf)]));
   const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
   expect({ mine: Result.getOrThrow(mine), theirs, listed: tools.map((tool) => tool.definition.name).filter((name) => name.startsWith("ownmcp_activity_")) }).toEqual({
-    mine: { attempts: [] },
+    mine: { attempts: [], registrations: [] },
     theirs: ["GrantDenied", "GrantDenied"],
     listed: ["ownmcp_activity_list"],
   });

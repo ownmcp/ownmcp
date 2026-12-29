@@ -195,7 +195,7 @@ test("a device without an account gets its stores from the first sign-in and non
   const listed = await engine.ask("activity writes", {});
   const looked = there();
   await connectedAs(engine, engine.browser, "ann");
-  expect({ started, listed, looked, signedIn: there() }).toEqual({ started: [], listed: { writes: [], cursor: null }, looked: [], signedIn: [...stores] });
+  expect({ started, listed, looked, signedIn: there() }).toEqual({ started: [], listed: { writes: [], cursor: null, registrations: [] }, looked: [], signedIn: [...stores] });
 });
 
 test("a sign-in creates no journal beside a list of accounts from an old backup, because the register still knows the account", async () => {
@@ -374,7 +374,7 @@ describe("storage renew", () => {
     lose(root, "journal");
     const next = await signInEngine(root);
     await next.ask("storage renew", renewed("journal"));
-    expect({ cursor, stale: await next.ask("activity writes", { limit: 1, cursor }), fresh: await next.ask("activity writes", {}) }).toEqual({ cursor: expect.any(String), stale: { _tag: "CursorExpired" }, fresh: { writes: [], cursor: null, journalSince: expect.anything() } });
+    expect({ cursor, stale: await next.ask("activity writes", { limit: 1, cursor }), fresh: await next.ask("activity writes", {}) }).toEqual({ cursor: expect.any(String), stale: { _tag: "CursorExpired" }, fresh: { writes: [], cursor: null, registrations: [], journalSince: expect.anything() } });
   });
 
   test("keeps the log that the lost journal left, under the name that the lost file needs beside it", async () => {

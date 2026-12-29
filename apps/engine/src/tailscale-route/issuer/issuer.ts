@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Grant, Registration } from "@ownmcp/contracts/grant";
+import type { Grant, NamedRegistration, Registration } from "@ownmcp/contracts/grant";
 import { renewedAtIn } from "@ownmcp/core/journal";
 import { classOf } from "@ownmcp/core/log";
 import { fullOf } from "@ownmcp/mirror/storage-authority";
@@ -20,6 +20,8 @@ export type AccessEnd = { readonly registration: Registration; readonly ended: "
 
 export type OnEnd = (end: AccessEnd) => Effect.Effect<void>;
 
+export type OnArrival = (arrived: NamedRegistration) => Effect.Effect<void>;
+
 export class IssuerUnavailable extends Data.TaggedError("IssuerUnavailable")<{ readonly refusal: CatalogError; readonly cause?: unknown }> {}
 
 export class RegistrationsFull extends Data.TaggedError("RegistrationsFull")<{ readonly freeAt: number }> {}
@@ -29,6 +31,8 @@ type Changed<E = never> = Effect.Effect<Option.Option<rows.Registered>, IssuerUn
 export type Issuer = {
   readonly provisioned: Effect.Effect<void, IssuerUnavailable>;
   readonly onEnd: (listener: OnEnd) => Effect.Effect<void, never, Scope.Scope>;
+  readonly onArrival: (listener: OnArrival) => Effect.Effect<void, never, Scope.Scope>;
+  readonly names: Effect.Effect<Option.Option<ReadonlyArray<NamedRegistration>>>;
   readonly codes: Codes;
   readonly answers: KeptAnswers;
   readonly bind: (binding: rows.OwnerBinding) => Effect.Effect<boolean, IssuerUnavailable>;
@@ -92,6 +96,7 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
     const clock = yield* Clock.Clock;
     const lock = Semaphore.makeUnsafe(1);
     const listeners = new Set<OnEnd>();
+    const arrivals = new Set<OnArrival>();
     const file = registrationsFile(place.installation);
     const kept = yield* deviceAt(registrationsOpener(place), file, yield* Effect.cached(Scope.provide(services, lifetime)), Effect.sync(() => isExpected(place.installation)));
     let source: SqlClient.SqlClient | undefined;
@@ -205,7 +210,32 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
 
     const hasRights = ({ fenced, rights }: rows.Registered) => !fenced && rights !== undefined;
 
-    const onEnd: Issuer["onEnd"] = (listener) => Effect.acquireRelease(Effect.sync(() => void listeners.add(listener)), () => Effect.sync(() => void listeners.delete(listener)));
+    const heardIn = <Listener>(set: Set<Listener>) => (listener: Listener) => Effect.acquireRelease(Effect.sync(() => void set.add(listener)), () => Effect.sync(() => void set.delete(listener)));
+
+    const onEnd: Issuer["onEnd"] = heardIn(listeners);
+
+    const names = Effect.sync(() => {
+      const read = SubscriptionRef.getUnsafe(last);
+      if (memory === undefined && read === rows.nothingHeld) return Option.none();
+      return Option.some([...read.registered.values()].flatMap(({ registration, name, rights }) => (rights === undefined ? [] : [{ ...registration, name }])));
+    });
+
+    const newIn = (before: rows.Memory, registration: Registration) =>
+      Effect.suspend(() => {
+        const known = Option.exists(heldIn(before, registration), ({ rights }) => rights !== undefined);
+        return Option.match(Option.filter(heldIn(SubscriptionRef.getUnsafe(last), registration), ({ rights }) => !known && rights !== undefined), {
+          onNone: () => Effect.void,
+          onSome: ({ name }) => Effect.forEach([...arrivals], (listener) => Effect.catchCause(listener({ ...registration, name }), (cause) => Effect.logError(`A first sign-in was not reported: ${classOf(Cause.squash(cause))}`)), { discard: true }),
+        });
+      });
+
+    const started = (exchange: rows.Exchange) =>
+      Effect.gen(function* () {
+        const sql = yield* ready;
+        const before = yield* readIn(sql);
+        const start = Effect.map(written(sql, (within, now) => rows.start(within, exchange, now)), ({ result }) => result);
+        return yield* Effect.ensuring(start, newIn(before, exchange.registration));
+      });
 
     const boundTo = (binding: rows.OwnerBinding) =>
       Effect.suspend(() => {
@@ -236,6 +266,8 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
       answers: yield* keptAnswers({ onEnd }),
       provisioned: alone(Effect.asVoid(Effect.andThen(provisionedOnce, open))),
       onEnd,
+      onArrival: heardIn(arrivals),
+      names,
       bind: (binding) => alone(boundTo(binding)),
       checked: (binding) => alone(Effect.asVoid(Effect.andThen(Effect.andThen(provisionedOnce, boundTo(binding)), Effect.flatMap(store, reread)))),
       registered: Effect.map(current, ({ registered }) => [...registered.values()]),
@@ -244,7 +276,7 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
       changes: (registration) => Stream.map(SubscriptionRef.changes(last), (read) => heldIn(read, registration)),
       register: (registration) => Effect.flatMap(alone(requested((sql, now) => rows.register(sql, registration, now))), registering),
       usable: (registration) => Effect.map(admitted, (held) => Option.filter(heldIn(held, registration), ({ fenced }) => !fenced)),
-      start: (exchange) => alone(requested((sql, now) => rows.start(sql, exchange, now))),
+      start: (exchange) => alone(started(exchange)),
       receiptOf: (code) => alone(Effect.flatMap(ready, (sql) => Effect.mapError(rows.receiptOf(sql, code, clock.currentTimeMillisUnsafe()), closedBy))),
       rotate: (refresh, inStep = () => Effect.void) =>
         alone(Effect.tap(requested((sql, now) => rows.rotate(sql, refresh, now)), inStep)),

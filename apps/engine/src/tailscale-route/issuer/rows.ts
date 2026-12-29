@@ -31,6 +31,7 @@ export type Registered = {
   readonly answeredAt: number | undefined;
   readonly family: string | undefined;
   readonly signedInAt: number | undefined;
+  readonly endsAt: number | undefined;
   readonly rights: Rights | undefined;
 };
 
@@ -70,6 +71,7 @@ type RegistrationRow = {
   readonly answered_at: number | null;
   readonly family: string | null;
   readonly signed_in_at: number | null;
+  readonly ends_at: number | null;
   readonly value: string | null;
   readonly desktop_control: number | null;
   readonly recording: number | null;
@@ -98,7 +100,8 @@ const decoded = <A, E>(read: Effect.Effect<A, E>) => Effect.mapError(read, () =>
 export const isSame = (one: Registration, other: Registration) => one.issuer === other.issuer && one.clientId === other.clientId;
 
 const heldRows = (sql: SqlClient.SqlClient) => sql<RegistrationRow>`
-  SELECT registration.*, registration_grant.value, registration_grant.desktop_control, registration_grant.recording
+  SELECT registration.*, registration_grant.value, registration_grant.desktop_control, registration_grant.recording,
+    (SELECT MAX(token.expires_at) FROM token WHERE token.client = registration.client AND token.generation = registration.generation AND token.kind = 'refresh' AND token.spent_at IS NULL) AS ends_at
   FROM registration LEFT JOIN registration_grant USING (client) ORDER BY registration.registered_at, registration.client`;
 
 const registeredOf = (row: RegistrationRow) =>
@@ -114,6 +117,7 @@ const registeredOf = (row: RegistrationRow) =>
       answeredAt: row.answered_at ?? undefined,
       family: row.family ?? undefined,
       signedInAt: row.signed_in_at ?? undefined,
+      endsAt: row.family === null ? undefined : (row.ends_at ?? undefined),
       rights: row.value === null ? undefined : { grant: yield* decoded(decodeGrant(row.value)), desktopControl: row.desktop_control === 1, recording: row.recording === 1 },
     };
     return held;

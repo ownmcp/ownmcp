@@ -15,6 +15,10 @@ export const Registration = Schema.Struct({
 
 export type Registration = typeof Registration.Type;
 
+export const NamedRegistration = Schema.Struct({ ...Registration.fields, name: Schema.String });
+
+export type NamedRegistration = typeof NamedRegistration.Type;
+
 export const LocalPrincipal = Schema.Union([Schema.Struct({ entry: Schema.Literal("stdio"), profile: ProfileId }), Schema.Struct({ entry: Schema.Literal("desktop"), profile: absent })]);
 
 export type LocalPrincipal = typeof LocalPrincipal.Type;

@@ -317,9 +317,13 @@
       "mcp": "desktopControl",
       "audience": "owner",
       "input": {
-        "not": {
-          "type": "null"
-        }
+        "type": "object",
+        "properties": {
+          "profilesOnly": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "output": {
         "type": "object",
@@ -393,6 +397,9 @@
                 "answeredAt": {
                   "type": "string"
                 },
+                "endsAt": {
+                  "type": "string"
+                },
                 "desktopControl": {
                   "type": "boolean"
                 },
@@ -412,6 +419,14 @@
               ],
               "additionalProperties": false
             }
+          },
+          "registrationsUnread": {
+            "type": "string",
+            "enum": [
+              "locked",
+              "lost",
+              "unknown"
+            ]
           }
         },
         "required": [
@@ -502,6 +517,9 @@
                 "type": "string"
               },
               "answeredAt": {
+                "type": "string"
+              },
+              "endsAt": {
                 "type": "string"
               },
               "desktopControl": {
@@ -1470,6 +1488,9 @@
             "type": "string"
           },
           "answeredAt": {
+            "type": "string"
+          },
+          "endsAt": {
             "type": "string"
           },
           "desktopControl": {
@@ -14467,8 +14488,169 @@
                     "outcome"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "owner"
+                              ]
+                            },
+                            "face": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "interface",
+                                    "command"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "face"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "profile": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "first sign-in"
+                      ]
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "clientId",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "outcome": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "signed_in"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "by",
+                    "action",
+                    "target",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
                 }
               ]
+            }
+          },
+          "registrations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "issuer": {
+                  "type": "string",
+                  "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                },
+                "clientId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{22}$"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "issuer",
+                "clientId",
+                "name"
+              ],
+              "additionalProperties": false
             }
           }
         },
@@ -14680,6 +14862,31 @@
                 "type": "null"
               }
             ]
+          },
+          "registrations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "issuer": {
+                  "type": "string",
+                  "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                },
+                "clientId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{22}$"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "issuer",
+                "clientId",
+                "name"
+              ],
+              "additionalProperties": false
+            }
           },
           "journalSince": {
             "type": "string"
