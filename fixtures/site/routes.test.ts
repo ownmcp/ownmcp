@@ -136,6 +136,11 @@ describe("fixture site routes", () => {
     expect(await fixture.run(fixture.site.secondOriginRequests)).toBe(0);
   });
 
+  test("answers an address without a route with 404 and a page, so that Chrome shows it in place of its own error page", async () => {
+    const page = await fetch(`${fixture.site.origin}/no/such/page`);
+    expect({ status: page.status, type: page.headers.get("content-type"), heading: /<h1>(.*)<\/h1>/u.exec(await page.text())?.[1] }).toEqual({ status: 404, type: "text/html", heading: "Not found" });
+  });
+
   test("serves a service worker for the origin's root scope", async () => {
     const { origin } = fixture.site;
 
