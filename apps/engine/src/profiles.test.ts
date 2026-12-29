@@ -3,14 +3,15 @@ import fs from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Grant } from "@ownmcp/contracts/grant";
-import { DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, Result, Stream } from "effect";
+import type { Grant, Principal } from "@ownmcp/contracts/grant";
+import { Clock, DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, Result, Stream } from "effect";
 import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { Accounts } from "./admission.ts";
 import { accountsOf } from "../test/admission-seams.ts";
 import { noEdit, regranted } from "../test/grants.ts";
+import { type Moving, moving } from "../test/tailscale-route/issuer.ts";
 import { closedGrant, type Connection, freshGrant, layerProfiles, Profiles, stdio } from "./profiles.ts";
 
 const withoutGrants = {
@@ -495,9 +496,10 @@ describe("grant storage", () => {
       chosen: { "claude-code": "default" },
       connected: { "claude-code": ["default"] },
     };
+    const numbers = { grantCounter: expect.any(Number), grantGenerations: { "stdio:default": expect.any(Number), "stdio:work": expect.any(Number), desktop: expect.any(Number) } };
     const file = storeWith(stored);
     const held = await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.tap(Effect.all([profiles.grant(stdio("default")), profiles.grant({ entry: "desktop" })]), profiles.setGroup("work", true))));
-    expect({ held, saved: saved(file) }).toEqual({ held: [granted("default"), ofDesktop], saved: { ...stored, profiles: [first, { ...work, desktopControl: true }] } });
+    expect({ held, saved: saved(file) }).toEqual({ held: [granted("default"), ofDesktop], saved: { ...stored, profiles: [first, { ...work, desktopControl: true }], ...numbers } });
   });
 
   test("the grant of a registration stays in the file unchanged and opens nothing", async () => {
@@ -634,6 +636,159 @@ describe("grant storage", () => {
       }),
     );
     expect([...seen]).toEqual([closedGrant(stdio("work")), granted("work")]);
+  });
+});
+
+describe("the number of a grant", () => {
+  const work = stdio("work");
+  const desktop: Principal = { entry: "desktop" };
+  const [wide, narrow] = [granted("work"), { ...granted("work"), selection: { kind: "allAccounts", defaultLevel: "read" } } satisfies Grant];
+  const twoGrants = { profiles: withoutGrants.profiles, grants: [granted("default"), wide, { ...wide, principal: desktop }] };
+  const shut = { ...twoGrants, profiles: [{ id: "default", desktopControl: true }, { id: "work", desktopControl: true, disconnected: true }], chosen: { "claude-code": "work" }, connected: { "claude-code": [] } };
+  const refused = Effect.fail<CatalogError>({ _tag: "NameInUse" });
+  const nowIn = ({ clock }: Moving) => clock.currentTimeMillisUnsafe();
+
+  const at = <A, E>(file: string, time: Moving, use: (profiles: Profiles) => Effect.Effect<A, E>) =>
+    Effect.runPromise(Effect.flatMap(Profiles, use).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provide(accountsOf([])))), Effect.provideService(Clock.Clock, time.clock)));
+
+  const ofWork = (profiles: Profiles): Effect.Effect<{ readonly grant: Grant; readonly generation: number | undefined }> => profiles.current(work);
+  const numbersIn = (profiles: Profiles): Effect.Effect<ReadonlyArray<number | undefined>> => Effect.forEach([stdio("default"), work, desktop], (principal) => Effect.map(profiles.current(principal), ({ generation }) => generation));
+  const ending = { program: "claude-code", entries: { "claude-code": ["work"] }, withOthers: false };
+  const attempt = <A, E>(profiles: Profiles, use: (ready: Effect.Effect<void, CatalogError>) => Effect.Effect<A, E>) => Effect.flatMap(profiles.trying("work", "claude-code"), (trial) => Effect.result(trial(use, () => true)));
+  const numbersOf = (file: string): object => {
+    const { grantCounter, grantGenerations } = JSON.parse(fs.readFileSync(file, "utf8")) as { readonly grantCounter?: number; readonly grantGenerations?: object };
+    return { grantCounter, grantGenerations };
+  };
+
+  test("rises with each change there, back and there again, also over a restart, and with a clock that is set back", async () => {
+    const [file, time] = [storeWith(twoGrants), moving()];
+    const start = nowIn(time);
+    const first = await at(file, time, (profiles) => Effect.all([ofWork(profiles), Effect.andThen(regranted(narrow), ofWork(profiles)), Effect.andThen(regranted(wide), ofWork(profiles))]));
+    time.later(-3_600_000);
+    const second = await at(file, time, (profiles) =>
+      Effect.gen(function* () {
+        const before = yield* ofWork(profiles);
+        time.later(-3_600_000);
+        yield* regranted(narrow);
+        return [before, yield* ofWork(profiles)];
+      }),
+    );
+    expect([...first, ...second].map(({ grant, generation }) => [grant, generation])).toEqual([[wide, start], [narrow, start + 1], [wide, start + 2], [wide, start + 2], [narrow, start + 3]]);
+  });
+
+  test("rises when a profile is disconnected and when it is connected again, although its saved grant stays", async () => {
+    const [file, time] = [storeWith(twoGrants), moving()];
+    const start = nowIn(time);
+    const seen = await at(file, time, (profiles) => Effect.all([ofWork(profiles), Effect.andThen(profiles.disconnect(ending, gone), ofWork(profiles)), Effect.andThen(profiles.open("work", "claude-code"), ofWork(profiles))]));
+    expect({ seen, restarted: await at(file, time, ofWork) }).toEqual({
+      seen: [{ grant: wide, generation: start }, { grant: closedGrant(work), generation: start + 1 }, { grant: wide, generation: start + 2 }],
+      restarted: { grant: wide, generation: start + 2 },
+    });
+  });
+
+  test.each([["is saved", false], ["cannot be saved", true]])("rises again when a connect fails and its way back %s, and an engine that stops during the connect gives no number of the open grant", async (_, unwritable) => {
+    const [file, time] = [storeWith(shut), moving()];
+    const start = nowIn(time);
+    let refusal: { readonly mockRestore: () => void } | undefined;
+    const seen = await at(file, time, (profiles) =>
+      Effect.gen(function* () {
+        const before = yield* ofWork(profiles);
+        const during: Array<unknown> = [];
+        yield* attempt(profiles, (ready) =>
+          Effect.gen(function* () {
+            yield* ready;
+            during.push(yield* ofWork(profiles), yield* Effect.promise(() => at(file, time, ofWork)));
+            if (unwritable) refusal = spyOn(promises, "rename").mockRejectedValue(new Error("no more renames"));
+            return yield* refused;
+          }),
+        ).pipe(Effect.ensuring(Effect.sync(() => refusal?.mockRestore())));
+        return { before, during, after: yield* ofWork(profiles) };
+      }),
+    );
+    const back = { grant: closedGrant(work), generation: start + 2 };
+    expect({ ...seen, restarted: await at(file, time, ofWork) }).toEqual({ before: { grant: closedGrant(work), generation: start }, during: [{ grant: wide, generation: start + 1 }, back], after: back, restarted: back });
+  });
+
+  test("stays through a use with a label, an answer and desktop control on and off, in the engine and in the file", async () => {
+    const [file, time] = [storeWith(twoGrants), moving()];
+    await at(file, time, () => regranted(narrow));
+    const before = numbersOf(file);
+    const seen = await at(file, time, (profiles) =>
+      Effect.gen(function* () {
+        const numbers = [yield* numbersIn(profiles)];
+        const steps: ReadonlyArray<Effect.Effect<unknown, CatalogError>> = [profiles.used("work", Option.some("Claude")), profiles.answered("work"), profiles.setGroup("work", true), profiles.setGroup("work", false)];
+        for (const step of steps) {
+          yield* step;
+          numbers.push(yield* numbersIn(profiles));
+        }
+        return numbers;
+      }),
+    );
+    expect({ seen, file: numbersOf(file) }).toEqual({ seen: seen.map(() => [nowIn(time), nowIn(time) + 1, nowIn(time)]), file: before });
+  });
+
+  test("changes for the profile whose grant changes alone", async () => {
+    const [file, time] = [storeWith(twoGrants), moving()];
+    const start = nowIn(time);
+    expect(await at(file, time, (profiles) => Effect.all([numbersIn(profiles), Effect.andThen(regranted(narrow), numbersIn(profiles)), Effect.andThen(regranted({ ...narrow, principal: desktop }), numbersIn(profiles))]))).toEqual([
+      [start, start, start],
+      [start, start + 1, start],
+      [start, start + 1, start + 2],
+    ]);
+  });
+
+  test("stays with the grant when the save fails, and the next change that is saved takes the next number", async () => {
+    const [file, time] = [storeWith(twoGrants), moving()];
+    const start = nowIn(time);
+    await at(file, time, () => regranted(narrow));
+    const before = fs.readFileSync(file, "utf8");
+    const seen = await at(file, time, (profiles) =>
+      Effect.gen(function* () {
+        const refusal = spyOn(promises, "rename").mockRejectedValue(new Error("no more renames"));
+        const answer = tagOf(yield* Effect.result(regranted(wide)).pipe(Effect.ensuring(Effect.sync(() => refusal.mockRestore()))));
+        const failed = { answer, held: yield* ofWork(profiles), file: fs.readFileSync(file, "utf8") === before };
+        yield* regranted(wide);
+        return { failed, next: yield* ofWork(profiles) };
+      }),
+    );
+    expect({ ...seen, file: numbersOf(file) }).toEqual({
+      failed: { answer: "NotSaved", held: { grant: narrow, generation: start + 1 }, file: true },
+      next: { grant: wide, generation: start + 2 },
+      file: { grantCounter: start + 2, grantGenerations: { desktop: start, "stdio:default": start, "stdio:work": start + 2 } },
+    });
+  });
+
+  test("of a new profile that a failed connect removed stays below the one that the profile gets when it comes again", async () => {
+    const [file, time] = [storeWith({ profiles: [{ id: "default", desktopControl: true }] }), moving()];
+    const start = nowIn(time);
+    const seen = await at(file, time, (profiles) =>
+      Effect.gen(function* () {
+        let during: unknown;
+        yield* attempt(profiles, (ready) => Effect.andThen(ready, Effect.andThen(Effect.tap(ofWork(profiles), (held) => Effect.sync(() => void (during = held.generation))), refused)));
+        const removed = yield* ofWork(profiles);
+        yield* profiles.open("work", "claude-code");
+        return { during, removed, again: (yield* ofWork(profiles)).generation };
+      }),
+    );
+    expect(seen).toEqual({ during: start + 1, removed: { grant: closedGrant(work), generation: undefined }, again: start + 3 });
+  });
+
+  test.each<readonly [string, (file: string) => void, boolean]>([
+    ["is of today", (file) => fs.writeFileSync(file, JSON.stringify(twoGrants)), true],
+    ["cannot be read", (file) => fs.writeFileSync(file, "{ not json"), false],
+    ["was saved by an older version", (file) => {
+      const { grantCounter: _counter, grantGenerations: _generations, ...older } = JSON.parse(fs.readFileSync(file, "utf8"));
+      fs.writeFileSync(file, JSON.stringify(older));
+    }, true],
+  ])("starts above every earlier one in a profile file that %s", async (_, replaced, isRead) => {
+    const [file, time] = [storeWith(twoGrants), moving()];
+    const given = await at(file, time, (profiles) => Effect.andThen(Effect.andThen(regranted(narrow), regranted(wide)), numbersIn(profiles)));
+    replaced(file);
+    time.later(60_000);
+    const start = nowIn(time);
+    const seen = await at(file, time, (profiles) => Effect.all({ numbers: numbersIn(profiles), held: profiles.grant(work), next: Effect.andThen(regranted({ ...narrow, principal: stdio("default") }), Effect.map(numbersIn(profiles), ([first]) => first)) }));
+    const numbers = isRead ? [start, start, start] : [start, undefined, undefined];
+    expect({ seen, isAbove: given.every((earlier) => earlier !== undefined && earlier < start) }).toEqual({ seen: { numbers, held: isRead ? wide : closedGrant(work), next: start + 1 }, isAbove: true });
   });
 });
 
