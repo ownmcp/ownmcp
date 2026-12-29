@@ -10,7 +10,7 @@ import { ceilings, layerDispatch, type Operation, type SendFailure } from "./ker
 import type { Zones } from "./schedule.ts";
 import { fencedBy, fixture, granted, type LimitValues, requestOf, session } from "./test/dispatch.ts";
 import { advance, budgetOf, runAt, start, withJournal } from "./test/journal-store.ts";
-import { account, type Answer, type Answers, callsOn, created, failures, invented, kitOf, makeSite, readOf, roleOf, type Send, sessionOf, type Shape, type Side, sides, steps, unitOf, type Write } from "./test/provider.ts";
+import { account, type Answer, type Answers, callsOn, created, failures, invented, kitOf, makeSite, readOf, repeats, roleOf, type Send, sessionOf, type Shape, type Side, sides, steps, unitOf, type Write } from "./test/provider.ts";
 
 const scratch = async <A>(use: (file: string) => Promise<A>) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-kernel-test-"));
@@ -46,7 +46,6 @@ interface Attempt {
   readonly meanwhile?: (stage: Stage) => Effect.Effect<void>;
 }
 
-const repeats = ["without an intent id", "with the same intent id", "after a recovery"] as const;
 type Repeat = (typeof repeats)[number];
 
 const attemptOf = (journal: Journal) =>

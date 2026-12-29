@@ -39,6 +39,8 @@ export const failures = (until: number) =>
 export const sides = ["site", "host"] as const;
 export type Side = (typeof sides)[number];
 
+export const repeats = ["without an intent id", "with the same intent id", "after a recovery"] as const;
+
 export interface Answer {
   readonly reply: Effect.Effect<string, ExecutorFailure | Rejected>;
   readonly unchanged?: boolean;
