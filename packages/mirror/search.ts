@@ -502,6 +502,8 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
       if (terminalOnly && !exhausted) return yield* Effect.fail(tooLarge);
       const covered =
         interval !== null &&
+        interval.start < interval.end &&
+        request.accounts.length > 0 &&
         (yield* Effect.forEach(request.accounts, ({ mirror }, index) => {
           const recorded = next[index]?.proof ?? null;
           if (recorded === null) return Effect.succeed(false);

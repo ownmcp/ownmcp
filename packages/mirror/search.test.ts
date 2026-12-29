@@ -1253,3 +1253,24 @@ describe("open and closed kinds of entity", () => {
     });
   });
 });
+
+describe("a question that covers nothing", () => {
+  for (const [label, asks, interval] of [
+    ["no account", false, { start: 0, end: 100 }],
+    ["an empty interval", true, { start: 50, end: 50 }],
+    ["an interval that ends before it starts", true, { start: 100, end: 0 }],
+  ] as const) {
+    test(`${label} gives no negative`, async () => {
+      await scratch(async (directory) => {
+        const page = await runMirror(
+          Effect.gen(function* () {
+            const { mirror, asked } = yield* named(directory, "a", { a1: "quiet" });
+            yield* proven(mirror, 0, 100);
+            return yield* search({ query: "absent", interval, accounts: asks ? [asked] : [] });
+          }),
+        );
+        expect({ exhausted: page.exhausted, negative: page.negative }).toEqual({ exhausted: true, negative: false });
+      });
+    });
+  }
+});
