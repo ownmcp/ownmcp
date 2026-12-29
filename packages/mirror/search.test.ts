@@ -8,7 +8,7 @@ import { budgetOf, withJournal, writeOf } from "../core/test/journal-store.ts";
 import { Attribution, type Candidate, type FenceCheck, type Mirror, mirrorMigrations, type MirrorOptions, type Verdict } from "./mirror.ts";
 import { type AccountSearch, type Hit, type Interval, limits, type Progress, type SearchPage, type SearchRequest, search, snippetOf, validQuery } from "./search.ts";
 import corpus from "./test/search-corpus.json";
-import { beforeFirstBody, cache, ledger, mirrorAt, observation, runMirror, ticking, unicode, wall } from "./test/mirror-support.ts";
+import { beforeFirstBody, cache, ledger, mirrorAt, nameOf, observation, runMirror, ticking, unicode, wall } from "./test/mirror-support.ts";
 import { Unicode } from "./unicode.ts";
 import { scratch } from "./test/support.ts";
 
@@ -651,7 +651,7 @@ const named = (directory: string, name: string, bodies: Readonly<Record<string, 
     return { mirror, sql, asked: { account: name, scopes: ["granted"], mirror } satisfies AccountSearch };
   });
 
-const Token = Schema.Struct({ positions: Schema.Array(Schema.Struct({ account: Schema.String })) });
+const Token = Schema.Struct({ uncertain: Schema.Boolean, positions: Schema.Array(Schema.Struct({ account: Schema.String })) });
 const decodeToken = Schema.decodeUnknownSync(Schema.fromJsonString(Token));
 const tokenOf = (page: SearchPage) => Buffer.from(page.cursor ?? "", "base64url").toString("utf8");
 const cursorAccounts = (page: SearchPage) => (page.cursor === null ? null : decodeToken(tokenOf(page)).positions.map((position) => position.account));
@@ -1086,4 +1086,170 @@ describe("an account whose index cannot answer", () => {
       });
     });
   }
+});
+
+describe("open and closed kinds of entity", () => {
+  const interval = { start: 0, end: 100 };
+  const person = { kind: "person" };
+  const closed = { kinds: ["person"], notSearched: ["message"] };
+
+  test("an account with an open and a closed kind gives the hits of the open one, names the closed one at that account alone and allows no negative", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar" });
+          yield* a.mirror.put(observation("a2", "cedar", person));
+          const b = yield* named(directory, "b", { b1: "cedar" });
+          const answer = (query: string, first: AccountSearch) =>
+            Effect.map(search({ query, accounts: [first, b.asked] }), ({ hits, skipped, progress, negative }) => ({ hits: hits.map(({ account, kind, id }) => `${account} ${kind} ${id}`), skipped, progress, negative }));
+          return {
+            closed: yield* Effect.forEach(["cedar", "ce"], (query) => answer(query, { ...a.asked, ...closed })),
+            open: yield* Effect.forEach(["cedar", "ce"], (query) => answer(query, a.asked)),
+          };
+        }),
+      );
+      const partly = (): (typeof outcome.closed)[number] => ({ hits: ["a person a2", "b message b1"], skipped: [], progress: [{ account: "a", state: "complete", notSearched: ["message"] }, { account: "b", state: "complete" }], negative: false });
+      const whole = (): (typeof outcome.open)[number] => ({ hits: ["a message a1", "a person a2", "b message b1"], skipped: [], progress: [{ account: "a", state: "complete" }, { account: "b", state: "complete" }], negative: false });
+      expect(outcome).toEqual({ closed: [partly(), partly()], open: [whole(), whole()] });
+    });
+  });
+
+  test("a closed kind that holds the only match, holds none or has no row at all gives the same page without a negative", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const stores = [yield* named(directory, "match", { a1: "cedar" }), yield* named(directory, "other", { a1: "quiet" }), yield* named(directory, "none", {})];
+          return yield* Effect.forEach(stores, ({ mirror }) =>
+            Effect.gen(function* () {
+              yield* mirror.put(observation("a2", "quiet", person));
+              yield* proven(mirror, interval.start, interval.end);
+              const asked = account(mirror);
+              return { closed: yield* search({ query: "cedar", interval, accounts: [{ ...asked, ...closed }] }), open: (yield* search({ query: "cedar", interval, accounts: [asked] })).negative };
+            }),
+          );
+        }),
+      );
+      const page = (): SearchPage => ({ hits: [], skipped: [], progress: [{ account: "a", state: "complete", notSearched: ["message"] }], cursor: null, exhausted: true, negative: false });
+      expect(outcome).toEqual([
+        { closed: page(), open: false },
+        { closed: page(), open: true },
+        { closed: page(), open: true },
+      ]);
+    });
+  });
+
+  test("the closed kinds come back in the order and the form in which the caller named them", async () => {
+    await scratch(async (directory) => {
+      const page = await runMirror(Effect.flatMap(named(directory, "a", {}), ({ asked }) => search({ query: "cedar", accounts: [{ ...asked, kinds: ["person"], notSearched: ["message", "file", "message"] }] })));
+      expect(page.progress).toEqual([{ account: "a", state: "complete", notSearched: ["message", "file", "message"] }]);
+    });
+  });
+
+  test("a kind that stands in neither list gives no hit, no skipped entry and no doubt, and the page does not name it", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const judged: string[] = [];
+          const check: FenceCheck = (rows) =>
+            Effect.sync(() => {
+              judged.push(...rows.map(nameOf));
+              return rows.map((): Verdict => "held");
+            });
+          const { mirror, asked } = yield* named(directory, "a", {}, { fence: { account: "a", check } });
+          const dropped = { kind: "reaction" };
+          yield* mirror.put(observation("r1", "cedar", dropped));
+          yield* mirror.put(observation("r2", `cedar ${"x".repeat(200)}`, dropped));
+          yield* mirror.put(observation("r3", "cedar", { ...dropped, retention: cache(1_000), fenceEpoch: 0 }));
+          yield* mirror.put(observation("p1", "cedar", person));
+          yield* mirror.put(observation("p2", "cedar", person));
+          return yield* Effect.forEach(["cedar", "ce"], (query) =>
+            Effect.gen(function* () {
+              const page = yield* search({ query, rows: 1, bytes: 100, accounts: [{ ...asked, ...closed }] });
+              return { hits: seen(page).hits, skipped: page.skipped, progress: page.progress, uncertain: decodeToken(tokenOf(page)).uncertain, named: JSON.stringify(page).includes("reaction"), judged: judged.splice(0) };
+            }),
+          );
+        }),
+      );
+      const expected = (): (typeof outcome)[number] => ({ hits: ["p1"], skipped: [], progress: [{ account: "a", state: "partial", notSearched: ["message"] }], uncertain: false, named: false, judged: [] });
+      expect(outcome).toEqual([expected(), expected()]);
+    });
+  });
+
+  test("200 rows of other kinds before one row of an open kind take no place on a page of one row", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`m${index}`, "cedar"])));
+          yield* mirror.put(observation("p1", "cedar", person));
+          return yield* Effect.forEach(["cedar", "ce"], (query) => Effect.map(search({ query, rows: 1, accounts: [{ ...asked, ...closed }] }), (page) => seen(page).hits)).pipe(Effect.provideService(Clock.Clock, ticking(100)));
+        }),
+      );
+      expect(outcome).toEqual([["p1"], ["p1"]]);
+    });
+  });
+
+  test("over a proven interval an empty list of open kinds gives no hit and no negative, and one open kind without a match gives a negative", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", { a1: "cedar" });
+          yield* proven(mirror, interval.start, interval.end);
+          const answer = (query: string, kinds: ReadonlyArray<string>) => Effect.map(search({ query, interval, accounts: [{ ...asked, kinds }] }), seen);
+          return { nothing: [yield* answer("cedar", []), yield* answer("absent", [])], one: yield* answer("cedar", ["person"]) };
+        }),
+      );
+      const page = (negative: boolean) => ({ hits: [], progress: ["a complete"], negative });
+      expect(outcome).toEqual({ nothing: [page(false), page(false)], one: page(true) });
+    });
+  });
+
+  test("a cursor continued with other open or other closed kinds gets InputInvalid, and the same lists in another order go on", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", {});
+          for (const id of ["p1", "p2"]) yield* mirror.put(observation(id, "cedar", person));
+          const both: AccountSearch = { ...asked, kinds: ["person", "note"], notSearched: ["message", "file"] };
+          const next = (from: AccountSearch, to: AccountSearch) =>
+            Effect.gen(function* () {
+              const request = { query: "cedar", rows: 1 };
+              return yield* refused({ ...request, accounts: [to], ...after(yield* search({ ...request, accounts: [from] })) });
+            });
+          return {
+            order: yield* next(both, { ...both, kinds: ["note", "person"], notSearched: ["file", "message"] }),
+            otherKinds: yield* next(both, { ...both, kinds: ["person"] }),
+            otherClosed: yield* next(both, { ...both, notSearched: ["message"] }),
+            withoutClosed: yield* next(both, { ...asked, kinds: ["person", "note"] }),
+            withoutBoth: yield* next({ ...asked, kinds: ["person", "note"] }, asked),
+            withKinds: yield* next(asked, { ...asked, kinds: ["person", "note"] }),
+          };
+        }),
+      );
+      expect(outcome).toEqual({ order: "answered", otherKinds: ["/cursor"], otherClosed: ["/cursor"], withoutClosed: ["/cursor"], withoutBoth: ["/cursor"], withKinds: ["/cursor"] });
+    });
+  });
+
+  test("an unavailable account names its closed kinds too, and the page stays within its limit", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar", a2: "cedar", a3: "cedar", a4: "cedar" });
+          const b = yield* named(directory, "b", { b1: "cedar" });
+          yield* b.sql`UPDATE search_generation SET state = 'failed'`;
+          const lists = { kinds: ["message"], notSearched: Array.from({ length: 10 }, (_, index) => `kind-${index}`) };
+          return yield* Effect.forEach(
+            Array.from({ length: 200 }, (_, index) => 1_000 + index * 5),
+            (responseBytes) =>
+              Effect.match(search({ query: "cedar", responseBytes, accounts: [{ ...a.asked, ...lists }, { ...b.asked, ...lists }] }), {
+                onFailure: (error) => error._tag,
+                onSuccess: (page) => ({ fits: Buffer.byteLength(JSON.stringify(page), "utf8") <= responseBytes, named: page.progress.map((entry) => entry.notSearched?.length) }),
+              }),
+          );
+        }),
+      );
+      const answered = outcome.slice(outcome.findIndex((one) => typeof one !== "string"));
+      expect(answered.length).toBeGreaterThan(100);
+      expect(answered.filter((one) => typeof one === "string" || !one.fits || one.named.some((count) => count !== 10))).toEqual([]);
+    });
+  });
 });

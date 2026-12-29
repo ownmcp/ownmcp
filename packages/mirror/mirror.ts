@@ -337,10 +337,11 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         return { kind: row.kind, id: row.id, scope: row.scope, body: row.body, source: "mirror", readAt: row.readAt, attribution: decodeAttribution(row.attribution), revision: row.revision, conflict: row.conflict === 1, fenceEpoch: row.fenceEpoch, digest: row.digest };
       });
 
-    const candidates = (generation: Generation, options: { readonly needle: string; readonly scopes: ReadonlyArray<string>; readonly after: number; readonly limit: number }) =>
+    const candidates = (generation: Generation, options: { readonly needle: string; readonly scopes: ReadonlyArray<string>; readonly kinds?: ReadonlyArray<string>; readonly after: number; readonly limit: number }) =>
       Effect.gen(function* () {
         const at = yield* now;
-        const visible = `${live} AND e.scope IN (SELECT value FROM json_each(?))`;
+        const visible = `${live} AND e.scope IN (SELECT value FROM json_each(?))${options.kinds === undefined ? "" : " AND e.kind IN (SELECT value FROM json_each(?))"}`;
+        const kinds = options.kinds === undefined ? [] : [JSON.stringify(options.kinds)];
         const fields = "e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision, e.fence_epoch AS fenceEpoch, e.class AS retentionClass, e.stamp";
         const table = index(generation.slot);
         const scanned = yield* ([...options.needle].length >= 3
@@ -349,12 +350,14 @@ export const makeMirror = (options: MirrorOptions = {}) =>
               options.after,
               at,
               JSON.stringify(options.scopes),
+              ...kinds,
               options.limit,
             ])
           : sql.unsafe<CandidateRow>(`SELECT ${fields} FROM entity e WHERE e.entry > ? AND (e.text IS NULL OR e.text <> '') AND ${visible} ORDER BY e.entry LIMIT ?`, [
               options.after,
               at,
               JSON.stringify(options.scopes),
+              ...kinds,
               options.limit,
             ]));
         const answers = yield* verdicts(scanned);

@@ -18,11 +18,11 @@ export const limits = {
 
 const batchRows = 64;
 
-export interface AccountSearch {
+export type AccountSearch = {
   readonly account: string;
   readonly scopes: ReadonlyArray<string>;
   readonly mirror: Mirror;
-}
+} & ({ readonly kinds: ReadonlyArray<string>; readonly notSearched?: ReadonlyArray<string> } | { readonly kinds?: never; readonly notSearched?: never });
 
 export interface Interval {
   readonly start: number;
@@ -66,7 +66,7 @@ export interface Skipped {
   readonly reason: "ResultTooLarge";
 }
 
-export type Progress = { readonly account: string } & ({ readonly state: "complete" | "partial" | "unchecked" } | { readonly state: "unavailable"; readonly reason: SearchUnavailable["reason"] });
+export type Progress = { readonly account: string; readonly notSearched?: ReadonlyArray<string> } & ({ readonly state: "complete" | "partial" | "unchecked" } | { readonly state: "unavailable"; readonly reason: SearchUnavailable["reason"] });
 
 export interface SearchPage {
   readonly hits: ReadonlyArray<Hit>;
@@ -136,6 +136,8 @@ export const snippetOf = (unicode: UnicodeService, body: string, [start, end]: R
 const Position = Schema.Struct({
   account: Schema.String,
   scopes: Schema.String,
+  kinds: Schema.optionalKey(Schema.String),
+  notSearched: Schema.optionalKey(Schema.String),
   slot: Schema.NullOr(Schema.String),
   data: Schema.NullOr(Schema.String),
   after: Schema.Number,
@@ -153,7 +155,7 @@ const continued = (recorded: ReadonlyArray<Position>, asked: ReadonlyArray<Posit
   const kept: Position[] = [];
   for (const position of recorded) {
     const next = asked[kept.length];
-    if (position.account === next?.account && position.scopes === next.scopes) kept.push(position);
+    if (position.account === next?.account && position.scopes === next.scopes && position.kinds === next.kinds && position.notSearched === next.notSearched) kept.push(position);
   }
   return kept.length === asked.length ? kept : undefined;
 };
@@ -197,6 +199,7 @@ const intervalOf = (interval: Interval | undefined): Interval | null =>
   interval === undefined ? null : { start: interval.start, end: interval.end, ...(interval.verifiedSince === undefined ? {} : { verifiedSince: interval.verifiedSince }) };
 
 const digestOf = (text: string) => createHash("sha256").update(text).digest("base64url");
+const listDigestOf = (list: ReadonlyArray<string>) => digestOf(JSON.stringify(list.toSorted()));
 
 const positive = (path: string, value: number | undefined, fallback: number) =>
   value === undefined ? Effect.succeed(fallback) : Number.isSafeInteger(value) && value > 0 ? Effect.succeed(value) : Effect.fail(invalid(path, `${path.slice(1)} must be a positive integer.`));
@@ -211,8 +214,12 @@ const availabilityOf = ({ mirror }: AccountSearch) =>
     Effect.catchTag("SearchUnavailable", ({ reason }) => Effect.succeed<Availability>({ reason })),
   );
 
-const progressOf = ({ account }: AccountSearch, availability: Availability | undefined, state: Searched): Progress =>
-  availability !== undefined && "reason" in availability ? { account, state: "unavailable", reason: availability.reason } : { account, state };
+const provable = ({ kinds, notSearched = [] }: AccountSearch) => kinds?.length !== 0 && notSearched.length === 0;
+
+const progressOf = (target: AccountSearch, availability: Availability | undefined, state: Searched): Progress => {
+  const named = { account: target.account, ...(target.notSearched === undefined ? {} : { notSearched: target.notSearched }) };
+  return availability !== undefined && "reason" in availability ? { ...named, state: "unavailable", reason: availability.reason } : { ...named, state };
+};
 
 const reserved = (accounts: ReadonlyArray<AccountSearch>, availability: ReadonlyArray<Availability>, positions: ReadonlyArray<Position>, query: string, interval: Interval | null, terminal: boolean) =>
   utf8(
@@ -256,9 +263,11 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
 
     const availability = yield* Effect.forEach(request.accounts, availabilityOf);
     const generations = availability.map((one) => ("generation" in one ? one.generation : undefined));
-    const fresh: ReadonlyArray<Position> = request.accounts.map(({ account, scopes }, index) => ({
+    const fresh: ReadonlyArray<Position> = request.accounts.map(({ account, scopes, kinds, notSearched }, index) => ({
       account,
-      scopes: digestOf(JSON.stringify(scopes.toSorted())),
+      scopes: listDigestOf(scopes),
+      ...(kinds === undefined ? {} : { kinds: listDigestOf(kinds) }),
+      ...(notSearched === undefined ? {} : { notSearched: listDigestOf(notSearched) }),
       slot: generations[index]?.slot ?? null,
       data: generations[index]?.dataSha256 ?? null,
       after: 0,
@@ -276,7 +285,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
         cursor.interval?.end === interval?.end &&
         cursor.interval?.verifiedSince === interval?.verifiedSince;
       const kept = continued(cursor.positions, fresh);
-      if (!sameRequest || kept === undefined) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query, account list, scope list or interval."));
+      if (!sameRequest || kept === undefined) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query, account list, scope list, list of kinds or interval."));
       const answering = kept.map((position, index) => ({ position, generation: generations[index] }));
       if (answering.some(({ position, generation }) => generation !== undefined && position.slot !== null && (position.slot !== generation.slot || position.data !== generation.dataSha256))) return yield* Effect.fail(expired);
       const interrupted = answering.some(({ position, generation }) => generation === undefined && (position.done || position.after > 0));
@@ -331,7 +340,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
             const generation = generations[index];
             if (cut === undefined || generation === undefined || cut.state === "complete") continue;
             if (build.fatal !== undefined || spentAt(yield* Clock.currentTimeMillis)) continue;
-            if (cut.after === 0 && interval !== null) {
+            if (cut.after === 0 && interval !== null && provable(target)) {
               const known = proofs.get(index);
               const proof = known === undefined ? yield* proofOf(target.mirror, sortedScopes[index] ?? [], interval) : known.proof;
               proofs.set(index, { proof });
@@ -347,7 +356,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
             let state: Searched = "partial";
             while (state === "partial") {
               const limit = Math.min(rowsLeft, batchRows);
-              const batch = yield* target.mirror.candidates(generation, { needle, scopes: target.scopes, after, limit });
+              const batch = yield* target.mirror.candidates(generation, { needle, scopes: target.scopes, ...(target.kinds === undefined ? {} : { kinds: target.kinds }), after, limit });
               if (batch.withheld > 0) build.uncertain = true;
               let stopped = false;
               for (const candidate of batch.rows) {
