@@ -23,6 +23,7 @@
     "check:endpoint": "bun packages/views/generate-endpoint.ts --check",
     "check:style-keys": "bun packages/views/generate-style-keys.ts --check",
     "check:view-tokens": "bun scripts/generate-view-tokens.ts --check",
+    "e2e:bridge": "bun apps/engine/test/bridge/packed.ts",
     "e2e:browser": "bun test --timeout 300000 ./packages/browser/test/installed.ts",
     "e2e:agent-setup": "bun apps/engine/test/agent-setup.ts",
     "e2e:command": "bun apps/engine/test/installed-command.ts",
