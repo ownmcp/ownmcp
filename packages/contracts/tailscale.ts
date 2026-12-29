@@ -27,14 +27,16 @@ export const RouteState = Schema.Literals([
 
 export type RouteState = typeof RouteState.Type;
 
+const unlocking = (store: string) => ({ ends: `Unlock the ${store}, so that OwnMCP can end them.`, opens: `Unlock the ${store}. OwnMCP goes on by itself.` });
+
 const deviceWords = {
-  darwin: { device: "this Mac", keyStore: "keychain" },
-  linux: { device: "this device", keyStore: "keyring" },
-  win32: { device: "this device", keyStore: "Credential Manager" },
+  darwin: { device: "this Mac", ...unlocking("keychain of this Mac") },
+  linux: { device: "this device", ...unlocking("keyring of this device") },
+  win32: { device: "this device", ends: "OwnMCP ends them as soon as it can read its key from Credential Manager.", opens: "OwnMCP tries again by itself." },
 } as const;
 
 export const nextStepsOn = (system: keyof typeof deviceWords): { readonly [S in RouteState]: string | null } => {
-  const { device, keyStore } = deviceWords[system];
+  const { device, ends, opens } = deviceWords[system];
   return {
     off: null,
     off_unsaved: `The address is closed, but OwnMCP could not save that. If it restarts first, the address opens again. Check that ${device} has free space. OwnMCP tries again every minute.`,
@@ -55,8 +57,8 @@ export const nextStepsOn = (system: keyof typeof deviceWords): { readonly [S in 
     stopping: "The address is closed. OwnMCP checks that Tailscale sends nothing to it any more.",
     unreachable: `Check the internet connection of ${device}. Then check that MagicDNS and HTTPS certificates are on in the Tailscale admin console. OwnMCP tries again by itself.`,
     connection_unavailable: `Check that Tailscale runs on ${device}. OwnMCP tries again by itself.`,
-    sign_ins_pending: `Another program may have received the sign-ins of your assistants. Unlock the ${keyStore} of ${device}, so that OwnMCP can end them. It goes on by itself, and your assistants then sign in again. If this stays, run this command.`,
-    sign_ins_unavailable: `The address stays closed until OwnMCP can open the list of your assistants. Unlock the ${keyStore} of ${device}. OwnMCP goes on by itself. If this stays, run this command.`,
+    sign_ins_pending: `Another program may have received the sign-ins of your assistants. ${ends} It goes on by itself, and your assistants then sign in again. If this stays, run this command.`,
+    sign_ins_unavailable: `The address stays closed until OwnMCP can open the list of your assistants. ${opens} If this stays, run this command.`,
     withdrawal_unverified: `Tailscale may still send to OwnMCP. Restart Tailscale on ${device}. With the address off, switch it off once more after that. If Tailscale is no longer installed, you can leave this as it is.`,
   };
 };

@@ -1,14 +1,19 @@
 import { expect, test } from "bun:test";
 import { nextStepsOn } from "./tailscale.ts";
 
-test("a next step names the device and its key store as the system does", () => {
+test("a next step names the device as the system does, and asks for an unlock only where the key store has a lock of its own", () => {
   const said = (["darwin", "linux", "win32"] as const).map((system) => {
-    const { tagged, sign_ins_unavailable: locked } = nextStepsOn(system);
-    return [tagged, locked].map((text) => text?.match(/^This \w+|Unlock the .+? of this \w+/)?.[0]);
+    const steps = nextStepsOn(system);
+    const unlocks = Object.values(steps).flatMap((text) => text?.match(/[Uu]nlock the [^.,]+/g) ?? []);
+    return { tagged: steps.tagged?.match(/^This \w+/)?.[0], unlocks };
   });
   expect(said).toEqual([
-    ["This Mac", "Unlock the keychain of this Mac"],
-    ["This device", "Unlock the keyring of this device"],
-    ["This device", "Unlock the Credential Manager of this device"],
+    { tagged: "This Mac", unlocks: ["Unlock the keychain of this Mac", "Unlock the keychain of this Mac"] },
+    { tagged: "This device", unlocks: ["Unlock the keyring of this device", "Unlock the keyring of this device"] },
+    { tagged: "This device", unlocks: [] },
   ]);
+  expect(nextStepsOn("win32")).toMatchObject({
+    sign_ins_pending: "Another program may have received the sign-ins of your assistants. OwnMCP ends them as soon as it can read its key from Credential Manager. It goes on by itself, and your assistants then sign in again. If this stays, run this command.",
+    sign_ins_unavailable: "The address stays closed until OwnMCP can open the list of your assistants. OwnMCP tries again by itself. If this stays, run this command.",
+  });
 });
