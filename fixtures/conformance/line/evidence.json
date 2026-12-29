@@ -1,0 +1,311 @@
+{
+  "format": "ownmcp.evidence",
+  "version": 1,
+  "entries": [
+    {
+      "id": "line-code-then-pin",
+      "suite": "cases.json",
+      "case": "code-then-pin",
+      "caseSha256": "8a9c320aab333b1c7f5f4274cdd8fe25cb9bae47e35fb1f673cad002fb72d824",
+      "expectation": {
+        "basis": "`Display` has a code to scan or a text to type.",
+        "sha256": "5fba2a1b0766d23cbe33d65e7c6046004f227d5264fbdee8efdbfd7b9bcef999"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@evex-dev/linejs@3.6.12/dist/base-D-EGTOck.mjs"
+      },
+      "assertions": [
+        {
+          "provider": "@evex-dev/linejs",
+          "surface": "dist/base-D-EGTOck.mjs",
+          "sourceRevision": "3.6.12",
+          "field": "requestSQR: qrcall, then pincall after createPinCode",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-second-session-replaces",
+      "suite": "cases.json",
+      "case": "second-session-replaces",
+      "caseSha256": "b0ba7a22f3823af3d753fb2f6e7615b426e9a86f11be9212911c3b77c02b39d4",
+      "expectation": {
+        "basis": "Another device has taken the place of this one.",
+        "sha256": "a1c842756e8d291b8cc72d250e410d44120219f8cc398204ae84c692baf186b7"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://help.line.me/line/win/?contentId=50001462"
+      },
+      "assertions": [
+        {
+          "provider": "LINE Help Center",
+          "surface": "https://help.line.me/line/win/?contentId=50001462",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "a login from another sub device logs this one out",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-token-renewed",
+      "suite": "cases.json",
+      "case": "token-renewed",
+      "caseSha256": "13279f0ef1aa0936b3c57b62524319827dfa230570e702dd77b6e2e256671025",
+      "expectation": {
+        "basis": "A bridge that renews a token saves a mark before the request, and the new token together with the removed mark after it.",
+        "sha256": "c9521f3ce61f36f6868ce80d28855d8697ce0085051690862976c0e6f232dd6f"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@evex-dev/linejs@3.6.12/dist/base-D-EGTOck.mjs"
+      },
+      "assertions": [
+        {
+          "provider": "@evex-dev/linejs",
+          "surface": "dist/base-D-EGTOck.mjs",
+          "sourceRevision": "3.6.12",
+          "field": "tryRefreshToken and the header x-line-next-access",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-token-renewal-without-an-answer",
+      "suite": "cases.json",
+      "case": "token-renewal-without-an-answer",
+      "caseSha256": "df326f7379eabf1b63904272b512cf70a03c23593f247abdfd8b387a7a30284e",
+      "expectation": {
+        "basis": "If it finds a mark at its start, it checks the saved session first and does not repeat the renewal.",
+        "sha256": "613225221dbfbd42eff5749e0adbde616a2aafad0058afd17e16f1e26d740018"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@evex-dev/linejs@3.6.12/dist/base-D-EGTOck.mjs"
+      },
+      "assertions": [
+        {
+          "provider": "@evex-dev/linejs",
+          "surface": "dist/base-D-EGTOck.mjs",
+          "sourceRevision": "3.6.12",
+          "field": "tryRefreshToken and the code MUST_REFRESH_V3_TOKEN",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-no-key-for-old-messages",
+      "suite": "cases.json",
+      "case": "no-key-for-old-messages",
+      "caseSha256": "31cedbad3b6a99fad78cab702d63999d6fe8f6f40be690c124e941342a995c13",
+      "expectation": {
+        "basis": "A message that expires, that a person can open once, or that the bridge cannot show has its id, its thread and its time, and no text, preview or file.",
+        "sha256": "928da4a49f0a6464cf68e2c31d12951142c84149a6c230fc808e7afea80e8252"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@evex-dev/linejs@3.6.12/dist/base-D-EGTOck.mjs"
+      },
+      "assertions": [
+        {
+          "provider": "@evex-dev/linejs",
+          "surface": "dist/base-D-EGTOck.mjs",
+          "sourceRevision": "3.6.12",
+          "field": "the error NoE2EEKey",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-history-in-pages",
+      "suite": "cases.json",
+      "case": "history-in-pages",
+      "caseSha256": "4feeb70521309188eda135927a384d274819bb597c516a0efc384847a4527ed8",
+      "expectation": {
+        "basis": "`from` is excluded. It is the place that an earlier page reached, or a message that OwnMCP already has.",
+        "sha256": "bb33e460002211cc202fb369ac147251aa0687059fa42c3d0b7ba5deb5508c03"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@evex-dev/linejs@3.6.12/dist/client/mod.mjs"
+      },
+      "assertions": [
+        {
+          "provider": "@evex-dev/linejs",
+          "surface": "dist/client/mod.mjs",
+          "sourceRevision": "3.6.12",
+          "field": "GetPreviousMessagesV2Request: endMessageId, messagesCount",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-receipt-for-all-before",
+      "suite": "cases.json",
+      "case": "receipt-for-all-before",
+      "caseSha256": "e01a5dac9419021f058e679f8aaaa76e8c133e414771f3e43e87e18c6d674368",
+      "expectation": {
+        "basis": "With `upTo` the state holds for all earlier messages of the thread too.",
+        "sha256": "81cefd76a8f47b7da29d18716732486d9fefbe76c802246a59af3b23bb3e4979"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@evex-dev/linejs-types@3.6.12/dist/line_types.d.mts, @evex-dev/linejs@3.6.12/dist/client/mod.mjs"
+      },
+      "assertions": [
+        {
+          "provider": "@evex-dev/linejs-types",
+          "surface": "dist/line_types.d.mts",
+          "sourceRevision": "3.6.12",
+          "field": "OpType NOTIFIED_READ_MESSAGE",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        },
+        {
+          "provider": "@evex-dev/linejs",
+          "surface": "dist/client/mod.mjs",
+          "sourceRevision": "3.6.12",
+          "field": "sendChatChecked: lastMessageId",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-mentions-in-utf16-units",
+      "suite": "cases.json",
+      "case": "mentions-in-utf16-units",
+      "caseSha256": "99afa3ccc935be67d683eade749acc9921f8590588befbceb34397a661c51854",
+      "expectation": {
+        "basis": "Mentions count in UTF-16 units of the text as it arrived.",
+        "sha256": "53dcdfccb5d35a287bd44f7e26c57fcf0225a59f3169940aba49c28a88b2b6fe"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@evex-dev/linejs@3.6.12/dist/client/mod.mjs"
+      },
+      "assertions": [
+        {
+          "provider": "@evex-dev/linejs",
+          "surface": "dist/client/mod.mjs",
+          "sourceRevision": "3.6.12",
+          "field": "contentMetadata MENTION: MENTIONEES with S, E, M, applied with substring",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-broken-mentions-left-out",
+      "suite": "cases.json",
+      "case": "broken-mentions-left-out",
+      "caseSha256": "8b28ce727a2d4fefca3ad5ddc345849bc8b991c66f698dc6f5402cf6fad2b3c7",
+      "expectation": {
+        "basis": "`validMentions` leaves out each range that cuts a character, is empty, is outside the text or overlaps another one.",
+        "sha256": "9bcaface0de7c724b97db4ffc775725856391e0f2e8eb6eb9b5c56f7e5e727cb"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@evex-dev/linejs@3.6.12/dist/client/mod.mjs"
+      },
+      "assertions": [
+        {
+          "provider": "@evex-dev/linejs",
+          "surface": "dist/client/mod.mjs",
+          "sourceRevision": "3.6.12",
+          "field": "contentMetadata MENTION: MENTIONEES with S, E, M, applied with substring",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-repeated-after-an-absence",
+      "suite": "cases.json",
+      "case": "repeated-after-an-absence",
+      "caseSha256": "023313f6e46d0591b98947873f3319eab695000e9f45a5480b4a7f206f8589f8",
+      "expectation": {
+        "basis": "`checkpoint` names a place from which the provider can repeat everything after it.",
+        "sha256": "44a0b1e816202e9b48d647a892c328ebfad2bb9f92f6309701b9b265ca7c0808"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@evex-dev/linejs@3.6.12/dist/base-D-EGTOck.mjs"
+      },
+      "assertions": [
+        {
+          "provider": "@evex-dev/linejs",
+          "surface": "dist/base-D-EGTOck.mjs",
+          "sourceRevision": "3.6.12",
+          "field": "sync: lastRevision",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-message-unsent",
+      "suite": "cases.json",
+      "case": "message-unsent",
+      "caseSha256": "11eab2a49e5d947e3f4d141b73a2c75ef494a6c70f38dfa94aeaecfdd4b818c4",
+      "expectation": {
+        "basis": "A `MessageDeleted` names its thread.",
+        "sha256": "6bc6075ee2083acf6f5dd5bfc2395c8e658fdd57da46a54fbb1b26a0d29dc776"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@evex-dev/linejs@3.6.12/dist/client/mod.mjs"
+      },
+      "assertions": [
+        {
+          "provider": "@evex-dev/linejs",
+          "surface": "dist/client/mod.mjs",
+          "sourceRevision": "3.6.12",
+          "field": "NOTIFIED_DESTROY_MESSAGE",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

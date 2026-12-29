@@ -1,0 +1,448 @@
+{
+  "format": "ownmcp.bridge-cases",
+  "version": 1,
+  "platform": "WhatsApp",
+  "sources": { "@oxidezap/whatsapp-rust-bridge": "0.26.9", "baileys": "6.7.24" },
+  "cases": [
+    {
+      "id": "code-replaced-twice",
+      "route": "linked",
+      "rule": "A new offer replaces the one before it, and that one ends with `replaced`.",
+      "differs": "A code is replaced several times before it is scanned.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "signed out",
+      "changeKinds": [],
+      "steps": [
+        { "engine": { "_tag": "SignIn" } },
+        { "service": { "_tag": "CodeShown", "scan": "2@invented-code-1", "until": "2026-12-01T10:01:00.000Z" } },
+        { "step": { "_tag": "Display", "code": { "qr": "2@invented-code-1" }, "expiresAt": "2026-12-01T10:01:00.000Z" } },
+        { "service": { "_tag": "CodeShown", "scan": "2@invented-code-2", "until": "2026-12-01T10:01:20.000Z" } },
+        { "step": { "_tag": "Display", "code": { "qr": "2@invented-code-2" }, "expiresAt": "2026-12-01T10:01:20.000Z" } },
+        { "service": { "_tag": "CodeShown", "scan": "2@invented-code-3", "until": "2026-12-01T10:01:40.000Z" } },
+        { "step": { "_tag": "Display", "code": { "qr": "2@invented-code-3" }, "expiresAt": "2026-12-01T10:01:40.000Z" } },
+        { "service": { "_tag": "SignedIn", "space": "whatsapp", "who": "12025550101@s.whatsapp.net", "name": "Ada Example", "token": "token-1" } },
+        { "answer": { "authority": "whatsapp", "subject": "12025550101@s.whatsapp.net", "displayName": "Ada Example" } }
+      ]
+    },
+    {
+      "id": "history-in-pushed-parts",
+      "route": "linked",
+      "rule": "Messages that a provider sends after a new link have no request.",
+      "differs": "Older messages arrive in pushed parts.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        {
+          "service": {
+            "_tag": "HistoryPushed",
+            "messages": [
+              { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000003", "at": "2026-11-03T08:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "The third invented message" },
+              { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000002", "at": "2026-11-02T08:00:00.000Z", "from": "12025550101@s.whatsapp.net", "mine": true, "text": "The second invented message" }
+            ]
+          }
+        },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000003", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-11-03T08:00:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "The third invented message", "mentions": [], "attachments": [] }
+          },
+          "source": "history"
+        },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000002", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-11-02T08:00:00.000Z", "contentState": "normal", "author": { "id": "12025550101@s.whatsapp.net", "isSelf": true }, "text": "The second invented message", "mentions": [], "attachments": [] }
+          },
+          "source": "history"
+        },
+        {
+          "service": {
+            "_tag": "HistoryPushed",
+            "messages": [{ "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000001", "at": "2026-11-01T08:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "The first invented message" }]
+          }
+        },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000001", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-11-01T08:00:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "The first invented message", "mentions": [], "attachments": [] }
+          },
+          "source": "history"
+        },
+        { "service": { "_tag": "HistoryEnded", "more": "unknown" } },
+        { "event": { "_tag": "HistoryDone", "more": "unknown" } }
+      ]
+    },
+    {
+      "id": "older-messages-on-request",
+      "route": "linked",
+      "rule": "`history` answers with a `Page`, or with `Pending` if the rows come later as events.",
+      "differs": "Older messages arrive in pushed parts.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "HistoryHeld", "chat": "12025550102@s.whatsapp.net", "messages": [], "later": true } },
+        { "engine": { "_tag": "History", "id": "history-1", "chat": "12025550102@s.whatsapp.net", "from": { "id": "3A0000000000000002", "at": "2026-11-02T08:00:00.000Z", "mine": true }, "limit": 50 } },
+        { "answer": { "_tag": "Pending", "request": "history-1" } },
+        {
+          "service": {
+            "_tag": "HistoryPushed",
+            "request": "history-1",
+            "messages": [{ "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000001", "at": "2026-11-01T08:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "An older invented message" }]
+          }
+        },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000001", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-11-01T08:00:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "An older invented message", "mentions": [], "attachments": [] }
+          },
+          "source": "history",
+          "request": "history-1"
+        },
+        { "service": { "_tag": "HistoryEnded", "request": "history-1", "more": "yes" } },
+        { "event": { "_tag": "HistoryDone", "request": "history-1", "more": "yes" } }
+      ]
+    },
+    {
+      "id": "phone-id-and-hidden-id",
+      "route": "linked",
+      "rule": "`AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.",
+      "differs": "A person has a phone id and a hidden id.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "message": { "chat": "120363000000000001@g.us", "id": "3A0000000000000011", "at": "2026-12-01T10:00:00.000Z", "from": "100000000000002@lid", "name": "Bo Example", "mine": false, "text": "Sent under the hidden id" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000011", "thread": "120363000000000001@g.us", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "100000000000002@lid", "name": "Bo Example", "isSelf": false }, "text": "Sent under the hidden id", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        },
+        { "service": { "_tag": "SameAs", "kind": "person", "old": "100000000000002@lid", "now": "12025550102@s.whatsapp.net", "learned": "event" } },
+        { "event": { "_tag": "AliasFound", "alias": { "kind": "person", "from": "100000000000002@lid", "to": "12025550102@s.whatsapp.net", "evidence": "event" } } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "120363000000000001@g.us", "id": "3A0000000000000012", "at": "2026-12-01T10:01:00.000Z", "from": "12025550102@s.whatsapp.net", "name": "Bo Example", "mine": false, "text": "Sent under the phone id" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000012", "thread": "120363000000000001@g.us", "timestamp": "2026-12-01T10:01:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "name": "Bo Example", "isSelf": false }, "text": "Sent under the phone id", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        },
+        { "engine": { "_tag": "People" } },
+        { "answer": [["100000000000002@lid", "12025550102@s.whatsapp.net"]] }
+      ]
+    },
+    {
+      "id": "own-chat-under-both-ids",
+      "route": "linked",
+      "rule": "`AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550101@s.whatsapp.net", "id": "3A0000000000000021", "at": "2026-12-01T10:00:00.000Z", "from": "12025550101@s.whatsapp.net", "mine": true, "text": "A note to myself, invented" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000021", "thread": "12025550101@s.whatsapp.net", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "12025550101@s.whatsapp.net", "isSelf": true }, "text": "A note to myself, invented", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        },
+        { "service": { "_tag": "SameAs", "kind": "thread", "old": "12025550101@s.whatsapp.net", "now": "100000000000001@lid", "learned": "session" } },
+        { "event": { "_tag": "AliasFound", "alias": { "kind": "thread", "from": "12025550101@s.whatsapp.net", "to": "100000000000001@lid", "evidence": "session" } } },
+        { "engine": { "_tag": "OwnChat" } },
+        { "answer": ["100000000000001@lid", "12025550101@s.whatsapp.net"] }
+      ]
+    },
+    {
+      "id": "confirmed-before-saved",
+      "route": "linked",
+      "rule": "A bridge without such a place declares `acknowledged_early` and sends no checkpoint.",
+      "differs": "The library confirms a message before OwnMCP has saved it.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000031", "at": "2026-12-01T10:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "Confirmed before it was saved" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000031", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "Confirmed before it was saved", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        },
+        { "engine": { "_tag": "Restart" } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000032", "at": "2026-12-01T10:05:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "The next one after the restart" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000032", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:05:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "The next one after the restart", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        }
+      ]
+    },
+    {
+      "id": "file-from-a-named-host",
+      "route": "linked",
+      "rule": "`https://*.cdn.example.com` is every server under that name, for hosts that a server names later.",
+      "differs": "The server names the hosts for files.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "FileHeld", "id": "file-1", "host": "media-invented-1", "content": "An invented drawing" } },
+        {
+          "service": {
+            "_tag": "MessageSent",
+            "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000041", "at": "2026-12-01T10:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "The drawing for tomorrow", "files": [{ "id": "file-1", "name": "drawing.txt", "contentType": "text/plain", "size": 19 }] }
+          }
+        },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": {
+              "id": "3A0000000000000041",
+              "thread": "12025550102@s.whatsapp.net",
+              "timestamp": "2026-12-01T10:00:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false },
+              "text": "The drawing for tomorrow",
+              "mentions": [],
+              "attachments": [{ "id": "file-1", "name": "drawing.txt", "contentType": "text/plain", "size": 19 }]
+            }
+          },
+          "source": "live"
+        },
+        { "engine": { "_tag": "Download", "chat": "12025550102@s.whatsapp.net", "message": "3A0000000000000041", "file": "file-1", "maxBytes": 1024 } },
+        { "answer": "An invented drawing" },
+        { "engine": { "_tag": "Count", "of": "refused addresses" } },
+        { "answer": 0 }
+      ]
+    },
+    {
+      "id": "file-host-outside-the-family",
+      "route": "linked",
+      "rule": "`fetch` rejects a refused address with `RequestRefused`, and `webSocket` throws it.",
+      "differs": "The server names the hosts for files.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "FileHeld", "id": "file-1", "host": "media-invented-1", "outside": true, "content": "An invented drawing" } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000051", "at": "2026-12-01T10:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "A drawing on another server", "files": [{ "id": "file-1" }] } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000051", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "A drawing on another server", "mentions": [], "attachments": [{ "id": "file-1" }] }
+          },
+          "source": "live"
+        },
+        { "engine": { "_tag": "Download", "chat": "12025550102@s.whatsapp.net", "message": "3A0000000000000051", "file": "file-1", "maxBytes": 1024 } },
+        { "refused": true },
+        { "engine": { "_tag": "Count", "of": "refused addresses" } },
+        { "answer": 1 }
+      ]
+    },
+    {
+      "id": "chat-emptied",
+      "route": "linked",
+      "rule": "`ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["ThreadCleared"],
+      "steps": [
+        { "service": { "_tag": "ChatEmptied", "chat": "12025550102@s.whatsapp.net", "at": "2026-12-01T12:00:00.000Z", "upTo": "2026-12-01T10:00:00.000Z", "keepsStarred": true } },
+        { "change": { "_tag": "ThreadCleared", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T12:00:00.000Z", "lastMessageAt": "2026-12-01T10:00:00.000Z", "keepsStarred": true }, "source": "live" },
+        { "service": { "_tag": "ChatEmptied", "chat": "12025550103@s.whatsapp.net" } },
+        { "change": { "_tag": "ThreadCleared", "thread": "12025550103@s.whatsapp.net" }, "source": "live" }
+      ]
+    },
+    {
+      "id": "chat-deleted",
+      "route": "linked",
+      "rule": "Both hold for the messages up to `lastMessageAt`, or for all that arrived before if it is missing.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated", "ThreadDeleted"],
+      "steps": [
+        { "service": { "_tag": "ChatGone", "chat": "12025550102@s.whatsapp.net", "at": "2026-12-01T12:00:00.000Z", "upTo": "2026-12-01T10:00:00.000Z" } },
+        { "change": { "_tag": "ThreadDeleted", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T12:00:00.000Z", "lastMessageAt": "2026-12-01T10:00:00.000Z" }, "source": "live" },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000061", "at": "2026-12-01T12:30:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "A later message stays" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000061", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T12:30:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "A later message stays", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        }
+      ]
+    },
+    {
+      "id": "hidden-content-keeps-its-thread",
+      "route": "linked",
+      "rule": "Every message has its `thread`, in every state.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000071", "at": "2026-12-01T10:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "This one can be read" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000071", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "This one can be read", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000072", "at": "2026-12-01T10:01:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "This one goes away by itself", "hides": "timer", "until": "2026-12-08T10:01:00.000Z" } } },
+        { "change": { "_tag": "MessageCreated", "message": { "id": "3A0000000000000072", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:01:00.000Z", "contentState": "expiring", "expiresAt": "2026-12-08T10:01:00.000Z" } }, "source": "live" },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000073", "at": "2026-12-01T10:02:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "hides": "once" } } },
+        { "change": { "_tag": "MessageCreated", "message": { "id": "3A0000000000000073", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:02:00.000Z", "contentState": "view_once" } }, "source": "live" },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000074", "at": "2026-12-01T10:03:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "hides": "key" } } },
+        { "change": { "_tag": "MessageCreated", "message": { "id": "3A0000000000000074", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:03:00.000Z", "contentState": "withheld" } }, "source": "live" }
+      ]
+    },
+    {
+      "id": "receipts-per-recipient",
+      "route": "linked",
+      "rule": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "3EB0000000000000000001", "at": "2026-12-01T10:00:00.000Z" } },
+        { "engine": { "_tag": "Post", "id": "write-1", "chat": "120363000000000001@g.us", "text": "An invented plan for Friday" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1" } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "3EB0000000000000000001", "thread": "120363000000000001@g.us", "timestamp": "2026-12-01T10:00:00.000Z" } } },
+        { "service": { "_tag": "Receipt", "chat": "120363000000000001@g.us", "id": "3EB0000000000000000001", "who": "12025550102@s.whatsapp.net", "state": "delivered", "at": "2026-12-01T10:00:01.000Z" } },
+        { "event": { "_tag": "PostUpdated", "update": { "thread": "120363000000000001@g.us", "messageId": "3EB0000000000000000001", "state": "delivered", "recipient": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:00:01.000Z" } } },
+        { "service": { "_tag": "Receipt", "chat": "120363000000000001@g.us", "id": "3EB0000000000000000001", "who": "12025550103@s.whatsapp.net", "state": "read", "at": "2026-12-01T10:05:00.000Z" } },
+        { "event": { "_tag": "PostUpdated", "update": { "thread": "120363000000000001@g.us", "messageId": "3EB0000000000000000001", "state": "read", "recipient": "12025550103@s.whatsapp.net", "timestamp": "2026-12-01T10:05:00.000Z" } } }
+      ]
+    },
+    {
+      "id": "reaction-taken-back-and-repeated",
+      "route": "linked",
+      "rule": "Two equal reactions with a removal between them are three events.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["ReactionAdded", "ReactionRemoved"],
+      "steps": [
+        { "service": { "_tag": "Reacted", "event": "3A0000000000000081", "chat": "12025550102@s.whatsapp.net", "id": "3EB0000000000000000001", "who": "12025550102@s.whatsapp.net", "sign": "👍", "at": "2026-12-01T10:00:00.000Z" } },
+        { "change": { "_tag": "ReactionAdded", "occurrence": "3A0000000000000081", "timestamp": "2026-12-01T10:00:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3EB0000000000000000001", "userId": "12025550102@s.whatsapp.net", "emoji": "👍" }, "source": "live" },
+        { "service": { "_tag": "Reacted", "event": "3A0000000000000082", "chat": "12025550102@s.whatsapp.net", "id": "3EB0000000000000000001", "who": "12025550102@s.whatsapp.net", "sign": null, "at": "2026-12-01T10:01:00.000Z" } },
+        { "change": { "_tag": "ReactionRemoved", "occurrence": "3A0000000000000082", "timestamp": "2026-12-01T10:01:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3EB0000000000000000001", "userId": "12025550102@s.whatsapp.net" }, "source": "live" },
+        { "service": { "_tag": "Reacted", "event": "3A0000000000000083", "chat": "12025550102@s.whatsapp.net", "id": "3EB0000000000000000001", "who": "12025550102@s.whatsapp.net", "sign": "👍", "at": "2026-12-01T10:02:00.000Z" } },
+        { "change": { "_tag": "ReactionAdded", "occurrence": "3A0000000000000083", "timestamp": "2026-12-01T10:02:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3EB0000000000000000001", "userId": "12025550102@s.whatsapp.net", "emoji": "👍" }, "source": "live" },
+        { "service": { "_tag": "Reacted", "event": "3A0000000000000083", "chat": "12025550102@s.whatsapp.net", "id": "3EB0000000000000000001", "who": "12025550102@s.whatsapp.net", "sign": "👍", "at": "2026-12-01T10:02:00.000Z" } },
+        { "change": { "_tag": "ReactionAdded", "occurrence": "3A0000000000000083", "timestamp": "2026-12-01T10:02:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3EB0000000000000000001", "userId": "12025550102@s.whatsapp.net", "emoji": "👍" }, "source": "live" },
+        { "engine": { "_tag": "Reactions" } },
+        { "answer": ["3A0000000000000081", "3A0000000000000082", "3A0000000000000083"] }
+      ]
+    },
+    {
+      "id": "message-edited-and-deleted",
+      "route": "linked",
+      "rule": "A `MessageEdited` has the new content. Its `timestamp` is the time of the edit.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageDeleted", "MessageEdited"],
+      "steps": [
+        { "service": { "_tag": "MessageChanged", "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000091", "at": "2026-12-01T10:05:00.000Z", "text": "The corrected invented text" } },
+        { "change": { "_tag": "MessageEdited", "timestamp": "2026-12-01T10:05:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3A0000000000000091", "content": { "text": "The corrected invented text", "mentions": [] } }, "source": "live" },
+        { "service": { "_tag": "MessageGone", "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000091", "at": "2026-12-01T10:06:00.000Z" } },
+        { "change": { "_tag": "MessageDeleted", "timestamp": "2026-12-01T10:06:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3A0000000000000091" }, "source": "live" }
+      ]
+    },
+    {
+      "id": "write-refused-or-without-an-answer",
+      "route": "linked",
+      "rule": "`Rejected` needs a proof that nothing was sent. A lost or unreadable answer is `Unknown`.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "refused" } },
+        { "engine": { "_tag": "Post", "id": "write-1", "chat": "120363000000000002@g.us", "text": "Refused by the invented server" } },
+        { "answer": { "_tag": "Rejected", "request": "write-1", "reason": { "_tag": "Forbidden" } } },
+        { "service": { "_tag": "NextWrite", "ends": "lost" } },
+        { "engine": { "_tag": "Post", "id": "write-2", "chat": "12025550102@s.whatsapp.net", "text": "Its answer gets lost on the way" } },
+        { "answer": { "_tag": "Unknown", "request": "write-2" } },
+        { "engine": { "_tag": "Count", "of": "writes" } },
+        { "answer": 2 }
+      ]
+    },
+    {
+      "id": "connection-lost-and-back",
+      "route": "linked",
+      "rule": "It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "ConnectionLost" } },
+        { "event": { "_tag": "Health", "state": "disconnected" } },
+        { "service": { "_tag": "ConnectionBack" } },
+        { "event": { "_tag": "Health", "state": "ready" } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000101", "at": "2026-12-01T10:10:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "The connection is back" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000101", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:10:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "The connection is back", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        }
+      ]
+    },
+    {
+      "id": "library-too-old",
+      "route": "linked",
+      "rule": "The provider asks for a newer version of the library.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [{ "service": { "_tag": "SessionEnded", "why": "outdated" } }, { "event": { "_tag": "Health", "state": "outdated" } }]
+    },
+    {
+      "id": "device-removed-on-the-phone",
+      "route": "linked",
+      "rule": "If a session needs a new sign-in or a PIN, the bridge reports `signed_out` or `locked`, and the engine asks the person.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [{ "service": { "_tag": "SessionEnded", "why": "signed_out" } }, { "event": { "_tag": "Health", "state": "signed_out" } }]
+    },
+    {
+      "id": "passkey-asked",
+      "route": "linked",
+      "rule": "No step has it yet: the sign-in fails with `Unauthenticated` and the detail `passkey`.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "signed out",
+      "changeKinds": [],
+      "steps": [{ "engine": { "_tag": "SignIn" } }, { "service": { "_tag": "SignInRefused", "why": "passkey" } }, { "refused": "Unauthenticated", "detail": "passkey" }]
+    },
+    {
+      "id": "group-inside-a-community",
+      "route": "linked",
+      "rule": "A row holds no content of another kind.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated", "ThreadUpdated"],
+      "steps": [
+        { "service": { "_tag": "ChatSeen", "chat": "120363000000000002@g.us", "kind": "channel", "name": "Garden", "topic": "Plants", "under": { "kind": "space", "id": "120363000000000001@g.us" } } },
+        { "change": { "_tag": "ThreadUpdated", "info": { "thread": "120363000000000002@g.us", "kind": "channel", "name": "Garden", "topic": "Plants", "parent": { "kind": "space", "id": "120363000000000001@g.us" } } }, "source": "live" },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "120363000000000002@g.us", "id": "3A0000000000000111", "at": "2026-12-01T10:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "The tomatoes need water today" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "3A0000000000000111", "thread": "120363000000000002@g.us", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "The tomatoes need water today", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        }
+      ]
+    }
+  ]
+}

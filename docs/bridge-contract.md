@@ -178,7 +178,7 @@ What the engine has to do, because the package cannot:
 
 ## How the platforms fit
 
-Read from the published code and documents of each platform between 24 November and 25 December 2026. A row is proven once a case in `fixtures/conformance/` has it. No row has a case yet.
+Read from the published code and documents of each platform between 24 November and 25 December 2026. A row is proven once a case in `fixtures/conformance/` has it. WhatsApp and LINE have their cases.
 
 | Platform | What differs from a plain chat | Where the contract has it |
 | --- | --- | --- |
