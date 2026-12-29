@@ -1,6 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { buildMarker } from "../targets.ts";
+import { RecipeVersion } from "../../packages/format/registry.ts";
 import { limits } from "../formats.ts";
 import { verify } from "../verify.ts";
 import { authorized, buildIds, darwinTree, directory, elfMachine, fakeExtractor, file, link, linuxTree, machoCpu, mappingCommit, minisignKey, peMachine, type Staging, stage, syntheticRequired, teamId, type Tree } from "./synthetic.ts";
@@ -135,6 +136,97 @@ const sameLengthLock = (from: string, to: string) => {
   return text(lock.replace(from, to));
 };
 
+const linuxLock = "usr/lib/ownmcp/bridge.lock.json";
+type LockDraft = { mappings: { [name: string]: unknown }[]; [name: string]: unknown };
+
+const withLinuxLock = (edit: (lock: LockDraft) => void) => {
+  const lock = JSON.parse(Buffer.from(fileIn(linuxTree(), linuxLock).bytes).toString("utf8")) as LockDraft;
+  edit(lock);
+  const bytes = text(JSON.stringify(lock));
+  const staging = stage({ linux: (tree) => tree.set(linuxLock, file(bytes)) });
+  boundOf(staging, "linux-x86_64").lock.sha256 = sha256(bytes);
+  return staging;
+};
+
+const lineMapping = { id: "line", version: RecipeVersion.make("1.0.0"), repository: "ownmcp-integrations/line", commit: mappingCommit };
+
+const mappingRow = (id: string, version: string) => {
+  const { sha256: digest } = boundOf(stage(), "linux-x86_64").mappings[0];
+  return JSON.stringify([[id, version, "ownmcp-integrations/whatsapp", mappingCommit, "usr/lib/ownmcp/mappings/whatsapp.mjs", digest]]);
+};
+
+const refusedLock = (what: string, edit: (lock: LockDraft) => void, reason: RegExp): Case => ({
+  name: `a bridge lock with ${what} fails`,
+  staging: () => withLinuxLock(edit),
+  expected: () => [new RegExp(`^${deb.replaceAll(".", "\\.")}: usr/lib/ownmcp/bridge\\.lock\\.json is no bridge lock: [^]*${reason.source}`, "u")],
+});
+
+const bridgeCases: readonly Case[] = [
+  {
+    name: "an app that ships a bridge without a binding fails",
+    staging: () => {
+      const staging = stage();
+      buildOf(staging, "linux-x86_64").binding = { _tag: "Absent", reason: "The lock was left out." };
+      return staging;
+    },
+    expected: () => ["The app for linux-x86_64 ships the bridges whatsapp, and its binding is absent: The lock was left out."],
+  },
+  {
+    name: "an app without a bridge and without a binding passes",
+    staging: () => {
+      const staging = stage();
+      const build = buildOf(staging, "linux-x86_64");
+      build.bridges = [];
+      build.binding = { _tag: "Absent", reason: "This app ships no bridge." };
+      return staging;
+    },
+    expected: () => [],
+  },
+  {
+    name: "a manifest that names a bridge without a mapping fails",
+    staging: () => {
+      const staging = stage();
+      buildOf(staging, "linux-x86_64").bridges = ["whatsapp", "line"];
+      return staging;
+    },
+    expected: () => ["The app for linux-x86_64 ships the bridge line, and its binding has no mapping of line."],
+  },
+  {
+    name: "a mapping of a bridge that the manifest leaves out fails",
+    staging: () => {
+      const staging = withLinuxLock((lock) => lock.mappings.push({ ...lock.mappings[0], ...lineMapping }));
+      const { mappings } = boundOf(staging, "linux-x86_64");
+      mappings.push({ ...mappings[0], ...lineMapping });
+      return staging;
+    },
+    expected: () => ["The binding of linux-x86_64 has a mapping of line, and the manifest does not name the bridge line."],
+  },
+  {
+    name: "a mapping with an id that is not reserved fails",
+    staging: () => {
+      const staging = withLinuxLock((lock) => Object.assign(lock.mappings[0] ?? {}, { id: "telegram" }));
+      boundOf(staging, "linux-x86_64").mappings[0].id = "telegram";
+      buildOf(staging, "linux-x86_64").bridges = ["telegram"];
+      return staging;
+    },
+    expected: () => ["The binding of linux-x86_64 has a mapping of telegram, and release/registry/bridge-ids.ts does not reserve that id."],
+  },
+  ...[
+    { field: "id", id: "line", version: "1.0.0" },
+    { field: "version", id: "whatsapp", version: "1.0.1" },
+  ].map(
+    ({ field, id, version }): Case => ({
+      name: `a mapping with another ${field} than the manifest fails`,
+      staging: () => withLinuxLock((lock) => Object.assign(lock.mappings[0] ?? {}, { id, version })),
+      expected: () => [`${deb}: ${linuxLock} names the mappings ${mappingRow(id, version)}, and the binding records ${mappingRow("whatsapp", "1.0.0")}.`],
+    }),
+  ),
+  refusedLock("a mapping without a version", (lock) => void delete lock.mappings[0]?.["version"], /\["version"\]/u),
+  refusedLock("the version 1.2", (lock) => Object.assign(lock.mappings[0] ?? {}, { version: "1.2" }), /a version of three numbers/u),
+  refusedLock("two mappings of one bridge", (lock) => lock.mappings.push({ ...lock.mappings[0] }), /each bridge id once/u),
+  refusedLock("a field of another format", (lock) => void (lock["packages"] = []), /\["packages"\]/u),
+];
+
 export const cases: readonly Case[] = [
   { name: "a signed release with its feed verifies", staging: () => stage(), expected: () => [] },
   { name: "an unsigned candidate without a feed verifies", staging: unsigned, expected: () => [] },
@@ -267,9 +359,9 @@ export const cases: readonly Case[] = [
 
   {
     name: "a packaged lock that differs from the binding fails in each bound payload",
-    staging: () => stage({ lock: sameLengthLock('"packages"', '"packagex"') }),
+    staging: () => stage({ lock: sameLengthLock('"size": 2961490', '"size": 2961491') }),
     expected: (staging) => {
-      const changedLock = sha256(sameLengthLock('"packages"', '"packagex"'));
+      const changedLock = sha256(sameLengthLock('"size": 2961490', '"size": 2961491'));
       return [
         [dmg, "Contents/Resources/bridge.lock.json"],
         [app, "Contents/Resources/bridge.lock.json"],
@@ -278,6 +370,7 @@ export const cases: readonly Case[] = [
       ].map(([file, member]) => `${file}: ${member} has SHA-256 ${changedLock}, and the binding records ${boundOf(staging, "linux-x86_64").lock.sha256}.`);
     },
   },
+  ...bridgeCases,
   {
     name: "a binding with another mapping commit fails against the lock",
     staging: () => {
@@ -288,7 +381,7 @@ export const cases: readonly Case[] = [
     },
     expected: (staging) => {
       const [mapping] = boundOf(staging, "linux-x86_64").mappings;
-      const row = (commitId: string) => JSON.stringify([["ownmcp-integrations/whatsapp", commitId, "usr/lib/ownmcp/mappings/whatsapp.mjs", mapping.sha256]]);
+      const row = (commitId: string) => JSON.stringify([["whatsapp", "1.0.0", "ownmcp-integrations/whatsapp", commitId, "usr/lib/ownmcp/mappings/whatsapp.mjs", mapping.sha256]]);
       return [`${deb}: usr/lib/ownmcp/bridge.lock.json names the mappings ${row(mappingCommit)}, and the binding records ${row(mapping.commit)}.`];
     },
   },
@@ -301,7 +394,7 @@ export const cases: readonly Case[] = [
     },
     expected: (staging) => {
       const [mapping] = boundOf(staging, "linux-x86_64").mappings;
-      const row = (member: string) => JSON.stringify([["ownmcp-integrations/whatsapp", mappingCommit, member, mapping.sha256]]);
+      const row = (member: string) => JSON.stringify([["whatsapp", "1.0.0", "ownmcp-integrations/whatsapp", mappingCommit, member, mapping.sha256]]);
       return [
         `${deb}: usr/lib/ownmcp/mappings/telegram.mjs is missing from the payload.`,
         `${deb}: usr/lib/ownmcp/bridge.lock.json names the mappings ${row("usr/lib/ownmcp/mappings/whatsapp.mjs")}, and the binding records ${row(mapping.member)}.`,

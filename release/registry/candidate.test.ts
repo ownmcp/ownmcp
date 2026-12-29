@@ -181,6 +181,13 @@ describe("a release against the last reviewed state", () => {
     expect(summaryOf(stateOf(described, { version: "1.0.4" }), reviewed, served, "served")).toContain("| 1.0.4 | new |");
   });
 
+  test("refuses a recipe with the id of a bridge and accepts a withdrawal of that id", () => {
+    const recipe = recipeWith((document) => void (document.id = "whatsapp"));
+    const state: State = { source: encode(JSON.stringify({ recipes: [{ id: "whatsapp", version: "1.0.0", source, sameId: [] }], withdrawn: [] })), recipes: new Map([["whatsapp", { recipe: encode(recipe), logo: encode(logo) }]]) };
+    expect(reasonsOf(state, undefined, undefined)).toEqual(["IdReserved"]);
+    expect(reasonsOf(stateOf(recipeWith(), {}, [{ ...withdrawal("1.0.0"), id: "whatsapp" }]), undefined, undefined)).toEqual([]);
+  });
+
   test("refuses an entry whose id is not the one in its recipe", () => {
     expect(reasonsOf(stateOf(recipeWith((document) => void (document.id = "another-site"))), undefined, undefined)).toEqual(["IdMismatch"]);
   });

@@ -2,8 +2,10 @@ import { createPublicKey, verify as verifyEd25519 } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { Result, Schema } from "effect";
+import { type BridgeLock, decodeLock } from "../apps/engine/src/bridge/lock.ts";
 import { appRoot, codeDirectoryOf, controlFields, type Entry, type Extractor, gunzip, latin1, limits, machineOf, type Payload, peOf, plistDict, sevenZip, unar, unpack, untar } from "./formats.ts";
 import { type Artifact, type Build, decodeManifest, type Manifest } from "./manifest.ts";
+import { isBridgeId } from "./registry/bridge-ids.ts";
 import { buildMarker, type Kind, kindsOf, type Requirement, type Required, required, updaterKinds } from "./targets.ts";
 
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
@@ -43,13 +45,8 @@ const compare = (field: string, actual: unknown, wanted: string) =>
 
 const markerPattern = /ownmcp-build:(?:darwin-aarch64|windows-x86_64|linux-x86_64|development):[A-Za-z0-9._-]{1,64}/gu;
 
-const Lock = Schema.Struct({
-  mappings: Schema.Array(Schema.Struct({ repository: Schema.String, commit: Schema.String, member: Schema.String, sha256: Schema.String })),
-});
-const decodeLock = Schema.decodeUnknownResult(Schema.fromJsonString(Lock));
-
-type Mapping = { readonly repository: string; readonly commit: string; readonly member: string; readonly sha256: string };
-const mappingList = (mappings: readonly Mapping[]) => JSON.stringify(mappings.map(({ repository, commit, member, sha256: digest }) => [repository, commit, member, digest]).sort());
+type Mapping = Omit<BridgeLock["mappings"][number], "placements">;
+const mappingList = (mappings: readonly Mapping[]) => JSON.stringify(mappings.map(({ id, version, repository, commit, member, sha256: digest }) => [id, version, repository, commit, member, digest]).sort());
 
 type Layout = { readonly executables: readonly string[]; readonly engine: string; readonly machine: string };
 
@@ -232,6 +229,16 @@ const identityProblems = (dmg: Artifact, dmgIdentity: Identity, app: Artifact, a
 
 const duplicates = <T>(values: readonly T[]) => [...new Set(values.filter((value, index) => values.indexOf(value) !== index))];
 
+const bridgeProblems = ({ target, bridges, binding }: Build): string[] => {
+  if (binding._tag === "Absent") return bridges.length === 0 ? [] : [`The app for ${target} ships the bridges ${bridges.join(", ")}, and its binding is absent: ${binding.reason}`];
+  const bound = binding.mappings.map(({ id }) => id);
+  return [
+    ...bridges.filter((id) => !bound.includes(id)).map((id) => `The app for ${target} ships the bridge ${id}, and its binding has no mapping of ${id}.`),
+    ...bound.filter((id) => !bridges.includes(id)).map((id) => `The binding of ${target} has a mapping of ${id}, and the manifest does not name the bridge ${id}.`),
+    ...bound.filter((id) => !isBridgeId(id)).map((id) => `The binding of ${target} has a mapping of ${id}, and release/registry/bridge-ids.ts does not reserve that id.`),
+  ];
+};
+
 const manifestProblems = (manifest: Manifest, key: PublicKey | undefined): string[] => {
   const pairs = manifest.builds.flatMap((build) => build.artifacts.map((artifact) => ({ build, artifact })));
   const signatureFiles = pairs.flatMap(({ artifact }) => (artifact.signatures.detached._tag === "Minisign" ? [artifact.signatures.detached.file] : []));
@@ -250,6 +257,7 @@ const manifestProblems = (manifest: Manifest, key: PublicKey | undefined): strin
         .map((item) => `The inventory of ${build.target} ${item.mode === undefined ? "needs a mode for" : "can hold no mode for"} ${item.member}.`),
     ),
   ];
+  problems.push(...manifest.builds.flatMap(bridgeProblems));
   if (manifest.updaterKey._tag === "Minisign" && key?.keyId !== manifest.updaterKey.keyId) {
     problems.push(`The authorized key ID ${manifest.updaterKey.keyId} does not match its public key.`);
   }

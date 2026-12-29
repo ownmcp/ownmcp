@@ -1,11 +1,59 @@
 {
+  "format": "ownmcp-bridge-lock@1",
+  "counting": "regular files of the archive",
   "mappings": [
     {
+      "id": "whatsapp",
+      "version": "1.0.0",
       "repository": "ownmcp-integrations/whatsapp",
       "commit": "0123456789abcdef0123456789abcdef01234567",
       "member": "mappings/whatsapp.mjs",
-      "sha256": "940abc45713fd121ca787350ba90d72d35295f4967a1a831e99f6574216d4c82"
+      "sha256": "940abc45713fd121ca787350ba90d72d35295f4967a1a831e99f6574216d4c82",
+      "placements": [
+        {
+          "path": "node_modules/@bufbuild/protobuf",
+          "name": "@bufbuild/protobuf",
+          "version": "2.17.0",
+          "address": "https://registry.npmjs.org/@bufbuild/protobuf/-/protobuf-2.17.0.tgz",
+          "archive": {
+            "mediaType": "application/gzip",
+            "size": 254167,
+            "digest": "sha512:85c3e44b3e83ecc89353fe5504184afa4c5a603a0e750eb2251149de44bc372769f956577e0d6fae900128f36877c6d732e7ec5429a2509548285cc2ced6b8bb"
+          },
+          "files": 363,
+          "wasm": [],
+          "targets": [
+            "darwin-aarch64",
+            "windows-x86_64",
+            "linux-x86_64"
+          ]
+        },
+        {
+          "path": "node_modules/@oxidezap/whatsapp-rust-bridge",
+          "name": "@oxidezap/whatsapp-rust-bridge",
+          "version": "0.26.9",
+          "address": "https://registry.npmjs.org/@oxidezap/whatsapp-rust-bridge/-/whatsapp-rust-bridge-0.26.9.tgz",
+          "archive": {
+            "mediaType": "application/gzip",
+            "size": 2961490,
+            "digest": "sha512:ece7c5be900e1c8d597237aaeb4a05f05bf8176c12971aee2f8dadca30977eba59c58f7841ed591734ee8ec7aab8b71b8e35a5b74c01724944ebcce3e13c4e75"
+          },
+          "files": 17,
+          "wasm": [
+            {
+              "member": "dist/whatsapp_rust_bridge_bg.wasm",
+              "mediaType": "application/wasm",
+              "size": 6621211,
+              "digest": "sha256:f8e1118c00fe84aa4d2b7a660b4b98bd1fa90e91547346de3cad24247dba14b5"
+            }
+          ],
+          "targets": [
+            "darwin-aarch64",
+            "windows-x86_64",
+            "linux-x86_64"
+          ]
+        }
+      ]
     }
-  ],
-  "packages": []
+  ]
 }

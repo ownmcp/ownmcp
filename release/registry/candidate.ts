@@ -11,6 +11,7 @@ import { type CompiledRecipe, RecipeDocument, validateRecipe } from "../../packa
 import { compareVersions, nameCheck, RecipeVersion, Registry, type RegistryEntry, registryFile, type SignInChange, signInCheck, signInDigest, validateRegistry, type Withdrawal, withdrawnBy } from "../../packages/format/registry.ts";
 import { sameJson } from "../../packages/format/request.ts";
 import { sha256 } from "../tuf/metadata.ts";
+import { isBridgeId } from "./bridge-ids.ts";
 import { bytesOf, optional, type RecipeFiles, sourceFile, type State, stateIn } from "./bytes.ts";
 import { type Root, rootsIn } from "./site.ts";
 
@@ -49,6 +50,7 @@ const readable: Check = ({ recipe }) => Result.mapError(validateRecipe(recipe), 
 
 const checkEntry = (source: SourceEntry, files: RecipeFiles | undefined, check: Check): Result.Result<Checked, ReadonlyArray<Refused>> => {
   const { id } = source;
+  if (isBridgeId(id)) return Result.fail([refusal("IdReserved", id, "the id belongs to a bridge of the desktop app")]);
   if (files === undefined) return Result.fail([refusal("FilesMissing", id, `recipes/${id} has no ${recipeFile} or no ${logoFile}`)]);
   const recipe = check(files);
   if (Result.isFailure(recipe)) return Result.fail(recipe.failure.map(({ file, pointer, reason }) => refusal(file === logoFile ? "LogoInvalid" : "RecipeInvalid", id, `${pointer} ${reason}`.trim())));
