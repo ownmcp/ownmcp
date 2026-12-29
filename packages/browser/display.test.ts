@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Effect, Exit, Scope } from "effect";
 import { clearDisplay, privateDisplay } from "./display.ts";
@@ -47,39 +47,41 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
   }, 30_000);
 
   test("clearing the display that a killed engine left for a ends its two processes and leaves the display of b, the user's own Xvfb and openbox and a tail on the openbox.xml of a running", async () => {
-    await withData(async (data) => {
-      const own = path.join(data, "own");
-      mkdirSync(own);
-      writeFileSync(path.join(own, "xauth"), "");
-      writeFileSync(path.join(own, "openbox.xml"), '<openbox_config xmlns="http://openbox.org/3.4/rc"/>');
-      const a = await abandoned(data, "a");
-      const b = await abandoned(data, "b");
-      const server = Bun.spawn(["Xvfb", `:${firstFree()}`, "-displayfd", "1", "-nolisten", "tcp", "-auth", path.join(own, "xauth")], { ...quiet, stdout: "pipe" });
-      const manager = Bun.spawn(["openbox", "--config-file", path.join(own, "openbox.xml"), "--startup", "echo ready"], { ...quiet, env: { ...process.env, DISPLAY: `:${await lineOf(server.stdout)}` }, stdout: "pipe" });
-      const tail = Bun.spawn(["tail", "-f", path.join(accountLayout(data, "a").root, "display", "openbox.xml")], { ...quiet, stdout: "ignore" });
-      const others = [...b, server.pid, manager.pid, tail.pid];
-      try {
-        await lineOf(manager.stdout);
-        const before = [a, others].map((pids) => pids.map(alive));
-        await run(clearDisplay(accountLayout(data, "a")));
-        await Bun.sleep(300);
-        expect({ before, after: [a, others].map((pids) => pids.map(alive)) }).toEqual({
-          before: [
-            [true, true],
-            [true, true, true, true, true],
-          ],
-          after: [
-            [false, false],
-            [true, true, true, true, true],
-          ],
-        });
-      } finally {
-        server.kill();
-        await server.exited;
-        ended([...a, ...others]);
-        await Promise.all([manager.exited, tail.exited]);
-      }
-    });
+    await withData((data) =>
+      withNumber(async (number) => {
+        const own = path.join(data, "own");
+        mkdirSync(own);
+        writeFileSync(path.join(own, "xauth"), "");
+        writeFileSync(path.join(own, "openbox.xml"), '<openbox_config xmlns="http://openbox.org/3.4/rc"/>');
+        const a = await abandoned(data, "a");
+        const b = await abandoned(data, "b");
+        const server = Bun.spawn(["Xvfb", `:${number}`, "-displayfd", "1", "-nolisten", "tcp", "-auth", path.join(own, "xauth")], { ...quiet, stdout: "pipe" });
+        const manager = Bun.spawn(["openbox", "--config-file", path.join(own, "openbox.xml"), "--startup", "echo ready"], { ...quiet, env: { ...process.env, DISPLAY: `:${await lineOf(server.stdout)}` }, stdout: "pipe" });
+        const tail = Bun.spawn(["tail", "-f", path.join(accountLayout(data, "a").root, "display", "openbox.xml")], { ...quiet, stdout: "ignore" });
+        const others = [...b, server.pid, manager.pid, tail.pid];
+        try {
+          await lineOf(manager.stdout);
+          const before = [a, others].map((pids) => pids.map(alive));
+          await run(clearDisplay(accountLayout(data, "a")));
+          await Bun.sleep(300);
+          expect({ before, after: [a, others].map((pids) => pids.map(alive)) }).toEqual({
+            before: [
+              [true, true],
+              [true, true, true, true, true],
+            ],
+            after: [
+              [false, false],
+              [true, true, true, true, true],
+            ],
+          });
+        } finally {
+          server.kill();
+          await server.exited;
+          ended([...a, ...others]);
+          await Promise.all([manager.exited, tail.exited]);
+        }
+      }),
+    );
   }, 60_000);
 
   test("clearing the display of a leaves its two processes running where they belong to another user", async () => {
@@ -105,10 +107,44 @@ const socketOf = (number: number) => `/tmp/.X11-unix/X${number}`;
 
 const abstract = (number: number) => readFileSync("/proc/net/unix", "utf8").includes(` @${socketOf(number)}\n`);
 
-const firstFree = () => {
-  let number = 99;
-  while ([lockOf(number), draftOf(number), socketOf(number)].some((file) => existsSync(file)) || abstract(number)) number += 1;
-  return number;
+const isUnused = (number: number) => ![lockOf(number), draftOf(number), socketOf(number)].some((file) => lstatSync(file, { throwIfNoEntry: false }) !== undefined) && !abstract(number);
+
+const ownLock = `${String(process.pid).padStart(10)}\n`;
+
+const lock = (number: number) => {
+  const text = `/tmp/.ownmcp-display-test-${process.pid}`;
+  writeFileSync(text, ownLock);
+  try {
+    linkSync(text, lockOf(number));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(text);
+  }
+};
+
+const unlock = (number: number) => {
+  if (lstatSync(lockOf(number), { throwIfNoEntry: false })?.isFile() && readFileSync(lockOf(number), "utf8") === ownLock) rmSync(lockOf(number));
+};
+
+const beyondOtherStarts = 24;
+
+const withNumber = async <A>(use: (number: number) => Promise<A>) => {
+  const unused: Array<number> = [];
+  for (let number = 99; unused.length < beyondOtherStarts; number += 1) if (isUnused(number)) unused.push(number);
+  const locked = unused.toReversed().filter(lock);
+  const [number] = locked;
+  if (number === undefined) throw new Error("another run took each unused display number");
+  try {
+    return await use(number);
+  } finally {
+    locked.forEach(unlock);
+  }
+};
+
+const untilPassed = async (use: (number: number) => Promise<string>) => {
+  while (await withNumber(async (number) => Number((await use(number)).slice(1)) < number));
 };
 
 const filesAt = (number: number) => ({ lock: existsSync(lockOf(number)) ? readFileSync(lockOf(number), "utf8") : "none", socket: lstatSync(socketOf(number), { throwIfNoEntry: false })?.ino ?? 0 });
@@ -122,10 +158,31 @@ const wrapped = (data: string, script: string, program = "Xvfb") => {
   return { ...process.env, PATH: `${directory}:${process.env["PATH"] ?? ""}` };
 };
 
-const overtaken = (data: string, number: number, then: string) => {
+const overtaken = (data: string, then: string) => {
   const file = path.join(data, "desktop");
-  const script = `real=${Bun.which("Xvfb")}; if [ "$1" = ":${number}" ]; then setsid $real :${number} -displayfd 3 -nolisten tcp 3> ${file}.ready > /dev/null 2>&1 & desktop=$!; echo $desktop > ${file}.pid; while [ ! -s ${file}.ready ]; do sleep 0.05; done; ${then} fi`;
-  return { env: wrapped(data, script), desktop: () => Number(readFileSync(`${file}.pid`, "utf8")) };
+  const lines = [
+    `if [ ! -e ${file} ]; then`,
+    `real=${Bun.which("Xvfb")}; number=\${1#:}; lock=/tmp/.X$number-lock`,
+    `setsid $real $1 -displayfd 3 -nolisten tcp 3> ${file}.ready > /dev/null 2>&1 & desktop=$!`,
+    `while [ ! -s ${file}.ready ] && kill -0 $desktop 2> /dev/null; do sleep 0.05; done`,
+    `if [ ! -s ${file}.ready ]; then echo "(EE) Server is already active for display $number" >&2; exit 1; fi`,
+    `echo "{ \\"pid\\": $desktop, \\"number\\": $number }" > ${file}`,
+    then,
+    "fi",
+  ];
+  const taken = () => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { readonly pid: number; readonly number: number }) : undefined);
+  const ends = async () => {
+    const pid = taken()?.pid;
+    if (pid === undefined || !alive(pid)) return;
+    process.kill(pid);
+    while (alive(pid)) await Bun.sleep(20);
+  };
+  return { env: wrapped(data, lines.join("\n")), taken, ends };
+};
+
+const isBeingTried = (number: number) => {
+  const holder = Number(filesAt(number).lock);
+  return holder > 0 && alive(holder);
 };
 
 const displayed = (data: string, account: string, env: Readonly<Record<string, string | undefined>> = process.env) => {
@@ -169,94 +226,97 @@ const desktops = {
 describe.skipIf(process.platform !== "linux")("the private display beside a desktop", () => {
   test.each(["a socket file alone", "an abstract name alone", "a socket file and a lock file"] as const)("leaves the number and the files of a desktop with %s as they are, and a program still opens on that desktop", async (kind) => {
     const { args, keepsLock } = desktops[kind];
-    await withData(async (data) => {
-      const number = firstFree();
-      const desktop = Bun.spawn(["Xvfb", `:${number}`, "-displayfd", "1", "-nolisten", "tcp", ...args], { ...quiet, stdout: "pipe" });
-      try {
-        await lineOf(desktop.stdout);
-        if (keepsLock) writeFileSync(lockOf(number), `${String(desktop.pid).padStart(10)}\n`);
-        const opens = () => Bun.spawnSync(["xprop", "-root"], { env: { ...process.env, DISPLAY: `:${number}` }, stdout: "ignore", stderr: "ignore" }).exitCode === 0;
-        const before = filesAt(number);
-        const beside = await run(Effect.scoped(Effect.map(privateDisplay(accountLayout(data, "a")), ({ DISPLAY }) => ({ own: DISPLAY === `:${number}`, files: filesAt(number), opens: opens() }))));
-        expect({ beside, after: filesAt(number), opens: opens() }).toEqual({ beside: { own: false, files: before, opens: true }, after: before, opens: true });
-      } finally {
-        desktop.kill();
-        await desktop.exited;
-        rmSync(lockOf(number), { force: true });
-      }
-    });
+    await withData((data) =>
+      untilPassed(async (number) => {
+        const desktop = Bun.spawn(["Xvfb", `:${number}`, "-displayfd", "1", "-nolisten", "tcp", ...args], { ...quiet, stdout: "pipe" });
+        try {
+          await lineOf(desktop.stdout);
+          if (!keepsLock) unlock(number);
+          const opens = () => Bun.spawnSync(["xprop", "-root"], { env: { ...process.env, DISPLAY: `:${number}` }, stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+          const before = filesAt(number);
+          const { display, ...beside } = await run(Effect.scoped(Effect.map(privateDisplay(accountLayout(data, "a")), ({ DISPLAY }) => ({ display: DISPLAY, own: DISPLAY === `:${number}`, files: filesAt(number), opens: opens() }))));
+          expect({ beside, after: filesAt(number), opens: opens() }).toEqual({ beside: { own: false, files: before, opens: true }, after: before, opens: true });
+          return display;
+        } finally {
+          desktop.kill();
+          await desktop.exited;
+        }
+      }),
+    );
   }, 30_000);
 
   test("leaves the lock file of a running desktop alone that has no socket", async () => {
-    await withData(async (data) => {
-      const number = firstFree();
-      const text = `${String(process.pid).padStart(10)}\n`;
-      writeFileSync(lockOf(number), text);
-      try {
+    await withData((data) =>
+      untilPassed(async (number) => {
         const display = await run(Effect.scoped(Effect.map(privateDisplay(accountLayout(data, "a")), ({ DISPLAY }) => DISPLAY)));
-        expect({ own: display === `:${number}`, files: filesAt(number) }).toEqual({ own: false, files: { lock: text, socket: 0 } });
-      } finally {
-        rmSync(lockOf(number), { force: true });
-      }
-    });
+        expect({ own: display === `:${number}`, files: filesAt(number) }).toEqual({ own: false, files: { lock: ownLock, socket: 0 } });
+        return display;
+      }),
+    );
   }, 30_000);
 
   test.skipIf(process.getuid?.() === 0)("leaves the lock file of another user alone whose process has ended", async () => {
-    await withData(async (data) => {
-      const number = firstFree();
-      symlinkSync("/proc/sys/kernel/pid_max", lockOf(number));
-      try {
-        const display = await run(Effect.scoped(Effect.map(privateDisplay(accountLayout(data, "a")), ({ DISPLAY }) => DISPLAY)));
-        expect({ own: display === `:${number}`, files: filesAt(number) }).toEqual({ own: false, files: { lock: readFileSync("/proc/sys/kernel/pid_max", "utf8"), socket: 0 } });
-      } finally {
-        rmSync(lockOf(number), { force: true });
-      }
-    });
+    await withData((data) =>
+      untilPassed(async (number) => {
+        unlock(number);
+        symlinkSync("/proc/sys/kernel/pid_max", lockOf(number));
+        try {
+          const display = await run(Effect.scoped(Effect.map(privateDisplay(accountLayout(data, "a")), ({ DISPLAY }) => DISPLAY)));
+          expect({ own: display === `:${number}`, files: filesAt(number) }).toEqual({ own: false, files: { lock: readFileSync("/proc/sys/kernel/pid_max", "utf8"), socket: 0 } });
+          return display;
+        } finally {
+          rmSync(lockOf(number), { force: true });
+        }
+      }),
+    );
   }, 30_000);
 
   test("passes over a number whose lock file another Xvfb began to write", async () => {
-    await withData(async (data) => {
-      const number = firstFree();
-      const draft = draftOf(number);
-      writeFileSync(draft, "");
-      try {
-        const display = await run(Effect.scoped(Effect.map(privateDisplay(accountLayout(data, "a")), ({ DISPLAY }) => DISPLAY)));
-        expect({ own: display === `:${number}`, draft: existsSync(draft) }).toEqual({ own: false, draft: true });
-      } finally {
-        rmSync(draft, { force: true });
-      }
-    });
+    await withData((data) =>
+      untilPassed(async (number) => {
+        const draft = draftOf(number);
+        writeFileSync(draft, "");
+        unlock(number);
+        try {
+          const display = await run(Effect.scoped(Effect.map(privateDisplay(accountLayout(data, "a")), ({ DISPLAY }) => DISPLAY)));
+          expect({ own: display === `:${number}`, draft: existsSync(draft) }).toEqual({ own: false, draft: true });
+          return display;
+        } finally {
+          rmSync(draft, { force: true });
+        }
+      }),
+    );
   }, 30_000);
 
   test.each([
     ["ends at once", ""],
-    ["has the lock file of that number for a while", "printf '%10d\\n' $$ > $lock; sleep 0.5; rm $lock; exit 1;"],
+    ["has the lock file of that number for a while", "until (set -C; printf '%10d\\n' $$ > $lock) 2> /dev/null; do kill -0 $(cat $lock) 2> /dev/null || rm -f $lock; sleep 0.02; done; sleep 0.5; rm $lock; exit 1"],
   ] as const)("takes the next number when a desktop takes the chosen one right before the start and the own Xvfb %s, and leaves that desktop without a window manager", async (_, stall) => {
     await withData(async (data) => {
-      const number = firstFree();
-      const { env, desktop } = overtaken(data, number, `lock=${lockOf(number)}; ${stall}`);
-      const display = displayed(data, "a", env);
+      const desktop = overtaken(data, stall);
+      const display = displayed(data, "a", desktop.env);
       try {
         const started = await display.started();
+        const taken = desktop.taken();
+        const number = taken?.number ?? Number.NaN;
+        while (isBeingTried(number)) await Bun.sleep(20);
         const root = Bun.spawnSync(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], { env: { ...process.env, DISPLAY: `:${number}` }, stderr: "ignore" });
-        expect({ started: typeof started === "number" && started > number ? "next" : started, files: filesAt(number), opens: root.exitCode === 0, managed: root.stdout.includes("window id") }).toEqual({ started: "next", files: { lock: "none", socket: expect.any(Number) }, opens: true, managed: false });
+        expect({ started: typeof started === "number" && started > number ? "next" : { started, taken }, files: filesAt(number), opens: root.exitCode === 0, managed: root.stdout.includes("window id") }).toEqual({ started: "next", files: { lock: "none", socket: expect.any(Number) }, opens: true, managed: false });
       } finally {
         await display.cleared();
-        process.kill(desktop());
-        rmSync(lockOf(number), { force: true });
-        while (firstFree() > number) await Bun.sleep(20);
+        await desktop.ends();
       }
     });
   }, 30_000);
 
   test("takes the next number when a desktop had the chosen one at the start and ends before the own Xvfb does", async () => {
     await withData(async (data) => {
-      const number = firstFree();
-      const { env } = overtaken(data, number, `$real "$@"; kill $desktop; while kill -0 $desktop 2> /dev/null; do sleep 0.02; done; exit 1;`);
-      const display = displayed(data, "a", env);
+      const desktop = overtaken(data, `$real "$@"; kill $desktop; while kill -0 $desktop 2> /dev/null; do sleep 0.02; done; exit 1`);
+      const display = displayed(data, "a", desktop.env);
       try {
         const started = await display.started();
-        expect({ started: typeof started === "number" && started > number ? "next" : started }).toEqual({ started: "next" });
+        const taken = desktop.taken();
+        expect({ started: typeof started === "number" && started > (taken?.number ?? Number.NaN) ? "next" : { started, taken } }).toEqual({ started: "next" });
       } finally {
         await display.cleared();
       }
