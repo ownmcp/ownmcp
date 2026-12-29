@@ -6,6 +6,8 @@ import { canaries, canary, leaks } from "./test/redact-canaries.ts";
 
 type Json = Schema.Json;
 
+const frame = (edge: string) => `-----${edge} PRIVATE KEY-----`;
+
 const identified = (value: string): Credential => ({ value, identified: true });
 
 const comparing = async (...credentials: ReadonlyArray<Credential>): Promise<Established> => {
@@ -402,7 +404,7 @@ describe("rule 4, shapes", () => {
   });
 
   test("replaces a private key, also one that was cut", async () => {
-    const key = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----";
+    const key = `${frame("BEGIN RSA")}\nabc\n${frame("END RSA")}`;
     expect(await copied([`PRIVATE_KEY=${key}\nPORT=1`, `see ${key.slice(0, 40)}`])).toEqual(["PRIVATE_KEY=[redacted:param]\nPORT=1", "see [redacted:shape]"]);
   });
 
@@ -637,7 +639,7 @@ test.each([
   ["entities alone", "password&#61;hunter2secret", "password&#61;[redacted:param]"],
   ["escapes alone", "password\\u003dhunter2secret", "password\\u003d[redacted:param]"],
   ["a wrapped line alone", `${"9".repeat(60)}bea\nrer hunter2secret`, `${"9".repeat(60)}bea\nrer [redacted:shape]`],
-  ["the frame of a key alone", "-----BEGIN PRIVATE KEY----- hunter2secret", "[redacted:shape]"],
+  ["the frame of a key alone", `${frame("BEGIN")} hunter2secret`, "[redacted:shape]"],
 ])("a credential in a text with %s goes", async (_, text, kept) => {
   expect(await copied(text)).toBe(kept);
 });
