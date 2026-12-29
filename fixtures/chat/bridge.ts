@@ -1,0 +1,328 @@
+import { type Bridge, ChatError, defineBridge, type Host } from "@ownmcp/bridge-sdk";
+import type { InputField, SignIn, StepPlace, WaitEnded } from "@ownmcp/bridge-sdk/attempt";
+import type { BridgeEvent, BridgeFailure, Change, Checkpoint, Connection, ThreadInfo } from "@ownmcp/bridge-sdk/connect";
+import { HistoryRequestId, type HistoryAnswer, type HistoryRequest } from "@ownmcp/bridge-sdk/history";
+import { type Alias, MessageId, OccurrenceId, PersonId, Position, type ProvenIdentity, type ThreadAddress, ThreadId } from "@ownmcp/bridge-sdk/identity";
+import { bounded, type DownloadRequest, type DownloadStopped } from "@ownmcp/bridge-sdk/media";
+import { type Message, validMentions } from "@ownmcp/bridge-sdk/message";
+import type { WriteOutcome, WriteRequestId } from "@ownmcp/bridge-sdk/post";
+import { Cause, DateTime, Deferred, Duration, Effect, Option, Queue, type Redacted, Redacted as Secret, Schema, type Scope, Stream } from "effect";
+import capabilities from "./capabilities.json";
+import { type Happening, type Mark, Sent } from "./happening.ts";
+import { callOrigin, clientHeader, Pushed, socketOrigin, Welcome } from "./service.ts";
+
+const platform = capabilities.descriptor.platform;
+
+const Session = Schema.fromJsonString(Schema.Struct({ token: Schema.String, who: Schema.String }));
+
+type Session = typeof Session.Type;
+
+const Frame = Schema.fromJsonString(Schema.Union([Pushed, Welcome]));
+
+type Frame = typeof Frame.Type;
+
+const sessionKey = "session";
+
+const renewalKey = "renewal";
+
+const epoch = "e1";
+
+const bytesOf = (session: Session) => new TextEncoder().encode(Schema.encodeSync(Session)(session));
+
+export const savedSession = (session: Session): ReadonlyMap<string, Uint8Array> => new Map([[sessionKey, bytesOf(session)]]);
+
+const instant = (at: string) => DateTime.makeUnsafe(at);
+
+const failure = (op: string, reason: ChatError.ChatErrorReason) => new ChatError.ChatError({ platform, op, reason });
+
+const away = (op: string) => failure(op, new ChatError.PlatformUnavailable({ retry: "retry" }));
+
+const opened = (host: Host, hello: { readonly token: string | null; readonly after: string | null; readonly signsIn: boolean }) =>
+  Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<Frame, Cause.Done>();
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(() => host.webSocket(`${socketOrigin}/socket`, { headers: { [clientHeader]: "1" } })),
+      (held) => Effect.sync(() => held.close()),
+    );
+    socket.addEventListener("open", () => socket.send(JSON.stringify({ hello })));
+    socket.addEventListener("message", ({ data }) => Queue.offerUnsafe(frames, Schema.decodeUnknownSync(Frame)(data)));
+    for (const end of ["close", "error"]) socket.addEventListener(end, () => Queue.endUnsafe(frames));
+    return { frames, send: (frame: Schema.Json) => Effect.sync(() => socket.send(JSON.stringify(frame))) };
+  });
+
+const saved = (host: Host) => Effect.map(host.store.get(sessionKey), Option.map((bytes) => Schema.decodeUnknownSync(Session)(new TextDecoder().decode(bytes))));
+
+const place: StepPlace = { device: "other_device", destination: "Linked devices", action: "Confirm this device", outcome: "This step ends by itself" };
+
+const signIn = (host: Host, attempt: SignIn): Effect.Effect<ProvenIdentity, BridgeFailure | WaitEnded, Scope.Scope> =>
+  Effect.gen(function* () {
+    const known = Option.getOrUndefined(yield* saved(host));
+    const { frames, send } = yield* opened(host, { token: known?.token ?? null, after: null, signsIn: true });
+    const stopped = yield* Deferred.make<never, WaitEnded>();
+    const offered = <A>(step: Effect.Effect<A, WaitEnded>) => step.pipe(Effect.catchTag("WaitEnded", (ended) => (ended.cause === "replaced" ? Effect.void : Deferred.fail(stopped, ended))), Effect.forkScoped({ startImmediately: true }));
+    let asked: string | undefined;
+    const next = Queue.take(frames).pipe(Effect.catch(() => Effect.fail(away("signIn"))));
+    for (;;) {
+      const frame = yield* Effect.raceFirst(next, Deferred.await(stopped));
+      if ("welcome" in frame) continue;
+      const { happening, number } = frame;
+      switch (happening._tag) {
+        case "CodeShown": {
+          const { scan, type, until } = happening;
+          const code = scan === undefined ? { text: type ?? "" } : { qr: scan, ...(type === undefined ? {} : { text: type }) };
+          yield* offered(attempt.offer({ _tag: "Display", place, code, ...(until === undefined ? {} : { expiresAt: instant(until) }) }));
+          break;
+        }
+        case "SecretAsked": {
+          const { secret, unlocks } = happening;
+          const fields: readonly [InputField] = [{ name: secret, label: secret, secret: true }];
+          const step = { place, fields, ...(asked === secret ? { refused: true as const } : {}) };
+          asked = secret;
+          const answered = (answer: Readonly<Record<string, Redacted.Redacted<string>>>) => send({ secrets: Object.fromEntries(Object.entries(answer).map(([name, value]) => [name, Secret.value(value)])) });
+          yield* offered(Effect.flatMap(attempt.offer({ _tag: unlocks === true ? "Unlock" : "Input", ...step }), answered));
+          break;
+        }
+        case "SignInRefused":
+          yield* send({ took: number });
+          return yield* failure("signIn", new ChatError.Unauthenticated({ detail: happening.why }));
+        case "SignedIn": {
+          const { space, who, name, token } = happening;
+          yield* host.store.transact([sessionKey], () => ({ set: savedSession({ token, who }), result: undefined }));
+          yield* send({ took: number });
+          return { authority: space, subject: who, ...(name === undefined ? {} : { displayName: name }) };
+        }
+        default:
+      }
+      yield* send({ took: number });
+    }
+  });
+
+type Known = { readonly host: Host; readonly mine: Set<string> };
+
+const addressIn = ({ binding }: Host, chat: string): ThreadAddress => ({ platform, account: binding.account, id: ThreadId.make(chat) });
+
+const mentionsOf = ({ mine }: Known, text: string, marks: ReadonlyArray<Mark> = []) => validMentions(text, marks.map(({ who, start, end }) => ({ kind: "user", id: who, start, end, isSelf: mine.has(who) })));
+
+const messageOf = (known: Known, { chat, id, at, from, name, mine, text = "", marks, answers, files = [], hides, until }: Sent): Message => {
+  const shown = { id: MessageId.make(id), thread: addressIn(known.host, chat), timestamp: instant(at) };
+  if (hides === "timer") return { ...shown, contentState: "expiring", ...(until === undefined ? {} : { expiresAt: instant(until) }) };
+  if (hides !== undefined) return { ...shown, contentState: hides === "once" ? "view_once" : "withheld" };
+  const isSelf = mine ?? (from === undefined ? null : known.mine.has(from));
+  return {
+    ...shown,
+    contentState: "normal",
+    author: { id: from === undefined ? null : PersonId.make(from), ...(name === undefined ? {} : { name }), isSelf },
+    text,
+    mentions: mentionsOf(known, text, marks),
+    ...(answers === undefined ? {} : { replyTo: { messageId: answers } }),
+    attachments: files,
+  };
+};
+
+const threadOf = (known: Known, { chat, kind, name, topic, under }: Extract<Happening, { readonly _tag: "ChatSeen" }>): ThreadInfo => ({
+  thread: addressIn(known.host, chat),
+  kind,
+  ...(name === undefined ? {} : { name }),
+  ...(topic === undefined ? {} : { topic }),
+  ...(under === undefined ? {} : { parent: { kind: under.kind, id: ThreadId.make(under.id) } }),
+});
+
+const occurred = ({ event, at }: { readonly event?: string; readonly at?: string }) => ({ ...(event === undefined ? {} : { occurrence: OccurrenceId.make(event) }), ...(at === undefined ? {} : { timestamp: instant(at) }) });
+
+const emptied = (known: Known, happening: Extract<Happening, { readonly _tag: "ChatEmptied" | "ChatGone" }>) => ({ ...occurred(happening), thread: addressIn(known.host, happening.chat), ...(happening.upTo === undefined ? {} : { lastMessageAt: instant(happening.upTo) }) });
+
+const changeOf = (known: Known, happening: Happening): Change | undefined => {
+  switch (happening._tag) {
+    case "MessageSent":
+      return { _tag: "MessageCreated", ...occurred({ ...happening }), message: messageOf(known, happening.message) };
+    case "MessageChanged":
+      return { _tag: "MessageEdited", ...occurred(happening), thread: addressIn(known.host, happening.chat), messageId: MessageId.make(happening.id), content: { text: happening.text, mentions: mentionsOf(known, happening.text, happening.marks) } };
+    case "MessageGone":
+      return { _tag: "MessageDeleted", ...occurred(happening), ...(happening.chat === undefined ? {} : { thread: addressIn(known.host, happening.chat) }), messageId: MessageId.make(happening.id) };
+    case "Reacted": {
+      const reaction = { ...occurred(happening), thread: addressIn(known.host, happening.chat), messageId: MessageId.make(happening.id), userId: PersonId.make(happening.who) };
+      return happening.sign === null ? { _tag: "ReactionRemoved", ...reaction } : { _tag: "ReactionAdded", ...reaction, emoji: happening.sign };
+    }
+    case "ChatSeen":
+      return { _tag: "ThreadUpdated", ...occurred({ ...happening }), info: threadOf(known, happening) };
+    case "ChatEmptied":
+      return { _tag: "ThreadCleared", ...emptied(known, happening), ...(happening.keepsStarred === undefined ? {} : { keepsStarred: happening.keepsStarred }) };
+    case "ChatGone":
+      return { _tag: "ThreadDeleted", ...emptied(known, happening) };
+    case "PersonSeen": {
+      const { who, name, handle, mine } = happening;
+      return { _tag: "PersonUpdated", ...occurred({ ...happening }), person: { id: PersonId.make(who), ...(name === undefined ? {} : { name }), ...(handle === undefined ? {} : { handle }), isSelf: mine ?? known.mine.has(who) } };
+    }
+    case "RowSeen":
+      return { _tag: "RowObserved", ...occurred({ ...happening }), entity: happening.kind, key: happening.key, row: happening.fields };
+    case "RowGone":
+      return { _tag: "RowRemoved", ...occurred({ ...happening }), entity: happening.kind, key: happening.key };
+    default:
+      return undefined;
+  }
+};
+
+const aliasOf = ({ kind, old, now, learned: evidence }: Extract<Happening, { readonly _tag: "SameAs" }>): Alias => {
+  switch (kind) {
+    case "person":
+      return { kind, from: PersonId.make(old), to: PersonId.make(now), evidence };
+    case "thread":
+      return { kind, from: ThreadId.make(old), to: ThreadId.make(now), evidence };
+    case "message":
+      return { kind, from: MessageId.make(old), to: MessageId.make(now), evidence };
+  }
+};
+
+const requestOf = (request: string | undefined) => (request === undefined ? {} : { request: HistoryRequestId.make(request) });
+
+const eventOf = (known: Known, happening: Happening, again: boolean, checkpoint?: Checkpoint): BridgeEvent | undefined => {
+  const change = changeOf(known, happening);
+  if (change !== undefined) return { _tag: "Batch", source: again ? "repair" : "live", changes: [change], ...(checkpoint === undefined ? {} : { checkpoint }) };
+  switch (happening._tag) {
+    case "HistoryPushed":
+      return { _tag: "Batch", source: "history", ...requestOf(happening.request), changes: happening.messages.map((message) => ({ _tag: "MessageCreated", message: messageOf(known, message) })) };
+    case "HistoryEnded":
+      return { _tag: "HistoryDone", ...requestOf(happening.request), more: happening.more };
+    case "SameAs":
+      if (known.mine.has(happening.old)) known.mine.add(happening.now);
+      return { _tag: "AliasFound", alias: aliasOf(happening) };
+    case "Receipt": {
+      const { chat, id, who, state, at, andBefore } = happening;
+      return { _tag: "PostUpdated", update: { thread: addressIn(known.host, chat), messageId: MessageId.make(id), state, ...(who === undefined ? {} : { recipient: PersonId.make(who) }), ...(at === undefined ? {} : { timestamp: instant(at) }), ...(andBefore === undefined ? {} : { upTo: andBefore }) } };
+    }
+    case "EventsMissed": {
+      const { chat, from, to } = happening;
+      return { _tag: "SyncGap", source: "repair", changeKinds: ["MessageCreated"], ...(chat === undefined ? {} : { thread: addressIn(known.host, chat) }), ...(from === undefined || to === undefined ? {} : { range: { from: Position.make(from), to: Position.make(to) } }) };
+    }
+    case "Paused":
+      return { _tag: "Health", state: "rate_limited", ...(happening.until === undefined ? {} : { until: instant(happening.until) }) };
+    case "SessionEnded":
+      return { _tag: "Health", state: happening.why };
+    default:
+      return undefined;
+  }
+};
+
+const Older = Schema.Union([Schema.Struct({ later: Schema.Literal(true) }), Schema.Struct({ messages: Schema.Array(Sent), reached: Schema.NullOr(Schema.String), more: Schema.Boolean })]);
+
+const Accepted = Schema.Struct({ id: Schema.optionalKey(Schema.String), at: Schema.optionalKey(Schema.String), reference: Schema.optionalKey(Schema.String) });
+
+const reasonOf = (response: Response): ChatError.ChatErrorReason => {
+  if (response.status === 401) return new ChatError.Unauthenticated({});
+  if (response.status === 403) return new ChatError.Forbidden({});
+  if (response.status === 404) return new ChatError.NotFound({});
+  if (response.status === 429) return new ChatError.RateLimited({ retryAfter: Duration.seconds(Number(response.headers.get("retry-after"))) });
+  return new ChatError.InvalidResponse({});
+};
+
+const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Effect<Connection, BridgeFailure, Scope.Scope> =>
+  Effect.gen(function* () {
+    const session = Option.getOrUndefined(yield* saved(host));
+    if (session === undefined) return yield* failure("connect", new ChatError.Unauthenticated({}));
+    let { token } = session;
+    const { who } = session;
+    const known: Known = { host, mine: new Set([who]) };
+    let isUp = true;
+    let reached = checkpoints.find((checkpoint) => checkpoint.scope === "account" && checkpoint.epoch === epoch)?.value ?? null;
+    const events = yield* Queue.unbounded<BridgeEvent>();
+    const report = (event: BridgeEvent) => Effect.asVoid(Queue.offer(events, event));
+
+    const call = (path: string, body?: Schema.Json) => host.fetch(`${callOrigin}${path}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: token }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+    const read = <A>(op: string, schema: Schema.Codec<A, unknown>, path: string, body?: Schema.Json) =>
+      Effect.gen(function* () {
+        const response = yield* Effect.tryPromise({ try: () => call(path, body), catch: () => away(op) });
+        if (!response.ok) return yield* failure(op, reasonOf(response));
+        const json = yield* Effect.tryPromise({ try: (): Promise<unknown> => response.json(), catch: () => failure(op, new ChatError.InvalidResponse({})) });
+        return yield* Schema.decodeUnknownEffect(schema)(json).pipe(Effect.mapError(() => failure(op, new ChatError.InvalidResponse({}))));
+      });
+
+    const renewed = Effect.gen(function* () {
+      yield* host.store.transact([renewalKey], () => ({ set: new Map([[renewalKey, new Uint8Array([1])]]), result: undefined }));
+      const answer = yield* Effect.option(read("renew", Schema.Struct({ token: Schema.String }), "/renew", { token }));
+      if (Option.isNone(answer)) return;
+      yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token: answer.value.token, who }), remove: [renewalKey], result: undefined }));
+      token = answer.value.token;
+    });
+
+    const checkpointOf = (happening: Happening): Checkpoint | undefined => {
+      if (!("place" in happening) || happening.place === undefined) return undefined;
+      const checkpoint = { scope: "account", epoch, after: reached, value: happening.place };
+      reached = happening.place;
+      return checkpoint;
+    };
+
+    const listen = Effect.gen(function* () {
+      const { frames, send } = yield* opened(host, { token, after: reached, signsIn: false });
+      for (;;) {
+        const taken = yield* Effect.option(Queue.take(frames));
+        if (Option.isNone(taken)) return "lost" as const;
+        const frame = taken.value;
+        if ("welcome" in frame) {
+          yield* host.store.transact([renewalKey], () => ({ remove: [renewalKey], result: undefined }));
+          isUp = true;
+          yield* report({ _tag: "Health", state: "ready" });
+          continue;
+        }
+        const { happening, number, again = false } = frame;
+        if (happening._tag === "TokenEnds") yield* renewed;
+        const event = eventOf(known, happening, again, checkpointOf(happening));
+        if (event !== undefined) yield* report(event);
+        yield* send({ took: number });
+        if (happening._tag === "SessionEnded") return "over" as const;
+      }
+    }).pipe(Effect.scoped);
+
+    yield* Effect.gen(function* () {
+      while ((yield* listen) === "lost") {
+        if (isUp) yield* report({ _tag: "Health", state: "disconnected" });
+        isUp = false;
+        yield* Effect.sleep("20 millis");
+      }
+    }).pipe(Effect.catch((error) => Effect.die(error)), Effect.forkScoped);
+
+    const history = ({ id, thread, direction, from, limit }: HistoryRequest): Effect.Effect<HistoryAnswer, BridgeFailure> =>
+      Effect.gen(function* () {
+        if (direction === "forward") return yield* failure("history", new ChatError.InvalidRequest({}));
+        const before = from === undefined ? null : typeof from === "string" ? from : from.messageId;
+        const older = yield* read("history", Older, "/older", { request: id, chat: thread.id, before, limit });
+        if ("later" in older) return { _tag: "Pending", request: id };
+        return { _tag: "Page", rows: older.messages.map((message) => messageOf(known, message)), ...(older.reached === null ? {} : { reached: Position.make(older.reached) }), more: older.more ? "yes" : "no" };
+      });
+
+    const write = (path: string, id: WriteRequestId, thread: ThreadAddress, body: Schema.JsonObject): Effect.Effect<WriteOutcome> =>
+      Effect.gen(function* () {
+        const response = yield* Effect.tryPromise(() => call(path, { ...body, key: id, chat: thread.id }));
+        if (!response.ok) return { _tag: "Rejected", request: id, reason: reasonOf(response) } as const;
+        const accepted = Schema.decodeUnknownSync(Accepted)(yield* Effect.tryPromise((): Promise<unknown> => response.json()));
+        if (accepted.id !== undefined && accepted.at !== undefined) yield* report({ _tag: "PostLinked", request: id, posted: { id: MessageId.make(accepted.id), thread, timestamp: instant(accepted.at) } });
+        return { _tag: "Submitted", request: id, ...(accepted.reference === undefined ? {} : { reference: accepted.reference }) } as const;
+      }).pipe(Effect.catchCause(() => Effect.succeed({ _tag: "Unknown", request: id } as const)));
+
+    const download = ({ attachment, maxBytes }: DownloadRequest): Stream.Stream<Uint8Array, BridgeFailure | DownloadStopped> =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const address = yield* read("download", Schema.String, `/file?id=${encodeURIComponent(attachment.id)}`);
+          const response = yield* Effect.tryPromise({ try: () => host.fetch(address), catch: () => failure("download", new ChatError.Forbidden({})) });
+          if (!response.ok || response.body === null) return yield* failure("download", reasonOf(response));
+          const { body } = response;
+          return Stream.fromReadableStream({ evaluate: () => body, onError: () => away("download") });
+        }),
+      ).pipe(bounded({ maxBytes, attachment }));
+
+    const ChatSeen = Schema.Struct({ chat: Schema.String, kind: Schema.Literals(["channel", "thread", "direct"]), name: Schema.optionalKey(Schema.String), topic: Schema.optionalKey(Schema.String), under: Schema.optionalKey(Schema.Struct({ kind: Schema.Literals(["space", "thread"]), id: Schema.String })) });
+
+    return {
+      events: Stream.fromQueue(events),
+      history,
+      post: ({ id, thread, content }) => write("/send", id, thread, { text: content.text }),
+      edit: ({ id, thread, messageId, content }) => write("/edit", id, thread, { id: messageId, text: content.text }),
+      delete: ({ id, thread, messageId, scope }) => write("/delete", id, thread, { id: messageId, scope }),
+      fetchMessage: (_, messageId) => Effect.map(read("fetchMessage", Sent, `/message?id=${encodeURIComponent(messageId)}`), (sent) => messageOf(known, sent)),
+      download,
+      getThread: ({ id }) => Effect.map(read("getThread", ChatSeen, `/chat?id=${encodeURIComponent(id)}`), (chat) => threadOf(known, { _tag: "ChatSeen", ...chat })),
+      operations: { list_rooms: { effect: "read", run: () => read("list_rooms", Schema.Json, "/ask?operation=list_rooms") } },
+    };
+  });
+
+export const chatBridge: Bridge = defineBridge({ capabilities, signIn, connect });
