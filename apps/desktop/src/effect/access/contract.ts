@@ -1,4 +1,4 @@
-import type { AccountList, GrantSave, LocalPrincipal, Principal } from "@ownmcp/contracts/grant";
+import { type AccountList, type GrantSave, LocalPrincipal, type Principal } from "@ownmcp/contracts/grant";
 import { Effect, Schema } from "effect";
 import { confirmAccounts } from "$lib/drafts.ts";
 import { engine } from "$lib/shell.ts";
@@ -10,16 +10,24 @@ export const stdio = (profile: string): LocalPrincipal => ({ entry: "stdio", pro
 
 export const desktop: LocalPrincipal = { entry: "desktop" };
 
-const integrationPage = (principal: LocalPrincipal, integration: string): string => {
+export const Holder = Schema.Union([...LocalPrincipal.members, Schema.Struct({ entry: Schema.Literal("registration"), clientId: Schema.String })]);
+
+export type Holder = typeof Holder.Type;
+
+export const registration = (clientId: string): Holder => ({ entry: "registration", clientId });
+
+const integrationPage = (principal: Principal, integration: string): string => {
   switch (principal.entry) {
     case "stdio":
       return AppRoute.AssistantIntegration.href({ params: { id: principal.profile, integration } });
     case "desktop":
       return AppRoute.AccessIntegration.href({ params: { integration } });
+    case "tailscale":
+      return AppRoute.RegistrationIntegration.href({ params: { registration: principal.clientId, integration } });
   }
 };
 
-export const integrationHref = (principal: LocalPrincipal, row: { readonly slug: string; readonly selector: string }) => `${integrationPage(principal, row.slug)}?account=${encodeURIComponent(row.selector)}`;
+export const integrationHref = (principal: Principal, row: { readonly slug: string; readonly selector: string }) => `${integrationPage(principal, row.slug)}?account=${encodeURIComponent(row.selector)}`;
 
 export const readAccess = (principal: Principal) => Effect.scoped(Effect.flatMap(engine, (client) => client["client access"]({ principal })));
 

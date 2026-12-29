@@ -103,7 +103,7 @@ const look = (profile: string | null) =>
       Effect.flatMap(engine, (client) =>
         Effect.gen(function* () {
           const { clients: found } = yield* client["client detect"]({});
-          const { profiles } = yield* client["client list"]({});
+          const { profiles } = yield* client["client list"]({ profilesOnly: true });
           const { clients: setup } = yield* client["client setup"]({});
           return { found, profiles, setup };
         }),

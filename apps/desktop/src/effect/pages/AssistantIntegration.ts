@@ -1,17 +1,20 @@
-import { ClientProfile } from "@ownmcp/actions/registry";
+import { ClientProfile, ClientRegistration, RegistrationsUnread } from "@ownmcp/actions/registry";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { GrantAccess, GrantSave, type IntegrationAction, LocalPrincipal } from "@ownmcp/contracts/grant";
+import { GrantAccess, GrantSave, type IntegrationAction } from "@ownmcp/contracts/grant";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { actionOf, commonOrigin, matches, ownOrigins, siteOf, touches } from "../access/actions.ts";
 import { AccountChips, revealChip } from "../access/chips.ts";
-import { desktopCopy } from "../access/copy.ts";
+import { Holder } from "../access/contract.ts";
 import { type Account, type Action, cycle, type Draft, dirty, keyOf, levelLine, mixedReason, payload, saveNote, start, stateOf } from "../access/draft.ts";
 import { accessReads, accountsOf, Changed, changedLine, DraftModel, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
 import { collectiveState, type Group, type SectionLevel, sectionLevel, sectionsOf, setSection } from "../access/sections.ts";
 import { nameOf } from "../assistant-programs.ts";
 import { failureText, places } from "../catalog.ts";
+import { readRegistration, RegistrationRead } from "../registration-reads.ts";
+import { principalOf } from "../registration-state.ts";
+import { LoadingLine, StateNotice, UnreadNotice } from "../registration-view.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { Checkbox } from "../ui/checkbox.ts";
@@ -20,9 +23,9 @@ import { LockIcon, SearchIcon, XIcon } from "../ui/icons.ts";
 import { Input } from "../ui/input.ts";
 import { Select } from "../ui/select.ts";
 import { cn } from "../ui/utils.ts";
-import { holderOf, profileOf } from "./Assistant.ts";
+import { kindOf, profileOf } from "./Assistant.ts";
 import { waitingOrFailure } from "./lines.ts";
-import { rereading } from "./reads.ts";
+import { rereading, rereadingAside } from "./reads.ts";
 
 const Side = Schema.Literals(["read", "write"]);
 
@@ -30,6 +33,7 @@ type Side = typeof Side.Type;
 
 const IntegrationMessage = UiSchema.TaggedEnum({
   Read: { profile: ClientProfile },
+  ReadRegistration: { read: RegistrationRead, at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String) },
   AccessRead: { snapshot: Snapshot },
   AccessFailed: { failure: Schema.NullOr(Schema.String) },
@@ -104,9 +108,12 @@ const band = "bg-muted/50 flex items-center gap-3 border-t px-4 py-3";
 
 export const AssistantIntegrationNoDeps = Html.component({
   name: "AssistantIntegration",
-  props: Schema.Struct({ principal: LocalPrincipal, integration: Schema.String, account: Schema.NullOr(Schema.String), waiting: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({ holder: Holder, integration: Schema.String, account: Schema.NullOr(Schema.String), waiting: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({
     profile: Schema.NullOr(ClientProfile),
+    registration: Schema.NullOr(ClientRegistration),
+    listUnread: Schema.NullOr(RegistrationsUnread),
+    now: Schema.Number,
     unread: Schema.NullOr(Schema.String),
     access: Schema.NullOr(AccessView),
     accessFailure: Schema.NullOr(Schema.String),
@@ -118,15 +125,16 @@ export const AssistantIntegrationNoDeps = Html.component({
   message: IntegrationMessage,
   events: IntegrationEvents,
 }).make({
-  init: () => ({ profile: null, unread: null, access: null, accessFailure: null, accessUnread: null, saving: false, query: "", open: null }),
+  init: () => ({ profile: null, registration: null, listUnread: null, now: 0, unread: null, access: null, accessFailure: null, accessUnread: null, saving: false, query: "", open: null }),
   update: ($, message) => {
     const access = $.model.access;
     const { integration } = $.props;
     const label = (next: AccessView | null) => next?.offered[integration]?.label ?? null;
-    const { app } = holderOf($.props.principal);
-    const holder = (profile: ClientProfile | null) => (app !== null ? app.title : profile === null ? null : nameOf(profile));
-    const named = (profile: ClientProfile | null, next: AccessView | null) => {
-      const title = holder(profile);
+    const kind = kindOf($.props.holder);
+    const titleOf = (held: ClientProfile | ClientRegistration | null) => (kind.kind === "app" ? kind.app.title : held === null ? null : "clientId" in held ? held.name : nameOf(held));
+    const holder = $.model.profile ?? $.model.registration;
+    const named = (held: ClientProfile | ClientRegistration | null, next: AccessView | null) => {
+      const title = titleOf(held);
       return IntegrationEvents.Named({ label: title === null ? null : `${title} / ${label(next) ?? integration}` });
     };
     const edit = (change: (draft: Draft, accounts: ReadonlyArray<Account>) => Draft) =>
@@ -139,15 +147,20 @@ export const AssistantIntegrationNoDeps = Html.component({
         const evolved = $.evolve({ profile, unread: null });
         return access === null && $.model.accessUnread === null ? evolved : evolved.emit(named(profile, access));
       },
-      Failed: ({ failure }) => $.evolve({ unread: failure }).emit(named($.model.profile, access)),
+      ReadRegistration: ({ read, at }) => {
+        const registration = "unread" in read ? $.model.registration : read.registration;
+        const evolved = $.evolve({ registration, listUnread: "unread" in read ? read.unread : null, unread: null, now: at });
+        return "registration" in read && access === null && $.model.accessUnread === null && principalOf(read.registration) !== null ? evolved : evolved.emit(named(registration, access));
+      },
+      Failed: ({ failure }) => $.evolve({ unread: failure }).emit(named(holder, access)),
       AccessRead: ({ snapshot }) => {
         const next = refreshed(snapshot);
         const evolved = $.evolve({ access: next, accessFailure: null, accessUnread: null });
-        return holder($.model.profile) !== null && (access === null || label(access) !== label(next)) ? evolved.emit(named($.model.profile, next)) : evolved;
+        return titleOf(holder) !== null && (access === null || label(access) !== label(next)) ? evolved.emit(named(holder, next)) : evolved;
       },
       AccessFailed: ({ failure }) => {
         const evolved = $.evolve({ accessUnread: failure });
-        return holder($.model.profile) !== null && access === null ? evolved.emit(named($.model.profile, access)) : evolved;
+        return titleOf(holder) !== null && access === null ? evolved.emit(named(holder, access)) : evolved;
       },
       PickedAccount: ({ key, checked }) =>
         edit((draft, accounts) => {
@@ -168,33 +181,54 @@ export const AssistantIntegrationNoDeps = Html.component({
         $.evolve({ saving: false, accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess), accessUnread: null, access: snapshot === null ? access : refreshed(snapshot) }),
     });
   },
-  subscriptions: ({ props: { principal } }) => {
-    const { id, place } = holderOf(principal);
+  subscriptions: ({ props: { holder }, model: { registration } }) => {
+    const held = kindOf(holder);
+    const { id, place } = held;
+    const principal = held.kind === "registration" ? registration && principalOf(registration) : held.principal;
     return [
-      ...(id === null
-        ? []
-        : [
+      ...(held.kind === "profile"
+        ? [
             Subscription.make(
               `profile ${id}`,
               rereading(profileOf(id), place).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.Failed(read) : IntegrationMessage.Read({ profile: read.answer })))),
             ),
+          ]
+        : []),
+      ...(held.kind === "registration"
+        ? [
+            Subscription.make(
+              `registration ${id}`,
+              rereadingAside(readRegistration(id), place).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.Failed(read) : IntegrationMessage.ReadRegistration({ read: read.answer, at: read.at })))),
+            ),
+          ]
+        : []),
+      ...(principal === null
+        ? []
+        : [
+            Subscription.make(
+              `access ${id}`,
+              accessReads(principal, place).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.AccessFailed(read) : IntegrationMessage.AccessRead({ snapshot: read.answer })))),
+            ),
           ]),
-      Subscription.make(
-        `access ${id ?? principal.entry}`,
-        accessReads(principal, place).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.AccessFailed(read) : IntegrationMessage.AccessRead({ snapshot: read.answer })))),
-      ),
     ];
   },
   view: (h, model) => {
-    const { principal, integration, waiting } = h.props;
-    const access = model.access;
-    const holder = holderOf(principal);
+    const { integration, waiting } = h.props;
+    const { registration, listUnread } = model;
+    const held = kindOf(h.props.holder);
+    const closed = registration !== null && principalOf(registration) === null;
+    const access = closed ? null : model.access;
     const offering = access?.offered[integration];
     const refusal = access?.refused[integration];
-    const failure = model.unread ?? model.accessUnread ?? model.accessFailure ?? (refusal === undefined ? null : failureText(refusal, holder.place));
+    const failure = model.unread ?? (listUnread === null ? model.accessUnread : null) ?? model.accessFailure ?? (refusal === undefined ? null : failureText(refusal, held.place));
     const alert = waitingOrFailure(h, { loaded: access !== null, waiting, failure });
-    if (access === null || offering === undefined) return h.div.class("contents").children(alert);
-    const assistant = holder.app !== null ? holder.app.lead : nameOf(model.profile ?? { id: holder.id });
+    const notices = [
+      held.kind === "registration" && registration === null && listUnread === null && model.unread === null && waiting === null ? LoadingLine(h) : null,
+      listUnread === null ? null : UnreadNotice(h, { unread: listUnread, waits: waiting !== null }),
+      registration === null ? null : StateNotice(h, registration, model.now),
+    ];
+    if (access === null || offering === undefined) return h.div.class("contents").children(...notices, alert);
+    const assistant = held.kind === "app" ? held.app.lead : held.kind === "registration" ? "This assistant" : nameOf(model.profile ?? { id: held.id });
     const accounts = ownAccounts(access.accounts, integration);
     const draft = access.draft;
     const actions = offering.actions.map((action) => actionOf(integration, action));
@@ -279,6 +313,7 @@ export const AssistantIntegrationNoDeps = Html.component({
     };
 
     return h.div.class("contents").children(
+      ...notices,
       h.div.key("identity").class("flex flex-col gap-3 md:flex-row md:items-start").children(
         h.div.class("flex min-w-0 grow flex-col").children(
           h.h2.class("text-xl leading-7 font-semibold wrap-break-word").children(offering.label),

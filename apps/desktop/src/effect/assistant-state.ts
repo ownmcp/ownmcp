@@ -80,5 +80,5 @@ const isProgram = (id: string): id is LocalClientId => shownPrograms.some((progr
 export const clientOf = (profile: ListedProfile, setup: ReadonlyArray<Registered>): LocalClientId | null => heldBy(profile, setup)[0]?.client ?? [...(profile.programs ?? []), profile.id].find(isProgram) ?? null;
 
 export const readAssistants = Effect.scoped(
-  Effect.flatMap(engine, (client) => Effect.flatMap(client["client list"]({}), ({ profiles }) => Effect.map(client["client setup"]({}), ({ clients }) => ({ profiles, setup: clients })))),
+  Effect.flatMap(engine, (client) => Effect.flatMap(client["client list"]({ profilesOnly: true }), ({ profiles }) => Effect.map(client["client setup"]({}), ({ clients }) => ({ profiles, setup: clients })))),
 );

@@ -69,7 +69,7 @@ const DisconnectMessage = UiSchema.TaggedEnum({
 
 const DisconnectEvents = UiSchema.TaggedEnum({ Ended: {}, Dismissed: {}, Closed: {} });
 
-const facts = <Msg>(h: Html.H<Msg>, label: string, rows: ReadonlyArray<readonly [string, string]>) =>
+export const facts = <Msg>(h: Html.H<Msg>, label: string, rows: ReadonlyArray<readonly [string, string]>) =>
   DialogBody(
     h,
     { key: "facts", label },
