@@ -17,6 +17,8 @@ describe("the route map", () => {
     expect(parsed("/accounts")?._tag).toBe("Accounts");
     expect(parsed("/accounts/a%2Fb")).toEqual(AppRoute.Account({ params: { selector: "a/b" } }));
     expect(parsed("/assistants")?._tag).toBe("Assistants");
+    expect(parsed("/assistants/abcdefghijklmnopqrstuv")).toEqual(AppRoute.Registration({ params: { registration: "abcdefghijklmnopqrstuv" } }));
+    expect(parsed("/assistants/abcdefghijklmnopqrstuv/linkedin?account=alex-morgan")).toEqual(AppRoute.RegistrationIntegration({ params: { registration: "abcdefghijklmnopqrstuv", integration: "linkedin" } }));
     expect(parsed("/assistant/default")).toEqual(AppRoute.Assistant({ params: { id: "default" } }));
     expect(parsed("/assistant/default/linkedin?account=alex-morgan")).toEqual(AppRoute.AssistantIntegration({ params: { id: "default", integration: "linkedin" } }));
     expect(parsed("/integration/mail%20box")).toEqual(AppRoute.Integration({ params: { id: "mail box" } }));

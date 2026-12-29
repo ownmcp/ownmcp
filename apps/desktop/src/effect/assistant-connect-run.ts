@@ -40,7 +40,7 @@ const connecting = ({ client, confirmed, profile }: Schema.Struct<typeof args>["
     Effect.flatMap(engine, (session) =>
       Effect.gen(function* () {
         const named = confirmed?.id ?? profile;
-        const { profiles } = yield* session["client list"]({});
+        const { profiles } = yield* session["client list"]({ profilesOnly: true });
         const result = yield* session["client connect"]({ client, others: confirmed !== null, ...(named === null ? {} : { profile: named }) });
         const connected = ("profile" in result ? result.profile : undefined) ?? named ?? programOf(client).id;
         const handed = isExtension(result) ? yield* openBundleInClaude : null;

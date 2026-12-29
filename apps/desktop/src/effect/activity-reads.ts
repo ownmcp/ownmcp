@@ -218,7 +218,7 @@ const listChanges = (account: string) =>
 
 const listDevice = Effect.map(asked((client) => client["activity device"]({})), ({ attempts }) => attempts);
 
-const listProfiles = Effect.map(asked((client) => client["client list"]({})), ({ profiles }) => profiles);
+const listProfiles = Effect.map(asked((client) => client["client list"]({ profilesOnly: true })), ({ profiles }) => profiles);
 
 const orNone = <A>(effect: Effect.Effect<ReadonlyArray<A>, CatalogError>) => Effect.orElseSucceed(effect, (): ReadonlyArray<A> => []);
 

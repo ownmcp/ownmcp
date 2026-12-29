@@ -6,7 +6,7 @@ import { closing, minute, waitingText } from "$lib/current.ts";
 import { type Delivery, followLinks, pace } from "$lib/links.ts";
 import { mac } from "$lib/platform.ts";
 import { deviceName, enginePhases, linksApplied, listenForLinks, shown } from "$lib/shell.ts";
-import { desktop, stdio } from "./access/contract.ts";
+import { desktop, registration, stdio } from "./access/contract.ts";
 import { desktopCopy } from "./access/copy.ts";
 import { accountCopy } from "./account-copy.ts";
 import { change, known as knowns, now, readAccounts } from "./accounts.ts";
@@ -34,6 +34,7 @@ import { PrivateNetwork } from "./pages/PrivateNetwork.ts";
 import { Settings } from "./pages/Settings.ts";
 import { Storage } from "./pages/Storage.ts";
 import { Tool } from "./pages/Tool.ts";
+import { removeLabel } from "./registration-remove.ts";
 import { menuStep, RemovalStep } from "./removal.ts";
 import { AppRoute, home, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
@@ -92,6 +93,9 @@ const AppMessage = UiSchema.TaggedEnum({
   AskedDisconnect: { client: ConnectRequest.fields.client },
   EndedDisconnect: {},
   DismissedDisconnect: {},
+  AskedRemove: {},
+  DismissedRemove: {},
+  EndedRemove: {},
   ChangedDisconnections: { disconnections: Schema.Array(Running) },
 });
 
@@ -143,7 +147,14 @@ class LeaveUnknownAccount extends Command.Service<LeaveUnknownAccount>()("ownmcp
   );
 }
 
-const named = (route: AppRoute) => route._tag === "Account" || route._tag === "Assistant" || route._tag === "AssistantIntegration" || route._tag === "AccessIntegration";
+const named = (route: AppRoute) => route._tag === "Account" || route._tag === "Assistant" || route._tag === "AssistantIntegration" || route._tag === "Registration" || route._tag === "RegistrationIntegration" || route._tag === "AccessIntegration";
+
+const assistantEvents = {
+  Named: ({ label, leaves }: Parameters<typeof AppMessage.NamedAssistant>[0]) => AppMessage.NamedAssistant({ label, leaves }),
+  AskedConnect: ({ client, profile }: Parameters<typeof AppMessage.AskedConnectAgain>[0]) => AppMessage.AskedConnectAgain({ client, profile }),
+  DismissedRemove: () => AppMessage.DismissedRemove(),
+  Removed: () => AppMessage.EndedRemove(),
+};
 
 const page = () => document.querySelector<HTMLElement>("[data-location]")?.dataset;
 
@@ -254,6 +265,8 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Assistants: () => "Assistants",
     Assistant: () => assistant ?? "Assistant",
     AssistantIntegration: ({ params }) => assistant ?? params.integration,
+    Registration: () => assistant ?? "Assistant",
+    RegistrationIntegration: ({ params }) => assistant ?? params.integration,
     Integration: ({ params }) => params.id,
     Tool: ({ params }) => (inputsOf(location) === undefined ? homeTitle() : params.name),
     Settings: () => "Settings",
@@ -308,6 +321,7 @@ export const App = Html.component({
     leaves: Schema.NullOr(Leaves),
     leaving: Schema.NullOr(ConnectRequest.fields.client),
     asksToLeave: Schema.Boolean,
+    asksToRemove: Schema.Boolean,
     toList: Schema.Boolean,
     disconnections: Schema.Array(Running),
   }),
@@ -337,6 +351,7 @@ export const App = Html.component({
       leaves: null,
       leaving: null,
       asksToLeave: false,
+      asksToRemove: false,
       toList: false,
       disconnections: [],
     };
@@ -348,7 +363,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], renews: null, removal: "closed", choosing: false, leaves: null, asksToLeave: $.model.toList && route._tag === "Assistants", toList: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
+        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], renews: null, removal: "closed", choosing: false, leaves: null, asksToRemove: false, asksToLeave: $.model.toList && route._tag === "Assistants", toList: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -398,6 +413,9 @@ export const App = Html.component({
       },
       EndedDisconnect: () => ($.model.route._tag === "Assistants" ? $ : $.evolve({ toList: true }).run(Navigate.make({ href: AppRoute.Assistants.href(), replace: false }).pipe(Command.asNoop))),
       DismissedDisconnect: () => $.evolve({ asksToLeave: false, toList: false }),
+      AskedRemove: () => $.evolve({ asksToRemove: true }),
+      DismissedRemove: () => $.evolve({ asksToRemove: false }),
+      EndedRemove: () => $.evolve({ asksToRemove: false }).run(Navigate.make({ href: AppRoute.Assistants.href(), replace: true }).pipe(Command.asNoop)),
       ChangedDisconnections: ({ disconnections }) => $.evolve({ disconnections }),
     });
   },
@@ -508,7 +526,7 @@ export const App = Html.component({
                       Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-3.5 shrink-0" }),
                     )
                   : null,
-                h.h1.ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parent !== null ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
+                h.h1.ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parent !== null ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(model.route._tag === "Registration" ? h.bdi.children(title) : title),
                 model.offers.length > 0
                   ? h.div.attr("data-part", "more").class("ml-auto shrink-0").children(
                       AccountPageMenu(h, {
@@ -525,6 +543,9 @@ export const App = Html.component({
                 model.route._tag === "Assistants" && model.hasAssistants
                   ? Button(h, { variant: "outline", size: "sm", class: "ml-auto shrink-0", onPress: AppMessage.AskedConnect() }).attr("aria-haspopup", "dialog").children(Icon(h, PlusIcon), connectLabel)
                   : null,
+                model.route._tag === "Registration" && model.assistant !== null
+                  ? Button(h, { variant: "outline", size: "sm", class: "ml-auto shrink-0", onPress: AppMessage.AskedRemove() }).attr("aria-haspopup", "dialog").children(removeLabel)
+                  : null,
                 leaves !== null && (!leaves.ended || leavingStep !== undefined)
                   ? Button(h, { variant: "outline", size: "sm", class: "ml-auto shrink-0", onPress: AppMessage.AskedDisconnect({ client: leaves.client }) })
                       .attr("aria-haspopup", "dialog")
@@ -540,11 +561,11 @@ export const App = Html.component({
                   Storage: () => Storage(h, { key: "/settings/storage" }),
                   PrivateNetwork: () => PrivateNetwork(h, { key: "/settings/private-network" }),
                   ConnectionDetails: () => ConnectionDetails(h, { key: "/settings/connection-details" }),
-                  Access: () => Assistant(h, { key: location, props: { principal: desktop, waiting, every: minute, connecting } }),
+                  Access: () => Assistant(h, { key: location, props: { holder: desktop, waiting, every: minute, connecting, asksToRemove: false } }),
                   AccessIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
-                      props: { principal: desktop, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
+                      props: { holder: desktop, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
                       onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label, leaves: null }) },
                     }),
                   Apps: () => Launcher(h),
@@ -569,13 +590,25 @@ export const App = Html.component({
                   Assistant: ({ params }) =>
                     Assistant(h, {
                       key: location,
-                      props: { principal: stdio(params.id), waiting, every, connecting },
-                      onEmit: { Named: ({ label, leaves }) => AppMessage.NamedAssistant({ label, leaves }), AskedConnect: ({ client, profile }) => AppMessage.AskedConnectAgain({ client, profile }) },
+                      props: { holder: stdio(params.id), waiting, every, connecting, asksToRemove: false },
+                      onEmit: assistantEvents,
                     }),
                   AssistantIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
-                      props: { principal: stdio(params.id), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
+                      props: { holder: stdio(params.id), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
+                      onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label, leaves: null }) },
+                    }),
+                  Registration: ({ params }) =>
+                    Assistant(h, {
+                      key: location,
+                      props: { holder: registration(params.registration), waiting, every, connecting, asksToRemove: model.asksToRemove },
+                      onEmit: assistantEvents,
+                    }),
+                  RegistrationIntegration: ({ params }) =>
+                    AssistantIntegration(h, {
+                      key: location,
+                      props: { holder: registration(params.registration), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
                       onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label, leaves: null }) },
                     }),
                   Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),

@@ -7,6 +7,7 @@ const pages = [
   { path: "/accounts", name: "Accounts" },
   { path: "/accounts/alex-morgan", name: "Account" },
   { path: "/assistants", name: "Assistants" },
+  { path: "/assistants/abcdefghijklmnopqrstuv", name: "Assistant" },
   { path: "/settings", name: "Settings" },
   { path: "/settings/access", name: "App access" },
   { path: "/settings/storage", name: "Storage" },

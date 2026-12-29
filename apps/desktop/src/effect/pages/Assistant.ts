@@ -1,13 +1,13 @@
 import { ConnectRequest } from "@ownmcp/actions/clients";
-import { ClientProfile, type ClientRegistration } from "@ownmcp/actions/registry";
+import { ClientProfile, ClientRegistration, RegistrationsUnread } from "@ownmcp/actions/registry";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { GrantAccess, GrantSave, Level, LocalPrincipal } from "@ownmcp/contracts/grant";
+import { GrantAccess, GrantSave, Level, type Principal } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
-import { integrationHref } from "../access/contract.ts";
+import { Holder, integrationHref } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, Changed, changedLine, DraftModel, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
@@ -16,13 +16,17 @@ import { nameOf } from "../assistant-programs.ts";
 import { clientOf, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine } from "../assistant-state.ts";
 import { failureText, type Place, places } from "../catalog.ts";
 import { Logo, ProgramLogo } from "../logo.ts";
+import { readRegistration, RegistrationRead } from "../registration-reads.ts";
+import { RemoveQuestion } from "../registration-remove.ts";
+import { pageLine, principalOf } from "../registration-state.ts";
+import { About, LoadingLine, NeutralLogo, StateNotice, UnreadNotice } from "../registration-view.ts";
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
 import { Icon } from "../ui/icon.ts";
 import { AlertCircleIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
 import { waitingOrFailure } from "./lines.ts";
-import { inTurn, type Read, rereading } from "./reads.ts";
+import { inTurn, type Read, rereading, rereadingAside } from "./reads.ts";
 
 const Shown = Schema.Struct({ profile: ListedProfile, standing: Standing, client: Schema.NullOr(ConnectRequest.fields.client) });
 
@@ -34,6 +38,7 @@ const leavesOf = ({ profile, client }: Shown) => (client === null || profile.id 
 
 const AssistantMessage = UiSchema.TaggedEnum({
   Read: { shown: Shown, at: Schema.Number },
+  ReadRegistration: { read: RegistrationRead, at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   Toggled: { desktopControl: Schema.Boolean },
   Grouped: { profile: Schema.NullOr(ClientProfile), failure: Schema.NullOr(Schema.String), at: Schema.Number },
@@ -46,14 +51,18 @@ const AssistantMessage = UiSchema.TaggedEnum({
   Saved: { access: GrantAccess },
   SaveRefused: { error: CatalogError, snapshot: Schema.NullOr(Snapshot) },
   ClickedConnect: { client: ConnectRequest.fields.client },
+  ClosedQuestion: {},
+  Removed: {},
 });
 
 const AssistantEvents = UiSchema.TaggedEnum({
   Named: { label: Schema.NullOr(Schema.String), leaves: Schema.NullOr(Leaves) },
   AskedConnect: { client: ConnectRequest.fields.client, profile: Schema.String },
+  DismissedRemove: {},
+  Removed: {},
 });
 
-const namedIn = (shown: Shown | null) => (shown === null ? { label: null, leaves: null } : { label: nameOf(shown.profile), leaves: leavesOf(shown) });
+const namedIn = (shown: Shown | null, registration: ClientRegistration | null = null) => (shown === null ? { label: registration?.name ?? null, leaves: null } : { label: nameOf(shown.profile), leaves: leavesOf(shown) });
 
 const profileIn = (profiles: ReadonlyArray<ListedProfile>, id: string) => {
   const found = profiles.find((held) => held.id === id);
@@ -62,7 +71,7 @@ const profileIn = (profiles: ReadonlyArray<ListedProfile>, id: string) => {
     : Effect.succeed(found);
 };
 
-export const profileOf = (id: string) => Effect.scoped(Effect.flatMap(engine, (client) => Effect.flatMap(client["client list"]({}), ({ profiles }) => profileIn(profiles, id))));
+export const profileOf = (id: string) => Effect.scoped(Effect.flatMap(engine, (client) => Effect.flatMap(client["client list"]({ profilesOnly: true }), ({ profiles }) => profileIn(profiles, id))));
 
 const shownOf = (id: string) => Effect.flatMap(readAssistants, ({ profiles, setup }) => Effect.map(profileIn(profiles, id), (profile): Shown => ({ profile, standing: standingOf(profile, setup), client: clientOf(profile, setup) })));
 
@@ -91,14 +100,19 @@ class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
   );
 }
 
-type Holder = { readonly id: string; readonly app: null; readonly place: Place } | { readonly id: null; readonly app: typeof desktopCopy; readonly place: Place };
+type Kind =
+  | { readonly kind: "profile"; readonly id: string; readonly principal: Principal; readonly place: Place }
+  | { readonly kind: "app"; readonly id: string; readonly app: typeof desktopCopy; readonly principal: Principal; readonly place: Place }
+  | { readonly kind: "registration"; readonly id: string; readonly place: Place };
 
-export const holderOf = (principal: LocalPrincipal): Holder => {
-  switch (principal.entry) {
+export const kindOf = (holder: Holder): Kind => {
+  switch (holder.entry) {
     case "stdio":
-      return { id: principal.profile, app: null, place: places.assistant };
+      return { kind: "profile", id: holder.profile, principal: holder, place: places.assistant };
     case "desktop":
-      return { id: null, app: desktopCopy, place: places.appAccess };
+      return { kind: "app", id: holder.entry, app: desktopCopy, principal: holder, place: places.appAccess };
+    case "registration":
+      return { kind: "registration", id: holder.clientId, place: places.assistant };
   }
 };
 
@@ -116,9 +130,11 @@ const lost = ({ profile, standing }: Shown) => {
 
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
-  props: Schema.Struct({ principal: LocalPrincipal, waiting: Schema.NullOr(Schema.String), every: Schema.Number, connecting: Schema.Boolean }),
+  props: Schema.Struct({ holder: Holder, waiting: Schema.NullOr(Schema.String), every: Schema.Number, connecting: Schema.Boolean, asksToRemove: Schema.Boolean }),
   model: Schema.Struct({
     shown: Schema.NullOr(Shown),
+    registration: Schema.NullOr(ClientRegistration),
+    listUnread: Schema.NullOr(RegistrationsUnread),
     failure: Schema.NullOr(Schema.String),
     unread: Schema.NullOr(Schema.String),
     pending: Schema.Boolean,
@@ -132,15 +148,19 @@ export const AssistantNoDeps = Html.component({
   message: AssistantMessage,
   events: AssistantEvents,
 }).make({
-  init: () => ({ shown: null, failure: null, unread: null, pending: false, now: 0, access: null, accessFailure: null, accessUnread: null, saving: false, menuOpen: false }),
+  init: () => ({ shown: null, registration: null, listUnread: null, failure: null, unread: null, pending: false, now: 0, access: null, accessFailure: null, accessUnread: null, saving: false, menuOpen: false }),
   update: ($, message) => {
-    const { access, shown: held } = $.model;
+    const { access, shown: held, registration } = $.model;
     return AssistantMessage.match(message, {
       Read: ({ shown, at }) => $.evolve({ shown, failure: null, unread: null, now: at }).emit(AssistantEvents.Named(namedIn(shown))),
-      Failed: ({ failure, at }) => $.evolve({ unread: failure, now: at }).emit(AssistantEvents.Named(namedIn(held))),
+      ReadRegistration: ({ read, at }) => {
+        const next = "unread" in read ? registration : read.registration;
+        return $.evolve({ registration: next, listUnread: "unread" in read ? read.unread : null, unread: null, now: at }).emit(AssistantEvents.Named(namedIn(null, next)));
+      },
+      Failed: ({ failure, at }) => $.evolve({ unread: failure, now: at }).emit(AssistantEvents.Named(namedIn(held, registration))),
       Toggled: ({ desktopControl }) => {
-        const { id } = holderOf($.props.principal);
-        return id === null ? $ : $.evolve({ pending: true }).run(GroupClient.make({ id, desktopControl }));
+        const { kind, id } = kindOf($.props.holder);
+        return kind !== "profile" ? $ : $.evolve({ pending: true }).run(GroupClient.make({ id, desktopControl }));
       },
       Grouped: ({ profile, failure, at }) =>
         profile === null || held === null
@@ -167,34 +187,51 @@ export const AssistantNoDeps = Html.component({
           access: snapshot === null ? access : { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered },
         }),
       ClickedConnect: ({ client }) => (held === null ? $ : $.emit(AssistantEvents.AskedConnect({ client, profile: held.profile.id }))),
+      ClosedQuestion: () => $.emit(AssistantEvents.DismissedRemove()),
+      Removed: () => $.emit(AssistantEvents.Removed()),
     });
   },
-  subscriptions: ({ props: { principal, every } }) => {
-    const { id, place } = holderOf(principal);
+  subscriptions: ({ props: { holder, every }, model: { registration } }) => {
+    const held = kindOf(holder);
+    const { id, place } = held;
+    const principal = held.kind === "registration" ? registration && principalOf(registration) : held.principal;
     return [
-      ...(id === null
-        ? []
-        : [
+      ...(held.kind === "profile"
+        ? [
             Subscription.make(
               `profile ${id} ${every}`,
               rereading(shownOf(id), place, every).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.Read({ shown: read.answer, at: read.at })))),
             ),
+          ]
+        : []),
+      ...(held.kind === "registration"
+        ? [
+            Subscription.make(
+              `registration ${id}`,
+              rereadingAside(readRegistration(id), place).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.ReadRegistration({ read: read.answer, at: read.at })))),
+            ),
+          ]
+        : []),
+      ...(principal === null
+        ? []
+        : [
+            Subscription.make(
+              `access ${id}`,
+              accessReads(principal, place).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.AccessFailed(read) : AssistantMessage.AccessRead({ snapshot: read.answer })))),
+            ),
           ]),
-      Subscription.make(
-        `access ${id ?? principal.entry}`,
-        accessReads(principal, place).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.AccessFailed(read) : AssistantMessage.AccessRead({ snapshot: read.answer })))),
-      ),
     ];
   },
   view: (h, model) => {
-    const { principal, waiting, connecting } = h.props;
-    const { shown } = model;
+    const { waiting, connecting, asksToRemove } = h.props;
+    const { shown, registration, listUnread, now } = model;
     const profile = shown?.profile ?? null;
-    const access = model.access;
+    const held = kindOf(h.props.holder);
+    const principal = held.kind === "registration" ? registration && principalOf(registration) : held.principal;
+    const access = principal === null ? null : model.access;
     const editing = access !== null && dirty(access.draft);
-    const failure = model.unread ?? model.accessUnread ?? model.failure ?? model.accessFailure;
-    const { app } = holderOf(principal);
-    const name = app !== null ? app.name : profile === null ? null : nameOf(profile);
+    const failure = model.unread ?? (listUnread === null ? model.accessUnread : null) ?? model.failure ?? model.accessFailure;
+    const name = held.kind === "app" ? held.app.name : registration !== null ? "this assistant" : profile === null ? null : nameOf(profile);
     const actions = editing
       ? h.div.class("flex shrink-0 items-center gap-2").children(
           Button(h, { variant: "outline", props: { disabled: model.saving }, onPress: AssistantMessage.Cancelled() }).children("Cancel"),
@@ -218,23 +255,35 @@ export const AssistantNoDeps = Html.component({
                   .children("Connect again"),
           );
     return h.div.class("contents").children(
+      held.kind === "registration" && registration === null && listUnread === null && model.unread === null && waiting === null ? LoadingLine(h) : null,
+      listUnread === null ? null : UnreadNotice(h, { unread: listUnread, waits: waiting !== null }),
       name === null
         ? null
         : h.div.class("contents").children(
-            shown === null || profile === null
-              ? actions === null
-                ? null
-                : h.div.class("flex justify-end").children(actions)
-              : h.div.class("flex items-center gap-3").children(
-                  ProgramLogo(h, profile),
+            registration !== null
+              ? h.div.class("flex items-center gap-3").children(
+                  NeutralLogo(h),
                   h.div.class("flex min-w-0 grow flex-col").children(
-                    h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(nameOf(profile)), shown.standing === "needsSetup" ? SetupBadge(h) : null),
-                    h.p.class("text-muted-foreground truncate text-sm leading-5").children(useLine(profile, shown.standing, model.now, "On this device")),
+                    h.p.class("truncate text-sm leading-5 font-medium").children(h.bdi.children(registration.name)),
+                    h.p.class("text-muted-foreground text-sm leading-5 text-pretty").children(pageLine(registration, now)),
                   ),
                   actions,
-                ),
+                )
+              : shown === null || profile === null
+                ? actions === null
+                  ? null
+                  : h.div.class("flex justify-end").children(actions)
+                : h.div.class("flex items-center gap-3").children(
+                    ProgramLogo(h, profile),
+                    h.div.class("flex min-w-0 grow flex-col").children(
+                      h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(nameOf(profile)), shown.standing === "needsSetup" ? SetupBadge(h) : null),
+                      h.p.class("text-muted-foreground truncate text-sm leading-5").children(useLine(profile, shown.standing, model.now, "On this device")),
+                    ),
+                    actions,
+                  ),
             notice,
-            access === null
+            registration === null ? null : StateNotice(h, registration, now),
+            access === null || principal === null
               ? null
               : h.section.key("accounts").class("flex flex-col gap-2").attr("aria-labelledby", "accounts-heading").children(
                   h.h2.attr("id", "accounts-heading").class("text-muted-foreground text-xs leading-4 font-medium").children(`Accounts ${name} can use`),
@@ -279,6 +328,7 @@ export const AssistantNoDeps = Html.component({
                   ),
                   access.draft.grant.newTools === "off" ? h.p.class("text-muted-foreground text-sm leading-5").children("New actions start off") : null,
                 ),
+            registration === null ? null : About(h, registration, now),
             profile === null
               ? null
               : h.section.key("control").class("flex flex-col gap-2").children(
@@ -297,7 +347,14 @@ export const AssistantNoDeps = Html.component({
                   ),
                 ),
           ),
-      waitingOrFailure(h, { loaded: name !== null && access !== null, waiting, failure }),
+      waitingOrFailure(h, { loaded: name !== null && (access !== null || principal === null), waiting, failure }),
+      registration === null
+        ? null
+        : RemoveQuestion(h, {
+            key: "remove",
+            props: { open: asksToRemove, clientId: registration.clientId, assistant: registration.name },
+            onEmit: { Removed: () => AssistantMessage.Removed(), Dismissed: () => AssistantMessage.ClosedQuestion() },
+          }),
     );
   },
 });
