@@ -6,7 +6,6 @@ import { BrandColor, logoFile } from "./brand.ts";
 import { coreGaps } from "./conformance.ts";
 import { type Located, within } from "./inclusion.ts";
 import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
-import { canonicalJson } from "./json.ts";
 import { caseRepeats, sameJson } from "./request.ts";
 import { hostileSlotValues, routeOf } from "./route.ts";
 import { bodyOf, compileSelector, type Field, type Projection, select, type Selector } from "./selector.ts";
@@ -325,16 +324,26 @@ const requestPartsOf = ({ origin, method, path, request }: Operation) => ({
   slots: request?.slots ?? {},
 });
 
+const derivedPartsOf = ({ request }: Operation, derived: Derived) =>
+  Object.fromEntries(
+    Object.values(request?.slots ?? {}).flatMap((slot) => {
+      const value = slot.from === "auth" ? own(derived, slot.value) : undefined;
+      return slot.from !== "auth" || value === undefined ? [] : [[slot.value, { cookie: value.cookie, transform: value.transform }] as const];
+    }),
+  );
+
 export const probePartsOf = ({ document, origins }: CompiledRecipe, origin: string) => {
   const declared = origins.get(origin);
   const probe = declared === undefined ? undefined : own(document.operations, declared.probe);
   if (declared === undefined || probe === undefined) return undefined;
-  const derived = Object.values(probe.request?.slots ?? {}).flatMap((slot) => {
-    const value = slot.from === "auth" ? own(declared.derived, slot.value) : undefined;
-    return slot.from !== "auth" || value === undefined ? [] : [[slot.value, { cookie: value.cookie, transform: value.transform }] as const];
-  });
-  return { ...requestPartsOf(probe), derived: Object.fromEntries(derived), subject: probe.subject ?? null };
+  return { ...requestPartsOf(probe), derived: derivedPartsOf(probe, declared.derived), subject: probe.subject ?? null };
 };
+
+export const answerPartsOf = ({ origins }: CompiledRecipe, { origin, declaration }: CompiledOperation) => ({
+  ...requestPartsOf(declaration),
+  derived: derivedPartsOf(declaration, origins.get(origin)?.derived ?? {}),
+  projection: declaration.projection,
+});
 
 const refusalAt = (path: Path, reason: string): Refusal => ({
   declaration: path.length <= 1 ? "recipe" : path.slice(0, Math.min(path.length - 1, 3)).join("."),
@@ -771,7 +780,6 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   if (probe === undefined) refuse(["auth", "probe"], `operations declares no ${document.auth.probe}`);
   else if (probe.effect !== "read") refuse(["auth", "probe"], "the probe is a read");
 
-  const cachedReads = new Map<string, { readonly tool: string; readonly template: string }>();
   for (const [tool, { task, inputDependent = [], aliases = {} }] of Object.entries(document.tools)) {
     if (tool.startsWith(reservedToolPrefix)) refuse(["tools", tool], `${tool} starts with ${reservedToolPrefix}, which is reserved for the actions of OwnMCP itself`);
     const roles = rolesOf(task);
@@ -826,13 +834,8 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       }
       if ((operation.cache?.maxAge ?? entity?.maxAge ?? 0) === 0) return;
       const fields = Object.values(operation.request?.slots ?? {}).flatMap((slot) => (slot.from === "input" ? [slot.field] : []));
-      const name = operation.output.entity;
-      if (entity === undefined || name === undefined || !fields.includes(entity.key)) return refuse(at, `${id} is cached, so a request slot takes the key of its entity from the input`);
-      if (fields.some((field) => field !== entity.key)) return refuse(at, `${id} is cached, so its request takes no input field but the key ${entity.key}`);
-      const template = canonicalJson(requestPartsOf(operation));
-      const earlier = cachedReads.get(name);
-      if (earlier === undefined) cachedReads.set(name, { tool, template });
-      else if (earlier.template !== template) refuse(at, `the cached tools ${earlier.tool} and ${tool} read the entity ${name} with different requests, so one stored answer of ${name} would serve both`);
+      if (entity === undefined || !fields.includes(entity.key)) return refuse(at, `${id} is cached, so a request slot takes the key of its entity from the input`);
+      if (fields.some((field) => field !== entity.key)) refuse(at, `${id} is cached, so its request takes no input field but the key ${entity.key}`);
     });
     for (const [field, [first, ...later]] of inputs) {
       if (first === undefined || later.length === 0) continue;

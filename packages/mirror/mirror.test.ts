@@ -73,7 +73,7 @@ describe("the mirror store", () => {
   test("an expired cache copy leaves reads and every search page while the log row and its hit stay after an invalidation and a migration", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
-      const extended = { ...mirrorMigrations, "0007_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
+      const extended = { ...mirrorMigrations, "0008_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
       const outcome = await runMirror(
         Effect.gen(function* () {
           const before = yield* Effect.scoped(
@@ -167,10 +167,10 @@ describe("the mirror store", () => {
       const seeded = ["alphatoken copy", "bravotoken copy", "charlietoken copy", "deltatoken entry"];
       expect({ beforeCommit, afterCommit }).toEqual({
         beforeCommit: { history: [1, 2], index: 0, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
-        afterCommit: { history: [1, 2, 3, 4, 5, 6], index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
+        afterCommit: { history: [1, 2, 3, 4, 5, 6, 7], index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
       });
-      expect(resumed.reopened).toEqual({ history: [1, 2, 3, 4, 5, 6], index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
-      expect(resumed.put).toEqual({ history: [1, 2, 3, 4, 5, 6], index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
+      expect(resumed.reopened).toEqual({ history: [1, 2, 3, 4, 5, 6, 7], index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
+      expect(resumed.put).toEqual({ history: [1, 2, 3, 4, 5, 6, 7], index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
       expect(resumed.plan).toContain("USING INDEX entity_expiry");
     });
   });
@@ -423,6 +423,108 @@ describe("the mirror store", () => {
         }),
       );
       expect(outcome).toMatchObject({ positions: [1, 2, 1, 1], conflict: "conflict", heads: [2, 1], again: 2, expired: undefined, kept: { body: "settled body", conflict: true } });
+    });
+  });
+});
+
+describe("a store from before the digest", () => {
+  test("keeps every row, its hits and its coverage, and each row stays without a digest", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "a.db");
+      const state = ({ mirror, sql }: { readonly mirror: Mirror; readonly sql: SqlClient.SqlClient }) =>
+        Effect.gen(function* () {
+          return {
+            rows: yield* sql`SELECT entry, kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, text, stamp FROM entity ORDER BY entry`,
+            hits: yield* found(mirror, "harbour"),
+            covers: yield* mirror.covers("granted", 0, 10),
+          };
+        });
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const before = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const opened = yield* mirrorAt(file, "fresh");
+              const { mirror, sql } = opened;
+              yield* mirror.put(observation("listed", "harbour log", { text: "harbour text" }));
+              yield* mirror.put(observation("answered", "harbour copy", { retention: cache(60_000), fenceEpoch: 0 }));
+              yield* mirror.put(observation("removed", "harbour gone"));
+              yield* mirror.remove("message", "removed", "granted", 2);
+              yield* mirror.verified({ scope: "granted", entity: "message", start: 0, end: 10, fenceEpoch: 0, kind: "searchable", members: ["listed", "answered"] });
+              const held = yield* state(opened);
+              yield* sql`ALTER TABLE entity DROP COLUMN digest`;
+              yield* sql`DELETE FROM ${sql(migrationsTable)} WHERE migration_id = 7`;
+              return held;
+            }),
+          );
+          const opened = yield* mirrorAt(file, "retained");
+          return { before, after: yield* state(opened), digests: yield* opened.sql`SELECT DISTINCT digest FROM entity` };
+        }),
+      );
+      expect({ hits: outcome.before.hits, covers: outcome.before.covers, rows: outcome.before.rows.length }).toEqual({ hits: ["listed", "answered"], covers: true, rows: 3 });
+      expect(outcome).toEqual({ before: outcome.before, after: outcome.before, digests: [{ digest: null }] });
+    });
+  });
+});
+
+describe("a row of a list beside an answer of one read", () => {
+  const listed = observation("m1", "listed body", { text: "walrus notes" });
+  const answered = observation("m1", "answered body", { text: "", retention: cache(1_000), readAt: 10, revision: 10 });
+  const rowsOf = (sql: SqlClient.SqlClient) => sql`SELECT class, body, text, read_at AS readAt, scope FROM entity WHERE id = 'm1'`;
+  const seenBy = (mirror: Mirror) => Effect.map(search({ query: "walrus", interval: { start: 0, end: 5 }, accounts: [{ account: "a", scopes: ["granted"], mirror }] }), ({ hits, negative }) => ({ hits: hits.map(({ id }) => id), negative }));
+
+  test("a search finds the listed message before and after the maximum age of a later answer, whose put leaves the row as it is", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          yield* mirror.put(listed);
+          yield* mirror.verified({ scope: "granted", entity: "message", start: 0, end: 5, fenceEpoch: 0, kind: "searchable", members: ["m1"] });
+          const alone = yield* seenBy(mirror);
+          yield* TestClock.setTime(10);
+          yield* mirror.put(answered);
+          const before = yield* seenBy(mirror);
+          yield* TestClock.setTime(2_000);
+          yield* mirror.put(answered);
+          yield* mirror.put(observation("m2", "another body"));
+          return { alone, before, after: yield* seenBy(mirror), rows: (yield* rowsOf(sql))[0] };
+        }),
+      );
+      const found = { hits: ["m1"], negative: false };
+      expect(outcome).toEqual({ alone: found, before: found, after: found, rows: { class: "log", body: "listed body", text: "walrus notes", readAt: 0, scope: "granted" } });
+    });
+  });
+
+  test("an answer at the revision of the listed row leaves that row as it is", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          yield* mirror.put(listed);
+          const written = yield* mirror.put({ ...answered, readAt: listed.readAt, revision: listed.revision, digest: "one" });
+          return { written, rows: yield* sql`SELECT class, body, digest FROM entity WHERE id = 'm1'` };
+        }),
+      );
+      expect(outcome).toEqual({ written: "discarded", rows: [{ class: "log", body: "listed body", digest: null }] });
+    });
+  });
+
+  test.each([
+    ["at a later read", 20, listed.body],
+    ["at the same read time with an equal body", 10, answered.body],
+    ["at the same read time with another body", 10, listed.body],
+  ])("the row of a list replaces a stored answer %s and stays after the maximum age of the answer", async (_, readAt, body) => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          yield* mirror.put(answered);
+          const written = yield* mirror.put({ ...listed, body, readAt, revision: readAt });
+          yield* TestClock.setTime(2_000);
+          yield* mirror.put(observation("m2", "another body"));
+          return { written, hits: yield* found(mirror, "walrus"), rows: (yield* rowsOf(sql))[0] };
+        }),
+      );
+      expect(outcome).toEqual({ written: "stored", hits: ["m1"], rows: { class: "log", body, text: "walrus notes", readAt, scope: "granted" } });
     });
   });
 });
