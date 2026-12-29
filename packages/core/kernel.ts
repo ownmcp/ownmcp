@@ -22,6 +22,7 @@ import {
   type HostedExecutor,
   type HostWriteFailure,
   type LeaseFailure,
+  ProofFailed,
   type Rejected,
   type RecipeWithdrawn,
   ReplyLost,
@@ -276,14 +277,18 @@ const screened = (request: SessionRequest, reply: SessionReply, mutation: boolea
     return reply;
   });
 
-const timed = <A, E, R>({ operation }: { readonly operation: string }, sending: Effect.Effect<A, E, R>) =>
+const limited = <A, E, R, L>(work: Effect.Effect<A, E, R>, late: L) =>
   Effect.gen(function* () {
     const begun = yield* Clock.currentTimeMillis;
-    const reply = yield* Effect.timeoutOption(sending, Duration.millis(ceilings.timeMs + 1));
+    const done = yield* Effect.timeoutOption(work, Duration.millis(ceilings.timeMs + 1));
     const ended = yield* Clock.currentTimeMillis;
-    if (Option.isNone(reply) || ended - begun > ceilings.timeMs) return yield* new ReplyLost({ operation });
-    return reply.value;
+    if (Option.isNone(done) || ended - begun > ceilings.timeMs) return yield* Effect.fail(late);
+    return done.value;
   });
+
+const timed = <A, E, R>({ operation }: { readonly operation: string }, sending: Effect.Effect<A, E, R>) => limited(sending, new ReplyLost({ operation }));
+
+const timedBeforeSend = <A, E, R>({ operation }: { readonly operation: string }, preparing: Effect.Effect<A, E, R>) => limited(preparing, new ProofFailed({ failure: new ReplyLost({ operation }) }));
 
 type Charge = { readonly role: string; readonly unit: Unit; readonly units: number };
 
@@ -370,7 +375,7 @@ const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileO
         Effect.tapError(stage, (failure) => Effect.sync(() => noted(failure, mutation)));
     const opened = <A, E extends ExecutorFailure | CallRefused, R>(work: Effect.Effect<A, E, R>) => noting(false)(whileOpen(Effect.andThen(over, work)));
     const prepare = (request: SessionRequest) =>
-      Effect.suspend((): Effect.Effect<void, ExecutorFailure | CallRefused> => (aside(within) ? inner.prepare({ ...request, unpaused: state, heard }) : Effect.fail(new CallRefused({ operation: request.operation }))));
+      Effect.suspend((): Effect.Effect<void, ExecutorFailure | CallRefused> => (aside(within) ? timedBeforeSend(request, inner.prepare({ ...request, unpaused: state, heard })) : Effect.fail(new CallRefused({ operation: request.operation }))));
     return {
       prepare: (request) => opened(prepare(request)),
       read: (request) => opened(read(within)(request)),

@@ -2632,12 +2632,14 @@ describe("a Chrome that stands still", () => {
 
   const sending = (method: string, params: object = {}) => method === "Runtime.evaluate" && ['"send":true', "Hello"].every((part) => String(Reflect.get(params, "expression")).includes(part));
 
-  const stoodAtSend = (place: "network" | "pages") => {
+  const preparing = (method: string, params: object = {}) => method === "Runtime.evaluate" && String(Reflect.get(params, "expression")).includes('"send":false');
+
+  const stoodAt = (reached: typeof sending, place: "network" | "pages") => {
     const held: Array<number> = [];
     const intercept: Parameters<typeof watching>[0] = (_, chrome) => (method, params, ...rest) =>
       Effect.andThen(
         Effect.promise(async () => {
-          if (!sending(method, params) || held.length > 0) return;
+          if (!reached(method, params) || held.length > 0) return;
           for (const pid of (await processesOf(chrome.pid))[place]) {
             try {
               suspend(pid);
@@ -2649,6 +2651,8 @@ describe("a Chrome that stands still", () => {
       );
     return { held, intercept };
   };
+
+  const stoodAtSend = (place: "network" | "pages") => stoodAt(sending, place);
 
   const chromeOf = (watch: AccountEngine["watch"]) => {
     const { pid, chrome } = lastOf(watch.watched());
@@ -2776,6 +2780,59 @@ describe("a Chrome that stands still", () => {
       intercept,
     );
     expect(observed).toEqual({ answer: { error: "OutcomeUnknown" }, ended: true, delivered: 0, next: { id: "a" }, starts: 2 });
+  }, 120_000);
+
+  test("in its pages at the preparation of a message ends without another call, that message was not sent, and the next one of a comes from a new one", async () => {
+    const { held, intercept } = stoodAt(preparing, "pages");
+    const observed = await withQuestions(
+      async ({ root, time, watch, whoami, send }, site) => {
+        await whoami();
+        const { stopped } = chromeOf(watch);
+        const sent = send();
+        await until(() => held.length > 0, 30_000);
+        await time.waits(pageQuestion);
+        time.skip(60_001);
+        const answer = await sent;
+        await silentFor(time);
+        await until(stopped, 30_000);
+        const ended = stopped();
+        goesOn(held);
+        await Bun.sleep(1_000);
+        const claims = (await withJournal(root, "retained", (journal) => journal.claims)).filter(({ operation }) => operation === "sendMessage").map(({ outcome }) => outcome);
+        const before = await delivered(site);
+        await send();
+        return { answer, ended, claims, before, after: await delivered(site), starts: watch.watched().length };
+      },
+      intercept,
+    );
+    expect(observed).toEqual({ answer: away, ended: true, claims: ["not_sent"], before: 0, after: 1, starts: 2 });
+  }, 120_000);
+
+  test("is not what one lost command looks like: a message whose preparation gets no answer was not sent after 60 seconds, and the next one of a goes out from the same Chrome", async () => {
+    const reached = Promise.withResolvers<void>();
+    let lost = false;
+    const observed = await withQuestions(
+      async ({ time, watch, whoami, send }, site) => {
+        await whoami();
+        const { stopped } = chromeOf(watch);
+        const sent = send();
+        await reached.promise;
+        time.skip(60_001);
+        const answer = await sent;
+        const before = await delivered(site);
+        await send();
+        await until(() => time.idle(every), 15_000);
+        await Bun.sleep(1_000);
+        return { answer, before, after: await delivered(site), stopped: stopped(), starts: watch.watched().length };
+      },
+      (_, chrome) => (method, params, ...rest) => {
+        if (lost || !preparing(method, params)) return chrome.call(method, params, ...rest);
+        lost = true;
+        reached.resolve();
+        return Effect.never;
+      },
+    );
+    expect(observed).toEqual({ answer: away, before: 0, after: 1, stopped: false, starts: 1 });
   }, 120_000);
 
   test("in one page alone lets a read of another origin of a end, and then a new one answers for that page", async () => {
