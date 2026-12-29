@@ -1,0 +1,76 @@
+import { describe, expect, test } from "bun:test";
+import { Effect } from "effect";
+import { TestClock } from "effect/testing";
+import { signIn, startSite } from "./harness.ts";
+import { openEvents, openFrames } from "./live-client.ts";
+import { botTokens, make } from "./site.ts";
+
+const openAll = async (origin: string) => {
+  const { cookie } = await signIn(origin, "a");
+  const stream = await openEvents(origin, "/api/events", { cookie });
+  const socket = await openFrames(origin, "/api/socket", { cookie });
+  const gateway = await openFrames(origin, "/gateway");
+  gateway.send(1, JSON.stringify({ op: 2, d: { token: botTokens.a, intents: 0, properties: {} } }));
+  await gateway.count(2);
+  return { stream, socket, gateway };
+};
+
+describe("fixture site live connections", () => {
+  test("ends an open stream, socket and gateway when the site stops, and serves new ones after its start", async () => {
+    const { site, run, close } = await startSite();
+    try {
+      const { stream, socket, gateway } = await openAll(site.transportOrigin);
+      expect((await run(site.live.connections)).map((connection) => connection.open)).toEqual([true, true, true]);
+      await run(site.stop);
+      expect((await stream.ended).finished).toBe(false);
+      expect(await socket.ended).toEqual([]);
+      expect(await gateway.ended).toHaveLength(2);
+      expect((await run(site.live.connections)).map((connection) => connection.open)).toEqual([false, false, false]);
+
+      await run(site.start);
+      const again = await openAll(site.transportOrigin);
+      await run(site.live.append("a"));
+      await again.stream.holds("id: 1\n");
+      expect(await again.socket.count(1)).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  });
+
+  test("forgets a connection that the client closes, and sends nothing more to it", async () => {
+    const { site, run, close } = await startSite();
+    try {
+      const clients = await openAll(site.transportOrigin);
+      for (const client of Object.values(clients)) client.close();
+      const before = await run(site.live.until((connections) => connections.length === 3 && connections.every((connection) => !connection.open)));
+      await run(site.live.append("a"));
+      await run(site.live.heartbeat("a"));
+      expect((await run(site.live.connections)).map(({ sent }) => sent.length)).toEqual(before.map(({ sent }) => sent.length));
+    } finally {
+      await close();
+    }
+  });
+
+  test("sends a heartbeat when its interval passes on the clock, until the test ends the interval", async () => {
+    const heartbeats = await Effect.runPromise(
+      Effect.gen(function* () {
+        const site = yield* make();
+        const { stream, socket, gateway } = yield* Effect.promise(() => openAll(site.transportOrigin));
+        const sent = Effect.map(site.live.connections, (connections) => connections.map((connection) => connection.sent.length));
+        yield* site.live.heartbeatEvery("a", 10_000);
+        yield* TestClock.adjust(9_999);
+        const early = yield* sent;
+        yield* TestClock.adjust(1);
+        const due = yield* sent;
+        yield* TestClock.adjust(20_000);
+        const later = yield* sent;
+        yield* site.live.heartbeatEvery("a", undefined);
+        yield* TestClock.adjust(60_000);
+        const ended = yield* sent;
+        const [, message] = yield* Effect.promise(() => Promise.all([stream.holds(": heartbeat\n\n"), socket.count(1), gateway.count(3)]));
+        return { early, due, later, ended, message: message[0]?.payload.toString("utf8") };
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(heartbeats).toEqual({ early: [0, 0, 2], due: [1, 1, 3], later: [3, 3, 5], ended: [3, 3, 5], message: '{"heartbeat":true}' });
+  });
+});

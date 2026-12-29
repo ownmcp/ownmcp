@@ -1,10 +1,13 @@
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createProbe } from "node:net";
+import type { Duplex } from "node:stream";
 import { text } from "node:stream/consumers";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import { Clock, Context, Data, Duration, Effect, Exit, FiberSet, Layer, Option, Schema, Scope, Stream } from "effect";
 import { Cookies, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { type Entry, type Feed, makeFeed } from "./feed.ts";
+import { type Gateway, makeGateway } from "./gateway.ts";
 import type { Ports } from "./ports.ts";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import {
@@ -31,7 +34,12 @@ import {
   type StreamEnds,
   type WriteOperation,
 } from "./state.ts";
+import { isHandshake, openSocket, refuse } from "./socket.ts";
+import { openStream } from "./stream.ts";
 
+export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
+export { botTokens, gatewayEvent } from "./gateway.ts";
+export { streamEvent } from "./stream.ts";
 export type { AccountId, Counts, HeldOperation, Hold, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
 
@@ -81,6 +89,7 @@ export class FixtureSite extends Context.Service<
     readonly stop: Effect.Effect<void>;
     readonly start: Effect.Effect<void>;
     readonly messages: (account: AccountId, conversationId: string) => Effect.Effect<readonly Message[]>;
+    readonly live: Feed["directions"] & Gateway["directions"];
   }
 >()("@ownmcp/fixture-site/FixtureSite") {}
 
@@ -640,6 +649,49 @@ const transportRoute = (state: State, csrf: CsrfOptions, request: IncomingMessag
     return kept(failure(404, "not-found"));
   });
 
+interface Live {
+  readonly feed: Feed;
+  readonly gateway: Gateway;
+  readonly secondOrigin: string;
+}
+
+const liveAccount = (state: State, { feed, secondOrigin }: Live, route: "events" | "socket", request: IncomingMessage, open: (account: AccountId, entry: Extract<Entry, { readonly _tag: "Open" }>) => void) =>
+  Effect.gen(function* () {
+    yield* state.request(route, "transport");
+    const session = yield* state.session(cookiesOf(request)[sessionCookie]);
+    const url = new URL(request.url ?? "/", `http://${hostname}`);
+    const resume = single(request.headers["last-event-id"]) || (url.searchParams.get("after") ?? undefined);
+    const refused = (answer: Answer, account?: AccountId): TransportReply => {
+      feed.note(route, answer.status, account, /^\d+$/u.test(resume ?? "") ? Number(resume) : undefined);
+      return kept(answer);
+    };
+    if (Option.isNone(session)) return refused(failure(401, "signed-out"));
+    const { account } = session.value;
+    const entry = feed.enter(account, resume);
+    if (entry._tag === "Invalid") return refused(failure(400, "invalid-resume"), account);
+    if (entry._tag === "Redirect") return refused(HttpServerResponse.redirect(`${secondOrigin}${url.pathname}`, { status: 302 }), account);
+    if (entry._tag === "Gone") return refused(HttpServerResponse.jsonUnsafe({ error: "gone", first: entry.first }, { status: 410, headers: uncached }), account);
+    open(account, entry);
+    return undefined;
+  });
+
+const pathOf = (request: IncomingMessage) => new URL(request.url ?? "/", `http://${hostname}`).pathname;
+
+const liveRequest = (state: State, live: Live, request: IncomingMessage, response: ServerResponse) => {
+  const path = pathOf(request);
+  if (request.method !== "GET") return undefined;
+  if (path === "/api/events") return liveAccount(state, live, "events", request, (account, entry) => openStream(live.feed, account, entry, request, response));
+  return path === "/api/socket" || path === "/gateway" ? Effect.succeed(kept(failure(426, "upgrade").pipe(HttpServerResponse.setHeader("upgrade", "websocket")))) : undefined;
+};
+
+const liveUpgrade = (state: State, live: Live, request: IncomingMessage, socket: Duplex, head: Buffer) => {
+  const path = pathOf(request);
+  if (path !== "/api/socket" && path !== "/gateway") return undefined;
+  if (!isHandshake(request)) return Effect.succeed(kept(failure(400, "handshake")));
+  if (path === "/api/socket") return liveAccount(state, live, "socket", request, (account, entry) => openSocket(live.feed, account, entry, request, socket, head));
+  return Effect.as(Effect.andThen(state.request("gateway", "transport"), Effect.sync(() => live.gateway.open(request, socket, head))), undefined);
+};
+
 const deliver = async (reply: TransportReply, response: ServerResponse) => {
   if (reply.drop) {
     response.destroy();
@@ -671,23 +723,30 @@ const listen = (server: Server, port: number) =>
     });
   });
 
-const close = (server: Server) =>
+const close = (server: Server, hangUp: () => void) =>
   Effect.callback<void>((resume) => {
     server.close(() => resume(Effect.void));
+    hangUp();
     server.closeAllConnections();
   });
 
-const serveTransport = (state: State, csrf: CsrfOptions, port: number) =>
+const serveTransport = (state: State, csrf: CsrfOptions, live: Live, port: number) =>
   Effect.gen(function* () {
-    const fibers = yield* FiberSet.make<TransportReply>();
+    const fibers = yield* FiberSet.make<TransportReply | undefined>();
     const run = yield* FiberSet.runtime(fibers)();
     const server = createServer((request, response) => {
-      run(transportRoute(state, csrf, request)).addObserver((exit) => {
-        if (Exit.isSuccess(exit)) void deliver(exit.value, response).catch(() => response.destroy());
-        else response.destroy();
+      run(liveRequest(state, live, request, response) ?? transportRoute(state, csrf, request)).addObserver((exit) => {
+        if (Exit.isFailure(exit)) response.destroy();
+        else if (exit.value !== undefined) void deliver(exit.value, response).catch(() => response.destroy());
       });
     });
-    return yield* Effect.acquireRelease(listen(server, port), () => Effect.andThen(close(server), FiberSet.clear(fibers)));
+    server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+      run(liveUpgrade(state, live, request, socket, head) ?? transportRoute(state, csrf, request)).addObserver((exit) => {
+        if (Exit.isFailure(exit) || exit.value?.drop) socket.destroy();
+        else if (exit.value !== undefined) void refuse(socket, exit.value.response).catch(() => socket.destroy());
+      });
+    });
+    return yield* Effect.acquireRelease(listen(server, port), () => Effect.andThen(close(server, live.feed.hangUp), FiberSet.clear(fibers)));
   });
 
 const portOf = (origin: string) => Number(new URL(origin).port);
@@ -711,11 +770,13 @@ export const make = (options: SiteOptions = {}) =>
     };
     let signedOutLeaves = false;
     const secondOrigin = yield* serveOn(secondOriginRoutes(state), bunServer(0));
+    const feed = yield* makeFeed;
+    const gateway = makeGateway(feed);
     const scope = yield* Effect.scope;
     const servedAt = (at: Ports) =>
       Effect.gen(function* () {
         const open = yield* Scope.fork(scope);
-        const origins = yield* Effect.all({ origin: serveOn(routes(state, csrf, secondOrigin, () => signedOutLeaves), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, at.transport) }).pipe(Scope.provide(open));
+        const origins = yield* Effect.all({ origin: serveOn(routes(state, csrf, secondOrigin, () => signedOutLeaves), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, { feed, gateway, secondOrigin }, at.transport) }).pipe(Scope.provide(open));
         return { ...origins, stop: Scope.close(open, Exit.void) };
       });
     let served = yield* servedAt(ports);
@@ -742,6 +803,7 @@ export const make = (options: SiteOptions = {}) =>
       stop: Effect.suspend(() => served.stop),
       start: Effect.orDie(Effect.map(servedAt({ origin: portOf(origin), transport: portOf(transportOrigin) }), (next) => void (served = next))),
       messages: state.messages,
+      live: { ...feed.directions, ...gateway.directions },
     });
   });
 
