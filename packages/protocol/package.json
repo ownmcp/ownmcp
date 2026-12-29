@@ -8,6 +8,7 @@
     "test": "bun test --timeout 60000"
   },
   "exports": {
+    "./companion": "./companion.ts",
     "./interface": "./interface.ts"
   },
   "dependencies": {
