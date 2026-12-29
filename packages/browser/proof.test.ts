@@ -444,6 +444,31 @@ describe("the witness of a probe", () => {
   });
 });
 
+describe("a proof that waits for another proof", () => {
+  test("gives up without the place of that proof, and the next one waits for it as well", async () => {
+    const observed = await Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const double = yield* doubled([{ until: Deferred.await(release), then: { kind: "failed", message: "lost" } }, { kind: "failed", message: "lost" }]);
+      const executor = yield* boundOn(double.generation, probeAt(origin, located));
+      const settles = Effect.replicateEffect(Effect.yieldNow, 20, { discard: true });
+      const reading = Effect.forkChild(Effect.exit(executor.read(conversation)));
+      const first = yield* reading;
+      yield* double.stalled;
+      const second = yield* reading;
+      yield* settles;
+      yield* Fiber.interrupt(second);
+      const third = yield* reading;
+      yield* settles;
+      const early = double.sent.length;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(first);
+      yield* Fiber.join(third);
+      return { early, sent: double.sent.length };
+    }).pipe(Effect.runPromise);
+    expect(observed).toEqual({ early: 1, sent: 2 });
+  });
+});
+
 describe("a pause of the account inside the executor", () => {
   const pausable = () => {
     let paused = false;
