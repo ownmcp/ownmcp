@@ -642,7 +642,7 @@ const reads = (page: Page, tags: readonly string[]) =>
 
 for (const { name, path, tags, content } of pages) {
   const none = { refused: 0, read: tags.map(() => 0) };
-  const each = tags.map((tag) => ((tag === "account list" || tag === "integration list") && !path.startsWith("/accounts") ? 2 : 1));
+  const each = tags.map((tag) => (((tag === "account list" || tag === "integration list") && !path.startsWith("/accounts")) || (tag === "client list" && path === "/assistants") ? 2 : 1));
   const once = { refused: 0, read: each };
   const twice = { refused: 0, read: each.map((count) => 2 * count) };
 

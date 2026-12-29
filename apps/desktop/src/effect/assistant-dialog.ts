@@ -37,7 +37,7 @@ export const linkBox = <Msg>(h: Html.H<Msg>) => h.div.class("flex min-h-12 items
 export const LineWithLink = <Msg>(h: Html.H<Msg>, { text, href, label }: { readonly text: string; readonly href: string; readonly label: string }) =>
   linkBox(h).key(text).children(h.p.class("min-w-0 grow text-sm leading-5 text-pretty").children(text), link(h, href, label));
 
-export const header = <Msg>(h: Html.H<Msg>, dialog: DialogParts, title: string, about: string | null, options: { readonly class?: string } = {}) =>
+export const header = <Msg>(h: Html.H<Msg>, dialog: DialogParts, title: View.Input<NoInfer<Msg>>, about: View.Input<NoInfer<Msg>>, options: { readonly class?: string } = {}) =>
   DialogHeader(h)
     .attr("aria-live", "polite")
     .children(

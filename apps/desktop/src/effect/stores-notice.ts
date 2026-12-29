@@ -25,6 +25,7 @@ const copy = {
   limits: "Limits",
   then: "Then",
   stays: "Stays",
+  assistants: "The assistants on your private network did not load.",
 };
 
 const facts = {
@@ -256,7 +257,7 @@ const GuidedContent = <Msg>(
 
 export const StoresNoticeNoDeps = Html.component({
   name: "StoresNotice",
-  props: Schema.Struct({ waits: Schema.Boolean, accounts: Schema.Array(Schema.String), sites: Schema.Array(Schema.String), onAccount: Schema.Boolean }),
+  props: Schema.Struct({ waits: Schema.Boolean, accounts: Schema.Array(Schema.String), sites: Schema.Array(Schema.String), onAccount: Schema.Boolean, hidesAssistants: Schema.optionalKey(Schema.Boolean) }),
   model: Schema.Struct({
     ...Shared.fields,
     now: Schema.Number,
@@ -307,7 +308,7 @@ export const StoresNoticeNoDeps = Html.component({
       : []),
   ],
   view: (h, { stores, renewing, failure, now, trying, asking, open, used, guide, copied, spent }) => {
-    const { waits, sites, onAccount } = h.props;
+    const { waits, sites, onAccount, hidesAssistants = false } = h.props;
     const notice = noticeOf(stores);
     const started = notice === null ? startedOf(stores, { now, spent, onAccount }) : null;
     const disabled = renewing || trying || waits;
@@ -338,6 +339,7 @@ export const StoresNoticeNoDeps = Html.component({
         );
         return h.div.class("contents").children(
           told,
+          hidesAssistants && notice?.about.includes("registrations") !== true ? h.p.key("hidden").attr("role", "status").class("text-muted-foreground text-sm").children(copy.assistants) : null,
           asking === null
             ? null
             : asking.way === "without"
