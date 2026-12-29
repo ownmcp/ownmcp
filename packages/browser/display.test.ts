@@ -27,6 +27,11 @@ const abandoned = async (data: string, account: string) => {
   return helpersOf(data, account);
 };
 
+const running = async (pids: ReadonlyArray<number>) => {
+  const rows = await run(processTable());
+  return pids.map((pid) => rows.some((row) => row.pid === pid && !row.zombie && row.args !== undefined));
+};
+
 const ended = (pids: ReadonlyArray<number>) => {
   for (const pid of pids) if (alive(pid)) process.kill(pid, "SIGKILL");
 };
@@ -61,10 +66,10 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
         const others = [...b, server.pid, manager.pid, tail.pid];
         try {
           await lineOf(manager.stdout);
-          const before = [a, others].map((pids) => pids.map(alive));
+          const before = await Promise.all([a, others].map(running));
           await run(clearDisplay(accountLayout(data, "a")));
           await Bun.sleep(300);
-          expect({ before, after: [a, others].map((pids) => pids.map(alive)) }).toEqual({
+          expect({ before, after: await Promise.all([a, others].map(running)) }).toEqual({
             before: [
               [true, true],
               [true, true, true, true, true],
@@ -91,7 +96,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
         const foreign = Effect.map(processTable(), (rows) => rows.map((row): Row => ({ ...row, owner: (row.owner ?? 0) + 1 })));
         await run(clearDisplay(accountLayout(data, "a"), foreign));
         await Bun.sleep(300);
-        expect(pids.map(alive)).toEqual([true, true]);
+        expect(await running(pids)).toEqual([true, true]);
       } finally {
         ended(pids);
       }
