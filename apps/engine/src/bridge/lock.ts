@@ -12,10 +12,12 @@ const distinct = (values: readonly string[]) => new Set(values).size === values.
 const packageName = String.raw`(?:@[A-Za-z0-9~-][A-Za-z0-9._~-]*/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*`;
 const Size = Schema.Int.check(Schema.isGreaterThan(0));
 
-const Archive = Schema.Struct({ mediaType: Schema.Literal("application/gzip"), size: Size, digest: matching(/^sha512:[0-9a-f]{128}$/u) });
+const Digest = matching(/^sha512:[0-9a-f]{128}$/u);
+
+const Archive = Schema.Struct({ mediaType: Schema.Literal("application/gzip"), size: Size, digest: Digest });
 export type Archive = typeof Archive.Type;
 
-const WasmMember = Schema.Struct({ member: matching(/\.wasm$/u), mediaType: Schema.Literal("application/wasm"), size: Size, digest: matching(/^sha256:[0-9a-f]{64}$/u) });
+const WasmMember = Schema.Struct({ member: matching(/\.wasm$/u), mediaType: Schema.Literal("application/wasm"), size: Size, digest: Digest });
 export type WasmMember = typeof WasmMember.Type;
 
 const Placement = Schema.Struct({

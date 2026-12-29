@@ -13,7 +13,7 @@ const placement = {
   address: "https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz",
   archive: { mediaType: "application/gzip", size: 10, digest: `sha512:${hex}` },
   files: 2,
-  wasm: [{ member: "a.wasm", mediaType: "application/wasm", size: 8, digest: `sha256:${"cd".repeat(32)}` }],
+  wasm: [{ member: "a.wasm", mediaType: "application/wasm", size: 8, digest: `sha512:${"cd".repeat(64)}` }],
   targets: ["linux-x86_64"],
 };
 const [wasm] = placement.wasm;

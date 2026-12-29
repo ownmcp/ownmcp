@@ -107,6 +107,9 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build, release
     else if (decoded !== undefined) {
       const directory = path.posix.dirname(lock.member);
       const named = mappingList(decoded.success.mappings.map((mapping) => ({ ...mapping, member: path.posix.join(directory, mapping.member) })));
+      for (const { id, placements } of decoded.success.mappings) {
+        if (!placements.some(({ targets }) => targets.includes(build.target))) problems.push(`${lock.member} has no placement of the bridge ${id} for ${build.target}.`);
+      }
       if (named !== mappingList(mappings)) problems.push(`${lock.member} names the mappings ${named}, and the binding records ${mappingList(mappings)}.`);
     }
   }

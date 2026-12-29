@@ -49,7 +49,7 @@ describe("an archive against its descriptor", () => {
 });
 
 test("the contents of an archive are its file count and each WASM member", () => {
-  const digest = `sha256:${createHash("sha256").update(wasm).digest("hex")}`;
+  const digest = `sha512:${createHash("sha512").update(wasm).digest("hex")}`;
   const member = (name: string) => ({ member: name, mediaType: "application/wasm", size: 8, digest }) as const;
   expect(contentsOf(Result.getOrThrow(openArchive({ name: "ws", version: "1.2.2", archive: archiveOf(original) }, original)))).toEqual({ files: 4, wasm: [member("lib/a.wasm"), member("lib/z.wasm")] });
 });

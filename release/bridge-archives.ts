@@ -13,7 +13,7 @@ type Library = { readonly name: string; readonly files: number; readonly pins: r
 const retained = path.join(import.meta.dir, "fixtures", "linejs-3.6.12");
 const linux = ["linux-x86_64"] as const;
 
-const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+const sha512 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha512").update(bytes).digest("hex");
 
 const unpacked = async (root: string, placements: readonly Placement[], fetchArchive: FetchArchive) => {
   for (const placement of placements.toSorted((left, right) => left.path.length - right.path.length)) {
@@ -27,7 +27,7 @@ const unpacked = async (root: string, placements: readonly Placement[], fetchArc
 const countedTree = async (root: string): Promise<Counted> => {
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
   const files = entries.filter((entry) => entry.isFile()).map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"));
-  const wasm = await Promise.all(files.filter((file) => file.endsWith(".wasm")).map(async (file) => `${file} ${sha256(await readFile(path.join(root, file)))}`));
+  const wasm = await Promise.all(files.filter((file) => file.endsWith(".wasm")).map(async (file) => `${file} ${sha512(await readFile(path.join(root, file)))}`));
   const placements = files.flatMap((file) => /^((?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/@]+)\/package\.json$/u.exec(file)?.[1] ?? []);
   return { placements: placements.toSorted(), files: files.length, wasm: wasm.toSorted() };
 };
@@ -35,7 +35,7 @@ const countedTree = async (root: string): Promise<Counted> => {
 const countedPrints = (prints: readonly Fingerprint[]): Counted => ({
   placements: prints.map((print) => print.path).toSorted(),
   files: prints.reduce((sum, print) => sum + print.files, 0),
-  wasm: prints.flatMap((print) => print.wasm.map(({ member, digest }) => `${print.path}/${member} ${digest.slice("sha256:".length)}`)).toSorted(),
+  wasm: prints.flatMap((print) => print.wasm.map(({ member, digest }) => `${print.path}/${member} ${digest.slice("sha512:".length)}`)).toSorted(),
 });
 
 export const changedPaths = (locked: readonly Fingerprint[], actual: readonly Fingerprint[]): readonly string[] => {
@@ -61,7 +61,7 @@ const check = async (work: string, fetchArchive: FetchArchive) => {
   const rows = await Promise.all(
     libraries.map(async ({ name, files, pins }) => {
       const placements = await Promise.all(pins.map((pin) => measured(pin, fetchArchive)));
-      const root = path.join(work, sha256(new TextEncoder().encode(name)));
+      const root = path.join(work, name.replace(/[^a-z0-9.]/gu, "-"));
       await unpacked(root, placements, fetchArchive);
       const [prints, counted] = [await printsOf(placements, fetchArchive), await countedTree(root)];
       const problems = [

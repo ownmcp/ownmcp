@@ -44,24 +44,66 @@ describe("the frozen lockfile of LINEJS 3.6.12", () => {
   });
 });
 
-describe("a resolution by npm", () => {
-  const packuments = new Map(
-    Object.entries(lockfile.packages).flatMap(([place, { version, resolved, integrity, ...manifest }]) =>
+const packumentsOf = (packages: Lockfile["packages"]) =>
+  new Map(
+    Object.entries(packages).flatMap(([place, { version, resolved, integrity, ...manifest }]) =>
       place === "" ? [] : [[nameOf(place), { name: nameOf(place), "dist-tags": { latest: version }, versions: { [String(version)]: { ...manifest, name: nameOf(place), version, dist: { tarball: resolved, integrity } } } }] as const],
     ),
   );
-  let registry: Bun.Server<undefined>;
+
+describe("a resolution by npm", () => {
+  const scoped: Lockfile["packages"] = {
+    "node_modules/@evex-dev/app": { version: "1.0.0", resolved: `${npmRegistry}/@evex-dev/app/-/app-1.0.0.tgz`, integrity: integrityOf(new Uint8Array()), peerDependencies: { "asked-peer": "1.0.0" } },
+    "node_modules/asked-peer": { version: "1.0.0", resolved: `${npmRegistry}/asked-peer/-/asked-peer-1.0.0.tgz`, integrity: integrityOf(new Uint8Array()) },
+  };
+  const packuments = new Map([...packumentsOf(lockfile.packages), ...packumentsOf(scoped)]);
+  const credentials: (string | null)[] = [];
+  const foreign: string[] = [];
+  const servers: Bun.Server<undefined>[] = [];
+  const serve = (fetch: (request: Request) => Response) => {
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch });
+    servers.push(server);
+    return server.url;
+  };
+  let registry: URL;
   beforeAll(() => {
-    registry = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: ({ url }) => Response.json(packuments.get(decodeURIComponent(new URL(url).pathname.slice(1))) ?? {}, { status: packuments.has(decodeURIComponent(new URL(url).pathname.slice(1))) ? 200 : 404 }) });
+    registry = serve(({ url, headers }) => {
+      credentials.push(headers.get("authorization"));
+      const packument = packuments.get(decodeURIComponent(new URL(url).pathname.slice(1)));
+      return Response.json(packument ?? {}, { status: packument === undefined ? 404 : 200 });
+    });
   });
-  afterAll(() => registry.stop(true));
+  afterAll(() => Promise.all(servers.map((server) => server.stop(true))));
+
+  const resolvedPaths = async (folder: string, options: NonNullable<Parameters<typeof resolveLockfile>[1]>) => {
+    await resolveLockfile(folder, { registry: registry.origin, ...options, environment: { npm_config_cache: path.join(work, "cache"), ...options.environment } });
+    return pathsOf(JSON.parse(await readFile(path.join(folder, "package-lock.json"), "utf8")) as Lockfile);
+  };
 
   test("keeps the hoisted paths when the environment asks for nested ones", async () => {
     const folder = path.join(work, "nested");
     await mkdir(folder);
     await copyFile(path.join(retained, "package.json"), path.join(folder, "package.json"));
-    await resolveLockfile(folder, { registry: registry.url.origin, environment: { npm_config_install_strategy: "nested", npm_config_cache: path.join(work, "cache") } });
-    expect(pathsOf(JSON.parse(await readFile(path.join(folder, "package-lock.json"), "utf8")) as Lockfile)).toEqual(pathsOf(lockfile));
+    expect(await resolvedPaths(folder, { environment: { npm_config_install_strategy: "nested" } })).toEqual(pathsOf(lockfile));
+  }, 180_000);
+
+  test("reads no npm setting of the user, the project or the process", async () => {
+    const other = serve(({ url }) => {
+      foreign.push(url);
+      return new Response(null, { status: 500 });
+    });
+    const settings = `@evex-dev:registry=${other.origin}\nlegacy-peer-deps=true\n//${registry.host}/:_authToken=synthetic\n`;
+    const [home, folder] = [path.join(work, "home"), path.join(work, "configured")];
+    await Promise.all([mkdir(home), mkdir(folder)]);
+    await Promise.all([
+      writeFile(path.join(home, ".npmrc"), settings),
+      writeFile(path.join(folder, ".npmrc"), settings),
+      writeFile(path.join(folder, "package.json"), JSON.stringify({ private: true, dependencies: { "@evex-dev/app": "1.0.0" } })),
+    ]);
+    credentials.length = 0;
+    const inherited = { ...process.env, HOME: home, USERPROFILE: home, npm_config_legacy_peer_deps: "true", NPM_CONFIG_USERCONFIG: path.join(home, ".npmrc") };
+    expect(await resolvedPaths(folder, { inherited })).toEqual(["node_modules/@evex-dev/app", "node_modules/asked-peer"]);
+    expect({ foreign, sent: credentials.filter((credential) => credential !== null), asked: credentials.length > 0 }).toEqual({ foreign: [], sent: [], asked: true });
   }, 180_000);
 });
 

@@ -10,7 +10,7 @@ export type ArchiveRefusal = TarRefusal | "length" | "digest" | "compression" | 
 
 export type Fingerprint = Pick<Placement, "path" | "files" | "wasm"> & { readonly archive: string };
 
-const digestOf = (algorithm: "sha256" | "sha512", bytes: Uint8Array) => `${algorithm}:${createHash(algorithm).update(bytes).digest("hex")}`;
+const digestOf = (bytes: Uint8Array) => `sha512:${createHash("sha512").update(bytes).digest("hex")}`;
 
 const expanded = (bytes: Uint8Array): Result.Result<Uint8Array, ArchiveRefusal> => Result.try({ try: () => gunzipSync(bytes, { maxOutputLength: longestTar }), catch: () => "compression" as const });
 
@@ -27,7 +27,7 @@ const packageRefusal = (members: readonly Member[], { name, version }: Pick<Plac
 
 export const openArchive = (placement: Pick<Placement, "name" | "version" | "archive">, bytes: Uint8Array): Result.Result<readonly Member[], ArchiveRefusal> => {
   if (bytes.length !== placement.archive.size) return Result.fail("length");
-  if (digestOf("sha512", bytes) !== placement.archive.digest) return Result.fail("digest");
+  if (digestOf(bytes) !== placement.archive.digest) return Result.fail("digest");
   return Result.flatMap(Result.flatMap(expanded(bytes), readTar), (members) => {
     const refusal = packageRefusal(members, placement);
     return refusal === undefined ? Result.succeed(members) : Result.fail(refusal);
@@ -38,7 +38,7 @@ export const contentsOf = (members: readonly Member[]): Pick<Placement, "files" 
   const files = members.filter(({ type }) => type === "file");
   const wasm = files
     .filter(({ path }) => path.endsWith(".wasm"))
-    .map(({ path, bytes }): WasmMember => ({ member: path, mediaType: "application/wasm", size: bytes.length, digest: digestOf("sha256", bytes) }))
+    .map(({ path, bytes }): WasmMember => ({ member: path, mediaType: "application/wasm", size: bytes.length, digest: digestOf(bytes) }))
     .toSorted((left, right) => (left.member < right.member ? -1 : 1));
   return { files: files.length, wasm };
 };

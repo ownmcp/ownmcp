@@ -44,7 +44,7 @@
               "member": "dist/whatsapp_rust_bridge_bg.wasm",
               "mediaType": "application/wasm",
               "size": 6621211,
-              "digest": "sha256:f8e1118c00fe84aa4d2b7a660b4b98bd1fa90e91547346de3cad24247dba14b5"
+              "digest": "sha512:39426c8d440f5132e92b92836632c81ae44ebc7138993b17f1d6d1667fa3dd33d0d71919a3375d0b2b6850f8ce620c67f32910d46efb4b10d01b614168948371"
             }
           ],
           "targets": [

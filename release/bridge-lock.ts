@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import Arborist, { type Node } from "@npmcli/arborist";
 import { Result, Schema } from "effect";
@@ -17,11 +20,25 @@ const platforms: Readonly<Record<Target, Platform>> = {
 
 const npmCli = path.join(import.meta.dir, "..", "node_modules", "npm", "bin", "npm-cli.js");
 
-export const resolveLockfile = async (folder: string, { registry = npmRegistry, environment = {} }: { readonly registry?: string; readonly environment?: Readonly<Record<string, string>> } = {}) => {
-  const flags = ["--package-lock-only", "--install-strategy=hoisted", "--strict-peer-deps", "--ignore-scripts", "--no-audit", "--no-fund", `--registry=${registry}`];
-  const npm = Bun.spawn([process.execPath, npmCli, "install", ...flags], { cwd: folder, env: { ...process.env, ...environment }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
-  const [output, exitCode] = await Promise.all([new Response(npm.stderr).text(), npm.exited]);
-  if (exitCode !== 0) throw new Error(`npm ends with ${exitCode} in ${folder}: ${output.trim()}`);
+type Variables = Readonly<Record<string, string | undefined>>;
+
+const lockfiles = ["package.json", "package-lock.json"] as const;
+
+export const resolveLockfile = async (folder: string, { registry = npmRegistry, inherited = process.env, environment = {} }: { readonly registry?: string; readonly inherited?: Variables; readonly environment?: Variables } = {}) => {
+  const work = await mkdtemp(path.join(tmpdir(), "bridge-lockfile-"));
+  try {
+    const [project, user, global] = ["project", "user.npmrc", "global.npmrc"].map((name) => path.join(work, name)) as [string, string, string];
+    await Promise.all([mkdir(project), writeFile(user, ""), writeFile(global, "")]);
+    for (const name of lockfiles) if (existsSync(path.join(folder, name))) await copyFile(path.join(folder, name), path.join(project, name));
+    const flags = ["--package-lock-only", "--install-strategy=hoisted", "--strict-peer-deps", "--ignore-scripts", "--no-audit", "--no-fund", `--registry=${registry}`, `--userconfig=${user}`, `--globalconfig=${global}`];
+    const env = { ...Object.fromEntries(Object.entries(inherited).filter(([name]) => !/^npm_config_/iu.test(name))), ...environment };
+    const npm = Bun.spawn([process.execPath, npmCli, "install", ...flags], { cwd: project, env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const [output, exitCode] = await Promise.all([new Response(npm.stderr).text(), npm.exited]);
+    if (exitCode !== 0) throw new Error(`npm ends with ${exitCode} in ${folder}: ${output.trim()}`);
+    await copyFile(path.join(project, "package-lock.json"), path.join(folder, "package-lock.json"));
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 };
 
 export const frozenTree = async (folder: string) => {

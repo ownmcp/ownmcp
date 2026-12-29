@@ -202,6 +202,13 @@ const bridgeCases: readonly Case[] = [
     expected: () => ["The binding of linux-x86_64 has a mapping of line, and the manifest does not name the bridge line."],
   },
   {
+    name: "a bridge without a placement for the target of the app fails",
+    staging: () => withLinuxLock((lock) => {
+      for (const placement of lock.mappings[0]?.["placements"] as { targets: string[] }[]) placement.targets = ["windows-x86_64", "darwin-aarch64"];
+    }),
+    expected: () => [`${deb}: ${linuxLock} has no placement of the bridge whatsapp for linux-x86_64.`],
+  },
+  {
     name: "a mapping with an id that is not reserved fails",
     staging: () => {
       const staging = withLinuxLock((lock) => Object.assign(lock.mappings[0] ?? {}, { id: "telegram" }));
