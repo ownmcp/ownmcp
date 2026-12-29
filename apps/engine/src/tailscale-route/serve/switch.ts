@@ -1,8 +1,9 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { nextSteps, type RouteShown, type RouteState } from "@ownmcp/contracts/tailscale";
+import { nextStepsOn, type RouteShown, type RouteState, stepCommands } from "@ownmcp/contracts/tailscale";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { Context, Deferred, Effect, Fiber, Layer, type Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import { ShellControl } from "../../supervised.ts";
+import { system } from "../../system.ts";
 import { makeTailscale, type Tailscale } from "./adapter.ts";
 import { ServeHost } from "./host.ts";
 import { savedIn } from "./saved.ts";
@@ -29,6 +30,8 @@ export type RouteSwitch = {
   readonly shown: Effect.Effect<RouteShown>;
   readonly turn: (on: boolean) => Effect.Effect<RouteShown, CatalogError>;
 };
+
+const nextSteps = nextStepsOn(system);
 
 const refusal = (state: "unmeasured" | "needs_app"): CatalogError => ({
   _tag: "InputInvalid",
@@ -64,8 +67,8 @@ export const makeRouteSwitch = (file: string) =>
       const [now, at] = [SubscriptionRef.getUnsafe(wanted), SubscriptionRef.getUnsafe(reached)];
       const { observation } = saved.current();
       const state = stateOf(now, at);
-      const next = nextSteps[state];
-      return { on: now.on, state, ...(next === null ? {} : { next }), ...(at.address === undefined || state !== "ready" ? {} : { address: at.address }), ...(observation === undefined ? {} : { observation }), captive: observation === undefined ? "unchecked" : "unknown" };
+      const [next, command] = [nextSteps[state], stepCommands[state]];
+      return { on: now.on, state, ...(next === null ? {} : { next }), ...(command === undefined ? {} : { command }), ...(at.address === undefined || state !== "ready" ? {} : { address: at.address }), ...(observation === undefined ? {} : { observation }), captive: observation === undefined ? "unchecked" : "unknown" };
     });
 
     const savedLater = Effect.gen(function* () {

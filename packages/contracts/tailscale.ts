@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, String as Text } from "effect";
 
 export const RouteState = Schema.Literals([
   "off",
@@ -27,29 +27,45 @@ export const RouteState = Schema.Literals([
 
 export type RouteState = typeof RouteState.Type;
 
-export const nextSteps: { readonly [S in RouteState]: string | null } = {
-  off: null,
-  off_unsaved: "The address is closed, but OwnMCP could not save that. If OwnMCP starts again before it can, the address opens again. Check that this device has free space and that OwnMCP can write to its data folder. OwnMCP tries again every minute.",
-  unmeasured: "This version of OwnMCP does not offer the private network address on this system yet. Update OwnMCP when a version offers it.",
-  needs_app: "Open the OwnMCP app, which starts the engine that can hold this address, then switch it on there or run the command again.",
-  not_installed: "Install Tailscale on this device and sign in to it. OwnMCP goes on by itself.",
-  not_running: "Start Tailscale on this device. OwnMCP goes on by itself.",
-  signed_out: "Sign in to Tailscale on this device. OwnMCP goes on by itself.",
-  needs_approval: "Approve this device in the Tailscale admin console. OwnMCP goes on by itself.",
-  tagged: "This device belongs to a tag in Tailscale and to no person. Sign it in to Tailscale as a person. OwnMCP goes on by itself.",
-  incomplete: "Tailscale does not name the network, the device and its owner completely. Wait a minute, then restart Tailscale. OwnMCP goes on by itself.",
-  https_off: "Turn on MagicDNS and HTTPS certificates on the DNS page of the Tailscale admin console. OwnMCP goes on by itself.",
-  no_permission: "Your user is not allowed to change Tailscale Serve. Run `sudo tailscale set --operator=$USER`, then switch the address on again.",
-  port_taken: "Tailscale Serve already uses port 443 of this device for something else, and OwnMCP leaves it as it is. `tailscale serve status` shows it. OwnMCP goes on by itself once it is removed.",
-  funnel_on: "Tailscale Funnel would open this address to the internet. Turn Funnel off for port 443. OwnMCP goes on by itself.",
-  starting: "Wait. The first start can take more than a minute, because Tailscale fetches a certificate.",
-  ready: null,
-  stopping: "Wait. OwnMCP has closed the address and checks that Tailscale Serve stopped forwarding to it.",
-  unreachable: "The address did not answer with this OwnMCP. Check MagicDNS, the HTTPS certificates and the network connection of this device. OwnMCP tries again by itself.",
-  connection_unavailable: "Tailscale gave no usable answer. Check that Tailscale runs on this device. OwnMCP tries again by itself.",
-  sign_ins_pending: "OwnMCP has to end the sign-ins of the assistants on the private network first, because another program may have received them. Unlock the keychain or keyring of this device. OwnMCP goes on by itself. If this stays, run `ownmcp storage check`.",
-  sign_ins_unavailable: "The address is closed until OwnMCP can open its list of signed-in assistants. Unlock the keychain or keyring of this device, then OwnMCP goes on by itself. If this stays, run `ownmcp storage check`.",
-  withdrawal_unverified: "OwnMCP cannot confirm that Tailscale Serve stopped forwarding to it. Restart Tailscale on this device. With the switch off, then switch it off once more. If Tailscale is no longer installed, nothing forwards to OwnMCP and you can leave this as it is.",
+const deviceWords = {
+  darwin: { device: "this Mac", keyStore: "keychain" },
+  linux: { device: "this device", keyStore: "keyring" },
+  win32: { device: "this device", keyStore: "Credential Manager" },
+} as const;
+
+export const nextStepsOn = (system: keyof typeof deviceWords): { readonly [S in RouteState]: string | null } => {
+  const { device, keyStore } = deviceWords[system];
+  return {
+    off: null,
+    off_unsaved: `The address is closed, but OwnMCP could not save that. If it restarts first, the address opens again. Check that ${device} has free space. OwnMCP tries again every minute.`,
+    unmeasured: "This version of OwnMCP does not offer the private network address on this system yet. Update OwnMCP when a version offers it.",
+    needs_app: "Open the OwnMCP app, which starts the engine that can hold this address, then switch it on there or run the command again.",
+    not_installed: `Install Tailscale on ${device} and sign in to it. OwnMCP goes on by itself.`,
+    not_running: `Start Tailscale on ${device}. OwnMCP goes on by itself.`,
+    signed_out: `Sign in to Tailscale on ${device}. OwnMCP goes on by itself.`,
+    needs_approval: `Approve ${device} in the Tailscale admin console. OwnMCP goes on by itself.`,
+    tagged: `${Text.capitalize(device)} belongs to a tag in Tailscale and to no person. Sign it in to Tailscale as a person. OwnMCP goes on by itself.`,
+    incomplete: `Tailscale does not name ${device} and its owner yet. Wait a minute, then restart Tailscale. OwnMCP goes on by itself.`,
+    https_off: "Turn on MagicDNS and HTTPS certificates on the DNS page of the Tailscale admin console. OwnMCP goes on by itself.",
+    no_permission: "Your user may not change Tailscale. Run this command once, then switch the address on again.",
+    port_taken: `Tailscale already sends this address to something else on ${device}. This command shows what it is. Turn it off there. OwnMCP goes on by itself.`,
+    funnel_on: `Tailscale Funnel is on for ${device}. Turn Funnel off for port 443. OwnMCP goes on by itself.`,
+    starting: "Wait. The first start can take more than a minute, because Tailscale fetches a certificate.",
+    ready: null,
+    stopping: "The address is closed. OwnMCP checks that Tailscale sends nothing to it any more.",
+    unreachable: `Check the internet connection of ${device}. Then check that MagicDNS and HTTPS certificates are on in the Tailscale admin console. OwnMCP tries again by itself.`,
+    connection_unavailable: `Check that Tailscale runs on ${device}. OwnMCP tries again by itself.`,
+    sign_ins_pending: `Another program may have received the sign-ins of your assistants. Unlock the ${keyStore} of ${device}, so that OwnMCP can end them. It goes on by itself, and your assistants then sign in again. If this stays, run this command.`,
+    sign_ins_unavailable: `The address stays closed until OwnMCP can open the list of your assistants. Unlock the ${keyStore} of ${device}. OwnMCP goes on by itself. If this stays, run this command.`,
+    withdrawal_unverified: `Tailscale may still send to OwnMCP. Restart Tailscale on ${device}. With the address off, switch it off once more after that. If Tailscale is no longer installed, you can leave this as it is.`,
+  };
+};
+
+export const stepCommands: { readonly [S in RouteState]?: string } = {
+  no_permission: "sudo tailscale set --operator=$USER",
+  port_taken: "tailscale serve status",
+  sign_ins_pending: "ownmcp storage check",
+  sign_ins_unavailable: "ownmcp storage check",
 };
 
 export const RoutePhase = Schema.Literals(["status", "mapping", "instance", "sign_ins", "ready", "withdrawal"]);
@@ -77,6 +93,7 @@ export const RouteShown = Schema.Struct({
   on: Schema.Boolean,
   state: RouteState,
   next: Schema.optionalKey(Schema.String),
+  command: Schema.optionalKey(Schema.String),
   address: Schema.optionalKey(Schema.String),
   observation: Schema.optionalKey(RouteObservation),
   captive: CaptiveNetwork,

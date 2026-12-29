@@ -609,7 +609,7 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client remove, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim and storage renew with a store. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client remove, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim, storage renew with a store, and tailscale route. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -674,7 +674,7 @@ export const storageRenew = action("storage renew", {
 
 export const tailscaleShow = action("tailscale show", {
   description:
-    "Returns whether the private network address over Tailscale is switched on, its state, the next step for the owner, the address once it is ready, and the last observation of OwnMCP with its time. unmeasured stands for a system on which this version does not offer the address. withdrawal_unverified stands for a forward of Tailscale Serve that may still be there. captive is unchecked before the first observation, and unknown after it. The answer starts no program and opens no connection.",
+    "Returns whether the private network address over Tailscale is switched on, its state, the next step for the owner with the command it names, the address once it is ready, and the last observation of OwnMCP with its time. unmeasured stands for a system on which this version does not offer the address. withdrawal_unverified stands for a forward of Tailscale Serve that may still be there. captive is unchecked before the first observation, and unknown after it. The answer starts no program and opens no connection.",
   effect: "read",
   audience: "owner",
   mcp: "none",

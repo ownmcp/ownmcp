@@ -95,6 +95,10 @@ describe("an action on this device", () => {
     [{ action: "storage renew", target: "registrations", outcome: { kind: "renewed" } }, "Started a new list of assistants on your private network", null],
     [{ action: "storage renew", target: "settings", outcome: { kind: "failed", error: "StoreLocked" } }, "Tried to start with new limits and active times", "Did not finish"],
     [{ action: "settings set", target: "autostart", wanted: false, outcome: { kind: "observed", value: false } }, "Turned off “Open at login”", null],
+    [{ action: "tailscale route", target: "private_network", wanted: true, outcome: returned("starting") }, "Turned on “Tailscale HTTPS”", null],
+    [{ action: "tailscale route", target: "private_network", wanted: false, outcome: returned("off_unsaved") }, "Turned off “Tailscale HTTPS”", null],
+    [{ action: "tailscale route", target: "private_network", wanted: true, outcome: { kind: "failed", error: "InputInvalid" } }, "Tried to turn on “Tailscale HTTPS”", "Did not finish"],
+    [{ action: "tailscale route", target: "private_network", wanted: true, outcome: { kind: "unknown" } }, "Tried to turn on “Tailscale HTTPS”", "Unclear"],
     [{ action: "storage reclaim", target: null, asked: 2, outcome: { kind: "returned", completed: 1, remaining: 1, skipped: 0 } }, "Tried to clear temporary files", "Did not finish"],
   ])("%j reads %s", (given, sentence, word) => {
     const told = deviceTold(attempt(given), names);

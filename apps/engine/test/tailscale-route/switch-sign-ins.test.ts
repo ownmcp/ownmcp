@@ -25,10 +25,10 @@ describe("the route is open only while the list of the sign-ins is", () => {
     const { tailscale } = engine;
     const served = tailscale.calls("serve").length;
     const next = await switchedAt({ root, tailscale, time: engine.time });
-    const { on, state, next: step, address } = await next.reaches("sign_ins_unavailable", "ready");
+    const { on, state, next: step, command } = await next.reaches("sign_ins_unavailable", "ready");
     const asked = tailscale.calls("status").length;
     await until(() => tailscale.calls("status").length > asked + 2, 30_000);
-    expect({ shown: [on, state, step, address], still: (await next.show()).state, served: tailscale.calls("serve").length - served, files: files() }).toEqual({ shown: unavailable, still: "sign_ins_unavailable", served: 0, files: [] });
+    expect({ shown: [on, state, step, command], still: (await next.show()).state, served: tailscale.calls("serve").length - served, files: files() }).toEqual({ shown: [true, "sign_ins_unavailable", nextOf("sign_ins_unavailable"), "ownmcp storage check"], still: "sign_ins_unavailable", served: 0, files: [] });
   });
 
   test("a locked keychain at the first switch-on keeps the route closed, and it opens by itself after the unlock", async () => {
