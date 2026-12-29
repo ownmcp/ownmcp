@@ -3,7 +3,7 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Range } from "@ownmcp/icu";
 import { Clock, Effect, Schema } from "effect";
 import type { SqlError } from "effect/sql";
-import type { SearchUnavailable } from "./generation.ts";
+import type { Generation, SearchUnavailable } from "./generation.ts";
 import type { Attribution, Candidate, Mirror } from "./mirror.ts";
 import { Unicode, type UnicodeService } from "./unicode.ts";
 
@@ -66,10 +66,7 @@ export interface Skipped {
   readonly reason: "ResultTooLarge";
 }
 
-export interface Progress {
-  readonly account: string;
-  readonly state: "complete" | "partial" | "unchecked";
-}
+export type Progress = { readonly account: string } & ({ readonly state: "complete" | "partial" | "unchecked" } | { readonly state: "unavailable"; readonly reason: SearchUnavailable["reason"] });
 
 export interface SearchPage {
   readonly hits: ReadonlyArray<Hit>;
@@ -84,7 +81,7 @@ type InputInvalid = Extract<CatalogError, { readonly _tag: "InputInvalid" }>;
 type ResultTooLarge = Extract<CatalogError, { readonly _tag: "ResultTooLarge" }>;
 type CursorExpired = Extract<CatalogError, { readonly _tag: "CursorExpired" }>;
 
-export type SearchError = InputInvalid | ResultTooLarge | CursorExpired | SearchUnavailable | SqlError.SqlError;
+export type SearchError = InputInvalid | ResultTooLarge | CursorExpired | SqlError.SqlError;
 
 const invalid = (path: string, text: string): InputInvalid => ({ _tag: "InputInvalid", details: [{ origin: "caller", text }], paths: [path] });
 const tooLarge: ResultTooLarge = { _tag: "ResultTooLarge" };
@@ -139,8 +136,8 @@ export const snippetOf = (unicode: UnicodeService, body: string, [start, end]: R
 const Position = Schema.Struct({
   account: Schema.String,
   scopes: Schema.String,
-  slot: Schema.String,
-  data: Schema.String,
+  slot: Schema.NullOr(Schema.String),
+  data: Schema.NullOr(Schema.String),
   after: Schema.Number,
   done: Schema.Boolean,
   proof: Schema.NullOr(Schema.Array(Schema.Int)),
@@ -171,7 +168,9 @@ type Entry = {
   readonly missing: boolean;
 };
 
-type Cut = { readonly position: Position; after: number; state: Progress["state"]; proof: ReadonlyArray<number> | null };
+type Searched = Exclude<Progress["state"], "unavailable">;
+
+type Cut = { readonly position: Position; after: number; state: Searched; proof: ReadonlyArray<number> | null };
 
 type Build = {
   readonly hits: Hit[];
@@ -204,12 +203,23 @@ const positive = (path: string, value: number | undefined, fallback: number) =>
 
 const smallestHit = utf8(JSON.stringify({ account: "", kind: "", id: "", match: [0, 0], snippet: { start: 0, end: 0, text: "" }, source: "mirror", readAt: 0, attribution: { author: null } })) + 1;
 
-const reserved = (accounts: ReadonlyArray<AccountSearch>, positions: ReadonlyArray<Position>, query: string, interval: Interval | null, terminal: boolean) =>
+type Availability = { readonly generation: Generation } | { readonly reason: SearchUnavailable["reason"] };
+
+const availabilityOf = ({ mirror }: AccountSearch) =>
+  mirror.active.pipe(
+    Effect.map((generation): Availability => ({ generation })),
+    Effect.catchTag("SearchUnavailable", ({ reason }) => Effect.succeed<Availability>({ reason })),
+  );
+
+const progressOf = ({ account }: AccountSearch, availability: Availability | undefined, state: Searched): Progress =>
+  availability !== undefined && "reason" in availability ? { account, state: "unavailable", reason: availability.reason } : { account, state };
+
+const reserved = (accounts: ReadonlyArray<AccountSearch>, availability: ReadonlyArray<Availability>, positions: ReadonlyArray<Position>, query: string, interval: Interval | null, terminal: boolean) =>
   utf8(
     JSON.stringify({
       hits: [],
       skipped: [],
-      progress: accounts.map(({ account }) => ({ account, state: terminal ? "complete" : "unchecked" })),
+      progress: accounts.map((target, index) => progressOf(target, availability[index], terminal ? "complete" : "unchecked")),
       cursor: terminal
         ? null
         : encodeCursor({
@@ -244,12 +254,13 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
     const interval = intervalOf(request.interval);
     const sortedScopes = request.accounts.map(({ scopes }) => scopes.toSorted());
 
-    const generations = yield* Effect.forEach(request.accounts, ({ mirror }) => mirror.active);
+    const availability = yield* Effect.forEach(request.accounts, availabilityOf);
+    const generations = availability.map((one) => ("generation" in one ? one.generation : undefined));
     const fresh: ReadonlyArray<Position> = request.accounts.map(({ account, scopes }, index) => ({
       account,
       scopes: digestOf(JSON.stringify(scopes.toSorted())),
-      slot: generations[index]?.slot ?? "a",
-      data: generations[index]?.dataSha256 ?? "",
+      slot: generations[index]?.slot ?? null,
+      data: generations[index]?.dataSha256 ?? null,
       after: 0,
       done: false,
       proof: null,
@@ -266,15 +277,21 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
         cursor.interval?.verifiedSince === interval?.verifiedSince;
       const kept = continued(cursor.positions, fresh);
       if (!sameRequest || kept === undefined) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query, account list, scope list or interval."));
-      if (kept.some((position, index) => position.slot !== fresh[index]?.slot || position.data !== fresh[index]?.data)) return yield* Effect.fail(expired);
-      resumed = { found: cursor.found, uncertain: cursor.uncertain || kept.length < cursor.positions.length, positions: kept };
+      const answering = kept.map((position, index) => ({ position, generation: generations[index] }));
+      if (answering.some(({ position, generation }) => generation !== undefined && position.slot !== null && (position.slot !== generation.slot || position.data !== generation.dataSha256))) return yield* Effect.fail(expired);
+      const interrupted = answering.some(({ position, generation }) => generation === undefined && (position.done || position.after > 0));
+      resumed = {
+        found: cursor.found,
+        uncertain: cursor.uncertain || kept.length < cursor.positions.length || interrupted,
+        positions: answering.map(({ position, generation }) => (generation === undefined || position.slot !== null ? position : { ...position, slot: generation.slot, data: generation.dataSha256 })),
+      };
     }
 
     const { positions } = resumed;
 
     const page = yield* Effect.gen(function* () {
       const started = yield* Clock.currentTimeMillis;
-      const cursorRoom = reserved(request.accounts, positions, digest, interval, false) - reserved(request.accounts, positions, digest, interval, true);
+      const cursorRoom = reserved(request.accounts, availability, positions, digest, interval, false) - reserved(request.accounts, availability, positions, digest, interval, true);
       const removed = new Set<string>();
       const proofs = new Map<number, { readonly proof: ReadonlyArray<number> | null }>();
       const keyOf = (index: number, candidate: Candidate) => JSON.stringify([index, candidate.entry, candidate.stamp]);
@@ -288,11 +305,11 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
             blockers: [],
             fatal: undefined,
             uncertain: resumed.uncertain || disturbed,
-            responseLeft: responseBytes - reserved(request.accounts, positions, digest, interval, true),
+            responseLeft: responseBytes - reserved(request.accounts, availability, positions, digest, interval, true),
             terminalOnly: false,
             cuts: request.accounts.map((_, index) => {
               const position = positions[index];
-              return position === undefined || generations[index] === undefined ? undefined : { position, after: position.after, state: position.done ? "complete" : "unchecked", proof: position.proof };
+              return position === undefined ? undefined : { position, after: position.after, state: position.done ? "complete" : "unchecked", proof: position.proof };
             }),
           };
           let rowsLeft = rows;
@@ -327,7 +344,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
               if (fatal) build.fatal = entry;
             };
             let after = cut.after;
-            let state: Progress["state"] = "partial";
+            let state: Searched = "partial";
             while (state === "partial") {
               const limit = Math.min(rowsLeft, batchRows);
               const batch = yield* target.mirror.candidates(generation, { needle, scopes: target.scopes, after, limit });
@@ -468,11 +485,11 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
       for (const [index, target] of request.accounts.entries()) {
         const cut = build.cuts[index];
         if (cut === undefined) continue;
-        progress.push({ account: target.account, state: cut.state });
+        progress.push(progressOf(target, availability[index], cut.state));
         next.push({ ...cut.position, after: cut.after, done: cut.state === "complete", proof: cut.proof });
       }
       const found = resumed.found || hits.length > 0;
-      const exhausted = progress.every(({ state }) => state === "complete");
+      const exhausted = progress.every(({ state }) => state === "complete" || state === "unavailable");
       if (terminalOnly && !exhausted) return yield* Effect.fail(tooLarge);
       const covered =
         interval !== null &&
@@ -487,7 +504,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
         progress,
         cursor: exhausted ? null : encodeCursor({ query: digest, interval, found, uncertain, positions: next }),
         exhausted,
-        negative: exhausted && !found && !uncertain && covered,
+        negative: progress.every(({ state }) => state === "complete") && !found && !uncertain && covered,
       } satisfies SearchPage;
     });
 

@@ -16,6 +16,9 @@ import { fixedGrowth, keyOf, scratch } from "./test/support.ts";
 const found = (mirror: Mirror, query: string) =>
   Effect.map(search({ query, accounts: [{ account: "a", scopes: ["granted"], mirror }] }), (page) => page.hits.map(({ id }) => id));
 
+const answered = (mirror: Mirror, query: string) =>
+  Effect.map(search({ query, accounts: [{ account: "a", scopes: ["granted"], mirror }] }), ({ hits, progress }) => ({ hits: hits.length, progress }));
+
 const blocks = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly block: Uint8Array }>`SELECT block FROM search_a_data`, (rows) => rows.map(({ block }) => Buffer.from(block)));
 
 const holds = (sql: SqlClient.SqlClient, token: string) => Effect.map(blocks(sql), (all) => all.some((block) => block.includes(Buffer.from(token, "utf8"))));
@@ -38,14 +41,14 @@ describe("the mirror store", () => {
           );
           const gate = yield* Deferred.make<void>();
           const { mirror } = yield* mirrorAt(file, "retained", mirrorMigrations, { atCommitPoint: (point) => (point === "C0" ? Deferred.await(gate) : Effect.void) });
-          const during = { search: yield* Effect.flip(found(mirror, "kept")), read: (yield* mirror.get("message", "m1"))?.body };
+          const during = { search: yield* answered(mirror, "kept"), read: (yield* mirror.get("message", "m1"))?.body };
           yield* Deferred.succeed(gate, undefined);
           return { created, during, settled: yield* mirror.settled, after: yield* found(mirror, "kept"), slot: (yield* mirror.active).slot };
         }),
       );
       const loaded = versionsOf(unicode);
       expect(outcome.created).toEqual([{ slot: "a", state: "validated", icu: loaded.icu, unicode: loaded.unicode, dataSha256: loaded.dataSha256 }]);
-      expect(outcome.during).toMatchObject({ search: { _tag: "SearchUnavailable", reason: "Rebuilding" }, read: "kept copy" });
+      expect(outcome.during).toEqual({ search: { hits: 0, progress: [{ account: "a", state: "unavailable", reason: "Rebuilding" }] }, read: "kept copy" });
       expect({ settled: outcome.settled, after: outcome.after, slot: outcome.slot }).toEqual({ settled: "rebuilt", after: ["m1"], slot: "b" });
     });
   });
@@ -326,13 +329,13 @@ describe("the mirror store", () => {
             if (trigger === "delete") yield* mirror.remove("message", "m1", "granted", 2);
             const defaultCheck = yield* Effect.exit(sql`INSERT INTO search_a (search_a) VALUES ('integrity-check')`);
             const checked = yield* mirror.checked;
-            const withdrawn = yield* Effect.flip(found(mirror, "harbour"));
+            const withdrawn = yield* answered(mirror, "harbour");
             const rebuilt = yield* mirror.reindexed("a");
-            return { defaultCheck: defaultCheck._tag, checked, withdrawn: withdrawn._tag, rebuilt, hits: yield* found(mirror, "harbour") };
+            return { defaultCheck: defaultCheck._tag, checked, withdrawn: withdrawn.progress[0]?.state, rebuilt, hits: yield* found(mirror, "harbour") };
           }),
         );
         const expected = { insert: ["m1", "m2"], update: ["m1"], delete: [] }[trigger];
-        expect(outcome).toEqual({ defaultCheck: "Success", checked: false, withdrawn: "SearchUnavailable", rebuilt: true, hits: expected });
+        expect(outcome).toEqual({ defaultCheck: "Success", checked: false, withdrawn: "unavailable", rebuilt: true, hits: expected });
       });
     });
   }
