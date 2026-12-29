@@ -77,8 +77,8 @@ const worlds = new Map<State, Promise<{ readonly root: string; readonly account:
 
 const templates = scratch("missing-templates");
 
-const madeWorld = async (state: State) => {
-  const root = path.join(templates, state);
+const madeWorld = async (state: State, name: string = state) => {
+  const root = path.join(templates, name);
   fs.mkdirSync(root, { mode: 0o700 });
   const engine = await signInEngine(root);
   const account = await connectedAs(engine, engine.browser, "ann");
@@ -89,13 +89,17 @@ const madeWorld = async (state: State) => {
   return { root, account };
 };
 
+const copyOf = (template: string) => {
+  const root = scratch("missing");
+  fs.cpSync(template, root, { recursive: true });
+  return root;
+};
+
 const worldOf = async (state: State) => {
   const made = worlds.get(state) ?? madeWorld(state);
   worlds.set(state, made);
-  const { root: template, account } = await made;
-  const root = scratch("missing");
-  fs.cpSync(template, root, { recursive: true });
-  return { root, account };
+  const { root, account } = await made;
+  return { root: copyOf(root), account };
 };
 
 const tagIn = (answer: unknown) => (typeof answer === "object" && answer !== null && "_tag" in answer ? `${answer._tag}${"store" in answer ? ` ${answer.store}` : ""}` : "answered");
@@ -174,9 +178,10 @@ describe("a store that is missing beside an account", () => {
   });
 
   test("a stored answer still comes without the settings store, and not without the journal", async () => {
+    const { root: template, account } = await madeWorld("connected", "just answered");
     const answers = [];
     for (const store of ["settings", "journal"] as const) {
-      const { root, account } = await worldOf("connected");
+      const root = copyOf(template);
       lose(root, store);
       const { ask } = await signInEngine(root);
       answers.push(await ask("tool call", conversation(account)));
