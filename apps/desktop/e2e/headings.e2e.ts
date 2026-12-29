@@ -10,6 +10,8 @@ const pages = [
   { path: "/settings", name: "Settings" },
   { path: "/settings/access", name: "App access" },
   { path: "/settings/storage", name: "Storage" },
+  { path: "/settings/private-network", name: "Private network" },
+  { path: "/settings/connection-details", name: "Connection details" },
   { path: "/integration/linkedin", name: "linkedin" },
   { path: "/tool/linkedin/search_people", name: "search_people" },
 ] as const;

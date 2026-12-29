@@ -28,7 +28,9 @@ import { AppSurface, Launcher } from "./pages/Apps.ts";
 import { Assistant, Leaves } from "./pages/Assistant.ts";
 import { AssistantIntegration } from "./pages/AssistantIntegration.ts";
 import { Assistants, connectLabel } from "./pages/Assistants.ts";
+import { ConnectionDetails } from "./pages/ConnectionDetails.ts";
 import { Inbox } from "./pages/Inbox.ts";
+import { PrivateNetwork } from "./pages/PrivateNetwork.ts";
 import { Settings } from "./pages/Settings.ts";
 import { Storage } from "./pages/Storage.ts";
 import { Tool } from "./pages/Tool.ts";
@@ -37,6 +39,7 @@ import { AppRoute, home, inputsOf, linkPath, type ListedTools, noListedTools, to
 import { save, SavedView } from "./saved.ts";
 import { Scrolled } from "./scrolled.ts";
 import { AddButton, AskSignIn, HideSignIn, openers, SignIn } from "./sign-in.ts";
+import { detailsCopy, networkCopy } from "./private-network.ts";
 import { storageCopy } from "./storage.ts";
 import { Button } from "./ui/button.ts";
 import { Empty, EmptyHeader, EmptyTitle } from "./ui/empty.ts";
@@ -256,6 +259,8 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Settings: () => "Settings",
     Access: () => desktopCopy.title,
     Storage: () => storageCopy.title,
+    PrivateNetwork: () => networkCopy.title,
+    ConnectionDetails: () => detailsCopy.title,
     AccessIntegration: ({ params }) => assistant ?? params.integration,
     Apps: () => "Apps",
     OpenApp: ({ params }) => appById(params.id)?.name ?? "App not found",
@@ -264,10 +269,12 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
 
 const stepOf = (disconnections: ReadonlyArray<typeof Running.Type>, client: typeof Leaves.Type.client) => disconnections.find(({ program }) => program === programOf(client).id)?.step;
 
-const sectionOf = (route: AppRoute) =>
-  route._tag === "Message" ? "Inbox" : route._tag === "Access" || route._tag === "AccessIntegration" || route._tag === "Storage" ? "Settings" : route._tag === "Account" ? "Accounts" : route._tag === "AccountActivity" ? "Activity" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
+const inSettings = (route: AppRoute) => route._tag === "Access" || route._tag === "Storage" || route._tag === "PrivateNetwork" || route._tag === "ConnectionDetails";
 
-const parentOf = (route: AppRoute) => (route._tag === "Account" ? accounts : route._tag === "Access" || route._tag === "Storage" ? settings : null);
+const sectionOf = (route: AppRoute) =>
+  route._tag === "Message" ? "Inbox" : inSettings(route) || route._tag === "AccessIntegration" ? "Settings" : route._tag === "Account" ? "Accounts" : route._tag === "AccountActivity" ? "Activity" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
+
+const parentOf = (route: AppRoute) => (route._tag === "Account" ? accounts : inSettings(route) ? settings : null);
 
 const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolean; readonly apps: Readonly<Record<string, boolean>> }) => {
   if (model.route._tag !== "OpenApp") return model.sidebar;
@@ -531,6 +538,8 @@ export const App = Html.component({
                   Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
                   Settings: () => Settings(h, { key: "/settings" }),
                   Storage: () => Storage(h, { key: "/settings/storage" }),
+                  PrivateNetwork: () => PrivateNetwork(h, { key: "/settings/private-network" }),
+                  ConnectionDetails: () => ConnectionDetails(h, { key: "/settings/connection-details" }),
                   Access: () => Assistant(h, { key: location, props: { principal: desktop, waiting, every: minute, connecting } }),
                   AccessIntegration: ({ params }) =>
                     AssistantIntegration(h, {
