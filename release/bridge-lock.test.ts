@@ -87,22 +87,24 @@ describe("a resolution by npm", () => {
     expect(await resolvedPaths(folder, { environment: { npm_config_install_strategy: "nested" } })).toEqual(pathsOf(lockfile));
   }, 180_000);
 
-  test("reads no npm setting of the user, the project or the process", async () => {
+  test("reads no npm setting of the user, the project, the process or a folder above", async () => {
     const other = serve(({ url }) => {
       foreign.push(url);
       return new Response(null, { status: 500 });
     });
     const settings = `@evex-dev:registry=${other.origin}\nlegacy-peer-deps=true\n//${registry.host}/:_authToken=synthetic\n`;
-    const [home, folder] = [path.join(work, "home"), path.join(work, "configured")];
-    await Promise.all([mkdir(home), mkdir(folder)]);
+    const [home, folder, above] = ["home", "configured", "above"].map((name) => path.join(work, name)) as [string, string, string];
+    await Promise.all([home, folder, above].map((each) => mkdir(each)));
     await Promise.all([
       writeFile(path.join(home, ".npmrc"), settings),
       writeFile(path.join(folder, ".npmrc"), settings),
+      writeFile(path.join(above, ".npmrc"), settings),
+      writeFile(path.join(above, "package.json"), JSON.stringify({ private: true, workspaces: ["*/project"] })),
       writeFile(path.join(folder, "package.json"), JSON.stringify({ private: true, dependencies: { "@evex-dev/app": "1.0.0" } })),
     ]);
     credentials.length = 0;
     const inherited = { ...process.env, HOME: home, USERPROFILE: home, npm_config_legacy_peer_deps: "true", NPM_CONFIG_USERCONFIG: path.join(home, ".npmrc") };
-    expect(await resolvedPaths(folder, { inherited })).toEqual(["node_modules/@evex-dev/app", "node_modules/asked-peer"]);
+    expect(await resolvedPaths(folder, { inherited, temporary: above })).toEqual(["node_modules/@evex-dev/app", "node_modules/asked-peer"]);
     expect({ foreign, sent: credentials.filter((credential) => credential !== null), asked: credentials.length > 0 }).toEqual({ foreign: [], sent: [], asked: true });
   }, 180_000);
 });

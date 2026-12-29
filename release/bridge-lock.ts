@@ -24,13 +24,13 @@ type Variables = Readonly<Record<string, string | undefined>>;
 
 const lockfiles = ["package.json", "package-lock.json"] as const;
 
-export const resolveLockfile = async (folder: string, { registry = npmRegistry, inherited = process.env, environment = {} }: { readonly registry?: string; readonly inherited?: Variables; readonly environment?: Variables } = {}) => {
-  const work = await mkdtemp(path.join(tmpdir(), "bridge-lockfile-"));
+export const resolveLockfile = async (folder: string, { registry = npmRegistry, inherited = process.env, environment = {}, temporary = tmpdir() }: { readonly registry?: string; readonly inherited?: Variables; readonly environment?: Variables; readonly temporary?: string } = {}) => {
+  const work = await mkdtemp(path.join(temporary, "bridge-lockfile-"));
   try {
     const [project, user, global] = ["project", "user.npmrc", "global.npmrc"].map((name) => path.join(work, name)) as [string, string, string];
     await Promise.all([mkdir(project), writeFile(user, ""), writeFile(global, "")]);
     for (const name of lockfiles) if (existsSync(path.join(folder, name))) await copyFile(path.join(folder, name), path.join(project, name));
-    const flags = ["--package-lock-only", "--install-strategy=hoisted", "--strict-peer-deps", "--ignore-scripts", "--no-audit", "--no-fund", `--registry=${registry}`, `--userconfig=${user}`, `--globalconfig=${global}`];
+    const flags = ["--package-lock-only", "--install-strategy=hoisted", "--strict-peer-deps", "--ignore-scripts", "--no-audit", "--no-fund", `--registry=${registry}`, `--prefix=${project}`, `--userconfig=${user}`, `--globalconfig=${global}`];
     const env = { ...Object.fromEntries(Object.entries(inherited).filter(([name]) => !/^npm_config_/iu.test(name))), ...environment };
     const npm = Bun.spawn([process.execPath, npmCli, "install", ...flags], { cwd: project, env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
     const [output, exitCode] = await Promise.all([new Response(npm.stderr).text(), npm.exited]);
