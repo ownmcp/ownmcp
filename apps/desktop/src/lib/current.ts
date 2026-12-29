@@ -4,6 +4,8 @@ import { listenForStates } from "./shell.ts";
 
 type Seen = { readonly phase: string; readonly read: boolean };
 
+export const closing = "Closing OwnMCP";
+
 export const waitingText = (phase: string) => {
   switch (phase) {
     case "starting":
@@ -11,6 +13,8 @@ export const waitingText = (phase: string) => {
       return "Starting OwnMCP";
     case "paused":
       return updating;
+    case "stopping":
+      return closing;
     default:
       return null;
   }

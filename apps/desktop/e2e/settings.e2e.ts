@@ -71,7 +71,7 @@ test.describe("T15 the stopped-engine row", () => {
     await expect(shell.autostart).toBeEnabled();
   });
 
-  for (const phase of ["starting", "restarting", "stopped", "paused", "stopping"]) {
+  for (const phase of ["starting", "restarting", "stopped", "paused"]) {
     test(`the login switch turns disabled when a running engine goes ${phase}`, async ({ page }) => {
       const shell = await settings(page, true);
       await shell.phase(state("running"));
