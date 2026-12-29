@@ -4,16 +4,18 @@ import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { signIn, startSite } from "./harness.ts";
 import { openEvents, openFrames } from "./live-client.ts";
-import { botTokens, make } from "./site.ts";
+import { botTokens, type FixtureSite, make } from "./site.ts";
+
+type Live = FixtureSite["Service"]["live"];
 
 const stopped = (stop: Promise<void>) => Promise.race([stop.then(() => "stopped"), Bun.sleep(20_000).then(() => "still waiting")]);
 
-const openAll = async (origin: string) => {
-  const { cookie } = await signIn(origin, "a");
+const openAll = async (origin: string, account: "a" | "b" = "a") => {
+  const { cookie } = await signIn(origin, account);
   const stream = await openEvents(origin, "/api/events", { cookie });
   const socket = await openFrames(origin, "/api/socket", { cookie });
   const gateway = await openFrames(origin, "/gateway");
-  gateway.send(1, JSON.stringify({ op: 2, d: { token: botTokens.a, intents: 0, properties: {} } }));
+  gateway.send(1, JSON.stringify({ op: 2, d: { token: botTokens[account], intents: 0, properties: {} } }));
   await gateway.count(2);
   return { stream, socket, gateway };
 };
@@ -59,6 +61,41 @@ describe("fixture site live connections", () => {
     expect(await stopped(run(site.stop))).toBe("stopped");
     for (const half of halves) half.destroy();
     await close();
+  });
+
+  test.each<[string, (live: Live) => Effect.Effect<void>, Readonly<Record<"a" | "b", readonly number[]>>]>([
+    ["a heartbeat", (live) => live.heartbeat("a"), { a: [1, 1, 4], b: [0, 0, 3] }],
+    ["raw bytes", (live) => live.sendRaw("a", Buffer.from(": raw\n\n")), { a: [1, 0, 3], b: [0, 0, 3] }],
+    ["a withheld acknowledgement", (live) => live.withholdAcknowledgements("a", 1), { a: [0, 0, 2], b: [0, 0, 3] }],
+  ])("keeps %s to the account that the test names", async (_, direct, expected) => {
+    const { site, run, close } = await startSite();
+    const { a, b } = { a: await openAll(site.transportOrigin), b: await openAll(site.transportOrigin, "b") };
+    try {
+      await run(direct(site.live));
+      for (const { gateway } of [a, b]) gateway.send(1, JSON.stringify({ op: 1, d: 1 }));
+      await run(site.live.until((connections) => connections.filter(({ received }) => received.length === 2).length === 2));
+      const seen = await run(site.live.connections);
+      const sent = (account: "a" | "b") => seen.flatMap((connection) => (connection.account === account ? [connection.sent.length] : []));
+      expect({ a: sent("a"), b: sent("b") }).toEqual({ a: [...expected.a], b: [...expected.b] });
+    } finally {
+      for (const client of [...Object.values(a), ...Object.values(b)]) client.close();
+      await close();
+    }
+  });
+
+  test("cuts at a place of the account that the test names", async () => {
+    const { site, run, close } = await startSite();
+    try {
+      await run(site.live.drop("a", [{ event: 1 }]));
+      for (const account of ["b", "a"] as const) {
+        const { cookie } = await signIn(site.transportOrigin, account);
+        await openEvents(site.transportOrigin, "/api/events", { cookie });
+        await run(site.live.append(account));
+      }
+      expect((await run(site.live.connections)).map(({ account, open }) => ({ account, open }))).toEqual([{ account: "b", open: true }, { account: "a", open: false }]);
+    } finally {
+      await close();
+    }
   });
 
   test("forgets a connection that the client closes, and sends nothing more to it", async () => {

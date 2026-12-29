@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Effect } from "effect";
 import { startSite } from "./harness.ts";
 import { openFrames } from "./live-client.ts";
 import { botTokens } from "./site.ts";
@@ -62,10 +63,10 @@ describe("fixture site gateway", () => {
 
     const again = await resume(ready.session_id, 3);
     const after = await again.payloads(4);
-    expect(outline(after)).toEqual([plain(10), dispatched(4), dispatched(5), dispatched(6, "RESUMED")]);
+    expect(outline(after)).toEqual([plain(10), dispatched(4), dispatched(5), dispatched(5, "RESUMED")]);
     expect(after.slice(1, 3).map(({ d }) => d)).toEqual([3, 4].map((number) => ({ number, token: number, entity: `m-${number}`, revision: 1, body: `Event ${number}` })));
     await append(1);
-    expect(outline(await again.payloads(5)).at(-1)).toEqual(dispatched(7));
+    expect(outline(await again.payloads(5)).at(-1)).toEqual(dispatched(6));
     expect((await fixture.run(fixture.site.live.connections)).map(({ route, account, resume: from }) => ({ route, account, from }))).toEqual([{ route: "gateway", account: "a", from: undefined }, { route: "gateway", account: "a", from: 3 }]);
   });
 
@@ -75,7 +76,44 @@ describe("fixture site gateway", () => {
     await append(1);
     const last = (await client.ended).at(-1);
     expect({ whole: last?.whole, text: last?.payload.toString("utf8") }).toEqual({ whole: false, text: '{"op":0,"' });
-    expect(outline(await (await resume(ready.session_id, 1)).payloads(3))).toEqual([plain(10), dispatched(2), dispatched(3, "RESUMED")]);
+    expect(outline(await (await resume(ready.session_id, 1)).payloads(3))).toEqual([plain(10), dispatched(2), dispatched(2, "RESUMED")]);
+  });
+
+  test("leaves a number out of the sequence for a scripted loss alone", async () => {
+    const { live } = fixture.site;
+    await fixture.run(live.skipNumber("a"));
+    const { client, ready } = await identified();
+    await append(1);
+    await fixture.run(live.skipNumber("a"));
+    await append(1);
+    expect(outline(await client.payloads(4))).toEqual([plain(10), dispatched(1, "READY"), dispatched(2), dispatched(4)]);
+
+    await fixture.run(live.skipNumber("a"));
+    await fixture.run(live.drop("a", [{ event: 4 }]));
+    const cut = await resume(ready.session_id, 1);
+    expect(outline((await cut.ended).map(({ payload }) => JSON.parse(payload.toString("utf8")) as Payload))).toEqual([plain(10), dispatched(2), dispatched(4)]);
+    const last = await resume(ready.session_id, 4);
+    await last.payloads(2);
+    await append(1);
+    expect(outline(await last.payloads(3))).toEqual([plain(10), dispatched(4, "RESUMED"), dispatched(6)]);
+  });
+
+  test("finishes a resume before a test goes on that waited for one of its events", async () => {
+    const { live } = fixture.site;
+    const { client, ready } = await identified();
+    await append(2);
+    client.close();
+    const reaction = fixture.run(Effect.andThen(live.until((connections) => connections[1]?.sent.length === 2), live.append("a")));
+    const again = await resume(ready.session_id, 1);
+    await reaction;
+    expect(outline(await again.payloads(5))).toEqual([plain(10), dispatched(2), dispatched(3), dispatched(3, "RESUMED"), dispatched(4)]);
+  });
+
+  test("cuts the earlier connection of a session that a client resumes on a new one", async () => {
+    const { client, ready } = await identified();
+    await (await resume(ready.session_id, 1)).payloads(2);
+    expect((await fixture.run(fixture.site.live.connections)).map((connection) => connection.open)).toEqual([false, true]);
+    expect((await client.ended).map(({ opcode }) => opcode)).toEqual([1, 1]);
   });
 
   test("leaves out the scripted number of acknowledgements alone", async () => {
@@ -105,11 +143,11 @@ describe("fixture site gateway", () => {
     await append(1);
     expect((await client.payloads(3))[2]).toMatchObject({ op: 9, d: true });
     client.say(6, { token: botTokens.a, session_id: ready.session_id, seq: 1 });
-    expect(outline(await client.payloads(5)).slice(3)).toEqual([dispatched(2), dispatched(3, "RESUMED")]);
+    expect(outline(await client.payloads(5)).slice(3)).toEqual([dispatched(2), dispatched(2, "RESUMED")]);
 
     await fixture.run(fixture.site.live.endSession("a", false));
     expect((await client.payloads(6))[5]).toMatchObject({ op: 9, d: false });
-    expect((await (await resume(ready.session_id, 3)).payloads(2))[1]).toMatchObject({ op: 9, d: false });
+    expect((await (await resume(ready.session_id, 2)).payloads(2))[1]).toMatchObject({ op: 9, d: false });
     client.say(2, identify);
     expect((await client.payloads(7))[6]).toMatchObject({ op: 0, s: 1, t: "READY", d: { session_id: "session-2" } });
   });
@@ -124,7 +162,7 @@ describe("fixture site gateway", () => {
     const second = await identified();
     await append(4);
     await fixture.run(fixture.site.live.keepLatest("a", 2, "silent"));
-    expect(outline(await (await resume(first.ready.session_id, 1)).payloads(4)).slice(1)).toEqual([dispatched(4), dispatched(5), dispatched(6, "RESUMED")]);
+    expect(outline(await (await resume(first.ready.session_id, 1)).payloads(4)).slice(1)).toEqual([dispatched(4), dispatched(5), dispatched(5, "RESUMED")]);
     await fixture.run(fixture.site.live.keepLatest("a", 2, "answered"));
     expect((await (await resume(second.ready.session_id, 2)).payloads(2))[1]).toMatchObject({ op: 9, d: false });
   });

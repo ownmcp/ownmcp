@@ -48,6 +48,8 @@ export interface Line {
   readonly onEnd: (use: (closeCode: number | undefined) => void) => void;
 }
 
+export type Listener = (event: FeedEvent | undefined) => void;
+
 export type Entry =
   | { readonly _tag: "Open"; readonly after: number | undefined; readonly missed: readonly FeedEvent[] }
   | { readonly _tag: "Gone"; readonly first: number }
@@ -57,7 +59,7 @@ export type Entry =
 type Script = {
   readonly events: FeedEvent[];
   readonly drops: Place[];
-  readonly listeners: Set<(event: FeedEvent) => void>;
+  readonly listeners: Set<Listener>;
   next: number;
   latest: number;
   gap: Gap;
@@ -102,7 +104,7 @@ export const makeFeed = Effect.gen(function* () {
     return kept;
   };
 
-  const listen = (account: AccountId, listener: (event: FeedEvent) => void) => {
+  const listen = (account: AccountId, listener: Listener) => {
     const { listeners } = scriptOf(account);
     listeners.add(listener);
     return () => void listeners.delete(listener);
@@ -176,7 +178,7 @@ export const makeFeed = Effect.gen(function* () {
   const follow = (line: Line, account: AccountId, entry: Extract<Entry, { readonly _tag: "Open" }>, encode: (event: FeedEvent) => Uint8Array) => {
     line.bind(account, entry.after);
     line.onEnd(listen(account, (event) => {
-      if (event.number > (entry.after ?? 0)) line.offer(event.number, encode(event));
+      if (event !== undefined && event.number > (entry.after ?? 0)) line.offer(event.number, encode(event));
     }));
     for (const event of entry.missed) line.offer(event.number, encode(event));
   };
@@ -210,7 +212,9 @@ export const makeFeed = Effect.gen(function* () {
         }),
       skipNumber: (account: AccountId) =>
         Effect.sync(() => {
-          scriptOf(account).next += 1;
+          const script = scriptOf(account);
+          script.next += 1;
+          for (const listener of [...script.listeners]) listener(undefined);
         }),
       keepLatest: (account: AccountId, latest: number, gap: Gap) =>
         Effect.sync(() => {
@@ -237,7 +241,7 @@ export const makeFeed = Effect.gen(function* () {
             const now = seen();
             if (!reached(now)) return;
             watchers.delete(check);
-            resume(Effect.succeed(now));
+            queueMicrotask(() => resume(Effect.succeed(now)));
           };
           watchers.add(check);
           check();

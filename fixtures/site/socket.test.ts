@@ -82,6 +82,15 @@ describe("fixture site socket", () => {
     expect(client.messages.at(-1)).toBe(message(3));
   });
 
+  test("ends a connection that it cuts behind 6 MB of unsent events, after every message before the cut", async () => {
+    const long = { body: "x".repeat(1_000_000) };
+    for (let made = 0; made < 6; made += 1) await fixture.run(fixture.site.live.append("a", long));
+    await fixture.run(fixture.site.live.drop("a", [{ event: 6 }]));
+    const client = standard(0);
+    const end = await Promise.race([client.ended, Bun.sleep(20_000)]);
+    expect({ code: end?.code, whole: client.messages.map((text, index) => text === message(index + 1, long)) }).toEqual({ code: 1006, whole: [true, true, true, true, true, true] });
+  });
+
   test("answers a ping and a close of the client, and joins the fragments of its message", async () => {
     const client = await open();
     client.send(1, "one ", false);

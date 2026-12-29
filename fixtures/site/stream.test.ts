@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Effect } from "effect";
 import { signIn, startSite } from "./harness.ts";
 import { openEvents } from "./live-client.ts";
 import type { AccountId, NewEvent, Place } from "./site.ts";
@@ -77,6 +78,40 @@ describe("fixture site event stream", () => {
     }
     const sent = (await fixture.run(fixture.site.live.connections)).map((connection) => Buffer.concat(connection.sent).length - Buffer.byteLength(block(1)));
     expect(sent).toEqual(cuts);
+  });
+
+  test("ends a connection that it cuts behind 6 MB of unsent events, after every byte before the cut", async () => {
+    const long = { body: "x".repeat(1_000_000) };
+    for (let made = 0; made < 6; made += 1) await fixture.run(fixture.site.live.append("a", long));
+    await fixture.run(fixture.site.live.drop("a", [{ event: 6, bytes: 500_000 }]));
+    const client = await open({ after: "0" });
+    const end = await Promise.race([client.ended, Bun.sleep(20_000)]);
+    const expected = Buffer.from([1, 2, 3, 4, 5].map((number) => block(number, long)).join("") + block(6, long).slice(0, 500_000));
+    expect(end === undefined ? "still open" : { finished: end.finished, bytes: end.body.length, same: end.body.equals(expected) }).toEqual({ finished: false, bytes: expected.length, same: true });
+  });
+
+  test("finishes its step before a test goes on that waited for a connection or an event", async () => {
+    const { live } = fixture.site;
+    const opened = fixture.run(Effect.andThen(live.until(([connection]) => connection?.account === "a"), live.append("a")));
+    const first = await open();
+    await opened;
+    await append(1);
+    await first.holds("id: 2\n");
+    expect(numbersIn(first.text())).toEqual([1, 2]);
+
+    const repeated = fixture.run(Effect.andThen(live.until((connections) => connections[1]?.sent.length === 1), live.append("a")));
+    const second = await open({ after: "0" });
+    await repeated;
+    await second.holds("id: 3\n");
+    expect(numbersIn(second.text())).toEqual([1, 2, 3]);
+
+    const spread = fixture.run(Effect.andThen(live.until((connections) => connections[0]?.sent.length === 4), live.append("a")));
+    await append(1);
+    await spread;
+    for (const client of [first, second]) {
+      await client.holds("id: 5\n");
+      expect(numbersIn(client.text())).toEqual([1, 2, 3, 4, 5]);
+    }
   });
 
   test("cuts between two events of one token, and brings both after a resume from before them", async () => {

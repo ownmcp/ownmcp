@@ -36,11 +36,6 @@ export const makeGateway = (feed: Feed) => {
 
   const sessionsOf = (account: AccountId) => [...sessions.values()].filter((session) => session.account === account);
 
-  const dispatch = (session: Session, event: string, d: unknown) => {
-    session.sequence += 1;
-    session.line?.send(payload(op.dispatch, d, session.sequence, event));
-  };
-
   const offer = (line: Line | undefined, sequence: number, event: FeedEvent) => line?.offer(event.number, payload(op.dispatch, event, sequence, gatewayEvent));
 
   const forget = (session: Session) => {
@@ -54,10 +49,11 @@ export const makeGateway = (feed: Feed) => {
       id: `session-${made}`,
       account,
       events: [],
-      sequence: 0,
+      sequence: 1,
       line,
       unlisten: feed.listen(account, (event) => {
         session.sequence += 1;
+        if (event === undefined) return;
         session.events.push({ number: session.sequence, event });
         offer(session.line, session.sequence, event);
       }),
@@ -86,14 +82,15 @@ export const makeGateway = (feed: Feed) => {
       account = known;
       line.bind(known, undefined);
       const session = begin(known, line);
-      dispatch(session, "READY", {
+      const ready = {
         v: gatewayVersion,
         user: { id: `bot-${known}`, username: accounts[known], bot: true },
         guilds: [],
         session_id: session.id,
         resume_gateway_url: addresses.get(known) ?? `ws://${request.headers.host ?? ""}/gateway`,
         application: { id: `application-${known}`, flags: 0 },
-      });
+      };
+      line.send(payload(op.dispatch, ready, session.sequence, "READY"));
     };
 
     const resume = (d: unknown) => {
@@ -116,7 +113,7 @@ export const makeGateway = (feed: Feed) => {
       session.line?.cut();
       session.line = line;
       for (const { number, event } of missed) offer(line, number, event);
-      dispatch(session, "RESUMED", {});
+      line.send(payload(op.dispatch, {}, missed.at(-1)?.number ?? asked.seq, "RESUMED"));
     };
 
     line.onEnd((closeCode) => {
