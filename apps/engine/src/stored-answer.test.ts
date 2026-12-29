@@ -223,8 +223,7 @@ describe("the stored answer of a read", () => {
     const earlier = await engineOn(root, account, site, fixtureRecipe);
     const { answer } = await earlier.call(conversation);
     await earlier.stop();
-    storeRows(root, account, "ALTER TABLE entity DROP COLUMN digest");
-    storeRows(root, account, "DELETE FROM effect_sql_migrations WHERE migration_id = 7");
+    storeRows(root, account, "UPDATE entity SET digest = NULL");
     const engine = await engineOn(root, account, site, fixtureRecipe);
     expect([await engine.call(conversation), await engine.call(conversation)]).toEqual([
       { answer, requests: 1 },

@@ -10,6 +10,7 @@ import { expiredEntries, type Mirror, mirrorMigrations } from "./mirror.ts";
 import { search } from "./search.ts";
 import { migrationsTable, opened } from "./store.ts";
 import { cache, ledger, mirrorAt, observation, runMirror, unicode } from "./test/mirror-support.ts";
+import { after, alreadyApplied, following, idsOf } from "./test/migration-sets.ts";
 import { fixedGrowth, keyOf, scratch } from "./test/support.ts";
 
 const found = (mirror: Mirror, query: string) =>
@@ -73,7 +74,7 @@ describe("the mirror store", () => {
   test("an expired cache copy leaves reads and every search page while the log row and its hit stay after an invalidation and a migration", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
-      const extended = { ...mirrorMigrations, "0008_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
+      const extended = { ...mirrorMigrations, [following(1, "extra")]: Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
       const outcome = await runMirror(
         Effect.gen(function* () {
           const before = yield* Effect.scoped(
@@ -167,10 +168,10 @@ describe("the mirror store", () => {
       const seeded = ["alphatoken copy", "bravotoken copy", "charlietoken copy", "deltatoken entry"];
       expect({ beforeCommit, afterCommit }).toEqual({
         beforeCommit: { history: [1, 2], index: 0, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
-        afterCommit: { history: [1, 2, 3, 4, 5, 6, 7], index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
+        afterCommit: { history: idsOf(mirrorMigrations), index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
       });
-      expect(resumed.reopened).toEqual({ history: [1, 2, 3, 4, 5, 6, 7], index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
-      expect(resumed.put).toEqual({ history: [1, 2, 3, 4, 5, 6, 7], index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
+      expect(resumed.reopened).toEqual({ history: idsOf(mirrorMigrations), index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
+      expect(resumed.put).toEqual({ history: idsOf(mirrorMigrations), index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
       expect(resumed.plan).toContain("USING INDEX entity_expiry");
     });
   });
@@ -452,11 +453,11 @@ describe("a store from before the digest", () => {
               yield* mirror.verified({ scope: "granted", entity: "message", start: 0, end: 10, fenceEpoch: 0, kind: "searchable", members: ["listed", "answered"] });
               const held = yield* state(opened);
               yield* sql`ALTER TABLE entity DROP COLUMN digest`;
-              yield* sql`DELETE FROM ${sql(migrationsTable)} WHERE migration_id = 7`;
+              yield* sql`DELETE FROM ${sql(migrationsTable)} WHERE migration_id >= 7`;
               return held;
             }),
           );
-          const opened = yield* mirrorAt(file, "retained");
+          const opened = yield* mirrorAt(file, "retained", { ...mirrorMigrations, ...alreadyApplied(after(mirrorMigrations, "0007_answer_digest")) });
           return { before, after: yield* state(opened), digests: yield* opened.sql`SELECT DISTINCT digest FROM entity` };
         }),
       );
