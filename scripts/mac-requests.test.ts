@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { acquisitionFailure, retry } from "./acquisition.ts";
 import { field, type Get } from "./github.ts";
+import { testedOnce } from "./mac-requests.ts";
 import { decide, macosTests, readCommits } from "./main-packages.ts";
 import { ci, dependencyReview, packages, platform, report } from "./required.ts";
 import { cacheRequest, trainRunOn } from "./tested-trees.ts";
@@ -21,8 +22,26 @@ const setUp: Step = ["Set up job", "success"];
 const done: Step = ["Complete job", "success"];
 const leaves = (conclusion: string): Step => ["Leave the test to the first Mac", conclusion];
 
-const tester = (name: string, conclusion = "success", started = after): Listed => ({ name, conclusion, started, steps: [setUp, leaves("success"), ["Run actions/checkout", "success"], ["Test the shell", conclusion], ["Record the tested candidate", "success"], done] });
-const left = (name: string, record = "skipped", leave = leaves("failure")): Listed => ({ name, conclusion: "failure", started: after, steps: [setUp, leave, ["Run actions/checkout", "skipped"], ["Test the shell", "skipped"], ["Record the tested candidate", record], done] });
+const takes = (conclusion: string): Step => ["Take the browser suites", conclusion];
+const asks = (conclusion: string): Step => ["Leave the browser suites to the Mac that took them", conclusion];
+type Suites = readonly [supervisor: string, executor: string, fixture: string];
+const suites = ([supervisor, executor, fixture]: Suites): readonly Step[] => [
+  ["Test the browser supervisor against Google Chrome Stable", supervisor],
+  ["Compare the Chrome build with the one at the job start", "success"],
+  ["Test the Chrome executor against the fixture site", executor],
+  ["Compare the Chrome build with the one at the job start", "success"],
+  ["Test one Chrome per account against the fixture site", fixture],
+];
+const green: Suites = ["success", "success", "success"];
+const none: Suites = ["skipped", "skipped", "skipped"];
+
+const firstSteps = (shell: string, ran: Suites): readonly Step[] => [setUp, leaves("success"), takes("skipped"), ["Run actions/checkout", "success"], ["Test the shell", shell], asks(shell === "success" ? "success" : "skipped"), ...suites(ran), ["Record the tested candidate", "success"], done];
+const secondSteps = (ran: Suites): readonly Step[] => [setUp, leaves("success"), takes("success"), ["Run actions/checkout", "success"], ["Test the shell", "skipped"], asks("skipped"), ...suites(ran), ["Record the tested candidate", "success"], done];
+
+const tester = (name: string, conclusion = "success", started = after): Listed => ({ name, conclusion, started, steps: firstSteps(conclusion, conclusion === "success" ? green : none) });
+const withoutSuites = (name: string, started = after): Listed => ({ name, conclusion: "success", started, steps: firstSteps("success", none) });
+const ofSuites = (name: string, fixture = "success", started = after): Listed => ({ name, conclusion: fixture, started, steps: secondSteps(["success", "success", fixture]) });
+const left = (name: string, record = "skipped", leave = leaves("failure")): Listed => ({ name, conclusion: "failure", started: after, steps: [setUp, leave, takes("skipped"), ["Run actions/checkout", "skipped"], ["Test the shell", "skipped"], ["Record the tested candidate", record], done] });
 const lost = (name: string): Listed => ({ name, conclusion: "cancelled", started: attemptStart, steps: [] });
 type Noted = Listed & { readonly notes?: readonly string[] };
 const lostBefore = (name: string): Noted => ({ ...lost(name), completed: before, notes: [] });
@@ -72,6 +91,12 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["one Mac tests, one leaves and one is lost", [tester(first), left(second), lost(third)]],
     ["two Macs test", [tester(first), tester(second), lost(third)]],
     ["the only Mac tests", [tester(first)]],
+    ["the first Mac tests all but the browser suites and the second takes them", [withoutSuites(first), ofSuites(second), left(third)]],
+    ["the third Mac tests all but the browser suites and the first takes them", [ofSuites(first), lost(second), withoutSuites(third)]],
+    ["both Macs ran the browser suites", [tester(first), ofSuites(second), left(third)]],
+    ["the Mac of the browser suites alone ran again", [withoutSuites(first, before), ofSuites(second), { ...left(third), started: before }]],
+    ["the first Mac alone ran again beside green browser suites", [withoutSuites(first), ofSuites(second, "success", before), left(third)]],
+    ["the only Mac tests in the steps from before the browser suites could move", [{ ...tester(first), steps: [setUp, leaves("success"), ...suites(green), ["Test the shell", "success"], done] }, lost(second), lost(third)]],
     ["a Mac was green in an earlier attempt and the others leave again", [tester(first, "success", before), left(second), left(third)]],
     ["a Mac was green in an earlier attempt and GitHub has no other", [tester(first, "success", before), lost(second), lost(third)]],
   ])("passes when %s", async (_, requests) => {
@@ -83,6 +108,7 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["passes", [tester(first), ...skipped(["platform / check ubuntu-latest"]), ...single], "success"],
     ["passes, with a tree that a train had tested,", [...skipped(["platform"]), ...single], "success"],
     ["fails, with a red Mac,", [tester(first, "failure"), ...skipped(["platform / check ubuntu-latest"]), ...single], "failure"],
+    ["fails, with a Mac that left the browser suites,", [withoutSuites(first), ...skipped(["platform / check ubuntu-latest"]), ...single], "failure"],
     ["fails, with a second Mac that was cancelled,", [tester(first), ...skipped(["platform / check ubuntu-latest", "platform 2"]), { name: "platform 3", conclusion: "cancelled" }], "failure"],
   ])("%s on main, which asks for one Mac", async (_, jobs, state) => {
     expect((await judged(jobs, "push")).state).toBe(state as "failure");
@@ -93,6 +119,21 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["every Mac leaves", [left(first), left(second), left(third)], nobody],
     ["GitHub has no Mac", [lost(first), lost(second), lost(third)], nobody],
     ["one Mac leaves and GitHub has no other", [lost(first), left(second), lost(third)], nobody],
+    ["the second Mac is red after the first is done", [withoutSuites(first), ofSuites(second, "failure"), left(third)], `${first} ended with failure.`],
+    ["the second Mac is lost halfway", [withoutSuites(first), { ...ofSuites(second), conclusion: "cancelled", steps: secondSteps(["success", "cancelled", "skipped"]) }, left(third)], `${first} ended with cancelled.`],
+    ["the second Mac is cancelled before it starts again", [withoutSuites(first, before), lost(second), left(third)], nobody],
+    ["the browser suites are red on the second Mac and green on the first", [tester(first), ofSuites(second, "failure"), left(third)], `${first} ended with failure.`],
+    ["the second Mac takes the browser suites and runs none", [withoutSuites(first), { ...ofSuites(second), steps: secondSteps(none) }, left(third)], nobody],
+    ["the second Mac takes the browser suites and skips one", [withoutSuites(first), { ...ofSuites(second), steps: secondSteps(["success", "skipped", "success"]) }, left(third)], nobody],
+    ["the first Mac left the browser suites and nobody took them", [withoutSuites(first), left(second), lost(third)], nobody],
+    ["two Macs left the browser suites", [withoutSuites(first), withoutSuites(second), lost(third)], nobody],
+    ["only the browser suites ran", [lost(first), ofSuites(second), lost(third)], nobody],
+    ["two Macs took the browser suites", [ofSuites(first), ofSuites(second), lost(third)], nobody],
+    ["the green first Mac lists no steps", [{ ...withoutSuites(first), steps: [] }, ofSuites(second), left(third)], nobody],
+    ["the green second Mac lists no steps", [withoutSuites(first), { ...ofSuites(second), steps: [] }, left(third)], nobody],
+    ["the first Mac lists no browser suites", [{ ...withoutSuites(first), steps: [setUp, leaves("success"), takes("skipped"), done] }, lost(second), lost(third)], nobody],
+    ["the second Mac lists no browser suites", [withoutSuites(first), { ...ofSuites(second), steps: [setUp, leaves("success"), takes("success"), done] }, left(third)], nobody],
+    ["two Macs with one name each did a part", [ofSuites(first), ofSuites(first), left(second)], nobody],
     ["the test breaks off in the middle", [tester(first, "cancelled"), left(second), left(third)], `${first} ended with cancelled.`],
     ["the test is red", [left(first), left(second), tester(third, "failure")], `${first} ended with failure.`],
     ["one of two tests is red", [tester(first), tester(second, "failure"), left(third)], `${first} ended with failure.`],
@@ -115,6 +156,24 @@ describe("the verdict on a train that asked for several Macs", () => {
     const { state, summary } = await judged([...requests, ...besides]);
     expect(state).toBe("failure");
     expect(summary).toContain(reason);
+  });
+});
+
+describe("the test of a train whose run is still open", () => {
+  const mac = (requests: readonly Listed[], open: Readonly<Record<string, string>> = {}) => {
+    const { jobs } = jobsPage(requests);
+    const running = jobs.map((job) => (job.name in open ? { ...job, status: open[job.name], conclusion: null, steps: open[job.name] === "queued" ? [] : job.steps.slice(0, 4) } : job));
+    return testedOnce(running).map((job) => ({ name: field(job, "name"), conclusion: field(job, "conclusion") }));
+  };
+
+  test.each<[string, readonly Listed[], Readonly<Record<string, string>>, readonly { readonly name: string; readonly conclusion: string | null }[]]>([
+    ["has no result while the second Mac works", [withoutSuites(first), ofSuites(second), left(third)], { [second]: "in_progress" }, [{ name: first, conclusion: null }]],
+    ["has no result while the second Mac waits for its next try", [withoutSuites(first, before), ofSuites(second), left(third)], { [second]: "queued" }, [{ name: first, conclusion: null }]],
+    ["has no result while the first Mac works", [withoutSuites(first), ofSuites(second), left(third)], { [first]: "in_progress" }, [{ name: first, conclusion: null }]],
+    ["is missing when the second Mac was lost", [withoutSuites(first), lost(second), left(third)], {}, []],
+    ["is green once both are", [withoutSuites(first), ofSuites(second), left(third)], {}, [{ name: first, conclusion: "success" }]],
+  ])("%s", (_, requests, open, expected) => {
+    expect(mac(requests, open)).toEqual([...expected]);
   });
 });
 
@@ -148,6 +207,11 @@ describe("the retry of a train that asked for several Macs", () => {
     ["asks again when a second try of one Mac is lost and the others had left", [lost(first), left(second), left(third)], again],
     ["leaves a red test alone beside a Mac that left and a lost one", [tester(first, "failure"), left(second), lost(third)], []],
     ["leaves a broken-off test alone beside a Mac that left and a lost one", [tester(first, "cancelled"), left(second), lost(third)], []],
+    ["asks again when the Mac of the browser suites is lost in its second try", [withoutSuites(first, before), lost(second), left(third)], again],
+    ["asks again when the first Mac is lost in its second try beside green browser suites", [lost(first), ofSuites(second, "success", before), lostBefore(third)], again],
+    ["leaves a lost third Mac alone beside a test in two parts", [withoutSuites(first), ofSuites(second), lost(third)], []],
+    ["leaves red browser suites alone beside a lost Mac", [withoutSuites(first), ofSuites(second, "failure"), lost(third)], []],
+    ["leaves broken-off browser suites alone beside a lost Mac", [withoutSuites(first), ofSuites(second, "cancelled"), lost(third)], []],
     ["leaves the Macs alone when all of them left", [left(first), left(second), left(third)], []],
     ["leaves the Macs alone when none was lost in this try", [left(first), lostBefore(second), lostBefore(third)], []],
     ["leaves a Mac alone that a person stopped beside a lost one", [lost(first), left(second), stopped(third)], []],
@@ -198,6 +262,10 @@ describe.each(["failure", "cancelled"])("a tree on main that a train had tested 
     ["the first Mac tested it and GitHub had no other", [tester(first), lost(second), lost(third)], true, "clear"],
     ["the second attempt got its Macs", [...[first, second, third].map((name) => ({ ...lost(name), attempt: 1 })), left(first), tester(second), left(third)], true, "clear"],
     ["the second attempt is green after a red one", [...[lost(first), tester(second, "failure", before), left(third)].map((job) => ({ ...job, attempt: 1, completed: attemptStart })), lost(first), tester(second), left(third)], true, "clear"],
+    ["two Macs shared the test", [withoutSuites(first), ofSuites(second), left(third)], true, "clear"],
+    ["the browser suites were green in their second try", [...[withoutSuites(first), ofSuites(second, "failure"), left(third)].map((job) => ({ ...job, started: before, attempt: 1, completed: attemptStart })), withoutSuites(first, before), ofSuites(second), { ...left(third), started: before }], true, "clear"],
+    ["the first Mac left the browser suites and the second is red", [withoutSuites(first), ofSuites(second, "failure"), left(third)], false, "untested"],
+    ["the first Mac left the browser suites and the second is lost", [withoutSuites(first), lost(second), left(third)], false, "untested"],
     ["the test is red", [left(first), tester(second, "failure"), left(third)], false, "untested"],
     ["the test broke off and the others left", [tester(first, "cancelled"), left(second), left(third)], false, "untested"],
     ["the test broke off and GitHub had no other Mac", [lost(first), lost(second), tester(third, "cancelled")], false, "untested"],
@@ -215,89 +283,199 @@ describe.each(["failure", "cancelled"])("a tree on main that a train had tested 
   });
 });
 
+const macSteps = async (): Promise<readonly unknown[]> => {
+  const jobs = field(Bun.YAML.parse(await Bun.file(new URL("../.github/workflows/ci.yml", import.meta.url)).text()), "jobs");
+  const steps = field(field(jobs, "platform_macos"), "steps");
+  if (!Array.isArray(steps)) throw new Error("The macOS job holds no steps.");
+  return steps;
+};
+const stepName = (step: unknown): string => String(field(step, "name") ?? `Run ${String(field(step, "uses") ?? field(step, "run"))}`);
+
+type Share = "everything" | "the browser suites" | "all but the browser suites" | "nothing";
+const noted: Readonly<Record<string, Share>> = { "": "everything", "TAKES_THE_SUITES=true\n": "the browser suites", "LEFT_THE_SUITES=true\n": "all but the browser suites", "LEFT_THE_TEST=true\n": "nothing" };
+
+const shareAfter = async (name: string, answer: unknown, runner: string): Promise<Share | undefined> => {
+  const step = (await macSteps()).find((listed) => field(listed, "name") === name);
+  expect(field(step, "env")).toEqual({ GH_TOKEN: "${{ github.token }}" });
+  const requests: string[] = [];
+  const folder = await mkdtemp(join(tmpdir(), "mac-step-"));
+  const variables = join(folder, "env");
+  const server = Bun.serve({
+    port: 0,
+    fetch: ({ url, headers }) => {
+      const { pathname, search } = new URL(url);
+      requests.push(`${pathname}${search} ${headers.get("authorization")}`);
+      return answer instanceof Response ? answer : Response.json(answer);
+    },
+  });
+  try {
+    const env = { ...process.env, GH_TOKEN: "token", GITHUB_API_URL: `http://127.0.0.1:${server.port}`, GITHUB_REPOSITORY: "ownmcp/ownmcp", GITHUB_RUN_ID: "7", RUNNER_NAME: runner, GITHUB_ENV: variables };
+    const { exitCode } = await $`bash --noprofile --norc -eo pipefail -c ${String(field(step, "run"))}`.env(env).quiet().nothrow();
+    expect(requests).toEqual(["/repos/ownmcp/ownmcp/actions/runs/7/jobs?filter=latest&per_page=100 Bearer token"]);
+    const share = noted[(await Bun.file(variables).exists()) ? await Bun.file(variables).text() : ""];
+    expect(exitCode !== 0).toBe(share === "nothing");
+    return share;
+  } finally {
+    await server.stop(true);
+    await rm(folder, { recursive: true, force: true });
+  }
+};
+
+type Asked = { readonly id: number; readonly run_attempt: number; readonly name: string; readonly status: string; readonly conclusion: string | null; readonly started_at: string; readonly runner_name: string | null; readonly steps: readonly { readonly name: string; readonly status: string; readonly conclusion: string | null }[] };
+const listedSteps = (steps: readonly Step[], reached = steps.length): Asked["steps"] => steps.map(([name, conclusion], index) => (index < reached ? { name, status: "completed", conclusion } : { name, status: index === reached ? "in_progress" : "pending", conclusion: null }));
+const asked = (name: string, id: number, started_at: string, status = "in_progress", conclusion: string | null = null, steps = listedSteps(firstSteps("success", green), 4)): Asked => ({ id, run_attempt: 2, name, status, conclusion, started_at, runner_name: status === "queued" ? "" : `GitHub Actions ${id}`, steps });
+const ended = ({ name, conclusion, steps = [] }: Listed, id: number, started_at: string): Asked => asked(name, id, started_at, "completed", conclusion, listedSteps(steps));
+const page = (jobs: readonly Asked[]) => ({ total_count: jobs.length, jobs });
+const [sooner, start, latest] = ["2026-12-24T20:13:03Z", "2026-12-24T20:13:28Z", "2026-12-24T20:13:39Z"] as const;
+const long = "2026-12-24T19:24:13Z";
+
+const refusals: readonly [string, (jobs: readonly Asked[]) => unknown][] = [
+  ["refuses the list", (jobs) => new Response(JSON.stringify({ jobs }), { status: 403 })],
+  ["answers without a list", () => ({ message: "Not Found" })],
+  ["answers with half a list", (jobs) => new Response(JSON.stringify({ jobs }).slice(0, -9))],
+];
+
 describe("the first step of each Mac", () => {
-  type Asked = { readonly id: number; readonly name: string; readonly status: string; readonly conclusion: string | null; readonly started_at: string; readonly runner_name: string | null; readonly steps: readonly { readonly name: string; readonly conclusion: string | null }[] };
-  const asked = (name: string, id: number, started_at: string, status = "in_progress", conclusion: string | null = null, steps: readonly Step[] = [setUp, leaves("success")]): Asked => ({
-    id,
-    name,
-    status,
-    conclusion,
-    started_at,
-    runner_name: status === "queued" ? "" : `GitHub Actions ${id}`,
-    steps: steps.map(([step, result]) => ({ name: step, conclusion: result })),
+  const own = asked(second, 20, start, "in_progress", null, listedSteps(firstSteps("success", green), 1));
+  const shareOf = (jobs: readonly Asked[], runner = own.runner_name ?? "") => shareAfter("Leave the test to the first Mac", page(jobs), runner);
+  const working = asked(first, 30, sooner);
+  const asking = asked(first, 30, sooner, "in_progress", null, listedSteps(firstSteps("success", green), 5));
+  const testingSuites = asked(first, 30, sooner, "in_progress", null, listedSteps(firstSteps("success", green), 6));
+  const endingWithoutSuites = asked(first, 30, sooner, "in_progress", null, listedSteps(firstSteps("success", none), 12));
+  const inSuites = (name: string, id: number, started_at: string) => asked(name, id, started_at, "in_progress", null, listedSteps(secondSteps(green), 6));
+
+  test.each<[string, readonly Asked[], Share]>([
+    ["everything when it started first", [own, asked(third, 10, latest)], "everything"],
+    ["everything when the others wait", [own, asked(first, 30, "2026-12-24T20:11:18Z", "queued", null, []), asked(third, 10, "2026-12-24T20:11:18Z", "queued", null, [])], "everything"],
+    ["everything when another Mac left", [own, ended(left(first), 30, sooner)], "everything"],
+    ["everything when another Mac failed before the step", [own, ended({ name: first, conclusion: "failure", steps: [["Set up job", "failure"], leaves("skipped")] }, 30, sooner)], "everything"],
+    ["everything when another Mac was lost", [own, ended(lost(first), 30, "2026-12-24T20:11:18Z")], "everything"],
+    ["everything beside an older job of another name", [own, ended({ name: "tested tree", conclusion: "success" }, 1, "2026-12-24T20:11:03Z"), asked("platform 4 / platform macos-latest", 2, sooner), asked("platform / platform macos-latest-xlarge", 3, sooner)], "everything"],
+    ["everything when the list lacks it", [working, asked(third, 10, latest)], "everything"],
+    ["everything when the list lacks it beside a green Mac", [ended(tester(first), 30, sooner)], "everything"],
+    ["everything when the list holds its runner twice", [own, { ...own, name: first, id: 21 }, { ...working, name: third }], "everything"],
+    ["everything when the list is empty", [], "everything"],
+    ["everything when the browser suites alone are green", [own, ended(ofSuites(first), 30, long)], "everything"],
+    ["everything when another Mac runs the browser suites alone", [own, inSuites(third, 30, sooner)], "everything"],
+    ["the browser suites when the first Mac works", [own, working, asked(third, 10, latest)], "the browser suites"],
+    ["the browser suites when the list has no step of the first Mac yet", [own, { ...working, steps: [] }], "the browser suites"],
+    ["the browser suites when the first Mac is about to ask", [own, asking], "the browser suites"],
+    ["the browser suites when the first Mac left them and nobody runs them", [own, ended(withoutSuites(first), 30, long), ended(left(third), 10, long)], "the browser suites"],
+    ["the browser suites when their Mac was lost halfway", [own, ended(withoutSuites(first), 30, long), ended(ofSuites(third, "cancelled"), 10, long)], "the browser suites"],
+    ["the browser suites when their Mac was lost and the first still works", [own, working, ended(ofSuites(third, "cancelled"), 10, sooner)], "the browser suites"],
+    ["nothing when the first Mac runs the browser suites itself", [own, testingSuites], "nothing"],
+    ["nothing when another Mac took the browser suites", [own, working, inSuites(third, 10, latest)], "nothing"],
+    ["nothing when another Mac takes them for a first one that is about to end", [own, endingWithoutSuites, inSuites(third, 10, sooner)], "nothing"],
+    ["nothing when two Macs started earlier", [own, working, asked(third, 10, sooner)], "nothing"],
+    ["nothing when the test is green in two parts", [own, ended(withoutSuites(first), 30, long), ended(ofSuites(third), 10, long)], "nothing"],
+    ["nothing when another Mac was green before", [own, ended(tester(third), 10, long)], "nothing"],
+    ["nothing when another Mac is green in the meantime", [own, ended(tester(third), 10, latest)], "nothing"],
+    ["nothing when another Mac is red already", [own, ended(tester(first, "failure"), 30, sooner)], "nothing"],
+    ["nothing when another Mac broke off already", [own, ended(tester(first, "cancelled"), 30, sooner)], "nothing"],
+  ])("gives it %s", async (_, jobs, expected) => {
+    expect(await shareOf(jobs)).toBe(expected);
   });
-  const own = asked(second, 20, "2026-12-24T20:13:28Z");
-  const earlier = asked(first, 30, "2026-12-24T20:13:03Z");
-  const later = asked(third, 10, "2026-12-24T20:13:39Z");
 
-  const leavesTest = async (answer: unknown, runner = own.runner_name): Promise<boolean> => {
-    const jobs = field(Bun.YAML.parse(await Bun.file(new URL("../.github/workflows/ci.yml", import.meta.url)).text()), "jobs");
-    const [step] = field(field(jobs, "platform_macos"), "steps") as readonly unknown[];
-    expect(field(step, "env")).toEqual({ GH_TOKEN: "${{ github.token }}" });
-    const requests: string[] = [];
-    const folder = await mkdtemp(join(tmpdir(), "first-mac-"));
-    const variables = join(folder, "env");
-    const server = Bun.serve({
-      port: 0,
-      fetch: ({ url, headers }) => {
-        const { pathname, search } = new URL(url);
-        requests.push(`${pathname}${search} ${headers.get("authorization")}`);
-        return answer instanceof Response ? answer : Response.json(answer);
-      },
-    });
-    try {
-      const env = { ...process.env, GH_TOKEN: "token", GITHUB_API_URL: `http://127.0.0.1:${server.port}`, GITHUB_REPOSITORY: "ownmcp/ownmcp", GITHUB_RUN_ID: "7", RUNNER_NAME: runner ?? "", GITHUB_ENV: variables };
-      const { exitCode } = await $`bash --noprofile --norc -eo pipefail -c ${String(field(step, "run"))}`.env(env).quiet().nothrow();
-      expect(requests).toEqual(["/repos/ownmcp/ownmcp/actions/runs/7/jobs?filter=latest&per_page=100 Bearer token"]);
-      expect((await Bun.file(variables).exists()) ? await Bun.file(variables).text() : "").toBe(exitCode === 0 ? "" : "LEFT_THE_TEST=true\n");
-      return exitCode !== 0;
-    } finally {
-      await server.stop(true);
-      await rm(folder, { recursive: true, force: true });
-    }
-  };
+  test.each(refusals)("gives it everything when GitHub %s", async (_, answer) => {
+    expect(await shareAfter("Leave the test to the first Mac", answer([own, working]), own.runner_name ?? "")).toBe("everything");
+  });
 
-  test.each<[string, readonly Asked[], boolean]>([
-    ["leaves the test to a Mac that started earlier", [own, earlier, later], true],
-    ["keeps the test when it started first", [own, later], false],
-    ["leaves the test to the smaller id after the same start", [own, { ...later, started_at: own.started_at }], true],
-    ["keeps the test with the smaller id after the same start", [own, { ...earlier, started_at: own.started_at }], false],
-    ["leaves the test when another Mac was green before", [own, asked(third, 10, "2026-12-24T19:24:13Z", "completed", "success")], true],
-    ["leaves the test when another Mac is green in the meantime", [own, asked(third, 10, "2026-12-24T20:13:39Z", "completed", "success")], true],
-    ["leaves the test when another Mac is red already", [own, asked(first, 30, "2026-12-24T20:13:03Z", "completed", "failure")], true],
-    ["leaves the test when another Mac broke off already", [own, asked(first, 30, "2026-12-24T20:13:03Z", "completed", "cancelled")], true],
-    ["keeps the test when another Mac left", [own, asked(first, 30, "2026-12-24T20:13:03Z", "completed", "failure", [setUp, leaves("failure")])], false],
-    ["keeps the test when another Mac failed before the step", [own, asked(first, 30, "2026-12-24T20:13:03Z", "completed", "failure", [["Set up job", "failure"], leaves("skipped")])], false],
-    ["keeps the test when another Mac was lost", [own, asked(first, 30, "2026-12-24T20:11:18Z", "completed", "cancelled", [])], false],
-    ["keeps the test when the others wait", [own, asked(first, 30, "2026-12-24T20:11:18Z", "queued"), asked(third, 10, "2026-12-24T20:11:18Z", "queued")], false],
-    ["keeps the test beside an older job of another name", [own, asked("tested tree", 1, "2026-12-24T20:11:03Z", "completed", "success"), asked("platform 4 / platform macos-latest", 2, "2026-12-24T20:13:03Z"), asked("platform / platform macos-latest-xlarge", 3, "2026-12-24T20:13:03Z")], false],
-    ["keeps the test when the list lacks it", [earlier, later], false],
-    ["keeps the test when the list lacks it beside a green Mac", [asked(first, 30, "2026-12-24T20:13:03Z", "completed", "success")], false],
-    ["keeps the test when the list holds its runner twice", [own, { ...own, name: first, id: 21 }, { ...earlier, name: third }], false],
-    ["keeps the test when the list is empty", [], false],
+  test.each<[string, readonly [number, number, number]]>([
+    ["in the order of the ids", [10, 20, 30]],
+    ["against the order of the ids", [30, 20, 10]],
+  ])("gives one of three Macs with the same start everything and one the browser suites, %s", async (_, ids) => {
+    const all = [first, second, third].map((name, index) => asked(name, ids[index] ?? 0, start));
+    expect(await Promise.all(all.map(({ runner_name }) => shareOf(all, runner_name ?? "")))).toEqual(["everything", "the browser suites", "nothing"]);
+  });
+
+  test("gives the browser suites again to their Mac alone, beside jobs copied from an earlier attempt under new ids", async () => {
+    const copied = [ended(withoutSuites(first), 91, long), ended(left(third), 92, long)];
+    expect(await shareOf([own, ...copied])).toBe("the browser suites");
+    expect(await shareOf([own, ...copied.map((job) => ({ ...job, id: job.id - 90 }))])).toBe("the browser suites");
+  });
+});
+
+describe("the question of the first Mac before its browser suites", () => {
+  const own = asked(first, 20, sooner, "in_progress", null, listedSteps(firstSteps("success", green), 5));
+  const shareOf = (answer: unknown) => shareAfter("Leave the browser suites to the Mac that took them", answer, own.runner_name ?? "");
+  const taker = asked(second, 30, start, "in_progress", null, listedSteps(secondSteps(green), 6));
+
+  test.each<[string, readonly Asked[], Share]>([
+    ["leaves them to a Mac that took them", [own, taker, ended(left(third), 10, latest)], "all but the browser suites"],
+    ["leaves them to a Mac that is through with them", [own, ended(ofSuites(second), 30, start)], "all but the browser suites"],
+    ["leaves them to a Mac of an earlier attempt that is listed under a new id", [own, ended(ofSuites(second), 1, long)], "all but the browser suites"],
+    ["keeps them when no other Mac came", [own, ended(lost(second), 30, start), ended(lost(third), 10, start)], "everything"],
+    ["keeps them when the other Macs left", [own, ended(left(second), 30, start), ended(left(third), 10, latest)], "everything"],
+    ["keeps them when the other Macs wait", [own, asked(second, 30, start, "queued", null, [])], "everything"],
+    ["keeps them when another Mac runs the whole test", [own, asked(second, 30, start)], "everything"],
+    ["keeps them while another Mac has not finished the step that takes them", [own, asked(second, 30, start, "in_progress", null, listedSteps(secondSteps(green), 2))], "everything"],
+    ["keeps them when the other Mac was lost halfway", [own, ended(ofSuites(second, "cancelled"), 30, start)], "everything"],
+    ["keeps them when the other Mac was red", [own, ended(ofSuites(second, "failure"), 30, start)], "everything"],
+    ["keeps them beside a job of another name", [own, { ...taker, name: "platform 4 / platform macos-latest" }], "everything"],
+    ["keeps them when the list shows them as taken by itself", [{ ...taker, name: first, runner_name: own.runner_name }], "everything"],
   ])("%s", async (_, jobs, expected) => {
-    expect(await leavesTest({ total_count: jobs.length, jobs })).toBe(expected);
+    expect(await shareOf(page(jobs))).toBe(expected);
   });
 
-  test.each<[string, () => unknown]>([
-    ["refuses the list", () => new Response(JSON.stringify({ jobs: [own, earlier] }), { status: 403 })],
-    ["answers without a list", () => ({ message: "Not Found" })],
-    ["answers with half a list", () => new Response(JSON.stringify({ jobs: [own, earlier] }).slice(0, -9))],
-  ])("keeps the test when GitHub %s", async (_, answer) => {
-    expect(await leavesTest(answer())).toBe(false);
+  test.each(refusals)("keeps them when GitHub %s", async (_, answer) => {
+    expect(await shareOf(answer([own, taker]))).toBe("everything");
+  });
+});
+
+describe("the steps of the macOS job", () => {
+  const listed = async (share: Share): Promise<readonly Step[]> => {
+    const env = Object.fromEntries(Object.entries(noted).flatMap(([line, name]) => (name === share && line !== "" ? [line.trim().split("=")] : []))) as Readonly<Record<string, string>>;
+    const github = { event_name: "pull_request", repository: "ownmcp/ownmcp", head_ref: "train/1", event: { pull_request: { head: { repo: { full_name: "ownmcp/ownmcp" } } } } };
+    const cached = new Proxy({}, { get: () => ({ outcome: "success", outputs: { "cache-hit": "true" } }) });
+    const runs = (condition: unknown): boolean => {
+      if (condition === undefined) return true;
+      const source = String(condition)
+        .replace(/^\$\{\{|\}\}$/gu, "")
+        .replace(/\.([a-z]+(?:-[a-z]+)+)/gu, '["$1"]');
+      return Boolean(new Function("github", "runner", "env", "steps", "always", "cancelled", "failure", "startsWith", `return (${source});`)(github, { os: "macOS" }, env, cached, () => true, () => false, () => false, (text: string, prefix: string) => text.startsWith(prefix)));
+    };
+    return [setUp, ...(await macSteps()).map((step): Step => [stepName(step), runs(field(step, "if")) ? "success" : "skipped"]), done];
+  };
+  const ran = async (share: Share) => (await listed(share)).flatMap(([name, conclusion]) => (conclusion === "success" ? [name] : []));
+  const browser = suites(green).map(([name]) => name);
+
+  test("give the second Mac the setup and the browser suites", async () => {
+    const steps = await ran("the browser suites");
+    const setup = steps.slice(0, steps.indexOf(browser[0] ?? ""));
+    expect(steps.slice(setup.length)).toEqual([...browser, "Record the tested candidate", "Complete job"]);
+    const tests = /check:|e2e:|bun run test|cargo (?:test|clippy|build|fmt)/u;
+    const commands = new Map((await macSteps()).map((step) => [stepName(step), String(field(step, "run"))]));
+    expect(setup.filter((name) => tests.test(commands.get(name) ?? ""))).toEqual([]);
+    expect(setup).toEqual(expect.arrayContaining(["Take the browser suites", "Verify the checked-out candidate", "Run bun install --frozen-lockfile --ignore-scripts", "Build or verify the SQLCipher addon", "Build or verify the ICU library"]));
   });
 
-  test("lets exactly one of three Macs test", async () => {
-    const all = [own, earlier, later];
-    const left = await Promise.all(all.map(async ({ runner_name }) => leavesTest({ jobs: all }, runner_name)));
-    expect(left).toEqual([true, false, true]);
+  test("give the two Macs together each step of a Mac that runs everything", async () => {
+    const [everything, rest, taken] = [await ran("everything"), await ran("all but the browser suites"), await ran("the browser suites")];
+    expect(everything.filter((name) => !rest.includes(name))).toEqual(browser.filter((name) => name.startsWith("Test ")));
+    expect(everything.filter((name) => !rest.includes(name) && !taken.includes(name))).toEqual([]);
+    expect(taken.filter((name) => !everything.includes(name))).toEqual(["Take the browser suites"]);
+  });
+
+  test("let the first Mac ask after all its other tests and right before the browser suites", async () => {
+    const steps = await ran("everything");
+    expect(steps.slice(steps.indexOf(asks("success")[0]))).toEqual([asks("success")[0], ...browser, "Record the tested candidate", "Complete job"]);
+  });
+
+  test("have the names that the verdict and both questions know", async () => {
+    const [rest, taken, everything] = await Promise.all([listed("all but the browser suites"), listed("the browser suites"), listed("everything")]);
+    const parts: readonly Listed[] = [{ name: first, conclusion: "success", steps: rest }, { name: second, conclusion: "success", steps: taken }];
+    const passed = (requests: readonly Listed[]) => testedOnce(jobsPage(requests).jobs).some((job) => field(job, "conclusion") === "success");
+    expect([parts, parts.slice(0, 1), parts.slice(1), [{ name: first, conclusion: "success", steps: everything }]].map(passed)).toEqual([true, false, false, true]);
+    const [firstMac, secondMac] = parts.map((part, index) => ended(part, index + 1, long));
+    const own = asked(third, 20, start);
+    const startsWith = (jobs: readonly (Asked | undefined)[]) => shareAfter("Leave the test to the first Mac", page([own, ...jobs.filter((job) => job !== undefined)]), own.runner_name ?? "");
+    expect([await startsWith([firstMac]), await startsWith([secondMac]), await startsWith([firstMac, secondMac])]).toEqual(["the browser suites", "everything", "nothing"]);
+    expect(await shareAfter("Leave the browser suites to the Mac that took them", page([own, ...(secondMac === undefined ? [] : [secondMac])]), own.runner_name ?? "")).toBe("all but the browser suites");
   });
 });
 
 test("the first step has the name that the verdict knows", async () => {
-  const jobs = field(Bun.YAML.parse(await Bun.file(new URL("../.github/workflows/ci.yml", import.meta.url)).text()), "jobs");
-  const steps = field(field(jobs, "platform_macos"), "steps");
-  expect(field(Array.isArray(steps) ? steps[0] : undefined, "name")).toBe(leaves("failure")[0]);
+  expect(field((await macSteps())[0], "name")).toBe(leaves("failure")[0]);
 });
 
 test("each job of the verdict checks out the list of the Macs", async () => {

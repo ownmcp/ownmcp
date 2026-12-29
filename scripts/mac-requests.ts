@@ -2,6 +2,8 @@ import { field, isObject } from "./github.ts";
 
 const macRequests: readonly string[] = ["platform", "platform 2", "platform 3"].map((call) => `${call} / platform macos-latest`);
 const leaveStep = "Leave the test to the first Mac";
+const takeStep = "Take the browser suites";
+const browserSuites = ["Test the browser supervisor against Google Chrome Stable", "Test the Chrome executor against the fixture site", "Test one Chrome per account against the fixture site"] as const;
 
 const isRequest = (job: unknown): boolean => macRequests.includes(String(field(job, "name")));
 
@@ -33,12 +35,35 @@ const tested = (job: unknown): boolean => {
   return !Array.isArray(steps) || !(neverStarted(job, steps) || leftTheTest(job, steps));
 };
 
+const succeeded = (job: unknown): boolean => field(job, "conclusion") === "success";
+
+const stepEnded = (job: unknown, name: string, conclusion: string): boolean => {
+  const steps = field(job, "steps");
+  return Array.isArray(steps) && steps.some((step) => field(step, "name") === name && field(step, "conclusion") === conclusion);
+};
+
+const suitesEnded = (job: unknown, conclusion: string): boolean => browserSuites.every((suite) => stepEnded(job, suite, conclusion));
+
+const tookTheSuites = (job: unknown): boolean => stepEnded(job, takeStep, "success");
+
+const greenInPart = (job: unknown): boolean => succeeded(job) && (tookTheSuites(job) || browserSuites.some((suite) => stepEnded(job, suite, "skipped")));
+
+const later = (key: string, ...jobs: readonly unknown[]): unknown => jobs.map((job) => field(job, key)).toSorted().at(-1);
+
+const proof = (results: readonly unknown[]): unknown => {
+  const whole = results.find((job) => !tookTheSuites(job) && suitesEnded(job, "success"));
+  if (whole !== undefined) return whole;
+  const rest = results.find((job) => !tookTheSuites(job) && suitesEnded(job, "skipped"));
+  const suites = results.find((job) => tookTheSuites(job) && suitesEnded(job, "success"));
+  return isObject(rest) && suites !== undefined ? { ...rest, started_at: later("started_at", rest, suites), completed_at: later("completed_at", rest, suites) } : undefined;
+};
+
 export const testedOnce = (jobs: readonly unknown[]): readonly unknown[] => {
   const requests = jobs.filter(isRequest);
-  if (requests.length < 2 || new Set(requests.map((job) => field(job, "name"))).size < requests.length) return jobs;
+  if (requests.length < 2 || new Set(requests.map((job) => field(job, "name"))).size < requests.length) return jobs.filter((job) => !(isRequest(job) && greenInPart(job)));
   const results = requests.filter(tested);
-  const result = results.find((job) => field(job, "conclusion") !== "success") ?? results[0];
+  const result = results.find((job) => !succeeded(job)) ?? proof(results);
   return [...jobs.filter((job) => !isRequest(job)), ...(isObject(result) ? [{ ...result, name: macRequests[0] }] : [])];
 };
 
-export const stillWanted = (lost: readonly unknown[], jobs: readonly unknown[]): readonly unknown[] => (jobs.some((job) => isRequest(job) && field(job, "conclusion") === "success") ? lost.filter((job) => !isRequest(job)) : lost);
+export const stillWanted = (lost: readonly unknown[], jobs: readonly unknown[]): readonly unknown[] => (testedOnce(jobs).some((job) => isRequest(job) && succeeded(job)) ? lost.filter((job) => !isRequest(job)) : lost);
