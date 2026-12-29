@@ -918,6 +918,20 @@ fn a_notification_belongs_to_the_service_that_showed_it_and_goes_with_the_app() 
     );
 }
 
+#[test]
+fn a_quit_before_the_end_of_the_setup_waits_for_it_and_ends_the_app() {
+    let mut desk = desk();
+
+    desk.drive("quit");
+    let [started, dispatched] = ["started", "driver 1 dispatched"].map(|wanted| desk.line(COLD_START, 0, |line| line == wanted));
+    assert!(started < dispatched, "the driver ran the step before the end of the setup: {:#?}", desk.seen());
+    let status = until(Duration::from_secs(30), "shell exit after an early Quit", || {
+        desk.shell.child.try_wait().ok().flatten()
+    });
+
+    assert!(status.success(), "the shell ended with {status:?}: {:#?}", desk.seen());
+}
+
 fn engine_trees(home: &Path) -> usize {
     let ours = format!("HOME={}", home.display());
     let has = |pid: u32, file: &str, wanted: &str| {
