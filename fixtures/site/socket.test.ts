@@ -98,11 +98,11 @@ describe("fixture site socket", () => {
     await fixture.run(fixture.site.live.keepLatest("a", 5, "answered"));
     const signedOut = await open(0, {});
     const gone = await open(2);
-    await gone.ended;
     await fixture.run(fixture.site.live.redirectNext("a"));
     const moved = await open(4);
     const invalid = await open("later");
     expect([signedOut.status, gone.status, moved.status, invalid.status]).toEqual([401, 410, 302, 400]);
+    await gone.ended;
     expect(JSON.parse(gone.body())).toEqual({ error: "gone", first: 5 });
     expect(moved.headers.get("location")).toBe(`${fixture.site.secondOrigin}/api/socket`);
     expect(await fixture.run(fixture.site.secondOriginRequests)).toBe(0);

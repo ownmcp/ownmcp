@@ -63,7 +63,7 @@ const unchunked = (raw: Buffer) => {
 };
 
 export const openEvents = async (origin: string, path: string, headers: Readonly<Record<string, string>> = {}) => {
-  const { status, headers: answered, rest, until, ended, close } = await dial(origin, path, headers);
+  const { status, headers: answered, rest, until, ended, close } = await dial(origin, path, { connection: "close", ...headers });
   const chunked = answered.get("transfer-encoding") === "chunked";
   const read = () => (chunked ? unchunked(rest()) : { body: rest(), finished: rest().length === Number(answered.get("content-length") ?? "-1") });
   return {

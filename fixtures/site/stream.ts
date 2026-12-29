@@ -16,7 +16,6 @@ export const openStream = (feed: Feed, account: AccountId, entry: Extract<Entry,
     heartbeat: encoder.encode(": heartbeat\n\n"),
     write: (bytes) => void response.write(bytes),
     cut: () => void request.socket.end(),
-    destroy: () => void request.socket.destroy(),
   });
   response.on("close", () => line.ended());
   response.on("error", () => line.ended());

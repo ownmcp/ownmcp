@@ -57,7 +57,6 @@ export const openWebSocket = (feed: Feed, route: LiveRoute, heartbeat: Uint8Arra
     heartbeat,
     write: (bytes, whole) => void socket.write(frame(opcodes.text, bytes, whole)),
     cut: () => void socket.end(),
-    destroy: () => void socket.destroy(),
   });
   let buffer = Buffer.alloc(0);
   let message: Buffer[] = [];
@@ -112,7 +111,6 @@ export const openWebSocket = (feed: Feed, route: LiveRoute, heartbeat: Uint8Arra
 export const refuse = async (socket: Duplex, response: globalThis.Response) => {
   const body = Buffer.from(await response.arrayBuffer());
   const head = [`HTTP/1.1 ${response.status} ${STATUS_CODES[response.status] ?? ""}`, ...[...response.headers].map(([name, value]) => `${name}: ${value}`), `content-length: ${body.length}`, "connection: close", "", ""];
-  socket.on("error", () => {});
   socket.resume();
   socket.end(Buffer.concat([Buffer.from(head.join("\r\n")), body]));
 };

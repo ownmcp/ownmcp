@@ -41,9 +41,9 @@ const resume = async (session: string, seq: number, token = botTokens.a) => {
   client.say(6, { token, session_id: session, seq });
   return client;
 };
-const closing = async (client: Client) => {
-  const last = (await client.ended).at(-1);
-  return last?.opcode === 8 ? last.payload.readUInt16BE(0) : undefined;
+const answered = async (client: Client, after: number) => {
+  const answer = (await client.count(after + 1))[after];
+  return answer?.opcode === 8 ? answer.payload.readUInt16BE(0) : answer?.payload.toString("utf8");
 };
 const outline = (payloads: readonly Payload[]) => payloads.map(({ op, s, t }) => ({ op, s, t }));
 const dispatched = (s: number, t = "FEED_EVENT") => ({ op: 0, s, t });
@@ -87,7 +87,9 @@ describe("fixture site gateway", () => {
     await fixture.run(fixture.site.live.until(([connection]) => connection?.received.length === 3));
     await append(1);
     client.say(1, 2);
-    expect(outline(await client.payloads(5))).toEqual([plain(10), dispatched(1, "READY"), plain(11), dispatched(2), plain(11)]);
+    await fixture.run(fixture.site.live.until(([connection]) => connection?.received.length === 4));
+    await append(1);
+    expect(outline((await client.payloads(5)).slice(0, 5))).toEqual([plain(10), dispatched(1, "READY"), plain(11), dispatched(2), plain(11)]);
   });
 
   test("asks for a heartbeat and for a new connection when the test says so", async () => {
@@ -153,11 +155,11 @@ describe("fixture site gateway", () => {
     for (const [code, act] of fresh) {
       const client = await open();
       act(client);
-      expect(await closing(client)).toBe(code);
+      expect(await answered(client, 1)).toBe(code);
     }
     const { client, ready } = await identified();
     client.say(2, identify);
-    expect(await closing(client)).toBe(4005);
-    expect(await closing(await resume(ready.session_id, 2))).toBe(4007);
+    expect(await answered(client, 2)).toBe(4005);
+    expect(await answered(await resume(ready.session_id, 2), 1)).toBe(4007);
   });
 });

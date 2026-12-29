@@ -10,6 +10,7 @@ import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
 import type { Ports } from "./ports.ts";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
+import { isHandshake, openSocket, refuse } from "./socket.ts";
 import {
   type AccountId,
   accounts,
@@ -34,7 +35,6 @@ import {
   type StreamEnds,
   type WriteOperation,
 } from "./state.ts";
-import { isHandshake, openSocket, refuse } from "./socket.ts";
 import { openStream } from "./stream.ts";
 
 export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
@@ -723,10 +723,10 @@ const listen = (server: Server, port: number) =>
     });
   });
 
-const close = (server: Server, hangUp: () => void) =>
+const close = (server: Server, upgraded: ReadonlySet<Duplex>) =>
   Effect.callback<void>((resume) => {
     server.close(() => resume(Effect.void));
-    hangUp();
+    for (const socket of upgraded) socket.destroy();
     server.closeAllConnections();
   });
 
@@ -740,13 +740,17 @@ const serveTransport = (state: State, csrf: CsrfOptions, live: Live, port: numbe
         else if (exit.value !== undefined) void deliver(exit.value, response).catch(() => response.destroy());
       });
     });
+    const upgraded = new Set<Duplex>();
     server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+      upgraded.add(socket);
+      socket.on("close", () => upgraded.delete(socket));
+      socket.on("error", () => {});
       run(liveUpgrade(state, live, request, socket, head) ?? transportRoute(state, csrf, request)).addObserver((exit) => {
         if (Exit.isFailure(exit) || exit.value?.drop) socket.destroy();
         else if (exit.value !== undefined) void refuse(socket, exit.value.response).catch(() => socket.destroy());
       });
     });
-    return yield* Effect.acquireRelease(listen(server, port), () => Effect.andThen(close(server, live.feed.hangUp), FiberSet.clear(fibers)));
+    return yield* Effect.acquireRelease(listen(server, port), () => Effect.andThen(close(server, upgraded), FiberSet.clear(fibers)));
   });
 
 const portOf = (origin: string) => Number(new URL(origin).port);

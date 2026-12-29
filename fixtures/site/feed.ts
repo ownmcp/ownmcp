@@ -35,7 +35,6 @@ export interface Link {
   readonly heartbeat: Uint8Array;
   readonly write: (bytes: Uint8Array, whole: boolean) => void;
   readonly cut: () => void;
-  readonly destroy: () => void;
 }
 
 export interface Line {
@@ -198,12 +197,6 @@ export const makeFeed = Effect.gen(function* () {
     open,
     follow,
     replayOf: (account: AccountId) => ({ latest: scriptOf(account).latest, gap: scriptOf(account).gap }),
-    hangUp: () => {
-      for (const { line, link } of [...lines.values()]) {
-        line.ended();
-        link.destroy();
-      }
-    },
     directions: {
       append: (account: AccountId, event: NewEvent = {}) =>
         Effect.sync((): FeedEvent => {

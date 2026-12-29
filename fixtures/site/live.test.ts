@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { connect } from "node:net";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { signIn, startSite } from "./harness.ts";
 import { openEvents, openFrames } from "./live-client.ts";
 import { botTokens, make } from "./site.ts";
+
+const stopped = (stop: Promise<void>) => Promise.race([stop.then(() => "stopped"), Bun.sleep(20_000).then(() => "still waiting")]);
 
 const openAll = async (origin: string) => {
   const { cookie } = await signIn(origin, "a");
@@ -18,10 +21,10 @@ const openAll = async (origin: string) => {
 describe("fixture site live connections", () => {
   test("ends an open stream, socket and gateway when the site stops, and serves new ones after its start", async () => {
     const { site, run, close } = await startSite();
+    const { stream, socket, gateway } = await openAll(site.transportOrigin);
     try {
-      const { stream, socket, gateway } = await openAll(site.transportOrigin);
       expect((await run(site.live.connections)).map((connection) => connection.open)).toEqual([true, true, true]);
-      await run(site.stop);
+      expect(await stopped(run(site.stop))).toBe("stopped");
       expect((await stream.ended).finished).toBe(false);
       expect(await socket.ended).toEqual([]);
       expect(await gateway.ended).toHaveLength(2);
@@ -33,8 +36,29 @@ describe("fixture site live connections", () => {
       await again.stream.holds("id: 1\n");
       expect(await again.socket.count(1)).toHaveLength(1);
     } finally {
+      for (const client of [stream, socket, gateway]) client.close();
       await close();
     }
+  });
+
+  test("stops while a client keeps its own side of a cut connection open", async () => {
+    const { site, run, close } = await startSite();
+    const { cookie } = await signIn(site.transportOrigin, "a");
+    await run(site.live.append("a"));
+    await run(site.live.drop("a", [{ event: 1 }, { event: 1 }]));
+    const upgrade = "connection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    const halves = await Promise.all(
+      [["/api/events", ""], ["/api/socket", upgrade]].map(([path, headers]) => {
+        const half = connect({ port: Number(new URL(site.transportOrigin).port), host: "127.0.0.1", allowHalfOpen: true });
+        half.on("error", () => {});
+        half.write(`GET ${path}?after=0 HTTP/1.1\r\nhost: site\r\ncookie: ${cookie}\r\n${headers}\r\n`);
+        half.resume();
+        return new Promise<typeof half>((resolve) => half.once("end", () => resolve(half)));
+      }),
+    );
+    expect(await stopped(run(site.stop))).toBe("stopped");
+    for (const half of halves) half.destroy();
+    await close();
   });
 
   test("forgets a connection that the client closes, and sends nothing more to it", async () => {

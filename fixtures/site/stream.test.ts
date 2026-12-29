@@ -85,11 +85,12 @@ describe("fixture site event stream", () => {
     await append(1);
     await fixture.run(fixture.site.live.append("a", { token: 17 }));
     await fixture.run(fixture.site.live.append("a", { token: 17 }));
+    await fixture.run(fixture.site.live.append("a", { token: 2 }));
 
     expect((await first.ended).body.toString("utf8")).toBe(block(1) + block(2, { token: 17 }));
     const second = await open({ after: "1" });
-    await second.holds(block(3, { token: 17 }));
-    expect(second.text()).toBe(block(2, { token: 17 }) + block(3, { token: 17 }));
+    await second.holds(block(4, { token: 2 }));
+    expect(second.text()).toBe(block(2, { token: 17 }) + block(3, { token: 17 }) + block(4, { token: 2 }));
   });
 
   test("answers a resume from before the replay window with 410 and the first number left, or with the rest alone", async () => {
@@ -105,8 +106,9 @@ describe("fixture site event stream", () => {
 
     await fixture.run(fixture.site.live.keepLatest("a", 5, "silent"));
     const silent = await open({ after: "2" });
+    expect(silent.status).toBe(200);
     await silent.holds(block(9));
-    expect({ status: silent.status, text: silent.text() }).toEqual({ status: 200, text: blocks(5, 9) });
+    expect(silent.text()).toBe(blocks(5, 9));
     expect((await fixture.run(fixture.site.live.connections)).map(({ status, resume }) => [status, resume])).toEqual([[410, 2], [410, 3], [200, 4], [200, 2]]);
   });
 
@@ -116,9 +118,9 @@ describe("fixture site event stream", () => {
     await append(1);
     await fixture.run(fixture.site.live.skipNumber("a"));
     await append(1);
+    expect((await fixture.run(fixture.site.live.connections)).map((connection) => connection.open)).toEqual([true]);
     await client.holds("id: 6\n");
     expect(client.text()).toBe(block(4) + block(6));
-    expect((await fixture.run(fixture.site.live.connections)).map((connection) => connection.open)).toEqual([true]);
   });
 
   test("sends two edits of one entity in the order of their arrival", async () => {
@@ -150,7 +152,7 @@ describe("fixture site event stream", () => {
     const client = await open({ after: "0" }, "b");
     await append(1);
     await fixture.run(fixture.site.live.append("b"));
-    await client.holds(block(2));
+    await client.holds("id: 2\n");
     expect(client.text()).toBe(block(1, { body: "For Ben" }) + block(2));
   });
 
@@ -171,6 +173,7 @@ describe("fixture site event stream", () => {
     const moved = await open({ after: "0" });
     expect({ status: moved.status, location: moved.headers.get("location") }).toEqual({ status: 302, location: `${fixture.site.secondOrigin}/api/events` });
     const next = await open({ after: "0" });
+    expect(next.status).toBe(200);
     await next.holds(block(1));
     expect(await fixture.run(fixture.site.secondOriginRequests)).toBe(0);
   });
