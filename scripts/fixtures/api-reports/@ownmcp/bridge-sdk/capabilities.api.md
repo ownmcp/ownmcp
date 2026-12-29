@@ -40,6 +40,7 @@ export const Capabilities: Schema.Struct<{
         readonly effect: Schema.Literal<"read">;
         readonly input: Schema.$Record<Schema.String, Schema.Codec<Schema.Json, Schema.Json, never, never>>;
         readonly output: Schema.$Record<Schema.String, Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+        readonly entities: Schema.UniqueArray<Schema.NonEmptyString>;
     }>, Schema.Struct<{
         readonly name: Schema.NonEmptyString;
         readonly effect: Schema.Literal<"write">;
@@ -120,6 +121,17 @@ export const ChatOperation: Schema.Literals<readonly ["history", "post", "edit",
 
 // @public (undocumented)
 export type ChatOperation = typeof ChatOperation.Type;
+
+// @public (undocumented)
+export const chatOperationEntities: {
+    readonly history: readonly ["message"];
+    readonly post: readonly [];
+    readonly edit: readonly [];
+    readonly delete: readonly [];
+    readonly fetchMessage: readonly ["message"];
+    readonly download: readonly [];
+    readonly getThread: readonly ["thread"];
+};
 
 // @public (undocumented)
 export const DeclaredRequest: Schema.Struct<{
@@ -207,6 +219,7 @@ export const Operation: Schema.Union<readonly [Schema.Struct<{
     readonly effect: Schema.Literal<"read">;
     readonly input: Schema.$Record<Schema.String, Schema.Codec<Schema.Json, Schema.Json, never, never>>;
     readonly output: Schema.$Record<Schema.String, Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+    readonly entities: Schema.UniqueArray<Schema.NonEmptyString>;
 }>, Schema.Struct<{
     readonly name: Schema.NonEmptyString;
     readonly effect: Schema.Literal<"write">;
@@ -215,6 +228,12 @@ export const Operation: Schema.Union<readonly [Schema.Struct<{
 
 // @public (undocumented)
 export type Operation = typeof Operation.Type;
+
+// @public (undocumented)
+export const OperationEntity: Schema.NonEmptyString;
+
+// @public (undocumented)
+export type OperationEntity = typeof OperationEntity.Type;
 
 // @public (undocumented)
 export const Origin: Schema.String;
@@ -250,6 +269,11 @@ export const Route: Schema.Struct<{
 
 // @public (undocumented)
 export type Route = typeof Route.Type;
+
+// @public (undocumented)
+export const rowEntities: (input: {
+    readonly operations: ReadonlyArray<Operation>;
+}) => ReadonlyArray<string>;
 
 // @public (undocumented)
 export const SignInPlaces: Schema.Struct<{

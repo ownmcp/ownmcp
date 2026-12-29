@@ -23,6 +23,26 @@ The names follow `effect/chat` where both mean the same. `Mention`, `ReplyTo`, `
 
 The engine and the worker exchange JSON. Both sides use `Schema.toCodecJson` with the schemas of this package. `PostRequest` and `EditRequest` are plain types: the bytes of a file go beside the JSON, not in it.
 
+## Kinds of data
+
+A person can turn off an operation for an assistant. The saved data behind it is then closed too, so OwnMCP has to know which kinds of data each operation returns.
+
+- Every read `Operation` has `entities`, a list of kinds such as `course`. It may be empty. A write has none.
+- The kinds of the chat operations are fixed: `history` and `fetchMessage` return `message`, and `getThread` returns `thread`. The other four return none.
+- Each kind that a bridge delivers needs an operation that returns it. `defineBridge` refuses a file where it is missing:
+
+| Change | Kind |
+| --- | --- |
+| `MessageCreated`, `MessageEdited`, `ReactionAdded` | `message` |
+| `ThreadUpdated` | `thread` |
+| `RowObserved` | the one in its `entity` |
+| `MessageDeleted`, `ReactionRemoved`, `ThreadCleared`, `ThreadDeleted`, `RowRemoved` | none |
+| `PersonUpdated` | none, `person` is internal |
+
+- `person` is internal. No operation, search or event shows a person alone, and a message has its author. `entities` cannot name it.
+- `RowObserved` uses a kind of the bridge itself, never `person`, `message` or `thread`.
+- A row holds no content of another kind. The text of a message is in the message alone, never in the topic of a thread or in a field of a row.
+
 ## Sign-in
 
 - The bridge offers one step at a time with `offer`. A new offer replaces the one before it, and that one ends with `replaced`. Each offer gets its own id from the engine, a renewed code too.
@@ -178,7 +198,7 @@ Read from the published code and documents of each platform between 24 November 
 
 | Name | The call of Moodle that needs it |
 | --- | --- |
-| `Operation` | `core_course_get_contents`, `mod_assign_get_assignments` and `gradereport_user_get_grade_items` have their own input and output. |
+| `Operation` | `core_course_get_contents`, `mod_assign_get_assignments` and `gradereport_user_get_grade_items` have their own input, output and kinds of data. |
 | `RowObserved` | `core_enrol_get_users_courses` returns the courses that a person searches later. |
 | `attachments` of `RowObserved` | `core_course_get_contents` names the files of a course, and no message has them. |
 | `site` with the value `given` | Every call goes to `/webservice/rest/server.php` under the address of the person's own school. |

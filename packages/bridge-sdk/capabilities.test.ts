@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Duration, Effect, Result, Schema, Stream } from "effect";
 import { allowsStep, type OfferedStep } from "./attempt.ts";
-import { allowsRequest, Capabilities, type DeclaredRequest, type SignInPlaces } from "./capabilities.ts";
+import { allowsRequest, Capabilities, chatOperationEntities, type DeclaredRequest, rowEntities, type SignInPlaces } from "./capabilities.ts";
 import { type Bridge, defineBridge, SiteAnswer } from "./index.ts";
 
 const limits = { messageLength: 4096, textUnit: "utf16", filesPerMessage: 1, uploadBytes: 1_000_000, minWriteInterval: 1500 };
@@ -38,7 +38,7 @@ const { library: _, ...ownCode } = chat;
 const school = {
   ...ownCode,
   descriptor: { platform: "school", capabilities: [] },
-  operations: [{ name: "courses", effect: "read", input: { type: "object" }, output: { type: "array" } }],
+  operations: [{ name: "courses", effect: "read", input: { type: "object" }, output: { type: "array" }, entities: ["course"] }],
   messaging: [],
   site: "given",
   authentication: ["password", "browser"],
@@ -84,6 +84,54 @@ describe("capabilities.json", () => {
     ["another version of the format", { ...chat, version: 2 }],
   ])("refuses %s", (_, file) => {
     expect({ accepted: accepts(chat), changed: accepts(file) }).toEqual({ accepted: true, changed: false });
+  });
+});
+
+describe("the kinds that an operation returns", () => {
+  const read = (name: string, entities?: ReadonlyArray<string>) => ({ name, effect: "read", input: { type: "object" }, output: { type: "object" }, ...(entities === undefined ? {} : { entities }) });
+  const offering = (changeKinds: ReadonlyArray<string>, operations: ReadonlyArray<object>, capabilities: ReadonlyArray<string> = []) => ({ ...school, descriptor: { platform: "school", capabilities }, operations, deliveries: changeKinds.length === 0 ? [] : [{ scope: "account", changeKinds, delivery: "acknowledged_early" }] });
+  const refusalOf = (file: unknown) => Result.match(Schema.decodeUnknownResult(Capabilities)(file, { onExcessProperty: "error" }), { onSuccess: () => "accepted", onFailure: ({ message }) => message });
+
+  test("are named by every read operation, also when there are none", () => {
+    expect(refusalOf(offering([], [read("status", [])]))).toBe("accepted");
+    expect(refusalOf(offering([], [read("status")]))).toContain('["operations"][0]["entities"]');
+    expect(refusalOf(offering([], [read("courses", ["course", "course"])]))).toContain('["operations"][0]["entities"]');
+    expect(refusalOf(offering([], [{ name: "upload", effect: "write", input: { type: "object" }, entities: ["file"] }]))).toContain('["operations"][0]["entities"]');
+  });
+
+  test("never include person, which is internal, and a delivered person needs no operation", () => {
+    expect(refusalOf(offering([], [read("people", ["person"])]))).toContain("a kind other than person, which is internal");
+    expect(refusalOf(offering(["PersonUpdated"], []))).toBe("accepted");
+  });
+
+  test.each([
+    ["MessageCreated", "message", "history"],
+    ["MessageEdited", "message", "fetchMessage"],
+    ["ReactionAdded", "message", "history"],
+    ["ThreadUpdated", "thread", "getThread"],
+  ] as const)("%s delivers %s, which a chat operation or an own one has to return", (change, entity, operation) => {
+    const refused = `${change} delivers ${entity}, and no operation returns ${entity}`;
+    expect(refusalOf(offering([change], [read("courses", ["course"])]))).toContain(refused);
+    expect(refusalOf(offering([change], [read("courses", ["course"])], ["download"]))).toContain(refused);
+    expect(refusalOf(offering([change], [], [operation]))).toBe("accepted");
+    expect(refusalOf(offering([change], [read("search", [entity])]))).toBe("accepted");
+  });
+
+  test("a row needs an operation with a kind of its own, and message and thread are none", () => {
+    const refused = "RowObserved needs a read operation that returns a kind of its own";
+    expect(refusalOf(offering(["RowObserved"], [read("status", [])]))).toContain(refused);
+    expect(refusalOf(offering(["RowObserved"], [read("search", ["message", "thread"])]))).toContain(refused);
+    expect(refusalOf(offering(["RowObserved"], [read("courses", ["course"])]))).toBe("accepted");
+  });
+
+  test("a removal delivers nothing", () => {
+    expect(refusalOf(offering(["MessageDeleted", "ReactionRemoved", "ThreadCleared", "ThreadDeleted", "RowRemoved"], []))).toBe("accepted");
+  });
+
+  test("are fixed for the chat operations, and the kinds of rows leave message and thread out", () => {
+    expect(chatOperationEntities).toEqual({ history: ["message"], post: [], edit: [], delete: [], fetchMessage: ["message"], download: [], getThread: ["thread"] });
+    const { operations } = Schema.decodeUnknownSync(Capabilities)(offering([], [read("courses", ["course", "file"]), read("search", ["message", "course"]), { name: "upload", effect: "write", input: {} }]));
+    expect(rowEntities({ operations })).toEqual(["course", "file"]);
   });
 });
 
@@ -176,5 +224,10 @@ describe("defineBridge", () => {
 
   test("refuses a file with a misspelled field", () => {
     expect(() => defineBridge({ ...parts, capabilities: { ...chat, accouts: "one" } })).toThrow("accouts");
+  });
+
+  test("refuses a kind of change whose data no operation returns", () => {
+    const deliveries = [{ scope: "account", changeKinds: ["ThreadUpdated"], delivery: "acknowledged_early" }];
+    expect(() => defineBridge({ ...parts, capabilities: { ...chat, deliveries } })).toThrow("ThreadUpdated delivers thread, and no operation returns thread");
   });
 });

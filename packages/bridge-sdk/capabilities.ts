@@ -31,6 +31,42 @@ export const ChangeKind = Schema.Literals(["MessageCreated", "MessageEdited", "M
 
 export type ChangeKind = typeof ChangeKind.Type;
 
+const internalEntity = "person";
+
+const chatEntities = ["message", "thread"] as const;
+
+type ChatEntity = (typeof chatEntities)[number];
+
+export const chatOperationEntities = {
+  history: ["message"],
+  post: [],
+  edit: [],
+  delete: [],
+  fetchMessage: ["message"],
+  download: [],
+  getThread: ["thread"],
+} as const satisfies Record<ChatOperation, ReadonlyArray<ChatEntity>>;
+
+const ownRow = "own row";
+
+const deliveredEntity = {
+  MessageCreated: "message",
+  MessageEdited: "message",
+  MessageDeleted: null,
+  ReactionAdded: "message",
+  ReactionRemoved: null,
+  ThreadUpdated: "thread",
+  ThreadCleared: null,
+  ThreadDeleted: null,
+  PersonUpdated: null,
+  RowObserved: ownRow,
+  RowRemoved: null,
+} as const satisfies Record<ChangeKind, ChatEntity | typeof ownRow | null>;
+
+export const OperationEntity = Id.check(Schema.makeFilter((kind) => kind !== internalEntity, { expected: `a kind other than ${internalEntity}, which is internal` }));
+
+export type OperationEntity = typeof OperationEntity.Type;
+
 export const Limits = Schema.Struct({
   messageLength: Count,
   textUnit: Schema.Literals(["utf8", "utf16", "scalar", "grapheme"]),
@@ -50,7 +86,7 @@ export type Descriptor = typeof Descriptor.Type;
 const JsonObject = Schema.Record(Schema.String, Schema.Json);
 
 export const Operation = Schema.Union([
-  Schema.Struct({ name: Id, effect: Schema.Literal("read"), input: JsonObject, output: JsonObject }),
+  Schema.Struct({ name: Id, effect: Schema.Literal("read"), input: JsonObject, output: JsonObject, entities: Schema.UniqueArray(OperationEntity) }),
   Schema.Struct({ name: Id, effect: Schema.Literal("write"), input: JsonObject }),
 ]).annotate({ identifier: "Operation" });
 
@@ -116,6 +152,30 @@ const isUnique = (values: ReadonlyArray<string>) => new Set(values).size === val
 
 const hasItsOperation = { "messaging.read": "history", "messaging.send": "post" } as const satisfies Record<Messaging["capability"], ChatOperation>;
 
+const operationEntities = (operations: ReadonlyArray<Operation>) => operations.flatMap((operation) => (operation.effect === "read" ? operation.entities : []));
+
+const isChatEntity = (kind: string) => chatEntities.some((entity) => entity === kind);
+
+export const rowEntities = ({ operations }: { readonly operations: ReadonlyArray<Operation> }): ReadonlyArray<string> => [...new Set(operationEntities(operations))].filter((kind) => !isChatEntity(kind));
+
+type Offer = { readonly descriptor: Descriptor; readonly operations: ReadonlyArray<Operation>; readonly deliveries: ReadonlyArray<DeliveryRule> };
+
+const undeliverable = ({ descriptor, operations, deliveries }: Offer) => {
+  const returned = new Set<string>([...descriptor.capabilities.flatMap((operation) => chatOperationEntities[operation]), ...operationEntities(operations)]);
+  const refusalOf = (kind: ChangeKind) => {
+    const entity = deliveredEntity[kind];
+    if (entity === null) return undefined;
+    if (entity === ownRow) return rowEntities({ operations }).length > 0 ? undefined : `${kind} needs a read operation that returns a kind of its own`;
+    return returned.has(entity) ? undefined : `${kind} delivers ${entity}, and no operation returns ${entity}`;
+  };
+  return deliveries.flatMap(({ changeKinds }, rule) =>
+    changeKinds.flatMap((kind, at) => {
+      const issue = refusalOf(kind);
+      return issue === undefined ? [] : [{ path: ["deliveries", rule, "changeKinds", at], issue }];
+    }),
+  );
+};
+
 export const capabilitiesVersion = 1;
 
 export const Capabilities = Schema.Struct({
@@ -149,6 +209,7 @@ export const Capabilities = Schema.Struct({
         isUnique(deliveries.flatMap(({ scope, changeKinds }) => changeKinds.map((kind) => `${scope} ${kind}`))),
       { expected: "one entry for each operation, route, capability on a route and kind of change" },
     ),
+    Schema.makeFilter(undeliverable),
     Schema.makeFilter(({ requests, signIn, site }) => site === "given" || ![...requests.map(({ destination }) => destination), ...signIn.pages].includes("site"), { expected: "the place site only for a bridge whose site is given" }),
   )
   .annotate({ identifier: "Capabilities" });

@@ -3,8 +3,10 @@
 This package has the types that a bridge and OwnMCP share. The rules behind them are in `docs/bridge-contract.md`.
 
 1. **Write `capabilities.json` first.** Name only what your bridge does today. OwnMCP refuses an operation that the file does not name, without asking your bridge.
+   Each read operation names in `entities` the kinds of data that it returns, such as `course`. The list may be empty. A person can turn off an operation for an assistant, and OwnMCP then closes the saved data of its kinds too. So each kind that your bridge delivers needs an operation that returns it. The kind `person` is internal: no operation names it.
 2. **Write `signIn`.** Offer the steps with `signIn.offer`, and return what the provider says about the account. Name each page and each app that a step opens under `signIn` in the file.
 3. **Write `connect`.** Return `events` and one function for each operation in the file. Put each open socket and timer into the scope, so that it closes with the account. Start from the checkpoints in `saved`.
+   A row holds no content of another kind. Leave the text of a message out of a thread and out of your own rows.
 4. **Keep the session in `host.store`.** Name every key that a change depends on in `reads`.
 5. **Send once.** Turn off the retries of your library for writes, and answer `Unknown` if you lose the answer.
 6. **Pass it to `defineBridge`,** which reads the file and refuses a wrong one.
