@@ -98,6 +98,9 @@ export interface HeldCase {
 }
 
 // @public (undocumented)
+export const heldCases: (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>) => Effect.Effect<ReadonlyMap<string, HeldCase>>;
+
+// @public (undocumented)
 export const judgeClaims: (cases: ReadonlyMap<string, HeldCase>, input: Claims, now: number, input2: ClaimScope) => Effect.Effect<{
     entries: ClaimVerdict[];
     uncovered: string[];

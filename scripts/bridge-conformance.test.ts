@@ -262,7 +262,7 @@ describe("the table of the platforms", () => {
   });
 
   test("fails for a rule and for a sentence that the contract does not have", async () => {
-    const [bridgeCase] = suiteOf("LINE").cases.cases;
+    const bridgeCase = caseOf("LINE", "code-then-pin");
     const report = await reportOf(defaultCandidate, [withCases((cases) => [...cases, { ...bridgeCase, id: "added", rule: "An invented rule.", differs: "An invented difference." }])]);
     expect(report.lines.filter((text) => text.startsWith("FAIL LINE, added"))).toEqual(['FAIL LINE, added: the contract has no rule "An invented rule."', 'FAIL LINE, added: the row of the platform has no sentence "An invented difference."']);
   });

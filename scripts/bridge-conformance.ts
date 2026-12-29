@@ -485,8 +485,9 @@ const recipeCases = (existing: ReadonlyArray<ExistingCase>, recipes: Suite["reci
     return new Map<string, HeldCase>(held.flatMap((cases) => [...cases]));
   });
 
-const suiteReport = (candidate: Candidate, { platform, cases: { cases, sources, existing = [] }, claims, recipes }: Suite, now: number) =>
+const suiteReport = (candidate: Candidate, { platform, cases: { cases, sources, existing: listed }, claims, recipes }: Suite, now: number) =>
   Effect.gen(function* () {
+    const existing: ReadonlyArray<ExistingCase> = listed ?? [];
     const replayed = yield* recipeCases(existing, recipes);
     const verdicts = yield* Effect.forEach(cases, (bridgeCase) => Effect.map(runCase(candidate, bridgeCase), (verdict) => ({ bridgeCase, verdict })), { concurrency: 4 });
     const own = verdicts.map(({ bridgeCase, verdict }) => [bridgeCase.id, { value: jsonOf(bridgeCase), expectation: jsonOf(expectationOf(bridgeCase)), passed: verdict.problems.length === 0 }] as const);
