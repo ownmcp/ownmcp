@@ -651,6 +651,18 @@ const named = (directory: string, name: string, bodies: Readonly<Record<string, 
     return { mirror, sql, asked: { account: name, scopes: ["granted"], mirror } satisfies AccountSearch };
   });
 
+const Token = Schema.Struct({ positions: Schema.Array(Schema.Struct({ account: Schema.String })) });
+const decodeToken = Schema.decodeUnknownSync(Schema.fromJsonString(Token));
+const tokenOf = (page: SearchPage) => Buffer.from(page.cursor ?? "", "base64url").toString("utf8");
+const cursorAccounts = (page: SearchPage) => (page.cursor === null ? null : decodeToken(tokenOf(page)).positions.map((position) => position.account));
+
+const seen = (page: SearchPage) => ({ hits: page.hits.map(({ id }) => id), progress: page.progress.map((entry) => `${entry.account} ${entry.state}`), negative: page.negative });
+
+const refused = (request: SearchRequest) =>
+  Effect.match(search(request), { onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag), onSuccess: () => "answered" });
+
+const after = (page: SearchPage) => ({ cursor: page.cursor ?? "" });
+
 describe("the age of a proof", () => {
   const hour = { start: clock(9, 0), end: clock(10, 0) };
   const since = { ...hour, verifiedSince: clock(10, 3) };
@@ -715,7 +727,7 @@ describe("the age of a proof", () => {
             const request: SearchRequest = { query: "Zq", interval: since, accounts: [asked] };
             const first = yield* search({ ...request, rows: 1 });
             withdrawn = lost;
-            const last = yield* search({ ...request, cursor: first.cursor ?? "" });
+            const last = yield* search({ ...request, ...after(first) });
             return { first: first.progress.map(({ state }) => state), exhausted: last.exhausted, negative: last.negative };
           }),
         );
@@ -735,7 +747,7 @@ describe("the age of a proof", () => {
           const first = yield* search({ ...request, rows: 1 });
           yield* TestClock.setTime(clock(10, 3));
           yield* proven(mirror, hour.start, hour.end);
-          return { last: (yield* search({ ...request, cursor: first.cursor ?? "" })).negative, fresh: (yield* search(request)).negative };
+          return { last: (yield* search({ ...request, ...after(first) })).negative, fresh: (yield* search(request)).negative };
         }),
       );
       expect(outcome).toEqual({ last: false, fresh: true });
@@ -763,15 +775,110 @@ describe("the age of a proof", () => {
           const next = (from: Interval, to: Interval) =>
             Effect.gen(function* () {
               const first = yield* search({ query: "Zq", interval: from, accounts: [asked], rows: 1 });
-              return yield* Effect.match(search({ query: "Zq", interval: to, accounts: [asked], cursor: first.cursor ?? "" }), {
-                onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag),
-                onSuccess: ({ exhausted }) => exhausted,
-              });
+              return yield* refused({ query: "Zq", interval: to, accounts: [asked], ...after(first) });
             });
           return [yield* next(since, since), yield* next(since, { ...since, verifiedSince: clock(10, 2) }), yield* next(since, hour), yield* next(hour, since)];
         }),
       );
-      expect(outcome).toEqual([true, ["/cursor"], ["/cursor"], ["/cursor"]]);
+      expect(outcome).toEqual(["answered", ["/cursor"], ["/cursor"], ["/cursor"]]);
+    });
+  });
+});
+
+describe("a search whose account list gets shorter", () => {
+  const interval = { start: 0, end: 100 };
+  const accented = "cedar handoff\u0301";
+
+  test("after the first page the other account goes on without a trace of the one that dropped out", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar one", a2: "cedar two" });
+          const b = yield* named(directory, "b", { b1: "cedar one", b2: "cedar two" });
+          const request = { query: "cedar", rows: 1 };
+          const first = yield* search({ ...request, accounts: [a.asked, b.asked] });
+          const second = yield* search({ ...request, accounts: [a.asked], ...after(first) });
+          const last = yield* search({ ...request, accounts: [a.asked], ...after(second) });
+          return [first, second, last].map((page) => ({ ...seen(page), skipped: page.skipped, cursor: cursorAccounts(page), exhausted: page.exhausted }));
+        }),
+      );
+      expect(outcome).toEqual([
+        { hits: ["a1"], progress: ["a partial", "b unchecked"], negative: false, skipped: [], cursor: ["a", "b"], exhausted: false },
+        { hits: ["a2"], progress: ["a partial"], negative: false, skipped: [], cursor: ["a"], exhausted: false },
+        { hits: [], progress: ["a complete"], negative: false, skipped: [], cursor: null, exhausted: true },
+      ]);
+    });
+  });
+
+  for (const [label, kept, before, rest] of [
+    ["the first of three", ["b", "c"], ["a1", "a2", "b1"], ["b2", "c1", "c2"]],
+    ["the middle one of three", ["a", "c"], ["a1", "a2", "b1"], ["c1", "c2"]],
+  ] as const) {
+    test(`when ${label} drops out, the others go on at their own place`, async () => {
+      await scratch(async (directory) => {
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            const all = yield* Effect.forEach(["a", "b", "c"], (name) => named(directory, name, { [`${name}1`]: "cedar one", [`${name}2`]: "cedar two" }));
+            const accounts = all.map(({ asked }) => asked);
+            const request = { query: "cedar", rows: 1 };
+            const first = yield* search({ ...request, accounts });
+            const second = yield* search({ ...request, accounts, ...after(first) });
+            const third = yield* search({ ...request, accounts, ...after(second) });
+            const rest = yield* search({ query: "cedar", accounts: accounts.filter(({ account }) => kept.some((name) => name === account)), ...after(third) });
+            return { before: [first, second, third].flatMap((page) => seen(page).hits), rest: seen(rest) };
+          }),
+        );
+        expect(outcome).toEqual({ before: [...before], rest: { hits: [...rest], progress: kept.map((name) => `${name} complete`), negative: false } });
+      });
+    });
+  }
+
+  test("an account that drops out behind an empty page leaves every later page without a negative, although a search of the other alone gets one", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: accented, a2: accented });
+          const b = yield* named(directory, "b", { b1: "cedar handoff" });
+          for (const { mirror } of [a, b]) yield* proven(mirror, interval.start, interval.end);
+          const request = { query: "cedar handoff", interval, rows: 1 };
+          const first = yield* search({ ...request, accounts: [a.asked, b.asked] });
+          const second = yield* search({ ...request, accounts: [a.asked], ...after(first) });
+          const last = yield* search({ ...request, accounts: [a.asked], ...after(second) });
+          return { pages: [first, second, last].map(seen), alone: (yield* search({ query: "cedar handoff", interval, accounts: [a.asked] })).negative };
+        }),
+      );
+      expect(outcome).toEqual({
+        pages: [
+          { hits: [], progress: ["a partial", "b unchecked"], negative: false },
+          { hits: [], progress: ["a partial"], negative: false },
+          { hits: [], progress: ["a complete"], negative: false },
+        ],
+        alone: true,
+      });
+    });
+  });
+
+  test("an added account, another order, other scopes and an account that comes back get InputInvalid", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const [a, b, c] = [yield* named(directory, "a", { a1: "cedar", a2: "cedar", a3: "cedar" }), yield* named(directory, "b", { b1: "cedar" }), yield* named(directory, "c", { c1: "cedar" })];
+          const request = { query: "cedar", rows: 1 };
+          const first = yield* search({ ...request, accounts: [a.asked, b.asked] });
+          const narrowed = yield* search({ ...request, accounts: [a.asked], ...after(first) });
+          const next = (page: SearchPage, ...accounts: ReadonlyArray<AccountSearch>) => refused({ ...request, accounts, ...after(page) });
+          return {
+            added: yield* next(first, a.asked, b.asked, c.asked),
+            another: yield* next(first, a.asked, c.asked),
+            order: yield* next(first, b.asked, a.asked),
+            scopes: yield* next(first, { ...a.asked, scopes: ["granted", "other"] }, b.asked),
+            narrowedScopes: yield* next(first, { ...a.asked, scopes: ["granted", "other"] }),
+            back: yield* next(narrowed, a.asked, b.asked),
+            same: yield* next(first, a.asked, b.asked),
+          };
+        }),
+      );
+      expect(outcome).toEqual({ added: ["/cursor"], another: ["/cursor"], order: ["/cursor"], scopes: ["/cursor"], narrowedScopes: ["/cursor"], back: ["/cursor"], same: "answered" });
     });
   });
 });

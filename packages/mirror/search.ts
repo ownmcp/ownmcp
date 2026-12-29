@@ -152,6 +152,15 @@ const cursorJson = Schema.fromJsonString(Cursor);
 const encodeCursor = (cursor: Cursor) => Buffer.from(Schema.encodeSync(cursorJson)(cursor)).toString("base64url");
 const decodeCursor = (text: string) => Schema.decodeUnknownOption(cursorJson)(Buffer.from(text, "base64url").toString("utf8"));
 
+const continued = (recorded: ReadonlyArray<Position>, asked: ReadonlyArray<Position>) => {
+  const kept: Position[] = [];
+  for (const position of recorded) {
+    const next = asked[kept.length];
+    if (position.account === next?.account && position.scopes === next.scopes) kept.push(position);
+  }
+  return kept.length === asked.length ? kept : undefined;
+};
+
 type Entry = {
   readonly index: number;
   readonly target: AccountSearch;
@@ -254,12 +263,11 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
         cursor.query === digest &&
         cursor.interval?.start === interval?.start &&
         cursor.interval?.end === interval?.end &&
-        cursor.interval?.verifiedSince === interval?.verifiedSince &&
-        cursor.positions.length === fresh.length &&
-        cursor.positions.every((position, index) => position.account === fresh[index]?.account && position.scopes === fresh[index]?.scopes);
-      if (!sameRequest) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query, account list, scope list or interval."));
-      if (cursor.positions.some((position, index) => position.slot !== fresh[index]?.slot || position.data !== fresh[index]?.data)) return yield* Effect.fail(expired);
-      resumed = { found: cursor.found, uncertain: cursor.uncertain, positions: cursor.positions };
+        cursor.interval?.verifiedSince === interval?.verifiedSince;
+      const kept = continued(cursor.positions, fresh);
+      if (!sameRequest || kept === undefined) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query, account list, scope list or interval."));
+      if (kept.some((position, index) => position.slot !== fresh[index]?.slot || position.data !== fresh[index]?.data)) return yield* Effect.fail(expired);
+      resumed = { found: cursor.found, uncertain: cursor.uncertain || kept.length < cursor.positions.length, positions: kept };
     }
 
     const { positions } = resumed;
