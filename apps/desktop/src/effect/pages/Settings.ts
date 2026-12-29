@@ -1,3 +1,4 @@
+import { RouteState } from "@ownmcp/contracts/tailscale";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -11,6 +12,8 @@ import { failureText, places } from "../catalog.ts";
 import { Known } from "../connecting.ts";
 import { CopyText } from "../copy.ts";
 import { integrationCopy, lastCheck } from "../integration-copy.ts";
+import { detailsCopy, networkCopy, titleOf } from "../private-network.ts";
+import { routeReads } from "../private-network-run.ts";
 import { AppRoute } from "../routes.ts";
 import { CheckIntegrations, CopyNewestLink } from "../sign-in.ts";
 import { storageCopy } from "../storage.ts";
@@ -37,6 +40,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
   ClickedRestart: { episode: Schema.Number },
   AnsweredRestart: { episode: Schema.Number, accepted: Schema.Boolean },
   SawChecks: { checks: Checks },
+  SawRoute: { state: Schema.NullOr(RouteState) },
   ClickedCheck: {},
   ClickedCopy: {},
   Copied: { done: Schema.Boolean },
@@ -87,11 +91,11 @@ const toRestart = (restart: Restart): typeof RestartState.Type => ({
 
 const row = <Msg>(h: Html.H<Msg>) => h.div.class("flex h-14 items-center gap-3 px-4");
 
-const linkRow = <Msg>(h: Html.H<Msg>, { href, title, subtitle }: { readonly href: string; readonly title: string; readonly subtitle: string }) =>
+const linkRow = <Msg>(h: Html.H<Msg>, { href, title, subtitle }: { readonly href: string; readonly title: string; readonly subtitle: string | null }) =>
   h.a.class("flex h-14 items-center gap-3 px-4").attr("href", href).children(
     h.div.class("flex min-w-0 grow flex-col").children(
       h.p.class("truncate text-sm leading-5 font-medium").children(title),
-      h.p.class("text-muted-foreground truncate text-xs leading-4").children(subtitle),
+      subtitle === null ? null : h.p.class("text-muted-foreground truncate text-xs leading-4").children(subtitle),
     ),
     Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4 shrink-0" }),
   );
@@ -106,11 +110,12 @@ export const SettingsNoDeps = Html.component({
     current: Schema.NullOr(EngineState),
     restart: RestartState,
     checks: Checks,
+    route: Schema.NullOr(RouteState),
     copied: Schema.NullOr(Schema.Boolean),
   }),
   message: SettingsMessage,
 }).make({
-  init: () => ({ autostart: null, version: null, failure: null, pending: false, current: null, restart: {}, checks: { registry: null, runs: false, now: 0 }, copied: null }),
+  init: () => ({ autostart: null, version: null, failure: null, pending: false, current: null, restart: {}, checks: { registry: null, runs: false, now: 0 }, route: null, copied: null }),
   update: ($, message) =>
     SettingsMessage.match(message, {
       ChangedEngine: ({ state }) => $.evolve({ current: state, restart: toRestart(observed($.model.restart, state)) }),
@@ -122,6 +127,7 @@ export const SettingsNoDeps = Html.component({
       ClickedRestart: ({ episode }) => $.evolve({ restart: { pending: episode } }).run(RestartEngine.make({ episode })),
       AnsweredRestart: ({ episode, accepted }) => $.evolve({ restart: toRestart(answered($.model.restart, episode, accepted)) }),
       SawChecks: ({ checks }) => $.evolve({ checks }),
+      SawRoute: ({ state }) => $.evolve({ route: state }),
       ClickedCheck: () => $.evolve({}).run(CheckIntegrations.make({ starts: null }).pipe(Command.asNoop)),
       ClickedCopy: () => $.evolve({ copied: null }).run(CopyNewestLink.pipe(Command.map((done) => SettingsMessage.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done }),
@@ -134,6 +140,10 @@ export const SettingsNoDeps = Html.component({
     Subscription.make(
       "checks",
       Stream.map(knowns, ({ registry, checking }) => SettingsMessage.SawChecks({ checks: { registry, runs: checking !== null, now: Date.now() } })),
+    ),
+    Subscription.make(
+      "route",
+      Stream.map(routeReads, (read) => SettingsMessage.SawRoute({ state: "answer" in read ? read.answer.state : null })),
     ),
     Subscription.make(
       "readings",
@@ -191,6 +201,13 @@ export const SettingsNoDeps = Html.component({
             : model.version !== null
               ? row(h).children(h.p.class("truncate text-sm leading-5 font-medium").children(`OwnMCP ${model.version}`))
               : null,
+        ),
+      ),
+      h.section.class("flex flex-col gap-2").children(
+        h.h2.class("text-muted-foreground text-xs leading-4 font-medium").children(networkCopy.group),
+        h.div.class("bg-background divide-border flex flex-col divide-y overflow-hidden rounded-[10px] border").children(
+          linkRow(h, { href: AppRoute.PrivateNetwork.href(), title: networkCopy.title, subtitle: model.route === null ? null : titleOf(model.route) }),
+          linkRow(h, { href: AppRoute.ConnectionDetails.href(), title: detailsCopy.title, subtitle: detailsCopy.subtitle }),
         ),
       ),
       recovery?.failed === true ? h.p.attrs({ role: "alert" }).class("text-destructive text-sm").children("OwnMCP could not restart the engine. Try again.") : null,

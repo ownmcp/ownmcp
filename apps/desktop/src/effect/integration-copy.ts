@@ -81,7 +81,7 @@ export const lackSentence = (lack: Lack, site: string, version: string | null) =
 
 export const missingSites = (failure: Failure) => `${failures[failure].short}. New sites may be missing.`;
 
-const pasted = (copied: boolean) => (copied ? "Paste the link in your browser." : `Copying did not work. Type ${address} in your browser.`);
+export const pasted = (copied: boolean, site = address) => (copied ? "Paste the link in your browser." : `Copying did not work. Type ${site} in your browser.`);
 
 export const noteOf = ({ checking: runs, checked }: Pick<Known, "checking" | "checked">, copied: boolean | null, about: "failure" | "switchedOff" | "empty"): string | null => {
   if (runs !== null) return checking;
@@ -95,7 +95,7 @@ export const noteOf = ({ checking: runs, checked }: Pick<Known, "checking" | "ch
 
 const dayAndMonth = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" });
 
-const momentOf = (at: number, now: number) => {
+export const momentOf = (at: number, now: number) => {
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
   const day = new Date(at).toDateString();

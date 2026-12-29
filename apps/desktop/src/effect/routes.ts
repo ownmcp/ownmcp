@@ -17,6 +17,8 @@ const places = {
   Settings: Route.make("/settings"),
   Access: Route.make("/settings/access"),
   Storage: Route.make("/settings/storage"),
+  PrivateNetwork: Route.make("/settings/private-network"),
+  ConnectionDetails: Route.make("/settings/connection-details"),
   AccessIntegration: Route.make("/settings/access/:integration", { params: { integration: Schema.String } }),
   Apps: Route.make("/apps"),
   OpenApp: Route.make("/app/:id", { params: { id: Schema.String } }),

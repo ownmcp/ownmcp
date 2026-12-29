@@ -69,6 +69,21 @@ test("writes, changes and device actions stand in one order, by caller and day",
   await expect(rows(page).nth(3).locator("dl")).toHaveText("Accountalex-morganActionsend_messageResultOwnMCP could not confirm this. It may have gone through or not, so look on LinkedIn before you ask again.");
 });
 
+test("the private network switch names the command line where it was used there", async ({ page }) => {
+  const turned = (id: string, time: string, face: "interface" | "command", wanted: boolean, outcome: { readonly kind: "returned"; readonly state: "starting" | "off" } | { readonly kind: "failed"; readonly error: string }) =>
+    ({ id, at: time, by: { kind: "owner", face }, action: "tailscale route", target: "private_network", wanted, outcome }) as const;
+  await open(page, {
+    device: [
+      turned("d-3", at(14, 20), "interface", true, { kind: "returned", state: "starting" }),
+      turned("d-2", at(13, 58), "command", false, { kind: "returned", state: "off" }),
+      turned("d-1", at(13, 40), "interface", true, { kind: "failed", error: "NotSaved" }),
+    ],
+  });
+  await expect(headings(page)).toHaveText(["You, today"]);
+  await expect(rows(page)).toHaveText([/Turned on “Tailscale HTTPS”$/u, /Turned off “Tailscale HTTPS” on the command line$/u, /Tried to turn on “Tailscale HTTPS”Did not finish$/u]);
+  await expect(rows(page).locator("[data-icon]").first()).toBeVisible();
+});
+
 test("icons and sentences of all entries begin at one place, whatever the length of the time", async ({ page }) => {
   await open(page, { writes: [write("w-2", at(14, 12)), write("w-1", at(11, 5)), write("w-0", at(9, 1), "maybe_committed")] });
   await expect(rows(page)).toHaveCount(3);
