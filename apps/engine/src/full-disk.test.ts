@@ -78,12 +78,12 @@ describe("a disk that gets full during a read", () => {
       expect({ refused, sent, after, later: site.requests().slice(sent.length) }).toEqual({ refused: answer, sent: requests, after: live(account), later: ["session"] });
     }));
 
-  test.each<readonly [string, string, unknown, Moment, SessionReply]>([
-    ["between its two requests", "read_conversation", { with: "Pat" }, ["journal", transaction, 4], json(200, { account, match: { id: "c-1" } })],
-    ["after the site asked for a pause", "whoami", {}, ["journal", "INSERT INTO cooldown", 1], { status: 429, headers: {}, body: "" }],
-  ])("%s, names the full disk after one request", (_, tool, input, moment, reply) =>
+  test.each<readonly [string, string, unknown, Moment, Special]>([
+    ["between its two requests", "read_conversation", { with: "Pat" }, ["journal", transaction, 4], ({ operation }) => (operation === "findConversation" ? json(200, { account, match: { id: "c-1" } }) : undefined)],
+    ["after the site asked for a pause", "whoami", {}, ["journal", "INSERT INTO cooldown", 1], () => ({ status: 429, headers: {}, body: "" })],
+  ])("%s, names the full disk after one request", (_, tool, input, moment, special) =>
     onDisk("full-between", async (disk) => {
-      const { site, ask, stop, fillAt } = await running(disk, () => reply);
+      const { site, ask, stop, fillAt } = await running(disk, special);
       fillAt(moment);
       const answer = await ask("tool call", { tool, account, input });
       disk.free();
@@ -117,7 +117,7 @@ describe("a disk that gets full during a write", () => {
   ])("%s, answers alike on a second try, and the message leaves once under its intent", (_, moment, refused, outcome, firstReply) =>
     onDisk("full-write", async (disk) => {
       let replies = 0;
-      const { site, ask, stop, fillAt, claims } = await running(disk, () => (replies++ === 0 ? firstReply : undefined));
+      const { site, ask, stop, fillAt, claims } = await running(disk, ({ operation }) => (operation !== "session" && replies++ === 0 ? firstReply : undefined));
       const send = () => ask("tool call", { tool: "send_message", account, input: { conversation: "c-1", text: "hi" }, intentId: "i-1" });
       fillAt(moment);
       const [first, second] = [await send(), await send()];

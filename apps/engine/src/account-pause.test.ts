@@ -59,7 +59,7 @@ describe("the pause of an account", () => {
       read: (request) =>
         Effect.suspend(() => {
           arrived.push(request.account === first ? "first" : "other");
-          return Effect.andThen((request.account === first ? atSite : ofOther).wait, site.executor.read(request));
+          return Effect.tap(site.executor.read(request), () => (request.account === first ? atSite : ofOther).wait);
         }),
     };
     grantedIn(root, { [first]: "readWrite", [other]: "readWrite" });

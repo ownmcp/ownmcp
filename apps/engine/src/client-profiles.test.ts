@@ -609,13 +609,12 @@ describe("the platform tools of a client profile", () => {
     const executor: Executor = {
       ...site.executor,
       write: (request) =>
-        Effect.andThen(
+        Effect.tap(site.executor.write(request), () =>
           Effect.promise(async () => {
             if (request.operation !== "sendMessage" || ++writes > 1) return;
             atSite.resolve();
             await release.promise;
           }),
-          site.executor.write(request),
         ),
     };
     let leases = 0;
@@ -641,7 +640,7 @@ describe("the platform tools of a client profile", () => {
     });
     const outcome = (reply: Awaited<ReturnType<typeof other.called>>) => reply.error?.code ?? errorClassOf(reply) ?? "success";
     const message = (intentId: string) => ({ account: "a", conversation: "c-1", text: "hi", intentId });
-    void assistant.called("send_message", message("i-1"));
+    const writing = assistant.called("send_message", message("i-1"));
     await atSite.promise;
     const answerTo = (call: ReturnType<typeof assistant.called>) => Promise.race([call.then(outcome), assistant.ended.then(() => "session ended")]);
     const waits = Promise.all([answerTo(assistant.called("whoami", { account: "a" })), answerTo(assistant.called("send_message", message("i-3")))]);
@@ -655,7 +654,7 @@ describe("the platform tools of a client profile", () => {
     for (let round = 0; round < 3; round += 1) await callAction(target, "client undo", { client: "codex-cli" });
     const whileSent = returned;
     release.resolve();
-    while (site.mutations() === 0) await Bun.sleep(20);
+    await answerTo(writing);
     for (let round = 0; round < 3; round += 1) await callAction(target, "client undo", { client: "codex-cli" });
     const whileBrowserStarts = returned;
     resume.resolve();
