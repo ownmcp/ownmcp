@@ -34,7 +34,7 @@ export async function* controlFrames(readable: ReadableStream<Uint8Array>) {
 
 export type ControlLink = {
   readonly mark: (byte: number) => void;
-  readonly passed: (byte: number) => Effect.Effect<void>;
+  readonly reached: (byte: number, then: () => void) => void;
   readonly stop: Effect.Effect<void>;
   readonly ended: Effect.Effect<void>;
   readonly isOpen: () => boolean;
@@ -42,12 +42,16 @@ export type ControlLink = {
 
 export const openControl = (duplex: Duplex): ControlLink => {
   const ended = Deferred.makeUnsafe<void>();
-  const waiting = new Set<{ readonly byte: number; readonly reached: Deferred.Deferred<void> }>();
+  const waiting = new Set<{ readonly byte: number; readonly then: () => void }>();
   let handed = 0;
   const send = (tag: number, byte?: number) => void duplex.write(controlFrame(tag, byte)).catch(() => undefined);
   const reach = (byte: number) => {
     handed = Math.max(handed, byte);
-    for (const waiter of waiting) if (waiter.byte <= handed) Deferred.doneUnsafe(waiter.reached, Effect.void);
+    for (const waiter of waiting) {
+      if (waiter.byte > handed) continue;
+      waiting.delete(waiter);
+      waiter.then();
+    }
   };
   const follow = async () => {
     for await (const { tag, byte } of controlFrames(duplex.readable)) if (tag === controlTags.handed || tag === controlTags.passed) reach(byte);
@@ -58,17 +62,14 @@ export const openControl = (duplex: Duplex): ControlLink => {
       reach(Infinity);
       Deferred.doneUnsafe(ended, Effect.void);
     });
-  const mark = (byte: number) => send(controlTags.marker, byte);
   return {
-    mark,
-    passed: (byte) =>
-      Effect.suspend(() => {
-        if (handed >= byte) return Effect.void;
-        const waiter = { byte, reached: Deferred.makeUnsafe<void>() };
-        waiting.add(waiter);
-        mark(byte);
-        return Effect.ensuring(Deferred.await(waiter.reached), Effect.sync(() => waiting.delete(waiter)));
-      }),
+    mark: (byte) => {
+      if (handed < byte) send(controlTags.marker, byte);
+    },
+    reached: (byte, then) => {
+      if (handed >= byte) then();
+      else waiting.add({ byte, then });
+    },
     stop: Effect.sync(() => send(controlTags.stop)),
     ended: Deferred.await(ended),
     isOpen: () => !Deferred.isDoneUnsafe(ended),

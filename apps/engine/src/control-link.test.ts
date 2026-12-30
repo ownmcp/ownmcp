@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { newFenceToken } from "@ownmcp.dev/protocol/interface";
 import { Duration, Effect, Fiber, Result } from "effect";
 import { TestClock } from "effect/testing";
-import { controlFrame, controlFrames, controlTags, drainWindow, fencedOutput, makePairs, openControl, pairingWindow, upToDate } from "./control-link.ts";
+import { type ControlLink, controlFrame, controlFrames, controlTags, drainWindow, fencedOutput, makePairs, openControl, pairingWindow, upToDate } from "./control-link.ts";
 import type { Duplex } from "./session.ts";
 import { forwardOutput } from "./shim.ts";
 
@@ -184,6 +184,12 @@ describe("the shim's side of the control link", () => {
   });
 });
 
+const passing = (link: ControlLink, byte: number) =>
+  new Promise<void>((resolve) => {
+    link.reached(byte, resolve);
+    link.mark(byte);
+  });
+
 const outcomeOf = async (promise: Promise<unknown>) => Promise.race([promise.then(() => "passed"), settled().then(() => "waits")]);
 
 describe("the engine's side of the control link", () => {
@@ -196,7 +202,7 @@ describe("the engine's side of the control link", () => {
     const link = openControl(control.duplex);
     await control.say(controlTags.handed, 899);
     await settled();
-    const passed = Effect.runPromise(link.passed(900));
+    const passed = passing(link, 900);
     const before = await outcomeOf(passed);
     await answer(control);
     expect({ before, after: await outcomeOf(passed), frames: control.frames }).toEqual({ before: "waits", after: "passed", frames: [{ tag: controlTags.marker, byte: 900 }] });
@@ -207,7 +213,7 @@ describe("the engine's side of the control link", () => {
     const link = openControl(control.duplex);
     await control.say(controlTags.handed, 900);
     await settled();
-    expect({ outcome: await outcomeOf(Effect.runPromise(link.passed(900))), frames: control.frames }).toEqual({ outcome: "passed", frames: [] });
+    expect({ outcome: await outcomeOf(passing(link, 900)), frames: control.frames }).toEqual({ outcome: "passed", frames: [] });
   });
 
   test("keeps the link open after a stop until the shim closes it", async () => {
@@ -224,7 +230,7 @@ describe("the engine's side of the control link", () => {
   test("reads a frame that arrives in two parts", async () => {
     const control = peer();
     const link = openControl(control.duplex);
-    const passed = Effect.runPromise(link.passed(2 ** 40));
+    const passed = passing(link, 2 ** 40);
     const frame = controlFrame(controlTags.passed, 2 ** 40);
     await control.sayBytes(frame.subarray(0, 4));
     const before = await outcomeOf(passed);

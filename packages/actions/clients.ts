@@ -1,3 +1,4 @@
+import { Unconfirmed } from "@ownmcp.dev/contracts/grant";
 import { ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Schema } from "effect";
 
@@ -516,9 +517,9 @@ export const Connected = Schema.Union([
   Schema.Struct({ state: Schema.Literal("applied"), ...Registered, ...Access, ...Affected }),
   Schema.Struct({ state: Schema.Literal("already_registered"), ...Registered, ...Access }),
   Schema.Struct({ state: Schema.Literal("already_configured"), destination: Schema.String, ...Access }),
-  Schema.Struct({ state: Schema.Literal("not_supported"), build: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("not_supported"), build: Schema.String, ...Unconfirmed }),
   Schema.Struct({ ...Managed, ...Access }),
-  Unresolved,
+  Schema.Struct({ ...Unresolved.fields, ...Unconfirmed }),
 ]);
 
 export type Connected = typeof Connected.Type;
@@ -549,7 +550,7 @@ const OtherEntry = Schema.Struct({ client: Schema.String, entry: Schema.Literals
 
 export type OtherEntry = typeof OtherEntry.Type;
 
-const endedToo = { alsoDisconnected: Schema.optionalKey(Schema.Array(Schema.String)), otherEntries: Schema.optionalKey(Schema.Array(OtherEntry)), closedProfile: Schema.optionalKey(ProfileId), maybeByHand: Schema.optionalKey(ProfileId) };
+const endedToo = { alsoDisconnected: Schema.optionalKey(Schema.Array(Schema.String)), otherEntries: Schema.optionalKey(Schema.Array(OtherEntry)), closedProfile: Schema.optionalKey(ProfileId), maybeByHand: Schema.optionalKey(ProfileId), ...Unconfirmed };
 
 export const Disconnected = Schema.Union([
   Schema.Struct({ ...removed, ...endedToo }),

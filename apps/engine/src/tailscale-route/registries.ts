@@ -1,8 +1,12 @@
 import type { Registration } from "@ownmcp.dev/contracts/grant";
+import { CurrentCall, openEndedMethods } from "@ownmcp.dev/front/leaving";
 import { type Front, type HttpFace, maxOpenRequests, openHttp } from "@ownmcp.dev/front/server";
 import { Context, Deferred, type Duration, Effect, Exit, Option, RcMap, References, Scope, Semaphore, Stream } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import { CurrentCarrier } from "../events/authority.ts";
+import { tailscale } from "../profiles.ts";
 import { readBody, unauthorized, unavailable } from "./checks.ts";
+import { answerCarrier, type OwnedBody, ownBody } from "./owned-body.ts";
 
 export type Bearer = { readonly registration: Registration; readonly family: string; readonly generation: number; readonly token: string; readonly expiresAt: number };
 
@@ -57,16 +61,18 @@ const isSame = (one: Registration, other: Registration) => one.issuer === other.
 
 const inOneStep = Effect.provideService(References.PreventSchedulerYield, true);
 
-const isListen = ({ headers }: HttpServerRequest.HttpServerRequest) => headers["mcp-method"] === "subscriptions/listen";
+const isListen = ({ headers }: HttpServerRequest.HttpServerRequest) => openEndedMethods.has(headers["mcp-method"] ?? "");
 
 const doneOf = (requests: ReadonlyArray<Request>) => Effect.forEach(requests, ({ done }) => Deferred.await(done), { concurrency: "unbounded", discard: true });
 
 const closeRequests = (requests: Iterable<Request>) => Effect.forEach([...requests], ({ scope }) => Scope.close(scope, Exit.void), { concurrency: "unbounded", discard: true });
 
-const endedBy = (response: HttpServerResponse.HttpServerResponse, end: Signal) =>
-  response.body._tag === "Stream"
-    ? HttpServerResponse.stream(Stream.interruptWhen(response.body.stream, Deferred.await(end)), { status: response.status, headers: response.headers, contentType: response.body.contentType })
-    : response;
+const sourceOf = ({ body }: HttpServerResponse.HttpServerResponse, end: Signal | undefined, isHeld: () => boolean) =>
+  Effect.gen(function* () {
+    if (body._tag === "Uint8Array") return isHeld() ? body.body : undefined;
+    if (body._tag !== "Stream") return undefined;
+    return Stream.toReadableStreamWith(end === undefined ? body.stream : Stream.interruptWhen(body.stream, Deferred.await(end)), yield* Effect.context<never>());
+  });
 
 export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Options): Effect.Effect<Registries, never, Scope.Scope> =>
   Effect.gen(function* () {
@@ -153,7 +159,9 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
 
     const answer = (request: HttpServerRequest.HttpServerRequest, bearer: Bearer): Answer =>
       Effect.gen(function* () {
-        const scope = yield* Scope.fork(yield* Effect.scope);
+        const scope = yield* Scope.make();
+        let owned: OwnedBody | undefined;
+        yield* Effect.addFinalizer((exit) => (owned === undefined ? Scope.close(scope, exit) : Effect.void));
         const lost = Effect.sync(() => (standingOf(bearer) === "ended" ? unauthorized(origin, "invalid_token") : unavailable));
         const { issuer, clientId } = bearer.registration;
         const taken = yield* Effect.suspend(() =>
@@ -178,8 +186,26 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
           return own.admitted;
         });
         if (!admitted) return yield* lost;
-        const response = yield* face.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request), Scope.provide(scope));
-        return own.listenEnd === undefined ? response : endedBy(response, own.listenEnd);
+        const leaving = answerCarrier(tailscale(bearer.registration));
+        yield* Scope.addFinalizer(scope, Effect.sync(leaving.end));
+        const response = yield* face.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request), Effect.provideService(CurrentCall, leaving.call), Effect.provideService(CurrentCarrier, leaving.carrier), Scope.provide(scope));
+        const source = yield* sourceOf(response, own.listenEnd, leaving.isHeld);
+        if (source === undefined) return response;
+        owned = ownBody(source, {
+          admits: () => (own.listenEnd === undefined && !leaving.isHeld()) || standingOf(bearer) === "current",
+          isHeld: leaving.isHeld,
+          over: () => {
+            leaving.end();
+            Effect.runForkWith(context)(Scope.close(scope, Exit.void));
+          },
+        });
+        yield* Scope.addFinalizer(scope, Effect.sync(owned.cut));
+        leaving.opened(owned);
+        if (request.source instanceof Request) {
+          if (request.source.signal.aborted) owned.left();
+          else request.source.signal.addEventListener("abort", owned.left, { once: true });
+        }
+        return HttpServerResponse.raw(owned.body, { status: response.status, headers: response.headers, contentType: response.body.contentType });
       });
 
     return {
