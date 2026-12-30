@@ -78,7 +78,9 @@ export const loadLibrary = ({ generations, lock, target }: BridgeOptions, id: st
       Effect.gen(function* () {
         const scope = yield* Scope.fork(outer);
         yield* Scope.provide(generations.lease(folder), scope);
-        return yield* Effect.onError(checkedTree(folder, placements), () => Scope.close(scope, Exit.void));
+        const inPlace = Effect.mapError(generations.isInPlace(folder), ({ cause }) => unread(cause));
+        const checked = Effect.flatMap(inPlace, (isInPlace) => (isInPlace ? checkedTree(folder, placements) : Effect.fail(incompatible("missing file"))));
+        return yield* Effect.onError(checked, () => Scope.close(scope, Exit.void));
       });
     const [selected, previous] = yield* Effect.mapError(generations.candidates(id), () => incompatible("unreadable file"));
     if (selected === undefined) return yield* incompatible("not fetched");

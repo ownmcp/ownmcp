@@ -16,7 +16,7 @@ const selectionName = "selection.json";
 const partial = ".partial";
 const libraryLength = 8;
 const libraryOf = (generation: string) => generation.slice(0, libraryLength);
-const libraryName = (placements: readonly Placement[]) => libraryOf(createHash("sha256").update(JSON.stringify(placements.map((placement) => [placement.path, placement.archive.digest]))).digest("hex"));
+const libraryName = (placements: readonly Placement[]) => libraryOf(createHash("sha256").update(JSON.stringify(placements.map((placement) => `${placement.path} ${placement.archive.digest}`).toSorted())).digest("hex"));
 const isGeneration = (name: string): boolean => Schema.is(Generation)(name);
 
 export type TreeState = "selected" | "previous" | "unselected" | "incomplete";
@@ -117,6 +117,8 @@ export const makeGenerations = (installation: string) => {
 
     candidates: (id: string): Effect.Effect<readonly string[], DiskFailed> =>
       Effect.map(selection(id), (chosen) => (chosen === undefined ? [] : [chosen.selected, ...(chosen.previous === undefined ? [] : [chosen.previous])].map((generation) => treeOf(id, generation)))),
+
+    isInPlace: (folder: string): Effect.Effect<boolean, DiskFailed> => onDisk(async () => (await fs.realpath(folder)) === path.join(await fs.realpath(installation), path.relative(installation, folder))),
 
     lease: (folder: string): Effect.Effect<void, never, Scope.Scope> =>
       Effect.acquireRelease(

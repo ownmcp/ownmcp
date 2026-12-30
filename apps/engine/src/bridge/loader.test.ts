@@ -15,6 +15,12 @@ const working = { version: "1.0.0", answer: 42 };
 const selectedTree = async (installation: string) => (await Effect.runPromise(makeGenerations(installation).candidates(bridge)))[0] ?? "";
 const lockedApp = ({ lock }: Release): Placement => lock.mappings[0].placements[0];
 
+const rewritten = (next: Release): Release => {
+  const [mapping] = next.lock.mappings;
+  const [first, ...rest] = mapping.placements.map((placement): Placement => ({ ...placement, targets: [...placement.targets, "darwin-aarch64"] })).toReversed();
+  return first === undefined ? next : { ...next, lock: { ...next.lock, mappings: [{ ...mapping, placements: [first, ...rest] }] } };
+};
+
 const afterChange = async (change: (tree: string) => void, checked: Release = release) => {
   const installation = scratch("bridge");
   await fetched(installation, release);
@@ -81,7 +87,7 @@ describe("the check of a bridge library before use", () => {
     expect(await afterChange(link)).toEqual({ before: working, after: "missing file", evaluated: 0 });
   }, 60_000);
 
-  test.each(["node_modules/app", "node_modules/app/lib", "archives"])("the folder %s behind a link to the same files is refused", async (folder) => {
+  test.each(["node_modules/app", "node_modules/app/lib", "archives", ".", ".."])("the folder %s behind a link to the same files is refused", async (folder) => {
     const link = (tree: string) => {
       const away = path.join(scratch("away"), "folder");
       cpSync(path.join(tree, folder), away, { recursive: true });
@@ -89,6 +95,12 @@ describe("the check of a bridge library before use", () => {
       symlinkSync(away, path.join(tree, folder), "junction");
     };
     expect(await afterChange(link)).toEqual({ before: working, after: "missing file", evaluated: 0 });
+  }, 60_000);
+
+  test("a library works in an installation behind a link", async () => {
+    const link = path.join(scratch("link"), "installation");
+    symlinkSync(scratch("bridge"), link, "junction");
+    expect([await fetched(link, release), await used(optionsOf(link, release))]).toEqual(["fetched", working]);
   }, 60_000);
 
   test("the lock decides which WASM bytes run", async () => {
@@ -117,6 +129,7 @@ describe("the check of a bridge library before use", () => {
   for (const [what, repeat] of [
     ["again", async (installation: string, next: Release) => [await fetched(installation, next)]],
     ["twice at once", (installation: string, next: Release) => fetchedTogether(installation, next, 2)],
+    ["under a lock with another order and more targets", async (installation: string, next: Release) => [await fetched(installation, rewritten(next))]],
     [
       "again after damage",
       async (installation: string, next: Release) => {
