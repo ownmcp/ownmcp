@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { type BigIntStats, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync } from "node:fs";
+import { accessSync, type BigIntStats, constants, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { FileReference } from "@ownmcp.dev/contracts/file";
 import { ClassHeld, removedFiles } from "@ownmcp.dev/mirror/erase";
@@ -153,8 +153,17 @@ const makePlaces = (media: string, lstat: Host["lstat"]) => {
     return stats !== undefined;
   };
 
+  const isReadable = (folder: string) => {
+    try {
+      accessSync(folder, constants.R_OK | constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const rootFolder = () => {
-    if (root === undefined || statOf(root)?.isDirectory() !== true) throw new FileRefused({ reason: "unavailable" });
+    if (root === undefined || statOf(root)?.isDirectory() !== true || !isReadable(root)) throw new FileRefused({ reason: "unavailable" });
     return root;
   };
 

@@ -199,7 +199,7 @@ export const transferred = (options: TransferOptions, request: FileRequest, want
           yield* io(() => written(handle, chunk, position));
           hash.update(chunk);
           position += chunk.length;
-          if (position - row.committed >= step && position < row.size) yield* checkpoint;
+          if ((row.committed === 0 || position - row.committed >= step) && position < row.size) yield* checkpoint;
         }),
       );
 
