@@ -428,7 +428,7 @@ describe.concurrent("a wrong bridge fails", () => {
     const renewing = candidateWith({
       connect: (host, checkpoints) => {
         const { store } = host;
-        const transact: typeof store.transact = (reads, merge) => store.transact(reads, (held) => {
+        const transact: typeof store.transact = (reads, merge) => store.transact([...reads, savedAs], (held) => {
           const { set = new Map<string, Uint8Array>(), ...others } = merge(seen(held));
           return { ...others, set: new Map([...set].map(([key, value]) => [key === markKey ? savedAs : key, value])) };
         });
