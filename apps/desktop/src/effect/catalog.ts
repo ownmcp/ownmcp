@@ -223,6 +223,8 @@ const texts: Texts = {
   AccountLimitReached: () => "This version of OwnMCP connects one account per site, and one is already connected. Remove your current account first to connect another: your messages stay on your device.",
   BrowserMissing: ({ reason }) => browserTexts[reason],
   ReceiptUnavailable: () => "This sign-in is over, and OwnMCP no longer has the result. Check the list of accounts to see if yours is connected, and start again if not.",
+  EventHistoryExpired: () => "This place in the history of your account no longer works, so start from the beginning.",
+  EventRangeUnavailable: () => "OwnMCP does not have what happened right after this place in the history of your account, so start from the beginning.",
 };
 
 const textOf = <T extends Tag>(error: Member<T>, place: Place, shown: ReadonlyArray<string>) => {
