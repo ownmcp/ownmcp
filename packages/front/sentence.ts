@@ -54,6 +54,8 @@ const viewSentences: Sentences = {
   BrowserMissing: assistantKnows,
   IntegrationUnavailable: assistantKnows,
   ReceiptUnavailable: assistantKnows,
+  EventHistoryExpired: assistantKnows,
+  EventRangeUnavailable: assistantKnows,
 };
 
 const written = <T extends Tag>(error: Extract<ToolResultError, { readonly _tag: T }>) => {

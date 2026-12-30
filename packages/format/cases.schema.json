@@ -138,7 +138,9 @@
                           "AccountIdentityUnverified",
                           "AccountLimitReached",
                           "BrowserMissing",
-                          "ReceiptUnavailable"
+                          "ReceiptUnavailable",
+                          "EventHistoryExpired",
+                          "EventRangeUnavailable"
                         ]
                       },
                       "write": {
@@ -275,7 +277,9 @@
                                 "AccountIdentityUnverified",
                                 "AccountLimitReached",
                                 "BrowserMissing",
-                                "ReceiptUnavailable"
+                                "ReceiptUnavailable",
+                                "EventHistoryExpired",
+                                "EventRangeUnavailable"
                               ]
                             },
                             "write": {
