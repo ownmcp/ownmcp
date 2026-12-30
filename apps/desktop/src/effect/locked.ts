@@ -12,7 +12,7 @@ export const TryAgain = <Msg>(
   { trying, onPress, label = copy.again, variant, class: extra }: { readonly trying: boolean; readonly onPress: Msg; readonly label?: string; readonly variant?: ButtonVariants["variant"]; readonly class?: string | undefined },
 ) => Button(h, { variant, size: "sm", class: extra, props: { disabled: trying, focusableWhenDisabled: true }, onPress }).children(label);
 
-type Words = { readonly icon: IconData; readonly title: string; readonly text: string; readonly describes?: DialogParts };
+type Words = { readonly icon: IconData; readonly title: string; readonly text: string | View.Element<never>; readonly describes?: DialogParts };
 
 const textLine = <Msg>(h: Html.H<Msg>, { text, describes }: Words) => {
   const line = h.p.class("text-muted-foreground text-sm leading-5 text-pretty");
@@ -36,4 +36,4 @@ const withButtons = <Msg>(h: Html.H<Msg>, attrs: { readonly role?: "alert"; read
 
 export const LockedNotice = <Msg>(h: Html.H<Msg>, { text }: { readonly text: string }) => withButtons(h, { role: "alert", "data-part": "locked" }, { icon: CircleAlertIcon, title: copy.title, text });
 
-export const DoneNotice = <Msg>(h: Html.H<Msg>, shown: { readonly title: string; readonly text: string }) => withButtons(h, { "data-part": "done" }, { icon: InfoIcon, ...shown });
+export const DoneNotice = <Msg>(h: Html.H<Msg>, shown: Pick<Words, "title" | "text">) => withButtons(h, { "data-part": "done" }, { icon: InfoIcon, ...shown });
