@@ -4,7 +4,7 @@ import path from "node:path";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Grant, GrantSave, Level, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import { authorize, type CurrentTool, type Resource } from "@ownmcp.dev/core/grant";
-import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope } from "effect";
+import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope, Stream } from "effect";
 import { type Client, connected } from "../actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../admission-seams.ts";
 import { noEdit, regranted } from "../grants.ts";
@@ -23,7 +23,7 @@ import { type RegistrationEntry, Registrations } from "../../src/registrations.t
 import { authorizedAmong } from "../../src/settings-actions.ts";
 import { ShellControl } from "../../src/supervised.ts";
 import { IssuerStore } from "../../src/tailscale-route/issuer/issuer.ts";
-import { closeRoutes, onEnd, registrations, within } from "./harness.ts";
+import { closeRoutes, onEnd, registrations, until, within } from "./harness.ts";
 import { accessOf, binding, issuedBy, issuerAt, moving, nameOf, refreshOf, secrets } from "./issuer.ts";
 import { breakable } from "./served.ts";
 
@@ -256,6 +256,44 @@ describe("the rights of a registration", () => {
     expect(await seen()).toEqual({ grant, recording: true, desktopControl: false, signedInAt: undefined });
     const again = await signIn(3);
     expect(await seen()).toEqual({ grant, recording: false, desktopControl: false, signedInAt: again });
+  });
+
+  test("the stream of a grant stays silent through an equal save, the end of the sign-in and the next one, and gives the next change", async () => {
+    const { held, run, issuer, levelled, save, exchange } = await engineAt();
+    const [fresh, narrowed] = [freshGrant(tailscale(registrations.A)), levelled("read")];
+    const heard: Array<Grant> = [];
+    const numbers = [(await run(held.current(registrations.A))).generation];
+    const listening = Effect.runFork(Stream.runForEach(held.grants(registrations.A), (grant) => Effect.sync(() => void heard.push(grant))));
+    await until(() => heard.length === 1);
+    await save(fresh);
+    numbers.push((await run(held.current(registrations.A))).generation);
+    await run(issuer.close(registrations.A));
+    issuedBy(await run(issuer.start(exchange("A", { ...secrets("A", 1), generation: 2, code: "secret-code-again" }))));
+    numbers.push((await run(held.current(registrations.A))).generation);
+    await run(issuer.regrant(registrations.A, () => Effect.succeed(narrowed)));
+    await until(() => Bun.deepEquals(heard.at(-1), narrowed), 20_000);
+    await Effect.runPromise(Fiber.interrupt(listening));
+    expect({ heard, numbers: new Set(numbers).size }).toEqual({ heard: [fresh, narrowed], numbers: 3 });
+  });
+
+  test("a changed owner that cannot be saved closes the grant and ends the access, and the first owner gets the grant back under its number", async () => {
+    let lose: CommitFailure | undefined;
+    const { held, run, issuer, ends } = await engineAt({ commit: () => lose });
+    const heard = await ends();
+    const current = () => run(held.current(registrations.A));
+    const before = await current();
+    lose = "before";
+    const isSaved = Exit.isSuccess(await run(Effect.exit(issuer.bind({ ...binding, node: "secret-other-node" }))));
+    const during = await current();
+    lose = undefined;
+    await run(issuer.bind(binding));
+    expect({ isSaved, heard, isNumbered: before.generation !== undefined, during, after: await current() }).toEqual({
+      isSaved: false,
+      heard: [{ registration: registrations.A, ended: "registration" }],
+      isNumbered: true,
+      during: { grant: closedGrant(tailscale(registrations.A)), generation: undefined },
+      after: before,
+    });
   });
 
   test("a registration of a former owner has a closed grant and takes no change", async () => {
