@@ -36,6 +36,7 @@ export type ControlLink = {
   readonly mark: (byte: number) => void;
   readonly reached: (byte: number, then: () => void) => void;
   readonly stop: Effect.Effect<void>;
+  readonly close: Effect.Effect<void>;
   readonly ended: Effect.Effect<void>;
   readonly isOpen: () => boolean;
 };
@@ -44,6 +45,7 @@ export const openControl = (duplex: Duplex): ControlLink => {
   const ended = Deferred.makeUnsafe<void>();
   const waiting = new Set<{ readonly byte: number; readonly then: () => void }>();
   let handed = 0;
+  let closed = false;
   const send = (tag: number, byte?: number) => void duplex.write(controlFrame(tag, byte)).catch(() => undefined);
   const reach = (byte: number) => {
     handed = Math.max(handed, byte);
@@ -59,8 +61,10 @@ export const openControl = (duplex: Duplex): ControlLink => {
   void follow()
     .catch(() => undefined)
     .then(() => {
+      if (closed) return;
       reach(Infinity);
       Deferred.doneUnsafe(ended, Effect.void);
+      duplex.destroy();
     });
   return {
     mark: (byte) => {
@@ -71,6 +75,10 @@ export const openControl = (duplex: Duplex): ControlLink => {
       else waiting.add({ byte, then });
     },
     stop: Effect.sync(() => send(controlTags.stop)),
+    close: Effect.sync(() => {
+      closed = true;
+      duplex.destroy();
+    }),
     ended: Deferred.await(ended),
     isOpen: () => !Deferred.isDoneUnsafe(ended),
   };
@@ -88,6 +96,7 @@ type Pair = { readonly data: Deferred.Deferred<void>; readonly control: Deferred
 export type Pairs = {
   readonly data: (token: string | undefined) => Effect.Effect<Paired, never, Scope.Scope>;
   readonly control: (token: string, duplex: Duplex, stopping: Effect.Effect<void>) => Effect.Effect<void>;
+  readonly close: Effect.Effect<void>;
 };
 
 const windowEnd = Effect.map(Clock.monotonicTimeNanos, (now) => now + Duration.toNanosUnsafe(pairingWindow));
@@ -96,7 +105,7 @@ export const makePairs = (): Pairs => {
   const pairs = new Map<string, Pair>();
   const pairOf = (token: string) =>
     Effect.map(Clock.monotonicTimeNanos, (now) => {
-      for (const [known, { forgottenAt }] of pairs) if (forgottenAt !== undefined && forgottenAt <= now) pairs.delete(known);
+      for (const [known, { forgottenAt, link }] of pairs) if (forgottenAt !== undefined && forgottenAt <= now && link?.isOpen() !== true) pairs.delete(known);
       const pair = pairs.get(token) ?? { data: Deferred.makeUnsafe<void>(), control: Deferred.makeUnsafe<void>(), claimed: false, link: undefined, forgottenAt: undefined };
       pairs.set(token, pair);
       return pair;
@@ -119,19 +128,23 @@ export const makePairs = (): Pairs => {
     });
 
   const control: Pairs["control"] = (token, duplex, stopping) =>
-    Effect.gen(function* () {
-      const pair = yield* pairOf(token);
-      if (pair.claimed || pair.forgottenAt !== undefined) return;
-      pair.claimed = true;
-      const given = Effect.as(Effect.raceFirst(Effect.sleep(pairingWindow), stopping), false);
-      if (!(yield* Effect.raceFirst(Effect.as(Deferred.await(pair.data), true), given))) return void pairs.delete(token);
-      const link = openControl(duplex);
-      pair.link = link;
-      Deferred.doneUnsafe(pair.control, Effect.void);
-      yield* link.ended;
-    }).pipe(Effect.ensuring(Effect.sync(duplex.destroy)));
+    Effect.suspend(() => {
+      let paired = false;
+      return Effect.gen(function* () {
+        const pair = yield* pairOf(token);
+        if (pair.claimed || pair.forgottenAt !== undefined) return;
+        pair.claimed = true;
+        const given = Effect.as(Effect.raceFirst(Effect.sleep(pairingWindow), stopping), false);
+        if (!(yield* Effect.raceFirst(Effect.as(Deferred.await(pair.data), true), given))) return void pairs.delete(token);
+        paired = true;
+        pair.link = openControl(duplex);
+        Deferred.doneUnsafe(pair.control, Effect.void);
+      }).pipe(Effect.ensuring(Effect.sync(() => (paired ? undefined : duplex.destroy()))));
+    });
 
-  return { data, control };
+  const close = Effect.suspend(() => Effect.forEach([...pairs.values()], ({ link }) => link?.close ?? Effect.void, { discard: true }));
+
+  return { data, control, close };
 };
 
 const assistantOutdated: ToolResultError = { _tag: "AssistantOutdated" };

@@ -344,7 +344,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
     const grantedTo = (grant: Grant, resources: Effect.Effect<ReadonlyArray<Resource>> = accounts.current) =>
       Effect.map(Effect.all({ resources, tools: platform.current }), ({ resources, tools }) => decided(grant, resources, tools));
 
-    const pairs = makePairs();
+    const pairs = yield* Effect.acquireRelease(Effect.sync(makePairs), ({ close }) => close);
     const authority = yield* EventAuthority;
 
     const closedVariants = new WeakMap<PublishedTool, PublishedTool>();
