@@ -1159,6 +1159,24 @@ describe("a tab between two calls in Chrome", () => {
     expect(seen).toEqual({ loading: false, loaded: true, asked: false, terminated: true, closed: true, beside: true });
   });
 
+  test("settles again after a worker was ended while its script was loading", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk } = yield* at();
+        const script = yield* site.stall("script");
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            yield* page.evaluate(`window.w = new Worker("/stalled/script?as=script"); 1`);
+            yield* reaches("script", script);
+            yield* page.evaluate("w.terminate()");
+            return (yield* act({ action: "wait", upTo: 20_000 })).settled;
+          }),
+        );
+      }),
+    );
+    expect(seen).toBe(true);
+  });
+
   test("stays open for the document and for a request of a frame in another process until it ends, also where the frame moves", async () => {
     const seen = await run(
       Effect.gen(function* () {

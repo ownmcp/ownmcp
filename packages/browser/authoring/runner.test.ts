@@ -1666,6 +1666,26 @@ describe("a tab between two calls", () => {
     expect(seen).toEqual([["elapsed", false], [outcome, outcome === "observed"]]);
   });
 
+  const scriptOf = (id: string) => exchange({ id, loader: "", type: "Other", until: "sent" });
+
+  test.each([
+    ["the script of a worker that never came", scriptOf("worker"), "observed"],
+    ["the script of a worker that came", [...scriptOf("worker"), joining("of a worker", "worker", "worker")], "elapsed"],
+    ["a request that a worker made", scriptOf("206.3"), "elapsed"],
+  ] as const)("without an end, %s is open for 5 s, and after 10 s unless it is lost", async (_, events, outcome) => {
+    const seen = await run(
+      at({}, ({ act, browser }) =>
+        Effect.gen(function* () {
+          yield* browser.publish(events);
+          const early = yield* act({ action: "wait", upTo: 5000 });
+          const late = yield* act({ action: "wait", upTo: 20_000 });
+          return [early, late].map((receipt) => [receipt.outcome, receipt.settled]);
+        }),
+      ),
+    );
+    expect(seen).toEqual([["elapsed", false], [outcome, outcome === "observed"]]);
+  });
+
   test.each(["snapshot", "click"] as const)("a %s that comes while its listening ends or after it is refused, and its recording ends", async (name) => {
     const seen = await run(
       Effect.gen(function* () {
