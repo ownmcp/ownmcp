@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, rm
 import path from "node:path";
 import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { ready } from "./credential.ts";
+import { keyFor, ready } from "./credential.ts";
 import { type ClassEraser, ClassHeld, type ClassOutcome, makeEraser, mirrorClass, ownedParts } from "./erase.ts";
 import type { Fence } from "./fence.ts";
 import { StoreLocked } from "./gate.ts";
@@ -31,7 +31,8 @@ import {
 import { copyFiles } from "./migrate.ts";
 import { mirrorMigrations } from "./mirror.ts";
 import { makeRotator, published, selectorName, stagedSelectorName } from "./rotation.ts";
-import { logOf } from "./test/mirror-support.ts";
+import { open } from "./store.ts";
+import { cache, logOf } from "./test/mirror-support.ts";
 import { fixedGrowth, hashes, scratch } from "./test/support.ts";
 
 type Refs = ReadonlyArray<readonly [string, string]>;
@@ -662,6 +663,33 @@ describe("the generation of a log", () => {
     });
   }
 
+  test("a log without a change keeps its generation over a disconnect and a new connection", async () => {
+    await scratch(async (root) => {
+      const refs: Refs = [["a", "g1"]];
+      const outcome = await runLifetime(
+        makeLog(),
+        vaultOf(refs),
+        Effect.gen(function* () {
+          const file = storeFile(root, "a", "g1");
+          mkdirSync(path.dirname(file), { recursive: true });
+          const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
+          yield* Effect.scoped(open({ path: file, key, identity: "a", generation: "fresh", migrations: mirrorMigrations }));
+          const fence = yield* openFence(root, "fresh");
+          return yield* living(root, fence, refs, (handles) =>
+            Effect.gen(function* () {
+              const answer = yield* handles.borrow("a", ({ mirror }) => mirror.put({ ...observation("answer", "cached answer"), retention: cache(3_600_000) }));
+              const before = yield* logged(handles);
+              yield* handles.retire("a", "Disconnected");
+              yield* handles.connect("a");
+              return { answer, before, after: yield* logged(handles), epoch: (yield* fence.lifetimes)[0]?.epoch };
+            }),
+          );
+        }),
+      );
+      expect(outcome).toEqual({ answer: "stored", before: { generation: 1, sequence: 0 }, after: { generation: 1, sequence: 0 }, epoch: 2 });
+    });
+  });
+
   test("an older copy of a store that comes back keeps the generation and has its own lower number", async () => {
     await scratch(async (root) => {
       const refs: Refs = [["a", "g1"]];
@@ -682,6 +710,34 @@ describe("the generation of a log", () => {
       );
       expect(outcome).toEqual({ older: { generation: 1, sequence: 2 }, newer: { generation: 1, sequence: 3 }, back: { generation: 1, sequence: 2 } });
     });
+  });
+
+  test("a reader of an account writes nothing, and a page is stored while another reader is in a transaction", async () => {
+    const { result } = await scenario(ab, (handles) =>
+      Effect.gen(function* () {
+        const ready = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const reading = yield* Effect.forkChild(
+          handles.borrow("a", ({ read }) =>
+            read.withTransaction(
+              Effect.gen(function* () {
+                const before = yield* logOf(read);
+                yield* Deferred.succeed(ready, undefined);
+                yield* Deferred.await(release);
+                return { before, after: yield* logOf(read) };
+              }),
+            ),
+          ),
+        );
+        yield* Deferred.await(ready);
+        const put = Option.getOrElse(yield* Effect.timeoutOption(changed(handles, "one"), "10 seconds"), () => "waited for the reader");
+        yield* Deferred.succeed(release, undefined);
+        const reader = yield* Fiber.join(reading);
+        const write = outcome(yield* handles.borrow("a", ({ read }) => Effect.exit(read`UPDATE change_log SET sequence = sequence + 1`)));
+        return { put, reader, write, log: yield* logged(handles) };
+      }),
+    );
+    expect(result).toEqual({ put: "stored", reader: { before: { generation: 1, sequence: 1 }, after: { generation: 1, sequence: 1 } }, write: "SqlError", log: { generation: 1, sequence: 2 } });
   });
 
   test("a deletion ends a reader that is in a transaction, closes both connections and removes the files", async () => {

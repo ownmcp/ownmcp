@@ -44,18 +44,32 @@ describe("the numbers of a log", () => {
     expect(outcome).toEqual({ written: ["stored", "stored", "unchanged"], seen: { sequence: 1, rows: ["m1 log first 1"] } });
   });
 
-  test("a new body is a change, and so is a new digest alone, at a later read and at the same read time", async () => {
-    const outcome = await logged(({ mirror, seen }) =>
+  test("a new body is a change, and so is a new digest alone, at a later read and at the same read time, and a digest that is gone", async () => {
+    const outcome = await logged(({ mirror, sql, seen }) =>
       Effect.gen(function* () {
-        const after = (row: Observation) => Effect.andThen(mirror.put(row), seen);
-        return [yield* after(read(10, "first")), yield* after(read(20, "second")), yield* after(read(30, "second", { digest: "one" })), yield* after(read(30, "second", { digest: "two" }))];
+        const after = (row: Observation) =>
+          Effect.gen(function* () {
+            yield* mirror.put(row);
+            const [saved] = yield* sql<{ readonly digest: string | null }>`SELECT digest FROM entity`;
+            return { ...(yield* seen), digest: saved?.digest };
+          });
+        return [
+          yield* after(read(10, "first")),
+          yield* after(read(20, "second")),
+          yield* after(read(30, "second", { digest: "one" })),
+          yield* after(read(30, "second", { digest: "two" })),
+          yield* after(read(30, "second", { digest: "two" })),
+          yield* after(read(40, "second")),
+        ];
       }),
     );
     expect(outcome).toEqual([
-      { sequence: 1, rows: ["m1 log first 1"] },
-      { sequence: 2, rows: ["m1 log second 2"] },
-      { sequence: 3, rows: ["m1 log second 3"] },
-      { sequence: 4, rows: ["m1 log second 4"] },
+      { sequence: 1, rows: ["m1 log first 1"], digest: null },
+      { sequence: 2, rows: ["m1 log second 2"], digest: null },
+      { sequence: 3, rows: ["m1 log second 3"], digest: "one" },
+      { sequence: 4, rows: ["m1 log second 4"], digest: "two" },
+      { sequence: 4, rows: ["m1 log second 4"], digest: "two" },
+      { sequence: 5, rows: ["m1 log second 5"], digest: null },
     ]);
   });
 
