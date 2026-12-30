@@ -298,11 +298,11 @@ describe("client connect", () => {
 
     const extended = (label: string) => {
       const where = rootIn(label);
-      for (const id of ["claude-code", "claude-desktop"] as const) prepareDirectory(where, definition(id), "darwin");
+      for (const id of ["claude-code", "claude-desktop"] as const) prepareDirectory(where, definition(id), claudeOn);
       const extensionOn = (profile: string) => installExtension(where, JSON.stringify({ server: { mcp_config: { command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] } } }));
       return { where, extensionOn };
     };
-    const onMac: Options = { on: "darwin", qualifies: ({ id }) => Effect.succeed(id !== "claude-desktop") };
+    const inClaudeApp: Options = { on: claudeOn, qualifies: ({ id }) => Effect.succeed(id !== "claude-desktop") };
 
     test.each([
       ["work", "extension"],
@@ -320,7 +320,7 @@ describe("client connect", () => {
             return otherEntries.map((other) => [other.client, other.entry]);
           }),
         undefined,
-        onMac,
+        inClaudeApp,
       );
       expect(seen).toEqual([["claude-desktop", entry]]);
     });
@@ -342,7 +342,7 @@ describe("client connect", () => {
             return fs.existsSync(bundleIn(where.data));
           }),
         undefined,
-        onMac,
+        inClaudeApp,
       );
       expect(seen).toBe(kept);
     });
