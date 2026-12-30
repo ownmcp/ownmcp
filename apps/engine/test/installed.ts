@@ -499,7 +499,7 @@ const finishedUpdateCase = async (target: Target, setup: string, interrupted: re
   const beside = await holderOnceThere(script, "ReadWrite");
   const updating = Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   tracked(updating.pid);
-  await until(async () => setAside(target).length === 7 && fs.existsSync(target.shell), 120_000, "The new app in its place");
+  await until(async () => setAside(target).length === programsOf(target).length && fs.existsSync(target.shell), 120_000, "The new app in its place");
   updating.kill();
   await ended([updating]);
   const between = identities(programsOf(target));
@@ -661,7 +661,7 @@ const updateCase = async (target: Target, setup: string) => {
   await failedUpdateCase(target, setup, "a new file that cannot reach the disk", () => holderOnceThere(newFile(target, target.addon), "Read,Delete"));
   await failedUpdateCase(target, setup, "a text that nobody may write", () => readersOf(path.join(path.dirname(target.shell), "guides", "local.txt"), "Read"));
   const interrupted = await interruptedUpdateCase(target, setup, "after its first move", 1, () => readersOf(target.engine, "ReadWrite"));
-  await interruptedUpdateCase(target, setup, "before the new engine is in its place", 7, () => holderOnceThere(newFile(target, target.engine), "ReadWrite"));
+  await interruptedUpdateCase(target, setup, "before the new engine is in its place", programsOf(target).length, () => holderOnceThere(newFile(target, target.engine), "ReadWrite"));
   await finishedUpdateCase(target, setup, interrupted, "logon");
   await finishedUpdateCase(target, setup, interrupted, "failing setup");
   await heldPutBackCase(target, setup);
