@@ -1,6 +1,6 @@
 import { RecipeVersion, RegistryEntry } from "@ownmcp.dev/format/registry";
 import { Result, Schema } from "effect";
-import { type Target, targets } from "../version.ts";
+import { type Build, targets } from "../version.ts";
 
 export const lockFormat = "ownmcp-bridge-lock@1";
 export const countingRule = "regular files of the archive";
@@ -62,8 +62,10 @@ export type BridgeLock = typeof BridgeLock.Type;
 
 export const decodeLock = Schema.decodeUnknownResult(Schema.fromJsonString(BridgeLock), { onExcessProperty: "error", errors: "all" });
 
-export const placementsOf = (lock: BridgeLock, id: string, target: Target): readonly Placement[] =>
-  lock.mappings.filter((mapping) => mapping.id === id).flatMap(({ placements }) => placements.filter((placement) => placement.targets.includes(target)));
+export type LockedBridges = { readonly mappings: ReadonlyArray<BridgeLock["mappings"][number]> };
+
+export const placementsOf = (lock: LockedBridges, id: string, target: Build["target"]): readonly Placement[] =>
+  lock.mappings.filter((mapping) => mapping.id === id).flatMap(({ placements }) => placements.filter(({ targets }) => targets.some((each) => each === target)));
 
 export const digestOfIntegrity = (integrity: string): Result.Result<string, string> => {
   const encoded = /^sha512-([A-Za-z0-9+/]{86}==)$/u.exec(integrity)?.[1];
