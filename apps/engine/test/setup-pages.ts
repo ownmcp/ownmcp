@@ -17,6 +17,7 @@ public static class Setup {
   [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr window, int index);
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
   [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr first, IntPtr second, uint flags, uint wait, out IntPtr result);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr length, StringBuilder text, uint flags, uint wait, out IntPtr result);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder text, int length);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int length);
   static bool IsOf(IntPtr window, string name) {
@@ -29,6 +30,12 @@ public static class Setup {
     GetWindowTextW(window, text, 200);
     return text.ToString();
   }
+  static string Message(IntPtr window) {
+    var text = new StringBuilder(1000);
+    IntPtr result;
+    SendMessageTimeoutW(GetDlgItem(window, 0xFFFF), 0x000D, (IntPtr)1000, text, 2, 1000, out result);
+    return text.Replace("\\r", "").Replace("\\n", " ").ToString();
+  }
   static List<string> Choices(IntPtr window) {
     var choices = new List<string>();
     EnumChildWindows(window, (child, none) => {
@@ -40,14 +47,18 @@ public static class Setup {
     }, IntPtr.Zero);
     return choices;
   }
-  public static string[] Look(bool goesOn) {
+  public static string[] Look() {
     var seen = new List<string>();
     EnumWindows((window, none) => {
       if (!IsWindowVisible(window) || !IsWindowEnabled(window) || !IsOf(window, "#32770") || !Title(window).StartsWith("OwnMCP")) return true;
-      var choices = Choices(window);
-      seen.Add((Title(window) + " " + string.Join(" ", choices)).Trim());
+      if (GetDlgItem(window, 1028) == IntPtr.Zero) {
+        seen.Add(Message(window));
+        PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        return true;
+      }
+      seen.Add((Title(window) + " " + string.Join(" ", Choices(window))).Trim());
       var next = GetDlgItem(window, 1);
-      if (next != IntPtr.Zero && IsWindowEnabled(next) && (goesOn || choices.Count == 0)) PostMessageW(next, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+      if (IsWindowEnabled(next)) PostMessageW(next, 0x00F5, IntPtr.Zero, IntPtr.Zero);
       return true;
     }, IntPtr.Zero);
     return seen.ToArray();
@@ -56,11 +67,10 @@ public static class Setup {
 '@
 `;
 
-export const withPages = async (setup: string, atChoices: "goes on" | "ends", work: (setup: Bun.Subprocess) => Promise<unknown> = (started) => started.exited) => {
+export const withPages = async (setup: string, work: (setup: Bun.Subprocess) => Promise<unknown> = (started) => started.exited) => {
   const started = Bun.spawn([setup], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   tracked(started.pid);
-  const goesOn = atChoices === "goes on" ? "$true" : "$false";
-  const look = `${windows}$seen = @{}; while (Get-Process -Id ${started.pid} -ErrorAction SilentlyContinue) { foreach ($page in [Setup]::Look(${goesOn})) { if (-not $seen[$page]) { $seen[$page] = $true; $page }; if (-not ${goesOn} -and $page -like '* chosen*') { Stop-Process -Id ${started.pid} -Force } }; Start-Sleep -Milliseconds 300 }`;
+  const look = `${windows}$seen = @{}; while (Get-Process -Id ${started.pid} -ErrorAction SilentlyContinue) { foreach ($page in [Setup]::Look()) { if (-not $seen[$page]) { $seen[$page] = $true; $page } }; Start-Sleep -Milliseconds 300 }`;
   const looking = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", look], { timeoutMs: long });
   await work(started);
   const looked = await looking;
