@@ -251,6 +251,7 @@ for (const [name, press, release] of [
   test(`an account that was connected elsewhere closes the dialog under a button that ${name} holds, and the release sends nothing`, async ({ page }) => {
     const { confirm, dialog, badge } = await ask(page, "disconnected");
     await settle(page);
+    await expect(confirm).toBeEnabled();
     await confirm.hover();
     await confirm.focus();
     await press(page);
@@ -275,6 +276,7 @@ test("an account that was removed elsewhere closes the dialog that would remove 
 
 test("a press that arrives while the dialog closes for a new state sends nothing", async ({ page }) => {
   const { confirm, badge } = await ask(page, "disconnected");
+  await expect(confirm).toBeEnabled();
   await page.addStyleTag({ content: "[data-slot=dialog-content] { animation-duration: 5s !important }" });
   const button = await confirm.elementHandle();
   await enroll(page, [alex("active"), sam("paused")]);
@@ -294,6 +296,7 @@ for (const key of ["Enter", "Space"]) {
     test(`a second ${key} on Delete data while its dialog closes sends nothing after ${name}`, async ({ page }) => {
       const { confirm, again } = await ask(page, "disconnected");
       await settle(page);
+      await expect(confirm).toBeEnabled();
       await set(page, { deletion: answer });
       await closeSlowly(page);
       await confirm.focus();
@@ -404,6 +407,7 @@ test.describe("one click", () => {
 
   test("that arrives twice before the page draws again deletes once", async ({ page }) => {
     const { confirm, gone } = await ask(page, "active");
+    await expect(confirm).toBeEnabled();
     await confirm.evaluate((element: HTMLButtonElement) => [element.click(), element.click()]);
     await expect(gone).toBeVisible();
     expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request] });
