@@ -22,6 +22,8 @@ type Listening = { readonly updates: () => ReadonlyArray<unknown>; readonly isOp
 
 type Remote = Listening & { readonly length: () => number };
 
+type Local = Listening & { readonly cancel: () => void };
+
 type Assistant = {
   readonly principal: Grant["principal"];
   readonly ask: (method: string, params?: Fields, meta?: Fields) => Promise<McpReply>;
@@ -47,6 +49,10 @@ const uriOf = (account: string) => uriOfFeed({ integration, account });
 const subscribing = (accounts: ReadonlyArray<string>) => ({ notifications: { resourceSubscriptions: accounts.map(uriOf) } });
 
 const Message = Schema.Struct({ method: Schema.optionalKey(Schema.String), params: Schema.optionalKey(Schema.Unknown) });
+
+const Acknowledged = Schema.Struct({ _meta: Schema.Struct({ [named]: Schema.Union([Schema.String, Schema.Number]) }) });
+
+const idIn = (acknowledgement: unknown) => Schema.decodeUnknownSync(Acknowledged)(acknowledgement)._meta[named];
 
 const messagesIn = (text: string) => text.split("\n").flatMap((line) => (line.startsWith("data: ") && line.endsWith("}") ? [Schema.decodeUnknownSync(Schema.fromJsonString(Message))(line.slice(6))] : []));
 
@@ -91,17 +97,23 @@ const engineWith = async (served: Parameters<typeof servedAt>[0], accounts: Read
       length: () => client.state.text.length,
     };
   };
+  const listenLocally = async (...accounts: ReadonlyArray<string>): Promise<Local> => {
+    listens += 1;
+    const count = listens;
+    void local.request(listenMethod, subscribing(accounts));
+    await until(() => local.told(acknowledged).length >= count);
+    const id = idIn(local.told(acknowledged)[count - 1]?.params);
+    return {
+      updates: () => local.told(updated).flatMap(({ params }) => (idIn(params) === id ? [params] : [])),
+      isOpen: () => true,
+      cancel: () => local.notify("notifications/cancelled", { requestId: id }),
+    };
+  };
   const assistants: Record<Who, Assistant> = {
     profile: {
       principal: stdio("default"),
       ask: (method, params = {}, _meta = {}) => local.request(method, { ...params, _meta }),
-      listen: async (...accounts) => {
-        listens += 1;
-        const [count, before] = [listens, local.told(updated).length];
-        void local.request(listenMethod, subscribing(accounts));
-        await until(() => local.told(acknowledged).length >= count);
-        return { updates: () => local.told(updated).slice(before).map(({ params }) => params), isOpen: () => true };
-      },
+      listen: listenLocally,
     },
     registration: {
       principal: tailscale(registrationOf(id)),
@@ -113,7 +125,7 @@ const engineWith = async (served: Parameters<typeof servedAt>[0], accounts: Read
   for (const assistant of Object.values(assistants)) await regrant(assistant, { selection: { kind: "allAccounts", defaultLevel: "readWrite" } });
   await called(assistants.profile, "list_conversations", { account });
   await called(assistants.profile, "list_messages", { account, conversation: "c-1" });
-  return { engine, id, access, refresh, assistants, listenRemotely, regrant };
+  return { engine, id, access, refresh, assistants, listenLocally, listenRemotely, regrant };
 };
 
 const seededEngine = () => {
@@ -221,6 +233,22 @@ describe("a listen of an assistant on the feed of an account", () => {
     const length = listening.length();
     const isEnded = await reached(() => !listening.isOpen());
     expect({ status, isEnded, further: listening.length() - length }).toEqual({ status: 200, isEnded: true, further: 0 });
+  }, 60_000);
+
+  test("leaves nothing behind when it is cancelled over stdio, so a pause answers at once and names nobody", async () => {
+    const { engine, account, listenLocally } = await joinedEngine();
+    const cancelled = await listenLocally(account);
+    const other = await listenLocally(account);
+    await until(() => cancelled.updates().length > 0 && other.updates().length > 0);
+    cancelled.cancel();
+    const before = other.updates().length;
+    await engine.time.later(31_000);
+    await until(() => other.updates().length > before);
+    let isAnswered = false;
+    const pausing = engine.pause(account).finally(() => void (isAnswered = true));
+    const atOnce = await reached(() => isAnswered);
+    if (!atOnce) await engine.time.later(10_001);
+    expect({ atOnce, answer: await pausing }).toEqual({ atOnce: true, answer: { account, state: "paused" } });
   }, 60_000);
 
   test("hears of the tools and of the feed in one listen", async () => {
