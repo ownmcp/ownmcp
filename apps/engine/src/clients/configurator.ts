@@ -6,7 +6,7 @@ import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Context, Duration, Effect, Option, Result, Schema } from "effect";
 import { bundledIn, bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
 import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
-import { asideOf, type Contents, generationAt, identityOf, inodeOf, isRefusal, mayWrite, moveAside, type Observed, observe, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
+import { asideOf, type Contents, generationAt, identityOf, inodeOf, isRefusal, isSameFile, mayWrite, moveAside, type Observed, observe, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
 import type { Finish, Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, resolve, type Surroundings } from "./places.ts";
 import type { Write } from "./programs.ts";
@@ -522,7 +522,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const { client } = request;
       const recorded = yield* Effect.option(Effect.flatMap(journal.latestReceipt(osUser, readersOf(system, client), alias), (latest) => targetOf(client, latest)));
       const current = destinationOf(client, system, settings.surroundings);
-      const moved = current === undefined || Option.isNone(recorded) || recorded.value.path === current ? [] : [current];
+      const moved = current === undefined || Option.isNone(recorded) || (yield* isSameFile(recorded.value.path, current)) ? [] : [current];
       const undone = yield* Effect.result(undoing(request));
       const here = Result.isFailure(undone) ? leftBecause(undone.failure) : undefined;
       if (Result.isFailure(undone) && here === "failed") return yield* Effect.fail(undone.failure);

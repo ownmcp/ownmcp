@@ -134,6 +134,8 @@ export const inodeOf = (file: string) =>
     return info === undefined ? undefined : `${info.dev}:${info.ino}`;
   });
 
+export const isSameFile = (one: string, other: string) => Effect.map(Effect.all([inodeOf(one), inodeOf(other)]), ([first, second]) => one === other || (first !== undefined && first === second));
+
 export const generationAt = (file: string) => Effect.map(observe(file), (observed) => (observed._tag === "Present" ? observed.generation : undefined));
 
 export const exists = (file: string) => Effect.sync(() => fs.existsSync(file));
