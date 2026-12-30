@@ -25,11 +25,25 @@ export type Attachment = ChatMessage.Attachment;
 export const bounded: (input: Pick<DownloadRequest, "maxBytes" | "attachment"> & Partial<Pick<Download, "from" | "size">>) => <E, R>(source: Stream.Stream<Uint8Array, E, R>) => Stream.Stream<Uint8Array, E | DownloadStopped, R>;
 
 // @public (undocumented)
+export const BridgeAttachment: Schema.Struct<{
+    readonly locator: Schema.optionalKey<Schema.RedactedFromValue<Schema.NonEmptyString>>;
+    readonly id: Schema.String;
+    readonly name: Schema.optionalKey<Schema.String>;
+    readonly contentType: Schema.optionalKey<Schema.String>;
+    readonly size: Schema.optionalKey<Schema.Int>;
+}>;
+
+// @public (undocumented)
+export type BridgeAttachment = typeof BridgeAttachment.Type;
+
+// @public (undocumented)
 export interface Download {
     // (undocumented)
     readonly content: Stream.Stream<Uint8Array, BridgeFailure | DownloadStopped>;
     // (undocumented)
     readonly from: number;
+    // (undocumented)
+    readonly locator?: Locator;
     // (undocumented)
     readonly sha256?: string;
     // (undocumented)
@@ -52,6 +66,7 @@ export const DownloadRequest: Schema.Struct<{
         readonly key: Schema.NonEmptyString;
     }>]>;
     readonly attachment: Schema.Struct<{
+        readonly locator: Schema.optionalKey<Schema.RedactedFromValue<Schema.NonEmptyString>>;
         readonly id: Schema.String;
         readonly name: Schema.optionalKey<Schema.String>;
         readonly contentType: Schema.optionalKey<Schema.String>;
@@ -74,6 +89,12 @@ export class DownloadStopped extends DownloadStopped_base {
 // @public (undocumented)
 export class FileStopped extends FileStopped_base {
 }
+
+// @public (undocumented)
+export const Locator: Schema.RedactedFromValue<Schema.NonEmptyString>;
+
+// @public (undocumented)
+export type Locator = typeof Locator.Type;
 
 // @public (undocumented)
 export interface OutgoingFile {

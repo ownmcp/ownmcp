@@ -70,6 +70,9 @@ describe("what crosses between the engine and a bridge comes back unchanged from
     ["a file of a message", DownloadRequest, { source: { thread, messageId: "message-1" }, attachment: { id: "file-1" }, maxBytes: 100 }],
     ["the rest of a file from byte 40 on", DownloadRequest, { source: { thread, messageId: "message-1" }, attachment: { id: "file-1" }, maxBytes: 100, resume: { from: 40, version: "v1" } }],
     ["a file of a course", DownloadRequest, { source: { entity: "course", key: "42" }, attachment: { id: "file-1" }, maxBytes: 100 }],
+    ["a file with its locator", DownloadRequest, { source: { thread, messageId: "message-1" }, attachment: { id: "file-1", locator: "invented-key" }, maxBytes: 100 }],
+    ["a course with a file and its locator", BridgeEvent, update({ _tag: "RowObserved", entity: "course", key: "42", row: { name: "Algorithms" }, attachments: [{ id: "file-1", locator: "invented-key" }] })],
+    ["an edit with a file and its locator", BridgeEvent, update({ _tag: "MessageEdited", thread, messageId: "message-1", content: { text: "new", mentions: [], attachments: [{ id: "file-1", locator: "invented-key" }] } })],
     ["a second id of one person", BridgeEvent, { _tag: "AliasFound", alias: { kind: "person", from: "phone-1", to: "lid-1", evidence: "event" } }],
     ["the message of a write", BridgeEvent, { _tag: "PostLinked", request: "write-1", posted: { id: "message-1", thread, timestamp: at } }],
   ] as ReadonlyArray<readonly [string, Known, unknown]>)("%s", (_, schema, value) => {
