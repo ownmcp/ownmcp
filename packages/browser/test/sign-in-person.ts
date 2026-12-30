@@ -26,7 +26,7 @@ const menuCommand = ({ letter, title }: (typeof menuEntries)[keyof typeof menuEn
 const accepting = { once: ["Tab", "space"], always: ["shift+Tab", "space", "Tab", "Tab", "space"] } as const;
 
 export const personAt = (chrome: Generation) => {
-  const call = (method: string, params: object = {}, sessionId?: string) => Effect.runPromise(chrome.call(method, params, sessionId));
+  const call = (method: string, params: object = {}, sessionId?: string) => Effect.runPromise(Effect.mapError(chrome.call(method, params, sessionId), (error) => new Error(`${method}: ${error._tag}`)));
 
   const pages = async () => Targets(await call("Target.getTargets")).targetInfos.filter(({ type }) => type === "page");
 
@@ -38,6 +38,7 @@ export const personAt = (chrome: Generation) => {
         throw new Error(`the page "${title}" never came, open are: ${(await pages()).map((one) => one.title).join(", ")}`);
       }
       const { sessionId } = Attached(await call("Target.attachToTarget", { targetId: found.targetId, flatten: true }));
+      await call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
       const evaluate = async (expression: string) => {
         const { result, exceptionDetails } = Evaluated(await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId));
         if (exceptionDetails !== undefined) throw new Error(`${expression}: ${exceptionDetails.text}`);
