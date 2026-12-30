@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,14 +10,10 @@ import { signInLayout } from "../profile.ts";
 import { signInWindows } from "../sign-in-window.ts";
 import { type Program, registered } from "./programs.ts";
 import { removeOnceReleased } from "./removal.ts";
-import { attempt, attemptIn, type Case, folders, inPlace, startsWithout, watchedMs } from "./sign-in-attempt.ts";
+import { attempt, attemptIn, type Case, folders, startsWithout, watchedMs } from "./sign-in-attempt.ts";
 import type { Person } from "./sign-in-person.ts";
 import type { Event } from "../supervisor.ts";
 import { alive, run, withData, withEnvironment } from "./support.ts";
-
-const withTheWaitForAPlace = 600_000;
-
-if (process.platform !== "linux") setDefaultTimeout(withTheWaitForAPlace);
 
 let directory = "";
 let program: Program;
@@ -122,8 +118,6 @@ describe("a link that the person opens in a new tab or window", () => {
     ["a click with Ctrl or Command", linked(launch, (page) => page.mouse({ with: "control" }))],
     ["a click with Shift", linked(launch, (page) => page.mouse({ with: "shift" }))],
     ["a middle click on another origin that leads to the launch page later", linked(({ provider }) => `${provider}/hop`, (page) => page.mouse({ button: "middle" }))],
-    ["the menu entry for a new tab", { ...linked(launch, (page) => page.chooses("tab")), alone: true }],
-    ["the menu entry for an Incognito window", { ...linked(launch, (page) => page.chooses("incognito")), alone: true }],
   ] satisfies ReadonlyArray<readonly [string, Case]>)("by %s: the address is taken, and the program never starts", async (_, one) => {
     expect(await beside(one)).toEqual(neverStarts("connected"));
   });
@@ -137,6 +131,16 @@ describe("a link that the person opens in a new tab or window", () => {
       (school) => launches(school) > 1,
     );
     expect(await beside({ plan: waits, act })).toEqual(neverStarts("closed"));
+  });
+
+  test.each([
+    ["for a new tab", "tab"],
+    ["for an Incognito window", "incognito"],
+  ] as const)("by the menu entry %s: the address is taken, and the program never starts", async (_, entry) => {
+    const one = linked(launch, (page) => page.chooses(entry));
+    const control = await startsWithout(one, program);
+    const { outcome, left, leaked, watched } = await attempt(one, program);
+    expect({ control, outcome, left, leaked, starts: await watched }).toEqual(neverStarts("connected"));
   });
 });
 
@@ -229,23 +233,21 @@ describe.skipIf(process.platform !== "linux")("a person who lets Chrome open the
       for (const deadline = Date.now() + 10_000; program.starts(id) === before; await Bun.sleep(100)) if (Date.now() > deadline) throw new Error("the program never started");
     });
 
-  test.concurrent("starts it, and the attempt goes on without this address and names it nowhere", async () => {
-    const { outcome, left, leaked, watched } = await attempt({ plan: waits, unsaved: true, alone: true, act: accepts("once") }, program);
+  test("starts it, and the attempt goes on without this address and names it nowhere", async () => {
+    const { outcome, left, leaked, watched } = await attempt({ plan: waits, unsaved: true, act: accepts("once") }, program);
     expect({ outcome, left, leaked, starts: await watched }).toEqual({ ...connected, starts: 1 });
   });
 
-  test.concurrent("for always, starts it in this attempt alone", async () => {
-    const observed = await inPlace({ alone: true }, () =>
-      withData((data) =>
-        withSchool(waits, async (school) => {
-          const outcomeWith = async (act: Case["act"]) => {
-            school.signedIn = false;
-            const { outcome } = await attemptIn(data, { plan: waits, unsaved: true, ...(act === undefined ? {} : { act }) }, school, program);
-            return { outcome, starts: program.starts(school.id) };
-          };
-          return [await outcomeWith(accepts("always")), await outcomeWith(opensAnd(() => Bun.sleep(watchedMs)))];
-        }),
-      ),
+  test("for always, starts it in this attempt alone", async () => {
+    const observed = await withData((data) =>
+      withSchool(waits, async (school) => {
+        const outcomeWith = async (act: NonNullable<Case["act"]>) => {
+          school.signedIn = false;
+          const { outcome } = await attemptIn(data, { plan: waits, unsaved: true, act }, school, program);
+          return { outcome, starts: program.starts(school.id) };
+        };
+        return [await outcomeWith(accepts("always")), await outcomeWith(opensAnd(() => Bun.sleep(watchedMs)))];
+      }),
     );
     expect(observed).toEqual([
       { outcome: "connected", starts: 1 },
@@ -298,7 +300,7 @@ describe("a school that leads elsewhere or answers with an error", () => {
     ["a password has to be changed at a school whose server protects everything", { ...changes, protected: true }, "leadsElsewhere"],
     ["the launch page leads to a script", { launch: () => ({ location: "javascript:alert(1)" }) }, "badAddress"],
     ["the launch page leads to data", { launch: () => ({ location: "data:text/html,x" }) }, "badAddress"],
-    ["the launch page leads to text that is no address", { launch: () => ({ location: "https://[" }) }, "badAddress"],
+    ["the launch page leads to text that is no address, which Chrome refuses itself", { launch: () => ({ location: "https://[" }) }, "noAnswer"],
     ["the sign-in page lies under the path of the school", { base: "/moodle" }, "connected"],
     ["the sign-in page lies beside the path of the school", { base: "/moodle", pages: { [`/moodle${launchPath}`]: () => ({ location: "/login/index.php" }) } }, "leadsElsewhere"],
   ] satisfies ReadonlyArray<readonly [string, Plan, string]>)("%s", async (_, plan, outcome) => {
@@ -309,8 +311,8 @@ describe("a school that leads elsewhere or answers with an error", () => {
     ["at once", "/sso"],
     ["after a page of its own", "/chosen"],
   ] as const)("a university that leads back by a redirect to another page of the school, %s", async (_, from) => {
-    const elsewhere = ({ served }: { readonly served: string }, { site, provider }: School) => (served === from ? { location: `${site}/my/` } : titled("identity provider", `<script>location.href = "${provider}/chosen"</script>`));
-    expect(await outcomeOf({ plan: { protected: true, pages: { "/my/": () => titled("overview") } }, elsewhere })).toEqual(ended("leadsElsewhere"));
+    const elsewhere = ({ served }: { readonly served: string }, { site, provider }: School) => (served === from ? { location: `${site}/my/index.php` } : titled("identity provider", `<script>location.href = "${provider}/chosen"</script>`));
+    expect(await outcomeOf({ plan: { protected: true, pages: { "/my/index.php": () => titled("overview") } }, elsewhere })).toEqual(ended("leadsElsewhere"));
   });
 
   test.concurrent("a launch page that opens the app itself after the form gives no key, and the program never starts", async () => {
@@ -388,7 +390,7 @@ describe("an answer of the school that nobody can judge", () => {
 });
 
 describe("the window of the sign-in", () => {
-  test.concurrent("comes back when its caller raises it", async () => {
+  test("comes back when its caller raises it", async () => {
     const { promise: raising, resolve } = Promise.withResolvers<() => Promise<void>>();
     const states: Array<boolean> = [];
     const act = async (person: Person) => {
@@ -399,7 +401,7 @@ describe("the window of the sign-in", () => {
       states.push(await page.isIn("normal"));
       await page.sends();
     };
-    const observed = await outcomeOf({ plan: waits, act, alone: true, opened: async (raise) => resolve(raise) });
+    const observed = await outcomeOf({ plan: waits, act, opened: async (raise) => resolve(raise) });
     expect({ ...observed, states }).toEqual({ ...connected, states: [true, true] });
   });
 });
