@@ -719,6 +719,28 @@ test.describe("a deletion that fails after the removal", () => {
     });
   }
 
+  for (const [name, refused, help] of [
+    ["a full disk", { _tag: "StorageFull", store: "accounts", limit: "volume" }, "Some of its data is still on this device. Your device has no room to save this, so make space first. Then try again."],
+    ["a missing answer", { _tag: "OutcomeUnknown" }, "OwnMCP did not get an answer. Some of its data may already be deleted. This page shows its real state within a minute."],
+  ] as const) {
+    test(`because of ${name} while the engine keeps it open shows the account as deleting, and a new try deletes without asking`, async ({ page }) => {
+      const { confirm, badge, use, again, more, gone, dialog } = await ask(page, "active");
+      await set(page, { deletion: { refused } });
+      await confirm.click();
+      await expect(again).toBeVisible();
+      await enroll(page, [alex("deleting"), sam("paused")]);
+      await reread(page);
+      await expect(badge).toHaveText("Deleting");
+      await expect(use).toHaveText(`Deleting its data did not finish${help}Try again`);
+      await expect(more).toHaveCount(0);
+      await erases(page);
+      await again.click();
+      await expect(gone).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request, request] });
+    });
+  }
+
   test("shows the account disconnected even while the list cannot be read", async ({ page }) => {
     const { confirm, badge, use } = await ask(page, "active");
     await set(page, { deletion: { refused: { _tag: "OutcomeUnknown" } }, holding: ["account list"] });
