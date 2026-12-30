@@ -31,6 +31,8 @@ declare module "@npmcli/arborist" {
     readonly path: string;
     readonly registry?: string;
     readonly cache?: string;
+    readonly npmVersion?: string;
+    readonly retry?: { readonly retries: number; readonly factor: number; readonly minTimeout: number; readonly maxTimeout: number };
     readonly installStrategy?: "hoisted" | "nested";
     readonly save?: boolean;
     readonly strictPeerDeps?: boolean;

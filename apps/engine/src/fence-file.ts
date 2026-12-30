@@ -32,21 +32,23 @@ const takePosix = (file: string): Attempt => {
   return [error === os.constants.errno.EWOULDBLOCK || error === os.constants.errno.EAGAIN ? { _tag: "Held" } : { _tag: "Unknown", reason: `flock failed with errno ${error}` }, kept];
 };
 
-const attempt = (data: string): Attempt => {
+const attempt = (file: string): Attempt => {
   try {
-    fs.mkdirSync(data, { recursive: true, mode: 0o700 });
-    return (process.platform === "win32" ? takeNative : takePosix)(fenceIn(data));
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    return (process.platform === "win32" ? takeNative : takePosix)(file);
   } catch (error) {
     return [{ _tag: "Unknown", reason: error instanceof Error ? error.message : String(error) }, kept];
   }
 };
 
-export const engineFence = (data: string, within: Duration.Duration = Duration.zero): Effect.Effect<Fence, never, Scope.Scope> =>
+export const fileFence = (file: string, within: Duration.Duration = Duration.zero): Effect.Effect<Fence, never, Scope.Scope> =>
   Effect.gen(function* () {
     const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
     for (;;) {
-      const [fence] = yield* Effect.acquireRelease(Effect.sync(() => attempt(data)), ([, release]) => Effect.sync(release));
+      const [fence] = yield* Effect.acquireRelease(Effect.sync(() => attempt(file)), ([, release]) => Effect.sync(release));
       if (fence._tag !== "Held" || (yield* Clock.currentTimeMillis) >= deadline) return fence;
       yield* Effect.sleep(Duration.millis(100));
     }
   });
+
+export const engineFence = (data: string, within?: Duration.Duration) => fileFence(fenceIn(data), within);
