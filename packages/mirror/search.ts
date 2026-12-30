@@ -204,6 +204,9 @@ const listDigestOf = (list: ReadonlyArray<string>) => digestOf(JSON.stringify(li
 const positive = (path: string, value: number | undefined, fallback: number) =>
   value === undefined ? Effect.succeed(fallback) : Number.isSafeInteger(value) && value > 0 ? Effect.succeed(value) : Effect.fail(invalid(path, `${path.slice(1)} must be a positive integer.`));
 
+const finite = (interval: Interval | null) =>
+  Effect.forEach(Object.entries(interval ?? {}), ([field, value]) => (Number.isFinite(value) ? Effect.void : Effect.fail(invalid(`/interval/${field}`, `${field} must be a finite number.`))), { discard: true });
+
 const smallestHit = utf8(JSON.stringify({ account: "", kind: "", id: "", match: [0, 0], snippet: { start: 0, end: 0, text: "" }, source: "mirror", readAt: 0, attribution: { author: null } })) + 1;
 
 type Availability = { readonly generation: Generation } | { readonly reason: SearchUnavailable["reason"] };
@@ -257,6 +260,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
     const needle = unicode.nfc(request.query).text;
     const digest = digestOf(needle);
     const interval = intervalOf(request.interval);
+    yield* finite(interval);
     const sortedScopes = request.accounts.map(({ scopes }) => scopes.toSorted());
 
     const availability = yield* Effect.forEach(request.accounts, availabilityOf);

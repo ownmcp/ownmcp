@@ -1417,4 +1417,21 @@ describe("a question that covers nothing", () => {
       });
     });
   }
+
+  for (const field of ["start", "end", "verifiedSince"] as const) {
+    test(`an interval whose ${field} is no finite number gets InputInvalid at its path`, async () => {
+      await scratch(async (directory) => {
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            const { mirror, asked } = yield* named(directory, "a", { a1: "quiet" });
+            yield* proven(mirror, 0, 100);
+            const ask = (value: number) => refused({ query: "absent", interval: { start: 0, end: 100, verifiedSince: 0, [field]: value }, accounts: [asked] });
+            return yield* Effect.forEach([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1], ask);
+          }),
+        );
+        const path = `/interval/${field}`;
+        expect(outcome).toEqual([[path], [path], [path], "answered"]);
+      });
+    });
+  }
 });
