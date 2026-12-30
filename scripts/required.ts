@@ -163,8 +163,12 @@ const newestTrain = async ({ get, repo, defaultBranch, members }: Source, member
   return undefined;
 };
 
-const wasPullRequestHead = async (get: Get, repo: string, commit: string): Promise<boolean> =>
-  (await runsOf(get, repo, commit, ci.workflow)).some(({ event, branch, repository }) => event === "pull_request" && !isTrain(repo, branch, repository));
+const wasPullRequestHead = async (get: Get, repo: string, commit: string): Promise<boolean> => {
+  const read = () => runsOf(get, repo, commit, ci.workflow);
+  const first = await read();
+  const runs = first.length > 0 ? first : await read();
+  return runs.some(({ event, branch, repository }) => event === "pull_request" && !isTrain(repo, branch, repository));
+};
 
 const evaluateTrain = async ({ get, repo, members }: Source, head: string): Promise<Verdict> => {
   const ciRun = await latestRun(get, repo, head, ci);
