@@ -36,7 +36,11 @@ export const placeAt = (installation: string, { lock }: Pick<Release, "lock">, o
     ...options,
   };
   const file = (name: string) => path.join(directory, name);
-  return { installation, worker, file, told: (name = "report"): unknown => (existsSync(file(`${name}.json`)) ? JSON.parse(readFileSync(file(`${name}.json`), "utf8")) : undefined) };
+  const told = (name = "report"): unknown => {
+    const written = existsSync(file(`${name}.json`)) ? readFileSync(file(`${name}.json`), "utf8") : "";
+    return written === "" ? undefined : JSON.parse(written);
+  };
+  return { installation, worker, file, told };
 };
 
 export const placeOf = async (packages: readonly [Package, ...Package[]], options: Partial<WorkerOptions> = {}, installation = scratch("worker")) => {
