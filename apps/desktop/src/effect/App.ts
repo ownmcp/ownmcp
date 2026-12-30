@@ -36,7 +36,7 @@ import { Storage } from "./pages/Storage.ts";
 import { Tool } from "./pages/Tool.ts";
 import { removeLabel } from "./registration-remove.ts";
 import { menuStep, RemovalStep } from "./removal.ts";
-import { AppRoute, home, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
+import { AppRoute, hasInbox, home, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
 import { Scrolled } from "./scrolled.ts";
 import { AddButton, AskSignIn, HideSignIn, openers, SignIn } from "./sign-in.ts";
@@ -238,7 +238,7 @@ const sections: ReadonlyArray<Entry> = [
 const settings: Entry = { tag: "Settings", label: "Settings", icon: SettingsIcon, href: AppRoute.Settings.href() };
 
 const appEntries = (): ReadonlyArray<Entry> => [
-  { tag: "Inbox", label: "Inbox", icon: InboxIcon, href: AppRoute.Inbox.href() },
+  ...(hasInbox ? [{ tag: "Inbox", label: "Inbox", icon: InboxIcon, href: AppRoute.Inbox.href() }] : []),
   ...installedApps.map((app) => ({ tag: `app:${app.id}`, label: app.name, icon: LayoutGridIcon, href: AppRoute.OpenApp.href({ params: { id: app.id } }), app: app.id })),
 ];
 
@@ -483,10 +483,12 @@ export const App = Html.component({
             h.nav.class("flex min-h-0 flex-1 flex-col").attrs({ "aria-label": "Sections" }).children(
               SidebarContent(h).children(
                 SidebarGroup(h).children(SidebarMenu(h).children(sections.map((item) => entry(item, sidebar.link, sidebar.openLink)))),
-                SidebarGroup(h).children(
-                  SidebarGroupLabel(h).children("Apps"),
-                  h.nav.attrs({ "aria-label": "Apps" }).children(SidebarMenu(h).children(appEntries().map((item) => entry(item, sidebar.link, sidebar.openLink)))),
-                ),
+                appEntries().length === 0
+                  ? null
+                  : SidebarGroup(h).children(
+                      SidebarGroupLabel(h).children("Apps"),
+                      h.nav.attrs({ "aria-label": "Apps" }).children(SidebarMenu(h).children(appEntries().map((item) => entry(item, sidebar.link, sidebar.openLink)))),
+                    ),
               ),
               SidebarFooter(h).children(SidebarMenu(h).children(entry(settings, sidebar.link, sidebar.openLink))),
             ),
