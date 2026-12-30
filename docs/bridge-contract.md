@@ -76,6 +76,7 @@ A sign-in stays valid after a restart. `connect` opens the saved session without
 - `authorId` in `MessageEdited` and `MessageDeleted` is the author of the message. Without `authorId` the change applies to whoever wrote the message. A bridge whose message ids are unique only per sender has to set it.
 - `authorId` in an `expiring`, `view_once` or `withheld` message is its author. A bridge names it if the provider names it, and leaves it out otherwise.
 - A `ReactionRemoved` without `emoji` removes every reaction of that person to the message.
+- If a platform allows one reaction for each person, the bridge reports `ReactionRemoved` without `emoji` before each new one, in the same batch and with an `occurrence` of its own.
 - `ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it. Both hold for the messages up to `lastMessageAt`, or for all that arrived before if it is missing. A later message stays. `keepsStarred` says that the person kept the starred messages of an emptied chat. The engine then deletes only what it knows to be without a star, and records a gap if it does not know.
 - For both, the engine deletes its copy of these messages: the text, the files and the entries in the search. It keeps a marker without content. The marker holds against history that arrives later too: an old page does not bring the messages back.
 - `RowRemoved` takes back a `RowObserved` with the same `entity` and `key`.

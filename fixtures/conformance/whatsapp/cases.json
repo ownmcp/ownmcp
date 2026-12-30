@@ -14,6 +14,7 @@
     "mine": { "id": "3A00000000000216", "at": "2026-12-01T10:15:00.000Z" },
     "later": { "id": "3A00000000000221", "at": "2026-12-01T10:20:00.000Z" }
   },
+  "reactionsPerPerson": "one",
   "cases": [
     {
       "id": "code-replaced-twice",

@@ -84,6 +84,7 @@ export const BridgeCases = Schema.Struct({
   platform: Id,
   sources: Schema.Record(Schema.String, Schema.String),
   sample: Schema.optionalKey(Sample),
+  reactionsPerPerson: Schema.optionalKey(Schema.Literal("one")),
   cases: Schema.Array(BridgeCase),
   existing: Schema.optionalKey(Schema.NonEmptyArray(ExistingCase)),
 })
