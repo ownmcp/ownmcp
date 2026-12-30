@@ -48,15 +48,14 @@ const modules = ["node:vm", "node:child_process", "node:cluster", "bun:ffi"] as 
 const variables = ["BUN_BE_BUN", "BUN_OPTIONS"] as const;
 const starting = ["spawn", "spawnSync", "$"];
 
-const isBun = (node: ts.Node | undefined) => node !== undefined && (ts.isIdentifier(node) ? node.text : memberOf(node)) === "Bun";
+const isBun = (node: ts.Node) => (ts.isIdentifier(node) ? node.text === "Bun" && !isKey(node) : memberOf(node) === "Bun");
 
 const dangerOfBun = (node: ts.Node): KnownKind | undefined => {
-  if (ts.isIdentifier(node)) return variables.find((name) => name === node.text);
-  if (ts.isVariableDeclaration(node)) return isBun(node.initializer) ? "Bun" : undefined;
-  if (!(ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) || !isBun(node.expression)) return undefined;
-  const member = memberOf(node);
+  if (ts.isIdentifier(node) && node.text !== "Bun") return variables.find((name) => name === node.text);
+  if (!isBun(node) || ts.isTypeOfExpression(node.parent)) return undefined;
+  const member = memberOf(node.parent);
   if (member === "FFI") return "bun:ffi";
-  return member !== undefined && starting.includes(member) ? "Bun" : undefined;
+  return member === undefined || starting.includes(member) ? "Bun" : undefined;
 };
 
 const dangerOfText = (node: ts.StringLiteralLike): KnownKind | undefined => {
