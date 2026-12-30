@@ -1,6 +1,6 @@
 import { rmSync, statSync } from "node:fs";
 import path from "node:path";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Array as Arr, Effect, Exit, Order, Schema, type Scope, Semaphore } from "effect";
 import { type SqlClient, SqlError } from "effect/sql";
 import { ExportIoFailed } from "./snapshot.ts";

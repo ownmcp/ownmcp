@@ -1,7 +1,7 @@
-import type { ReadTool, ToolDefinition, View } from "@ownmcp/core/tool";
-import type { CompiledRecipe } from "@ownmcp/format/document";
-import { endpoint } from "@ownmcp/views/endpoint";
-import { buildView, rejectionOf } from "@ownmcp/views/view";
+import type { ReadTool, ToolDefinition, View } from "@ownmcp.dev/core/tool";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
+import { endpoint } from "@ownmcp.dev/views/endpoint";
+import { buildView, rejectionOf } from "@ownmcp.dev/views/view";
 import { Result } from "effect";
 
 export type RefusedView = { readonly entity: string; readonly reason: string };

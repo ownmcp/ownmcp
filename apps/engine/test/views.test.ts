@@ -2,10 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Grant } from "@ownmcp/contracts/grant";
-import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
-import { endpoint } from "@ownmcp/views/endpoint";
-import { buildView, readLimit } from "@ownmcp/views/view";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
+import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
+import { endpoint } from "@ownmcp.dev/views/endpoint";
+import { buildView, readLimit } from "@ownmcp.dev/views/view";
 import { Effect, Result, type Schema, SubscriptionRef } from "effect";
 import { enrolled, enrolmentOf, fixtureSite, grantOver, integration, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "./platform-engine.ts";
 

@@ -1,4 +1,4 @@
-import { localClients } from "@ownmcp/actions/clients";
+import { localClients } from "@ownmcp.dev/actions/clients";
 import type { Html } from "effect/ui/html";
 import type { Named } from "./assistant-programs.ts";
 import { cn } from "./ui/utils.ts";

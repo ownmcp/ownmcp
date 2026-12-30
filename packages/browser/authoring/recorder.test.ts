@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CustodianUnavailable } from "@ownmcp/core/redact";
+import { CustodianUnavailable } from "@ownmcp.dev/core/redact";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { PipeEnded, Refused } from "../errors.ts";

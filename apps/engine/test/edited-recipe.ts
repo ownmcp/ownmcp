@@ -1,4 +1,4 @@
-import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
+import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
 import { Result } from "effect";
 import { recipeSource } from "../../../fixtures/site/ports.ts";
 

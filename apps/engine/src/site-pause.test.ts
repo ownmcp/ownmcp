@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import type { Grant, Level } from "@ownmcp/contracts/grant";
+import type { Grant, Level } from "@ownmcp.dev/contracts/grant";
 import { Deferred, Effect, type Schema } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt, type Reply } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";

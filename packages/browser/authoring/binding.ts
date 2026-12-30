@@ -1,4 +1,4 @@
-import type { AuthorCause } from "@ownmcp/contracts/authoring";
+import type { AuthorCause } from "@ownmcp.dev/contracts/authoring";
 import { type Duration, Effect, Option, Schema, type Scope } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Generation } from "../supervisor.ts";

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { credentialId, type CredentialRef, type Credentials } from "@ownmcp/mirror/credential";
+import { credentialId, type CredentialRef, type Credentials } from "@ownmcp.dev/mirror/credential";
 import { Effect, Schema } from "effect";
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";

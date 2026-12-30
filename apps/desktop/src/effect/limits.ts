@@ -1,6 +1,6 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { AccountState } from "@ownmcp/contracts/grant";
-import { LimitRow } from "@ownmcp/contracts/settings";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { AccountState } from "@ownmcp.dev/contracts/grant";
+import { LimitRow } from "@ownmcp.dev/contracts/settings";
 import { Effect, Fiber, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";

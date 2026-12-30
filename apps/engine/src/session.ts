@@ -1,5 +1,5 @@
-import { said } from "@ownmcp/core/log";
-import type { ByteStreams } from "@ownmcp/front/server";
+import { said } from "@ownmcp.dev/core/log";
+import type { ByteStreams } from "@ownmcp.dev/front/server";
 import { Context, Effect, Layer, type Scope } from "effect";
 
 export const endMarker = 0x00;

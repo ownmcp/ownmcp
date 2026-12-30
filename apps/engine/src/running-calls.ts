@@ -1,5 +1,5 @@
-import { ceilings } from "@ownmcp/core/dispatcher";
-import type { Executor, SessionUnavailable } from "@ownmcp/core/executor";
+import { ceilings } from "@ownmcp.dev/core/dispatcher";
+import type { Executor, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { Clock, Duration, Effect, Latch, Option, type Scope } from "effect";
 
 export const leaveWithin = Duration.millis(ceilings.timeMs);

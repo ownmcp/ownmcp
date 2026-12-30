@@ -1,6 +1,6 @@
-import type { Bridge } from "@ownmcp/bridge-sdk";
-import { ChangeKind, Target } from "@ownmcp/bridge-sdk/capabilities";
-import { BatchSource } from "@ownmcp/bridge-sdk/connect";
+import type { Bridge } from "@ownmcp.dev/bridge-sdk";
+import { ChangeKind, Target } from "@ownmcp.dev/bridge-sdk/capabilities";
+import { BatchSource } from "@ownmcp.dev/bridge-sdk/connect";
 import { type Effect, Schema, type Scope } from "effect";
 import { Happening, type Sent } from "./happening.ts";
 

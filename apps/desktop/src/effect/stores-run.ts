@@ -1,4 +1,4 @@
-import { CheckedStore } from "@ownmcp/contracts/storage";
+import { CheckedStore } from "@ownmcp.dev/contracts/storage";
 import { Effect, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";

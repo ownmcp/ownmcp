@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/core",
+  "name": "@ownmcp.dev/core",
   "version": "0.0.0",
   "private": true,
   "license": "Elastic-2.0",
@@ -37,8 +37,8 @@
     "./windows": "./windows.ts"
   },
   "dependencies": {
-    "@ownmcp/contracts": "workspace:*",
-    "@ownmcp/format": "workspace:*",
+    "@ownmcp.dev/contracts": "workspace:*",
+    "@ownmcp.dev/format": "workspace:*",
     "canonicalize": "5.1.0",
     "clockworktz": "1.0.2",
     "effect": "4.2.0"

@@ -1,7 +1,7 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { LostState, type MissingStore, type ReclaimReceipt, type StorageChecked, type StorageReclaim, type StorageRenew, type StorageRenewal, type StorageShown } from "@ownmcp/contracts/storage";
-import { grantDenied, managesAccount } from "@ownmcp/core/grant";
-import { type Admit, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { LostState, type MissingStore, type ReclaimReceipt, type StorageChecked, type StorageReclaim, type StorageRenew, type StorageRenewal, type StorageShown } from "@ownmcp.dev/contracts/storage";
+import { grantDenied, managesAccount } from "@ownmcp.dev/core/grant";
+import { type Admit, ownerAdmits } from "@ownmcp.dev/mirror/storage-reclaim";
 import { Clock, DateTime, Effect, Option, Schema } from "effect";
 import { Installed } from "./accounts.ts";
 import { Accounts } from "./admission.ts";

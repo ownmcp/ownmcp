@@ -1,6 +1,6 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { type Entry, type Grant, type Level, type Principal as GrantPrincipal, Registration } from "@ownmcp/contracts/grant";
-import { ProfileId } from "@ownmcp/contracts/profile";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { type Entry, type Grant, type Level, type Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
+import { ProfileId } from "@ownmcp.dev/contracts/profile";
 import { type Effect as Effectful, Result, Schema } from "effect";
 
 declare const profiled: unique symbol;

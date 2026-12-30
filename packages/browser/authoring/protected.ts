@@ -1,5 +1,5 @@
-import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp/core/json-text";
-import { isPasswordName } from "@ownmcp/core/redact";
+import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp.dev/core/json-text";
+import { isPasswordName } from "@ownmcp.dev/core/redact";
 import { partsIn } from "./parts.ts";
 
 export const protectedMark = "[protected]";

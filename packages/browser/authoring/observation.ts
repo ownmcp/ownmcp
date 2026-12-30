@@ -1,5 +1,5 @@
-import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp/core/json-text";
-import { clip, type CustodianUnavailable, type Established, type Marker, redact, type RedactedJson, type RedactedText } from "@ownmcp/core/redact";
+import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp.dev/core/json-text";
+import { clip, type CustodianUnavailable, type Established, type Marker, redact, type RedactedJson, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Effect } from "effect";
 import type { Evidence } from "./attribution.ts";
 import { bodyLimits, type HeldBody, kindOf, type ObservedBody } from "./body.ts";

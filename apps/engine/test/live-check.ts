@@ -1,8 +1,8 @@
-import type { BrowserFailure } from "@ownmcp/browser/errors";
-import type { Event } from "@ownmcp/browser/supervisor";
-import type { ProbeRole, SessionReply } from "@ownmcp/core/executor";
-import { compileRecipe } from "@ownmcp/core/recipe";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import type { BrowserFailure } from "@ownmcp.dev/browser/errors";
+import type { Event } from "@ownmcp.dev/browser/supervisor";
+import type { ProbeRole, SessionReply } from "@ownmcp.dev/core/executor";
+import { compileRecipe } from "@ownmcp.dev/core/recipe";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Effect, Option, Result, Schema } from "effect";
 
 const decodeOutcome = Schema.decodeUnknownOption(

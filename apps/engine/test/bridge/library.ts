@@ -1,5 +1,5 @@
 import path from "node:path";
-import { RecipeVersion } from "@ownmcp/format/registry";
+import { RecipeVersion } from "@ownmcp.dev/format/registry";
 import { Effect, Result } from "effect";
 import { contentsOf, openArchive } from "../../src/bridge/fingerprint.ts";
 import { makeGenerations } from "../../src/bridge/generation.ts";

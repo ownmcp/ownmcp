@@ -3,7 +3,7 @@ import { spyOn } from "bun:test";
 import fs from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
-import type { Carrier } from "@ownmcp/mirror/carrier";
+import type { Carrier } from "@ownmcp.dev/mirror/carrier";
 import { scratch } from "./harness.ts";
 import { nativeCarrier } from "./mirror-start.ts";
 

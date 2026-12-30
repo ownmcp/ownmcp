@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { compileRecipe } from "@ownmcp/core/recipe";
-import { validateRecipe } from "@ownmcp/format/document";
-import { readLimit } from "@ownmcp/views/view";
+import { compileRecipe } from "@ownmcp.dev/core/recipe";
+import { validateRecipe } from "@ownmcp.dev/format/document";
+import { readLimit } from "@ownmcp.dev/views/view";
 import { Result } from "effect";
 import { viewsOf, withView } from "./views.ts";
 

@@ -1,5 +1,5 @@
-import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp/core/json-text";
-import { decodedFurther, type Decoded, type Range, searching, spellings } from "@ownmcp/core/redact";
+import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp.dev/core/json-text";
+import { decodedFurther, type Decoded, type Range, searching, spellings } from "@ownmcp.dev/core/redact";
 
 export const typedMark = "[typed]";
 

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { LocalClient } from "@ownmcp/actions/clients";
-import { accountLayout } from "@ownmcp/browser/profile";
-import { preface } from "@ownmcp/protocol/interface";
+import type { LocalClient } from "@ownmcp.dev/actions/clients";
+import { accountLayout } from "@ownmcp.dev/browser/profile";
+import { preface } from "@ownmcp.dev/protocol/interface";
 import { Deferred, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect";
 import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";
 import { launchIn } from "../test/client-entry.ts";

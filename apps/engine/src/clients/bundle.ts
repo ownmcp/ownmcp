@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Launch, System } from "@ownmcp/actions/clients";
-import type { StorageFull } from "@ownmcp/mirror/storage-authority";
+import type { Launch, System } from "@ownmcp.dev/actions/clients";
+import type { StorageFull } from "@ownmcp.dev/mirror/storage-authority";
 import { Effect, Option, Schema } from "effect";
 import { version } from "../version.ts";
 import { failureAt, stage } from "./files.ts";

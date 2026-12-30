@@ -1,6 +1,6 @@
 import { lstatSync } from "node:fs";
 import path from "node:path";
-import { type Carrier as Native, loadCarrier } from "@ownmcp/sqlcipher";
+import { type Carrier as Native, loadCarrier } from "@ownmcp.dev/sqlcipher";
 import { Context, Effect, Layer, Schema } from "effect";
 
 export const addonName = "ownmcp-sqlcipher.node";

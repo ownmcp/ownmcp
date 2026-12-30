@@ -1,5 +1,5 @@
-import { renewalTable } from "@ownmcp/core/journal";
-import type { Migrations } from "@ownmcp/mirror/store";
+import { renewalTable } from "@ownmcp.dev/core/journal";
+import type { Migrations } from "@ownmcp.dev/mirror/store";
 import { Clock, Effect } from "effect";
 import { SqlClient } from "effect/sql";
 

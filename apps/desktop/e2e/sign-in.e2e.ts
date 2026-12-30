@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import type { AccountState } from "@ownmcp/contracts/grant";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { account, enroll, enter, heldReplies, lists, release, reread, set, sites } from "./accounts.ts";
 import { expect, resize, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";

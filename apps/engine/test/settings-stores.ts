@@ -1,9 +1,9 @@
 import path from "node:path";
-import { makeLimitStore } from "@ownmcp/core/limit-store";
-import { Rule, Schedule } from "@ownmcp/core/schedule";
-import { makeScheduleStore } from "@ownmcp/core/schedule-store";
-import { Carrier, carrierAt } from "@ownmcp/mirror/carrier";
-import { open } from "@ownmcp/mirror/store";
+import { makeLimitStore } from "@ownmcp.dev/core/limit-store";
+import { Rule, Schedule } from "@ownmcp.dev/core/schedule";
+import { makeScheduleStore } from "@ownmcp.dev/core/schedule-store";
+import { Carrier, carrierAt } from "@ownmcp.dev/mirror/carrier";
+import { open } from "@ownmcp.dev/mirror/store";
 import { Effect, Option } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { settingsMigrations } from "../src/daemon.ts";

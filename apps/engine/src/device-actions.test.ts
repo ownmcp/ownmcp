@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { Connected, Undone } from "@ownmcp/actions/clients";
-import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Grant } from "@ownmcp/contracts/grant";
+import type { Connected, Undone } from "@ownmcp.dev/actions/clients";
+import type { DeviceAttempt } from "@ownmcp.dev/contracts/device-activity";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Result } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";

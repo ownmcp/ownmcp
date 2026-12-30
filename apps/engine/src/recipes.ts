@@ -1,7 +1,7 @@
-import type { CurrentTool } from "@ownmcp/core/grant";
-import { checkRecipe, type RecipeBytes } from "@ownmcp/core/recipe-check";
-import type { FileRefusal } from "@ownmcp/format/directory";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import type { CurrentTool } from "@ownmcp.dev/core/grant";
+import { checkRecipe, type RecipeBytes } from "@ownmcp.dev/core/recipe-check";
+import type { FileRefusal } from "@ownmcp.dev/format/directory";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Effect, Layer, Option, Result, Stream, SubscriptionRef } from "effect";
 import { type Integration, type KnownIntegration, Recipes, toolsOf } from "./accounts.ts";
 import { oneLine } from "./terminal.ts";

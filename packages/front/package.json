@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/front",
+  "name": "@ownmcp.dev/front",
   "version": "0.0.0",
   "private": true,
   "license": "Elastic-2.0",
@@ -12,8 +12,8 @@
     "./lines": "./lines.ts"
   },
   "dependencies": {
-    "@ownmcp/contracts": "workspace:*",
-    "@ownmcp/core": "workspace:*",
+    "@ownmcp.dev/contracts": "workspace:*",
+    "@ownmcp.dev/core": "workspace:*",
     "effect": "4.2.0"
   },
   "devDependencies": {

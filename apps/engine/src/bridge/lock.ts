@@ -1,4 +1,4 @@
-import { RecipeVersion, RegistryEntry } from "@ownmcp/format/registry";
+import { RecipeVersion, RegistryEntry } from "@ownmcp.dev/format/registry";
 import { Result, Schema } from "effect";
 import { type Target, targets } from "../version.ts";
 

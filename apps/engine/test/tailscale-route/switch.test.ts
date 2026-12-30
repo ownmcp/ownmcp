@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import type { Face } from "@ownmcp/contracts/device-activity";
-import type { RouteState } from "@ownmcp/contracts/tailscale";
+import type { Face } from "@ownmcp.dev/contracts/device-activity";
+import type { RouteState } from "@ownmcp.dev/contracts/tailscale";
 import { Effect, Option } from "effect";
 import { productHost } from "../../src/tailscale-route/serve/host.ts";
 import { listenersOf, scratch } from "../harness.ts";

@@ -1,7 +1,7 @@
-import { type AccountConnectState, ConnectAttemptId, ConnectPhase, type RunningConnect } from "@ownmcp/contracts/connect";
-import { CatalogError } from "@ownmcp/contracts/errors";
-import { AccountList, AccountState, IntegrationList, RegistryShown } from "@ownmcp/contracts/grant";
-import { needsPerson } from "@ownmcp/contracts/need";
+import { type AccountConnectState, ConnectAttemptId, ConnectPhase, type RunningConnect } from "@ownmcp.dev/contracts/connect";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { AccountList, AccountState, IntegrationList, RegistryShown } from "@ownmcp.dev/contracts/grant";
+import { needsPerson } from "@ownmcp.dev/contracts/need";
 import { DateTime, Schema } from "effect";
 import { removable } from "./account-state.ts";
 import { type Lack, lackOf, listState, onlySite } from "./integration-state.ts";

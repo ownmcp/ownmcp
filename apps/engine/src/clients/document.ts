@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { alias, type Format } from "@ownmcp/actions/clients";
+import { alias, type Format } from "@ownmcp.dev/actions/clients";
 import type { Schema } from "effect";
 
 type Json = Schema.Json;

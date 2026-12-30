@@ -1,10 +1,10 @@
 import path from "node:path";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Grant, NamedRegistration, Registration } from "@ownmcp/contracts/grant";
-import { renewedAtIn } from "@ownmcp/core/journal";
-import { classOf } from "@ownmcp/core/log";
-import { fullOf } from "@ownmcp/mirror/storage-authority";
-import { StoreRefused } from "@ownmcp/mirror/store";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Grant, NamedRegistration, Registration } from "@ownmcp.dev/contracts/grant";
+import { renewedAtIn } from "@ownmcp.dev/core/journal";
+import { classOf } from "@ownmcp.dev/core/log";
+import { fullOf } from "@ownmcp.dev/mirror/storage-authority";
+import { StoreRefused } from "@ownmcp.dev/mirror/store";
 import { Cause, Clock, Context, Data, Effect, Equal, Exit, Layer, Option, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import { type SqlClient, SqlError } from "effect/sql";
 import { type BuiltServices, described, type MirrorPlace, storeLockedBy } from "../../daemon.ts";

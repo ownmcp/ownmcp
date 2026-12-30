@@ -1,4 +1,4 @@
-import { type Grant, GrantAccess, type GrantEdit } from "@ownmcp/contracts/grant";
+import { type Grant, GrantAccess, type GrantEdit } from "@ownmcp.dev/contracts/grant";
 import { Effect, Schema } from "effect";
 import { Profiles, stdio } from "../src/profiles.ts";
 import { callAction } from "./platform-engine.ts";

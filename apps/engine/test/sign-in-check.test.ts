@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { NoAnswer, Refused } from "@ownmcp/browser/errors";
-import type { Event, Generation } from "@ownmcp/browser/supervisor";
-import { SessionUnavailable } from "@ownmcp/core/executor";
-import { compileRecipe } from "@ownmcp/core/recipe";
+import { NoAnswer, Refused } from "@ownmcp.dev/browser/errors";
+import type { Event, Generation } from "@ownmcp.dev/browser/supervisor";
+import { SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { compileRecipe } from "@ownmcp.dev/core/recipe";
 import { Clock, Duration, Effect, Fiber, PubSub, Result } from "effect";
 import { TestClock } from "effect/testing";
 import { inPage, type PageOutcome } from "../../../packages/browser/page.ts";

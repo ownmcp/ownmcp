@@ -1,5 +1,5 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { ActivityChange, ActivityPage, MadeBy } from "@ownmcp/contracts/settings";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { ActivityChange, ActivityPage, MadeBy } from "@ownmcp.dev/contracts/settings";
 import { Effect, Option, Schema } from "effect";
 import type { SqlClient } from "effect/sql";
 import { registrationIn } from "./grant.ts";

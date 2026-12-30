@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { unavailable } from "@ownmcp/mirror/credential";
+import { unavailable } from "@ownmcp.dev/mirror/credential";
 import { DateTime, Effect } from "effect";
 import { stores } from "../../src/daemon.ts";
 import { registrationsFile, registrationsMarker } from "../../src/mirror-layout.ts";

@@ -19,7 +19,7 @@ const ended = async (command: ReadonlyArray<string>, cwd: string) => {
 await script(async () => {
   const outside = realpathSync(scratch("bridge"));
   const archive = path.basename(await ended(["pm", "pack", "--quiet", "--ignore-scripts", "--destination", outside], path.join(root, "packages", "bridge-sdk")));
-  await Bun.write(path.join(outside, "package.json"), JSON.stringify({ name: "outside", private: true, type: "module", dependencies: { "@ownmcp/bridge-sdk": `file:./${archive}`, effect: "4.2.0" } }));
+  await Bun.write(path.join(outside, "package.json"), JSON.stringify({ name: "outside", private: true, type: "module", dependencies: { "@ownmcp.dev/bridge-sdk": `file:./${archive}`, effect: "4.2.0" } }));
   for (const file of own) {
     mkdirSync(path.dirname(path.join(outside, file)), { recursive: true });
     cpSync(path.join(root, file), path.join(outside, file));

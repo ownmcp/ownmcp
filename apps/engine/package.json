@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/engine",
+  "name": "@ownmcp.dev/engine",
   "version": "0.1.0",
   "private": true,
   "license": "Elastic-2.0",
@@ -9,22 +9,22 @@
   },
   "dependencies": {
     "@effect/platform-bun": "4.2.0",
-    "@ownmcp/actions": "workspace:*",
-    "@ownmcp/browser": "workspace:*",
-    "@ownmcp/contracts": "workspace:*",
-    "@ownmcp/core": "workspace:*",
-    "@ownmcp/format": "workspace:*",
-    "@ownmcp/front": "workspace:*",
-    "@ownmcp/icu": "workspace:*",
-    "@ownmcp/mirror": "workspace:*",
-    "@ownmcp/protocol": "workspace:*",
-    "@ownmcp/views": "workspace:*",
+    "@ownmcp.dev/actions": "workspace:*",
+    "@ownmcp.dev/browser": "workspace:*",
+    "@ownmcp.dev/contracts": "workspace:*",
+    "@ownmcp.dev/core": "workspace:*",
+    "@ownmcp.dev/format": "workspace:*",
+    "@ownmcp.dev/front": "workspace:*",
+    "@ownmcp.dev/icu": "workspace:*",
+    "@ownmcp.dev/mirror": "workspace:*",
+    "@ownmcp.dev/protocol": "workspace:*",
+    "@ownmcp.dev/views": "workspace:*",
     "clockworktz": "1.0.2",
     "effect": "4.2.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/ext-apps": "2.1.0",
-    "@ownmcp/bridge-sdk": "workspace:*"
+    "@ownmcp.dev/bridge-sdk": "workspace:*"
   }
 }

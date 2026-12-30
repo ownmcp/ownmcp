@@ -1,5 +1,5 @@
-import type { Registration } from "@ownmcp/contracts/grant";
-import { type Front, type HttpFace, maxOpenRequests, openHttp } from "@ownmcp/front/server";
+import type { Registration } from "@ownmcp.dev/contracts/grant";
+import { type Front, type HttpFace, maxOpenRequests, openHttp } from "@ownmcp.dev/front/server";
 import { Context, Deferred, type Duration, Effect, Exit, Option, RcMap, References, Scope, Semaphore, Stream } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { readBody, unauthorized, unavailable } from "./checks.ts";

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { CookieHeader, CookieTransform, ExecutorFailure, SessionReply } from "@ownmcp/core/executor";
-import { FixtureSite } from "@ownmcp/fixture-site";
+import type { CookieHeader, CookieTransform, ExecutorFailure, SessionReply } from "@ownmcp.dev/core/executor";
+import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import { Duration, Effect, Exit, Fiber, Option, PubSub, Ref, Schema, Scope } from "effect";
 import { attach } from "../cdp.ts";
 import type { AppChromeExecutor } from "../executor.ts";

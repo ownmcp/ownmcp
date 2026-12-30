@@ -1,5 +1,5 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Grant, GrantAccess, GrantSave, NamedRegistration, Registration } from "@ownmcp/contracts/grant";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Grant, GrantAccess, GrantSave, NamedRegistration, Registration } from "@ownmcp.dev/contracts/grant";
 import { Context, Effect, Layer, Option, type Scope, Stream } from "effect";
 import type { Inventory } from "./accounts.ts";
 import { DeviceActivity } from "./device-activity.ts";

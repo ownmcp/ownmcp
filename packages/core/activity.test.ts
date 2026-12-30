@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Deferred, Effect, Fiber, Result } from "effect";
 import { TestClock } from "effect/testing";
-import type { ActivityChange } from "@ownmcp/contracts/settings";
+import type { ActivityChange } from "@ownmcp.dev/contracts/settings";
 import type { ActivityRequest } from "./activity.ts";
 import { registrationOf, scopeOf } from "./grant.ts";
 import type { LimitTarget } from "./limit-store.ts";

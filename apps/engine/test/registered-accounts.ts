@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
-import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
-import { AccountList, type Grant, type Level } from "@ownmcp/contracts/grant";
+import { DeviceAttempts } from "@ownmcp.dev/contracts/device-activity";
+import { AccountList, type Grant, type Level } from "@ownmcp.dev/contracts/grant";
 import { Effect, Layer, Result, Schema, Stream } from "effect";
 import { freshSelector, layerAccountRegistry, layerRegistered, registryFile } from "../src/account-registry.ts";
 import { AccountRegistry, AccountSource, type Enrolled } from "../src/accounts.ts";

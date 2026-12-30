@@ -1,6 +1,6 @@
 import { closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { Carrier as Native, Connection as Handle, Statement as Prepared, Value } from "@ownmcp/sqlcipher";
+import type { Carrier as Native, Connection as Handle, Statement as Prepared, Value } from "@ownmcp.dev/sqlcipher";
 import { Clock, Effect, Layer, Predicate, Schema, type Scope, Semaphore, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { Migrator, SqlClient, type SqlConnection, SqlError, Statement } from "effect/sql";

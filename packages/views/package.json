@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/views",
+  "name": "@ownmcp.dev/views",
   "version": "0.0.0",
   "private": true,
   "license": "Elastic-2.0",
@@ -13,7 +13,7 @@
     "./view": "./view.ts"
   },
   "dependencies": {
-    "@ownmcp/format": "workspace:*",
+    "@ownmcp.dev/format": "workspace:*",
     "effect": "4.2.0"
   }
 }

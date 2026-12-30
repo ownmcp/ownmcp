@@ -1,11 +1,11 @@
 import { rmSync } from "node:fs";
 import * as BunServices from "@effect/platform-bun/BunServices";
-import { type Candidate as InstalledChrome, InstalledChromes } from "@ownmcp/browser/locator";
-import { accountLayout } from "@ownmcp/browser/profile";
-import { type AccountConnectRequest, AccountConnectState, type ConnectPhase } from "@ownmcp/contracts/connect";
-import { AccountList } from "@ownmcp/contracts/grant";
-import { type Executor, SessionChanged, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import { type Candidate as InstalledChrome, InstalledChromes } from "@ownmcp.dev/browser/locator";
+import { accountLayout } from "@ownmcp.dev/browser/profile";
+import { type AccountConnectRequest, AccountConnectState, type ConnectPhase } from "@ownmcp.dev/contracts/connect";
+import { AccountList } from "@ownmcp.dev/contracts/grant";
+import { type Executor, SessionChanged, type SessionRequest, SessionUnavailable } from "@ownmcp.dev/core/executor";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Clock, Deferred, Duration, Effect, Layer, Option, Result, Schema, Scope } from "effect";
 import { layerRegistered } from "../src/account-registry.ts";
 import { AccountSource, Recipes } from "../src/accounts.ts";

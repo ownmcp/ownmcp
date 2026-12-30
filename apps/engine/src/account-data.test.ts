@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { SetupFailed } from "@ownmcp/browser/errors";
-import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
-import { ready, unavailable } from "@ownmcp/mirror/credential";
-import { mirrorClass } from "@ownmcp/mirror/erase";
+import { SetupFailed } from "@ownmcp.dev/browser/errors";
+import { accountLayout, type ProcessTable } from "@ownmcp.dev/browser/profile";
+import { ready, unavailable } from "@ownmcp.dev/mirror/credential";
+import { mirrorClass } from "@ownmcp.dev/mirror/erase";
 import { Duration, Effect, Layer } from "effect";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials } from "../test/mirror-start.ts";

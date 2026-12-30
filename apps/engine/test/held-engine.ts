@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { actionCommands } from "@ownmcp/actions/cli";
+import { actionCommands } from "@ownmcp.dev/actions/cli";
 import { Effect, Layer } from "effect";
 import { toolOf } from "../src/actions.ts";
 import { callEngine } from "../src/cli.ts";

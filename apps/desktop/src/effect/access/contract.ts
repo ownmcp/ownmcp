@@ -1,4 +1,4 @@
-import type { AccountList, GrantSave, LocalPrincipal, Principal } from "@ownmcp/contracts/grant";
+import type { AccountList, GrantSave, LocalPrincipal, Principal } from "@ownmcp.dev/contracts/grant";
 import { Effect, Schema } from "effect";
 import { confirmAccounts } from "$lib/drafts.ts";
 import { engine } from "$lib/shell.ts";

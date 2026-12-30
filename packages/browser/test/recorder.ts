@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { memoryCustodian } from "@ownmcp/core/redact";
-import { FixtureSite } from "@ownmcp/fixture-site";
+import { memoryCustodian } from "@ownmcp.dev/core/redact";
+import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import { Duration, Effect } from "effect";
 import { type ActionSeen, makeMarks, type Observation, record, type RecorderOptions } from "../authoring/recorder.ts";
 import type { Generation } from "../supervisor.ts";

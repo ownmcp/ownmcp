@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Page } from "@ownmcp/format/evidence";
+import type { Page } from "@ownmcp.dev/format/evidence";
 import { Effect, Layer, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher, type ReadBinding, settingsOf } from "./dispatcher.ts";

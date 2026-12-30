@@ -1,4 +1,4 @@
-import { preface } from "@ownmcp/protocol/interface";
+import { preface } from "@ownmcp.dev/protocol/interface";
 import { Clock, Duration, Effect, Schedule, Schema } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, InputEnded, OutputUnread } from "./errors.ts";

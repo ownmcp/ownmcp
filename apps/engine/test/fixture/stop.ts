@@ -8,7 +8,7 @@ import type { Generation } from "../../../../packages/browser/supervisor.ts";
 import { stations } from "../../../../packages/browser/test/chrome.ts";
 import { suspended } from "../../../../packages/browser/test/hold.ts";
 import type { Enrolled } from "../../src/accounts.ts";
-import type { Grant } from "@ownmcp/contracts/grant";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { AccountTurns } from "../../src/account-turns.ts";
 import { Connects } from "../../src/connect.ts";
 import { AccountLease } from "../../src/dispatch.ts";

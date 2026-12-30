@@ -1,7 +1,7 @@
-import type { ActionName, Input } from "@ownmcp/actions/registry";
-import type { Grant, Level, Registration } from "@ownmcp/contracts/grant";
-import type { Executor } from "@ownmcp/core/executor";
-import type { Registry } from "@ownmcp/front/server";
+import type { ActionName, Input } from "@ownmcp.dev/actions/registry";
+import type { Grant, Level, Registration } from "@ownmcp.dev/contracts/grant";
+import type { Executor } from "@ownmcp.dev/core/executor";
+import type { Registry } from "@ownmcp.dev/front/server";
 import { Context, Effect, Exit, Schema, Scope } from "effect";
 import { expect } from "bun:test";
 import type { OpenRoute, RouteDriver } from "../../src/daemon.ts";

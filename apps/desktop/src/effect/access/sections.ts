@@ -1,5 +1,5 @@
-import type { Level } from "@ownmcp/contracts/grant";
-import type { CurrentTool } from "@ownmcp/core/grant";
+import type { Level } from "@ownmcp.dev/contracts/grant";
+import type { CurrentTool } from "@ownmcp.dev/core/grant";
 import { type Account, type Action, allows, type Draft, levelOf, setLevels, stateOf } from "./draft.ts";
 
 type Effect = CurrentTool["effect"];

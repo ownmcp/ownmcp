@@ -1,4 +1,4 @@
-import type { Generation } from "@ownmcp/browser/supervisor";
+import type { Generation } from "@ownmcp.dev/browser/supervisor";
 import { Duration, Effect, Exit, PubSub, Schema } from "effect";
 import type { Instrument } from "../../src/lease.ts";
 

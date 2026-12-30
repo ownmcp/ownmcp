@@ -1,4 +1,4 @@
-import type { ToolResultError } from "@ownmcp/contracts/errors";
+import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { Schema } from "effect";
 
 export class ChromeRefused extends Schema.TaggedError<ChromeRefused>()("ChromeRefused", {

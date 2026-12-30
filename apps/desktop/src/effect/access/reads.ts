@@ -1,5 +1,5 @@
-import { CatalogError } from "@ownmcp/contracts/errors";
-import { AccountList, Grant, GrantAccess, IntegrationAction, type GrantSave, type Level, type Principal } from "@ownmcp/contracts/grant";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { AccountList, Grant, GrantAccess, IntegrationAction, type GrantSave, type Level, type Principal } from "@ownmcp.dev/contracts/grant";
 import { Effect, Result, Schema } from "effect";
 import type { Place } from "../catalog.ts";
 import { readLimits } from "../limits.ts";

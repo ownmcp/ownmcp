@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { Grant, Principal } from "@ownmcp/contracts/grant";
+import type { Grant, Principal } from "@ownmcp.dev/contracts/grant";
 import { Effect, Fiber, Layer } from "effect";
 import { connected } from "../test/actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";

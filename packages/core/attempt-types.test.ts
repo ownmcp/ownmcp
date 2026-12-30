@@ -1,5 +1,5 @@
 import type { Journal } from "./attempt.ts";
-import type { Principal } from "@ownmcp/contracts/grant";
+import type { Principal } from "@ownmcp.dev/contracts/grant";
 import type { Authority, Scope } from "./grant.ts";
 
 type Holds<T extends true> = T;

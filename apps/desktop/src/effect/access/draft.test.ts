@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Grant, Level } from "@ownmcp/contracts/grant";
+import type { Grant, Level } from "@ownmcp.dev/contracts/grant";
 import { type Account, type Action, cycle, type Draft, dirty, levelOf, mixedReason, payload, rebase, saveNote, setLevels, setNewAccounts, start, stateOf, toggle } from "./draft.ts";
 import { accounts, actions, alex, apply, consulting, entry, grantOf, inbox, label, people, sam, send } from "./fixture.ts";
 import { received } from "./reads.ts";

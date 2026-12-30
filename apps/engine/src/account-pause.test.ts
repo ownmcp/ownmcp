@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { Executor } from "@ownmcp/core/executor";
-import { clientList } from "@ownmcp/actions/registry";
+import type { Executor } from "@ownmcp.dev/core/executor";
+import { clientList } from "@ownmcp.dev/actions/registry";
 import { Effect, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureSite } from "../test/platform-engine.ts";

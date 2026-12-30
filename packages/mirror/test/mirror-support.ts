@@ -1,4 +1,4 @@
-import { dataFile, libraryFile } from "@ownmcp/icu/build";
+import { dataFile, libraryFile } from "@ownmcp.dev/icu/build";
 import { type Clock, Effect, Layer, type Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient, type SqlError } from "effect/sql";

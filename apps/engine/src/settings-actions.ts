@@ -1,9 +1,9 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { ActivityList, LimitChange, LimitSet, LimitShown, ScheduleChange, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
-import { grantDenied, managesAccount, registrationOf, type Resource, scopeOf } from "@ownmcp/core/grant";
-import { admit, type Classes, type OutsideSchedule, type Open, type Rule, type Schedule, windows } from "@ownmcp/core/schedule";
-import { type Actor, localOwner, type Off } from "@ownmcp/core/schedule-store";
-import { dataVersion, offsetAt, offsetChanges, supportedRange, type TimeOutOfRange, type TimeZone } from "@ownmcp/core/time";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { ActivityList, LimitChange, LimitSet, LimitShown, ScheduleChange, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp.dev/contracts/settings";
+import { grantDenied, managesAccount, registrationOf, type Resource, scopeOf } from "@ownmcp.dev/core/grant";
+import { admit, type Classes, type OutsideSchedule, type Open, type Rule, type Schedule, windows } from "@ownmcp.dev/core/schedule";
+import { type Actor, localOwner, type Off } from "@ownmcp.dev/core/schedule-store";
+import { dataVersion, offsetAt, offsetChanges, supportedRange, type TimeOutOfRange, type TimeZone } from "@ownmcp.dev/core/time";
 import { Clock, DateTime, Effect, Option, Result } from "effect";
 import type { SqlError } from "effect/sql";
 import { accountsRead } from "./accounts.ts";

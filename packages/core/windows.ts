@@ -1,4 +1,4 @@
-import type { Period } from "@ownmcp/contracts/settings";
+import type { Period } from "@ownmcp.dev/contracts/settings";
 import { Effect, Result } from "effect";
 import type { Budget, Window } from "./journal.ts";
 import { type Segment, segmentsOf, type ZoneReader, Zones } from "./schedule.ts";

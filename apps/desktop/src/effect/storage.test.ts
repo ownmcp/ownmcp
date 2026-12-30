@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Bytes, ReclaimReceipt, StorageShown } from "@ownmcp/contracts/storage";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Bytes, ReclaimReceipt, StorageShown } from "@ownmcp.dev/contracts/storage";
 import { Result } from "effect";
 import { isEmpty, noteOf, reclaimCalls, showsOther, sizeText, temporaryBytes, totalText } from "./storage.ts";
 

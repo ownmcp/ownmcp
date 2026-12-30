@@ -1,5 +1,5 @@
-import { type Node, parsed } from "@ownmcp/core/json-text";
-import type { Range } from "@ownmcp/core/redact";
+import { type Node, parsed } from "@ownmcp.dev/core/json-text";
+import type { Range } from "@ownmcp.dev/core/redact";
 
 export interface Part extends Range {
   readonly node?: Node;

@@ -1,12 +1,12 @@
 import { createHmac } from "node:crypto";
-import { accountLayout } from "@ownmcp/browser/profile";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { ReclaimReceipt, StorageShown } from "@ownmcp/contracts/storage";
-import type { Fence } from "@ownmcp/mirror/fence";
-import type { Handles } from "@ownmcp/mirror/lifetime";
-import { borrowedPages, inventory, type Item, selectedFrom, sharesOf, summed } from "@ownmcp/mirror/storage";
-import { installedRoots, storeName } from "@ownmcp/mirror/storage-doctor";
-import { type Admit, makeReclaimer } from "@ownmcp/mirror/storage-reclaim";
+import { accountLayout } from "@ownmcp.dev/browser/profile";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { ReclaimReceipt, StorageShown } from "@ownmcp.dev/contracts/storage";
+import type { Fence } from "@ownmcp.dev/mirror/fence";
+import type { Handles } from "@ownmcp.dev/mirror/lifetime";
+import { borrowedPages, inventory, type Item, selectedFrom, sharesOf, summed } from "@ownmcp.dev/mirror/storage";
+import { installedRoots, storeName } from "@ownmcp.dev/mirror/storage-doctor";
+import { type Admit, makeReclaimer } from "@ownmcp.dev/mirror/storage-reclaim";
 import { Effect } from "effect";
 
 export interface StorageLayout {

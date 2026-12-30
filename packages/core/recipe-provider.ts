@@ -1,6 +1,6 @@
-import type { ToolResultError } from "@ownmcp/contracts/errors";
-import type { RowAttribution } from "@ownmcp/contracts/result";
-import { spentClasses, type ToolSummary } from "@ownmcp/format/summary";
+import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
+import type { RowAttribution } from "@ownmcp.dev/contracts/result";
+import { spentClasses, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Effect, Result, type Schema } from "effect";
 import { listPaged, listThenDetail, lookupThenRead, type Role, type SessionExecutor, single, tokenThenWrite, type WriteRole } from "./executor.ts";
 import type { Admission, RoleReservation, SpentClasses } from "./journal.ts";

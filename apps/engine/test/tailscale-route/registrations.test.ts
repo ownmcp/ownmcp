@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Grant, GrantSave, Level, Registration } from "@ownmcp/contracts/grant";
-import { authorize, type CurrentTool, type Resource } from "@ownmcp/core/grant";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Grant, GrantSave, Level, Registration } from "@ownmcp.dev/contracts/grant";
+import { authorize, type CurrentTool, type Resource } from "@ownmcp.dev/core/grant";
 import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope } from "effect";
 import { type Client, connected } from "../actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../admission-seams.ts";

@@ -1,5 +1,5 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { type ActivityChange, LimitKey } from "@ownmcp/contracts/settings";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { type ActivityChange, LimitKey } from "@ownmcp.dev/contracts/settings";
 import { Effect, Result, Schema } from "effect";
 import { engine } from "$lib/shell.ts";
 import { activityCopy, type Names } from "./activity-copy.ts";

@@ -1,9 +1,9 @@
-import { connect, connectCaller } from "@ownmcp/actions/client";
-import { type ActionServices, actions, type Declared, revisionReadOf, wholeWrite } from "@ownmcp/actions/registry";
-import { Face, faceHeader } from "@ownmcp/contracts/device-activity";
-import { CatalogError, invalidInputFor } from "@ownmcp/contracts/errors";
-import { said } from "@ownmcp/core/log";
-import { preface } from "@ownmcp/protocol/interface";
+import { connect, connectCaller } from "@ownmcp.dev/actions/client";
+import { type ActionServices, actions, type Declared, revisionReadOf, wholeWrite } from "@ownmcp.dev/actions/registry";
+import { Face, faceHeader } from "@ownmcp.dev/contracts/device-activity";
+import { CatalogError, invalidInputFor } from "@ownmcp.dev/contracts/errors";
+import { said } from "@ownmcp.dev/core/log";
+import { preface } from "@ownmcp.dev/protocol/interface";
 import { Cause, Context, Deferred, Effect, ErrorReporter, Layer, Option, Schema, Stream } from "effect";
 import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import { NetAddress } from "effect/net";

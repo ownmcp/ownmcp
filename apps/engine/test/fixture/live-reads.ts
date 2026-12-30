@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { Generation } from "@ownmcp/browser/supervisor";
+import type { Generation } from "@ownmcp.dev/browser/supervisor";
 import { Effect, Layer, Logger, ManagedRuntime, PubSub, type Schema } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import { removeOnceReleased } from "../../../../packages/browser/test/removal.ts";

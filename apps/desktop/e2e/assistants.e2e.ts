@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import type { AccountState, Grant } from "@ownmcp/contracts/grant";
+import type { AccountState, Grant } from "@ownmcp.dev/contracts/grant";
 import { readFile } from "node:fs/promises";
 import { enter, reread } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";

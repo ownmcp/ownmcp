@@ -1,4 +1,4 @@
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Clock, Effect, Option } from "effect";
 import type { RecipeChanges, RecipeFollower } from "../src/recipe-changes.ts";
 import { siteRecipeWith } from "./edited-recipe.ts";

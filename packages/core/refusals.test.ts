@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { errorMeta, type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
+import { errorMeta, type ToolResultError, toToolResult } from "@ownmcp.dev/contracts/errors";
 import { CeilingReached, ConnectionReplaced, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { CoolingDown, IntentConflict, LimitReached, RepeatInvalid, ShareExpired } from "./journal.ts";
 import { catalogErrorOf, outcomeErrorOf } from "./refusals.ts";

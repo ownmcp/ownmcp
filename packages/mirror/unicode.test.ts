@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { dataFile, libraryFile } from "@ownmcp/icu/build";
-import { libraryName, pinned } from "@ownmcp/icu";
+import { dataFile, libraryFile } from "@ownmcp.dev/icu/build";
+import { libraryName, pinned } from "@ownmcp.dev/icu";
 import { Cause, Effect, Exit } from "effect";
 import { scratch } from "./test/support.ts";
 import { createHash } from "node:crypto";

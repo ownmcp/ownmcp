@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import { actionCommands } from "@ownmcp/actions/cli";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import { actionCommands } from "@ownmcp.dev/actions/cli";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect, Layer, Schema } from "effect";
 import type { Rpc } from "effect/rpc";
 import { toolOf } from "../src/actions.ts";

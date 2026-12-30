@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { launchOf, type LocalClient } from "@ownmcp/actions/clients";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { AccountState } from "@ownmcp/contracts/grant";
+import { launchOf, type LocalClient } from "@ownmcp.dev/actions/clients";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { Effect, Layer, Option, Result, type Scope } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform, mirrorIn } from "../test/admission-seams.ts";

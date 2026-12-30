@@ -1,4 +1,4 @@
-import { pointerOf } from "@ownmcp/contracts/errors";
+import { pointerOf } from "@ownmcp.dev/contracts/errors";
 import { Result } from "effect";
 import { type CompiledOperation, type CompiledRecipe, contracts, type Refusals, rolesOf, type Tool } from "./document.ts";
 import { type AuthorSchema, importAuthorSchema, type Refusal, type Role } from "./profile.ts";

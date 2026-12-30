@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { RegistryShown } from "@ownmcp/contracts/grant";
+import { RegistryShown } from "@ownmcp.dev/contracts/grant";
 import { Schema } from "effect";
 import { onFinish, row, run, script, until, verdict } from "./harness.ts";
 import { endAll, launch, shown, type Target, targets } from "./installed-targets.ts";

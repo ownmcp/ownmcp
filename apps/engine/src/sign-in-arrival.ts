@@ -1,5 +1,5 @@
-import type { Cooldown } from "@ownmcp/core/executor";
-import { addressErrorOf, type RecipeDocument } from "@ownmcp/format/document";
+import type { Cooldown } from "@ownmcp.dev/core/executor";
+import { addressErrorOf, type RecipeDocument } from "@ownmcp.dev/format/document";
 import { Clock, Duration, Effect, Latch } from "effect";
 import type { SignInRefusal, SignInReport, WindowEnd } from "./dispatch.ts";
 

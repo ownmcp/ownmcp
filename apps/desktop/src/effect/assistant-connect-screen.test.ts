@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Detected, Registration } from "@ownmcp/actions/clients";
+import type { Detected, Registration } from "@ownmcp.dev/actions/clients";
 import { DateTime } from "effect";
 import type { Connection } from "./assistant-connect-run.ts";
 import { rowsIn, screenOf, type Seen } from "./assistant-connect-screen.ts";

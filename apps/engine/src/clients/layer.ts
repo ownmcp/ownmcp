@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { type LocalClient, type Operation, qualifiedBuilds, type QualifiedOperation, type Signal, type System, unknownFilesystem } from "@ownmcp/actions/clients";
-import { qualifiedOperations } from "@ownmcp/actions/qualified";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { classOf } from "@ownmcp/core/log";
+import { type LocalClient, type Operation, qualifiedBuilds, type QualifiedOperation, type Signal, type System, unknownFilesystem } from "@ownmcp.dev/actions/clients";
+import { qualifiedOperations } from "@ownmcp.dev/actions/qualified";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { classOf } from "@ownmcp.dev/core/log";
 import { Cause, Duration, Effect, Exit, Layer, Option, Scope, SynchronizedRef } from "effect";
 import { stdioBeside } from "../status.ts";
 import { system } from "../system.ts";

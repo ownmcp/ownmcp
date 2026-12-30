@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { preface } from "@ownmcp/protocol/interface";
+import { preface } from "@ownmcp.dev/protocol/interface";
 import { Effect, Fiber, Layer, Option, Schema } from "effect";
 import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";
 import { installation, own } from "../test/own-installation.ts";

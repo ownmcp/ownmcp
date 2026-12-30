@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { Carrier, CarrierUnavailable, layerInstalled } from "@ownmcp/mirror/carrier";
-import { type CredentialRef, Credentials, keyFor, layerFor } from "@ownmcp/mirror/credential";
-import { type Migrations, open, StoreRefused, type StoreOptions } from "@ownmcp/mirror/store";
+import { Carrier, CarrierUnavailable, layerInstalled } from "@ownmcp.dev/mirror/carrier";
+import { type CredentialRef, Credentials, keyFor, layerFor } from "@ownmcp.dev/mirror/credential";
+import { type Migrations, open, StoreRefused, type StoreOptions } from "@ownmcp.dev/mirror/store";
 import { Console, Effect, Layer, Schema } from "effect";
 import { Argument, Command } from "effect/cli";
 import { Reactivity } from "effect/reactivity";

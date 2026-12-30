@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIPv4, isIPv6 } from "node:net";
 import path from "node:path";
-import { establish, memoryCustodian, redact } from "@ownmcp/core/redact";
+import { establish, memoryCustodian, redact } from "@ownmcp.dev/core/redact";
 import { Effect, Schema } from "effect";
 
 export type Layer = "L1" | "L2";

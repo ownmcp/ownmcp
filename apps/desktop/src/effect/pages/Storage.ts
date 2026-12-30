@@ -1,5 +1,5 @@
-import { AccountList } from "@ownmcp/contracts/grant";
-import { StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
+import { AccountList } from "@ownmcp.dev/contracts/grant";
+import { StorageReclaim, StorageShown } from "@ownmcp.dev/contracts/storage";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";

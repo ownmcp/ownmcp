@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/browser",
+  "name": "@ownmcp.dev/browser",
   "version": "0.0.0",
   "private": true,
   "license": "Elastic-2.0",
@@ -20,12 +20,12 @@
     "./windows": "./windows.ts"
   },
   "dependencies": {
-    "@ownmcp/contracts": "workspace:*",
-    "@ownmcp/core": "workspace:*",
+    "@ownmcp.dev/contracts": "workspace:*",
+    "@ownmcp.dev/core": "workspace:*",
     "effect": "4.2.0"
   },
   "devDependencies": {
     "@effect/platform-bun": "4.2.0",
-    "@ownmcp/fixture-site": "workspace:*"
+    "@ownmcp.dev/fixture-site": "workspace:*"
   }
 }

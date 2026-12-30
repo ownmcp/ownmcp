@@ -1,4 +1,4 @@
-import { type Custodian, establish, memoryCustodian, redact } from "@ownmcp/core/redact";
+import { type Custodian, establish, memoryCustodian, redact } from "@ownmcp.dev/core/redact";
 import { Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Schema, type Scope as Lifetime, Semaphore } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import { frameBudget } from "../framing.ts";

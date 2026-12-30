@@ -1,4 +1,4 @@
-import { ProfileId } from "@ownmcp/contracts/profile";
+import { ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Schema } from "effect";
 
 export const systems = ["darwin", "linux", "win32"] as const;

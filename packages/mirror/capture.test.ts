@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { RedactedJson, RedactedText } from "@ownmcp/core/redact";
-import type { Connection, Statement } from "@ownmcp/sqlcipher";
+import type { RedactedJson, RedactedText } from "@ownmcp.dev/core/redact";
+import type { Connection, Statement } from "@ownmcp.dev/sqlcipher";
 import { Effect, Exit, Fiber, Layer, Option, Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";

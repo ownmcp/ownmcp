@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { accountLayout } from "@ownmcp/browser/profile";
-import { WritePage } from "@ownmcp/contracts/attempt";
-import { AccountList } from "@ownmcp/contracts/grant";
+import { accountLayout } from "@ownmcp.dev/browser/profile";
+import { WritePage } from "@ownmcp.dev/contracts/attempt";
+import { AccountList } from "@ownmcp.dev/contracts/grant";
 import { Effect, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureSite, integration } from "../test/platform-engine.ts";

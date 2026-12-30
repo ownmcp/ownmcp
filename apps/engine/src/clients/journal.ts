@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import fs from "node:fs";
 import path from "node:path";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { fullOf } from "@ownmcp/mirror/storage-authority";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { fullOf } from "@ownmcp.dev/mirror/storage-authority";
 import { Effect, type Scope } from "effect";
 import { system } from "../system.ts";
 import { daclOf, othersIn } from "../windows/acl.ts";

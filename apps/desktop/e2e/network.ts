@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { nextStepsOn, type RouteShown, type RouteState, stepCommands } from "@ownmcp/contracts/tailscale";
+import { nextStepsOn, type RouteShown, type RouteState, stepCommands } from "@ownmcp.dev/contracts/tailscale";
 import { running } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 

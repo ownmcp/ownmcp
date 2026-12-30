@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
-import type { AccountState } from "@ownmcp/contracts/grant";
-import type { CheckedStore } from "@ownmcp/contracts/storage";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
+import type { CheckedStore } from "@ownmcp.dev/contracts/storage";
 import { account, closeSlowly, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
 import { expect, resize, running, settle, test } from "./fixture.ts";
 import { schedules } from "./schedules.ts";

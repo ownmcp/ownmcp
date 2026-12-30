@@ -1,5 +1,5 @@
-import { ClassResult, DataClass, DataDeletion } from "@ownmcp/contracts/account-data";
-import { CatalogError } from "@ownmcp/contracts/errors";
+import { ClassResult, DataClass, DataDeletion } from "@ownmcp.dev/contracts/account-data";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { engine } from "$lib/shell.ts";

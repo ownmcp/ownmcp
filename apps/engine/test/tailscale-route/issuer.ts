@@ -1,4 +1,4 @@
-import type { Registration } from "@ownmcp/contracts/grant";
+import type { Registration } from "@ownmcp.dev/contracts/grant";
 import { Clock, Effect, Exit, Layer, Logger, Scope } from "effect";
 import { type AccessEnd, type Issuer, makeIssuer, type OnEnd } from "../../src/tailscale-route/issuer/issuer.ts";
 import type { Exchange, OwnerBinding, Started } from "../../src/tailscale-route/issuer/rows.ts";

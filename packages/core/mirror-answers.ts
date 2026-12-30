@@ -1,4 +1,4 @@
-import type { Attribution } from "@ownmcp/contracts/result";
+import type { Attribution } from "@ownmcp.dev/contracts/result";
 import { Context, type Effect, Option, type Schema } from "effect";
 
 export type EntityRef = { readonly entity: string; readonly key: (input: Schema.Json) => string };

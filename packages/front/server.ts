@@ -1,10 +1,10 @@
-import { controlProperties, splitControls } from "@ownmcp/contracts/controls";
-import { invalidInputFor, toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
-import type { Catalog, Tools } from "@ownmcp/core/catalog";
-import { describe } from "@ownmcp/core/describe";
-import type { Dispatched, Dispatcher } from "@ownmcp/core/dispatcher";
-import { Said, said } from "@ownmcp/core/log";
-import { isJournaled, type Meta, outputOf, type ToolDefinition, uriOf, type View } from "@ownmcp/core/tool";
+import { controlProperties, splitControls } from "@ownmcp.dev/contracts/controls";
+import { invalidInputFor, toToolResult, type ToolResultError } from "@ownmcp.dev/contracts/errors";
+import type { Catalog, Tools } from "@ownmcp.dev/core/catalog";
+import { describe } from "@ownmcp.dev/core/describe";
+import type { Dispatched, Dispatcher } from "@ownmcp.dev/core/dispatcher";
+import { Said, said } from "@ownmcp.dev/core/log";
+import { isJournaled, type Meta, outputOf, type ToolDefinition, uriOf, type View } from "@ownmcp.dev/core/tool";
 import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { type HttpServerError, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";

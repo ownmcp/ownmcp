@@ -1,8 +1,8 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { AccountList, IntegrationAction, IntegrationActions, IntegrationActionsRequest, IntegrationList } from "@ownmcp/contracts/grant";
-import { resourceLevel } from "@ownmcp/core/grant";
-import { said } from "@ownmcp/core/log";
-import { summarize, type ToolSummary } from "@ownmcp/format/summary";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { AccountList, IntegrationAction, IntegrationActions, IntegrationActionsRequest, IntegrationList } from "@ownmcp.dev/contracts/grant";
+import { resourceLevel } from "@ownmcp.dev/core/grant";
+import { said } from "@ownmcp.dev/core/log";
+import { summarize, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Effect, Option, Order, Result } from "effect";
 import { Installed, type Known } from "./accounts.ts";
 import { Connects } from "./connect.ts";

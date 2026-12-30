@@ -1,6 +1,6 @@
-import { ClientProfile } from "@ownmcp/actions/registry";
-import { CatalogError } from "@ownmcp/contracts/errors";
-import { GrantAccess, GrantSave, type IntegrationAction, LocalPrincipal } from "@ownmcp/contracts/grant";
+import { ClientProfile } from "@ownmcp.dev/actions/registry";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { GrantAccess, GrantSave, type IntegrationAction, LocalPrincipal } from "@ownmcp.dev/contracts/grant";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { SessionRequest } from "@ownmcp/core/executor";
+import type { SessionRequest } from "@ownmcp.dev/core/executor";
 import { Effect } from "effect";
 import { fixtureSite, json } from "./platform-engine.ts";
 
