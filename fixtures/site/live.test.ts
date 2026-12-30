@@ -100,6 +100,28 @@ describe("fixture site live connections", () => {
     }
   });
 
+  test("changes the sessions, the replay and the numbers of the account that the test names alone", async () => {
+    const { site, run, close } = await startSite();
+    try {
+      for (let made = 0; made < 3; made += 1) await run(site.live.append("b"));
+      await run(site.live.nameResumeAddress("a", "wss://gateway.invalid"));
+      const { gateway } = await openAll(site.transportOrigin, "b");
+      for (const direct of [site.live.askToReconnect("a"), site.live.endSession("a", false), site.live.keepLatest("a", 1, "answered"), site.live.redirectNext("a"), site.live.skipNumber("a")]) await run(direct);
+      await run(site.live.append("b"));
+      const payloads = (await gateway.count(3)).map(({ payload }) => JSON.parse(payload.toString("utf8")));
+      expect(payloads.map(({ op, s }) => ({ op, s }))).toEqual([{ op: 10, s: null }, { op: 0, s: 1 }, { op: 0, s: 2 }]);
+      expect(payloads[1].d.resume_gateway_url).toBe(`${site.transportOrigin.replace("http", "ws")}/gateway`);
+
+      const { cookie } = await signIn(site.transportOrigin, "b");
+      const replay = await openEvents(site.transportOrigin, "/api/events?after=0", { cookie });
+      expect(replay.status).toBe(200);
+      await replay.holds("id: 4\n");
+      expect([...replay.text().matchAll(/^id: (\d+)$/gmu)].map(([, number]) => Number(number))).toEqual([1, 2, 3, 4]);
+    } finally {
+      await close();
+    }
+  });
+
   test("forgets a connection that the client closes, and sends nothing more to it", async () => {
     const { site, run, close } = await startSite();
     try {
