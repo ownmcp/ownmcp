@@ -5,7 +5,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { known as knowns } from "../accounts.ts";
 import { type ClockStyle, dayText, deviceClock, edgeBelow, groupsOf, isBelow, orderOf, type Place, timeText } from "../activity.ts";
-import { activityCopy } from "../activity-copy.ts";
+import { activityCopy, aroundName } from "../activity-copy.ts";
 import { Depth, Known, readActivity, type Row, settingsOf } from "../activity-reads.ts";
 import { outOfDateText, restore, RestoreEnd, Undo } from "../activity-restore.ts";
 import { places } from "../catalog.ts";
@@ -57,7 +57,7 @@ const Model = Schema.Struct({
   needs: Schema.Array(Need),
   restoring: Schema.NullOr(Schema.Struct({ key: Schema.String, change: Schema.String })),
   end: Schema.NullOr(RestoreEnd),
-  note: Schema.NullOr(Schema.Struct({ key: Schema.String, text: Schema.String })),
+  note: Schema.NullOr(Schema.Struct({ key: Schema.String, text: Schema.String, named: Schema.NullOr(Schema.String) })),
 });
 
 type Model = typeof Model.Type;
@@ -120,15 +120,21 @@ const noteOf = (row: Row, known: Known, { kind, text }: RestoreEnd, now: number)
   switch (kind) {
     case "changed": {
       const clock = deviceClock();
-      return outOfDateText(row, row.account === null ? [] : (known.sources[settingsOf(row.account)]?.entries ?? []), callerIn(known), (at) => activityCopy.outOfDate.moment(dayText(at, now, clock), timeText(at, clock)));
+      const { text: said, caller } = outOfDateText(row, row.account === null ? [] : (known.sources[settingsOf(row.account)]?.entries ?? []), callerIn(known), (at) => activityCopy.outOfDate.moment(dayText(at, now, clock), timeText(at, clock)));
+      return { text: said, named: caller === null ? null : (known.callers[caller]?.named ?? null) };
     }
     case "tooHigh":
-      return activityCopy.outOfDate.tooHigh;
+      return { text: activityCopy.outOfDate.tooHigh, named: null };
     case "disconnected":
-      return activityCopy.outOfDate.disconnected;
+      return { text: activityCopy.outOfDate.disconnected, named: null };
     default:
-      return text;
+      return text === null ? null : { text, named: null };
   }
+};
+
+const worded = <Msg>(h: Html.H<Msg>, text: string, named: string | null) => {
+  const parts = aroundName(text, named);
+  return parts === null ? [text] : [parts.before, h.bdi.children(parts.named), parts.after];
 };
 
 const undoIn = ({ accounts }: Known, { account, setting }: Row) => (account !== null && accounts[account]?.connected === true ? (setting?.undo ?? null) : null);
@@ -198,8 +204,8 @@ export const ActivityNoDeps = Html.component({
         const kept = joined(model.known, known);
         const order = orderOf(sourcesIn(kept));
         const pressed = model.again || model.end === null ? undefined : order.entries.find(({ entry, place }) => keyOf(place, entry) === model.restoring?.key);
-        const text = pressed === undefined || model.end === null ? null : noteOf(pressed.entry, kept, model.end, at);
-        const ended = model.again || model.end === null ? {} : { restoring: null, end: null, note: pressed === undefined || text === null ? null : { key: keyOf(pressed.place, pressed.entry), text } };
+        const said = pressed === undefined || model.end === null ? null : noteOf(pressed.entry, kept, model.end, at);
+        const ended = model.again || model.end === null ? {} : { restoring: null, end: null, note: pressed === undefined || said === null ? null : { key: keyOf(pressed.place, pressed.entry), ...said } };
         const evolved = $.evolve({ known: kept, now: at, reading: model.again, again: false, earlier: false, failure: null, ...ended });
         const settled = model.again ? evolved.run(ReadActivity.make({ depths: depthsIn(kept), further: null, only: $.props.account })) : evolved;
         const restored = pressed === undefined || model.end?.kind === "changed" ? undefined : order.entries.find(({ entry }) => entry.setting?.reverses === model.restoring?.change);
@@ -258,7 +264,9 @@ export const ActivityNoDeps = Html.component({
         return h.section.key(rows.map((row) => keys.get(row)).at(-1) ?? caller).attr("data-part", "group").class("flex flex-col gap-2").children(
           h.h2.class("text-muted-foreground flex items-center gap-2 text-xs leading-4 font-medium").children(
             assistant === undefined ? Icon(h, UserIcon, { class: "size-3.5" }) : ProgramLogo(h, assistant, { tile: "size-3.5 rounded-none bg-transparent", logo: "size-3.5 bg-muted-foreground" }),
-            `${assistant?.name ?? activityCopy.you}, ${day}`,
+            ...(assistant === undefined || assistant.named === null
+              ? [`${assistant?.name ?? activityCopy.you}, ${day}`]
+              : [h.span.class("flex min-w-0").children(h.span.class("truncate").children(...worded(h, assistant.name, assistant.named)), h.span.class("shrink-0 whitespace-pre").children(`, ${day}`))]),
           ),
           h.ul.attr("role", "list").class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
             rows.map((row) => {
@@ -270,9 +278,9 @@ export const ActivityNoDeps = Html.component({
                 h.span.class("flex min-h-5 items-center self-center max-md:self-start").children(iconOf(h, row, known.sites)),
                 h.div.class("flex min-h-8 min-w-0 items-center justify-between gap-3 max-md:min-h-5 max-md:flex-col max-md:items-start max-md:gap-1").children(
                   h.div.class("min-w-0").children(
-                    h.p.class("text-sm leading-5 text-pretty wrap-break-word").children(row.sentence),
+                    h.p.class("text-sm leading-5 text-pretty wrap-break-word").children(...worded(h, row.sentence, row.named)),
                     account === null && severalOf(known, row) ? h.p.class("text-muted-foreground text-xs leading-4 wrap-break-word").children(accountText(row, known)) : null,
-                    note?.key === key ? h.p.attr("role", "status").class("text-muted-foreground mt-1 text-xs leading-4 text-pretty wrap-break-word").children(note.text) : null,
+                    note?.key === key ? h.p.attr("role", "status").class("text-muted-foreground mt-1 text-xs leading-4 text-pretty wrap-break-word").children(...worded(h, note.text, note.named)) : null,
                   ),
                   row.word === null ? null : h.span.class("shrink-0 text-sm leading-5 font-medium whitespace-nowrap").children(row.word),
                   undo === null
