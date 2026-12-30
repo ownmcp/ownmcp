@@ -592,6 +592,16 @@ describe("a gap of a source", () => {
     });
   });
 
+  test("a gap that names no kind reaches a caller for any kind", async () => {
+    const outcome = await onLog(({ mirror, read: reading }) =>
+      Effect.gen(function* () {
+        yield* mirror.commit(batch([], { gaps: [gap("1", "2", { kinds: [] })] }));
+        return [yield* newsOf(reading), yield* newsOf(reading, 0, ["person"])].map((lines) => lines.map((line) => line.trim()));
+      }),
+    );
+    expect(outcome).toEqual([["1 gap 1-2 -"], ["1 gap 1-2 -"]]);
+  });
+
   test("a caller for people alone gets no gap of messages, and one for messages gets it", async () => {
     const outcome = await onLog(({ mirror, read: reading }) =>
       Effect.gen(function* () {

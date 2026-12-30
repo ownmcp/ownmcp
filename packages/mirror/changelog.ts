@@ -301,7 +301,7 @@ export const changes = (
         ...updated.filter(({ sequence, kind }) => !own.has(sequence) && open(kind)).map(({ time, ...row }): ChangeItem => ({ _tag: "updated", time, ...itemOf(row) })),
         ...gaps.flatMap((gap): ReadonlyArray<ChangeItem> => {
           const named: ReadonlyArray<string> = JSON.parse(gap.kinds);
-          return named.some(open) ? [{ _tag: "gap", ...gap, kinds: named }] : [];
+          return named.length === 0 || named.some(open) ? [{ _tag: "gap", ...gap, kinds: named }] : [];
         }),
       ];
       const within = found.filter(({ sequence }) => sequence <= examined).toSorted((left, right) => left.sequence - right.sequence);
