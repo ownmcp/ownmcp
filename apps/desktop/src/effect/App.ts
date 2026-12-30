@@ -20,6 +20,7 @@ import { listCatalog, listedIn, places } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
 import { inNeed, Target, unread } from "./connecting.ts";
 import { AccountPageMenu, Entry as AccountEntry, Offer } from "./deletion.ts";
+import { deletedLast } from "./deletion-run.ts";
 import { AtSignIcon, HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
 import { focusUnlessHeld, KeepFocus } from "./keep-focus.ts";
 import { Account } from "./pages/Account.ts";
@@ -103,6 +104,7 @@ const AppMessage = UiSchema.TaggedEnum({
   AskedRemove: {},
   DismissedRemove: {},
   EndedRemove: {},
+  DeletedAccount: { account: Schema.String },
   ChangedDisconnections: { disconnections: Schema.Array(Running) },
 });
 
@@ -138,9 +140,20 @@ class LeaveUnknownAccount extends Command.Service<LeaveUnknownAccount>()("ownmcp
         const absent = !(listed ?? []).some((held) => held.selector === selector);
         if (Result.isFailure(read) && absent) yield* change((held) => unread(held, read.failure));
         const unknown = Result.isSuccess(read) && absent;
-        const leaves = unknown && pathOf(router.location().url) === AppRoute.Account.href({ params: { selector } });
+        const leaves = unknown && isAt(router.location().url, selector);
         if (leaves) yield* router.navigate(AppRoute.Accounts.href(), { replace: true });
         return leaves;
+      }),
+    ),
+  );
+}
+
+class LeaveDeletedAccount extends Command.Service<LeaveDeletedAccount>()("ownmcp/LeaveDeletedAccount", { args: { selector: Schema.String }, success: Schema.Boolean }) {
+  static readonly layer = this.toLayer(
+    Effect.map(Router.Router, (router) => ({ selector }: { readonly selector: string }) =>
+      Effect.suspend(() => {
+        const leaves = isAt(router.location().url, selector);
+        return leaves ? Effect.as(router.navigate(AppRoute.Accounts.href(), { replace: true }), true) : Effect.succeed(false);
       }),
     ),
   );
@@ -161,6 +174,8 @@ const pathOf = (location: string) => {
   const at = location.indexOf("?");
   return at < 0 ? location : location.slice(0, at);
 };
+
+const isAt = (location: string, selector: string) => pathOf(location) === AppRoute.Account.href({ params: { selector } });
 
 const rendered = () => page()?.["location"] ?? "";
 
@@ -423,6 +438,7 @@ export const App = Html.component({
       AskedRemove: () => $.evolve({ asksToRemove: true }),
       DismissedRemove: () => $.evolve({ asksToRemove: false }),
       EndedRemove: () => $.evolve({ asksToRemove: false }).run(Navigate.make({ href: AppRoute.Assistants.href(), replace: true }).pipe(Command.asNoop)),
+      DeletedAccount: ({ account }) => $.evolve({}).run(LeaveDeletedAccount.make({ selector: account }).pipe(Command.asNoop)),
       ChangedDisconnections: ({ disconnections }) => $.evolve({ disconnections }),
     });
   },
@@ -433,6 +449,7 @@ export const App = Html.component({
     Subscription.make("device", Stream.fromEffect(Effect.map(Effect.promise(() => deviceName().catch(() => "")), (name) => AppMessage.NamedDevice({ name })))),
     Subscription.make("engine", Stream.map(enginePhases, (phase) => AppMessage.ChangedEngine({ phase }))),
     Subscription.make("connecting", Stream.map(connectionChanges, (connection) => AppMessage.ChangedConnection({ connecting: connection?.step === "connecting" }))),
+    Subscription.make("deleted", Stream.flatMap(deletedLast, (deleted) => (deleted === null ? Stream.empty : Stream.succeed(AppMessage.DeletedAccount({ account: deleted.account }))))),
     Subscription.make("disconnections", Stream.map(disconnections, (disconnections) => AppMessage.ChangedDisconnections({ disconnections }))),
   ],
   head: ({ model }) => [Head.titleTemplate((title) => `${title} - OwnMCP`), Head.title(titleOf(model.route, model.location, model.assistant)), HtmlHead.lang("en")],
@@ -640,4 +657,4 @@ export const App = Html.component({
       },
     });
   },
-}).pipe(Component.provide([ConnectAssistant.layer, ForgetDisconnection.layer, KeepFocus.layer, SaveView.layer, Navigate.layer, LeaveUnknownAccount.layer]));
+}).pipe(Component.provide([ConnectAssistant.layer, ForgetDisconnection.layer, KeepFocus.layer, SaveView.layer, Navigate.layer, LeaveDeletedAccount.layer, LeaveUnknownAccount.layer]));
