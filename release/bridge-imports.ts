@@ -7,7 +7,7 @@ import { Schema } from "effect";
 import ts from "typescript";
 import { replacedByBun } from "../apps/engine/src/bridge/replaced.ts";
 
-export const knownKinds = ["import() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "node:child_process", "node:cluster", "bun:ffi", "dlopen", "loadExtension", "execve", "Bun", "BUN_BE_BUN", "BUN_OPTIONS", "a syntax error"] as const;
+export const knownKinds = ["import() of a computed name", "require() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "node:child_process", "node:cluster", "bun:ffi", "dlopen", "loadExtension", "execve", "Bun", "BUN_BE_BUN", "BUN_OPTIONS", "a syntax error"] as const;
 type KnownKind = (typeof knownKinds)[number];
 
 export const KnownPlace = Schema.Struct({ file: Schema.NonEmptyString, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), kind: Schema.Literals(knownKinds), places: Schema.Int.check(Schema.isGreaterThan(0)) });
@@ -69,9 +69,36 @@ const dangerOfBun = (node: ts.Node): KnownKind | undefined => {
   return member === undefined || escaping.includes(member) ? "Bun" : undefined;
 };
 
+const loaders = ["require", "getBuiltinModule"];
+
+const isLiteralCall = (callee: ts.Node) => {
+  const { parent } = callee;
+  return ts.isCallExpression(parent) && parent.expression === callee && parent.arguments[0] !== undefined && ts.isStringLiteralLike(parent.arguments[0]);
+};
+
+const isDeclared = (node: ts.Node) => {
+  const { parent } = node;
+  if (ts.isBindingElement(parent) || ts.isImportSpecifier(parent)) return parent.name === node && parent.propertyName === undefined;
+  return (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isFunctionDeclaration(parent)) && parent.name === node;
+};
+
+const isMadeRequire = (callee: ts.Node) => {
+  const call = callee.parent;
+  if (!ts.isCallExpression(call) || call.expression !== callee) return false;
+  return isLiteralCall(call) || (ts.isVariableDeclaration(call.parent) && ts.isIdentifier(call.parent.name) && call.parent.name.text === "require");
+};
+
+const hidesItsName = (node: ts.Node) => {
+  const name = nameIn(node);
+  if (name === undefined || (name !== "createRequire" && !loaders.includes(name)) || isDeclared(node)) return false;
+  const whole = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;
+  if (name === "createRequire") return !isMadeRequire(whole);
+  return !isLiteralCall(whole) && !ts.isTypeOfExpression(whole.parent) && !readsTruth(whole) && memberOf(whole.parent) !== "resolve";
+};
+
 const isImportCall = (callee: ts.Expression) => {
   const member = memberOf(callee);
-  return member === undefined || member === "require" || member === "getBuiltinModule";
+  return member === undefined || loaders.includes(member);
 };
 
 const isImported = (node: ts.StringLiteralLike) => ts.isImportDeclaration(node.parent) || ts.isExportDeclaration(node.parent) || (ts.isCallExpression(node.parent) && node.parent.arguments[0] === node && isImportCall(node.parent.expression));
@@ -86,6 +113,7 @@ const dangerIn = (node: ts.Node): KnownKind | undefined => {
   if (ts.isStringLiteralLike(node)) return dangerOfText(node);
   const ofBun = dangerOfBun(node);
   if (ofBun !== undefined) return ofBun;
+  if (hidesItsName(node)) return "require() of a computed name";
   if (memberOf(node) === "loadExtension") return "loadExtension";
   if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && memberOf(node.expression) === "constructor") return "Function";
   const name = nameIn(node);
