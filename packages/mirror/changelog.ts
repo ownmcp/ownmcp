@@ -189,7 +189,7 @@ const outcomeOf = (known: Known | undefined, source: string, change: Change): Ou
   const order = orderOf(known, source, change.revision);
   if (order === undefined ? change.removed || (known.removedAt === null && change.arrivedAt >= known.revision) : order > 0) return "replaced";
   if (sameContent(known, change)) return "same";
-  if (order !== 0 || known.removedAt !== null) return "older";
+  if (order !== 0 || known.removedAt !== null || change.arrivedAt < known.revision) return "older";
   return change.removed ? "contradicted" : filled(known, change);
 };
 

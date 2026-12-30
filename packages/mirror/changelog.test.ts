@@ -740,6 +740,18 @@ describe("which change is newer", () => {
     ]);
   });
 
+  test("a revision that comes again after a page leaves the body of the page, without a conflict", async () => {
+    const [less, more] = ['{"a":1}', '{"a":1,"b":2}'];
+    const again = (body: string | null): Write => (mirror) => Effect.map(mirror.commit(batch([change(body, { at: 10, revision: revised(3) })])), (committed) => verdictsOf(committed).join());
+    const named = (name: string): Write => says(name, more, { at: 10, revision: revised(3) });
+    expect([await after(again(more), page(20, less), again(more)), await after(again(less), page(20, '{"a":2}'), again(less)), await after(named("s1"), page(20, less), named("s2")), await after(again(null), page(20, "back"), again(null))]).toMatchObject([
+      { verdicts: ["applied", "stored", "kept"], row: `${less} at 20`, last: `2 updated m1 ${less}` },
+      { verdicts: ["applied", "stored", "kept"], row: '{"a":2} at 20' },
+      { verdicts: ["applied", "stored", "kept"], row: `${less} at 20` },
+      { verdicts: ["applied", "stored", "kept"], row: "back at 20" },
+    ]);
+  });
+
   test("a page lifts the marker of an occurrence only when its read began after it", async () => {
     const gone = [says("o1", "one", { at: 10 }), says("o2", null, { at: 20 })];
     expect([await after(...gone, page(20, "page")), await after(...gone, page(21, "page"))]).toMatchObject([
