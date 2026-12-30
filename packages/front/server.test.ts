@@ -13,10 +13,11 @@ import { type Dispatcher, makeDispatcher, settingsOf, type ToolCall } from "@own
 import { traceOf } from "@ownmcp/core/log";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import type { JsonObject, ToolDefinition, View, WriteTool } from "@ownmcp/core/tool";
-import { Context, Effect, Exit, Fiber, Layer, Metric, Option, Result, Schema, SchemaGetter, Scope, Stream } from "effect";
+import { Clock, Context, Effect, Exit, Fiber, Layer, Metric, Option, Result, Schema, SchemaGetter, Scope, Stream } from "effect";
 import { McpSchema, McpServer } from "effect/ai";
 import { Digest } from "effect/crypto";
 import { HttpEffect } from "effect/http";
+import { TestClock } from "effect/testing";
 import { ExecutorLease, fixedLease } from "../core/executor.ts";
 import { layerZones } from "../core/schedule.ts";
 import { always, limitsOf, send, session, site, writeBinding } from "../core/test/dispatch.ts";
@@ -1263,11 +1264,14 @@ const headersOf = (method: string, name?: string): Record<string, string> => ({
   ...(name === undefined ? {} : { "mcp-name": name }),
 });
 
-const httpHandler = async (front: Front, layer: HttpLayer | undefined) => {
+const closedAfter = () => {
   const scope = Scope.makeUnsafe();
   closers.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
-  return HttpEffect.toWebHandler(await Effect.runPromise(Scope.provide(openHttp(front, ["https://allowed.example"], layer), scope)));
+  return scope;
 };
+
+const httpHandler = async (front: Front, layer: HttpLayer | undefined, clock: Clock.Clock = Clock.Clock.defaultValue()) =>
+  HttpEffect.toWebHandler(Effect.provideService(await Effect.runPromise(Scope.provide(openHttp(front, ["https://allowed.example"], layer), closedAfter())), Clock.Clock, clock));
 
 const bodyOf = async (response: Response): Promise<Message> => {
   const text = await response.text();
@@ -1492,5 +1496,151 @@ describe.each<[string, (front: Front) => Promise<Face>]>([["stdio", stdioFace], 
     const decode = Schema.decodeUnknownSync(Schema.toCodecJson(Mixed), { onExcessProperty: "error" });
     const decoded = { ...mixedOutput, count: 7, note: "fallback" };
     expect([decode(text), decode(result.structuredContent)] as unknown).toEqual([decoded, decoded]);
+  });
+});
+
+const progressToken = "the token of the call";
+
+const watchedCall = (id: number, name: string, token: string | number = progressToken) => rpcOf(id, "tools/call", { name, arguments: {} }, { ...requestMeta, progressToken: token });
+
+const toldOf = (...counts: ReadonlyArray<number>) => counts.map((progress) => ({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress } }));
+
+const resultOf = (id: number, tool: string) => expect.objectContaining({ id, result: expect.objectContaining({ structuredContent: { tool } }) });
+
+const timed = async (names?: ReadonlyArray<string>) => {
+  const time = await Effect.runPromise(Scope.provide(TestClock.make(), closedAfter()));
+  const asleep = async (loops: number) => {
+    while (time.stateUnsafe().sleeps.length !== loops) await Bun.sleep(1);
+  };
+  const pass = async (seconds: number, loops: number) => {
+    await within(asleep(loops));
+    await Effect.runPromise(time.adjust(`${seconds} seconds`));
+    await within(asleep(loops));
+  };
+  return { ...(await gatedHost(names)), time, pass };
+};
+
+describe.each(Object.entries(httpLayers))("a long call over HTTP through %s", (_, layer) => {
+  const longCalls = async (names?: ReadonlyArray<string>) => {
+    const fixture = await timed(names);
+    const handler = await httpHandler(fixture.front, layer, fixture.time);
+    const post = async (message: ReturnType<typeof rpcOf>, name: string) => {
+      const response = handler(new Request(mcpUrl, { method: "POST", headers: headersOf("tools/call", name), body: JSON.stringify(message) }));
+      await within(fixture.started(name));
+      return { response, body: async () => messagesOf(await within((await within(response)).text())) };
+    };
+    return { ...fixture, post };
+  };
+
+  const messagesOf = (text: string): ReadonlyArray<Message> =>
+    text
+      .split("\n")
+      .map((line) => line.replace(/^data: /u, ""))
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line));
+
+  test("tells the client that gave a token every 15 seconds that the call runs, with the token and a number alone, and then its result", async () => {
+    const { pass, post, release } = await longCalls();
+    const { response, body } = await post(watchedCall(1, "first"), "first");
+    await pass(14, 1);
+    const early = await Promise.race([response.then(() => "answered"), Bun.sleep(50).then(() => "silent")]);
+    await pass(1, 1);
+    const { status, headers } = await within(response);
+    await pass(15, 1);
+    await pass(15, 1);
+    release("first");
+    expect({ early, status, type: headers.get("content-type"), messages: await body() }).toEqual({ early: "silent", status: 200, type: "text/event-stream", messages: [...toldOf(1, 2, 3), resultOf(1, "first")] });
+  });
+
+  test("tells it to the stream of its own call alone, although another client and another call of the same client chose the same token", async () => {
+    const { pass, post, release } = await longCalls(["first", "second", "third"]);
+    const other = { ...watchedCall(1, "third"), params: { ...watchedCall(1, "third").params, _meta: { ...requestMeta, [metaKey("clientInfo")]: { name: "another-client", version: "1.0.0" }, progressToken } } };
+    const first = await post(watchedCall(1, "first"), "first");
+    await pass(15, 1);
+    const second = await post(watchedCall(2, "second"), "second");
+    await pass(15, 2);
+    const third = await post(other, "third");
+    await pass(15, 3);
+    for (const name of ["first", "second", "third"]) release(name);
+    expect({ first: await first.body(), second: await second.body(), third: await third.body() }).toEqual({
+      first: [...toldOf(1, 2, 3), resultOf(1, "first")],
+      second: [...toldOf(1, 2), resultOf(2, "second")],
+      third: [...toldOf(1), resultOf(1, "third")],
+    });
+  });
+
+  test.each<[string, ReturnType<typeof rpcOf>, number, number]>([
+    ["with a token that ends before 15 seconds", watchedCall(1, "first"), 14, 1],
+    ["without a token that runs for 45 seconds", callOf(1, "first"), 45, 0],
+  ])("answers a call %s in one JSON message", async (_case, message, seconds, loops) => {
+    const { pass, post, release } = await longCalls();
+    const { response, body } = await post(message, "first");
+    await pass(seconds, loops);
+    release("first");
+    expect({ type: (await within(response)).headers.get("content-type"), messages: await body() }).toEqual({ type: "application/json", messages: [resultOf(1, "first")] });
+  });
+
+  test("ends the call when its client leaves the stream", async () => {
+    const { errors, events, interrupted, pass, post } = await longCalls();
+    const { response } = await post(watchedCall(1, "first"), "first");
+    await pass(15, 1);
+    await (await within(response)).body?.cancel();
+    await within(interrupted("first"));
+    await pass(30, 0);
+    expect({ events: events(), errors: errors() }).toEqual({ events: ["dispatched first", "interrupted first"], errors: [] });
+  });
+});
+
+describe("a long call over stdio", () => {
+  const connected = async (names?: ReadonlyArray<string>) => {
+    const fixture = await timed(names);
+    const open = (...calls: ReadonlyArray<Message>) => {
+      const sink = recordingSink();
+      const source = input([request(0, "server/discover"), ...calls.map(frame)]);
+      running.push(Effect.runFork(Effect.provideService(serveConnection(fixture.front, { readable: source.readable, writable: sink.writable }), Clock.Clock, fixture.time)));
+      return { ...sink, push: source.push, received: () => sink.messages.filter(({ id }) => id !== 0) };
+    };
+    return { ...fixture, open };
+  };
+
+  test("tells each client about its own call alone, and nothing after the result", async () => {
+    const { open, pass, release, started } = await connected();
+    const one = open(watchedCall(1, "first"));
+    await within(started("first"));
+    await pass(15, 1);
+    const two = open(watchedCall(1, "second"));
+    await within(started("second"));
+    await pass(15, 2);
+    const answered = one.answered("first");
+    release("first");
+    await within(answered);
+    await pass(15, 1);
+    const last = two.answered("second");
+    release("second");
+    await within(last);
+    await pass(60, 0);
+    expect({ one: one.received(), two: two.received() }).toEqual({ one: [...toldOf(1, 2), resultOf(1, "first")], two: [...toldOf(1, 2), resultOf(1, "second")] });
+  });
+
+  test("answers a client without a token with the result alone", async () => {
+    const { open, pass, release, started } = await connected();
+    const { answered, received } = open(callOf(1, "first"));
+    await within(started("first"));
+    await pass(45, 0);
+    const last = answered("first");
+    release("first");
+    await within(last);
+    expect(received()).toEqual([resultOf(1, "first")]);
+  });
+
+  test("ends the call that its client cancels, and tells nothing more about it", async () => {
+    const { events, interrupted, open, pass, started } = await connected();
+    const { push, received } = open(watchedCall(1, "first"));
+    await within(started("first"));
+    await pass(15, 1);
+    push(cancel(1));
+    await within(interrupted("first"));
+    await pass(60, 0);
+    expect({ events: events(), messages: received() }).toEqual({ events: ["dispatched first", "interrupted first"], messages: toldOf(1) });
   });
 });
