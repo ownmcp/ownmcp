@@ -38,7 +38,7 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
     const addresses: Array<string> = [];
     let [change, loader, isLoading]: [PageChange, string, boolean] = ["none", bound.loader, false];
     let cooldown: Cooldown | undefined;
-    let hasMissed = false;
+    let [hasMissed, isUnknown] = [false, false];
 
     const isTop = (frame: string | undefined) => frame === bound.frame;
 
@@ -58,6 +58,10 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
         if (method === "Target.detachedFromTarget" && Option.getOrUndefined(Detached(params))?.sessionId === bound.session) change = "closed";
         if (method === "Network.responseReceived") yield* hear(params);
         if (sessionId !== bound.session || change === "closed") return;
+        if (skipped === true && method.startsWith("Page.")) {
+          [change, loader, isUnknown] = ["newDocument", "", true];
+          return;
+        }
         switch (method) {
           case "Inspector.targetCrashed":
           case "Inspector.detached":
@@ -114,6 +118,7 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
 
     return {
       cooldown: Effect.map(caughtUp, () => cooldown),
+      check: Effect.flatMap(caughtUp, () => (isUnknown ? Effect.fail<AuthorCause>({ _tag: "SessionChanged" }) : Effect.void)),
       now: Effect.map(caughtUp, () => now(asked.size === 0 && !isLoading)),
       settled: (longest: number) =>
         Effect.gen(function* () {

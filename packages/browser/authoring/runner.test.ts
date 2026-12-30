@@ -251,6 +251,51 @@ describe("a changing action", () => {
     expect(seen).toEqual({ receipts: [["delivered", settled, closed], ["observed", settled, closed], [settled ? "observed" : "elapsed", settled, closed]], isWhole: !settled });
   });
 
+  test.each(["Page.windowOpen", "Page.frameNavigated"] as const)("counts a skipped %s as a new document that nobody knows, and records nothing of it", async (method) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, entries }) =>
+        Effect.gen(function* () {
+          const looked = yield* act(snapshot);
+          browser.during.onSend = browser.publish([{ method, sessionId: tab.session, skipped: true }, ...exchange({ id: "after" })]);
+          const clicked = yield* act(changing.click(own));
+          const kept = yield* entries(clicked.capture.id);
+          return { change: clicked.change, settled: clicked.settled, isKnown: clicked.page === looked.page, kinds: kept.map(({ kind }) => kind), closed: Reflect.get(Object(kept.at(-1)?.detail), "closed") };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ change: "newDocument", settled: false, isKnown: false, kinds: ["click", "observed"], closed: "lost" });
+  });
+
+  const releases: { readonly [name in keyof typeof changing]: number } = { navigate: 0, click: 1, type: 0, press: 1 };
+
+  test.each(names.flatMap((name) => [[name, "visible"], [name, "hidden"]] as const))("%s in a %s tab sends no input after a skipped page event, and reads as not started only when no input had left", async (name, state) => {
+    const seen = await run(
+      at({}, ({ chain, runner }) => {
+        const ran = (skippedAt: number | undefined) =>
+          Effect.gen(function* () {
+            const browser = yield* makePage;
+            const own = yield* chain.open("page_click");
+            browser.page.top = 2000;
+            browser.page.isVisible = state === "visible";
+            browser.during.before = (_, index) => (index === skippedAt ? browser.publish([{ method: "Page.windowOpen", sessionId: tab.session, skipped: true }]) : Effect.void);
+            const { dispatch, outcome, cause } = (yield* told(runner({ tab: browser.tab, session: own })(changing[name](own)))) as { readonly dispatch: string; readonly outcome?: string; readonly cause?: { readonly _tag: string } };
+            return { commands: [...browser.calls], dispatch, outcome, cause: cause?._tag };
+          });
+        return Effect.gen(function* () {
+          const { commands } = yield* ran(undefined);
+          const [begin, end] = [commands.lastIndexOf("Network.enable") + 1, commands.findLastIndex((method) => acting.has(method))];
+          return yield* Effect.forEach(Array.from({ length: end - begin + 1 }, (_, index) => begin + index), (index) => Effect.map(ran(index), (receipt) => ({ ...receipt, at: commands[index] ?? "", before: commands.slice(0, index + 1).filter((method) => acting.has(method)).length, index })));
+        });
+      }),
+    );
+    expect(seen.length).toBeGreaterThan(2);
+    for (const { at: during, before, commands, index, dispatch, outcome, cause } of seen) {
+      const after = commands.slice(index + 1).filter((method) => acting.has(method)).length;
+      expect([during, after, dispatch === "not-started"]).toEqual([during, before === 1 && acting.has(during) ? releases[name] : 0, before === 0]);
+      if (before === 0) expect([during, outcome, cause]).toEqual([during, "notSent", "SessionChanged"]);
+    }
+  });
+
   test("asks the page before it calls it settled, so a skipped event on its way counts", async () => {
     const seen = await run(
       at({}, ({ act, session: own, browser }) =>

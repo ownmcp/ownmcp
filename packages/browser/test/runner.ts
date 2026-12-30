@@ -8,11 +8,12 @@ import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
 import { makeOrigin } from "../../core/test/origin.ts";
+import { focusing } from "../authoring/actions.ts";
 import type { Tab } from "../authoring/runner.ts";
 import type { Generation } from "../supervisor.ts";
 import { type Desk, makeKeys, noRoom, type Post, refusing, seated, secret, told } from "./author.ts";
 import { data, opened, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
-import { echo, largeNames, larges } from "./large.ts";
+import { echo, largeNames, largePageNames, largePages, larges } from "./large.ts";
 
 printSamplesAtTheEnd();
 
@@ -134,6 +135,45 @@ describe("an author action in Chrome", () => {
     );
     const isWhole = name === "a post of 8 MiB";
     expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
+  });
+
+  test.each(largePageNames)("counts %s as a document that it does not know, and another tab goes on", async (name) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, browser, site, desk } = yield* at();
+        const other = yield* opened(browser, site.origin);
+        yield* other.evaluate(`location.href = "/controls"`);
+        yield* other.until(`location.pathname === "/controls" && document.readyState === "complete"`);
+        yield* page.evaluate(`document.querySelector("#save").addEventListener("click", () => { ${largePages[name].script}; }, { once: true })`);
+        return yield* desk(({ runner, act, session: own, entries }) =>
+          Effect.gen(function* () {
+            const first = yield* act(click(own));
+            const second = yield* runner({ tab: tabOf(browser, other, site.origin) })(click(first.id));
+            const kept = yield* entries(first.capture.id);
+            return { told: [first, second].map(({ outcome, change, settled }) => [outcome, change, settled]), closed: Reflect.get(Object(kept.at(-1)?.detail), "closed") };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ told: [["delivered", "newDocument", false], ["delivered", "none", true]], closed: "lost" });
+  });
+
+  test("types nothing once a window with a name of 17 MiB opened, and says that it may have acted", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, browser, site, desk } = yield* at();
+        const other = yield* opened(browser, site.origin);
+        yield* browser.call(...focusing(true), page.sessionId);
+        yield* page.evaluate(`document.querySelector("#note").addEventListener("focus", () => { ${largePages["a window with a name of 17 MiB"].script}; globalThis.hasFocus = true; }, { once: true })`);
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const typed = brief(yield* told(act({ action: "type", after: own, target: { selector: "#note" }, text: "secret plans" })));
+            return { typed, value: yield* page.evaluate(`document.querySelector("#note").value`), hasFocus: yield* page.evaluate("globalThis.hasFocus"), other: yield* other.evaluate("1 + 1") };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ typed: ["OutcomeUnknown", "unknown", "complete"], value: "", hasFocus: true, other: 2 });
   });
 
   test("reaches a tab behind another one, and the page is hidden again before the recording ends", async () => {

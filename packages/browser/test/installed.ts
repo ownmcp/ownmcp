@@ -11,7 +11,7 @@ import type { Layout } from "../profile.ts";
 import { type Generation, generation, stopSteps } from "../supervisor.ts";
 import { foreground } from "./foreground.ts";
 import { suspend, suspended } from "./hold.ts";
-import { echo, largeNames, larges, largeText } from "./large.ts";
+import { echo, largeNames, largePageNames, largePages, larges, largeText } from "./large.ts";
 import { removeOnceReleased } from "./removal.ts";
 import { alive, holders, run, withData } from "./support.ts";
 
@@ -533,6 +533,21 @@ describe("the installed Google Chrome Stable", () => {
     expect(seen).toEqual({ done: true, answered: 2, marks: methods.map((method) => [method, true]) });
   }, 120_000);
 
+  test.each(largePageNames)("%s is skipped with a mark, and another tab answers", async (name) => {
+    const { methods, script } = largePages[name];
+    const { seen } = await twoTabs((chrome, tab, other) =>
+      Effect.gen(function* () {
+        const events = yield* chrome.events;
+        yield* chrome.call("Page.enable", {}, tab.sessionId);
+        yield* tab.evaluate(script);
+        const answers = [yield* tab.evaluate("1 + 1"), yield* other.evaluate("1 + 1")];
+        const marks = (yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY)).flatMap(({ method, sessionId, skipped }) => (skipped === true ? [[method, sessionId === tab.sessionId]] : []));
+        return { answers, marks };
+      }),
+    );
+    expect(seen).toEqual({ answers: [2, 2], marks: methods.map((method) => [method, true]) });
+  }, 120_000);
+
   test("an answer over the budget fails its own call alone, and the open call of another tab gets its answer", async () => {
     const { seen } = await twoTabs((_chrome, tab, other) =>
       Effect.gen(function* () {
@@ -554,13 +569,10 @@ describe("the installed Google Chrome Stable", () => {
     expect(seen).toEqual({ open: 7, failed: "AnswerTooLarge", after: 2 });
   }, 120_000);
 
-  test.each([
-    ["Page", (chrome: Generation, sessionId: string) => chrome.call("Page.enable", {}, sessionId)],
-    ["Target", (chrome: Generation) => chrome.call("Target.setDiscoverTargets", { discover: true })],
-  ] as const)("a %s event over the budget ends the generation, and no process of the profile remains", async (_, listens) => {
+  test("a target event over the budget ends the generation, and no process of the profile remains", async () => {
     const ended = await twoTabs((chrome, tab) =>
       Effect.gen(function* () {
-        yield* listens(chrome, tab.sessionId);
+        yield* chrome.call("Target.setDiscoverTargets", { discover: true });
         yield* Effect.ignore(tab.evaluate(`history.pushState(0, "", "/#" + "x".repeat(${1.5 * mebibyte}))`));
         return (yield* chrome.ended)._tag;
       }),

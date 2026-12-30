@@ -22,7 +22,7 @@ const detached = { method: "Target.detachedFromTarget", params: { sessionId: tab
 
 const worker = (sessionId: string, type = "worker", parent: string = tab.session) => ({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { type } }, sessionId: parent });
 
-const skipped = (sessionId: string) => ({ method: "Network.requestWillBeSent", sessionId, skipped: true }) as const satisfies Event;
+const skipped = (sessionId: string, method: Extract<Event, { readonly skipped: true }>["method"] = "Network.requestWillBeSent") => ({ method, sessionId, skipped: true }) as const satisfies Event;
 
 describe("a recording that missed an event", () => {
   test.each([
@@ -38,6 +38,34 @@ describe("a recording that missed an event", () => {
   test("says so when the page left its document, too", async () => {
     const { receipt } = await recorded({ navigates: false }, [skipped(tab.session), navigated("l2")]);
     expect(receipt.closed).toBe("lost");
+  });
+
+  test.each([
+    ["the page", tab.session, 1],
+    ["a frame with a process of its own", "f", 2],
+    ["another tab", "other", 2],
+  ])("of %s that may be a new document takes no request behind it that may be of that document", async (_, session, taken) => {
+    const { requests, receipt } = await recorded({ navigates: true }, [worker("f", "iframe"), { id: "before" }, skipped(session, "Page.frameNavigated"), { id: "after" }]);
+    expect([requests.length, receipt.hops, receipt.closed]).toEqual([taken, taken, session === "other" ? "ended" : "lost"]);
+  });
+
+  const worded = ["blue", "harbor", "seven"].join("-");
+  const body = JSON.stringify({ t: worded });
+
+  test.each([
+    "Page.windowOpen",
+    "Page.frameRequestedNavigation",
+    "Network.requestWillBeSent",
+    "Network.requestWillBeSentExtraInfo",
+    "Network.responseReceived",
+    "Network.responseReceivedExtraInfo",
+    "Network.webSocketCreated",
+    "Network.webSocketWillSendHandshakeRequest",
+    "Network.webSocketHandshakeResponseReceived",
+    "Network.webSocketFrameSent",
+  ] as const)("a %s holds no value that only this event would have shown to be a credential", async (method) => {
+    const [whole, missed, late] = await Promise.all([recorded({}, [{ id: "r", body }]), recorded({}, [{ id: "r", body }, skipped(tab.session, method)]), recorded({}, [{ id: "r", body }, navigated("l2"), skipped(tab.session, method)])]);
+    expect([whole, missed, late].map(({ requests }) => [requests.length, JSON.stringify(requests).includes(worded)])).toEqual([[1, true], [1, false], [1, false]]);
   });
 
   test("holds no text when it misses the event while it ends", async () => {

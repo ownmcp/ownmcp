@@ -15,20 +15,20 @@ const joined = (parts: ReadonlyArray<Uint8Array>) => {
 
 const edge = 1024;
 
-const beginning = /^\{(?:"id":(\d+)|"method":"Network\.([A-Za-z]+)"),/u;
+const beginning = /^\{(?:"id":(\d+)|"method":"(Network|Page)\.([A-Za-z]+)"),/u;
 
 const ending = /,"sessionId":"([0-9A-F]{32})"\}$/u;
 
 const latin = new TextDecoder("latin1");
 
-export type SkippedEvent = { readonly method: `Network.${string}`; readonly sessionId: string; readonly skipped: true; readonly params?: undefined };
+export type SkippedEvent = { readonly method: `${"Network" | "Page"}.${string}`; readonly sessionId: string; readonly skipped: true; readonly params?: undefined };
 
 export type Skipped = { readonly id: number } | SkippedEvent;
 
-const skippedOf = ([, id, event]: RegExpExecArray, tail: Uint8Array): Skipped | undefined => {
+const skippedOf = ([, id, domain, event]: RegExpExecArray, tail: Uint8Array): Skipped | undefined => {
   if (id !== undefined) return { id: Number(id) };
   const sessionId = ending.exec(latin.decode(tail))?.[1];
-  return sessionId === undefined ? undefined : { method: `Network.${event}`, sessionId, skipped: true };
+  return sessionId === undefined ? undefined : { method: `${domain === "Page" ? domain : "Network"}.${event}`, sessionId, skipped: true };
 };
 
 export const nulFrames =

@@ -34,3 +34,13 @@ export const larges = {
 } as const;
 
 export const largeNames = Object.keys(larges) as ReadonlyArray<keyof typeof larges>;
+
+export const largePages = {
+  "a window with a name of 17 MiB": { methods: ["Page.windowOpen"], script: `window.open("about:blank", ${largeText}); true` },
+  "an iframe with a name of 17 MiB": {
+    methods: ["Page.frameNavigated"],
+    script: `new Promise((resolve) => { const frame = document.createElement("iframe"); frame.name = ${largeText}; frame.src = "/"; frame.onload = () => resolve(true); document.body.append(frame); })`,
+  },
+} as const;
+
+export const largePageNames = Object.keys(largePages) as ReadonlyArray<keyof typeof largePages>;

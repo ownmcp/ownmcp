@@ -175,20 +175,20 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     });
   }, 40_000);
 
-  test("a network event over the budget reaches its listeners as a mark with its method and session, in front of the event behind it", async () => {
+  test.each(["Network.requestWillBeSent", "Page.frameNavigated"])("a %s over the budget reaches its listeners as a mark with its method and session, in front of the event behind it", async (method) => {
     await withData(async (data, layout) => {
       const [answered, seen] = await speaking(data, layout, (opened, says) =>
         Effect.gen(function* () {
           const events = yield* opened.events;
-          const said = yield* says([{ method: "Network.requestWillBeSent", params: { postData: posing }, sessionId: session }, { method: "Network.loadingFinished", params: { requestId: "r" }, sessionId: session }, { id: 2, result: "said" }]);
+          const said = yield* says([{ method, params: { value: posing }, sessionId: session }, { method: "Network.loadingFinished", params: { requestId: "r" }, sessionId: session }, { id: 2, result: "said" }]);
           return [said, yield* PubSub.takeUpTo(events, 10)] as const;
         }),
       );
-      expect([answered, seen]).toEqual(["said", [{ method: "Network.requestWillBeSent", sessionId: session, skipped: true }, { method: "Network.loadingFinished", params: { requestId: "r" }, sessionId: session }]]);
+      expect([answered, seen]).toEqual(["said", [{ method, sessionId: session, skipped: true }, { method: "Network.loadingFinished", params: { requestId: "r" }, sessionId: session }]]);
     });
   }, 40_000);
 
-  test.each(["Page.frameNavigated", "Target.targetDestroyed", "Inspector.targetCrashed"])("a %s over the budget fails the generation and its open calls", async (method) => {
+  test.each(["Target.targetDestroyed", "Inspector.targetCrashed"])("a %s over the budget fails the generation and its open calls", async (method) => {
     await withData(async (data, layout) => {
       const observed = await speaking(data, layout, (opened, says) =>
         Effect.gen(function* () {

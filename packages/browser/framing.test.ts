@@ -39,10 +39,10 @@ describe("NUL framing", () => {
     expect(await Promise.all([framesOf(8, ["12345678\0"]), framesOf(8, ["123456789\0"]), framesOf(8, ["1234", "56789"])])).toEqual([{ frames: ["12345678"] }, { frames: [], failed: 8 }, { frames: [], failed: 8 }]);
   });
 
-  test.each([1, 7, 1000, 1_000_000])("names a skipped answer and a skipped network event, and gives the frames around them, in reads of %d characters", async (size) => {
-    const sent = [answer(1, "a"), answer(2, large), answer(3, "b"), event("Network.requestWillBeSent", large), event("Network.webSocketFrameSent", large), event("Page.loadEventFired", "c")];
+  test.each([1, 7, 1000, 1_000_000])("names a skipped answer and the skipped events of a page and its network, and gives the frames around them, in reads of %d characters", async (size) => {
+    const sent = [answer(1, "a"), answer(2, large), answer(3, "b"), event("Network.requestWillBeSent", large), event("Page.frameNavigated", large), event("Page.loadEventFired", "c")];
     expect(await framesOf(2048, cutAt(sent.map((frame) => `${frame}\0`).join(""), size))).toEqual({
-      frames: [sent[0], { id: 2 }, sent[2], mark("Network.requestWillBeSent"), mark("Network.webSocketFrameSent"), sent[5]],
+      frames: [sent[0], { id: 2 }, sent[2], mark("Network.requestWillBeSent"), mark("Page.frameNavigated"), sent[5]],
     });
   });
 
@@ -55,12 +55,12 @@ describe("NUL framing", () => {
   });
 
   test.each([
-    ["a page event", event("Page.frameNavigated", large)],
     ["a target event", event("Target.targetDestroyed", large)],
     ["an inspector event", event("Inspector.detached", large)],
     ["another order of the fields", JSON.stringify({ result: large, id: 1 })],
     ["a beginning with a space", ` ${answer(1, large)}`],
     ["a method that only begins like one", event("Networks.requestWillBeSent", large)],
+    ["a method that only ends like one", event("Target.Page.frameNavigated", large)],
     ["no message at all", large],
   ])("fails on %s over the budget before it ends, and gives the frames before it", async (_, frame) => {
     expect(await framesOf(2048, [`${answer(1, "a")}\0${frame.slice(0, 4000)}`])).toEqual({ frames: [answer(1, "a")], failed: 2048 });
