@@ -126,7 +126,7 @@ const heldOnlyBy = (layout: Layout, pids: ReadonlyArray<number>) =>
 
 const lockTakenWithin = Duration.seconds(10);
 
-const fileTimeOf = (millis: number) => (BigInt(millis) + 11_644_473_600_000n) * 10_000n;
+export const fileTimeOf = (millis: number) => (BigInt(millis) + 11_644_473_600_000n) * 10_000n;
 
 const mayTakeLock = (rows: ReadonlyArray<Row>, unreadable: ReadonlyArray<Row>, now: number) => {
   const chromes = new Set(rows.filter((row) => /chrome/i.test(row.name ?? "")).map((row) => row.pid));
