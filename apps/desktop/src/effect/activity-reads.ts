@@ -248,7 +248,7 @@ export const readActivity = ({ depths, further, only }: Reach): Effect.Effect<Kn
     const journal: Journal = { since: null, registrations: [] };
     const [writes, device, accounts, profiles] = [
       yield* Effect.result(Effect.catchIf(anew(listWrites(journal, only), depths["writes"], further === "writes"), (error) => only !== null && missingAccount(error), () => Effect.succeed(nothing))),
-      yield* Effect.result(Effect.map(listDevice, ({ attempts, registrations }) => ({ attempts: attempts.filter((attempt) => only === null || accountIn(attempt) === only), registrations }))),
+      yield* Effect.result(Effect.map(listDevice, ({ attempts, registrations }) => ({ attempts: attempts.filter((attempt) => only === null || (isListedAttempt(attempt) && accountIn(attempt) === only)), registrations }))),
       yield* Effect.result(listKnownAccounts),
       yield* Effect.result(listProfiles),
     ];

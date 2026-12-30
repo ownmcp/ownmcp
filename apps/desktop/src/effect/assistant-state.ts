@@ -6,7 +6,7 @@ import type { Html } from "effect/ui/html";
 import { usedAgo } from "$lib/used.ts";
 import { engine } from "$lib/shell.ts";
 import { wordOf } from "./account-state.ts";
-import { type LocalClientId, nameOf, programIdOf, shownPrograms, tooOld } from "./assistant-programs.ts";
+import { type LocalClientId, localClientOf, nameOf, programIdOf, shownPrograms, tooOld } from "./assistant-programs.ts";
 import { Badge } from "./ui/badge.ts";
 
 export const ListedProfile = clientList.successSchema.fields.profiles.value;
@@ -77,7 +77,7 @@ export const SetupBadge = <Msg>(h: Html.H<Msg>) => Badge(h, { variant: "outline"
 
 const isProgram = (id: string): id is LocalClientId => shownPrograms.some((program) => program.id === id);
 
-export const clientOf = (profile: ListedProfile, setup: ReadonlyArray<Registered>): LocalClientId | null => heldBy(profile, setup)[0]?.client ?? [...(profile.programs ?? []), profile.id].find(isProgram) ?? null;
+export const clientOf = (profile: ListedProfile, setup: ReadonlyArray<Registered>): LocalClientId | null => localClientOf(heldBy(profile, setup)[0]?.client ?? "") ?? [...(profile.programs ?? []), profile.id].find(isProgram) ?? null;
 
 export const readAssistants = Effect.scoped(
   Effect.flatMap(engine, (client) => Effect.flatMap(client["client list"]({ profilesOnly: true }), ({ profiles }) => Effect.map(client["client setup"]({}), ({ clients }) => ({ profiles, setup: clients })))),

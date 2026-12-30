@@ -172,8 +172,9 @@ class ChangeTimes extends Command.Service<ChangeTimes>()("ownmcp/ChangeTimes", {
 }) {
   static readonly layer = this.toLayer(({ account, on, revision, rules }) =>
     Effect.gen(function* () {
-      if (on && !isKept(rules)) return TimesMessage.Changed({ wanted: on, revision: null, note: { text: reasons.newer_version, wanted: on, failed: true }, read: null });
-      const change = Effect.scoped(Effect.flatMap(engine, (client) => (on ? client["schedule set"]({ account, rules, on, expectedRevision: revision }) : client["schedule off"]({ account, expectedRevision: revision }))));
+      const kept = isKept(rules) ? rules : null;
+      if (on && kept === null) return TimesMessage.Changed({ wanted: on, revision: null, note: { text: reasons.newer_version, wanted: on, failed: true }, read: null });
+      const change = Effect.scoped(Effect.flatMap(engine, (client) => (kept !== null && on ? client["schedule set"]({ account, rules: kept, on, expectedRevision: revision }) : client["schedule off"]({ account, expectedRevision: revision }))));
       const done = yield* Effect.result(Effect.flatMap(Effect.forkDetach(change), Fiber.join));
       const answer = yield* inTurnResult(readTimes(account));
       const read = Result.isSuccess(answer) ? { times: answer.success } : null;

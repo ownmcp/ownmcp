@@ -26,6 +26,8 @@ export type ShownProgram = Program & { readonly id: LocalClientId; readonly name
 
 export type Named = Pick<ClientProfile, "id" | "label">;
 
+export const localClientOf = (id: string) => localClients.find((client) => client.id === id)?.id;
+
 export const nameOf = ({ id, label }: Named) => localClients.find((client) => client.id === id)?.name ?? label ?? (id === defaultProfile ? "Assistant without a name" : id);
 
 export const shownPrograms: ReadonlyArray<ShownProgram> = programs.map((program) => ({

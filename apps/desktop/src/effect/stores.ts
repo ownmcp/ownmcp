@@ -91,11 +91,11 @@ export const allOpen = (stores: Stores | null) => unopened(stores).length === 0;
 
 export const accountsOpen = (stores: Stores | null) => !unopened(stores).some(isOfAccounts);
 
-export const areOpen = (stores: Stores | null, ...names: ReadonlyArray<StoreName>) => unopened(stores).every(({ store }) => !names.includes(store));
+export const areOpen = (stores: Stores | null, ...names: ReadonlyArray<StoreName>) => unopened(stores).every(({ store }) => !names.some((name) => name === store));
 
 export const limitsOpen = (stores: Stores | null) => areOpen(stores, "journal", "settings", "accounts");
 
-export const subjectOf = (lost: ReadonlyArray<Pick<CheckedStore, "store">>): Subject => {
+export const subjectOf = (lost: ReadonlyArray<Pick<ListedStore, "store">>): Subject => {
   if (lost.some(isRegister)) return "register";
   const [first] = lost;
   if (lost.length > 1) return "both";
@@ -104,7 +104,7 @@ export const subjectOf = (lost: ReadonlyArray<Pick<CheckedStore, "store">>): Sub
 
 export const stateOf = (lost: ReadonlyArray<Pick<CheckedStore, "state">>) => (lost.every(({ state }) => state === lost[0]?.state) ? (lost[0]?.state ?? null) : null);
 
-const lostText = (lost: ReadonlyArray<CheckedStore>) => {
+const lostText = (lost: ReadonlyArray<ListedStore>) => {
   const subject = subjectOf(lost);
   switch (stateOf(lost)) {
     case "missing":
