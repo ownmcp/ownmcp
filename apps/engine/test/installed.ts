@@ -352,9 +352,9 @@ const programsOf = (target: Target) => [target.shell, target.engine, target.comm
 
 const identities = (files: readonly string[]) => files.map((file) => (fs.existsSync(file) ? String(fs.statSync(file, { bigint: true }).ino) : "missing"));
 
-const setAside = (target: Target) => fs.readdirSync(path.dirname(target.shell)).filter((name) => name.endsWith(".old"));
+const setAside = (target: Target) => fs.readdirSync(path.dirname(target.shell)).filter((name) => /\.\d+\.old$/.test(name));
 
-const unfinished = (target: Target) => fs.readdirSync(path.dirname(target.shell)).filter((name) => name.endsWith(".old") || name === "new" || name.startsWith("put-back-"));
+const unfinished = (target: Target) => fs.readdirSync(path.dirname(target.shell)).filter((name) => /\.\d+\.old$/.test(name) || name === "ownmcp-new" || name.startsWith("ownmcp-put-back-"));
 
 const answersAgain = async (target: Target) => {
   await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 15_000 })).exitCode === 0, 60_000, "The answer of the engine after the update");
@@ -374,6 +374,8 @@ const connectedUpdateCase = async (target: Target, setup: string) => {
   const outside = [target.shell, target.engine, target.command, target.stdio].map(sameNamedOutside);
   await row(`${label}: the installed stdio command answers before the update`, answered);
   const before = identities(programsOf(target));
+  const own = ["new", "notes.old", "ownmcp.old"].map((name) => path.join(path.dirname(target.shell), name));
+  for (const file of own) fs.writeFileSync(file, "kept");
   const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
   await row(`${label}: the update replaces every program and library`, async () => {
     const after = identities(programsOf(target));
@@ -390,6 +392,8 @@ const connectedUpdateCase = async (target: Target, setup: string) => {
     const commands = await commandsAtLogon();
     return verdict(unfinished(target).length === 0 && commands.length === 0, `left ${JSON.stringify(unfinished(target))}, at logon ${JSON.stringify(commands)}`);
   });
+  await row(`${label}: the update leaves files of other names in the folder of the app`, async () => verdict(own.every((file) => fs.existsSync(file)), `kept ${JSON.stringify(own.filter((file) => fs.existsSync(file)))}`));
+  for (const file of own) fs.rmSync(file, { force: true });
   for (const program of outside) program.kill();
   for (const pid of started) await stopPid(pid);
 };
@@ -403,7 +407,12 @@ const besideUpdate = async (command: string) => {
 
 const readersOf = (file: string, sharing: string) => besideUpdate(`$file = [IO.File]::Open('${file}', 'Open', 'Read', '${sharing}'); 'open'; Start-Sleep 600`);
 
-const newFile = (target: Target, file: string) => path.join(path.dirname(target.shell), "new", path.basename(file));
+const loaderOf = (file: string) =>
+  besideUpdate(
+    `$kernel = Add-Type -PassThru -Name Kernel -Namespace Beside -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryExW(string file, IntPtr reserved, uint flags);'; if ($kernel::LoadLibraryExW('${file}', [IntPtr]::Zero, 0x20) -ne [IntPtr]::Zero) { 'loaded' }; Start-Sleep 600`,
+  );
+
+const newFile = (target: Target, file: string) => path.join(path.dirname(target.shell), "ownmcp-new", path.basename(file));
 
 const writeBlocker = (file: string) =>
   besideUpdate(`$null = New-Item -ItemType Directory -Force '${path.dirname(file)}'; $file = [IO.FileStream]::new('${file}', 'Create', 'Write', 'None', 4096, 'DeleteOnClose'); 'open'; Start-Sleep 600`);
@@ -427,7 +436,7 @@ const failedUpdateCase = async (target: Target, setup: string, what: string, obs
   await row(`${label}: the setup fails and every program and library of the old version stays`, async () => {
     const after = identities(programsOf(target));
     const commands = await commandsAtLogon();
-    const left = unfinished(target).filter((name) => name !== "new");
+    const left = unfinished(target).filter((name) => name !== "ownmcp-new");
     return verdict(updated.exitCode !== 0 && isDeepStrictEqual(before, after) && left.length === 0 && commands.length === 0, `${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, left ${JSON.stringify(left)}, at logon ${JSON.stringify(commands)}`);
   });
   const started = await startedShells(target);
@@ -484,7 +493,7 @@ const finishedUpdateCase = async (target: Target, setup: string, interrupted: re
   const label = `update that ends right after its last move, then a ${then}`;
   await launch(target);
   const before = identities(programsOf(target));
-  const script = path.join(path.dirname(target.shell), "put-back-1.cmd");
+  const script = path.join(path.dirname(target.shell), "ownmcp-put-back-1.cmd");
   const beside = await holderOnceThere(script, "ReadWrite");
   const updating = Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   tracked(updating.pid);
@@ -493,7 +502,7 @@ const finishedUpdateCase = async (target: Target, setup: string, interrupted: re
   await ended([updating]);
   const between = identities(programsOf(target));
   const [command] = interrupted;
-  const wasArmed = fs.existsSync(script) && command !== undefined && (await powershell(`Set-ItemProperty '${atEachLogon}' -Name 'OwnMCP put-back-1.cmd' -Value '${command.replaceAll("'", "''")}'`)).exitCode === 0;
+  const wasArmed = fs.existsSync(script) && command !== undefined && (await powershell(`Set-ItemProperty '${atEachLogon}' -Name 'OwnMCP ownmcp-put-back-1.cmd' -Value '${command.replaceAll("'", "''")}'`)).exitCode === 0;
   beside.kill();
   await ended([beside]);
   await endPrograms(target);
@@ -508,7 +517,7 @@ const finishedUpdateCase = async (target: Target, setup: string, interrupted: re
   }
   await row(`${label}: the new version stays`, async () => {
     const after = identities(programsOf(target));
-    const left = unfinished(target).filter((name) => name !== "new");
+    const left = unfinished(target).filter((name) => name !== "ownmcp-new");
     const commands = await commandsAtLogon();
     return verdict(
       wasArmed && before.every((id, index) => id !== between[index]) && isDeepStrictEqual(between, after) && left.length === 0 && commands.length === 0,
@@ -525,20 +534,32 @@ const heldPutBackCase = async (target: Target, setup: string) => {
   const label = "update that cannot put an old file back";
   await launch(target);
   const before = identities(programsOf(target));
-  const old = `${target.command}.1.old`;
+  const earlier = `${target.command}.1.old`;
+  fs.copyFileSync(target.command, earlier);
+  const reader = await readersOf(earlier, "Read");
+  const old = `${target.command}.2.old`;
   const holders = [await holderOnceThere(newFile(target, target.shell), "ReadWrite"), await holderOnceThere(old, "ReadWrite")];
   const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
   const kept = identities([old]);
+  reader.kill();
+  await ended([reader]);
+  fs.rmSync(earlier);
   const again = await run([setup, ...updateFlags().flags], { timeoutMs: long });
-  await row(`${label}: the setup and a second one fail and keep the old file`, async () =>
-    verdict(updated.exitCode !== 0 && again.exitCode !== 0 && isDeepStrictEqual(kept, identities([old])) && before.includes(kept[0] ?? ""), `${shown(updated)}, ${shown(again)}, before ${JSON.stringify(before)}, kept ${JSON.stringify(kept)}, left ${JSON.stringify(unfinished(target))}`),
+  await row(`${label}: the setup and a second one fail, keep the old file and leave no app that could start`, async () =>
+    verdict(
+      updated.exitCode !== 0 && again.exitCode !== 0 && isDeepStrictEqual(kept, identities([old])) && before.includes(kept[0] ?? "") && !fs.existsSync(target.shell),
+      `${shown(updated)}, ${shown(again)}, before ${JSON.stringify(before)}, kept ${JSON.stringify(kept)}, files ${JSON.stringify(identities(programsOf(target)))}, left ${JSON.stringify(unfinished(target))}`,
+    ),
   );
   const [command = ""] = await commandsAtLogon();
   const held = logon(command);
   await Bun.sleep(5_000);
-  await powershell(`Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $_.CommandLine -like '*put-back-1.cmd*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`);
+  await powershell(`Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $_.CommandLine -like '*ownmcp-put-back-2.cmd*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`);
   await held;
-  await row(`${label}: a logon that ends too early leaves the command for the next one`, async () => verdict(command !== "" && isDeepStrictEqual(await commandsAtLogon(), [command]), `before ${command}, after ${JSON.stringify(await commandsAtLogon())}`));
+  await row(`${label}: a logon that ends too early leaves the command for the next one and no app that could start`, async () => {
+    const commands = await commandsAtLogon();
+    return verdict(command !== "" && isDeepStrictEqual(commands, [command]) && !fs.existsSync(target.shell), `before ${command}, after ${JSON.stringify(commands)}, files ${JSON.stringify(identities(programsOf(target)))}`);
+  });
   for (const holder of holders) holder.kill();
   await ended(holders);
   await endPrograms(target);
@@ -555,10 +576,10 @@ const listedCase = async (target: Target) => {
   await row("update: the setup swaps exactly the programs and libraries of the package", async () => verdict(listed.every((names) => isDeepStrictEqual(names.toSorted(), packaged.toSorted())), `listed ${JSON.stringify(listed)}, packaged ${JSON.stringify(packaged)}`));
 };
 
-const readUpdateCase = async (target: Target, setup: string, interrupted: readonly string[]) => {
-  const label = "update while another program reads a file";
+const loadedUpdateCase = async (target: Target, setup: string, interrupted: readonly string[]) => {
+  const label = "update while a program still runs from a file";
   const before = identities(programsOf(target));
-  const reader = await readersOf(target.command, "Read,Delete");
+  const loader = await loaderOf(target.command);
   const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
   const after = identities(programsOf(target));
   const [old, ...others] = setAside(target);
@@ -573,8 +594,8 @@ const readUpdateCase = async (target: Target, setup: string, interrupted: readon
   );
   await row(`${label}: the next logon removes the one old file`, async () => {
     if (command === undefined) return fail(`${shown(updated)}, set aside ${JSON.stringify([old, ...others])}, no command for the next logon`);
-    reader.kill();
-    await ended([reader]);
+    loader.kill();
+    await ended([loader]);
     const ran = await logon(command);
     await until(async () => setAside(target).length === 0, 15_000, "The removal of the old file").catch(() => undefined);
     return verdict(old !== undefined && others.length === 0 && more.length === 0 && setAside(target).length === 0, `${shown(updated)}, set aside ${JSON.stringify([old, ...others])}, command ${command}, ${ran}, left ${JSON.stringify(setAside(target))}`);
@@ -615,7 +636,7 @@ const updateCase = async (target: Target, setup: string) => {
   await finishedUpdateCase(target, setup, interrupted, "logon");
   await finishedUpdateCase(target, setup, interrupted, "failing setup");
   await heldPutBackCase(target, setup);
-  await readUpdateCase(target, setup, interrupted);
+  await loadedUpdateCase(target, setup, interrupted);
   await oldFileRemovalCase(target);
 };
 
