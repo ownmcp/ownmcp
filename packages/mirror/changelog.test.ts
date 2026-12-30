@@ -711,9 +711,11 @@ describe("which change is newer", () => {
 
   test("two revisions of a message in both orders leave the later body", async () => {
     const [one, two] = [says("o1", "one", { at: 10, revision: revised(1) }), says("o2", "two", { at: 11, revision: revised(2) })];
-    expect([await after(one, two), await after(two, one)]).toMatchObject([
+    const [early, late] = [says("o2", "two", { at: 10, revision: revised(2) }), says("o1", "one", { at: 11, revision: revised(1) })];
+    expect([await after(one, two), await after(two, one), await after(early, late)]).toMatchObject([
       { verdicts: ["applied", "applied"], row: "two at 11" },
       { verdicts: ["applied", "kept"], row: "two at 11", last: "2 stream/o1 kept m1 one" },
+      { verdicts: ["applied", "kept"], row: "two at 10", last: "2 stream/o1 kept m1 one" },
     ]);
   });
 
