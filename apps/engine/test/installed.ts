@@ -613,11 +613,18 @@ const listAs = (listed: string) => powershell(`Set-ItemProperty 'HKCU:\\Software
 const setupByHandCase = async (target: Target, setup: string) => {
   const label = "setup by hand";
   await endPrograms(target);
+  const removed = await target.remove();
+  await row(`${label}: no program and no listed version is there before the first installation`, async () => {
+    const programs = identities(programsOf(target));
+    const listed = await powershell("Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OwnMCP'");
+    return verdict(removed.exitCode === 0 && programs.every((id) => id === "missing") && listed.stdout.trim() === "False", `${shown(removed)}, programs ${JSON.stringify(programs)}, listed ${shown(listed)}`);
+  });
   for (const { over, listed, choices } of [
+    { over: "no version, as at the first installation", choices: [] },
     { over: "an older version, which asks for no removal", listed: "0.0.1", choices: [] },
     { over: "the same version, which offers the installation first", listed: version, choices: ["OwnMCP Setup chosen open"] },
   ]) {
-    await listAs(listed);
+    if (listed !== undefined) await listAs(listed);
     const before = identities(programsOf(target));
     const { exitCode, pages, stderr } = await withPages(setup);
     const shells = await startedShells(target);
