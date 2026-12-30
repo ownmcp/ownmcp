@@ -49,6 +49,7 @@ tokio = "=1.54.1"
 tough = "=0.24.0"
 typify = { version = "=0.10.2", default-features = false }
 url = "=2.5.9"
+webview2-com = "=0.39.1"
 windows-sys = "=0.61.2"
 zbus = "=5.19.0"
 windows = { version = "=0.62.2", default-features = false }
