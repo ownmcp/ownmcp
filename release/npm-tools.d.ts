@@ -32,9 +32,10 @@ declare module "@npmcli/arborist" {
     readonly registry?: string;
     readonly cache?: string;
     readonly installStrategy?: "hoisted" | "nested";
-    readonly lockfileVersion?: 3;
+    readonly save?: boolean;
     readonly strictPeerDeps?: boolean;
     readonly ignoreScripts?: boolean;
+    readonly ignoreExtension?: boolean;
     readonly audit?: boolean;
     readonly packageLockOnly?: boolean;
     readonly allowGit?: Allowed;

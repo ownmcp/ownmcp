@@ -77,16 +77,10 @@ describe("a resolution", () => {
   afterAll(() => Promise.all(servers.map((server) => server.stop(true))));
 
   const resolved = async (folder: string, environment: Readonly<Record<string, string>> = {}, temporary = work) => {
-    const before = { ...process.env };
-    Object.assign(process.env, environment);
-    try {
-      await resolveLockfile(folder, { registry: registry.origin, temporary });
-    } finally {
-      for (const name of Object.keys(environment)) {
-        if (before[name] === undefined) delete process.env[name];
-        else process.env[name] = before[name];
-      }
-    }
+    const program = `import { resolveLockfile } from ${JSON.stringify(path.join(import.meta.dir, "bridge-lock.ts"))};\nawait resolveLockfile(${JSON.stringify(folder)}, ${JSON.stringify({ registry: registry.origin, temporary })});`;
+    const child = Bun.spawn([process.execPath, "-e", program], { env: { ...process.env, ...environment }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const [output, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    if (exitCode !== 0) throw new Error(`The resolution ends with ${exitCode}: ${output}`);
     return readFile(path.join(folder, "package-lock.json"), "utf8");
   };
   const pathsIn = (text: string) => pathsOf(JSON.parse(text) as Lockfile);
@@ -121,6 +115,7 @@ describe("a resolution", () => {
     credentials.length = 0;
     const environment = { HOME: home, USERPROFILE: home, npm_config_legacy_peer_deps: "true", NPM_CONFIG_USERCONFIG: path.join(home, ".npmrc") };
     expect(await resolved(folder, environment, linked)).toBe(expected);
+    expect(await readdir(home)).not.toContain(".npm");
     expect({ foreign, sent: credentials.filter((credential) => credential !== null), asked: credentials.length > 0 }).toEqual({ foreign: [], sent: [], asked: true });
   }, 180_000);
 
@@ -145,6 +140,35 @@ describe("a resolution", () => {
     return { reason: reason.replaceAll(other.origin, "<other>"), asked, files: await readdir(folder) };
   };
   const strayResponse = () => new Response(packed(stray));
+
+  type Published = Readonly<Record<string, Readonly<Record<string, Entry>>>>;
+  const published = (packages: Published) => ({ origin, pathname }: URL) => {
+    const name = pathname.slice(1);
+    const versions = Object.fromEntries(Object.entries(packages[name] ?? {}).map(([version, manifest]) => [version, { name, version, ...manifest, dist: { tarball: `${origin}/${name}-${version}.tgz`, integrity: integrityOf(new Uint8Array()) } }]));
+    return Response.json({ name, "dist-tags": { latest: Object.keys(versions).at(-1) }, versions });
+  };
+
+  test("places the version of an optional peer where npm 12.2.3 does, asks for packages alone, and the lock names the package that npm breaks", async () => {
+    const { reason, asked } = await stopped(
+      "optional-peer",
+      () => ({ dependencies: { first: "1.0.0", second: "1.0.0" } }),
+      published({ first: { "1.0.0": { peerDependencies: { shared: "^1.0.0" }, peerDependenciesMeta: { shared: { optional: true } } } }, second: { "1.0.0": { dependencies: { shared: "^2.0.0" } } }, shared: { "1.0.0": {}, "2.0.0": {} } }),
+    );
+    expect({ reason, asked: asked.toSorted() }).toEqual({ reason: "resolved", asked: ["/first", "/second", "/shared"] });
+    const { packages } = JSON.parse(await readFile(path.join(work, "optional-peer", "package-lock.json"), "utf8")) as Lockfile;
+    expect(Object.entries(packages).flatMap(([place, { version }]) => (place.endsWith("/shared") ? [[place, version]] : []))).toEqual([["node_modules/shared", "1.0.0"]]);
+    const tree = await frozenTree(path.join(work, "optional-peer"));
+    expect(() => projected(tree, linux)).toThrow("shared, a dependency of node_modules/second, does not fit node_modules/shared (INVALID).");
+  }, 60_000);
+
+  test("stops at a package below a dependency whose peer has another version", async () => {
+    const { reason, files } = await stopped(
+      "peer-conflict",
+      () => ({ dependencies: { host: "1.0.0" } }),
+      published({ host: { "1.0.0": { dependencies: { plugin: "1.0.0", shared: "1.0.0" } } }, plugin: { "1.0.0": { peerDependencies: { shared: "2.0.0" } } }, shared: { "1.0.0": {}, "2.0.0": {} } }),
+    );
+    expect({ reason, files }).toEqual({ reason: expect.stringContaining("is not resolved: "), files: ["package.json"] });
+  }, 60_000);
 
   test.each([
     ["git", (origin: string) => `git+${origin}/stray.git`],

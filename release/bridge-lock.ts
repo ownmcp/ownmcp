@@ -20,6 +20,8 @@ const platforms: Readonly<Record<Target, Platform>> = {
 
 const lockfiles = ["package.json", "package-lock.json"] as const;
 
+const asNpmResolves = { packageLockOnly: true, save: true, installStrategy: "hoisted", strictPeerDeps: true, ignoreScripts: true, ignoreExtension: true, audit: false } as const;
+
 const registryAlone = { allowGit: "none", allowRemote: "none", allowFile: "none", allowDirectory: "none" } as const;
 
 const unresolved = (folder: string) => (cause: unknown) => {
@@ -33,7 +35,7 @@ export const resolveLockfile = async (folder: string, { registry = npmRegistry, 
     const project = path.join(work, "project");
     await mkdir(project);
     for (const name of lockfiles) if (existsSync(path.join(folder, name))) await copyFile(path.join(folder, name), path.join(project, name));
-    await new Arborist({ path: project, registry, cache: path.join(work, "cache"), installStrategy: "hoisted", strictPeerDeps: true, ignoreScripts: true, audit: false, packageLockOnly: true, lockfileVersion: 3, ...registryAlone }).reify().catch(unresolved(folder));
+    await new Arborist({ path: project, registry, cache: path.join(work, "cache"), ...asNpmResolves, ...registryAlone }).reify().catch(unresolved(folder));
     await copyFile(path.join(project, "package-lock.json"), path.join(folder, "package-lock.json"));
   } finally {
     await rm(work, { recursive: true, force: true });
