@@ -1,6 +1,7 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { existsSync, rmdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { AuthorCause, AuthorOutcome, DispatchState } from "@ownmcp/contracts/authoring";
 import { type RedactedJson, type RedactedText, serialized } from "@ownmcp/core/redact";
 import { Clock, Effect, Exit, Latch, Predicate, Result, Schema, Scope, Semaphore } from "effect";
 import type { Reactivity } from "effect/reactivity";
@@ -10,7 +11,7 @@ import { type CredentialRef, Credentials, isMalformed, keyFor, removedWith } fro
 import { ClassHeld, heldBy, removedFiles } from "./erase.ts";
 import type { CaptureOwner, CaptureRow, Fence } from "./fence.ts";
 import { StoreLocked } from "./gate.ts";
-import type { Growth } from "./storage-authority.ts";
+import type { Growth, Purpose } from "./storage-authority.ts";
 import { creationLimitOf, diagnosed } from "./storage-limit.ts";
 import { create, type Migrations, open as openStore, storeBytes, StoreRefused, syncedDirectory } from "./store.ts";
 
@@ -22,6 +23,7 @@ export const captureLimits = {
   bodies: 15 * mebibyte,
   disk: 40 * mebibyte,
   row: 64,
+  outcome: 512,
   shownFor: 30 * 24 * 60 * 60 * 1000,
 } as const;
 
@@ -57,6 +59,14 @@ export type RecordedAction =
   | { readonly kind: "navigate"; readonly address: RedactedText }
   | { readonly kind: "type"; readonly role: RedactedText }
   | { readonly kind: "click" | "press" | "wait" | "snapshot"; readonly target: RedactedJson };
+
+const RecordedSource = Schema.Literals(["ownChrome"]);
+export type RecordedSource = typeof RecordedSource.Type;
+
+export interface Opening {
+  readonly purpose: Extract<Purpose, "externalMutation" | "observation">;
+  readonly source?: RecordedSource;
+}
 
 export interface RecordedRequest {
   readonly reference: number;
@@ -99,6 +109,7 @@ export interface Recording {
   readonly action: (action: RecordedAction) => Effect.Effect<void, CaptureLost>;
   readonly request: (request: RecordedRequest) => Effect.Effect<void, CaptureLost>;
   readonly observed: (observed: RecordedObserved) => Effect.Effect<void, CaptureLost>;
+  readonly outcome: (outcome: RecordedOutcome) => Effect.Effect<void, CaptureLost>;
   readonly stopped: Effect.Effect<void>;
   readonly end: Effect.Effect<void, CaptureLost>;
 }
@@ -180,7 +191,19 @@ const RequestDetail = Schema.Struct({
 
 const ObservedDetail = Schema.Struct({ sockets: Schema.Struct({ sent: Count, received: Count }), excluded: Count, closed: Closed });
 
-const details: { readonly [kind: string]: (detail: unknown) => unknown } = { request: Schema.decodeUnknownSync(RequestDetail), observed: Schema.decodeUnknownSync(ObservedDetail) };
+const SourceDetail = Schema.Struct({ browser: RecordedSource });
+
+const OutcomeDetail = Schema.Struct({ dispatch: DispatchState, outcome: Schema.optionalKey(AuthorOutcome), cause: Schema.optionalKey(AuthorCause) });
+export type RecordedOutcome = typeof OutcomeDetail.Type;
+
+const outcomeDetail = Schema.encodeSync(Schema.fromJsonString(OutcomeDetail));
+
+const details: { readonly [kind: string]: (detail: unknown) => unknown } = {
+  source: Schema.decodeUnknownSync(SourceDetail),
+  request: Schema.decodeUnknownSync(RequestDetail),
+  observed: Schema.decodeUnknownSync(ObservedDetail),
+  outcome: Schema.decodeUnknownSync(OutcomeDetail),
+};
 
 const EntryRow = Schema.Struct({
   at: Schema.Number,
@@ -304,11 +327,12 @@ export const makeCaptures = (options: CaptureOptions) =>
         return yield* made.pipe(Effect.provideContext(context), Effect.onError(() => Effect.ignore(fence.capturesDeleting(owner))), Effect.ensuring(left.open));
       });
 
-    const recording = (live: Live, room: Room, own: Scope.Closeable, grew: (bytes: number) => Effect.Effect<void>) =>
+    const recording = (live: Live, room: Room, own: Scope.Closeable, grew: (bytes: number) => Effect.Effect<void>, source: RecordedSource | undefined) =>
       Effect.gen(function* () {
         const { sql, file } = live;
         const id = freshId();
         let uncounted = 0;
+        let reserved: number = captureLimits.outcome;
         let ended = false;
 
         const written = (cost: number, statement: Effect.Effect<unknown, SqlError.SqlError>) =>
@@ -332,7 +356,7 @@ export const makeCaptures = (options: CaptureOptions) =>
         const entry = (at: number, kind: string, detail: string, bodies?: { readonly sent: RecordedBody; readonly received: RecordedBody }) =>
           Effect.suspend(() => {
             let cost = captureLimits.row + sizeOf(detail);
-            if (cost > room.left) return Effect.sync(() => void uncounted++);
+            if (cost > room.left - reserved) return Effect.sync(() => void uncounted++);
             const placed = (body: RecordedBody): Written => {
               const size = bodySize(body);
               if (captureLimits.capture - room.left + cost + size > captureLimits.bodies) return "text" in body ? { state: "cut", text: null } : whole(body);
@@ -348,7 +372,10 @@ export const makeCaptures = (options: CaptureOptions) =>
         const stopped = yield* Latch.make(false);
         yield* Scope.addFinalizer(own, stopped.open);
         const opened = yield* Clock.currentTimeMillis;
-        yield* inTurn(written(captureLimits.row, sql`INSERT INTO capture (id, opened, bytes) VALUES (${id}, ${opened}, ${captureLimits.row})`));
+        const named = source === undefined ? undefined : JSON.stringify({ browser: source });
+        const cost = captureLimits.row + (named === undefined ? 0 : captureLimits.row + sizeOf(named));
+        const begun = sql`INSERT INTO capture (id, opened, bytes) VALUES (${id}, ${opened}, ${cost})`;
+        yield* inTurn(written(cost, named === undefined ? begun : Effect.andThen(begun, sql`INSERT INTO entry (capture, at, kind, detail) SELECT number, ${opened}, 'source', ${named} FROM capture WHERE id = ${id}`)));
 
         return {
           id,
@@ -357,6 +384,15 @@ export const makeCaptures = (options: CaptureOptions) =>
             Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "request", JSON.stringify({ reference, evidence, positions, method, address, status, headers }), { sent, received }))),
           observed: ({ sockets: { sent, received }, excluded, closed }) =>
             Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "observed", JSON.stringify({ sockets: { sent, received }, excluded, closed })))),
+          outcome: (outcome) =>
+            Effect.flatMap(Clock.currentTimeMillis, (at) =>
+              inTurn(
+                Effect.suspend(() => {
+                  reserved = 0;
+                  return entry(at, "outcome", outcomeDetail(outcome));
+                }),
+              ),
+            ),
           stopped: stopped.await,
           end: Effect.flatMap(Clock.currentTimeMillis, (at) =>
             Effect.andThen(
@@ -367,7 +403,7 @@ export const makeCaptures = (options: CaptureOptions) =>
         } satisfies Recording as Recording;
       });
 
-    const open = (owner: CaptureOwner): Effect.Effect<Recording, CaptureRefused, Scope.Scope> =>
+    const open = (owner: CaptureOwner, { purpose, source }: Opening = { purpose: "observation" }): Effect.Effect<Recording, CaptureRefused, Scope.Scope> =>
       Effect.flatMap(Effect.scope, (outer) =>
         refusing(
           alone(
@@ -376,11 +412,11 @@ export const makeCaptures = (options: CaptureOptions) =>
               const opening = Effect.gen(function* () {
                 const pool = growth.poolOf(directory);
                 const room = yield* roomFor;
-                const reservation = yield* growth.reserve({ operation: "recording", purpose: "observation", peak: [{ pool, bytes: captureLimits.disk }] });
+                const reservation = yield* growth.reserve({ operation: "recording", purpose, peak: [{ pool, bytes: captureLimits.disk }] });
                 const live = yield* using(yield* kept(owner));
                 live.recordings.add(own);
                 yield* Scope.addFinalizer(own, Effect.sync(() => void live.recordings.delete(own)));
-                return yield* recording(live, room, own, (bytes) => Effect.ignore(reservation.grew(pool, bytes)));
+                return yield* recording(live, room, own, (bytes) => Effect.ignore(reservation.grew(pool, bytes)), source);
               });
               return yield* opening.pipe(Effect.provideService(Scope.Scope, own), Effect.onError(() => Scope.close(own, Exit.void)));
             }),

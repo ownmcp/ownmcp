@@ -77,7 +77,8 @@ describe("an author action in Chrome", () => {
               receipts,
               value,
               shorter,
-              kept: kept.map((list) => [list[0]?.kind, pathsIn(list, site.origin), list.at(-1)?.kind]),
+              kept: kept.map((list) => [list[1]?.kind, pathsIn(list, site.origin), list.at(-2)?.kind]),
+              framed: kept.map((list) => [list[0]?.detail, list.at(-1)?.detail]),
               counts: yield* Effect.forEach(["saved", "noted", "pressed"] as const, (counter) => Effect.map(site.count(counter), ({ effects }) => effects)),
               address: yield* page.evaluate("location.pathname"),
             };
@@ -99,6 +100,7 @@ describe("an author action in Chrome", () => {
       ["navigate", expect.arrayContaining(["/next"]), "observed"],
       ["wait", [], "observed"],
     ]);
+    expect(seen.framed).toEqual(seen.receipts.map(({ dispatch, outcome }) => [{ browser: "ownChrome" }, { dispatch, outcome }]));
     expect([seen.value, seen.shorter, seen.counts, seen.address]).toEqual(["grüße 你好", "grüße 你", [3, 2, 1], "/next"]);
     expect(seen.receipts[0]?.capture.holds).toMatchObject({ hops: 1, candidates: [{ reference: 1, method: "POST", path: "/controls/saved" }] });
     expect(seen.receipts[5]?.structure?.elements).toEqual(expect.arrayContaining([expect.objectContaining({ role: "button", name: "Save" }), expect.objectContaining({ role: "textbox", name: "Note" }), expect.objectContaining({ role: "link", name: "Next" })]));
