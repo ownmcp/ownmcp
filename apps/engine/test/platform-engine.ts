@@ -496,6 +496,7 @@ export type Watched = {
   readonly chrome: Generation;
   readonly created: ReadonlyArray<Created>;
   readonly made: ReadonlyArray<string>;
+  readonly empty: ReadonlyArray<string>;
   readonly closed: ReadonlyArray<string>;
   readonly stopped: boolean;
   readonly alone: boolean;
@@ -512,7 +513,7 @@ const isTarget = Schema.is(Schema.Struct({ targetId: Schema.String }));
 const isSession = Schema.is(Schema.Struct({ sessionId: Schema.String }));
 
 export const watching = (intercept: (account: string, chrome: Generation) => Generation["call"] = (_, chrome) => chrome.call) => {
-  type Entry = Omit<Watched, "created" | "made" | "closed" | "stopped"> & { readonly created: Array<Created>; readonly made: Array<string>; readonly closed: Array<string>; stopped: boolean };
+  type Entry = Omit<Watched, "created" | "made" | "empty" | "closed" | "stopped"> & { readonly created: Array<Created>; readonly made: Array<string>; readonly closed: Array<string>; stopped: boolean };
   const watched: Array<Entry> = [];
   const empty = new Set<string>();
   const instrument: Instrument = (account, chrome) =>
@@ -544,7 +545,7 @@ export const watching = (intercept: (account: string, chrome: Generation) => Gen
           ),
       };
     });
-  return { instrument, watched: (): ReadonlyArray<Watched> => watched.map((entry) => ({ ...entry, created: entry.created.filter(({ targetId }) => !empty.has(targetId)), made: entry.made.filter((targetId) => !empty.has(targetId)), closed: entry.closed.filter((targetId) => !empty.has(targetId)) })) };
+  return { instrument, watched: (): ReadonlyArray<Watched> => watched.map((entry) => ({ ...entry, created: entry.created.filter(({ targetId }) => !empty.has(targetId)), made: entry.made.filter((targetId) => !empty.has(targetId)), empty: entry.made.filter((targetId) => empty.has(targetId)), closed: entry.closed.filter((targetId) => !empty.has(targetId)) })) };
 };
 
 export const unexplainedPages = (generations: ReadonlyArray<Watched>, test: ReadonlyArray<string> = []) =>

@@ -774,10 +774,10 @@ describe("a signed-in account whose tab goes away", () => {
   }, 120_000);
 });
 
-const Addresses = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ url: Schema.String })) });
+const Open = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String })) });
 
-const emptyPagesIn = ({ chrome }: Watched) =>
-  Effect.runPromise(Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Addresses)), ({ targetInfos }) => targetInfos.filter(({ url }) => url === "about:blank").length));
+const emptyPagesIn = ({ chrome, empty }: Watched) =>
+  Effect.runPromise(Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Open)), ({ targetInfos }) => ({ opened: empty.length > 0, left: targetInfos.filter(({ targetId }) => empty.includes(targetId)).length })));
 
 describe("a signed-in account whose site cannot be reached", () => {
   const away = { error: "NetworkUnavailable" };
@@ -795,7 +795,7 @@ describe("a signed-in account whose site cannot be reached", () => {
       await goes(site.start);
       return { during, empty, after: [await whoami(), await send()], starts: watch.watched().length, delivered: await delivered(site) };
     });
-    expect(observed).toEqual({ during: [away, away, away], empty: 0, after: [{ id: "a" }, { id: "c-1-m4" }], starts: 1, delivered: 1 });
+    expect(observed).toEqual({ during: [away, away, away], empty: { opened: true, left: 0 }, after: [{ id: "a" }, { id: "c-1-m4" }], starts: 1, delivered: 1 });
   }, 120_000);
 
   test("a site that is away before the first Chrome of a gives NetworkUnavailable for each call and leaves no Chrome, and after its return the next Chrome reads and sends the message once", async () => {
@@ -1398,7 +1398,7 @@ describe("the sign-in window of an account", () => {
       await close();
       return seen;
     });
-    expect(observed).toEqual({ answer: { id: "b" }, isKept: true, windows: [], empty: 0 });
+    expect(observed).toEqual({ answer: { id: "b" }, isKept: true, windows: [], empty: { opened: true, left: 0 } });
   }, 120_000);
 
   test("a Chrome that dies with the window of a open ends it as chromeEnded, and the next whoami gets its answer from a new Chrome", async () => {
