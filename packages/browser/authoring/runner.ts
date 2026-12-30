@@ -4,8 +4,9 @@ import type { Acted, ActionReceipt, AuthorAction, AuthorChain, Settlement } from
 import type { Cooldown } from "@ownmcp.dev/core/executor";
 import type { Custodian, RedactedJson, RedactedText } from "@ownmcp.dev/core/redact";
 import { Clock, DateTime, Effect, Exit, Option, Predicate, Schema, type Scope } from "effect";
-import { click, fieldOf, find, focusOf, focusing, type Handoff, isInFront, type Look, looks, navigate, password, pointOf, press, type, watch } from "./actions.ts";
+import { click, fieldOf, find, focusOf, focusing, type Handoff, isInFront, navigate, password, pointOf, press, type } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";
+import { type Listener, type Look, looks, makeListener } from "./listener.ts";
 import { type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
 import { makeRedacted, structureOf } from "./snapshot.ts";
 
@@ -232,8 +233,8 @@ const unsent: Settlement = { outcome: "rejected", retry: "as_is" };
 
 const commandOf = ({ after: _, ...command }: ChangingInput): AuthorAction["command"] => ({ ...command, ...("target" in command ? { target: { ...command.target } } : {}) });
 
-export const makeRunner = (options: RunnerOptions) => {
-  const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks, isSessionOpen, cools } = options;
+const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
+  const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks, isSessionOpen } = options;
 
   const allowed = (action: AuthorInput["action"]) => Effect.flatMap(allows(action), (isAllowed) => (isAllowed ? Effect.void : refuse({ _tag: "GrantDenied" })));
 
@@ -346,8 +347,9 @@ export const makeRunner = (options: RunnerOptions) => {
             const redacted = yield* Effect.mapError(live.prepared, refused);
             const world = yield* Effect.mapError(reached(worldOf(bound)), refused);
             const plan = yield* Effect.mapError(planned(live, redacted, world, input), refused);
-            const watching = yield* Effect.mapError(reached(watch(tab, bound)), refused);
+            const watching = yield* Effect.mapError(listener.watch(bound), refused);
             heard = watching.cooldown;
+            yield* Effect.mapError(listener.kept, (error) => refused(causeOf(error)));
             yield* Effect.mapError(bound.check, refused);
 
             const send = (notAfter: number): Effect.Effect<Settlement> => {
@@ -358,7 +360,7 @@ export const makeRunner = (options: RunnerOptions) => {
               };
               const inTime = Effect.flatMap(Clock.currentTimeMillis, (now) => (now < notAfter ? Effect.void : Effect.fail<AuthorCause>({ _tag: "StoreLocked", cause: "locked" })));
               const proven = Effect.suspend(() => (isProven ? Effect.void : Effect.andThen(stands, Effect.sync(() => void (isProven = true)))));
-              const check = Effect.all([proven, bound.check, watching.check, live.isOpen, inTime], { discard: true });
+              const check = Effect.all([proven, bound.check, live.isOpen, inTime, watching.uncooled], { discard: true });
               const preparing: Handoff["preparing"] = (work) => Effect.andThen(live.begins, work);
               const acting: Handoff["acting"] = (method, params, within) =>
                 preparing(
@@ -396,7 +398,7 @@ export const makeRunner = (options: RunnerOptions) => {
           const exit = yield* Effect.exit(restore(acts));
           const ends = yield* live.stops;
           const late = until === undefined ? yield* heard : undefined;
-          if (late !== undefined && Exit.isSuccess(yield* Effect.exit(Effect.tapError(cools(late), () => Effect.logError("The store could not keep the wait that a website asked for, so the next action may go out before its end."))))) until = late.until;
+          if (late !== undefined && Exit.isSuccess(yield* Effect.exit(Effect.tapError(listener.kept, () => Effect.logError("The store could not keep the wait that a website asked for, so the next action stays back until it can."))))) until = late.until;
           const acted = Exit.isSuccess(exit) ? exit.value : yield* Effect.orElseSucceed(chain.lookup(action), () => undefined);
           const own = acted !== undefined && "receipt" in acted && acted.receipt.capture.id === live.id ? acted.receipt : undefined;
           const named: { readonly cause?: AuthorCause } = stopped === undefined ? {} : { cause: stopped };
@@ -414,7 +416,7 @@ export const makeRunner = (options: RunnerOptions) => {
             ...receipt,
             ...named,
             capture: { ...receipt.capture, ...(holds === undefined ? {} : { holds }) },
-            ...(named.cause?._tag === "PasswordField" ? { next: { ...nextOf(named.cause), after: receipt.id } } : {}),
+            ...(named.cause?._tag === "PasswordField" || named.cause?._tag === "CoolingDown" ? { next: { ...nextOf(named.cause), after: receipt.id } } : {}),
             ...(until === undefined ? {} : { next: { kind: "wait_until", after: receipt.id, until: DateTime.makeUnsafe(until) } }),
           } satisfies AuthorReceipt;
         }),
@@ -450,7 +452,7 @@ export const makeRunner = (options: RunnerOptions) => {
           const redacted = yield* live.prepared;
           const target = input.action === "wait" && input.target !== undefined ? { ...input.target } : {};
           yield* live.names({ kind: input.action, target: yield* redacted.fields(target) });
-          const watching = yield* watch(tab, bound);
+          const watching = yield* listener.watch(bound);
           heard = watching.cooldown;
           const world = yield* worldOf(bound);
           yield* bound.check;
@@ -473,8 +475,8 @@ export const makeRunner = (options: RunnerOptions) => {
         const ends = yield* live.stops;
         const judged = yield* Effect.exit(
           Effect.gen(function* () {
-            const cooldown = yield* heard;
-            if (cooldown !== undefined) yield* Effect.mapError(cools(cooldown), (error) => refused(causeOf(error), "sent"));
+            yield* heard;
+            yield* Effect.mapError(listener.kept, (error) => refused(causeOf(error), "sent"));
             const sight = yield* exit;
             yield* Effect.mapError(allowed(input.action), ({ cause, next }) => refused(cause, "sent", next));
             return sight;
@@ -499,4 +501,6 @@ export const makeRunner = (options: RunnerOptions) => {
   return (input: AuthorInput): Effect.Effect<AuthorReceipt, AuthorFailure> => Effect.andThen(allowed(input.action), input.after === undefined ? observing(input) : changing(input));
 };
 
-export type Runner = ReturnType<typeof makeRunner>;
+export const makeRunner = (options: RunnerOptions) => Effect.map(makeListener(options.tab, options.cools), (listener) => runnerWith(options, listener));
+
+export type Runner = Effect.Success<ReturnType<typeof makeRunner>>;
