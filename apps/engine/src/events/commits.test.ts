@@ -12,9 +12,10 @@ import { closeAll, enrolmentWith, gate, joinedIn, until } from "../../test/regis
 import { withStoredEvents } from "../../test/stored-event.ts";
 import { controlFrame, controlFrames, controlTags } from "../control-link.ts";
 import type { Endpoint } from "../endpoint.ts";
-import { freshGrant, stdio } from "../profiles.ts";
+import { freshGrant, Profiles, stdio } from "../profiles.ts";
 import { endMarker } from "../session.ts";
 import { dial, Transport } from "../transport.ts";
+import { confirmed } from "./authority.ts";
 
 const closers: Array<() => Promise<unknown>> = [];
 
@@ -26,6 +27,8 @@ afterEach(async () => {
 const assistant = stdio("claude-code");
 
 const other = stdio("default");
+
+const work = stdio("work");
 
 const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
 
@@ -44,13 +47,15 @@ const engineWith = async (label: string, { executor = fixtureSite().executor, re
   const accounts = await joinedIn(root, 2);
   const [a = "", b = ""] = accounts;
   const grantOf = (principal: Principal): Grant => ({ ...freshGrant(principal), selection: { kind: "namedAccounts" }, entries: accounts.map((account) => ({ kind: "account", account, integration, level: "readWrite", exceptions: [] })) });
-  fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: ["claude-code", "default"].map((id) => ({ id, desktopControl: true })), grants: [assistant, other].map(grantOf) }));
+  fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [...["claude-code", "default"].map((id) => ({ id, desktopControl: true })), { id: "work", desktopControl: true, disconnected: true }], grants: [assistant, other, work].map(grantOf) }));
   const changes = changesOf();
   const { lease } = scriptedLease(() => Effect.succeed(executor));
-  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith({ ...lease, renew: renew ?? lease.renew }, new Map([[integration, fixtureRecipe]])), undefined, changes.follow, undefined, undefined, withStoredEvents);
+  const profiles = Promise.withResolvers<Profiles>();
+  const toolbox = Effect.andThen(Effect.map(Profiles, profiles.resolve), withStoredEvents);
+  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith({ ...lease, renew: renew ?? lease.renew }, new Map([[integration, fixtureRecipe]])), undefined, changes.follow, undefined, undefined, toolbox);
   await engine.announced;
   closers.push(engine.stop);
-  return { ...changes, target, a, b };
+  return { ...changes, target, a, b, profiles: await profiles.promise };
 };
 
 type Engine = Awaited<ReturnType<typeof engineWith>>;
@@ -62,10 +67,10 @@ const dialled = async (target: Endpoint, first: Uint8Array) => {
   return duplex;
 };
 
-const assistantAt = async (target: Endpoint, link: "confirms" | "silent" | "none") => {
+const assistantAt = async (target: Endpoint, link: "confirms" | "silent" | "unlinked" | "none", profile = "claude-code") => {
   const token = newFenceToken();
-  const control = link === "none" ? undefined : await dialled(target, fencePreface(token));
-  const data = await dialled(target, preface("mcp", "claude-code", installationServedAt(target), link === "none" ? undefined : token));
+  const control = link === "none" || link === "unlinked" ? undefined : await dialled(target, fencePreface(token));
+  const data = await dialled(target, preface("mcp", profile, installationServedAt(target), link === "none" ? undefined : token));
   const tags: number[] = [];
   let text = "";
   let received = 0;
@@ -247,10 +252,39 @@ describe("the undo of an assistant", () => {
     ["that is closed names nobody", "closed", []],
     ["that confirms on both of its connections names nobody", "confirms", []],
     ["with a connection without a control link names it", "none", [assistant]],
+    ["with a connection whose control link has not come yet names it", "unlinked", [assistant]],
   ] as const)("%s", async (_, link, wanted) => {
     const engine = await engineWith(`undo-${link}`);
     if (link !== "closed") for (let count = 0; count < 2; count += 1) await (await assistantAt(engine.target, link)).reads(engine.a);
     expect(namedIn(await callAction(engine.target, "client undo", { client: "claude-code" }))).toEqual([...wanted]);
+  }, 60_000);
+
+  test("names nobody for a connection that OwnMCP refused, although that one confirms nothing", async () => {
+    const engine = await engineWith("undo-refused");
+    const undo = async () => namedIn(await callAction(engine.target, "client undo", { client: "claude-code" }));
+    const first = await undo();
+    await (await assistantAt(engine.target, "silent")).reads(engine.a);
+    expect([first, await undo()]).toEqual([[], []]);
+  }, 60_000);
+
+  test("names it again for a second profile whose command is still there, until another assistant has that profile", async () => {
+    const engine = await engineWith("undo-second");
+    const connect = (profile: string, program: string) => Effect.runPromise(engine.profiles.open(profile, program));
+    for (const profile of ["work", "claude-code"]) await connect(profile, "claude-code");
+    await (await assistantAt(engine.target, "silent", "work")).reads(engine.a);
+    const undo = async () => namedIn(await callAction(engine.target, "client undo", { client: "claude-code" }));
+    const held = [await undo(), await undo()];
+    await connect("work", "codex-cli");
+    expect({ held, taken: await undo() }).toEqual({ held: [[work], [work]], taken: [] });
+  }, 60_000);
+});
+
+describe("a connect that fails after its assistant has read a stored event", () => {
+  test("names the assistant that does not confirm", async () => {
+    const engine = await engineWith("connect-failed");
+    const read = Effect.promise(async () => (await assistantAt(engine.target, "silent", "work")).reads(engine.a));
+    const connecting = Effect.flatMap(engine.profiles.trying("work", "codex-cli"), (trial) => trial((ready) => Effect.andThen(ready, read), () => false));
+    expect((await Effect.runPromise(confirmed(connecting))).unconfirmed).toEqual([work]);
   }, 60_000);
 });
 
