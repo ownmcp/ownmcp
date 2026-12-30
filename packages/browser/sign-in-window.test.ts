@@ -229,7 +229,7 @@ describe("the folder of the window", () => {
       const executable = standInExecutable(data, "obedient");
       const told: Told = { calls: [], heard: [], logged: [] };
       const inner = windows.signIn({ executable, admission: Effect.sync(() => seen.push(foldersIn(data).length)), page, instrument: speaking(told, [taken]) });
-      const outer = windows.signIn({ executable, admission: Effect.void, page, instrument: (chrome) => Effect.andThen(Effect.orDie(inner), speaking(told, [taken])(chrome)) });
+      const outer = windows.signIn({ executable, admission: Effect.void, page, instrument: (chrome) => Effect.andThen(Effect.promise(() => run(inner)), speaking(told, [taken])(chrome)) });
       const address = await run(outer);
       expect({ address: Redacted.value(address), seen, left: foldersIn(data) }).toEqual({ address: key, seen: [2], left: [] });
     });

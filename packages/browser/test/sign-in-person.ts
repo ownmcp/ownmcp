@@ -26,7 +26,7 @@ const menuCommand = ({ letter, title }: (typeof menuEntries)[keyof typeof menuEn
 const accepting = { once: ["Tab", "space"], always: ["shift+Tab", "space", "Tab", "Tab", "space"] } as const;
 
 export const personAt = (chrome: Generation) => {
-  const call = (method: string, params: object = {}, sessionId?: string) => Effect.runPromise(Effect.mapError(chrome.call(method, params, sessionId), (error) => new Error(`${method}: ${error._tag}`)));
+  const call = (method: string, params: object = {}, sessionId?: string) => Effect.runPromise(chrome.call(method, params, sessionId)).catch((error: unknown) => Promise.reject(new Error(`${method}: ${String(error)}`)));
 
   const pages = async () => Targets(await call("Target.getTargets")).targetInfos.filter(({ type }) => type === "page");
 
