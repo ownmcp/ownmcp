@@ -180,6 +180,20 @@ describe("room", () => {
     expect({ files: observed.files, sent: source.sent, placed: placed(root) }).toEqual({ files: [], sent: [], placed: { names: [], parts: 0 } });
   });
 
+  test("a volume that the store did not know at its start defers before the first byte", async () => {
+    const root = scratch();
+    const source = serving(photo);
+    const result = await running(
+      root,
+      Effect.gen(function* () {
+        const { files } = yield* openFiles(root, { growth: { ...(yield* growthWith(root, () => 100 * size)), poolOf: () => "volume:attached" } });
+        return yield* Effect.result(files.start(wanted(source.open)));
+      }),
+    );
+    expect(Result.isFailure(result) ? result.failure : result).toMatchObject({ _tag: "GrowthDeferred", reason: "UnknownCapacity" });
+    expect({ sent: source.sent, placed: placed(root) }).toEqual({ sent: [], placed: { names: [], parts: 0 } });
+  });
+
   test("two transfers that fit only one at a time run one after the other", async () => {
     const root = scratch();
     const observed = await running(
