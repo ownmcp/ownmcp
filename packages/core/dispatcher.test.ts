@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { errorMeta, toToolResult, type ToolResultError } from "@ownmcp.dev/contracts/errors";
+import { errorMeta, toToolResult, type ToolResult, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { Cause, Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
@@ -2605,7 +2605,7 @@ describe("a repeat of an attempt that is still open", () => {
   const resultOf = (dispatcher: Dispatcher) => (input: Json) =>
     Effect.map(Effect.result(dispatcher.dispatch({ tool: "message_send", input })), (result) => (Result.isSuccess(result) ? "sent" : toToolResult(result.failure)));
 
-  const stillOpen = (attempt: string) => ({
+  const stillOpen = (attempt: string): ToolResult => ({
     isError: true,
     content: [
       {
@@ -2743,7 +2743,7 @@ describe("a repeat of an attempt that is still open", () => {
         return { rounds: [claimed, onItsWay, yield* round], own: targets.at(-1) ?? "", requests: origin.sent().length };
       }),
     );
-    const invented = {
+    const invented: ToolResult = {
       isError: true,
       content: [{ type: "text", text: 'InputInvalid (input_invalid): The input is invalid.\nEngine diagnostic: "The repeated call names no earlier write of this account and action with the same content."\nEngine advice: Correct the input, then call again.' }],
       _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [] } } },
@@ -3872,7 +3872,7 @@ describe("the author chain", () => {
         }),
       ),
     );
-    const open = { _tag: "RepeatOpen", attempt: observed.attempt };
+    const open = { _tag: "RepeatOpen", attempt: observed.attempt } as const;
     expect(observed).toEqual({ state: ["maybe_committed"], attempt: expect.any(String), refused: [open, open], unchanged: true, sent: 1, without: "Won", sends: 2 });
   });
 
