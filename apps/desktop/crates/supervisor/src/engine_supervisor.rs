@@ -721,11 +721,15 @@ mod tests {
     use ownmcp_control::generated::{AccountInNeed, RegistryState};
     use ownmcp_control::{Autostart, Needs, Registry};
     use std::sync::mpsc::{self, TryRecvError};
+    use std::time::Duration;
+
+    const SHOW_TAKES: Duration = Duration::from_millis(50);
 
     struct Off;
 
     impl Autostart for Off {
         fn enabled(&self) -> Result<bool, String> {
+            std::thread::sleep(SHOW_TAKES);
             Ok(false)
         }
 
@@ -795,17 +799,16 @@ mod tests {
     #[test]
     fn lines_of_an_earlier_generation_neither_publish_an_endpoint_nor_answer_the_heartbeat() {
         use super::{End, Engine, Status, Timing, Worker};
-        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
-        use std::time::{Duration, Instant};
+
+        const SHOW: &str = r#"{"jsonrpc":"2.0","id":1,"method":"autostart.show","params":{}}"#;
+        const SHOWS_UNTIL_HUNG: u32 = 10;
 
         let endpoints = Arc::new(Mutex::new(Vec::new()));
         let record = endpoints.clone();
-        let hang_after = Duration::from_millis(500);
         let timing = Timing {
-            ready_within: Duration::from_secs(10),
-            ping_every: Duration::from_millis(100),
-            hang_after,
+            ping_every: SHOW_TAKES * 2,
+            hang_after: SHOW_TAKES * SHOWS_UNTIL_HUNG,
             ..Timing::PRODUCT
         };
         let engine = Engine {
@@ -822,51 +825,26 @@ mod tests {
         );
         worker.generation = 6;
         let mut running = worker.spawn().expect("the engine starts");
-        let earlier = running.generation - 1;
+        let current = running.generation;
+        let earlier = current - 1;
         assert_eq!(earlier, 6);
-        for (generation, line) in [(earlier, "ready /earlier"), (running.generation, "ready /current"), (earlier, "pong")] {
+        let shows_and_pongs = (0..SHOWS_UNTIL_HUNG * 2).flat_map(|_| [(current, SHOW), (earlier, "pong")]);
+        for (generation, line) in [(earlier, "ready /earlier"), (current, "ready /current")].into_iter().chain(shows_and_pongs) {
             worker.tx.send(Msg::Line(generation, line.into())).expect("the queue takes the line");
         }
-        let (tx, done, sent) = (worker.tx.clone(), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
-        let (stop, sends) = (done.clone(), sent.clone());
-        let feeding = std::thread::spawn(move || {
-            while !stop.load(Ordering::SeqCst) && tx.send(Msg::Line(earlier, "pong".into())).is_ok() {
-                sends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Instant::now());
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        });
-        let started = Instant::now();
+        worker.tx.send(Msg::Restart).expect("the queue takes the restart");
         let end = worker.supervise(&mut running);
-        let ended = started.elapsed();
-        done.store(true, Ordering::SeqCst);
-        feeding.join().expect("the feeder ends");
         worker.stop(running, &end);
-        let marks = std::iter::once(started)
-            .chain(
-                sent.lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .iter()
-                    .copied()
-                    .filter(|at| (started..=started + ended).contains(at)),
-            )
-            .chain(std::iter::once(started + ended))
-            .collect::<Vec<_>>();
-        let widest = marks
-            .windows(2)
-            .map(|pair| pair[1].saturating_duration_since(pair[0]))
-            .max()
-            .unwrap_or_default();
         let endpoints = endpoints.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert!(widest < hang_after, "the earlier pongs left a gap of {widest:?}");
-        assert!(matches!(end, End::Hung) && ended < Duration::from_secs(2), "ended after {ended:?}");
         assert_eq!(*endpoints, ["/current"]);
+        assert!(matches!(end, End::Hung), "the earlier pongs answered the heartbeat");
     }
 
     #[test]
     fn a_restart_request_read_after_its_deadline_starts_nothing() {
         use super::{Engine, Phase, Status, Timing, Worker};
         use std::sync::Arc;
-        use std::time::{Duration, Instant};
+        use std::time::Instant;
 
         let engine = Engine {
             program: "/nonexistent/ownmcp-engine".into(),
