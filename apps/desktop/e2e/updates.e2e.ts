@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { Update } from "../src/lib/shell.ts";
-import { clipboard, copiedTexts, expect, running, test } from "./fixture.ts";
+import { clipboard, copiedTexts, expect, running, settle, test } from "./fixture.ts";
 
 const version = "0.1.1";
 
@@ -13,6 +13,22 @@ const settings = async (page: Page, update: Update) => {
   await show(update);
   return { row, show, button: (name: string) => row.getByRole("button", { name }), calls: () => page.evaluate(() => window.ownmcpShell.updateCalls) };
 };
+
+for (const [name, update] of [
+  ["Restart to update", { kind: "ready", version, unreached: false }],
+  ["Try again", { kind: "failed", version, at: "download" }],
+] as const) {
+  test(`a second click on ${name} asks for nothing while the first one waits`, async ({ page }) => {
+    const { button, calls } = await settings(page, update);
+    await page.evaluate(() => (window.ownmcpShell.updateAnswer = "waits"));
+    await button(name).click();
+    await expect(button(name)).toBeDisabled();
+    await button(name).dispatchEvent("click");
+    await button(name).click({ force: true });
+    await settle(page);
+    expect(await calls()).toHaveLength(1);
+  });
+}
 
 test("a click on Restart to update asks once and keeps the button in place while it installs", async ({ page }) => {
   const { row, button, calls } = await settings(page, { kind: "ready", version, unreached: false });
@@ -37,6 +53,7 @@ for (const update of [{ kind: "failed", version, at: "download" }, { kind: "notI
 test("a new state leaves the focus alone when the row does not hold it", async ({ page }) => {
   const { row, show } = await settings(page, { kind: "failed", version, at: "space" });
   const autostart = page.getByRole("switch", { name: "Open at login" });
+  await expect(autostart).toBeEnabled();
   await autostart.focus();
   await show({ kind: "downloading", version });
   await expect(row).toContainText("Downloading 0.1.1");
@@ -45,7 +62,7 @@ test("a new state leaves the focus alone when the row does not hold it", async (
 
 test("a request that OwnMCP refuses can be made again", async ({ page }) => {
   const { button, calls } = await settings(page, { kind: "ready", version, unreached: false });
-  await page.evaluate(() => (window.ownmcpShell.refusesUpdates = true));
+  await page.evaluate(() => (window.ownmcpShell.updateAnswer = "refuses"));
   await button("Restart to update").click();
   await expect.poll(calls).toEqual(["install"]);
   await expect(button("Restart to update")).toBeEnabled();
