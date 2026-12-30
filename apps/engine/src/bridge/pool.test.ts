@@ -373,6 +373,27 @@ describe("the end of the worker of an account", () => {
     expect({ before, during, starts: starts("a") }).toEqual({ before: { state: "disconnected", isDue: true }, during: { state: "disconnected", isDue: false }, starts: 1 });
   }, 30_000);
 
+  test("by a crash during a renewal names no new start", async () => {
+    const taking = Promise.withResolvers<void>();
+    let hasTaken = false;
+    const { pool, use, pids, starts, healthOf } = await pooled({ takes: () => Effect.andThen(Effect.sync(() => (hasTaken = true)), Effect.promise(() => taking.promise)) });
+    const betweenTwoCalls = Effect.runFork(use("a", () => Effect.never));
+    const call = failureOf(use("a", read("flood", { events: 1, bytes: 1 })));
+    await settled(() => hasTaken);
+    const renewing = Effect.runPromise(pool.renew(["a"], () => {}, Duration.seconds(20)));
+    for (const pid of pids()) process.kill(pid, "SIGKILL");
+    const failure = await call;
+    const isDue: boolean[] = [];
+    for (let look = 0; look < 20; look += 1) {
+      isDue.push((await healthOf("a")).isDue);
+      await Bun.sleep(20);
+    }
+    taking.resolve();
+    await renewing;
+    await Effect.runPromise(Fiber.interrupt(betweenTwoCalls));
+    expect({ failure, isDue: isDue.includes(true), after: await healthOf("a"), starts: starts("a") }).toEqual({ failure: "ChatError", isDue: false, after: { state: "disconnected", isDue: false }, starts: 1 });
+  }, 30_000);
+
   test.each(["retire", "forget"] as const)("by %s right after a crash saves and takes nothing more", async (how) => {
     let taken = 0;
     let saves = 0;
@@ -432,6 +453,18 @@ describe("the end of the worker of an account", () => {
     const seen = { folder: existsSync(directoryOf("a")), alive: pids().filter(isAlive) };
     await forgetting;
     expect(seen).toEqual({ folder: false, alive: [] });
+  }, 30_000);
+
+  test("by a removal takes the private folder although its caller left", async () => {
+    const { pool, use, close, plant, directoryOf, pids } = await pooled();
+    plant("a", "slow-end");
+    await Effect.runPromise(use("a", read("echo")));
+    const forgetting = Effect.runFork(pool.forget("a"));
+    await Bun.sleep(100);
+    const before = existsSync(directoryOf("a"));
+    await Effect.runPromise(Fiber.interrupt(forgetting));
+    await close();
+    expect({ before, after: existsSync(directoryOf("a")), alive: pids().filter(isAlive) }).toEqual({ before: true, after: false, alive: [] });
   }, 30_000);
 
   test("by a renewal that waits for a call is soon when the engine ends", async () => {
