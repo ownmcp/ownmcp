@@ -120,7 +120,7 @@ describe("a recording in Chrome", () => {
           browser,
           page,
           {},
-          Effect.andThen(page.evaluate(`void (globalThis.worker = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(script)}]))))`), waitFor("the worker's requests", site.count("status"), ({ requests: count }) => count >= 10)),
+          Effect.andThen(page.evaluate(`void (globalThis.worker = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(script)}]))))`), waitFor("the worker's requests", site.count("status"), ({ requests: count }) => count >= 10, Duration.seconds(15))),
         );
         return new Set(pathsOf(requests, site.origin));
       }),

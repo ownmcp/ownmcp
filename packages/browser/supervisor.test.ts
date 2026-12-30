@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Duration, Effect, Exit, Option, Result, Scope, Stream } from "effect";
+import { Duration, Effect, Exit, Option, PubSub, Result, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { catalogErrorOf, SetupFailed } from "./errors.ts";
 import { processTable } from "./processes.ts";
 import { type Layout, writeRecord } from "./profile.ts";
 import type { Launched } from "./launch.ts";
-import { generation, type Stopped, stopBrowser } from "./supervisor.ts";
+import { generation, type Generation, type Stopped, stopBrowser } from "./supervisor.ts";
 import { alive, hangingListing, holders, longRunning, run, standInExecutable, withData, withEnvironment } from "./test/support.ts";
 
 const stopsOf = (executable: string, layout: Layout) =>
@@ -139,10 +139,64 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     });
   }, 60_000);
 
-  posixOnly("a frame over the budget fails the generation before its reply is decoded, and no process of the profile remains", async () => {
+  posixOnly("a frame over the budget with an unknown beginning fails the generation before it ends, and no process of the profile remains", async () => {
     await withData(async (data, layout) => {
       const exit = await run(Effect.exit(Effect.scoped(generation({ executable: standInExecutable(data, "oversized"), layout, admission: Effect.void, budget: 1024 * 1024 }))));
       expect({ failure: Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "none", left: await holders(layout) }).toEqual({ failure: expect.stringContaining("FrameTooLarge"), left: [] });
+    });
+  }, 40_000);
+
+  const mebibyte = 1024 * 1024;
+
+  const session = "0123456789ABCDEF".repeat(2);
+
+  const posing = `$filler","sessionId":"${"A".repeat(32)}"}`;
+
+  const speaking = <A, E>(data: string, layout: Layout, use: (opened: Generation, says: (frames: ReadonlyArray<object>) => ReturnType<Generation["call"]>) => Effect.Effect<A, E, Scope.Scope>) =>
+    run(
+      Effect.scoped(
+        Effect.flatMap(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void, budget: mebibyte }), (opened) =>
+          use(opened, (frames) => opened.call("Stand.says", { frames: frames.map((frame) => JSON.stringify(frame)), filler: 2 * mebibyte }, undefined, Duration.seconds(10))),
+        ),
+      ),
+    );
+
+  test("an answer over the budget fails its own call as one that was sent, and an open call and a later one get their answers", async () => {
+    await withData(async (data, layout) => {
+      const observed = await speaking(data, layout, (opened, says) =>
+        Effect.gen(function* () {
+          const [first, second] = yield* Effect.all([Effect.result(says([])), Effect.result(says([{ id: 3, result: { value: posing }, sessionId: session }, { id: 2, result: "the first" }]))], { concurrency: 2 });
+          const after = yield* Effect.result(opened.call("Browser.getVersion"));
+          const told = (result: typeof after, answered: unknown) => (Result.isSuccess(result) ? answered : result.failure._tag);
+          return { first: told(first, first), second: told(second, "answered"), after: told(after, "answered") };
+        }),
+      );
+      expect(observed).toEqual({ first: Result.succeed("the first"), second: "AnswerTooLarge", after: "answered" });
+    });
+  }, 40_000);
+
+  test.each(["Network.requestWillBeSent", "Page.frameNavigated"])("a %s over the budget reaches its listeners as a mark with its method and session, in front of the event behind it", async (method) => {
+    await withData(async (data, layout) => {
+      const [answered, seen] = await speaking(data, layout, (opened, says) =>
+        Effect.gen(function* () {
+          const events = yield* opened.events;
+          const said = yield* says([{ method, params: { value: posing }, sessionId: session }, { method: "Network.loadingFinished", params: { requestId: "r" }, sessionId: session }, { id: 2, result: "said" }]);
+          return [said, yield* PubSub.takeUpTo(events, 10)] as const;
+        }),
+      );
+      expect([answered, seen]).toEqual(["said", [{ method, sessionId: session, skipped: true }, { method: "Network.loadingFinished", params: { requestId: "r" }, sessionId: session }]]);
+    });
+  }, 40_000);
+
+  test.each(["Target.targetDestroyed", "Inspector.targetCrashed"])("a %s over the budget fails the generation and its open calls", async (method) => {
+    await withData(async (data, layout) => {
+      const observed = await speaking(data, layout, (opened, says) =>
+        Effect.gen(function* () {
+          const call = yield* Effect.flip(says([{ method, params: { value: posing }, sessionId: session }]));
+          return [call._tag, (yield* opened.ended)._tag];
+        }),
+      );
+      expect([observed, await holders(layout)]).toEqual([["FrameTooLarge", "FrameTooLarge"], []]);
     });
   }, 40_000);
 
