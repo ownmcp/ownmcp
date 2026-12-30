@@ -23,6 +23,10 @@ export const AppScheme = Schema.String.check(Schema.makeFilter(isAppScheme, { ex
 
 export type AppScheme = typeof AppScheme.Type;
 
+export const SignInScheme = Schema.Union([Schema.Literal("site"), AppScheme]);
+
+export type SignInScheme = typeof SignInScheme.Type;
+
 export const ChatOperation = Schema.Literals(["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]);
 
 export type ChatOperation = typeof ChatOperation.Type;
@@ -141,7 +145,7 @@ export const allowsRequest = (requests: ReadonlyArray<DeclaredRequest>, { method
   return url !== undefined && requests.some((declared) => declared.method === method && (isAtPlace(url, declared.destination, site) || isInFamily(url, declared.destination)));
 };
 
-export const SignInPlaces = Schema.Struct({ pages: Schema.UniqueArray(Schema.Union([Schema.Literal("site"), Origin])), schemes: Schema.UniqueArray(AppScheme) }).annotate({ identifier: "SignInPlaces" });
+export const SignInPlaces = Schema.Struct({ pages: Schema.UniqueArray(Schema.Union([Schema.Literal("site"), Origin])), schemes: Schema.UniqueArray(SignInScheme) }).annotate({ identifier: "SignInPlaces" });
 
 export type SignInPlaces = typeof SignInPlaces.Type;
 
@@ -211,7 +215,7 @@ export const Capabilities = Schema.Struct({
       { expected: "one entry for each operation, route, capability on a route and kind of change" },
     ),
     Schema.makeFilter(undeliverable),
-    Schema.makeFilter(({ requests, signIn, site }) => site === "given" || ![...requests.map(({ destination }) => destination), ...signIn.pages].includes("site"), { expected: "the place site only for a bridge whose site is given" }),
+    Schema.makeFilter(({ requests, signIn, site }) => site === "given" || ![...requests.map(({ destination }) => destination), ...signIn.pages, ...signIn.schemes].includes("site"), { expected: "site only for a bridge whose site is given" }),
   )
   .annotate({ identifier: "Capabilities" });
 

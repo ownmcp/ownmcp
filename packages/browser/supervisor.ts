@@ -5,6 +5,7 @@ import type { ChildProcessSpawner } from "effect/process";
 import { AnswerTooLarge, type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, QueueOverflow, Refused, SetupFailed } from "./errors.ts";
 import { frameBudget, nulFrame, nulFrames, type Skipped, type SkippedEvent } from "./framing.ts";
 import { launch, type Launched, type Place } from "./launch.ts";
+import { pausedMethod, pausedReader, type SignInPage } from "./paused.ts";
 import { clearLeftovers, fileTimeOf, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
 import { processTable, type Row } from "./processes.ts";
 
@@ -44,6 +45,7 @@ export type Options<E> = {
   readonly inFlight?: number;
   readonly table?: Effect.Effect<ReadonlyArray<Row>, SetupFailed>;
   readonly steps?: Effect.Effect<StopSteps>;
+  readonly signIn?: SignInPage;
 };
 
 export const inFlightLimit = 1024;
@@ -223,12 +225,18 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
         waiters.delete(id);
         return waiter === undefined ? Effect.void : Effect.asVoid(Deferred.done(waiter, answer));
       });
+    const readPaused = pausedReader(options.signIn);
+    const heard = (event: typeof EventMessage.Type) => {
+      if (event.method !== pausedMethod) return Effect.asVoid(PubSub.publish(published, event));
+      const paused = readPaused(event.params);
+      return paused === undefined ? settle(new PipeEnded({ detail: "a held request without an id" })) : Effect.asVoid(PubSub.publish(published, { ...event, params: paused }));
+    };
     const deliver = (frame: Uint8Array | Skipped) =>
       Effect.gen(function* () {
         if (!(frame instanceof Uint8Array)) return yield* "id" in frame ? answered(frame.id, Exit.fail(new AnswerTooLarge({ budget }))) : Effect.asVoid(PubSub.publish(published, frame));
         const message = Option.flatMap(Option.fromUndefinedOr(textOf(frame)), decodeMessage);
         if (Option.isNone(message)) return yield* settle(new PipeEnded({ detail: "a frame that is neither a reply nor an event" }));
-        if (!("id" in message.value)) return yield* Effect.asVoid(PubSub.publish(published, message.value));
+        if (!("id" in message.value)) return yield* heard(message.value);
         const { id, result, error } = message.value;
         yield* answered(id, error === undefined ? Exit.succeed(result) : Exit.fail(new Refused({ method: String(id), detail: error.message })));
       });

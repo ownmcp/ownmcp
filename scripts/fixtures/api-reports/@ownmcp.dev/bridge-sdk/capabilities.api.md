@@ -61,7 +61,7 @@ export const Capabilities: Schema.Struct<{
     readonly authentication: Schema.NonEmptyArray<Schema.Literals<readonly ["linked_device", "password", "browser", "oauth"]>>;
     readonly signIn: Schema.Struct<{
         readonly pages: Schema.UniqueArray<Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>>;
-        readonly schemes: Schema.UniqueArray<Schema.String>;
+        readonly schemes: Schema.UniqueArray<Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>>;
     }>;
     readonly requests: Schema.$Array<Schema.Struct<{
         readonly purpose: Schema.NonEmptyString;
@@ -279,11 +279,17 @@ export const rowEntities: (input: {
 // @public (undocumented)
 export const SignInPlaces: Schema.Struct<{
     readonly pages: Schema.UniqueArray<Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>>;
-    readonly schemes: Schema.UniqueArray<Schema.String>;
+    readonly schemes: Schema.UniqueArray<Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>>;
 }>;
 
 // @public (undocumented)
 export type SignInPlaces = typeof SignInPlaces.Type;
+
+// @public (undocumented)
+export const SignInScheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
+
+// @public (undocumented)
+export type SignInScheme = typeof SignInScheme.Type;
 
 // @public (undocumented)
 export const SiteAddress: Schema.String;
