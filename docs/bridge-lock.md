@@ -17,7 +17,7 @@ Bun looks for an imported package in every folder above the library too. A packa
 - `import()` of a computed name
 - an import of a package that Bun replaces with its own code. The list is in `apps/engine/src/bridge/replaced.ts`.
 - `eval`, `Function`, `Worker`, `_compile` and `node:vm`. A call of `x.constructor(...)` counts as `Function`, also when it copies an object.
-- `node:child_process`, `node:cluster`, `process.execve`, `Bun.spawn`, `Bun.spawnSync` and `Bun.$`, because a new process answers each `require` from every folder above it. The module `bun` counts too, and so does each use of `Bun` that hides which member is called, such as `start(Bun)` or `Bun[name]`. `typeof Bun`, a member such as `Bun.version` and a check whether `Bun` is there, such as `if (globalThis.Bun)`, are fine. `BUN_BE_BUN` and `BUN_OPTIONS` also stop the release: with them OwnMCP itself runs any file as a new process.
+- `node:child_process`, `node:cluster`, `process.execve`, `Bun.spawn`, `Bun.spawnSync` and `Bun.$`, because a new process answers each `require` from every folder above it. `Bun.cron`, `Bun.openInEditor`, `Bun.WebView`, `Bun.ModuleGraph` and `Bun.plugin` run or find code past that rule as well. The module `bun` counts too, and so does each use of `Bun` that hides which member is called, such as `start(Bun)` or `Bun[name]`. `typeof Bun`, a member such as `Bun.version` and a check whether `Bun` is there, such as `if (globalThis.Bun)`, are fine. `BUN_BE_BUN` and `BUN_OPTIONS` also stop the release: with them OwnMCP itself runs any file as a new process.
 - `dlopen`, `bun:ffi` and the `loadExtension` of a SQLite database, because they run native code from any path.
 - a syntax error. Octal numbers and escapes of CommonJS are fine.
 
