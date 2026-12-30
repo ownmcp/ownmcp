@@ -441,7 +441,7 @@ const handlers = {
     ),
   "storage renew": (request) => {
     const { store } = request;
-    return store === undefined ? renewStorage(request) : recorded(fenced(renewStorage(request)), endedOrFailed(() => ({ kind: "renewed" as const })), (outcome) => ({ action: "storage renew", target: store, outcome }));
+    return store === undefined ? renewStorage(request) : recorded(renewStorage(request), endedOrFailed(() => ({ kind: "renewed" as const })), (outcome) => ({ action: "storage renew", target: store, outcome }));
   },
   "tailscale show": () => ofOwner(Effect.flatMap(RouteSwitch, ({ shown }) => shown)),
   "tailscale route": ({ on }) =>
