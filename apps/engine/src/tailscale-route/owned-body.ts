@@ -98,3 +98,5 @@ export const answerCarrier = (principal: Principal) => {
     },
   };
 };
+
+export type AnswerCarrier = ReturnType<typeof answerCarrier>;
