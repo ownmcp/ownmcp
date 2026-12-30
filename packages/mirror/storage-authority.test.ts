@@ -167,6 +167,14 @@ describe("the installation growth authority", () => {
       }),
     ));
 
+  test("optional work on a pool that the authority does not know is deferred", () =>
+    run(
+      Effect.gen(function* () {
+        const authority = yield* authorityOf(disk({ "dev-1": 1_000, "dev-2": 1_000, "db-a": 1_000 }));
+        expect(yield* Effect.flip(authority.reserve(optional("file", { "volume-new": 100 })))).toMatchObject({ _tag: "GrowthDeferred", reason: "UnknownCapacity" });
+      }),
+    ));
+
   test("after a restart the authority restores journal obligations and removes surviving optional output before it admits work", () =>
     scratch((directory) =>
       run(

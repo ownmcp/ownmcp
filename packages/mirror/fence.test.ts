@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
 import { Effect } from "effect";
-import { type Fence, fenceMigrations, type Person } from "./fence.ts";
+import { type Fence, fenceMigrations, type FileRow, type FileSource, makeFence, type Person } from "./fence.ts";
 import { open } from "./store.ts";
 import { fenceKey, makeLog, openFence, runLifetime, vaultOf } from "./test/lifetime-support.ts";
 import { before } from "./test/migration-sets.ts";
@@ -76,4 +76,53 @@ test("the store of an earlier version keeps the request of each account", async 
     ),
   );
   expect(observed).toEqual([{ account: "a", probe: "d0" }]);
+});
+
+const attachment: FileSource = { _tag: "Attachment", conversation: "c", message: "m", attachment: "1" };
+
+const upload = (id: string): FileSource => ({ _tag: "Upload", principal: "p", upload: id });
+
+const partOf = (id: string, source: FileSource): FileRow => ({ id, account: "a", generation: "g1", source, version: null, class: "retained", type: "image/png", size: 8, committed: 0, sha256: "0", state: "incomplete", path: `${id}.png`, inode: null, modified: null, progressed: 1 });
+
+test("a store of an earlier version keeps file records with every kind of source over a restart", async () => {
+  const inode = "9007199254740993";
+  const started = [partOf("f1", attachment), partOf("f2", { _tag: "Entity", entity: "person", key: "k" }), partOf("f3", upload("u1"))] as const;
+  const ready: FileRow = { ...started[0], version: "v1", committed: 8, sha256: "f", state: "ready", path: "x.png", inode, modified: "1798605057367673499", progressed: 2 };
+  const observed = await scratch((root) =>
+    runLifetime(
+      makeLog(),
+      vaultOf([]),
+      Effect.gen(function* () {
+        const file = path.join(root, "fence.db");
+        yield* Effect.scoped(open({ path: file, key: fenceKey, identity: "fence", generation: "fresh", migrations: before(fenceMigrations, "0006_files") }));
+        const opened = Effect.map(open({ path: file, key: fenceKey, identity: "fence", generation: "retained", migrations: fenceMigrations }), makeFence);
+        const saved = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const fence = yield* opened;
+            yield* Effect.forEach(started, fence.fileAdded);
+            return { known: yield* fence.fileSaved(ready), unknown: yield* fence.fileSaved({ ...ready, id: "gone" }) };
+          }),
+        );
+        return { saved, files: yield* Effect.flatMap(opened, (fence) => fence.files) };
+      }),
+    ),
+  );
+  expect(observed).toEqual({ saved: { known: true, unknown: false }, files: [ready, started[1], started[2]] });
+});
+
+test("one source of an account has one unfinished file, and two uploads of a principal have one each", async () => {
+  const observed = await within((fence) =>
+    Effect.gen(function* () {
+      const isAdded = (row: FileRow) => Effect.isSuccess(fence.fileAdded(row));
+      return {
+        first: yield* isAdded(partOf("f1", attachment)),
+        again: yield* isAdded(partOf("f2", attachment)),
+        otherAccount: yield* isAdded({ ...partOf("f3", attachment), account: "b" }),
+        upload: yield* isAdded(partOf("f4", upload("u1"))),
+        beside: yield* isAdded(partOf("f5", upload("u2"))),
+        gone: yield* Effect.andThen(fence.fileGone("f1"), isAdded(partOf("f6", attachment))),
+      };
+    }),
+  );
+  expect(observed).toEqual({ first: true, again: false, otherAccount: true, upload: true, beside: true, gone: true });
 });
