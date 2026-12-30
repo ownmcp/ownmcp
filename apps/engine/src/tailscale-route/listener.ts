@@ -26,7 +26,7 @@ export const openListener = ({ host, prefix, access, routes: others, frontOf, bo
           return Effect.void;
       }
     });
-    const server = BunHttpServer.layerServer({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: 2 * maxBodyBytes, gracefulShutdownTimeout: "500 millis" });
+    const server = BunHttpServer.layerServer({ hostname: "127.0.0.1", port: 0, development: false, maxRequestBodySize: 2 * maxBodyBytes, gracefulShutdownTimeout: "500 millis" });
     const served = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routesOf({ host, prefix }, access, { answer }, door, others), { disableLogger: true, disableListenLog: true }), server));
     const closed: Registries["close"] = (ending) => Effect.andThen(door.shut, close(ending));
     yield* Effect.addFinalizer(() => closed(orderly));
