@@ -929,6 +929,23 @@ describe("a sign-in that the engine notices", () => {
     return entries;
   };
 
+  test("asks for the start page with the same headers in the window, in the tab beside it and in the tab that reads", async () => {
+    const asked: Array<string> = [];
+    const fetched = ["sec-fetch-user", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest"];
+    const told: Rule = {
+      matches: (method, url, headers) => (isStartPage(method, url) && asked.push(fetched.map((name) => headers.get(name)).join(" ")), false),
+      answer: (forward) => forward(),
+    };
+    const answer = await behindFront(async (front) => {
+      const world = await worldAt("same-headers", frontOrigin, recipes);
+      return front.during(told, async () => {
+        const { account } = await world.added();
+        return isAda(await world.call("whoami", account));
+      });
+    });
+    expect({ answer, several: asked.length >= 3, asked: [...new Set(asked)] }).toEqual({ answer: true, several: true, asked: ["?1 none navigate document"] });
+  }, 120_000);
+
   test("refuses the mail program to the start page in the tab that reads for the account, and the read answers", async () => {
     const seen = await behindFront(async (front) => {
       const world = await worldAt("reads-without-mail", frontOrigin, recipes);

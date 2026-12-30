@@ -192,7 +192,7 @@ const hiddenTabOn = (chrome: Generation, origin: string, unavailable: SessionUna
       const { sessionId } = yield* attached(chrome, targetId);
       yield* chrome.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
       yield* sized(chrome, sessionId);
-      return yield* loadedTab(chrome, origin, targetId, sessionId, unavailable, chrome.call("Page.navigate", { url: `${origin}/`, transitionType: "link" }, sessionId));
+      return yield* loadedTab(chrome, origin, targetId, sessionId, unavailable, chrome.call("Page.navigate", { url: `${origin}/`, transitionType: "auto_toplevel" }, sessionId));
     }).pipe(Effect.mapError(unlessLost(unavailable)));
   });
 
