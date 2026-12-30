@@ -472,6 +472,9 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
     Effect.sync(() => {
       for (const program of programs) closedBy.set(program, new Set([...(closedBy.get(program) ?? []), ...ids]));
     });
+  const connectedAgain = (id: string) => {
+    if (!onTrial.has(id)) for (const ids of closedBy.values()) ids.delete(id);
+  };
   const quietOf = (program: string) => Effect.suspend(() => Effect.forEach(leaving.get(program) ?? [], ({ quiet }) => quiet.await, { discard: true }));
   const stored = (state: Numbered) => renumbered(state, { ...state, profiles: closedIn(state.profiles, (each) => onTrial.has(each)) });
   const commit = <A, E = never>(update: (state: Held) => Effect.Effect<readonly [A, Held], CatalogError | E>) =>
@@ -494,7 +497,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
   const open: Profiles["open"] = (id, program) =>
     Effect.flatMap(SubscriptionRef.get(held), (state) =>
       isOpen(state, id) && chosenIn(state, program) === id && state.connected?.[program]?.includes(id) === true ? Effect.void : commit((current) => Effect.succeed([undefined, chosenBy(current, id, program)] as const)),
-    ).pipe(Effect.tap(() => Effect.sync(() => closedBy.forEach((ids) => ids.delete(id)))));
+    ).pipe(Effect.tap(() => Effect.sync(() => connectedAgain(id))));
   return {
     all: Effect.map(SubscriptionRef.get(held), ({ profiles }) => profiles),
     find,
@@ -576,6 +579,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
                           SubscriptionRef.modifyEffect(held, (state) =>
                             Effect.map(save(state), () => {
                               onTrial.delete(id);
+                              connectedAgain(id);
                               saved = true;
                               return [undefined, state] as const;
                             }),
