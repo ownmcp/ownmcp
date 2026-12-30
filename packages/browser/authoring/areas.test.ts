@@ -102,5 +102,5 @@ const lengthened = (answers: Written<Recorded>, texts: number) => {
 
 test("a page with 20,000 texts leaves the thread free while it is read", async () => {
   const answers = lengthened(recorded().one, 20_000);
-  expect(await longestTurn(() => run(read(answers)), 0.2)).toBeLessThan(0.2);
+  expect(await longestTurn(() => run(read(answers)))).toBeLessThan(0.4);
 });

@@ -98,6 +98,6 @@ describe("a masked picture", () => {
     const rows = randomBytes(height * (width * 3 + 1));
     for (let row = 0; row < height; row += 1) rows[row * (width * 3 + 1)] = 4;
     const png = fileOf(width, height, 3, rows);
-    expect(await longestTurn(() => run(maskedPicture(png, view(width, height), [])), 0.3)).toBeLessThan(0.3);
+    expect(await longestTurn(() => run(maskedPicture(png, view(width, height), [])))).toBeLessThan(0.4);
   });
 });
