@@ -122,7 +122,7 @@ const started = (options: WorkerOptions) =>
     const broken = yield* Deferred.make<WorkerEnd>();
     const remote = yield* makeRemote({ platform: options.id, keeper, hears, takes }, post, Effect.asVoid(Deferred.succeed(broken, "session")));
     const receiving = endOf(worker, () => isEnding, ({ offers }) => Effect.andThen(told("is ready"), Effect.asVoid(Deferred.succeed(ready, remote.connectionOf(offers)))), remote.receive);
-    const tooLate = Effect.sleep(Duration.millis(limits.readyMillis)).pipe(Effect.andThen(Effect.suspend(() => (Deferred.isDoneUnsafe(ready) ? Effect.never : Effect.succeed<WorkerEnd>("too late")))));
+    const tooLate = Effect.sleep(Duration.millis(limits.readyMillis)).pipe(Effect.andThen(Effect.suspend(() => (isEnding || Deferred.isDoneUnsafe(ready) ? Effect.never : Effect.succeed<WorkerEnd>("too late")))));
     yield* Effect.forkScoped(
       Effect.gen(function* () {
         const end = yield* Effect.raceAllFirst([receiving, exitOf(worker), Deferred.await(broken), tooLate]);

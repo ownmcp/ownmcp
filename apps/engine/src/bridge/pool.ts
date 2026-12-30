@@ -27,7 +27,8 @@ type Slot = {
   readonly scope: Scope.Closeable;
   readonly ready: Deferred.Deferred<BridgeCalls, SessionUnavailable>;
   readonly quiet: Latch.Latch;
-  readonly over: Latch.Latch;
+  readonly over: Deferred.Deferred<void>;
+  readonly closed: Deferred.Deferred<void>;
   bridge: string | undefined;
   waiting: number;
   calls: number;
@@ -65,20 +66,14 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
 
     const recent = ({ starts }: Held, now: number) => starts.filter((start) => start > now - standard.startsWithinMillis);
 
-    const ended = (account: string, held: Held, slot: Slot, verdict: Verdict): Effect.Effect<void> =>
+    const ended = (account: string, held: Held, verdict: Verdict): Effect.Effect<void> =>
       Effect.gen(function* () {
-        if (isStopping || held.slot !== slot || held.leaving !== undefined) return;
+        if (isStopping || held.leaving !== undefined) return;
         held.slot = undefined;
-        if (verdict !== "restart") {
-          held.health = stateOf(verdict);
-          return;
-        }
+        if (verdict !== "restart") return;
         const now = yield* Clock.currentTimeMillis;
         const count = recent(held, now).length;
-        if (count >= standard.startsAtOnce) {
-          held.health = stateOf("disconnected");
-          return;
-        }
+        if (count >= standard.startsAtOnce) return;
         const wait = restartMillis * 2 ** Math.max(0, count - 1);
         held.health = stateOf("disconnected", now + wait);
         held.restart = yield* Effect.forkIn(
@@ -93,6 +88,8 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           lifetime,
         );
       });
+
+    const closed = (slot: Slot) => Effect.uninterruptible(Effect.andThen(Scope.close(slot.scope, Exit.void), Deferred.await(slot.closed)));
 
     const running = (account: string, held: Held, slot: Slot): Effect.Effect<Verdict> =>
       Effect.gen(function* () {
@@ -126,16 +123,23 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     const begun = (account: string, held: Held): Effect.Effect<Slot, SessionUnavailable> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
+        if (isStopping || (held.slot !== undefined && Deferred.isDoneUnsafe(held.slot.over))) return yield* unavailable(account);
         if (held.slot !== undefined) return held.slot;
-        if (isStopping || recent(held, now).length >= standard.startsAtOnce) return yield* unavailable(account);
-        const slot: Slot = { scope: Scope.forkUnsafe(lifetime), ready: Deferred.makeUnsafe(), quiet: Latch.makeUnsafe(true), over: Latch.makeUnsafe(), bridge: undefined, waiting: 0, calls: 0, worker: undefined, life: undefined, isReplaced: false };
+        if (recent(held, now).length >= standard.startsAtOnce) return yield* unavailable(account);
+        const slot: Slot = { scope: Scope.forkUnsafe(lifetime), ready: Deferred.makeUnsafe(), quiet: Latch.makeUnsafe(true), over: Deferred.makeUnsafe(), closed: Deferred.makeUnsafe(), bridge: undefined, waiting: 0, calls: 0, worker: undefined, life: undefined, isReplaced: false };
         held.slot = slot;
-        const over = Effect.andThen(Deferred.fail(slot.ready, unavailable(account)), Effect.sync(() => slot.over.openUnsafe()));
+        yield* Scope.addFinalizer(slot.scope, Deferred.succeed(slot.closed, undefined));
         const life = running(account, held, slot).pipe(
           Effect.catchDefect(() => Effect.succeed<Verdict>("disconnected")),
-          Effect.flatMap((verdict) => ended(account, held, slot, verdict)),
-          Effect.ensuring(over),
-          Effect.andThen(Scope.close(slot.scope, Exit.void)),
+          Effect.tap((verdict) =>
+            Effect.sync(() => {
+              if (!isStopping && held.leaving === undefined) held.health = stateOf(verdict === "restart" ? "disconnected" : verdict);
+            }),
+          ),
+          Effect.ensuring(Deferred.succeed(slot.over, undefined)),
+          Effect.tap(() => closed(slot)),
+          Effect.flatMap((verdict) => ended(account, held, verdict)),
+          Effect.ensuring(Deferred.fail(slot.ready, unavailable(account))),
         );
         slot.life = yield* Effect.forkIn(life, lifetime);
         return slot;
@@ -182,10 +186,10 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           if (restart !== undefined) yield* Fiber.interrupt(restart);
           held.restart = undefined;
           if (slot !== undefined) {
-            if (within !== undefined) yield* Effect.timeoutOption(Effect.raceFirst(slot.quiet.await, slot.over.await), within);
+            if (within !== undefined) yield* Effect.timeoutOption(Effect.raceFirst(slot.quiet.await, Deferred.await(slot.over)), within);
             slot.isReplaced = !leaving.isFinal;
             if (slot.life !== undefined) yield* Fiber.interrupt(slot.life);
-            yield* Scope.close(slot.scope, Exit.void);
+            yield* closed(slot);
             held.slot = undefined;
           }
           yield* last;
@@ -196,10 +200,10 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           held.leaving = undefined;
           leaving.over.openUnsafe();
         });
-        return Effect.flatMap(Effect.forkIn(Effect.ensuring(steps, done), lifetime), Fiber.join);
+        return Effect.flatMap(Effect.forkDetach(Effect.ensuring(steps, done)), Fiber.join);
       });
 
-    const retired = (slot: Slot | undefined) => Effect.andThen(slot?.worker?.retire ?? Effect.void, Effect.sync(() => slot?.over.openUnsafe()));
+    const retired = (slot: Slot | undefined) => (slot === undefined ? Effect.void : Effect.andThen(slot.worker?.retire ?? Effect.void, Deferred.succeed(slot.over, undefined)));
 
     const retire = (account: string): Effect.Effect<void> =>
       Effect.suspend(() => {
@@ -225,9 +229,10 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       retire,
       rest: (account: string) =>
         Effect.suspend(() => {
-          const { slot, leaving } = heldOf(account);
+          const { slot, leaving, restart } = heldOf(account);
           if (leaving !== undefined) return leaving.over.await;
-          return slot === undefined || slot.waiting + slot.calls > 0 ? Effect.void : left(account, false);
+          const staysAsItIs = slot === undefined ? restart === undefined : slot.waiting + slot.calls > 0;
+          return staysAsItIs ? Effect.void : left(account, false);
         }),
       renew: (accountsToRenew: ReadonlyArray<string>, change: () => void = () => {}, within: Duration.Duration = leaveWithin) =>
         Effect.uninterruptible(
