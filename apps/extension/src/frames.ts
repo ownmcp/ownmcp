@@ -96,6 +96,8 @@ export const withoutPostData = (event: Event) => changed(event, { address: (url)
 
 export const plainAlone = (event: Event) => changed(event, { address: plainAddress, header: ifPlain, body: () => undefined });
 
+export const withoutTexts = (event: Event) => changed(event, { address: () => marker, header: () => marker, body: () => undefined });
+
 export const withoutValues = (event: Event, values: Values) => changed(event, { address: values.inText, header: values.inText, body: values.inBody });
 
 export const typeOf = (headers: Headers) => Object.entries(headers).find(([name]) => name.toLowerCase() === "content-type")?.[1];

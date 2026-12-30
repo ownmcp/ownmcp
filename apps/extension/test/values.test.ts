@@ -30,6 +30,23 @@ describe("a value in a text", () => {
   test("goes whole when two values overlap", () => {
     expect(knowing("a=Zq8rT4vN2xK7", "b=2xK7pL9mQ3wE").inText("Zq8rT4vN2xK7pL9mQ3wE.")).toBe(`${marker}.`);
   });
+
+  test.each([
+    ["in an address inside of an address", encodeURIComponent(encodeURIComponent(secret))],
+    ["one address deeper", encodeURIComponent(encodeURIComponent(encodeURIComponent(secret)))],
+  ])("goes %s", (_, written) => {
+    expect(knowing(`sid=${secret}`).inText(`https://site.test/login?next=${written}&theme=dark`)).toBe(`https://site.test/login?next=${marker}&theme=dark`);
+  });
+
+  test("goes when percent and JSON escapes share it", () => {
+    expect(knowing("sid=Zq8+rT/4vN2xK7pL9mQ").inText('data: {"u":"?t=Zq8%2BrT\\/4vN2xK7pL9mQ"}')).toBe(`data: {"u":"?t=${marker}"}`);
+  });
+
+  test("ends the search early in a text made to cost much", () => {
+    const values = knowing(`a=${"A".repeat(4000)}B`);
+    expect(values.withinBudget(() => values.inBody("A".repeat(2 ** 20)))).toBeUndefined();
+    expect(values.withinBudget(() => values.inBody("words"))).toBe("words");
+  });
 });
 
 describe("a value in JSON", () => {

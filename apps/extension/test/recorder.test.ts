@@ -382,6 +382,29 @@ describe("the end of a recording", () => {
       }),
     ));
 
+  test("holds the frames back while a newer look at the page is open", () =>
+    recorded(({ made, tab, net, frames }) =>
+      Effect.gen(function* () {
+        const looks: Array<PromiseWithResolvers<unknown>> = [];
+        made.world.commandOf = (method) => {
+          if (method !== "Page.getFrameTree") return undefined;
+          const look = Promise.withResolvers<unknown>();
+          looks.push(look);
+          return look.promise;
+        };
+        made.change(tab, { status: "loading" });
+        made.change(tab, { status: "complete" });
+        yield* flush;
+        net.event("webSocketFrameSent", { requestId: "socket", timestamp: 1 });
+        looks[0]?.resolve({ frameTree: { frame: { id: mainFrame, url: `${site}/home` } } });
+        yield* flush;
+        looks[1]?.resolve({ frameTree: { frame: { id: mainFrame, url: `${other}/` } } });
+        yield* flush;
+        expect(looks).toHaveLength(2);
+        expect(frames()).toEqual([]);
+      }),
+    ));
+
   test("detaches what an earlier worker left behind and says that nothing was saved", () =>
     withWorld(
       (made) =>
@@ -415,6 +438,57 @@ describe("the end of a recording", () => {
         yield* answer("recordStop", { kind: "lost", reason: "full" });
         expect(state()).toMatchObject({ recording: { state: "ended", outcome: "lost", reason: "full" } });
       }),
+    ));
+
+  test.each([
+    ["a blob of the page", `blob:${site}/0c1`],
+    ["an address that holds its own script", "data:text/javascript,1"],
+  ])("does not come when the page starts a worker from %s", (_, url) =>
+    recorded(({ made, tab, desktop, net, frames }) =>
+      Effect.gen(function* () {
+        net.asks("worker", { url, documentURL: url });
+        whole(net, "1");
+        yield* flush;
+        expect(made.attached.has(tab)).toBe(true);
+        expect(desktop.tagged("recordStop")).toEqual([]);
+        expect(new Set(frames().map(({ params }) => params["requestId"]))).toEqual(new Set(["1"]));
+      }),
+    ));
+
+  test("comes when a blob of another origin takes the place of the page", () =>
+    recorded(({ made, tab, net, frames }) =>
+      Effect.gen(function* () {
+        net.asks("1", { documentURL: `blob:${other}/0c1` });
+        yield* flush;
+        expect(made.attached.has(tab)).toBe(false);
+        expect(frames()).toEqual([]);
+      }),
+    ));
+
+  test("comes with a stop before the desktop side answered", () =>
+    withWorld(
+      (made) =>
+        Effect.gen(function* () {
+          const { tab, stop, state } = yield* clicked(made);
+          yield* stop;
+          expect(state()).toMatchObject({ recording: { state: "ended", outcome: "notStarted" } });
+          expect(made.debugged.filter((one) => one.tab === tab)).toEqual([]);
+        }),
+      released,
+    ));
+
+  test("comes with a stop while the page does not answer", () =>
+    withWorld(
+      (made) =>
+        Effect.gen(function* () {
+          const { tab, desktop, start, stop } = yield* clicked(made);
+          made.world.commandOf = () => new Promise(() => undefined);
+          yield* start;
+          yield* stop;
+          expect(made.attached.has(tab)).toBe(false);
+          expect(desktop.tagged("recordStop")).toHaveLength(1);
+        }),
+      released,
     ));
 
   test("comes before a waiting update of the extension", () =>
@@ -498,6 +572,49 @@ describe("the values of the session", () => {
       ({ world }) => void (world.bodyOf = body(`["${secret}"]`)),
     ),
   );
+
+  test("take the body with them when its bytes are no text", () =>
+    recorded(
+      ({ net, bodies, methods }) =>
+        Effect.gen(function* () {
+          whole(net, "1");
+          yield* flush;
+          expect(methods()).toEqual(all);
+          expect(bodies()).toEqual([]);
+        }),
+      ({ world }) => void (world.bodyOf = () => ({ body: Uint8Array.from([0xff, 0xfe, 0x41]).toBase64(), base64Encoded: true })),
+    ));
+
+  test("take the body with them when the search for them would cost too much", () =>
+    recorded(
+      ({ net, frames, bodies }) =>
+        Effect.gen(function* () {
+          net.asks("1", { url: `${site}/api/items?t=darkmode-everywhere`, postData: "A".repeat(2 ** 20) });
+          net.sends("1", `session=darkmode-everywhere; a=${"A".repeat(4000)}B`);
+          net.receives("1");
+          net.answers("1");
+          net.ends("1");
+          yield* flush;
+          expect(frames().map(({ params }) => params["requestId"])).toEqual(["1", "1", "1"]);
+          expect(frames()[0]?.params["request"]).toMatchObject({ url: `${site}/api/items?t=${marker}` });
+          expect(frames()[0]?.params["request"]).not.toHaveProperty("postData");
+          expect(bodies()).toEqual([]);
+        }),
+      ({ world }) => void (world.bodyOf = () => ({ body: "A".repeat(2 ** 20), base64Encoded: false })),
+    ));
+
+  test("take the address and the headers with them when even their plain parts cost too much", () =>
+    recorded(({ net, frames }) =>
+      Effect.gen(function* () {
+        const words = "word ".repeat(800);
+        net.asks("1", { url: `${site}/api/items?t=darkmode-everywhere`, headers: { "X-Words": words.repeat(60) } });
+        net.sends("1", `session=darkmode-everywhere; token=${words}end`);
+        net.receives("1");
+        net.answers("1");
+        yield* flush;
+        expect(frames()[0]?.params["request"]).toMatchObject({ url: marker, headers: { "X-Words": marker } });
+      }),
+    ));
 
   test("are waited for at each hop of a redirect", () =>
     recorded(({ net, frames }) =>
@@ -604,6 +721,34 @@ describe("what a frame holds", () => {
     ),
   );
 
+  test("goes without its posted text when it is larger than a message may be", () =>
+    recorded(({ net, frames, methods }) =>
+      Effect.gen(function* () {
+        net.asks("1", { headers: { "X-Long": "a".repeat(100_000) }, postData: "\u0001".repeat(2_088_960) });
+        net.sends("1");
+        net.receives("1");
+        net.answers("1");
+        yield* flush;
+        expect(methods()).toEqual(["requestWillBeSent", "responseReceived"]);
+        expect(frames()[0]?.params["request"]).not.toHaveProperty("postData");
+      }),
+    ));
+
+  test("asks for no body above the limit", () =>
+    recorded(({ net, commands, methods }) =>
+      Effect.gen(function* () {
+        net.asks("1");
+        net.sends("1");
+        net.receives("1");
+        net.answers("1");
+        net.brings("1", maxBodyBytes + 1);
+        net.ends("1");
+        yield* flush;
+        expect(methods()).toEqual(["requestWillBeSent", "responseReceived", "dataReceived", "loadingFinished"]);
+        expect(commands()).not.toContain("Network.getResponseBody");
+      }),
+    ));
+
   test("has no body once the held ones reach the bound, and has one again after they left", () =>
     recorded(
       ({ net, frames }) =>
@@ -670,6 +815,20 @@ describe("the click on stop", () => {
       ({ world }) => void (world.bodyOf = () => fetched.promise),
     );
   });
+
+  test("waits no longer than 2 s for a body", () =>
+    recorded(
+      ({ net, stop, desktop, methods, bodies }) =>
+        Effect.gen(function* () {
+          whole(net, "1");
+          yield* stop;
+          yield* pass("3 seconds");
+          expect(methods()).toEqual(all);
+          expect(bodies()).toEqual([]);
+          expect(desktop.messages().at(-1)?.tag).toBe("recordStop");
+        }),
+      ({ world }) => void (world.bodyOf = () => new Promise(() => undefined)),
+    ));
 
   test("ends the wait after 2 s, takes no new request and sends an unanswered one without its values", () =>
     recorded(({ net, stop, answer, state, desktop, frames }) =>

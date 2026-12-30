@@ -91,6 +91,7 @@ export const makeWorld = () => {
     attachError: undefined as Error | undefined,
     onAttached: (_tab: number): void => undefined,
     bodyOf: (_request: string): unknown => ({ body: "", base64Encoded: false }),
+    commandOf: (_method: string): unknown => undefined,
   };
   const attached = new Set<number>();
   const debugged: Array<{ readonly tab: number; readonly method: string }> = [];
@@ -232,6 +233,8 @@ export const makeWorld = () => {
         debuggable(tabId);
         debugged.push({ tab: tabId, method });
         const page = found(tabId);
+        const answer = world.commandOf(method);
+        if (answer !== undefined) return answer;
         if (method === "Page.getFrameTree") return { frameTree: { frame: { id: mainFrame, url: page.url } } };
         return method === "Network.getResponseBody" ? world.bodyOf(String(params?.["requestId"])) : {};
       },

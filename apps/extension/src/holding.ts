@@ -1,7 +1,6 @@
 import { maxBodyBytes } from "@ownmcp.dev/protocol/companion";
 import { Deferred, Duration, Effect, Option, Schema } from "effect";
-import { originOf } from "./access.ts";
-import { announcedBefore, announcesExtra, type Event, eventIn, extraEvents, extraIn, isText, plainAlone, typeOf, withoutPostData, withoutValues } from "./frames.ts";
+import { announcedBefore, announcesExtra, type Event, eventIn, extraEvents, extraIn, isText, plainAlone, typeOf, withoutPostData, withoutTexts, withoutValues } from "./frames.ts";
 import { openValues } from "./values.ts";
 
 export const maxHeldBytes = 67_108_864;
@@ -72,8 +71,12 @@ export const openHolding = ({ origin, mainFrame, bodyOf, send, leave, run }: Aro
     return counted;
   };
 
-  const cleaned = ({ sequence: place, event, body }: Frame): Frame => {
-    return { sequence: place, event: withoutValues(event, values), ...(body === undefined ? {} : { body: bytesOf(values.inBody(body)).toBase64() }) };
+  const cleaned = ({ sequence: place, event, body }: Frame) =>
+    values.withinBudget((): Frame => ({ sequence: place, event: withoutValues(event, values), ...(body === undefined ? {} : { body: bytesOf(values.inBody(body)).toBase64() }) }));
+
+  const outgoing = (frame: Frame): Frame => {
+    const { sequence: place, event } = frame;
+    return cleaned(frame) ?? cleaned({ sequence: place, event: plainAlone(event) }) ?? { sequence: place, event: withoutTexts(event) };
   };
 
   const lookQuiet = () => {
@@ -90,7 +93,7 @@ export const openHolding = ({ origin, mainFrame, bodyOf, send, leave, run }: Aro
     if (held === undefined || !isPassing || isOver) return;
     const isComplete = isWhole(id, held);
     if (isComplete ? held.isReading : !held.isLate) return;
-    for (const { sequence: place, event, body } of held.frames) send(cleaned(isComplete ? { sequence: place, event, ...(body === undefined ? {} : { body }) } : { sequence: place, event: plainAlone(event) }));
+    for (const { sequence: place, event, body } of held.frames) send(outgoing(isComplete ? { sequence: place, event, ...(body === undefined ? {} : { body }) } : { sequence: place, event: plainAlone(event) }));
     bytes -= held.bytes;
     held.frames = [];
     held.bytes = 0;
@@ -145,7 +148,9 @@ export const openHolding = ({ origin, mainFrame, bodyOf, send, leave, run }: Aro
     const { requestId: id, frameId } = event.params;
     if (frameId === undefined || frameId !== mainFrame()) return;
     const before = Option.getOrUndefined(announcedBefore(params));
-    const isElsewhere = originOf(before?.documentURL) !== origin;
+    const document = URL.parse(before?.documentURL ?? "");
+    if (document?.protocol === "data:") return;
+    const isElsewhere = document?.origin !== origin;
     const known = requests.get(id);
     if (known === undefined && isSettling) return isElsewhere ? leave() : undefined;
     const held = known ?? { frames: [], bytes: 0, announced: 0, received: 0, type: undefined, isAnswered: false, hasEnded: false, isReading: false, isLate: false };

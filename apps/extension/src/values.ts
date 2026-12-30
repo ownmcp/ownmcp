@@ -6,6 +6,10 @@ const usedFrom = 8;
 
 const deepest = 5;
 
+const deepestPercent = 3;
+
+const mostCompared = 2 ** 27;
+
 const issuing = /auth|token|sess|sid|csrf|xsrf|secret|key|jwt|pass|login|credential|signature|ticket|nonce|otp|verif|assertion|(?:^|[_-])(?:pin|code)$/iu;
 
 const addresses = /[a-z][a-z\d+.-]{0,30}:\/\/[^\s"'<>|,;]+/giu;
@@ -65,11 +69,24 @@ const reading = (text: string, pattern: RegExp): Reading => {
   return { text: parts.join("") + text.slice(copied), original: ({ start, end }) => ({ start: written(start).start, end: written(end - 1).end }) };
 };
 
+const percentReadings = (text: string): ReadonlyArray<Reading> => {
+  const first = reading(text, percent);
+  const all = [first];
+  let [before, last] = [text, first];
+  while (all.length < deepestPercent && before.includes("%25")) {
+    const [outer, inner] = [last, reading(last.text, percent)];
+    before = outer.text;
+    last = { text: inner.text, original: (range) => outer.original(inner.original(range)) };
+    all.push(last);
+  }
+  return all;
+};
+
 const readingsOf = (text: string): ReadonlyArray<Reading> => {
   const [hasPercent, hasEscape] = [text.includes("%"), text.includes("\\")];
   return [
     { text, original: (range) => range },
-    ...(hasPercent ? [reading(text, percent)] : []),
+    ...(hasPercent ? percentReadings(text) : []),
     ...(hasEscape ? [reading(text, jsonEscape)] : []),
     ...(hasPercent && hasEscape ? [reading(text, either)] : []),
   ];
@@ -123,12 +140,14 @@ export type Values = {
   readonly list: () => ReadonlyArray<string>;
   readonly inText: (text: string) => string;
   readonly inBody: (text: string) => string;
+  readonly withinBudget: <A>(clean: () => A) => A | undefined;
 };
 
 export const openValues = (): Values => {
   const taught = new Set<string>();
   const byStart = new Map<string, string[]>();
   const firsts = new Set<number>();
+  let left = mostCompared;
 
   const keep = (value: string) => {
     const start = value.slice(0, usedFrom);
@@ -148,11 +167,16 @@ export const openValues = (): Values => {
       for (const piece of text.replace(addresses, " ").split(/[^\w+/~-]+/u)) if (piece !== value && piece.length >= usedFrom && !isPlain(piece)) keep(piece);
   };
 
+  const isAt = (value: string, text: string, start: number) => {
+    left -= value.length;
+    return text.startsWith(value, start);
+  };
+
   const rangesIn = (text: string) => {
     const ranges: Range[] = [];
-    for (let start = 0; start + usedFrom <= text.length; start += 1) {
+    for (let start = 0; start + usedFrom <= text.length && left > 0; start += 1) {
       if (!firsts.has(text.charCodeAt(start))) continue;
-      const value = byStart.get(text.slice(start, start + usedFrom))?.find((candidate) => text.startsWith(candidate, start));
+      const value = byStart.get(text.slice(start, start + usedFrom))?.find((candidate) => isAt(candidate, text, start));
       if (value !== undefined) ranges.push({ start, end: start + value.length });
     }
     return ranges;
@@ -210,5 +234,10 @@ export const openValues = (): Values => {
     list: () => [...byStart.values()].flat(),
     inText,
     inBody: (text) => (byStart.size === 0 ? text : inNested(text, 0)),
+    withinBudget: (clean) => {
+      left = mostCompared;
+      const cleaned = clean();
+      return left > 0 ? cleaned : undefined;
+    },
   };
 };
