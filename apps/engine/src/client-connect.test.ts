@@ -391,6 +391,36 @@ describe("client connect", () => {
       expect(answer).toEqual({ state: "client_managed", destination: old, reason: "shared_file", receipt: expect.any(String), step: expect.objectContaining({ key: "mcp_servers.ownmcp" }) });
     });
 
+    test("names the entry that stays at the new path when both paths were names of one file", async () => {
+      const { where, fileOf } = shared("shared-hard-link", ["codex-cli"]);
+      await onDevice(where, (client) => onWork(client, ["codex-cli"]));
+      const later = movedTo(where, "CODEX_HOME");
+      const file = destinationIn(later, definition("codex-cli"));
+      fs.linkSync(fileOf("codex-cli"), file);
+      const answer = await onDevice(later, (client) => client["client undo"]({ client: "codex-cli" }));
+      expect({ answer, stays: textIn(file)?.includes("ownmcp") }).toEqual({ answer: expect.objectContaining({ state: "client_managed", destination: file }), stays: true });
+    });
+
+    test.skipIf(process.platform === "win32").each([
+      ["the folder of an assistant", false, "old", { state: "entry_left", reason: "unreadable" }],
+      ["the old folder of an assistant whose settings have moved", true, "old", { state: "client_managed", alsoLeft: "unreadable" }],
+      ["the new folder of an assistant whose settings have moved", true, "new", { state: "entry_left", reason: "unreadable" }],
+    ] as const)("answers when OwnMCP cannot open %s", async (_, moves, locked, expected) => {
+      const { where, fileOf } = shared("shared-locked", ["codex-cli"]);
+      await onDevice(where, (client) => onWork(client, ["codex-cli"]));
+      const later = moves ? movedTo(where, "CODEX_HOME") : where;
+      const places = { old: fileOf("codex-cli"), new: destinationIn(later, definition("codex-cli")) };
+      if (moves) fs.copyFileSync(places.old, places.new);
+      const folder = path.dirname(places[locked]);
+      fs.chmodSync(folder, 0);
+      try {
+        const answer = await onDevice(later, (client) => client["client undo"]({ client: "codex-cli" }));
+        expect(answer).toEqual(expect.objectContaining(expected.state === "client_managed" ? { ...expected, destination: places.new } : expected));
+      } finally {
+        fs.chmodSync(folder, 0o700);
+      }
+    });
+
     test("names the entry at the new place after a disconnect that a crash stopped at the old one", async () => {
       const { where, fileOf } = shared("shared-crash", ["claude-code"]);
       await onDevice(where, (client) => onWork(client, ["claude-code"]));

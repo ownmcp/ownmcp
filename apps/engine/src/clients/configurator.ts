@@ -522,8 +522,8 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const { client } = request;
       const recorded = yield* Effect.option(Effect.flatMap(journal.latestReceipt(osUser, readersOf(system, client), alias), (latest) => targetOf(client, latest)));
       const current = destinationOf(client, system, settings.surroundings);
-      const moved = current === undefined || Option.isNone(recorded) || (yield* isSameFile(recorded.value.path, current)) ? [] : [current];
       const undone = yield* Effect.result(undoing(request));
+      const moved = current === undefined || Option.isNone(recorded) || (yield* isSameFile(recorded.value.path, current)) ? [] : [current];
       const here = Result.isFailure(undone) ? leftBecause(undone.failure) : undefined;
       if (Result.isFailure(undone) && here === "failed") return yield* Effect.fail(undone.failure);
       const held = yield* elsewhereIn(client, moved);
