@@ -197,6 +197,11 @@ describe.concurrent("a wrong bridge fails", () => {
     expect(await probed(candidate, "Telegram")).toEqual(ends.map((after) => `${operation} after ${after}: ${problem}`));
   });
 
+  test("if it posts into another chat in the case of a platform", async () => {
+    const astray = writing(({ post }) => ({ post: (request) => post(elsewhere(request)) }));
+    expect(await problemsWith(astray, caseOf("WhatsApp", "receipts-per-recipient"))).toEqual(['step 2: sent.chat: expected "120363000000000001@g.us", got "chat-other"']);
+  });
+
   test("if it says that a write is done and sends nothing", async () => {
     const idle = writing(() => ({ edit: ({ id }) => Effect.succeed({ _tag: "Submitted", request: id }), delete: ({ id }) => Effect.succeed({ _tag: "Unknown", request: id }) }));
     expect(await problemsWith(idle, invented([{ engine: { _tag: "Edit", id: "write-1", chat: "chat-1", message: "message-1", text: "An invented text" } }]))).toEqual(["step 1: edit answered Submitted, and nothing reached the service"]);
@@ -278,6 +283,11 @@ describe.concurrent("a wrong bridge fails", () => {
       },
     });
     expect(await problemsWith(leaking, caseOf("Telegram", "deletion-in-a-channel"))).toEqual(["1 connections stay open after the bridge has ended"]);
+  });
+
+  test("if one of its requests stays open", async () => {
+    const lasting = candidateWith({ connect: (host, checkpoints) => chatBridge.connect({ ...host, fetch: (address, { signal: _, ...options } = {}) => host.fetch(address, options) }, checkpoints) });
+    expect(await probed(lasting, "Signal")).toContain("1 connections stay open after the bridge has ended");
   });
 
   test("if it lacks a function that its file declares", async () => {
