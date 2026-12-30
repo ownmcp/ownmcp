@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { startAssistant } from "../connections.ts";
 import { expect, test, type Engine } from "../fixture.ts";
@@ -8,8 +8,8 @@ type Entry = { readonly type: string; readonly command: string; readonly args: R
 
 type Settings = { readonly theme?: string; readonly mcpServers: { readonly ownmcp?: Entry; readonly other?: { readonly command: string } } };
 
-const settingsOf = ({ home }: Engine) => {
-  const file = path.join(home, ".claude.json");
+const settingsOf = ({ home }: Engine, name = ".claude.json") => {
+  const file = path.join(home, name);
   const read = async (): Promise<Settings> => JSON.parse(await readFile(file, "utf8"));
   const write = (settings: Settings) => writeFile(file, JSON.stringify(settings));
   const entry = async () => {
@@ -22,6 +22,12 @@ const settingsOf = ({ home }: Engine) => {
     await write({ ...settings, mcpServers: { ...settings.mcpServers, ownmcp: next(await entry()) } });
   };
   return { read, write, entry, change };
+};
+
+const ownSettingIn = {
+  "claude-code": (engine: Engine) => settingsOf(engine).change((entry) => ({ ...entry, timeout: 30 })),
+  "codex-cli": ({ home }: Engine) => appendFile(path.join(home, ".codex", "config.toml"), "startup_timeout_sec = 30\n"),
+  "grok-build": (engine: Engine) => settingsOf(engine, path.join(".cursor", "mcp.json")).change((entry) => ({ ...entry, timeout: 30 })),
 };
 
 const askToDisconnect = async (page: Page) => {
@@ -125,6 +131,7 @@ test.describe("with Claude Code and Codex on the device", () => {
   test("a connect that gives Codex its access back asks first and names it", async ({ page, engine }) => {
     await engine.ask("client connect", { client: "claude-code", profile: "work" });
     await engine.ask("client connect", { client: "codex-cli", profile: "work" });
+    await ownSettingIn["codex-cli"](engine);
     await engine.ask("client undo", { client: "claude-code", others: true });
     const { dialog, connect, press } = await open(page);
     await connect("Claude Code").click();
@@ -136,11 +143,30 @@ test.describe("with Claude Code and Codex on the device", () => {
     expect(await endedOn(engine)).toEqual([]);
   });
 
-  test("the question names the assistant of the profile that opens, not the one of another closed profile, and the yes opens that one alone", async ({ page, engine }) => {
-    await engine.ask("client connect", { client: "claude-code" });
-    await engine.ask("client connect", { client: "grok-build", profile: "claude-code" });
+  test("a connect after both entries are gone asks nothing about Codex and leaves its settings without an entry", async ({ page, engine }) => {
     await engine.ask("client connect", { client: "claude-code", profile: "work" });
     await engine.ask("client connect", { client: "codex-cli", profile: "work" });
+    const codex = path.join(engine.home, ".codex", "config.toml");
+    expect(await readFile(codex, "utf8")).toContain("ownmcp");
+    await engine.ask("client undo", { client: "claude-code", others: true });
+    const { dialog, connect } = await open(page);
+    await connect("Claude Code").click();
+    await expect(dialog).toHaveAccessibleName("Added to Claude Code", { timeout: 30_000 });
+    await expect(dialog.getByRole("status")).toHaveCount(0);
+    expect(await endedOn(engine)).toEqual([]);
+    expect(await readFile(codex, "utf8").catch(() => "")).not.toContain("ownmcp");
+  });
+
+  test("the question names the assistant of the profile that opens, not the one of another closed profile, and the yes opens that one alone", async ({ page, engine }) => {
+    await engine.ask("client connect", { client: "claude-code" });
+    const grok = await engine.ask("client connect", { client: "grok-build", profile: "claude-code" });
+    if (grok.state !== "client_managed" || grok.step.kind !== "add" || grok.step.entry === undefined) throw new Error("Grok Build has no entry for a person to add.");
+    await mkdir(path.dirname(grok.destination));
+    await writeFile(grok.destination, grok.step.entry);
+    await engine.ask("client connect", { client: "claude-code", profile: "work" });
+    await engine.ask("client connect", { client: "codex-cli", profile: "work" });
+    await ownSettingIn["codex-cli"](engine);
+    await ownSettingIn["grok-build"](engine);
     await engine.ask("client undo", { client: "claude-code", others: true });
     expect(await endedOn(engine)).toEqual(["claude-code", "work"]);
     const { dialog, connect, press } = await open(page);
@@ -154,6 +180,7 @@ test.describe("with Claude Code and Codex on the device", () => {
   test("two more presses at the point of the first one, 80 and 450 ms after the question, leave the profile closed", async ({ page, engine }) => {
     await engine.ask("client connect", { client: "claude-code", profile: "work" });
     await engine.ask("client connect", { client: "codex-cli", profile: "work" });
+    await ownSettingIn["claude-code"](engine);
     await engine.ask("client undo", { client: "codex-cli", others: true });
     await page.clock.install();
     const { dialog, connect, press } = await open(page);
