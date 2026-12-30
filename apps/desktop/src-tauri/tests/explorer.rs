@@ -130,7 +130,7 @@ fn the_app_that_an_assistant_starts_stays_when_the_assistant_ends_its_job() {
     let _one = one_app();
     let apps = Apps;
     let job = unsafe { CreateJobObjectW(None, None) }.expect("a job");
-    let mut started = start(&["--background", "--through-explorer"]);
+    let mut started = start(&["--background", "--by-assistant", "--through-explorer"]);
     unsafe { AssignProcessToJobObject(job, HANDLE(started.as_raw_handle())) }.expect("the app is in the job");
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut ended = None;
@@ -142,7 +142,7 @@ fn the_app_that_an_assistant_starts_stays_when_the_assistant_ends_its_job() {
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(
         (ended.map(|status| status.success()), Apps::arguments()),
-        (Some(true), vec!["--background".to_owned()])
+        (Some(true), vec!["--background --by-assistant".to_owned()])
     );
     drop(apps);
 }
@@ -152,7 +152,7 @@ fn the_app_that_an_assistant_starts_runs_by_itself_and_alone_when_explorer_does_
     let _one = one_app();
     let apps = Apps;
     let explorer = Suspended::explorer();
-    let mut started = start(&["--background", "--through-explorer"]);
+    let mut started = start(&["--background", "--by-assistant", "--through-explorer"]);
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut engine = false;
     while !engine && Instant::now() < deadline && started.try_wait().expect("the app can be awaited").is_none() {
@@ -160,7 +160,10 @@ fn the_app_that_an_assistant_starts_runs_by_itself_and_alone_when_explorer_does_
     }
     drop(explorer);
     std::thread::sleep(Duration::from_secs(5));
-    assert_eq!((engine, Apps::arguments()), (true, vec!["--background --through-explorer".to_owned()]));
+    assert_eq!(
+        (engine, Apps::arguments()),
+        (true, vec!["--background --by-assistant --through-explorer".to_owned()])
+    );
     drop(apps);
 }
 

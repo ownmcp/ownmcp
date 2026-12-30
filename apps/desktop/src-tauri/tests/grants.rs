@@ -11,7 +11,7 @@ use home::{Home, Shell, home};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 17] = [
     "links",
     "links_applied",
     "shown",
@@ -25,8 +25,10 @@ const COMMANDS: [&str; 15] = [
     "engine_front",
     "claude_open",
     "claude_show",
-    "update_check",
-    "update_apply",
+    "updates",
+    "updates_close",
+    "update_install",
+    "update_retry",
 ];
 const REFUSED: [(&str, &str); 1] = [("restart", r#"refused {"refused":"not_stopped"}"#)];
 const DRAG: &str = "plugin:window|start_dragging";

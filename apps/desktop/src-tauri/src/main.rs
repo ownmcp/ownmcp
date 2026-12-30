@@ -14,6 +14,7 @@ mod browsers;
 #[cfg(target_os = "macos")]
 mod center;
 mod claude;
+mod comeback;
 #[cfg(feature = "update-drill")]
 mod drill;
 #[cfg(windows)]
@@ -32,10 +33,12 @@ mod releases;
 #[cfg(windows)]
 mod toast;
 mod update;
+mod updating;
 
 use bridge::Bridge;
 #[cfg(target_os = "macos")]
 use center::ask;
+use comeback::Comeback;
 use links::{Delivery, Links, Place};
 use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, FolderOpenResultResult, RegistryState};
 use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry};
@@ -62,6 +65,7 @@ use tauri_plugin_deep_link::DeepLinkExt;
 const ENGINE: &str = if cfg!(windows) { "ownmcp-engine.exe" } else { "ownmcp-engine" };
 const WINDOW: &str = "main";
 const BACKGROUND: &str = "--background";
+const BY_ASSISTANT: &str = "--by-assistant";
 const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
 const CANNOT_START: &str = "OwnMCP cannot start";
 const NO_ANSWER: &str = "OwnMCP does not respond. Restart your device, then open OwnMCP again.";
@@ -616,13 +620,25 @@ impl From<RestartRefused> for Refusal {
 }
 
 #[tauri::command]
-async fn update_check(updates: State<'_, update::Shell>) -> Result<update::Checked, ()> {
-    Ok(updates.check().await)
+fn updates(listener: Channel<updating::Seen>, updating: State<'_, update::Shell>) -> u32 {
+    updating.subscribe(listener)
 }
 
 #[tauri::command]
-async fn update_apply(attempt: update::AttemptId, version: String, updates: State<'_, update::Shell>) -> Result<update::Applied, ()> {
-    Ok(updates.apply(attempt, &version).await)
+fn updates_close(id: u32, updating: State<'_, update::Shell>) {
+    updating.close(id);
+}
+
+#[tauri::command]
+async fn update_install(updating: State<'_, update::Shell>) -> Result<(), ()> {
+    updating.install().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn update_retry(updating: State<'_, update::Shell>) -> Result<(), ()> {
+    updating.retry().await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1022,6 +1038,15 @@ fn start_new(app: &AppHandle, links: Vec<String>) -> ! {
     tauri::process::restart(&env)
 }
 
+fn start_successor(app: &AppHandle) -> ! {
+    *app.state::<Owner>().lease() = Lease::Released;
+    tauri_plugin_single_instance::destroy(app);
+    #[cfg(target_os = "macos")]
+    start_new(Vec::new());
+    #[cfg(not(target_os = "macos"))]
+    start_new(app, Vec::new())
+}
+
 fn open_again(app: &AppHandle) {
     if has_an_engine(app) {
         if app.state::<Closing>().reopens.load(Ordering::SeqCst) {
@@ -1041,15 +1066,32 @@ fn open_again(app: &AppHandle) {
     start_new(app, links)
 }
 
+fn come_back<R: tauri::Runtime>(app: &AppHandle<R>, comeback: Option<Comeback>) {
+    let links = app.state::<Links>();
+    let Some(Comeback {
+        hidden, settings, links: kept, ..
+    }) = comeback
+    else {
+        links.receive(std::env::args().skip(1));
+        return;
+    };
+    app.state::<Background>().0.store(hidden, Ordering::SeqCst);
+    if settings {
+        links.place(Place::Settings);
+    }
+    links.receive(kept);
+}
+
 fn own<R: tauri::Runtime>(app: &AppHandle<R>) -> std::io::Result<()> {
     let owner = app.state::<Owner>();
     let mut lease = owner.lease();
     if !matches!(*lease, Lease::Unclaimed) {
         return Ok(());
     }
-    match claim(&app.path().app_data_dir().map_err(std::io::Error::other)?) {
+    let directory = app.path().app_data_dir().map_err(std::io::Error::other)?;
+    match claim(&directory) {
         Ok(lock) => {
-            app.state::<Links>().receive(std::env::args().skip(1));
+            come_back(app, Comeback::take(&directory.join(update::FOLDER), now_millis()));
             *lease = Lease::Held { _lock: lock };
             Ok(())
         }
@@ -1126,6 +1168,9 @@ fn release(webview: &Webview) {
     let phases = webview.state::<Phases>().watched().listeners.drain().count();
     let connections = webview.state::<Bridge>().retire();
     let links = webview.state::<Links>().release();
+    if let Some(updating) = webview.try_state::<update::Shell>() {
+        updating.release();
+    }
     reported(phases, connections, links);
 }
 
@@ -1376,6 +1421,20 @@ fn or_refuse(set_up: impl FnOnce(&mut App) -> SetUp + Send + 'static) -> impl Fn
     }
 }
 
+fn install_at_start(app: &App) -> SetUp {
+    if std::env::args().any(|argument| argument == BY_ASSISTANT) {
+        return Ok(());
+    }
+    let mut links = app.state::<Links>().kept();
+    if cfg!(target_os = "macos")
+        && let Some(urls) = app.deep_link().get_current()?
+    {
+        links.extend(urls.iter().map(ToString::to_string));
+    }
+    let hidden = app.state::<Background>().0.load(Ordering::SeqCst);
+    update::install_at_start(app.handle(), hidden, links)
+}
+
 fn main() {
     if std::env::args().any(|argument| argument == TELL_NO_ANSWER) {
         #[cfg(target_os = "linux")]
@@ -1462,6 +1521,7 @@ fn main() {
             }
         })
         .setup(or_refuse(move |app| {
+            install_at_start(app)?;
             #[cfg(target_os = "linux")]
             accessibility::guard_the_bridge();
             #[cfg(windows)]
@@ -1500,10 +1560,14 @@ fn main() {
             }
             app.manage(Phases::new(app.package_info().version.to_string()));
             let supervisor = supervise(app.handle())?;
-            app.manage(update::shell(app.handle(), supervisor.clone())?);
+            let notices = app.handle().clone();
+            let tell = move |change| {
+                let _ = notices.state::<Notices>().0.send(change);
+            };
+            app.manage(update::shell(app.handle(), supervisor.clone(), Box::new(tell))?);
             app.manage(supervisor);
-            let resuming = app.handle().clone();
-            tauri::async_runtime::spawn(async move { resuming.state::<update::Shell>().resume().await });
+            let looking = app.handle().clone();
+            tauri::async_runtime::spawn(async move { looking.state::<update::Shell>().keep_looking().await });
             #[cfg(feature = "update-drill")]
             drill::start(app.handle());
             tray(app.handle())?;

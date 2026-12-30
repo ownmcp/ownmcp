@@ -14,8 +14,10 @@ macro_rules! with_commands {
             engine_front,
             claude_open,
             claude_show,
-            update_check,
-            update_apply
+            updates,
+            updates_close,
+            update_install,
+            update_retry
         )
     };
 }
