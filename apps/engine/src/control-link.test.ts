@@ -238,6 +238,14 @@ describe("the engine's side of the control link", () => {
     expect({ before, open: link.isOpen(), frames: control.frames.map(({ tag }) => tag) }).toEqual({ before: { ended: "waits", open: true, destroyed: false }, open: false, frames: [controlTags.stop] });
   });
 
+  test("counts its own close as no word of the shim", async () => {
+    const control = peer();
+    const link = openControl(control.duplex);
+    const [ended, passed] = [Effect.runPromise(link.ended), passing(link, 900)];
+    await Effect.runPromise(link.close);
+    expect({ destroyed: control.destroyed(), ended: await outcomeOf(ended), passed: await outcomeOf(passed) }).toEqual({ destroyed: true, ended: "waits", passed: "waits" });
+  });
+
   test("reads a frame that arrives in two parts", async () => {
     const control = peer();
     const link = openControl(control.duplex);
@@ -350,21 +358,21 @@ describe("the pairing of the data link and the control link", () => {
         const pairs = makePairs();
         const [paired, late] = [peer(), peer()];
         const [token, other] = [newFenceToken(), newFenceToken()];
-        const held = yield* Effect.scoped(
+        const answered = yield* Effect.scoped(
           Effect.gen(function* () {
             yield* pairs.data(token);
             yield* pairs.data(other);
             const fiber = yield* Effect.forkDetach(pairs.control(token, paired.duplex, Effect.never));
             yield* flushed;
-            return fiber;
+            return fiber.pollUnsafe() !== undefined;
           }),
         );
         yield* TestClock.adjust(2 * window);
         yield* flushed;
-        const open = held.pollUnsafe() === undefined && !paired.destroyed();
+        const before = paired.destroyed();
         yield* Effect.promise(paired.leave);
-        yield* Fiber.join(held);
-        expect(open).toBe(true);
+        yield* flushed;
+        expect({ answered, before, after: paired.destroyed() }).toEqual({ answered: true, before: false, after: true });
         yield* Effect.scoped(pairs.data(other));
         const after = newFenceToken();
         yield* Effect.scoped(pairs.data(after));
