@@ -26,6 +26,7 @@ const blocks = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly block: Ui
 const holds = (sql: SqlClient.SqlClient, token: string) => Effect.map(blocks(sql), (all) => all.some((block) => block.includes(Buffer.from(token, "utf8"))));
 
 const privateToken = "\u{F0001}\u{F0002}\u{F0003}";
+const privateAuthor = { author: { id: `id ${privateToken}`, name: `name ${privateToken}` } };
 
 describe("the mirror store", () => {
   test("a creation records one validated generation in slot a under the loaded versions, and another data version answers Rebuilding while reads go on until slot b is validated", async () => {
@@ -358,20 +359,20 @@ describe("the mirror store", () => {
     });
   });
 
-  test("a removed message leaves its body, its search text and its digest in no column of any table", async () => {
+  test("a removed message leaves its body, its author, its search text and its digest in no column of any table", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(
         Effect.gen(function* () {
           const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
           const holding = columnsWith(sql, privateToken);
-          yield* mirror.put(observation("m1", `body ${privateToken}`, { text: `text ${privateToken}`, digest: `digest ${privateToken}` }));
+          yield* mirror.put(observation("m1", `body ${privateToken}`, { text: `text ${privateToken}`, digest: `digest ${privateToken}`, attribution: privateAuthor }));
           const before = yield* holding;
           yield* mirror.remove("message", "m1", "granted", 2);
-          return { before, after: yield* holding, marker: yield* sql`SELECT class, max_age_ms, body, body_bytes, text, digest, revision FROM entity` };
+          return { before, after: yield* holding, marker: yield* sql`SELECT class, max_age_ms, attribution, body, body_bytes, text, digest, revision FROM entity` };
         }),
       );
-      expect(outcome.before).toEqual(expect.arrayContaining(["entity.body", "entity.digest", "entity.text", "search_a_data.block", "search_text_a.text"]));
-      expect(outcome).toMatchObject({ after: [], marker: [{ class: "log", max_age_ms: null, body: "", body_bytes: 0, text: null, digest: null, revision: 2 }] });
+      expect(outcome.before).toEqual(expect.arrayContaining(["entity.attribution", "entity.body", "entity.digest", "entity.text", "search_a_data.block", "search_text_a.text"]));
+      expect(outcome).toMatchObject({ after: [], marker: [{ class: "log", max_age_ms: null, attribution: '{"author":null}', body: "", body_bytes: 0, text: null, digest: null, revision: 2 }] });
     });
   });
 
@@ -384,7 +385,7 @@ describe("the mirror store", () => {
         const outcome = await runMirror(
           Effect.gen(function* () {
             const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
-            const said = (occurrence: string, at: number) => event(occurrence, `body ${occurrence} ${privateToken}`, { at, text: `text ${privateToken}`, digest: `digest ${privateToken}` });
+            const said = (occurrence: string, at: number) => ({ ...event(occurrence, `body ${occurrence} ${privateToken}`, { at, text: `text ${privateToken}`, digest: `digest ${privateToken}` }), attribution: privateAuthor });
             yield* mirror.commit(batch([said("o1", 1), said("o2", 2)]));
             const before = yield* columnsWith(sql, privateToken);
             yield* gone(mirror);
@@ -393,7 +394,7 @@ describe("the mirror store", () => {
             return { before, after, late: yield* columnsWith(sql, privateToken), news: yield* newsOf(sql), hits: yield* found(mirror, "text") };
           }),
         );
-        expect(outcome.before).toEqual(expect.arrayContaining(["change_occurrence.body", "change_occurrence.digest", "entity.body", "entity.digest", "entity.text", "search_text_a.text"]));
+        expect(outcome.before).toEqual(expect.arrayContaining(["change_occurrence.body", "change_occurrence.digest", "entity.attribution", "entity.body", "entity.digest", "entity.text", "search_text_a.text"]));
         expect(outcome).toMatchObject({ after: [], late: [], hits: [] });
         expect(outcome.news).toEqual(["1 stream/o1 applied m1 removed", "2 stream/o2 applied m1 removed", name === "an occurrence" ? "3 stream/o3 applied m1 removed" : "3 updated m1 removed", "4 stream/late kept m1 removed"]);
       });

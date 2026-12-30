@@ -338,7 +338,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
           return;
         }
         yield* unindexed(sql, known.entry);
-        yield* sql`UPDATE entity SET class = 'log', max_age_ms = NULL, body = '', body_bytes = 0, text = NULL, digest = NULL, revision = ${revision}, removed_at = ${removedAt}, cleared_at = ${removedAt}, conflict = 0, seq = ${seq}, source = NULL, source_epoch = NULL, source_revision = NULL WHERE entry = ${known.entry}`;
+        yield* sql`UPDATE entity SET class = 'log', max_age_ms = NULL, attribution = ${encodeAttribution({ author: null })}, body = '', body_bytes = 0, text = NULL, digest = NULL, revision = ${revision}, removed_at = ${removedAt}, cleared_at = ${removedAt}, conflict = 0, seq = ${seq}, source = NULL, source_epoch = NULL, source_revision = NULL WHERE entry = ${known.entry}`;
         yield* sql`UPDATE change_occurrence SET body = NULL, digest = NULL WHERE kind = ${kind} AND id = ${id} AND body IS NOT NULL`;
       });
 
