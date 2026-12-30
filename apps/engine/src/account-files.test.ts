@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, symlinkSync } fro
 import path from "node:path";
 import { Duration, Effect } from "effect";
 import { closeWorlds, contentIn, folderIn, placeIn, saveIn, type World, worldAt, type WorldOptions } from "../test/account-files.ts";
+import { privateOnWindows } from "../test/configurator-fixture.ts";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction } from "../test/platform-engine.ts";
 import { answerOf, closeAll, joinedIn, startedAt, until } from "../test/registered-accounts.ts";
@@ -445,6 +446,7 @@ describe("the answer of account delete", () => {
 describe("an installation whose only account was deleted with its files kept", () => {
   test("starts without a message about a lost store, lists no account, and takes a new one", async () => {
     const root = scratch("files-only");
+    privateOnWindows(root);
     const [account = ""] = await joinedIn(root, 1);
     await saveIn(root, account, own);
     const world = await disconnectedAt(root, account);
