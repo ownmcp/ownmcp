@@ -31,7 +31,7 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
   Effect.gen(function* () {
     const events = yield* generation.events;
     yield* bound.call("Page.enable");
-    yield* bound.call("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 });
+    yield* bound.call("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 });
     yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
 
     const asked = new Set<string>();

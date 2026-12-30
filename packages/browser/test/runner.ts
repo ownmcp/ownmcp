@@ -109,7 +109,7 @@ describe("an author action in Chrome", () => {
     expect(seen.receipts[6]?.page).not.toBe(seen.receipts[5]?.page);
   });
 
-  test.each(largeNames)("never calls a page settled after %s, says in the recording what it lost, and the next action works", async (name) => {
+  test.each(largeNames)("after %s calls the page settled and the recording whole only when it missed nothing, and the next action works", async (name) => {
     const seen = await run(
       Effect.gen(function* () {
         const { page, browser, site, desk, effects } = yield* at();
@@ -132,8 +132,8 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    const closed = name === "a post of 8 MiB" ? "ended" : "lost";
-    expect(seen).toEqual({ told: [["delivered", "sent", false], ["delivered", "sent", true]], closed: [closed, "ended"], isDone: true, other: 2, count: 2 });
+    const isWhole = name === "a post of 8 MiB";
+    expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
   });
 
   test("reaches a tab behind another one, and the page is hidden again before the recording ends", async () => {
