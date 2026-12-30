@@ -645,6 +645,10 @@ jobs:
       - *hold-chrome-back-while-the-gnome
       - *save-keyring-debs
       - *test-the-chrome-executor-against-the
+      - name: Test the browser extension in Google Chrome Stable
+        if: env.LEFT_THE_SUITES != 'true'
+        timeout-minutes: 15
+        run: bun run e2e:extension
       - *test-one-chrome-per-account-against
       - *record
 
