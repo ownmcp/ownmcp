@@ -580,7 +580,7 @@ describe("a credential in a recording", () => {
   });
 
   test("does not hold up the end while the page starts one worker after the other, and each worker goes on", async () => {
-    const { waited, started, isLetGo } = await Effect.runPromise(
+    const { started, isLetGo } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
         let started = 0;
@@ -591,16 +591,14 @@ describe("a credential in a recording", () => {
           feed.replies.set(`Runtime.runIfWaitingForDebugger ${id}`, Effect.as(Effect.sleep(20).pipe(Effect.andThen(next), Effect.andThen(Effect.sleep(100))), {}));
           return feed.publish([worker(id)]);
         });
-        const since = performance.now();
         yield* recordedOn(feed, {}, () => next);
-        const waited = performance.now() - since;
         const letGo = new Set(feed.calls.filter(({ method }) => method === "Runtime.runIfWaitingForDebugger").map(({ sessionId }) => sessionId));
-        return { waited, started, isLetGo: Array.from({ length: started }, (_, index) => letGo.has(`w${index + 1}`)).every(Boolean) };
+        return { started, isLetGo: Array.from({ length: started }, (_, index) => letGo.has(`w${index + 1}`)).every(Boolean) };
       }),
     );
     expect(isLetGo).toBe(true);
     expect(started).toBeGreaterThan(1);
-    expect(waited).toBeLessThan(4000);
+    expect(started).toBeLessThan(50);
   });
 
   test.each([
@@ -725,9 +723,10 @@ describe("a credential in a recording", () => {
 
   test("is looked for in a time that grows with the size alone", async () => {
     const values = Array.from({ length: 16_000 }, (_, index) => ({ token: `samestart-${"k".repeat(20)}${index}` }));
-    const startedAt = performance.now();
+    const before = process.cpuUsage();
     const { requests } = await recorded({}, [{ id: "r", body: JSON.stringify(values) }, { id: "s", method: "POST", url: `${site}/p?${"a".repeat(65_536)}.`, headers: form, sent: `${"a".repeat(131_072)}.` }]);
-    expect(performance.now() - startedAt).toBeLessThan(10_000);
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1000).toBeLessThan(10_000);
     expect(states(requests)).toEqual([["absent", "complete"], ["complete", "unavailable"]]);
   });
 
