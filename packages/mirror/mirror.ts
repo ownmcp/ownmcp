@@ -187,7 +187,11 @@ export const mirrorMigrations = {
     "CREATE UNIQUE INDEX change_gap_identity ON change_gap (source, epoch, json_array(scope, kinds, start, end, CASE WHEN start IS NULL OR end IS NULL THEN noticed_at END))",
     "CREATE TABLE change_checkpoint (source TEXT NOT NULL, scope TEXT NOT NULL, epoch TEXT NOT NULL, token TEXT NOT NULL, PRIMARY KEY (source, scope))",
   ),
-  "0009_occurrence_time": run("ALTER TABLE change_occurrence ADD COLUMN arrived_at INTEGER NOT NULL"),
+  "0009_change_times": run(
+    "ALTER TABLE change_occurrence ADD COLUMN arrived_at INTEGER NOT NULL",
+    "ALTER TABLE entity ADD COLUMN cleared_at INTEGER",
+    "UPDATE entity SET cleared_at = removed_at WHERE removed_at IS NOT NULL",
+  ),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
@@ -204,6 +208,7 @@ interface EntityRow extends Verdicted {
   readonly body: string;
   readonly revision: number;
   readonly removedAt: number | null;
+  readonly clearedAt: number | null;
   readonly conflict: number;
   readonly digest: string | null;
   readonly seq: number;
@@ -214,7 +219,7 @@ interface EntityRow extends Verdicted {
 
 const stale = (known: EntityRow | undefined, revision: number) => known !== undefined && (revision < known.revision || (known.removedAt !== null && revision <= known.revision));
 
-const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest, e.seq, e.source, e.source_epoch AS sourceEpoch, e.source_revision AS sourceRevision";
+const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.cleared_at AS clearedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest, e.seq, e.source, e.source_epoch AS sourceEpoch, e.source_revision AS sourceRevision";
 
 const newStamp = "random() & 9007199254740991";
 
@@ -329,11 +334,11 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const hidden = (known: EntityRow | undefined, { kind, id, scope, removedAt, revision, seq }: Hidden) =>
       Effect.gen(function* () {
         if (known === undefined) {
-          yield* sql`INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, seq) VALUES (${kind}, ${id}, ${scope}, 'log', NULL, ${removedAt}, ${encodeAttribution({ author: null })}, '', 0, ${revision}, ${removedAt}, ${seq})`;
+          yield* sql`INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, cleared_at, seq) VALUES (${kind}, ${id}, ${scope}, 'log', NULL, ${removedAt}, ${encodeAttribution({ author: null })}, '', 0, ${revision}, ${removedAt}, ${removedAt}, ${seq})`;
           return;
         }
         yield* unindexed(sql, known.entry);
-        yield* sql`UPDATE entity SET class = 'log', max_age_ms = NULL, body = '', body_bytes = 0, text = NULL, digest = NULL, revision = ${revision}, removed_at = ${removedAt}, conflict = 0, seq = ${seq}, source = NULL, source_epoch = NULL, source_revision = NULL WHERE entry = ${known.entry}`;
+        yield* sql`UPDATE entity SET class = 'log', max_age_ms = NULL, body = '', body_bytes = 0, text = NULL, digest = NULL, revision = ${revision}, removed_at = ${removedAt}, cleared_at = ${removedAt}, conflict = 0, seq = ${seq}, source = NULL, source_epoch = NULL, source_revision = NULL WHERE entry = ${known.entry}`;
         yield* sql`UPDATE change_occurrence SET body = NULL, digest = NULL WHERE kind = ${kind} AND id = ${id} AND body IS NOT NULL`;
       });
 

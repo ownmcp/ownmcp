@@ -13,8 +13,9 @@ import { volumeGrowth } from "./storage-authority.ts";
 import { type Migrations, migrationsTable, open, opened } from "./store.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, type Provided, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { baseSet, before, chainSet, directSet, foldedHits, history, idsOf, nextSet } from "./test/migration-sets.ts";
-import { logOf } from "./test/mirror-support.ts";
-import { fillingGrowth, fixedGrowth, limitedVolumes, onVolume, scratch } from "./test/support.ts";
+import { batch, event, newsOf } from "./test/changelog-support.ts";
+import { columnsWith, logOf, mirrorAt, observation as rowOf, runMirror } from "./test/mirror-support.ts";
+import { fillingGrowth, fixedGrowth, keyOf, limitedVolumes, onVolume, scratch } from "./test/support.ts";
 
 const refs = [
   ["a", "g1"],
@@ -118,33 +119,40 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
     });
   });
 
-  test("a log from before the time of an occurrence keeps every row, its number, its gap and its checkpoint", async () => {
+  test("a log from before the times of its changes keeps every row, and an entity removed before the move takes no late words after its return", async () => {
     await scratch(async (root) => {
-      await seed(root);
-      const outcome = await runLifetime(
-        makeLog(),
-        vaultOf(refs),
+      const file = path.join(root, "earlier.db");
+      const stateOf = (sql: SqlClient.SqlClient) =>
+        Effect.all({
+          digest: digestOf(sql, [migrationsTable, "change_occurrence", "entity"]),
+          log: logOf(sql),
+          rows: sql`SELECT entry, kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, digest, text, stamp, seq, source, source_epoch, source_revision FROM entity ORDER BY id`,
+        });
+      const outcome = await runMirror(
         Effect.gen(function* () {
-          const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
-          const store = { path: path.join(root, "earlier.db"), key, identity: "a" } as const;
-          const stateOf = (sql: SqlClient.SqlClient) => Effect.all({ digest: digestOf(sql, [migrationsTable, "change_occurrence"]), log: logOf(sql), rows: sql`SELECT id, seq FROM entity ORDER BY id` });
+          const opening = (generation: "fresh" | "retained", migrations: Migrations) => open({ path: file, key: keyOf(5), identity: "account", generation, migrations });
+          const seen = (sql: SqlClient.SqlClient) => Effect.all({ state: stateOf(sql), history: Effect.provideService(history, SqlClient.SqlClient, sql) });
           const earlier = yield* Effect.scoped(
             Effect.gen(function* () {
-              const sql = yield* open({ ...store, generation: "fresh", migrations: before(mirrorMigrations, "0009_occurrence_time") });
-              yield* sql`INSERT INTO entity (kind, id, scope, class, read_at, attribution, body, body_bytes, revision, removed_at, seq) VALUES ('message', 'listed', 'granted', 'log', 10, '{"author":null}', 'body', 4, 10, NULL, 1), ('message', 'gone', 'granted', 'log', 20, '{"author":null}', '', 0, 20, 20, 2)`;
+              const sql = yield* opening("fresh", before(mirrorMigrations, "0009_change_times"));
+              yield* sql`INSERT INTO entity (kind, id, scope, class, read_at, attribution, body, body_bytes, revision, removed_at, seq) VALUES ('message', 'listed', 'granted', 'log', 10, '{"author":null}', 'body', 4, 10, NULL, 1), ('message', 'gone', 'granted', 'log', 20, '{"author":null}', '', 0, 19, 20, 2)`;
               yield* sql`INSERT INTO change_gap (seq, source, epoch, start, noticed_at, kinds) VALUES (3, 'stream', 'e1', '20', 30, '["message"]')`;
               yield* sql`INSERT INTO change_checkpoint (source, scope, epoch, token) VALUES ('stream', 'all', 'e1', '23')`;
               yield* sql`UPDATE change_log SET generation = 4, sequence = 3`;
-              return { state: yield* stateOf(sql), history: yield* Effect.provideService(history, SqlClient.SqlClient, sql) };
+              return yield* seen(sql);
             }),
           );
-          const sql = yield* open({ ...store, generation: "retained", migrations: mirrorMigrations });
-          const later = { state: yield* stateOf(sql), history: yield* Effect.provideService(history, SqlClient.SqlClient, sql) };
-          return { earlier, later };
+          const later = yield* Effect.scoped(Effect.flatMap(opening("retained", mirrorMigrations), seen));
+          const { mirror, sql } = yield* mirrorAt(file, "retained");
+          const cleared = yield* sql`SELECT id, cleared_at AS clearedAt FROM entity ORDER BY id`;
+          yield* mirror.put(rowOf("gone", "back", { readAt: 40, revision: 40 }));
+          yield* mirror.commit(batch([event("late", "secret words", { id: "gone", at: 15, text: "secret words", digest: "secret words" })]));
+          return { earlier, later, cleared, left: yield* columnsWith(sql, "secret words"), last: (yield* newsOf(sql)).at(-1) };
         }),
       );
       expect(outcome.earlier.state).toMatchObject({ log: { generation: 4, sequence: 3 }, rows: [{ id: "gone", seq: 2 }, { id: "listed", seq: 1 }] });
       expect(outcome.later).toEqual({ state: outcome.earlier.state, history: [...outcome.earlier.history, 9] });
+      expect(outcome).toMatchObject({ cleared: [{ id: "gone", clearedAt: 20 }, { id: "listed", clearedAt: null }], left: [], last: "5 stream/late kept gone removed" });
     });
   });
 
