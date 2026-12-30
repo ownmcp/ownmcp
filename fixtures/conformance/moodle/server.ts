@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Effect, type Scope } from "effect";
-import { isOperation, operations, type Person, type PersonKey, people, Refused, siteInfoOf, slides, storedElsewhere, type Words } from "./term.ts";
+import { isOperation, measurements, membership, operations, type Person, type PersonKey, people, Refused, siteInfoOf, slides, storedElsewhere, type Words } from "./term.ts";
 
 export interface Plan {
   readonly folder?: `/${string}`;
@@ -12,6 +12,9 @@ export interface Plan {
   readonly isInMaintenance?: true;
   readonly lacks?: ReadonlyArray<string>;
   readonly storage?: string;
+  readonly exercises?: number;
+  readonly lessons?: number;
+  readonly isGradeHidden?: true;
   readonly front?: { readonly leadsTo: string } | "answers every path with a page" | "never answers";
 }
 
@@ -36,6 +39,7 @@ export interface Moodle {
   readonly asked: ReadonlyArray<Asked>;
   readonly count: (name: string) => number;
   readonly endToken: (person: PersonKey, how?: "expires") => void;
+  readonly leaves: (person: PersonKey, course: number) => void;
 }
 
 const signInTypes = { app: 1, browser: 2, "embedded browser": 3 } as const;
@@ -135,7 +139,6 @@ const publicConfigOf = (site: string, plan: Plan, name: string) => ({
 
 const secret = () => randomBytes(16).toString("hex");
 
-
 const decodeCalls = (body: string): ReadonlyArray<{ readonly index: number; readonly methodname: string }> | undefined => {
   try {
     const calls: unknown = JSON.parse(body);
@@ -147,13 +150,15 @@ const decodeCalls = (body: string): ReadonlyArray<{ readonly index: number; read
 
 export const startMoodle = (plan: Plan = {}): Effect.Effect<Moodle, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const { folder = "", name = "Norvale School", lacks = [], storage = "https://storage.norvale.example", front } = plan;
+    const { folder = "", name = "Norvale School", lacks = [], storage = "https://storage.norvale.example", exercises = 0, lessons = 0, isGradeHidden = false, front } = plan;
     const tokens: Record<PersonKey, string> = { ines: secret(), tomas: secret() };
     const expired = new Set<string>();
     const accountOf = (person: PersonKey): Account => ({ ...people[person], password: `Invented-${secret()}`, token: () => tokens[person], fileKey: secret() });
     const accounts = { ines: accountOf("ines"), tomas: accountOf("tomas") };
     const asked: Array<Asked> = [];
     const functions = ["core_webservice_get_site_info", ...Object.keys(operations)].filter((of) => !lacks.includes(of));
+    const left = new Set<string>();
+    const term = { exercises, lessons, isGradeHidden, left };
     let site = "";
 
     const holderOf = (token: string | null): Account | ErrorCode => {
@@ -195,7 +200,7 @@ export const startMoodle = (plan: Plan = {}): Effect.Effect<Moodle, never, Scope
       if (of === "") return serviceError("invalidparameter", isJson);
       if (!functions.includes(of)) return serviceError("invalidrecord", isJson);
       const words = wordsOf(sent);
-      const answer = isOperation(of) ? operations[of](site, holder, words) : siteInfoOf(site, name, holder, holder.fileKey, functions);
+      const answer = isOperation(of) ? operations[of](site, holder, words, term) : siteInfoOf(site, name, holder, holder.fileKey, functions);
       if (answer instanceof Refused) return serviceError(answer.errorcode, isJson);
       return isJson ? json(answer) : new Response('<?xml version="1.0" encoding="UTF-8" ?>\n<RESPONSE>\n</RESPONSE>\n', { headers: { "content-type": "application/xml; charset=utf-8" } });
     };
@@ -205,8 +210,9 @@ export const startMoodle = (plan: Plan = {}): Effect.Effect<Moodle, never, Scope
       const holder = holderOf(sent.get("token"));
       if (typeof holder === "string") return scriptError(holder);
       if (path === storedElsewhere.path) return leadTo(`${storage}/microscope.mp4`, 302);
-      if (path !== slides.path) return scriptError("filenotfound", 404);
-      return new Response(slides.body, { headers: { "content-type": slides.type, "content-disposition": 'attachment; filename="week-1.pdf"', "access-control-allow-origin": "*" } });
+      const file = [slides, measurements].find((one) => one.path === path);
+      if (file === undefined) return scriptError("filenotfound", 404);
+      return new Response(file.body, { headers: { "content-type": file.type, "content-disposition": `attachment; filename="${path.slice(path.lastIndexOf("/") + 1)}"`, "access-control-allow-origin": "*" } });
     };
 
     const endToken = (person: PersonKey, how?: "expires") => {
@@ -253,5 +259,5 @@ export const startMoodle = (plan: Plan = {}): Effect.Effect<Moodle, never, Scope
     );
     const origin = `http://127.0.0.1:${server.port}`;
     site = plan.address ?? `${origin}${folder}`;
-    return { site, origin, accounts, asked, count: (of) => asked.filter((one) => one.name === of).length, endToken };
+    return { site, origin, accounts, asked, count: (of) => asked.filter((one) => one.name === of).length, endToken, leaves: (person, course) => left.add(membership(people[person].id, course)) };
   });

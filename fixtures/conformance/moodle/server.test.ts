@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { type Moodle, type Plan, startMoodle } from "./server.ts";
-import { slides } from "./term.ts";
+import { measurements, slides } from "./term.ts";
 
 const withMoodle = <A>(plan: Plan, use: (moodle: Moodle) => Promise<A>) => Effect.runPromise(Effect.scoped(Effect.flatMap(startMoodle(plan), (moodle) => Effect.promise(() => use(moodle)))));
 
@@ -215,7 +215,60 @@ describe("the term of the school", () => {
   });
 });
 
+describe("a term with a plan of its own", () => {
+  test("loses a course that the person leaves, and keeps it for the others", async () => {
+    await withMoodle({}, async (moodle) => {
+      const { ines, tomas } = moodle.accounts;
+      moodle.leaves("ines", 12);
+      expect(await call(moodle, ines.token(), "core_enrol_get_users_courses", { userid: "4" })).toMatchObject([{ id: 15 }]);
+      expect(await call(moodle, ines.token(), "core_course_get_contents", { courseid: "12" })).toMatchObject({ errorcode: "requireloginerror" });
+      expect(await call(moodle, tomas.token(), "core_enrol_get_users_courses", { userid: "7" })).toMatchObject([{ id: 12 }]);
+    });
+  });
+
+  test("has as many exercises as asked for, and nobody has handed one in", async () => {
+    await withMoodle({ exercises: 40 }, async (moodle) => {
+      const token = moodle.accounts.ines.token();
+      const { courses } = await call(moodle, token, "mod_assign_get_assignments", { "courseids[0]": "12" });
+      const ids = new Set(courses[0].assignments.map(({ id }: { readonly id: number }) => id));
+      expect(ids.size).toBe(41);
+      expect(await call(moodle, token, "mod_assign_get_submission_status", { assignid: "1040" })).toMatchObject({ lastattempt: { graded: false, canedit: true } });
+      expect(await call(moodle, token, "mod_assign_get_submission_status", { assignid: "1041" })).toMatchObject({ errorcode: "invalidrecord" });
+    });
+  });
+
+  test("gives at most 50 events for a call, and the next ones after the last", async () => {
+    await withMoodle({ lessons: 201 }, async (moodle) => {
+      const events = (words: Readonly<Record<string, string>>) => call(moodle, moodle.accounts.ines.token(), "core_calendar_get_action_events_by_timesort", words);
+      const seen = new Set<number>();
+      const sizes: Array<number> = [];
+      for (let after = "0"; sizes.at(-1) !== 0; ) {
+        const { events: page, lastid } = await events({ limitnum: "50", aftereventid: after });
+        for (const { id } of page) seen.add(id);
+        sizes.push(page.length);
+        after = String(lastid);
+      }
+      expect([sizes, seen.size]).toEqual([[50, 50, 50, 50, 1, 0], 201]);
+      expect((await events({})).events).toHaveLength(20);
+      expect(await events({ limitnum: "51" })).toMatchObject({ errorcode: "invalidparameter" });
+    });
+  });
+
+  test("marks a grade as hidden", async () => {
+    await withMoodle({ isGradeHidden: true }, async (moodle) => {
+      expect(await call(moodle, moodle.accounts.ines.token(), "gradereport_user_get_grade_items", { courseid: "12", userid: "4" })).toMatchObject({ usergrades: [{ gradeitems: [{ id: 731, gradeishidden: true }, { itemtype: "course", gradeishidden: false }] }] });
+    });
+  });
+});
+
 describe("a file of the school", () => {
+  test("can be JSON, and comes with its name", async () => {
+    await withMoodle({}, async (moodle) => {
+      const given = await post(fileAt(moodle, measurements.path), { token: moodle.accounts.ines.token() });
+      expect([given.headers.get("content-type"), given.headers.get("content-disposition"), await given.text()]).toEqual(["application/json", 'attachment; filename="cells.json"', measurements.body]);
+    });
+  });
+
   test("goes to a person with a token, and an unknown token gets an error of the script", async () => {
     await withMoodle({ folder: "/moodle" }, async (moodle) => {
       const token = moodle.accounts.tomas.token();
