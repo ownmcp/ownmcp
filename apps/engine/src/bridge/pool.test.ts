@@ -58,6 +58,35 @@ describe("the worker of an account", () => {
     expect({ starts: starts("a"), health: await healthOf("a") }).toEqual({ starts: 1, health: { state: "signed_out", isDue: false } });
   }, 30_000);
 
+  test("starts again after a renewal, however often it was signed out before", async () => {
+    const { pool, use, plant, starts, healthOf, directoryOf } = await pooled();
+    plant("a", "signed-out");
+    for (let count = 1; count <= 7; count += 1) await failureOf(use("a", read("echo")));
+    const before = { starts: starts("a"), health: (await healthOf("a")).state };
+    rmSync(path.join(directoryOf("a"), "signed-out"));
+    await Effect.runPromise(pool.renew(["a"]));
+    expect({ before, answer: await Effect.runPromise(use("a", read("echo", 1))) }).toEqual({ before: { starts: 6, health: "signed_out" }, answer: 1 });
+  }, 30_000);
+
+  test("is busy while its limit of calls waits for the start", async () => {
+    const { pool, use } = await pooled();
+    const calls = Array.from({ length: 32 }, () => Effect.runPromise(use("a", read("echo", 1))));
+    const during = pool.busy("a") !== undefined;
+    await Promise.all(calls);
+    expect({ during, after: pool.busy("a") }).toEqual({ during: true, after: undefined });
+  }, 30_000);
+
+  test("whose settings cannot be read once starts with the next call", async () => {
+    let isBroken = true;
+    const { use } = await pooled({}, (account) => {
+      if (isBroken) throw new Error("disk");
+      return account;
+    });
+    const first = await failureOf(use("a", read("echo")));
+    isBroken = false;
+    expect({ first, next: await Effect.runPromise(use("a", read("echo", 1))) }).toEqual({ first: "SessionUnavailable", next: 1 });
+  }, 30_000);
+
   test("names when the next start is due", async () => {
     const { use, plant, pool } = await pooled({ restartMillis: 60_000 });
     plant("a", "crash");
@@ -72,7 +101,7 @@ describe("the worker of an account", () => {
 describe("a bridge that may not run", () => {
   const cases: readonly (readonly [string, Partial<PoolOptions>, (account: BridgeAccount) => BridgeAccount, Health["state"]])[] = [
     ["outside of the fixed list", { admits: isAdmitted }, (account) => account, "incompatible"],
-    ["with a changed library", {}, (account) => ({ ...account, bridge: "other" }), "incompatible"],
+    ["that the lock lacks", { admits: () => true }, (account) => ({ ...account, bridge: "other" }), "incompatible"],
     ["from a folder without the switch", {}, (account) => ({ ...account, development: "/nowhere" }), "incompatible"],
     ["that is withdrawn", { isStopped: () => true }, (account) => account, "disconnected"],
   ];
@@ -203,6 +232,61 @@ describe("the end of the worker of an account", () => {
     expect({ answer, ended, kept: [...sessionOf("a").keys()], next: await Effect.runPromise(use("a", read("echo", 1))), starts: starts("a") }).toEqual({ answer: 5, ended: ["end Success"], kept: ["end"], next: 1, starts: 2 });
   }, 30_000);
 
+  test.each(["a renewal", "the end of the engine"])("by %s during the start saves a token that is renewed there", async (kind) => {
+    const { pool, use, close, plant, notes, sessionOf } = await pooled();
+    plant("a", "renews");
+    const call = Effect.runFork(Effect.exit(use("a", read("echo"))));
+    await settled(() => notes().includes("renewal sent"));
+    await (kind === "a renewal" ? Effect.runPromise(pool.renew(["a"])) : close());
+    const kept = new TextDecoder().decode(sessionOf("a").get("token"));
+    await Effect.runPromise(Fiber.interrupt(call));
+    expect(kept).toBe("new");
+  }, 30_000);
+
+  test("answers a call that waits for the start when the engine ends", async () => {
+    const { use, close, plant, starts } = await pooled();
+    plant("a", "slow-start");
+    const call = failureOf(use("a", read("echo")));
+    await settled(() => starts("a") === 1);
+    await close();
+    expect(await call).toBe("SessionUnavailable");
+  }, 30_000);
+
+  test("by a renewal leaves no second worker when the first one crashes meanwhile", async () => {
+    const { pool, use, pids } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const holding = Effect.runFork(use("a", (connection) => Effect.andThen(Effect.exit(read("hang")(connection)), Effect.sleep("1 second"))));
+    await settled(() => pool.busy("a") === undefined);
+    const renewing = Effect.runPromise(pool.renew(["a"]));
+    for (const pid of pids()) process.kill(pid, "SIGKILL");
+    await renewing;
+    await Effect.runPromise(Fiber.await(holding));
+    expect({ alive: pids().filter(isAlive).length, started: pids().length, next: await Effect.runPromise(use("a", read("echo", 1))) }).toEqual({ alive: 0, started: 1, next: 1 });
+  }, 30_000);
+
+  test("by a disconnect cuts a renewal short, and saves nothing more", async () => {
+    const { pool, use, sessionOf } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const hanging = Effect.runFork(Effect.exit(use("a", read("hang"))));
+    await Bun.sleep(100);
+    const renewing = Effect.runPromise(pool.renew(["a"], () => {}, Duration.seconds(20)));
+    const from = performance.now();
+    await Effect.runPromise(pool.retire("a"));
+    const isSoon = performance.now() - from < 6_000;
+    await renewing;
+    await Effect.runPromise(Fiber.await(hanging));
+    expect({ isSoon, kept: sessionOf("a").size }).toEqual({ isSoon: true, kept: 0 });
+  }, 40_000);
+
+  test("by a disconnect starts nothing for a call that waited", async () => {
+    const { pool, use, plant, starts } = await pooled();
+    plant("a", "slow-start");
+    const call = failureOf(use("a", read("echo")));
+    await settled(() => starts("a") === 1);
+    await Effect.runPromise(pool.retire("a"));
+    expect({ call: await call, starts: starts("a") }).toEqual({ call: "SessionUnavailable", starts: 1 });
+  }, 30_000);
+
   test("by a renewal waits no longer than its limit for a call", async () => {
     const { pool, use, healthOf } = await pooled();
     await Effect.runPromise(use("a", read("echo")));
@@ -214,11 +298,13 @@ describe("the end of the worker of an account", () => {
     expect({ lost: (await Effect.runPromise(program))._tag, health: await healthOf("a") }).toEqual({ lost: "ChatError", health: { state: "disconnected", isDue: false } });
   }, 30_000);
 
-  test("by a disconnect saves nothing more", async () => {
+  test("by a disconnect saves nothing more, and refuses a call meanwhile", async () => {
     const { pool, use, notes, sessionOf, pids, healthOf } = await pooled();
     await Effect.runPromise(use("a", read("echo")));
-    await Effect.runPromise(pool.retire("a"));
-    expect({ ended: notes().filter((note) => note.startsWith("end")), kept: sessionOf("a").size, alive: pids().filter(isAlive), health: await healthOf("a") }).toEqual({ ended: ["end Failure"], kept: 0, alive: [], health: { state: "disconnected", isDue: false } });
+    const retiring = Effect.runPromise(pool.retire("a"));
+    const during = await failureOf(use("a", read("echo")));
+    await retiring;
+    expect({ during, ended: notes().filter((note) => note.startsWith("end")), kept: sessionOf("a").size, alive: pids().filter(isAlive), health: await healthOf("a") }).toEqual({ during: "SessionUnavailable", ended: ["end Failure"], kept: 0, alive: [], health: { state: "disconnected", isDue: false } });
   }, 30_000);
 
   test("by a pause leaves a worker with a new call alone", async () => {
@@ -249,8 +335,10 @@ describe("the end of the worker of an account", () => {
   test("by a removal takes the private folder with it", async () => {
     const { pool, use, directoryOf, pids } = await pooled();
     await Effect.runPromise(use("a", read("echo")));
-    await Effect.runPromise(pool.forget("a"));
-    expect({ folder: existsSync(directoryOf("a")), alive: pids().filter(isAlive) }).toEqual({ folder: false, alive: [] });
+    const forgetting = Effect.runPromise(pool.forget("a"));
+    const during = await failureOf(use("a", read("echo")));
+    await forgetting;
+    expect({ during, folder: existsSync(directoryOf("a")), alive: pids().filter(isAlive) }).toEqual({ during: "SessionUnavailable", folder: false, alive: [] });
   }, 30_000);
 
   test("by the end of the engine runs side by side for 5 accounts", async () => {

@@ -10,7 +10,8 @@ const lock = Result.getOrThrow(decodeLock(readFileSync(lockFile, "utf8")));
 await Effect.runPromise(
   Effect.scoped(
     Effect.gen(function* () {
-      const { pid } = yield* startWorker(placeAt(installation, { lock }).worker);
+      const { pid, ready } = yield* startWorker(placeAt(installation, { lock }).worker);
+      yield* ready;
       console.log(JSON.stringify({ pid }));
       return yield* Effect.never;
     }),

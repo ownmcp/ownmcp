@@ -5,7 +5,7 @@ import { KeyUnread, type SessionStore, type SessionStoreError } from "@ownmcp.de
 import { Cause, Deferred, Duration, Effect, Fiber, FiberSet, Latch, Option, Schema, Semaphore, Stream } from "effect";
 import { ChatError } from "effect/chat";
 import { type CallFailure, type Offers, type Operation, operations } from "./calls.ts";
-import { decoded, failed, notSent, uncertain } from "./failures.ts";
+import { decoded, failed, notSent } from "./failures.ts";
 import { makeFlow } from "./flow.ts";
 import { limits } from "./limits.ts";
 import { type FromEngine, type FromWorker, packed, unpacked, workerFrame } from "./wire.ts";
@@ -51,7 +51,11 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
         const reply = Deferred.makeUnsafe<Reply, SessionStoreError>();
         const number = (lastAsk += 1);
         asks.set(number, reply);
-        send(message(number));
+        try {
+          send(message(number));
+        } catch {
+          sessionFailed();
+        }
         return Effect.ensuring(Deferred.await(reply), Effect.sync(() => void asks.delete(number)));
       });
 
@@ -61,8 +65,7 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
 
     const save = (set: ReadonlyMap<string, Uint8Array>, remove: ReadonlyArray<string>) =>
       ask((number) => {
-        const { entries, bytes } = packed(set);
-        return entries.length + remove.length + bytes.length > limits.messageBytes ? sessionFailed() : { _tag: "Save", ask: number, entries, remove, bytes };
+        return { _tag: "Save", ask: number, ...packed(set), remove };
       });
 
     const store: SessionStore = {
@@ -98,20 +101,25 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
         );
       });
 
-    const eventsSent = (until = performance.now() + limits.settleMillis): Effect.Effect<void> =>
+    const eventsSent = (left = limits.settleMillis): Effect.Effect<void> =>
       Effect.flatMap(noEventWaits.await, () => {
-        const before = seen;
-        return Effect.flatMap(Effect.andThen(nextTurn, nextTurn), () => ((seen === before && noEventWaits.isOpen()) || performance.now() > until ? Effect.void : eventsSent(until)));
-      });
-
-    const answered = ({ call }: Asked, outcome: Effect.Effect<Schema.Json, CallFailure>) =>
-      Effect.matchEffect(outcome, {
-        onSuccess: (answer) => Effect.andThen(eventsSent(), Effect.sync(() => send({ _tag: "Answer", call, answer }))),
-        onFailure: (failure) => Effect.andThen(eventsSent(), Effect.sync(() => send({ _tag: "Refusal", call, failure }))),
+        const [before, from] = [seen, performance.now()];
+        return Effect.flatMap(Effect.andThen(nextTurn, nextTurn), () => {
+          const rest = left - (performance.now() - from);
+          return (seen === before && noEventWaits.isOpen()) || rest <= 0 ? Effect.void : eventsSent(rest);
+        });
       });
 
     const failure = (op: string, reason: ChatError.ChatErrorReason) => failed(platform, op, reason);
     const unreadable = (op: string) => failure(op, new ChatError.InvalidResponse({}));
+
+    const answered = ({ call, operation }: Asked, outcome: Effect.Effect<Schema.Json, CallFailure>) => {
+      const refused = (failure: CallFailure) => Effect.sync(() => send({ _tag: "Refusal", call, failure }));
+      return Effect.matchCauseEffect(outcome, {
+        onSuccess: (answer) => Effect.andThen(eventsSent(), Effect.catchDefect(Effect.sync(() => send({ _tag: "Answer", call, answer })), () => refused(unreadable(operation)))),
+        onFailure: (cause) => Effect.andThen(eventsSent(), refused(Option.getOrElse(Cause.findErrorOption(cause), () => unreadable(operation)))),
+      });
+    };
 
     const inputOf = <Input>(asked: Asked, { input }: Pick<Operation<Input, unknown>, "input">) => Effect.mapError(decoded(input, asked.input), () => failure(asked.operation, new ChatError.InvalidRequest({})));
 
@@ -122,7 +130,7 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
         const { operation: op } = asked;
         const input = yield* inputOf(asked, operation);
         if (use === undefined) return yield* failure(op, new ChatError.InvalidRequest({}));
-        const value = yield* Effect.catchDefect(use(input), () => Effect.fail(unreadable(op)));
+        const value = yield* use(input);
         return yield* jsonOf(op, operation, value);
       });
 
@@ -130,7 +138,7 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
       Effect.gen(function* () {
         const input = yield* inputOf(asked, operation);
         if (use === undefined) return yield* jsonOf(asked.operation, operation, notSent(input.id));
-        return yield* Effect.catchCause(Effect.flatMap(use(input), (outcome) => jsonOf(asked.operation, operation, outcome)), (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : jsonOf(asked.operation, operation, uncertain(input.id))));
+        return yield* jsonOf(asked.operation, operation, yield* use(input));
       });
 
     const fileOf = (call: number, file: number, named: Omit<OutgoingFile, "content">): OutgoingFile => ({
@@ -150,12 +158,12 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
         Effect.gen(function* () {
           const input = yield* inputOf(asked, operations.download);
           if (connection.download === undefined) return yield* failure("download", new ChatError.InvalidRequest({}));
-          const { content, ...head } = yield* Effect.catchDefect(connection.download(input), () => Effect.fail(unreadable("download")));
+          const { content, ...head } = yield* connection.download(input);
           const answer = yield* jsonOf("download", operations.download, head);
           yield* answered(asked, Effect.succeed(answer));
           yield* flow.give(asked.call, content, unreadable("download"));
         }),
-      ).pipe(Effect.catch((error) => answered(asked, Effect.fail(error))));
+      ).pipe(Effect.catchCause((cause) => answered(asked, Effect.failCause(cause))));
 
     const served = (asked: Asked, connection: Connection): Effect.Effect<void> => {
       const { fetchMessage, post } = connection;

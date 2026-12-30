@@ -6,6 +6,7 @@ import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { WriteOutcome } from "@ownmcp.dev/bridge-sdk/post";
 import { Cause, DateTime, Effect, Option, Queue, Schema, Stream } from "effect";
 import { ChatError } from "effect/chat";
+import { limits } from "../../src/bridge/limits.ts";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 
 const Flood = Schema.decodeUnknownSync(Schema.Struct({ events: Schema.Int, bytes: Schema.Int, limited: Schema.optionalKey(Schema.Boolean) }));
@@ -25,6 +26,15 @@ export const probeBridge = (mark: string): Bridge => {
         noted(`start ${binding.account}`);
         if (existsSync(path.join(directory, "crash"))) process.exit(4);
         if (existsSync(path.join(directory, "signed-out"))) return yield* new ChatError.ChatError({ platform: "probe", op: "connect", reason: new ChatError.Unauthenticated({}) });
+        if (existsSync(path.join(directory, "slow-start"))) yield* Effect.sleep("2 seconds");
+        if (existsSync(path.join(directory, "renews"))) {
+          const renewed = Effect.gen(function* () {
+            noted("renewal sent");
+            yield* Effect.sleep("500 millis");
+            yield* store.transact(["token"], () => ({ set: new Map([["token", new TextEncoder().encode("new")]]), result: null }));
+          });
+          yield* Effect.uninterruptible(Effect.orDie(renewed));
+        }
         const events = yield* Queue.unbounded<BridgeEvent, BridgeFailure | Cause.Done>();
         const batch = (number: number, bytes: number): BridgeEvent => ({
           _tag: "Batch",
@@ -47,14 +57,16 @@ export const probeBridge = (mark: string): Bridge => {
         return {
           events: Stream.fromEffectRepeat(Queue.take(events)),
           download: ({ maxBytes }) => Effect.succeed({ from: 0, size: maxBytes, content: Stream.map(Stream.rechunk(Stream.range(1, Math.ceil(maxBytes / 524_288)), 1), () => new Uint8Array(524_288).fill(7)).pipe(Stream.ensuring(Effect.sync(() => noted("download over")))) }),
-          post: ({ id, content }) =>
-            Effect.gen(function* () {
-              if (content.files !== undefined) for (const file of content.files) noted(`file ${text(yield* Stream.runFold(Stream.orDie(file.content), () => new Uint8Array(0), (sum, part) => new Uint8Array(Buffer.concat([sum, part]))))}`);
+          post: ({ id, content }) => {
+            if (content.text === "throws") throw new Error("canary-of-an-exception");
+            return Effect.gen(function* () {
+              for (const file of content.files ?? []) for (const reading of ["first", "second"]) noted(`${reading} file ${text(yield* Stream.runFold(Stream.orDie(file.content), () => new Uint8Array(0), (sum, part) => new Uint8Array(Buffer.concat([sum, part]))))}`);
               noted(`sent ${content.text}`);
               if (content.text === "exit") process.exit(3);
               if (content.text === "hang") return yield* Effect.never;
               return WriteOutcome.cases.Submitted.make({ request: id });
-            }),
+            });
+          },
           operations: {
             echo: { effect: "read", run: Effect.succeed },
             slow: { effect: "read", run: (input) => Effect.delay(Effect.succeed(input), "1500 millis") },
@@ -62,6 +74,23 @@ export const probeBridge = (mark: string): Bridge => {
             exit: { effect: "read", run: () => Effect.sync(() => process.exit(3)) },
             loop: { effect: "read", run: () => Effect.sync(() => { for (;;); }) },
             throws: { effect: "read", run: () => Effect.sync(() => { throw new Error("canary-of-an-exception"); }) },
+            throwsAtOnce: { effect: "read", run: () => { throw new Error("canary-of-an-exception"); } },
+            interrupts: { effect: "read", run: () => Effect.interrupt },
+            large: { effect: "read", run: () => Effect.sync(() => "a".repeat(limits.messageBytes)) },
+            steady: {
+              effect: "read",
+              run: () =>
+                Effect.sync(() => {
+                  const until = performance.now() + 8_000;
+                  const next = (number: number) => {
+                    Queue.offerUnsafe(events, batch(number, 1));
+                    if (performance.now() < until) setImmediate(next, number + 1);
+                  };
+                  next(1);
+                  return null;
+                }),
+            },
+            sizes: { effect: "read", run: () => Effect.flatMap(store.keys(""), (keys) => store.transact(keys, (held) => ({ result: [...held.values()].map(({ length }) => length) }))) },
             flood: {
               effect: "read",
               run: (input) =>

@@ -31,7 +31,7 @@ export type WorkerOptions = {
   readonly limits?: Partial<WorkerLimits>;
 };
 
-export type RunningWorker = { readonly pid: number; readonly end: Effect.Effect<WorkerEnd>; readonly connection: BridgeCalls; readonly isFull: () => boolean; readonly retire: Effect.Effect<void> };
+export type RunningWorker = { readonly pid: number; readonly end: Effect.Effect<WorkerEnd>; readonly ready: Effect.Effect<BridgeCalls, WorkerFailed>; readonly isFull: () => boolean; readonly retire: Effect.Effect<void> };
 
 const sourceEntry = path.join(import.meta.dir, "../main.ts");
 
@@ -72,7 +72,7 @@ const startFrames = function* ({ library: { lock, target }, id, binding, folders
   for (const { bytes } of wasm) for (let from = 0; from < bytes.length; from += pieceBytes) yield engineFrame({ _tag: "Piece", bytes: bytes.subarray(from, from + pieceBytes) });
 };
 
-const endOf = (worker: WorkerProcess, ready: (frame: Extract<FromWorker, { readonly _tag: "Ready" }>) => Effect.Effect<void>, receive: (frame: Sent) => Effect.Effect<void>): Effect.Effect<WorkerEnd> =>
+const endOf = (worker: WorkerProcess, isEnding: () => boolean, ready: (frame: Extract<FromWorker, { readonly _tag: "Ready" }>) => Effect.Effect<void>, receive: (frame: Sent) => Effect.Effect<void>): Effect.Effect<WorkerEnd> =>
   Effect.gen(function* () {
     const { push, end } = makeDecoder(FromWorker);
     for (let isReady = false; ; ) {
@@ -81,7 +81,7 @@ const endOf = (worker: WorkerProcess, ready: (frame: Extract<FromWorker, { reado
       if (Result.isFailure(frames)) return "broken frame";
       for (const frame of frames.success) {
         if (frame._tag === "Failed") return frame.reason;
-        if (frame._tag === "Ended") return isReady ? "ended" : "broken frame";
+        if (frame._tag === "Ended") return isReady || isEnding() ? "ended" : "broken frame";
         if (frame._tag === "Ready" && isReady) return "broken frame";
         if (frame._tag === "Ready") {
           isReady = true;
@@ -100,9 +100,11 @@ const started = (options: WorkerOptions) =>
     const { keeper, hears = () => undefined, takes = () => Effect.void } = options;
     const told = (fact: string) => Effect.logInfo(`bridge worker of account ${options.binding.account} ${fact}`);
     let hasStarted = false;
+    const ready = yield* Deferred.make<BridgeCalls, WorkerFailed>();
     const ended = yield* Effect.acquireRelease(Deferred.make<WorkerEnd>(), (end) =>
       Effect.gen(function* () {
         yield* Deferred.succeed(end, "exited");
+        yield* Deferred.fail(ready, failed("exited"));
         if (hasStarted) yield* told(`ended: ${yield* Deferred.await(end)}`);
       }),
     );
@@ -116,13 +118,14 @@ const started = (options: WorkerOptions) =>
     yield* told("started");
     const outbox = yield* Queue.unbounded<Parcel>();
     const post = (parcel: Parcel) => void Queue.offerUnsafe(outbox, parcel);
-    const sessionLost = yield* Deferred.make<WorkerEnd>();
-    const remote = yield* makeRemote({ platform: options.id, keeper, hears, takes }, post, Effect.asVoid(Deferred.succeed(sessionLost, "session")));
-    const ready = yield* Deferred.make<BridgeCalls, WorkerFailed>();
+    let isEnding = false;
+    const broken = yield* Deferred.make<WorkerEnd>();
+    const remote = yield* makeRemote({ platform: options.id, keeper, hears, takes }, post, Effect.asVoid(Deferred.succeed(broken, "session")));
+    const receiving = endOf(worker, () => isEnding, ({ offers }) => Effect.andThen(told("is ready"), Effect.asVoid(Deferred.succeed(ready, remote.connectionOf(offers)))), remote.receive);
+    const tooLate = Effect.sleep(Duration.millis(limits.readyMillis)).pipe(Effect.andThen(Effect.suspend(() => (Deferred.isDoneUnsafe(ready) ? Effect.never : Effect.succeed<WorkerEnd>("too late")))));
     yield* Effect.forkScoped(
       Effect.gen(function* () {
-        const receiving = endOf(worker, ({ offers }) => Effect.asVoid(Deferred.succeed(ready, remote.connectionOf(offers))), remote.receive);
-        const end = yield* Effect.raceFirst(Effect.raceFirst(receiving, exitOf(worker)), Deferred.await(sessionLost));
+        const end = yield* Effect.raceAllFirst([receiving, exitOf(worker), Deferred.await(broken), tooLate]);
         yield* worker.kill;
         yield* worker.exited;
         yield* remote.lose;
@@ -137,12 +140,13 @@ const started = (options: WorkerOptions) =>
         if (bytes !== undefined) yield* worker.write(bytes);
       }
     });
-    yield* Effect.forkScoped(Effect.ignore(writing));
-    const connection = yield* Effect.timeoutOrElse(Deferred.await(ready), { duration: Duration.millis(limits.readyMillis), orElse: () => Effect.andThen(Deferred.succeed(ended, "too late"), Effect.fail(failed("too late"))) });
-    yield* told("is ready");
-    const cleanEnd = Effect.andThen(Effect.sync(() => post(() => engineFrame({ _tag: "End" }))), Deferred.await(ended));
+    yield* Effect.forkScoped(Effect.catchDefect(Effect.ignore(writing), () => Deferred.succeed(broken, "broken frame")));
+    const cleanEnd = Effect.sync(() => {
+      isEnding = true;
+      post(() => engineFrame({ _tag: "End" }));
+    }).pipe(Effect.andThen(Deferred.await(ended)), Effect.andThen(remote.drained));
     yield* Effect.addFinalizer(() => cleanEnd.pipe(Effect.interruptible, Effect.timeoutOption(Duration.millis(limits.cleanEndMillis)), Effect.andThen(remote.retire), Effect.andThen(remote.lose)));
-    return { pid: worker.pid, end: Deferred.await(ended), connection, isFull: remote.isFull, retire: remote.retire };
+    return { pid: worker.pid, end: Deferred.await(ended), ready: Deferred.await(ready), isFull: remote.isFull, retire: remote.retire };
   });
 
 export const startWorker = (options: WorkerOptions): Effect.Effect<RunningWorker, Incompatible | WorkerFailed, Scope.Scope> =>

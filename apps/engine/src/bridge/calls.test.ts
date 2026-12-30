@@ -18,12 +18,8 @@ const running = async (options: Partial<WorkerOptions> = {}, news: (event: Bridg
   const mark = path.join(folder, "mark");
   const { keeper, held } = memoryKeeper();
   const heard: Health[] = [];
-  const worker = await Effect.runPromise(
-    Scope.provide(
-      startWorker({ ...place.worker, folders: { directory: path.join(folder, "account"), assets: folder }, workingFolders: path.join(folder, "working"), program: programWith({ bridge: "probe", mark }), keeper, hears: (health) => void heard.push(health), takes: news, ...options }),
-      scope,
-    ),
-  );
+  const starting = startWorker({ ...place.worker, folders: { directory: path.join(folder, "account"), assets: folder }, workingFolders: path.join(folder, "working"), program: programWith({ bridge: "probe", mark }), keeper, hears: (health) => void heard.push(health), takes: news, ...options });
+  const worker = await Effect.runPromise(Scope.provide(Effect.flatMap(starting, (started) => Effect.map(started.ready, (connection) => ({ ...started, connection }))), scope));
   return { worker, heard, session: held, notes: () => linesOf(mark).filter((note) => !note.startsWith("start ")), close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
 };
 
@@ -67,7 +63,7 @@ describe("the calls of a worker", () => {
     const { worker: { connection }, notes } = await probe();
     const file = (content: Stream.Stream<Uint8Array, FileStopped>) => ({ name: "a.txt", contentType: "text/plain", size: 4, sha256: "0".repeat(64), content });
     const sent = await Effect.runPromise(post(connection, "with files", [file(Stream.make(new TextEncoder().encode("two "), new TextEncoder().encode("parts"))), file(Stream.make(new TextEncoder().encode("second")))]));
-    expect({ sent: sent._tag, notes: notes() }).toEqual({ sent: "Submitted", notes: ["file two parts", "file second", "sent with files"] });
+    expect({ sent: sent._tag, notes: notes() }).toEqual({ sent: "Submitted", notes: ["first file two parts", "second file two parts", "first file second", "second file second", "sent with files"] });
   });
 
   test("bring a download whole, and end it when nobody reads on", async () => {
@@ -81,10 +77,15 @@ describe("the calls of a worker", () => {
     expect({ left: left._tag, after, notes: notes() }).toEqual({ left: "Some", after: "after", notes: ["download over", "download over"] });
   });
 
-  test("give a fixed failure for a defect of the library, and the worker goes on", async () => {
+  test.each(["throws", "throwsAtOnce", "interrupts", "large"])("give a fixed failure for a read of the library that %s, and the worker goes on", async (name) => {
     const { worker: { connection } } = await probe();
-    const failure = await Effect.runPromise(Effect.flip(ownRead(connection, "throws")));
+    const failure = await Effect.runPromise(Effect.flip(ownRead(connection, name)));
     expect({ text: JSON.stringify(failure).includes("canary"), reason: await Effect.runPromise(reasonOf(Effect.fail(failure))), after: await Effect.runPromise(ownRead(connection, "echo", 1)) }).toEqual({ text: false, reason: "InvalidResponse", after: 1 });
+  });
+
+  test("leave a write of the library that throws unknown", async () => {
+    const { worker: { connection } } = await probe();
+    expect((await Effect.runPromise(post(connection, "throws")))._tag).toBe("Unknown");
   });
 });
 
@@ -198,6 +199,24 @@ describe("the events of a worker", () => {
     expect(heard.map(({ state }) => state)).toEqual(["rate_limited"]);
   });
 
+  test("in a steady flow hold back an answer for about a second at most", async () => {
+    const { worker: { connection } } = await probe();
+    await Effect.runPromise(ownRead(connection, "steady"));
+    const from = performance.now();
+    await Effect.runPromise(ownRead(connection, "echo", 1));
+    expect(performance.now() - from).toBeLessThan(4_000);
+  });
+
+  test("that the engine already holds are all taken at a clean end", async () => {
+    let taken = 0;
+    const { worker: { connection }, close } = await probe({}, () => Effect.andThen(Effect.sleep("10 millis"), Effect.sync(() => void (taken += 1))));
+    const flooding = Effect.runFork(ownRead(connection, "flood", { events: 60, bytes: 1 }));
+    await settled(() => taken > 2);
+    await Effect.runPromise(Fiber.interrupt(flooding));
+    await close();
+    expect(taken).toBe(60);
+  });
+
   test("that nobody takes stop no write", async () => {
     const { worker: { connection } } = await probe();
     const program = Effect.forEach(Array.from({ length: 100 }), (_, index) => Effect.andThen(ownRead(connection, "flood", { events: 5, bytes: 10 }), Effect.map(post(connection, `write ${index}`), ({ _tag }) => _tag)));
@@ -224,6 +243,12 @@ describe("the saved session of a worker", () => {
     await Effect.runPromise(ownRead(connection, "add", { key: "k", add: "old" }));
     const lost = await Effect.runPromise(reasonOf(ownRead(connection, "add", { key: "k", add: "new", size: 65 * 1024 * 1024 })));
     expect({ lost, end: await Effect.runPromise(end), kept: new TextDecoder().decode(session().get("k")) }).toEqual({ lost: "Transport", end: "session", kept: "old" });
+  });
+
+  test("ends the worker that asks for more at once than the limit", async () => {
+    const { keeper } = memoryKeeper(new Map(["a", "b"].map((key) => [key, new Uint8Array(40 * 1024 * 1024)])));
+    const { worker: { connection, end } } = await probe({ keeper });
+    expect({ lost: await Effect.runPromise(reasonOf(ownRead(connection, "sizes"))), end: await Effect.runPromise(end) }).toEqual({ lost: "Transport", end: "session" });
   });
 
   test("ends the worker when the engine cannot save", async () => {
