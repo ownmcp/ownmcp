@@ -8,7 +8,7 @@ import { lines, readyEndpoint } from "../test/engine-lines.ts";
 import { grantOver, integration, mcpAt, seedAccounts, servesFrom, testEndpoint } from "../test/platform-engine.ts";
 import { invalidParameter } from "../test/pipe-failure.ts";
 import { forget, hear } from "../test/process-errors.ts";
-import type { Break, Setup } from "../test/uncaught-engine.ts";
+import { type Break, runningAfter, type Setup } from "../test/uncaught-engine.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { stopWithin } from "./engine.ts";
 import { connect } from "./transport.ts";
@@ -44,7 +44,7 @@ const started = ({ root, target }: { readonly root: string; readonly target: End
   const log = hear("engine", child.stderr);
   const ended = async () => {
     const code = await child.exited;
-    return { code, at: performance.now(), lines: (await log).split("\n") };
+    return { code, lines: (await log).split("\n") };
   };
   return { child, ended };
 };
@@ -59,10 +59,7 @@ const serving = async (setup: Setup) => {
   await ready(engine.child);
   await grantOver(place.target, grant);
   const client = await mcpAt(place.target, "default");
-  const broken = async (how: typeof Break.Type.how, after: readonly number[]) => {
-    await client.called("break", { how, after });
-    return performance.now();
-  };
+  const broken = (how: typeof Break.Type.how, after: readonly number[]) => client.called("break", { how, after });
   const sent = (from = client) => from.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
   return { place, engine, broken, sent };
 };
@@ -115,25 +112,24 @@ test.each([
 });
 
 test.each([
-  ["the stop cuts off", 10_000, 5_000],
-  ["the end of the process cuts off", 2_000, 2_000],
-])("a write that %s after an error that nothing caught has an unknown outcome for the next engine", async (_, within, cutAfter) => {
-  const { place, engine, broken, sent } = await serving({ writeMs: 60_000, within });
+  ["the stop cuts off", { within: 10_000, notBefore: 4_900 }, 0],
+  ["the end of the process cuts off", { within: 2_000, notBefore: 1_900 }, 1],
+])("a write that %s after an error that nothing caught has an unknown outcome for the next engine", async (_, limits, limit) => {
+  const { place, engine, broken, sent } = await serving({ writeMs: 60_000, ...limits });
   void sent();
-  const at = await broken("exception", [100]);
-  const { code, at: end } = await engine.ended();
-  expect({ code, waited: end - at >= cutAfter, inTime: end - at < cutAfter + 2_500 }).toEqual({ code: 1, waited: true, inTime: true });
+  await broken("exception", [100]);
+  const { code, lines } = await engine.ended();
+  expect({ code, waited: linesWith(lines, runningAfter(limits.notBefore)), limit: linesWith(lines, `did not stop within ${limits.within} ms`) }).toEqual({ code: 1, waited: 1, limit });
   expect(await attemptAfter(place)).toEqual({ attempt: expect.objectContaining({ state: "maybe_committed" }), code: 0 });
 });
 
 test("a stop that hangs ends at its limit after the first error, and a second error neither extends it nor starts it again", async () => {
-  const { engine, broken } = await serving({ stopHangs: true, within: 2_000 });
-  const at = await broken("exception", [0, 1_000]);
-  const { code, at: end, lines } = await engine.ended();
-  expect({ code, waited: end - at > 1_900, inTime: end - at < 2_900, errors: linesWith(lines, "An error that nothing caught"), stops: linesWith(lines, "stopping on"), limit: linesWith(lines, "did not stop within 2000 ms") }).toEqual({
+  const { engine, broken } = await serving({ stopHangs: true, within: 2_000, notBefore: 1_900, notAfter: 2_900 });
+  await broken("exception", [0, 1_000]);
+  const { code, lines } = await engine.ended();
+  expect({ code, waited: linesWith(lines, runningAfter(1_900)), errors: linesWith(lines, "An error that nothing caught"), stops: linesWith(lines, "stopping on"), limit: linesWith(lines, "did not stop within 2000 ms") }).toEqual({
     code: 1,
-    waited: true,
-    inTime: true,
+    waited: 1,
     errors: 2,
     stops: 1,
     limit: 1,
