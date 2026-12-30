@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Duration, Effect } from "effect";
 import { locate } from "../locator.ts";
@@ -11,13 +11,19 @@ import { run, withData, withEnvironment } from "./support.ts";
 
 const html = (body: string) => new Response(`<!doctype html><title>page</title>${body}`, { headers: { "content-type": "text/html" } });
 
+const script = (address: string) => html(`<script>location.href = "${address}"</script>`);
+
+const allowedScheme = "ownmcp-allowed";
+
 const ways: Readonly<Record<string, (address: string) => Response>> = {
-  "a script that sets the location": (address) => html(`<script>location.href = "${address}"</script>`),
+  "a script that sets the location": script,
   "a refresh in the head": (address) => html(`<meta http-equiv="refresh" content="0;url=${address}">`),
   "a redirect of the server": (address) => new Response(null, { status: 302, headers: { location: address } }),
   "a hidden frame": (address) => html(`<iframe hidden src="${address}"></iframe>`),
   "a form that a script sends": (address) => html(`<form action="${address}"></form><script>document.forms[0].submit()</script>`),
 };
+
+const cases = [...Object.entries(ways).map(([way, page]) => ({ way, page, scheme: "mailto" })), { way: "a script that asks for an address that the user allowed the site for good", page: script, scheme: allowedScheme }];
 
 const givenChrome = process.env["OWNMCP_TEST_CHROME"];
 
@@ -33,15 +39,20 @@ const opened = (data: string, place: Place, url: string, until: Effect.Effect<un
     }),
   );
 
-describe.skipIf(process.platform !== "linux")("a page that opens a mail program without a click", () => {
-  for (const [way, page] of Object.entries(ways)) {
+const allowing = (data: string, place: Place, origin: string) => {
+  const profile = path.join(accountLayout(data, place).profile, "Default");
+  mkdirSync(profile, { recursive: true });
+  writeFileSync(path.join(profile, "Preferences"), JSON.stringify({ protocol_handler: { allowed_origin_protocol_pairs: { [origin]: { [allowedScheme]: true } } } }));
+};
+
+describe.skipIf(process.platform !== "linux")("a page that opens another program without a click", () => {
+  for (const { way, page, scheme } of cases) {
     test(`${way} starts it from a window of the user and not from the display of an account`, async () => {
       await withData(async (data) => {
         const programs = path.join(data, "programs");
         const calls = path.join(data, "calls");
         mkdirSync(programs);
-        writeFileSync(path.join(programs, "xdg-email"), `#!/bin/sh\necho "\${1%\\?}" >> "${calls}"\n`);
-        chmodSync(path.join(programs, "xdg-email"), 0o755);
+        for (const starter of ["xdg-email", "xdg-open"]) writeFileSync(path.join(programs, starter), `#!/bin/sh\necho "\${1%\\?}" >> "${calls}"\n`, { mode: 0o755 });
         const started = Effect.sync(() => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []));
         const asked: Array<string> = [];
         const site = Bun.serve({
@@ -50,9 +61,10 @@ describe.skipIf(process.platform !== "linux")("a page that opens a mail program 
           fetch: (request) => {
             const place = new URL(request.url).pathname.slice(1);
             asked.push(place);
-            return page(`mailto:${place}@example.com`);
+            return page(`${scheme}:${place}@example.com`);
           },
         });
+        for (const place of ["ownDesktop", "userDesktop"] as const) allowing(data, place, site.url.origin);
         try {
           await withEnvironment({ PATH: `${programs}:${process.env["PATH"] ?? "/usr/bin:/bin"}` }, () =>
             run(
@@ -66,7 +78,7 @@ describe.skipIf(process.platform !== "linux")("a page that opens a mail program 
         } finally {
           await site.stop(true);
         }
-        expect(await run(started)).toEqual(["mailto:userDesktop@example.com"]);
+        expect(await run(started)).toEqual([`${scheme}:userDesktop@example.com`]);
       });
     }, 60_000);
   }
