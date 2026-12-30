@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Clock, Deferred, Duration, Effect, Option, PubSub, Schedule, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
@@ -158,11 +158,14 @@ const removeSessions = (layout: Layout) =>
     }).pipe(Effect.retry({ while: () => Effect.map(Clock.currentTimeMillis, (now) => now < deadline), schedule: Schedule.spaced(Duration.millis(50)) }));
   });
 
-const skipBlankPasswordSignIn = (layout: Layout, now: number) => {
-  const localState = path.join(layout.profile, "Local State");
-  if (process.platform !== "win32" || existsSync(localState)) return;
-  writeFileSync(localState, JSON.stringify({ password_manager: { os_password_blank: false, os_password_last_changed: String(fileTimeOf(now) / 10n) } }));
-};
+const skipBlankPasswordSignIn = (layout: Layout) =>
+  Effect.gen(function* () {
+    const checked = String(fileTimeOf(yield* Clock.currentTimeMillis) / 10n);
+    yield* Effect.try(() => {
+      if (process.platform !== "win32" || readdirSync(layout.profile).length > 0) return;
+      writeFileSync(path.join(layout.profile, "Local State"), JSON.stringify({ password_manager: { os_password_blank: false, os_password_last_changed: checked } }));
+    });
+  }).pipe(Effect.ignore);
 
 const chromeArguments = (layout: Layout, keepsSignIn: boolean) => [
   `--user-data-dir=${layout.profile}`,
@@ -187,18 +190,17 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
     const directory = path.join(layout.generations, crypto.randomUUID());
     const crashDumps = path.join(directory, "crash-dumps");
     yield* removeIfFree(layout.generations);
-    const now = yield* Clock.currentTimeMillis;
     yield* Effect.acquireRelease(
       Effect.try({
         try: () => {
           mkdirSync(crashDumps, { recursive: true });
           mkdirSync(layout.profile, { recursive: true });
-          skipBlankPasswordSignIn(layout, now);
         },
         catch: setupFailed("the generation directory"),
       }),
       () => removeIfFree(directory),
     );
+    yield* skipBlankPasswordSignIn(layout);
     const keepsSignIn = options.keepsSignIn ?? false;
     if (keepsSignIn) yield* removeSessions(layout);
     const launched = yield* launch(options.executable, layout, chromeArguments(layout, keepsSignIn), { BREAKPAD_DUMP_LOCATION: crashDumps }, options.place ?? "userDesktop");

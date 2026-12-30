@@ -521,13 +521,13 @@ describe("the first start of a browser", () => {
     });
   });
 
-  test("a local state that is there already stays byte for byte", async () => {
+  test.each(["Local State", "Local State0f8fad5b-d9cb-469f-a165-70867728950e.tmp"])("a profile that holds only %s stays as it is", async (name) => {
     await withData(async (data, layout) => {
       const own = '{ "os_crypt": { "encrypted_key": "a2V5" } }\n';
       mkdirSync(layout.profile, { recursive: true });
-      writeFileSync(localStateOf(layout), own);
+      writeFileSync(path.join(layout.profile, name), own);
       await beforeLaunch(data, layout);
-      expect(readFileSync(localStateOf(layout), "utf8")).toBe(own);
+      expect({ files: readdirSync(layout.profile), kept: readFileSync(path.join(layout.profile, name), "utf8") }).toEqual({ files: [name], kept: own });
     });
   });
 });
