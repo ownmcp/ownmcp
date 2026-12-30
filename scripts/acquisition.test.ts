@@ -232,6 +232,97 @@ describe("the retry of run 52249355556, whose Mac test was red and then lost its
   });
 });
 
+describe("the retry of run 52344266491, whose workflow lint hung in git fetch until its time limit", () => {
+  type Step = { readonly name: string; readonly conclusion: string; readonly started_at?: string; readonly completed_at?: string };
+  type Job = { readonly id: number; readonly name: string; readonly conclusion: string; readonly steps: readonly Step[] };
+  const id = 52344266491;
+  const lint = 161895213297;
+  const desktop = 161895213354;
+  const timedOut = ["The job has exceeded the maximum execution time of 5m0s", "The operation was canceled."];
+  const recorded = async (): Promise<readonly Job[]> => (await Bun.file(new URL("fixtures/hung-checkout/attempt-1.json", import.meta.url)).json()).jobs;
+  const withLint = (jobs: readonly Job[], change: Partial<Job>): readonly Job[] => jobs.map((job) => (job.id === lint ? { ...job, ...change } : job));
+
+  const retried = async (attempts: readonly (readonly Job[])[], notes: Readonly<Record<number, readonly string[]>> = {}) => {
+    const attempt = attempts.length;
+    const posted: string[] = [];
+    const get: Get = async (url) => {
+      const listed = /\/attempts\/(\d+)\/jobs\?per_page=100$/u.exec(url)?.[1];
+      if (listed !== undefined) return { body: { jobs: attempts[Number(listed) - 1] }, next: undefined };
+      if (url === `repos/ownmcp/ownmcp/actions/runs/${id}`) return { body: { id, status: "completed", run_attempt: attempt, event: "pull_request", head_sha: head, head_repository: { full_name: "ownmcp/ownmcp" }, pull_requests: [{ head: { sha: head } }] }, next: undefined };
+      const check = Number(/\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1]);
+      return { body: (notes[check] ?? timedOut).map((message) => ({ message })), next: undefined };
+    };
+    const verdict = await retry({ get, post: async (url) => posted.push(url), repo: "ownmcp/ownmcp", run: { id, attempt } });
+    return { posted, verdict };
+  };
+
+  const restarted = { posted: rerun(id), verdict: "rerun" as const };
+  const left = { posted: [] as string[], verdict: "kept" as const };
+
+  test("starts the hung job again", async () => {
+    expect(await retried([await recorded()])).toEqual(restarted);
+  });
+
+  test("starts it again beside a job that no runner acquired", async () => {
+    const jobs = (await recorded()).map((job) => (job.id === desktop ? { ...job, conclusion: "cancelled", steps: [] } : job));
+    expect(await retried([jobs], { [desktop]: [acquisitionFailure] })).toEqual(restarted);
+  });
+
+  test("leaves a job alone that hung in two attempts in a row", async () => {
+    const jobs = await recorded();
+    expect(await retried([jobs, jobs])).toEqual(left);
+  });
+
+  test("starts it again when the attempt before lost it to another reason", async () => {
+    const jobs = await recorded();
+    const lost = withLint(jobs, { id: 1, steps: [] });
+    expect(await retried([lost, jobs], { 1: [acquisitionFailure] })).toEqual(restarted);
+  });
+
+  describe("whose checkout failed by itself", () => {
+    const after = (seconds: number) => new Date(Date.parse("2026-12-28T17:09:25Z") + seconds * 1000).toISOString();
+    const failed = async (seconds: number, stopped = "Run actions/checkout@"): Promise<readonly Job[]> => {
+      const jobs = await recorded();
+      const steps = (jobs.find((job) => job.id === lint)?.steps ?? []).map((step) => (step.name.startsWith(stopped) ? { ...step, conclusion: "failure", started_at: after(0), completed_at: after(seconds) } : step.conclusion === "cancelled" ? { ...step, conclusion: "success" } : step));
+      return withLint(jobs, { conclusion: "failure", steps });
+    };
+
+    test.each([
+      ["at its limit of three minutes", 180],
+      ["after git gave up three stalled transfers", 121],
+    ])("starts again %s", async (_, seconds) => {
+      expect(await retried([await failed(seconds)])).toEqual(restarted);
+    });
+
+    test("stays when the attempt before hung until the job limit", async () => {
+      expect(await retried([withLint(await recorded(), { id: 1 }), await failed(180)])).toEqual(left);
+    });
+
+    test("stays when git asked three times for a missing commit", async () => {
+      expect(await retried([await failed(40)])).toEqual(left);
+    });
+
+    test("stays when a later step failed after three minutes", async () => {
+      expect(await retried([await failed(180, "Verify the action lock")])).toEqual(left);
+    });
+  });
+
+  test("leaves it alone when a person cancelled it in its checkout", async () => {
+    expect(await retried([await recorded()], { [lint]: ["The run was canceled by @stickerdaniel."] })).toEqual(left);
+  });
+
+  test("leaves it alone when a later step reached the time limit", async () => {
+    const jobs = await recorded();
+    const steps = (jobs.find((job) => job.id === lint)?.steps ?? []).map((step) => (step.name.startsWith("Run actions/checkout@") ? { ...step, conclusion: "success" } : step.name === "Verify the action lock" ? { ...step, conclusion: "cancelled" } : step));
+    expect(await retried([withLint(jobs, { steps })])).toEqual(left);
+  });
+
+  test("leaves it alone beside a red job", async () => {
+    const jobs = (await recorded()).map((job) => (job.id === desktop ? { ...job, conclusion: "failure" } : job));
+    expect(await retried([jobs], { [desktop]: ["Process completed with exit code 1."] })).toEqual(left);
+  });
+});
+
 test.each<[string, string, boolean]>([
   ["failure", "feat/one", true],
   ["cancelled", "feat/one", true],

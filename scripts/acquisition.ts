@@ -4,6 +4,10 @@ import { isTrain } from "./train-merges.ts";
 
 export const acquisitionFailure = "The job was not acquired by Runner of type hosted even after multiple attempts";
 
+const jobLimit = /^The job has exceeded the maximum execution time of /u;
+
+const threeStalledFetches = (3 * 30 + 2 * 10) * 1000;
+
 const attempts = 10;
 const nightlyAttempts = 4;
 
@@ -19,18 +23,44 @@ export const runOf = (event: unknown): Run => {
   return { id, attempt };
 };
 
-const unacquired = async (get: Get, repo: string, job: unknown): Promise<boolean> => {
-  const id = field(job, "id");
-  const steps = field(job, "steps");
-  if (field(job, "conclusion") !== "cancelled" || !Array.isArray(steps) || steps.length > 0 || typeof id !== "number") return false;
-  const annotations = await pages(get, `repos/${repo}/check-runs/${id}/annotations?per_page=100`);
-  return annotations.some((annotation) => field(annotation, "message") === acquisitionFailure);
+const stoppedCheckout = (steps: readonly unknown[]): unknown => {
+  const stopped = steps.find((step) => !passed.has(String(field(step, "conclusion"))));
+  return String(field(stopped, "name")).startsWith("Run actions/checkout@") ? stopped : undefined;
 };
 
-const lostOnly = async (get: Get, repo: string, { id, attempt }: Run): Promise<boolean> => {
-  const jobs = await pages(get, `repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`, (body) => field(body, "jobs"));
+const lasted = (step: unknown): number => Date.parse(String(field(step, "completed_at"))) - Date.parse(String(field(step, "started_at")));
+
+type Loss = "unacquired" | "hung checkout";
+
+const lossOf = async (get: Get, repo: string, job: unknown): Promise<Loss | undefined> => {
+  const id = field(job, "id");
+  const steps = field(job, "steps");
+  const conclusion = field(job, "conclusion");
+  if (!Array.isArray(steps) || typeof id !== "number") return undefined;
+  const checkout = stoppedCheckout(steps);
+  if (conclusion === "failure") return field(checkout, "conclusion") === "failure" && lasted(checkout) >= threeStalledFetches ? "hung checkout" : undefined;
+  if (conclusion !== "cancelled" || (steps.length > 0 && checkout === undefined)) return undefined;
+  const messages = (await pages(get, `repos/${repo}/check-runs/${id}/annotations?per_page=100`)).map((annotation) => String(field(annotation, "message")));
+  if (steps.length === 0) return messages.includes(acquisitionFailure) ? "unacquired" : undefined;
+  return messages.some((message) => jobLimit.test(message)) ? "hung checkout" : undefined;
+};
+
+const jobsOf = (get: Get, repo: string, { id, attempt }: Run): Promise<readonly unknown[]> => pages(get, `repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`, (body) => field(body, "jobs"));
+
+const hungBefore = async (get: Get, repo: string, { id, attempt }: Run, hung: readonly unknown[]): Promise<boolean> => {
+  if (hung.length === 0 || attempt === 1) return false;
+  const names = new Set(hung.map((job) => field(job, "name")));
+  const earlier = (await jobsOf(get, repo, { id, attempt: attempt - 1 })).filter((job) => names.has(field(job, "name")));
+  return (await Promise.all(earlier.map((job) => lossOf(get, repo, job)))).includes("hung checkout");
+};
+
+const lostOnly = async (get: Get, repo: string, run: Run): Promise<boolean> => {
+  const jobs = await jobsOf(get, repo, run);
   const unfinished = withoutSurplus(jobs.filter((job) => !passed.has(String(field(job, "conclusion")))));
-  return stillWanted(unfinished, jobs).length > 0 && (await Promise.all(unfinished.map((job) => unacquired(get, repo, job)))).every(Boolean);
+  if (stillWanted(unfinished, jobs).length === 0) return false;
+  const losses = await Promise.all(unfinished.map((job) => lossOf(get, repo, job)));
+  if (losses.includes(undefined)) return false;
+  return !(await hungBefore(get, repo, run, unfinished.filter((_, index) => losses[index] === "hung checkout")));
 };
 
 const nightlyWorkflows = [".github/workflows/platform.yml", ".github/workflows/release.yml"] as const;
@@ -98,13 +128,13 @@ export const retryAll = async (depot: Depot, run: Run): Promise<readonly Result[
 };
 
 const outcome: Readonly<Record<Verdict, (run: Run) => string>> = {
-  rerun: ({ id }) => `Run ${id} lost only jobs that no hosted runner acquired; its failed jobs run again.`,
-  kept: ({ id }) => `Run ${id} failed for another reason; it stays as it is.`,
-  "rerun already": ({ id }) => `Run ${id} lost only jobs that no hosted runner acquired, and a newer attempt already runs.`,
-  replaced: ({ id }) => `Run ${id} lost only jobs that no hosted runner acquired, and a newer commit or a newer nightly run has replaced it.`,
-  "given up": ({ id, attempt }) => `Run ${id} lost only jobs that no hosted runner acquired, and it had ${attempt} attempts.`,
-  "behind a train": ({ id }) => `Run ${id} lost only jobs that no hosted runner acquired; it waits until no open train runs.`,
-  "left to its starter": ({ id }) => `Run ${id} was started by hand and lost only jobs that no hosted runner acquired. An open train needs the runners, so start its failed jobs again by hand after the train.`,
+  rerun: ({ id }) => `Run ${id} lost only jobs that had no hosted runner or hung in their checkout; its failed jobs run again.`,
+  kept: ({ id }) => `Run ${id} failed for another reason, or a job hung in its checkout twice in a row; it stays as it is.`,
+  "rerun already": ({ id }) => `Run ${id} lost only jobs that had no hosted runner or hung in their checkout, and a newer attempt already runs.`,
+  replaced: ({ id }) => `Run ${id} lost only jobs that had no hosted runner or hung in their checkout, and a newer commit or a newer nightly run has replaced it.`,
+  "given up": ({ id, attempt }) => `Run ${id} lost only jobs that had no hosted runner or hung in their checkout, and it had ${attempt} attempts.`,
+  "behind a train": ({ id }) => `Run ${id} lost only jobs that had no hosted runner or hung in their checkout; it waits until no open train runs.`,
+  "left to its starter": ({ id }) => `Run ${id} was started by hand and lost only jobs that had no hosted runner or hung in their checkout. An open train needs the runners, so start its failed jobs again by hand after the train.`,
 };
 
 if (import.meta.main) {
