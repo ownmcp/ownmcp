@@ -13,7 +13,7 @@ const found = Found.make({ address: `${school}/moodle`, name: "Norvale" });
 
 type Asked = Effect.Effect<SiteAnswer, "refused">;
 
-const search = (answers: Readonly<Record<string, Asked>>, use: (asking: Fiber.Fiber<SiteAnswer, unknown>) => Effect.Effect<unknown> = () => Effect.void) => {
+const search = (answers: Readonly<Record<string, Asked>>, use: (asking: Fiber.Fiber<unknown, unknown>) => Effect.Effect<unknown> = () => Effect.void) => {
   const asked: Array<string> = [];
   const stopped: Array<string> = [];
   const ask = (site: string) =>

@@ -15,6 +15,7 @@ export interface Plan {
   readonly exercises?: number;
   readonly lessons?: number;
   readonly isGradeHidden?: true;
+  readonly forums?: number;
   readonly front?: { readonly leadsTo: string } | "answers every path with a page" | "never answers";
 }
 
@@ -40,12 +41,15 @@ export interface Moodle {
   readonly count: (name: string) => number;
   readonly endToken: (person: PersonKey, how?: "expires") => void;
   readonly leaves: (person: PersonKey, course: number) => void;
+  readonly blocks: (person: PersonKey) => void;
 }
 
 const signInTypes = { app: 1, browser: 2, "embedded browser": 3 } as const;
 
 const messages = {
+  "Limit must be between 1 and 50 (inclusive)": "error/Limit must be between 1 and 50 (inclusive)",
   accessexception: "Access control exception",
+  errorcoursecontextnotvalid: "You cannot execute functions in the course context (course id:12). The context error message was: Course or activity not accessible.",
   filenotfound: "Sorry, the requested file could not be found",
   invalidlogin: "Invalid login, please try again",
   invalidparameter: "Invalid parameter value detected",
@@ -59,6 +63,7 @@ const messages = {
   requireloginerror: "Course or activity not accessible. (Not enrolled)",
   servicenotavailable: "Web service is not available. (It doesn't exist or might be disabled.)",
   servicerequireslogin: "Web service is not available. (The session has been logged out or has expired.)",
+  sitepolicynotagreed: "Site policy not agreed: https://learn.norvale.example/user/policy.php",
   sitemaintenance: "The site is undergoing maintenance and is currently not available",
 } as const;
 
@@ -96,6 +101,7 @@ const wordsOf = (sent: URLSearchParams): Words => {
       return value === null ? undefined : whole(value);
     },
     numbers: (name) => [...sent].filter(([key]) => key.startsWith(`${name}[`)).map(([, value]) => whole(value)),
+    isFiltered: sent.get("moodlewssettingfilter") === "true",
   };
 };
 
@@ -150,7 +156,7 @@ const decodeCalls = (body: string): ReadonlyArray<{ readonly index: number; read
 
 export const startMoodle = (plan: Plan = {}): Effect.Effect<Moodle, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const { folder = "", name = "Norvale School", lacks = [], storage = "https://storage.norvale.example", exercises = 0, lessons = 0, isGradeHidden = false, front } = plan;
+    const { folder = "", name = "Norvale School", lacks = [], storage = "https://storage.norvale.example", exercises = 0, lessons = 0, isGradeHidden = false, forums = 0, front } = plan;
     const tokens: Record<PersonKey, string> = { ines: secret(), tomas: secret() };
     const expired = new Set<string>();
     const accountOf = (person: PersonKey): Account => ({ ...people[person], password: `Invented-${secret()}`, token: () => tokens[person], fileKey: secret() });
@@ -158,7 +164,8 @@ export const startMoodle = (plan: Plan = {}): Effect.Effect<Moodle, never, Scope
     const asked: Array<Asked> = [];
     const functions = ["core_webservice_get_site_info", ...Object.keys(operations)].filter((of) => !lacks.includes(of));
     const left = new Set<string>();
-    const term = { exercises, lessons, isGradeHidden, left };
+    const blocked = new Set<number>();
+    const term = { exercises, lessons, isGradeHidden, forums, left, blocked };
     let site = "";
 
     const holderOf = (token: string | null): Account | ErrorCode => {
@@ -259,5 +266,5 @@ export const startMoodle = (plan: Plan = {}): Effect.Effect<Moodle, never, Scope
     );
     const origin = `http://127.0.0.1:${server.port}`;
     site = plan.address ?? `${origin}${folder}`;
-    return { site, origin, accounts, asked, count: (of) => asked.filter((one) => one.name === of).length, endToken, leaves: (person, course) => left.add(membership(people[person].id, course)) };
+    return { site, origin, accounts, asked, count: (of) => asked.filter((one) => one.name === of).length, endToken, leaves: (person, course) => left.add(membership(people[person].id, course)), blocks: (person) => blocked.add(people[person].id) };
   });
