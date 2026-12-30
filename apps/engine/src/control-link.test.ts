@@ -105,7 +105,8 @@ describe("the shim's side of the control link", () => {
     windows[0]?.pass();
     const stopped = await output.stopped;
     client.read();
-    expect({ before, stopped, forwarded: await forwarded, taken: client.taken }).toEqual({ before: { taken: [4_096], windows: [drainWindow], acknowledged: false }, stopped: "unread", forwarded: "unread", taken: [4_096] });
+    const ended = await Promise.race([forwarded, settled().then(() => "open")]);
+    expect({ before, stopped, forwarded: ended, taken: client.taken }).toEqual({ before: { taken: [4_096], windows: [drainWindow], acknowledged: false }, stopped: "unread", forwarded: "unread", taken: [4_096] });
   });
 
   test("acknowledges the marker once its byte is handed over, and goes on", async () => {

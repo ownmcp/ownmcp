@@ -122,7 +122,15 @@ describe("the stdio command and its two links", () => {
   }, 60_000);
 
   test.each([
-    ["a stop", (control: Duplex) => control.write(controlFrame(controlTags.stop)), "OutputUnread"],
+    [
+      "a stop",
+      async (control: Duplex, data: Duplex) => {
+        await control.write(controlFrame(controlTags.stop)).catch(() => undefined);
+        await Array.fromAsync(controlFrames(control.readable)).catch(() => undefined);
+        await data.write(Uint8Array.of(endMarker)).catch(() => undefined);
+      },
+      "OutputUnread",
+    ],
     [
       "the end of its paired control link",
       async (control: Duplex) => {
@@ -132,8 +140,8 @@ describe("the stdio command and its two links", () => {
       "EndpointUnavailable",
     ],
   ] as const)("ends with an error on %s while its data link and its input are open", async (_, cut, error) => {
-    const { shim, control } = await linked("pipe");
-    await cut(control.duplex);
+    const { shim, control, data } = await linked("pipe");
+    await cut(control.duplex, data.duplex);
     const [stderr, exitCode] = await Promise.all([new Response(shim.stderr).text(), shim.exited]);
     expect({ error: stderr.includes(error), failed: exitCode !== 0, stderr }).toEqual({ error: true, failed: true, stderr });
   }, 60_000);
