@@ -46,6 +46,8 @@ const copy = {
   trying: "Trying again now.",
   stay: (count: number) => (count === 0 ? "Files in this folder stay" : `${saved(count)} ${count === 1 ? "stays" : "stay"}`),
   forgets: (count: number) => (count === 1 ? "OwnMCP no longer knows it after this. Only you can delete it then." : "OwnMCP no longer knows them after this. Only you can delete them then."),
+  spares: (count: number) => `OwnMCP will not delete ${count === 0 ? "files in this folder" : saved(count)}`,
+  sparesHelp: (count: number) => (count === 1 ? "OwnMCP no longer knows it after this. If it still exists, only you can delete it." : "OwnMCP no longer knows them after this. If they still exist, only you can delete them."),
   deleted: "Deleted",
   others: (count: number) => (count === 1 ? "the other file" : `the other ${number.format(count)} files`),
   again: "Try again",
@@ -161,7 +163,10 @@ export const HeldContent = <Msg>(
   const again = { key: "again", label: copy.again, waits, onPress: onAgain };
   const checked = (note: string | null) => (unchecked ? copy.unchecked : note);
   const box = () => {
-    if (leaves) return Box(h, { title: copy.stay(files), detail: folder, path: true, button: null, note: null, lines: [copy.forgets(files)] });
+    if (leaves) {
+      const [stands, help] = held.held === "folder" ? [copy.spares, copy.sparesHelp] : [copy.stay, copy.forgets];
+      return Box(h, { title: stands(files), detail: folder, path: true, button: null, note: null, lines: [help(files)] });
+    }
     if (held.held === "folder") return Box(h, { title: files === 0 ? copy.folder : saved(files), detail: folder, path: true, button: again, note: checked(null), lines: [trying ? copy.trying : copy.noReach, copy.goesOn] });
     const opens = openButton(opening, onOpen);
     return Box(h, { title: held.name, detail: copy.more(files, sized(held.bytes)), ...opens, note: checked(opens.note), lines: [trying ? copy.trying : copy.refused(files), copy.quit(files)] });
