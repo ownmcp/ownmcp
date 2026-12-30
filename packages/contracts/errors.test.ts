@@ -36,6 +36,7 @@ describe("the error catalog", () => {
       DesktopAppNotRunning: "desktop_app_not_running",
       InstallationUnavailable: "installation_unavailable",
       AssistantDisconnected: "assistant_disconnected",
+      AssistantOutdated: "assistant_outdated",
       AccountPaused: "account_paused",
       AccountDisconnected: "account_disconnected",
       AccountRequired: "account_required",

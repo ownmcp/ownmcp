@@ -271,6 +271,11 @@ export const catalog: {
         readonly summary: "The user disconnected this assistant from OwnMCP on purpose. This is no fault, so do not try again. Only the user can connect it again, in the OwnMCP app under Assistants.";
         readonly next: () => NextAction;
     };
+    readonly AssistantOutdated: {
+        readonly code: "assistant_outdated";
+        readonly summary: "This assistant's connection to OwnMCP is not up to date, so it gets no stored data. Nothing was changed. Quit the assistant and open it again.";
+        readonly next: () => NextAction;
+    };
     readonly AccountPaused: {
         readonly code: "account_paused";
         readonly summary: "The account is paused.";
@@ -598,6 +603,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly DesktopAppNotRunning: Schema.TaggedStruct<"DesktopAppNotRunning", {}>;
     readonly InstallationUnavailable: Schema.TaggedStruct<"InstallationUnavailable", {}>;
     readonly AssistantDisconnected: Schema.TaggedStruct<"AssistantDisconnected", {}>;
+    readonly AssistantOutdated: Schema.TaggedStruct<"AssistantOutdated", {}>;
     readonly AccountPaused: Schema.TaggedStruct<"AccountPaused", {}>;
     readonly AccountDisconnected: Schema.TaggedStruct<"AccountDisconnected", {
         readonly accounts: Schema.NonEmptyArray<Schema.String>;
