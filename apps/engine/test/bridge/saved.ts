@@ -133,3 +133,5 @@ export const savedAt = async (root: string, { accounts = ["a"], carrier = native
 export type Saved = Awaited<ReturnType<typeof savedAt>>;
 
 export const childProgram = path.join(import.meta.dir, "saved-child.ts");
+
+export const disconnectProgram = path.join(import.meta.dir, "disconnect-child.ts");
