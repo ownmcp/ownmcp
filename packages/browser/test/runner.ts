@@ -10,7 +10,7 @@ import { layerZones } from "../../core/schedule.ts";
 import { always, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
 import { makeOrigin } from "../../core/test/origin.ts";
 import { focusing } from "../authoring/actions.ts";
-import type { Tab } from "../authoring/runner.ts";
+import type { Runner, Tab } from "../authoring/runner.ts";
 import type { Generation } from "../supervisor.ts";
 import { type Desk, makeKeys, noRoom, type Post, refusing, seated, secret, told } from "./author.ts";
 import { data, opened, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
@@ -72,7 +72,7 @@ const at = (address = "/controls", chrome: typeof shared | typeof fresh = shared
     const browser = yield* chrome;
     const page = yield* shownAt(browser, site.origin, address, chrome === shared);
     const tab = tabOf(browser, page, site.origin);
-    const desk = <A, E, R>(use: (post: Post & { readonly act: ReturnType<Post["runner"]> }) => Effect.Effect<A, E, R>, options: Partial<Desk> = {}, own?: string, on: Tab = tab) => seated(on, { root, ...options }, (post) => use({ ...post, act: post.runner() }), own);
+    const desk = <A, E, R>(use: (post: Post & { readonly act: Runner }) => Effect.Effect<A, E, R>, options: Partial<Desk> = {}, own?: string, on: Tab = tab) => seated(on, { root, ...options }, (post) => Effect.flatMap(post.runner(), (act) => use({ ...post, act })), own);
     const effects = Effect.map(site.count("saved"), ({ effects: count }) => count);
     return { site, root, browser, page, tab, desk, effects };
   });
@@ -185,7 +185,7 @@ describe("an author action in Chrome", () => {
         return yield* desk(({ runner, act, session: own, entries }) =>
           Effect.gen(function* () {
             const first = yield* act(click(own));
-            const second = yield* runner({ tab: tabOf(browser, other, site.origin) })(click(first.id));
+            const second = yield* Effect.flatMap(runner({ tab: tabOf(browser, other, site.origin) }), (acts) => acts(click(first.id)));
             const kept = yield* entries(first.capture.id);
             return { told: [first, second].map(({ outcome, change, settled }) => [outcome, change, settled]), closed: closedOf(kept) };
           }),
@@ -224,7 +224,7 @@ describe("an author action in Chrome", () => {
         yield* behind.evaluate(`addEventListener("visibilitychange", () => void (document.visibilityState === "hidden" && fetch("/open/status")), true)`);
         return yield* desk(({ runner, session: own, entries }) =>
           Effect.gen(function* () {
-            const act = runner({ tab: tabOf(browser, behind, site.origin) });
+            const act = yield* runner({ tab: tabOf(browser, behind, site.origin) });
             const clicked = yield* act(click(own));
             const far = yield* act(click(clicked.id, "#far"));
             const typed = yield* act({ action: "type", after: far.id, target: { selector: "#note" }, text: "abc" });
@@ -305,7 +305,7 @@ describe("an author action in Chrome", () => {
               const refused = yield* told(act({ action: "press", after: first.id, key: "Escape" }));
               const again = yield* act(click(own));
               fault = undefined;
-              const next = yield* runner({ tab })({ action: "press", after: first.id, key: "Escape" });
+              const next = yield* (yield* runner({ tab }))({ action: "press", after: first.id, key: "Escape" });
               keys.state.service = "ItemLocked";
               const offline = yield* act(click(own));
               return { own, ids: [first.id, again.id, offline.id], told: [first, refused, again, next, offline].map(brief) };
@@ -424,7 +424,7 @@ describe("an author action in Chrome", () => {
         return yield* desk(({ act, runner, session: own }) =>
           Effect.gen(function* () {
             const other = yield* opened(browser, site.secondOrigin);
-            const foreign = yield* told(runner({ tab: tabOf(browser, other, site.origin) })(click(own)));
+            const foreign = yield* told((yield* runner({ tab: tabOf(browser, other, site.origin) }))(click(own)));
             const changes: Tab = {
               ...tab,
               generation: {
@@ -433,7 +433,7 @@ describe("an author action in Chrome", () => {
                   String(Reflect.get(params ?? {}, "functionDeclaration")).startsWith("function pointInPage") ? Effect.tap(browser.call(method, params, sessionId, within), () => Effect.orDie(Effect.andThen(page.evaluate(`location.reload()`), page.until(`performance.getEntriesByType("navigation")[0].type === "reload" && document.readyState === "complete"`)))) : browser.call(method, params, sessionId, within),
               },
             };
-            const changed = yield* told(runner({ tab: changes })(click(own)));
+            const changed = yield* told((yield* runner({ tab: changes }))(click(own)));
             const next = yield* act(click(own));
             yield* browser.call("Target.closeTarget", { targetId: page.targetId });
             const gone = yield* told(act(click(next.id)));
@@ -890,7 +890,7 @@ describe("an author action in Chrome", () => {
             const hadFocus = yield* page.evaluate("document.hasFocus()");
             for (const id of ["hands", "near", "turns", "inward"]) yield* answered(act(typing(after, id)));
             yield* page.evaluate(`at("near").focus(); 1`);
-            yield* answered(runner({ tab: moves })({ action: "press", after, key: "Space" }));
+            yield* answered((yield* runner({ tab: moves }))({ action: "press", after, key: "Space" }));
             yield* answered(act({ action: "press", after, key: "Tab" }));
             return { refused: refused.map(brief), hadFocus, answers, values: yield* values };
           }),
