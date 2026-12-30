@@ -3,10 +3,19 @@ import { actionCommands, type Call } from "@ownmcp.dev/actions/cli";
 import { actions } from "@ownmcp.dev/actions/registry";
 import type { AccountConnectState } from "@ownmcp.dev/contracts/connect";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { Cause, Console, DateTime, Effect, Exit, Runtime } from "effect";
 import { Command } from "effect/cli";
+import { type ConnectEngine, connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
+import { scratch } from "../test/harness.ts";
+import { childEnvironment, cliChild, integration } from "../test/platform-engine.ts";
 import { pastOpening } from "./cli.ts";
+
+const engines: Array<ConnectEngine> = [];
+
+afterEach(async () => {
+  for (const engine of engines.splice(0)) await engine.stop();
+});
 
 const attempt = "019b6f3e-7c00-7000-8000-000000000001";
 
@@ -66,5 +75,22 @@ describe("ownmcp account connect", () => {
       { code: 7, asked: [first, second], out: [opening] },
       { code: 6, asked: [first], out: [waiting] },
     ]);
+  });
+
+  test("ends its process with the code: 6 while the window waits, 5 after a cancel, 1 without the desktop app", async () => {
+    const [root, home] = [scratch("exits-root"), scratch("exits-home")];
+    const engine = await connectEngineAt(root, scriptedBrowser(root), { home });
+    engines.push(engine);
+    const command = (...args: ReadonlyArray<string>) => cliChild(childEnvironment(home), ["account", "connect", ...args]);
+    const started = await command("--integration", integration);
+    const running = (started.output as AccountConnectState).attempt;
+    const cancelled = await command("--form", "cancel", "--attempt", running);
+    await engine.stop();
+    const closed = await command("--integration", integration);
+    expect({ started, cancelled, closed }).toEqual({
+      started: { exitCode: 6, output: { state: "waiting", attempt: running, finish: "automatic" } },
+      cancelled: { exitCode: 5, output: { state: "cancelled", attempt: running, by: "caller" } },
+      closed: { exitCode: 1, output: { error: { _tag: "DesktopAppNotRunning", code: "desktop_app_not_running" } } },
+    });
   });
 });
