@@ -46,6 +46,7 @@ const pipeHandles = async (argument: string): Promise<Transport> => {
   return {
     write: (text) => {
       const data = Buffer.from(text);
+      if (data.length === 0) return;
       const written = Uint32Array.of(0);
       kernel.WriteFile(output, ptr(data), data.length, ptr(written), null);
     },
