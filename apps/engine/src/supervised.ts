@@ -18,6 +18,8 @@ export type ShellControl = {
   readonly present: boolean;
   readonly autostart: Effect.Effect<boolean, CatalogError>;
   readonly setAutostart: (enabled: boolean) => Effect.Effect<boolean, CatalogError>;
+  readonly updates: Effect.Effect<boolean, CatalogError>;
+  readonly setUpdates: (enabled: boolean) => Effect.Effect<boolean, CatalogError>;
   readonly registry: Effect.Effect<RegistryState, CatalogError>;
   readonly refreshRegistry: Effect.Effect<RegistryState, CatalogError>;
   readonly need: (needs: AccountNeeds) => Effect.Effect<void, CatalogError>;
@@ -33,6 +35,8 @@ export const ShellControl = Context.Reference<ShellControl>("ownmcp/engine/Shell
     present: false,
     autostart: Effect.fail(noShell),
     setAutostart: () => Effect.fail(noShell),
+    updates: Effect.fail(noShell),
+    setUpdates: () => Effect.fail(noShell),
     registry: Effect.fail(noShell),
     refreshRegistry: Effect.fail(noShell),
     need: () => Effect.fail(noShell),
@@ -42,19 +46,15 @@ export const ShellControl = Context.Reference<ShellControl>("ownmcp/engine/Shell
   }),
 });
 
-const refused: CatalogError = { _tag: "SettingRefused", setting: "autostart" };
-
 const lost: CatalogError = { _tag: "OutcomeUnknown" };
 
-const answered = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A, E>) =>
+const answered = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A, E>, refused: CatalogError) =>
   call.pipe(
     Effect.mapError((error): CatalogError => (error._tag === "SettingRefused" ? refused : lost)),
     Effect.catchDefect(() => Effect.fail(lost)),
   );
 
 const busyWithin = Duration.seconds(5);
-
-const setting = (call: Effect.Effect<{ readonly enabled: boolean }, CatalogError>) => Effect.map(call, ({ enabled }) => enabled);
 
 export const supervisorRecordBytes = 65_536;
 
@@ -91,11 +91,14 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
       Layer.provide(Layer.succeed(Socket.Socket)(socket)),
     );
     const client = yield* Effect.provide(RpcClient.make(control, { flatten: true }), yield* Layer.build(protocol));
-    const asked = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A, E>) => Effect.andThen(Deferred.await(announced), answered(call));
+    const asked = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A, E>, refused: CatalogError = lost) => Effect.andThen(Deferred.await(announced), answered(call, refused));
+    const setting = <E extends { readonly _tag: string }>(name: string, call: Effect.Effect<{ readonly enabled: boolean }, E>) => Effect.map(asked(call, { _tag: "SettingRefused", setting: name }), ({ enabled }) => enabled);
     const shell: ShellControl = {
       present: true,
-      autostart: setting(asked(client("autostart.show", {}))),
-      setAutostart: (enabled) => setting(asked(client("autostart.set", { enabled }))),
+      autostart: setting("autostart", client("autostart.show", {})),
+      setAutostart: (enabled) => setting("autostart", client("autostart.set", { enabled })),
+      updates: setting("updates", client("updates.show", {})),
+      setUpdates: (enabled) => setting("updates", client("updates.set", { enabled })),
       registry: asked(client("registry.show", {})),
       refreshRegistry: asked(client("registry.refresh", {})),
       need: (needs) => Effect.asVoid(asked(client("accounts.need", needs))),

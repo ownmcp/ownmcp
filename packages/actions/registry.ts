@@ -186,7 +186,9 @@ export const group = <const Rpcs extends readonly Rpc.Any[]>(...rpcs: Rpcs) => {
 
 const JsonSchemaDocument = Schema.Record(Schema.String, Schema.Json);
 
-const Settings = Schema.Struct({ autostart: Schema.Boolean });
+const Settings = Schema.Struct({ autostart: Schema.Boolean, updates: Schema.Boolean });
+
+const SettingsChange = Schema.Struct({ autostart: Schema.optionalKey(Schema.Boolean), updates: Schema.optionalKey(Schema.Boolean) });
 
 export const schema = action("schema", {
   description: "Lists the names of the actions, or describes one action, such as \"schedule set\", with its effect class and its input and output schemas.",
@@ -228,16 +230,16 @@ export const settingsShow = action("settings show", {
   audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({ effectiveFor: Schema.optionalKey(EffectiveFor) }),
-  success: Schema.Struct({ autostart: Schema.Boolean, effective: Schema.optionalKey(Effective) }),
+  success: Schema.Struct({ ...Settings.fields, effective: Schema.optionalKey(Effective) }),
   error: CatalogError,
 });
 
 export const settingsSet = action("settings set", {
-  description: "Replaces the settings of the desktop app and returns them.",
+  description: "Changes the named settings of the desktop app and returns all of them: autostart opens it at login, updates lets it restart itself for an update while it is idle. A failure can leave the settings before it changed.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
-  payload: Settings,
+  payload: SettingsChange,
   success: Settings,
   error: CatalogError,
 });

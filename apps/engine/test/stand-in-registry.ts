@@ -35,6 +35,8 @@ export const standInRegistry = (folder: string, line = 1) => {
     present: true,
     autostart: refused,
     setAutostart: () => refused,
+    updates: refused,
+    setUpdates: () => refused,
     registry: Effect.sync(() => state),
     refreshRegistry: Effect.sync(() => {
       asked += 1;
@@ -56,4 +58,4 @@ export const standInRegistry = (folder: string, line = 1) => {
   };
 };
 
-export const absentShell: ShellControl = { present: false, autostart: refused, setAutostart: () => refused, registry: refused, refreshRegistry: refused, need: () => refused, busy: () => refused, arrived: () => refused, openFolder: () => refused };
+export const absentShell: ShellControl = { present: false, autostart: refused, setAutostart: () => refused, updates: refused, setUpdates: () => refused, registry: refused, refreshRegistry: refused, need: () => refused, busy: () => refused, arrived: () => refused, openFolder: () => refused };

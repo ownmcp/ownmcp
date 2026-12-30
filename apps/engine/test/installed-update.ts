@@ -63,14 +63,14 @@ const endApps = async () => {
   for (const { pid } of versionsOf()) await stopPid(pid);
 };
 
-const wanted = (press: string | null) => {
+const wanted = (press: string | null, minimize = false) => {
   fs.mkdirSync(drill, { recursive: true });
-  fs.writeFileSync(path.join(drill, "request.json"), JSON.stringify({ from: installed, press }));
+  fs.writeFileSync(path.join(drill, "request.json"), JSON.stringify({ from: installed, press, minimize }));
 };
 
-const start = async (target: Target, { press = null, args = [], keepLog = false }: { readonly press?: string | null; readonly args?: readonly string[]; readonly keepLog?: boolean } = {}) => {
+const start = async (target: Target, { press = null, minimize = false, args = [], keepLog = false }: { readonly press?: string | null; readonly minimize?: boolean; readonly args?: readonly string[]; readonly keepLog?: boolean } = {}) => {
   if (!keepLog) fs.rmSync(log, { force: true });
-  wanted(press);
+  wanted(press, minimize);
   const child = Bun.spawn([target.shell, ...args], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   tracked(child.pid);
   return child;
@@ -402,6 +402,47 @@ const nextStarts = async (target: Target, feed: ReturnType<typeof serve>) => {
   });
 };
 
+const foreground = "Add-Type -Namespace Drill -Name Windows -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();'; [Drill.Windows]::GetForegroundWindow()";
+
+const inFront = async () => {
+  const { exitCode, stdout } = await run(process.platform === "darwin" ? ["lsappinfo", "front"] : ["powershell", "-NoProfile", "-Command", foreground], { timeoutMs: minute });
+  return `${exitCode} ${stdout.trim()}`;
+};
+
+const whileIdle = async (target: Target, feed: ReturnType<typeof serve>) => {
+  feed.turn("offered");
+  await again(target);
+  await row(`${next} installs by itself while OwnMCP is idle, no window appears, and the focus stays`, async () => {
+    const before = await inFront();
+    const old = await start(target, { args: ["--background"] });
+    const replaced = await reaches("The start of the new version", () => restarted(old), 6 * minute);
+    const opened = await reaches("The page of the new version", () => pages().some(({ pid }) => pid === successor()?.pid), minute);
+    await Bun.sleep(3_000);
+    const hidden = pages().every(({ visible }) => !visible);
+    const after = await inFront();
+    return verdict(replaced && opened && hidden && before === after, `${before} and ${after}, ${observed()}`);
+  });
+  await again(target);
+  await row("a connected assistant holds the idle restart back until it leaves", async () => {
+    const old = await start(target, { args: ["--background"] });
+    const stdio = assistant(target);
+    const answered = await reaches("The answer to the assistant", stdio.answered, minute);
+    const ready = await reaches("A package that waits", () => states(old.pid).some(({ kind }) => kind === "ready"));
+    await Bun.sleep(2.5 * minute);
+    const held = versionsOf().every(({ version }) => version === installed) && !stdio.ended();
+    stdio.end();
+    const replaced = await reaches("The start of the new version", () => restarted(old), 6 * minute);
+    return verdict(answered && ready && held && replaced, `answered ${answered}, ready ${ready}, held ${held}, ${observed()}`);
+  });
+  await again(target);
+  await row("a minimized window holds the idle restart back", async () => {
+    const old = await start(target, { minimize: true });
+    const ready = await reaches("A package that waits", () => states(old.pid).some(({ kind }) => kind === "ready"));
+    await Bun.sleep(2.5 * minute);
+    return verdict(ready && running(old.pid) && versionsOf().every(({ version }) => version === installed), observed());
+  });
+};
+
 const byHand = async (target: Target, newer: Target, feed: ReturnType<typeof serve>) => {
   await again(target);
   feed.turn("offered");
@@ -465,5 +506,6 @@ if (import.meta.main)
     await brokenEngine(target, feed);
     await refusals(target, feed);
     await nextStarts(target, feed);
+    await whileIdle(target, feed);
     await nothingOfThePerson(feed);
   });

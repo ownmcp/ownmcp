@@ -549,7 +549,7 @@ const rightsOf = (level: Level, desktopControl: boolean) =>
 describe("a registration at the device's actions", () => {
   const seen = (caller: ActionCaller, rights: Layer.Layer<never>) => {
     const seams = Layer.mergeAll(layerNoPlatform, accountsOf([account, other]), installed, rights);
-    const shell = Layer.succeed(ShellControl)({ ...absentShell, autostart: Effect.succeed(false) });
+    const shell = Layer.succeed(ShellControl)({ ...absentShell, autostart: Effect.succeed(false), updates: Effect.succeed(true) });
     const program = Effect.flatMap(connected, (client) =>
       Effect.gen(function* () {
         const tagOf = <A>(asked: Effect.Effect<A, { readonly _tag: string }>) => Effect.match(asked, { onFailure: ({ _tag }) => _tag, onSuccess: () => "answered" });
@@ -581,7 +581,7 @@ describe("a registration at the device's actions", () => {
     const reasonOf = (error: CatalogError, profilesOnly: boolean) => {
       const unread = Layer.succeed(Registrations)({ ...Registrations.defaultValue(), all: Effect.fail(error) });
       const seams = Layer.mergeAll(layerNoPlatform, accountsOf([account, other]), installed, unread);
-      const shell = Layer.succeed(ShellControl)({ ...absentShell, autostart: Effect.succeed(false) });
+      const shell = Layer.succeed(ShellControl)({ ...absentShell, autostart: Effect.succeed(false), updates: Effect.succeed(true) });
       const listed = Effect.flatMap(connected, (client) => client["client list"]({ profilesOnly }));
       return Effect.runPromise(Effect.scoped(listed).pipe(Effect.provide(layerActionsFor(owner).pipe(Layer.provide(seams), Layer.provideMerge(shell))))).then(({ registrations: read, registrationsUnread }) => [read, registrationsUnread]);
     };
@@ -596,7 +596,7 @@ describe("a registration at the device's actions", () => {
 
   test("loses and regains a write with its level, while its switch stays off", async () => {
     const { context, levelled, saveOf, writes, held, run } = await engineAt();
-    const asking = <A, E>(caller: ActionCaller, use: (client: Client) => Effect.Effect<A, E>) => run(Effect.scoped(Effect.flatMap(connected, use)).pipe(Effect.provide(layerActionsFor(caller)), Effect.provideService(ShellControl, { ...absentShell, autostart: Effect.succeed(false) }), Effect.provideContext(context)));
+    const asking = <A, E>(caller: ActionCaller, use: (client: Client) => Effect.Effect<A, E>) => run(Effect.scoped(Effect.flatMap(connected, use)).pipe(Effect.provide(layerActionsFor(caller)), Effect.provideService(ShellControl, { ...absentShell, autostart: Effect.succeed(false), updates: Effect.succeed(true) }), Effect.provideContext(context)));
     const seen = async () => ({
       write: await writes(callerOf("A")),
       ...(await asking(callerOf("A"), (client) => Effect.all({ connect: Effect.map(Effect.flip(client["account connect"]({ form: "start", integration: "site" })), ({ _tag }) => _tag), own: Effect.map(client["settings show"]({ effectiveFor: { _tag: "group" } }), ({ effective }) => effective?.state) }))),

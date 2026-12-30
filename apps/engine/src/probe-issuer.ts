@@ -121,7 +121,7 @@ const endOfInput = Effect.callback<void>((resume) => {
   process.stdin.once("end", () => resume(Effect.void)).once("error", () => resume(Effect.void)).resume();
 });
 
-const shell: ShellControl = { ...ShellControl.defaultValue(), autostart: Effect.succeed(false), setAutostart: () => Effect.fail({ _tag: "SettingRefused", setting: "autostart" }) };
+const shell: ShellControl = { ...ShellControl.defaultValue(), autostart: Effect.succeed(false), updates: Effect.succeed(true), setAutostart: () => Effect.fail({ _tag: "SettingRefused", setting: "autostart" }) };
 
 export type IssuerRun = {
   readonly folder: string;

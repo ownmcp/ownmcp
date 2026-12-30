@@ -107,6 +107,7 @@ describe("an action on this device", () => {
     [{ action: "storage renew", target: "registrations", outcome: { kind: "renewed" } }, "Started a new list of assistants on your private network", null],
     [{ action: "storage renew", target: "settings", outcome: { kind: "failed", error: "StoreLocked" } }, "Tried to start with new limits and active times", "Did not finish"],
     [{ action: "settings set", target: "autostart", wanted: false, outcome: { kind: "observed", value: false } }, "Turned off “Open at login”", null],
+    [{ action: "settings set", target: "updates", wanted: false, outcome: { kind: "observed", value: false } }, "Turned off “Update automatically”", null],
     [{ action: "settings set", target: "theme", wanted: true, outcome: { kind: "observed", value: true } }, "Changed a setting", null],
     [{ action: "settings set", target: "theme", wanted: true, outcome: { kind: "unknown" } }, "Tried to change a setting", "Unclear"],
     [{ action: "storage renew", target: "drafts", outcome: { kind: "renewed" } }, "Started with a new file", null],

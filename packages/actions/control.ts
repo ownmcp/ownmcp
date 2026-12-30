@@ -3,7 +3,7 @@ import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
 export const SettingRefused = Schema.TaggedStruct("SettingRefused", { reason: Schema.String });
 
-const Autostart = Schema.Struct({ enabled: Schema.Boolean });
+const Switch = Schema.Struct({ enabled: Schema.Boolean });
 
 const NoParameters = Schema.Record(Schema.String, Schema.Never);
 
@@ -40,10 +40,15 @@ const FolderOpened = Schema.Struct({ result: Schema.Literals(["opened", "unreach
 export type FolderOpened = typeof FolderOpened.Type;
 
 export const control = RpcGroup.make(
-  Rpc.make("autostart.show", { payload: NoParameters, success: Autostart, error: SettingRefused }).annotate(OpenRpc.Description, "Returns whether the desktop app starts at login."),
-  Rpc.make("autostart.set", { payload: Autostart, success: Autostart, error: SettingRefused }).annotate(
+  Rpc.make("autostart.show", { payload: NoParameters, success: Switch, error: SettingRefused }).annotate(OpenRpc.Description, "Returns whether the desktop app starts at login."),
+  Rpc.make("autostart.set", { payload: Switch, success: Switch, error: SettingRefused }).annotate(
     OpenRpc.Description,
     "Makes the desktop app start at login or not, and returns the setting that holds afterwards. A refusal leaves the setting unchanged.",
+  ),
+  Rpc.make("updates.show", { payload: NoParameters, success: Switch }).annotate(OpenRpc.Description, "Returns whether the desktop app restarts itself for an update while it is idle."),
+  Rpc.make("updates.set", { payload: Switch, success: Switch, error: SettingRefused }).annotate(
+    OpenRpc.Description,
+    "Makes the desktop app restart itself for an update while it is idle or not, and returns the setting that holds afterwards. A refusal leaves the setting unchanged.",
   ),
   Rpc.make("registry.show", { payload: NoParameters, success: RegistryState }).annotate(
     OpenRpc.Description,

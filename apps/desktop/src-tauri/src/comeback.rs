@@ -1,4 +1,4 @@
-use crate::update::durable;
+use crate::update::{Cause, durable};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -17,6 +17,17 @@ pub struct Comeback {
 }
 
 impl Comeback {
+    pub fn after(cause: Cause, from: String, links: Vec<String>, at: u64) -> Comeback {
+        let is_person = cause == Cause::Person;
+        Comeback {
+            from,
+            at,
+            hidden: !is_person,
+            settings: is_person,
+            links,
+        }
+    }
+
     pub fn leave(&self, dir: &Path) -> std::io::Result<()> {
         durable(&dir.join(FILE), &serde_json::to_vec(self)?)
     }
@@ -45,6 +56,16 @@ impl Comeback {
 #[cfg(test)]
 mod tests {
     use super::Comeback;
+    use crate::update::Cause;
+
+    #[test]
+    fn a_click_leads_back_to_the_settings_and_an_idle_restart_stays_hidden() {
+        let seen = [Cause::Person, Cause::Idle].map(|cause| {
+            let comeback = Comeback::after(cause, "0.1.0".to_owned(), vec!["ownmcp://settings".to_owned()], 1);
+            (comeback.from, comeback.hidden, comeback.settings, comeback.links.len())
+        });
+        assert_eq!(seen, [("0.1.0".to_owned(), false, true, 1), ("0.1.0".to_owned(), true, false, 1)]);
+    }
 
     #[test]
     fn the_way_back_is_read_once_and_only_within_ten_minutes() {

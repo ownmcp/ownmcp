@@ -62,6 +62,7 @@ const desktop = async (mode: Mode = "apply") => {
   };
   const answer = async (request: Request) => {
     if (request.method === "@effect/rpc/Ping") return reply({ jsonrpc: "2.0", method: "@effect/rpc/Pong" });
+    if (request.method === "updates.show") return reply({ jsonrpc: "2.0", id: request.id, result: { enabled: true } });
     if (request.method === "autostart.show") return reply({ jsonrpc: "2.0", id: request.id, result: { enabled } });
     if (request.method !== "autostart.set") return;
     writes.push(request.params);
@@ -129,11 +130,11 @@ describe("one action on every face", () => {
     const viaMcp = await within((await mcp(shell.env)).callTool({ name: "ownmcp_settings_set", arguments: { autostart: false } }));
     expect({ outputs: outputs.map(({ stdout, exitCode }) => [JSON.parse(stdout), exitCode]), viaMcp: viaMcp.structuredContent, writes: shell.writes }).toEqual({
       outputs: [
-        [{ autostart: true }, 0],
-        [{ autostart: false }, 0],
-        [{ autostart: true }, 0],
+        [{ autostart: true, updates: true }, 0],
+        [{ autostart: false, updates: true }, 0],
+        [{ autostart: true, updates: true }, 0],
       ],
-      viaMcp: { autostart: false },
+      viaMcp: { autostart: false, updates: true },
       writes: [{ enabled: true }, { enabled: false }, { enabled: true }, { enabled: false }],
     });
   });
@@ -413,7 +414,7 @@ describe("a write through the MCP tool", () => {
     await shell.release();
     const result = await within(call);
     const exit = await within(shell.child.exited);
-    expect({ result: result.structuredContent, exit, logs: (await shell.logs).includes("writes still running") }, `${JSON.stringify(result)}\n${await shell.logs}`).toEqual({ result: { autostart: true }, exit: 0, logs: false });
+    expect({ result: result.structuredContent, exit, logs: (await shell.logs).includes("writes still running") }, `${JSON.stringify(result)}\n${await shell.logs}`).toEqual({ result: { autostart: true, updates: true }, exit: 0, logs: false });
   });
 
   test("whose client leaves while the shell holds it still applies once, and a new read finds it applied", async () => {
@@ -425,7 +426,7 @@ describe("a write through the MCP tool", () => {
     await call;
     await shell.release();
     const read = await cli(shell.env, ["settings", "show", "--json"]);
-    expect({ writes: shell.writes, read: JSON.parse(read.stdout) }).toEqual({ writes: [{ enabled: true }], read: { autostart: true } });
+    expect({ writes: shell.writes, read: JSON.parse(read.stdout) }).toEqual({ writes: [{ enabled: true }], read: { autostart: true, updates: true } });
   });
 
   test.skipIf(process.platform === "win32")("whose client cancelled it and left before the stop still finishes inside the stop bound, and the stop waits for it", async () => {

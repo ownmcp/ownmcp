@@ -48,6 +48,20 @@ impl ownmcp_control::Needs for Entry {
     fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>, _: bool) {}
 }
 
+impl ownmcp_control::UpdateSetting for Entry {
+    fn updates(&self) -> bool {
+        true
+    }
+
+    fn set_updates(&self, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+impl ownmcp_control::Work for Entry {
+    fn busy(&self, _: bool) {}
+}
+
 impl ownmcp_control::Arrivals for Entry {
     fn arrived(&self, _: ownmcp_control::generated::AssistantArrivedParams) -> bool {
         false

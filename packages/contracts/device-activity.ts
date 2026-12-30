@@ -27,16 +27,16 @@ const Failed = Schema.Struct({ kind: Schema.Literal("failed"), error: Schema.Str
 
 const Unknown = Schema.Struct({ kind: Schema.Literal("unknown") });
 
-export const AutostartOutcome = Schema.Union([Observed, Schema.Struct({ kind: Schema.Literal("refused") }), Unknown]);
+export const SettingOutcome = Schema.Union([Observed, Schema.Struct({ kind: Schema.Literal("refused") }), Unknown]);
 
-export type AutostartOutcome = typeof AutostartOutcome.Type;
+export type SettingOutcome = typeof SettingOutcome.Type;
 
-export const AutostartAttempt = Schema.Struct({
+export const SettingAttempt = Schema.Struct({
   ...attemptFields,
   action: Schema.Literal("settings set"),
-  target: orUnlisted(Schema.Literal("autostart")),
+  target: orUnlisted(Schema.Literals(["autostart", "updates"])),
   wanted: Schema.Boolean,
-  outcome: AutostartOutcome,
+  outcome: SettingOutcome,
 });
 
 const ended = <S extends Schema.Top>(end: S) => Schema.Union([end, Failed, Unknown]);
@@ -128,9 +128,9 @@ export const UnlistedAttempt = Schema.Struct({ ...attemptFields, action: Unliste
 
 export type UnlistedAttempt = typeof UnlistedAttempt.Type;
 
-export type AutostartAttempt = typeof AutostartAttempt.Type;
+export type SettingAttempt = typeof SettingAttempt.Type;
 
-export const ListedAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, AccountDeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
+export const ListedAttempt = Schema.Union([SettingAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, AccountDeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
 
 export type ListedAttempt = typeof ListedAttempt.Type;
 
