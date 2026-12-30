@@ -199,6 +199,20 @@ describe("the events of a worker", () => {
     expect(heard.map(({ state }) => state)).toEqual(["rate_limited"]);
   });
 
+  test("lose a message that nobody can write alone, and name the gap before the checkpoint", async () => {
+    const taken: BridgeNews[] = [];
+    const { worker: { connection } } = await probe({}, (event) => Effect.sync(() => void taken.push(event)));
+    await Effect.runPromise(ownRead(connection, "oddFiles"));
+    const gap = { _tag: "SyncGap", source: "live", changeKinds: ["MessageCreated"] };
+    expect(taken).toMatchObject([
+      { ...gap, thread },
+      gap,
+      { _tag: "Batch", changes: [{ message: { id: "1" } }, { message: { id: "3" } }], checkpoint: { value: "c" } },
+    ]);
+    expect(taken.slice(0, 2).map((event) => Object.keys(event).toSorted())).toEqual([["_tag", "changeKinds", "source", "thread"], ["_tag", "changeKinds", "source"]]);
+    expect(await Effect.runPromise(ownRead(connection, "echo", 1))).toBe(1);
+  });
+
   test("in a steady flow hold back an answer for about a second at most", async () => {
     const { worker: { connection } } = await probe();
     await Effect.runPromise(ownRead(connection, "steady"));
