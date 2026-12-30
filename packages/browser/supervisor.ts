@@ -1,9 +1,9 @@
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { Clock, Deferred, Duration, Effect, Option, PubSub, Schedule, Schema, type Scope, Stream } from "effect";
+import { Clock, Deferred, Duration, Effect, Exit, Option, PubSub, Schedule, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
-import { type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, QueueOverflow, Refused, SetupFailed } from "./errors.ts";
-import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
+import { AnswerTooLarge, type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, QueueOverflow, Refused, SetupFailed } from "./errors.ts";
+import { frameBudget, nulFrame, nulFrames, type Skipped, type SkippedEvent } from "./framing.ts";
 import { launch, type Launched, type Place } from "./launch.ts";
 import { clearLeftovers, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
 import { processTable, type Row } from "./processes.ts";
@@ -20,7 +20,7 @@ export type Stopped = {
 
 export type Version = { readonly product: string; readonly revision: string; readonly protocolVersion: string };
 
-export type Event = { readonly method: string; readonly params?: unknown; readonly sessionId?: string };
+export type Event = { readonly method: string; readonly params?: unknown; readonly sessionId?: string; readonly skipped?: never } | SkippedEvent;
 
 export type Generation = {
   readonly pid: number;
@@ -207,16 +207,20 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
         waiters.clear();
       });
     yield* Effect.forkScoped(Effect.flatMap(launched.broken, settle));
-    const deliver = (frame: Uint8Array) =>
+    const answered = (id: number, answer: Exit.Exit<unknown, BrowserFailure>) =>
+      Effect.suspend(() => {
+        const waiter = waiters.get(id);
+        waiters.delete(id);
+        return waiter === undefined ? Effect.void : Effect.asVoid(Deferred.done(waiter, answer));
+      });
+    const deliver = (frame: Uint8Array | Skipped) =>
       Effect.gen(function* () {
+        if (!(frame instanceof Uint8Array)) return yield* "id" in frame ? answered(frame.id, Exit.fail(new AnswerTooLarge({ budget }))) : Effect.asVoid(PubSub.publish(published, frame));
         const message = Option.flatMap(Option.fromUndefinedOr(textOf(frame)), decodeMessage);
         if (Option.isNone(message)) return yield* settle(new PipeEnded({ detail: "a frame that is neither a reply nor an event" }));
         if (!("id" in message.value)) return yield* Effect.asVoid(PubSub.publish(published, message.value));
-        const reply = message.value;
-        const waiter = waiters.get(reply.id);
-        if (waiter === undefined) return;
-        waiters.delete(reply.id);
-        yield* reply.error === undefined ? Deferred.succeed(waiter, reply.result) : Deferred.fail(waiter, new Refused({ method: String(reply.id), detail: reply.error.message }));
+        const { id, result, error } = message.value;
+        yield* answered(id, error === undefined ? Exit.succeed(result) : Exit.fail(new Refused({ method: String(id), detail: error.message })));
       });
     yield* Effect.forkScoped(
       launched.incoming.pipe(
