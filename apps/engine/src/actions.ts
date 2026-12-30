@@ -6,7 +6,7 @@ import { type CatalogError, isToolResultError, type ToolResultError } from "@own
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import type { RouteShown } from "@ownmcp.dev/contracts/tailscale";
 import type { JsonObject, ToolDefinition } from "@ownmcp.dev/core/tool";
-import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
+import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptCheck, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profile";
@@ -456,6 +456,17 @@ const handlers = {
       const journal = yield* WriteJournal;
       return yield* readingWrites(yield* Principal, (fenced) => listAttempts(fenced, { tool, account, limit: limit ?? 20 }, journal));
     }),
+  "attempt check": (request) =>
+    Effect.gen(function* () {
+      yield* accountsRead;
+      const journal = yield* WriteJournal;
+      const caller = yield* Principal;
+      const shown = readingWrites(caller, (fenced) => readAttempt(fenced, request, journal));
+      const before = yield* shown;
+      if (before.state !== "maybe_committed") return before;
+      yield* (yield* PlatformDispatcher).check(request, caller);
+      return yield* shown;
+    }),
   "tool call": (request) => Principal.use((caller) => runTool(caller, request)),
   "catalog list": () => listTools(desktop),
   "catalog call": (request) => callTool(desktop, request),
@@ -567,6 +578,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "integration actions": toolOf(integrationActions, handlers["integration actions"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),
+  "attempt check": toolOf(attemptCheck, (request) => Effect.provideContext(handlers["attempt check"](request), services)),
   "tool call": toolOf(toolCall, handlers["tool call"]),
   "catalog list": toolOf(catalogList, () => Effect.provideContext(handlers["catalog list"](), services)),
   "catalog call": toolOf(catalogCall, (request) => Effect.provideContext(handlers["catalog call"](request), services)),
