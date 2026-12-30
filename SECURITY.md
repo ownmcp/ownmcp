@@ -23,6 +23,10 @@ Such a program can do what you can do. It can:
 - take the place of the engine. Your assistants and the app then talk to that program.
 - run its own script as the signed engine. `ownmcp-engine` is a standalone executable of Bun 1.4.5. With the environment variable `BUN_BE_BUN` set to `1`, it acts as the Bun command line instead of the engine: `BUN_BE_BUN=1 ownmcp-engine run script.ts` runs that script with every API of Bun. No build option of Bun 1.4.5 switches this off.
 
+## The list of integrations
+
+While OwnMCP runs, it checks `registry.ownmcp.dev` for a new signed list of integrations: at each start, then every 6 hours, and 15 minutes after a failed try. It also checks when you start a check yourself, and when you or an assistant adds an account of an integration that is not loaded yet. OwnMCP downloads the list only when it does not have the newest one. A check sends nothing about you or your accounts. GitHub hosts this address, so GitHub sees the IP address of your device.
+
 ## What is encrypted
 
 OwnMCP encrypts:

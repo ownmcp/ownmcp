@@ -1,6 +1,8 @@
 name: registry state
 
 on:
+  schedule:
+    - cron: "29 6 * * *"
   workflow_dispatch:
     inputs:
       address:

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { $ } from "bun";
+import { issueBody } from "../../scripts/registry-state.ts";
 
 type Step = { readonly name?: string; readonly if?: string; readonly uses?: string; readonly run?: string; readonly env?: Readonly<Record<string, string>>; readonly with?: Readonly<Record<string, unknown>> };
 type Permissions = "read-all" | "write-all" | Readonly<Record<string, string>>;
@@ -96,6 +97,28 @@ test("each action has a full commit, each workflow the same tools, and only the 
     ["refresh.yml deploy", pages],
   ]);
   expect(jobs.flatMap(({ job }) => job.steps.filter((step) => step.uses?.startsWith("actions/checkout@") === true && step.with?.["persist-credentials"] !== false))).toEqual([]);
+});
+
+type DailyCheck = { readonly on: { readonly workflow_dispatch: { readonly inputs: { readonly address: { readonly default: string } } } }; readonly jobs: { readonly verify: { readonly env: { readonly ADDRESS: string } }; readonly report: { readonly if: string } } };
+
+test("the app, its daily check and the registry use one address", async () => {
+  const read = (...file: readonly string[]) => Bun.file(path.join(import.meta.dir, "..", "..", ...file)).text();
+  const app = await read("apps", "desktop", "src-tauri", "src", "registry.rs");
+  const address = /^const PUBLIC: &str = "(.+)";\s+const ADDRESS: &str = if FIXTURE_ROOT \{ ".+" \} else \{ PUBLIC \};/mu.exec(app)?.[1] ?? "no public address in the app";
+  const { on, jobs: daily } = Bun.YAML.parse(await read(".github", "workflows", "registry-state.yml")) as DailyCheck;
+  expect({
+    registry: [...workflows].map(([file, { env }]) => [file, env.ADDRESS]),
+    byHand: on.workflow_dispatch.inputs.address.default,
+    daily: daily.verify.env.ADDRESS,
+    reported: /fromJSON\('(.+?)'\)/u.exec(daily.report.if)?.[1],
+    issue: /https:\S+/u.exec(issueBody("ownmcp/ownmcp"))?.[0],
+  }).toEqual({
+    registry: names.map((file) => [file, address]),
+    byHand: address,
+    daily: `\${{ inputs.address || '${address}' }}`,
+    reported: JSON.stringify(["", address]).replace(",", ", "),
+    issue: address,
+  });
 });
 
 const folders: string[] = [];
