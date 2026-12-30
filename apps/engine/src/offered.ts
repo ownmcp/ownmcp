@@ -1,38 +1,147 @@
+import type { IntegrationAction, IntegrationList } from "@ownmcp.dev/contracts/grant";
+import { type Binding, type Dispatcher, makeSession } from "@ownmcp.dev/core/dispatcher";
+import type { CurrentTool } from "@ownmcp.dev/core/grant";
+import { said } from "@ownmcp.dev/core/log";
 import { type CompiledTools, compileRecipe } from "@ownmcp.dev/core/recipe";
+import type { ToolDefinition } from "@ownmcp.dev/core/tool";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
-import { Context, Effect, Option, Result } from "effect";
-import type { AccountSource, Recipes } from "./accounts.ts";
+import { summarize, type ToolSummary } from "@ownmcp.dev/format/summary";
+import { Context, Effect, Option, Order, Result } from "effect";
+import type { AccountSource, Enrolled, Recipes } from "./accounts.ts";
+import type { RecipeLimits } from "./settings.ts";
+import { type RefusedView, viewsOf, withView } from "./views.ts";
 
-export type Offer = { readonly integration: string; readonly recipe: CompiledRecipe; readonly tools: Result.Result<CompiledTools, string> };
+export type DispatcherFor = (provider: Provider, enrolled: Enrolled) => Effect.Effect<Dispatcher>;
 
-export class Offered extends Context.Service<Offered, { readonly current: Effect.Effect<ReadonlyArray<Offer>>; readonly holderOf: (tool: string) => string | undefined; readonly isUsable: (integration: string, recipe: CompiledRecipe) => boolean; readonly compiles: (recipe: CompiledRecipe) => boolean }>()("ownmcp/engine/Offered") {}
+type Opened = ReturnType<typeof makeSession>;
+
+export type Provider = {
+  readonly id: string;
+  readonly name: string;
+  readonly logo: string;
+  readonly auth: IntegrationList["integrations"][number]["auth"];
+  readonly limits: RecipeLimits;
+  readonly tools: ReadonlyArray<CurrentTool>;
+  readonly offer: (device: string) => Result.Result<ReadonlyArray<ToolDefinition>, string>;
+  readonly session: (device: string, ...opened: Parameters<typeof makeSession>) => Effect.Effect<DispatcherFor, Effect.Error<Opened>, Effect.Services<Opened>>;
+  readonly withView: (definition: ToolDefinition) => ToolDefinition;
+  readonly refusedViews: () => ReadonlyArray<RefusedView>;
+  readonly actions: Effect.Effect<ReadonlyArray<IntegrationAction>>;
+};
+
+export const toolsOf = (integration: string, recipe: CompiledRecipe): ReadonlyArray<CurrentTool> =>
+  Object.entries(recipe.document.tools).map(([name, tool]) => ({ name, effect: tool.task.kind === "tokenThenWrite" ? "write" : "read", integration }));
+
+const compiled = (recipe: CompiledRecipe, account: string, device: string, subject: string | undefined) =>
+  Result.match(compileRecipe(recipe, { account, device, generation: 0, subject }), {
+    onSuccess: Effect.succeed,
+    onFailure: (failure) => Effect.die(said`The recipe does not compile`.because({ _tag: failure._tag })),
+  });
+
+type ToolBindings = { readonly [tool: string]: Binding };
+
+const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
+  Effect.gen(function* () {
+    const subjectOf = (origin: string) => enrolled.bindings.find((binding) => binding.origin === origin)?.subject;
+    const subjects = [...new Set([...recipe.origins.keys()].map(subjectOf))];
+    const bySubject = new Map<string | undefined, CompiledTools>();
+    for (const subject of subjects) bySubject.set(subject, yield* compiled(recipe, enrolled.account, device, subject));
+    const [first] = bySubject.values();
+    if (first === undefined) return yield* Effect.die(new Error(`The recipe of ${recipe.document.id} declares no origin.`));
+    const bindings: { [tool: string]: Binding } = {};
+    for (const [tool, binding] of Object.entries(first.bindings)) bindings[tool] = bySubject.get(subjectOf(binding.origin))?.bindings[tool] ?? binding;
+    return bindings;
+  });
+
+const recipeBehind = new WeakMap<Provider, CompiledRecipe>();
+
+const recipeSession: Provider["session"] = (device, ...opened) =>
+  Effect.map(makeSession(...opened), (dispatcherOf) => {
+    const kept = new WeakMap<Provider, { readonly signedIn: string; readonly bindings: ToolBindings }>();
+    return (provider, enrolled) =>
+      Effect.gen(function* () {
+        const recipe = recipeBehind.get(provider);
+        if (recipe === undefined) return yield* Effect.die(new Error(`The session of ${enrolled.account} runs recipes, and ${provider.id} is none.`));
+        const signedIn = JSON.stringify(enrolled.bindings);
+        const known = kept.get(provider);
+        if (known?.signedIn === signedIn) return dispatcherOf<never>(known.bindings);
+        const bindings = yield* boundFor(enrolled, recipe, device);
+        kept.set(provider, { signedIn, bindings });
+        return dispatcherOf<never>(bindings);
+      });
+  });
+
+const actionOf = ({ tool, effect, origins, group, entities }: ToolSummary): IntegrationAction => ({
+  name: tool,
+  effect,
+  origins: origins.toSorted(Order.String),
+  ...(group === undefined ? {} : { group }),
+  entities,
+});
+
+export const recipeProvider = (id: string, recipe: CompiledRecipe, logo: string): Provider => {
+  const { name, auth, limits } = recipe.document;
+  const provider: Provider = {
+    id,
+    name,
+    logo,
+    auth: auth.kind,
+    limits,
+    tools: toolsOf(id, recipe),
+    offer: (device) => Result.mapBoth(compileRecipe(recipe, { account: "", device, generation: 0, subject: undefined }), { onSuccess: ({ definitions }) => definitions, onFailure: ({ _tag }) => `does not compile: ${_tag}` }),
+    session: recipeSession,
+    withView: withView(recipe),
+    refusedViews: () => viewsOf(recipe).refused,
+    actions: Effect.suspend(() =>
+      Result.match(summarize(recipe), {
+        onSuccess: (summaries) => Effect.succeed(summaries.map(actionOf)),
+        onFailure: ({ _tag }) => Effect.die(said`The recipe does not summarize`.because({ _tag })),
+      }),
+    ),
+  };
+  recipeBehind.set(provider, recipe);
+  return provider;
+};
+
+const providers = new WeakMap<CompiledRecipe, Map<string, Provider>>();
+
+export const providerIn = (recipes: Pick<Recipes["Service"], "of" | "logoOf">, integration: string) =>
+  Option.map(Option.all({ recipe: recipes.of(integration), logo: recipes.logoOf(integration) }), ({ recipe, logo }) => {
+    const byIntegration = providers.get(recipe) ?? new Map<string, Provider>();
+    providers.set(recipe, byIntegration);
+    const provider = byIntegration.get(integration) ?? recipeProvider(integration, recipe, logo);
+    byIntegration.set(integration, provider);
+    return provider;
+  });
+
+export type Offer = { readonly provider: Provider; readonly tools: ReturnType<Provider["offer"]>; readonly isWithdrawn: () => boolean };
+
+export class Offered extends Context.Service<Offered, { readonly current: Effect.Effect<ReadonlyArray<Offer>>; readonly holderOf: (tool: string) => string | undefined; readonly isUsable: (provider: Provider) => boolean; readonly compiles: (provider: Provider) => boolean }>()("ownmcp/engine/Offered") {}
 
 export const makeOffered = (source: AccountSource["Service"], recipes: Recipes["Service"]): Offered["Service"] => {
   const holders = new Map<string, string>();
-  const known = new WeakMap<CompiledRecipe, ReturnType<typeof compileRecipe>>();
-  const compiledOf = (recipe: CompiledRecipe) => {
-    const compiled = known.get(recipe) ?? compileRecipe(recipe, { account: "", device: source.device, generation: 0, subject: undefined });
-    known.set(recipe, compiled);
-    return compiled;
-  };
-  const checked = (integration: string, recipe: CompiledRecipe): Offer => {
-    const compiled = compiledOf(recipe);
-    if (Result.isFailure(compiled)) return { integration, recipe, tools: Result.fail(`does not compile: ${compiled.failure._tag}`) };
-    const taken = Object.keys(recipe.document.tools).find((name) => (holders.get(name) ?? integration) !== integration);
-    if (taken !== undefined) return { integration, recipe, tools: Result.fail(`uses the tool name ${taken} of ${holders.get(taken)}`) };
-    return { integration, recipe, tools: Result.succeed(compiled.success) };
-  };
-  const offerOf = (integration: string, recipe: CompiledRecipe): Offer => {
-    const offer = checked(integration, recipe);
-    if (Result.isSuccess(offer.tools)) for (const name of Object.keys(recipe.document.tools)) holders.set(name, integration);
+  const known = new WeakMap<Provider, Offer["tools"]>();
+  const offeredBy = (provider: Provider) => {
+    const offer = known.get(provider) ?? provider.offer(source.device);
+    known.set(provider, offer);
     return offer;
   };
+  const checked = (provider: Provider): Offer["tools"] => {
+    const offer = offeredBy(provider);
+    if (Result.isFailure(offer)) return offer;
+    const taken = provider.tools.find(({ name }) => (holders.get(name) ?? provider.id) !== provider.id);
+    return taken === undefined ? offer : Result.fail(`uses the tool name ${taken.name} of ${holders.get(taken.name)}`);
+  };
+  const offerOf = (integration: string) =>
+    Option.map(Option.all({ provider: providerIn(recipes, integration), recipe: recipes.of(integration) }), ({ provider, recipe }): Offer => {
+      const tools = checked(provider);
+      if (Result.isSuccess(tools)) for (const { name } of provider.tools) holders.set(name, provider.id);
+      return { provider, tools, isWithdrawn: () => recipes.isWithdrawn(recipe) };
+    });
   return {
-    current: Effect.map(source.current, (enrolled) =>
-      [...new Set(enrolled.map(({ integration }) => integration))].flatMap((integration) => Option.toArray(Option.map(recipes.of(integration), (recipe) => offerOf(integration, recipe)))),
-    ),
+    current: Effect.map(source.current, (enrolled) => [...new Set(enrolled.map(({ integration }) => integration))].flatMap((integration) => Option.toArray(offerOf(integration)))),
     holderOf: (tool) => holders.get(tool),
-    isUsable: (integration, recipe) => Result.isSuccess(checked(integration, recipe).tools),
-    compiles: (recipe) => Result.isSuccess(compiledOf(recipe)),
+    isUsable: (provider) => Result.isSuccess(checked(provider)),
+    compiles: (provider) => Result.isSuccess(offeredBy(provider)),
   };
 };
