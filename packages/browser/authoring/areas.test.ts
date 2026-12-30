@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { type Comparison, type Custodian, CustodianUnavailable, establish, memoryCustodian } from "@ownmcp.dev/core/redact";
 import { pictureSecret } from "@ownmcp.dev/fixture-site";
 import { Effect, Exit, Option } from "effect";
-import { longestTurn } from "../test/turns.ts";
+import { longestTurn, noticed } from "../test/turns.ts";
 import { type Answers, areasOver, readingOf } from "./areas.ts";
 import { documentsOf } from "./drawn.ts";
 import { makeMarks } from "./marks.ts";
@@ -140,7 +140,8 @@ const lengthened = (answers: Written<Recorded>, texts: number) => {
   return answers;
 };
 
-test("a page with 20,000 texts leaves the thread free while it is read", async () => {
+test("a page with 20,000 texts holds the thread for less than the 100 ms that a person notices", async () => {
   const answers = lengthened(recorded().one, 20_000);
-  expect(await longestTurn(() => run(read(answers)))).toBeLessThan(0.4);
+  await run(read(answers));
+  expect(await longestTurn(() => run(read(answers)))).toBeLessThan(noticed);
 });

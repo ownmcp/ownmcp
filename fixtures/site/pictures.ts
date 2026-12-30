@@ -165,6 +165,9 @@ const ordinary = {
 const nested = (levels: number, count: number) =>
   `<div id="outer"></div><script>{ let inner = document.querySelector("#outer"); for (let level = 0; level < ${levels}; level += 1) { const next = document.createElement("div"); next.setAttribute("role", "button"); inner.append(next); inner = next } for (let index = 0; index < ${count}; index += 1) { const word = document.createElement("b"); word.textContent = "word" + (index % 1000) + " "; inner.append(word) } }</script>`;
 
+const lines = (count: number) =>
+  `<div id="lines"></div><script>for (let index = 0; index < ${count}; index += 1) { const line = document.createElement("p"); line.innerHTML = "line <b>" + index + "</b> of a <i>long</i> page"; document.querySelector("#lines").append(line) }</script>`;
+
 const refused = {
   columns: `<div style="columns:3;width:900px"><p>${words(70)}${secret} ${words(50)}</p></div>`,
   columnsScrolled: `<div id="scrolled" style="width:400px;overflow:auto"><div style="columns:3;width:1400px"><p>${words(120)}${secret} ${words(20)}</p></div></div><script>document.querySelector("#scrolled").scrollLeft = 900</script>`,
@@ -249,7 +252,7 @@ const lists = {
 
 export const pictureBodies = { text, field, picture, kept, ordinary, refused, lists };
 
-const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...picture, ...kept, ...ordinary, ...refused, ...lists, deep, large: nested(20, 2000), moving, scrolled, settings };
+const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...picture, ...kept, ...ordinary, ...refused, ...lists, deep, large: nested(20, 2000) + lines(5000), moving, scrolled, settings };
 
 export const picturePage = (name: string, secondOrigin: string) => {
   const body = Object.hasOwn(bodies, name) ? bodies[name] : undefined;

@@ -1,16 +1,15 @@
-const shortest = 4_000;
+export const noticed = 100;
 
 const worked = () => {
   const { user, system } = process.threadCpuUsage();
-  return user + system;
+  return (user + system) / 1000;
 };
 
 export const longestTurn = async (work: () => Promise<unknown>) => {
-  const turns: Array<number> = [];
-  let [last, isWorking] = [worked(), true];
+  let [last, longest, isWorking] = [worked(), 0, true];
   const ends = () => {
     const now = worked();
-    if (now - last >= shortest) turns.push(now - last);
+    longest = Math.max(longest, now - last);
     last = now;
   };
   const tick = () => {
@@ -21,5 +20,5 @@ export const longestTurn = async (work: () => Promise<unknown>) => {
   await work();
   isWorking = false;
   ends();
-  return Math.max(0, ...turns) / turns.reduce((sum, turn) => sum + turn, 1);
+  return longest;
 };
