@@ -116,7 +116,7 @@ describe("what the command line says about an undo", () => {
 
   test("says how to remove the extension that is still in the Claude app", () => {
     expect(undoReport({ state: "client_managed", destination, reason: "extension", step: { kind: "remove", key: "OwnMCP", after: "" } }, { client: "claude-desktop" })).toBe(
-      `Claude is disconnected from OwnMCP. It still has the extension OwnMCP.\n\nTo remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`,
+      `Claude is disconnected from OwnMCP. It still has the extension OwnMCP in ${destination}.\n\nTo remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`,
     );
   });
 
@@ -128,9 +128,51 @@ describe("what the command line says about an undo", () => {
       undoReport({ state: "client_managed", destination, reason: "shared_file", step, alsoLeft: "unreadable" }, { client: "claude-desktop" }),
       undoReport({ state: "unresolved", operation: "o", destination, observed: "own_fingerprint", step, alsoLeft: "changed" }, { client: "claude-desktop" }),
     ]).toEqual([
-      `${unsure("The entry for OwnMCP was changed, so OwnMCP left it as it is.")} It still has the extension OwnMCP.\n\nTo remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`,
+      `${unsure("The entry for OwnMCP was changed, so OwnMCP left it as it is.")} It still has the extension OwnMCP in ${destination}.\n\nTo remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`,
       `${unsure("OwnMCP cannot read them, so the entry for OwnMCP may still be there.")} Its settings still have the entry for OwnMCP.\n\nRemove mcpServers.ownmcp from ${destination}.\n\nStart again.`,
       `${unsure("The entry for OwnMCP was changed, so OwnMCP left it as it is.")}\n\nThe last change of ${destination} did not finish. The file has the entry for OwnMCP.\n\nRun the same command again.`,
+    ]);
+  });
+
+  test("gives a step for each place that still has our entry", () => {
+    const step = { kind: "remove", key: "mcpServers.ownmcp", after: "Start again." } as const;
+    const moved = { destination: "/home/ada/.config/codex/config.toml", reason: "shared_file", step: { ...step, command: ["codex", "mcp", "remove", "ownmcp"] } } as const;
+    const extension = { destination: "/home/ada/ownmcp/manifest.json", reason: "extension", step: { ...step, key: "OwnMCP" } } as const;
+    expect(undoReport({ state: "client_managed", destination, reason: "shared_file", step, alsoThere: [moved, extension] }, { client: "claude-desktop" }).split("\n\n")).toEqual([
+      "Claude is disconnected from OwnMCP. Its settings still have the entry for OwnMCP.",
+      `Remove mcpServers.ownmcp from ${destination}.`,
+      `There is an entry for OwnMCP in ${moved.destination} too.`,
+      "Run this command:",
+      "  codex mcp remove ownmcp",
+      `Claude also has the extension OwnMCP in ${extension.destination}. To remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`,
+      "Start again.",
+    ]);
+    const text = `There is an entry for OwnMCP in ${moved.destination} too.\n\nRun this command:\n\n  codex mcp remove ownmcp`;
+    const ways = [{ state: "client_managed", reason: "extension" }, ...(["own_fingerprint", "foreign_entry"] as const).map((observed) => ({ state: "unresolved", operation: "o", observed }) as const)] as const;
+    expect(ways.map((way) => undoReport({ ...way, destination, step, alsoThere: [moved] }, { client: "claude-desktop" }).endsWith(`\n\n${text}`))).toEqual([true, true, true]);
+  });
+
+  test("a disconnect of several assistants names every place where one of them still has its entry", () => {
+    const otherEntries = [
+      { client: "claude-desktop", entry: "extension", destination: "/roaming/ownmcp/manifest.json" },
+      { client: "claude-desktop", entry: "extension", destination: "/local/ownmcp/manifest.json" },
+      { client: "codex-cli", entry: "left", destination: "/home/a/.codex/config.toml" },
+      { client: "codex-cli", entry: "changed" },
+      { client: "codex-cli", entry: "changed" },
+      { client: "grok-build", entry: "changed" },
+      { client: "grok-terminal", entry: "changed" },
+    ] as const;
+    const uninstall = 'To remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.';
+    const changed = (name: string) => `OwnMCP left an entry in the settings of ${name} as it is, because it was changed or names another profile. Check the settings of ${name}. ${name} may still have access.`;
+    expect(undoReport({ state: "removed", destination, alsoDisconnected: ["claude-desktop", "codex-cli"], otherEntries }, { client: "claude-code" }).split("\n\n").slice(1)).toEqual([
+      "Claude used the same profile, so it is disconnected too.",
+      "Codex used the same profile, and the access of that profile ended.",
+      `Claude still has the extension OwnMCP in /roaming/ownmcp/manifest.json. ${uninstall}`,
+      `Claude still has the extension OwnMCP in /local/ownmcp/manifest.json. ${uninstall}`,
+      "The settings of Codex still have an entry for OwnMCP in /home/a/.codex/config.toml. Remove it there.",
+      changed("Codex"),
+      changed("Grok Build"),
+      changed("Grok Build"),
     ]);
   });
 
@@ -168,7 +210,7 @@ describe("what the command line says about an undo", () => {
       "Grok Build used the same profile, and the access of that profile ended.",
       "other used the same profile, and the access of that profile ended.",
       "The settings of Codex have no entry for OwnMCP any more.",
-      "The settings of Grok Build still have an entry for OwnMCP. Remove it there.",
+      "The settings of Grok Build still have an entry for OwnMCP in /home/a/.grok/config.toml. Remove it there.",
       "Something else in /home/a/.grok/config.toml changed or disappeared at the same moment: other. Check it in the file. OwnMCP keeps no copy.",
       'Claude still has the extension OwnMCP. To remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.',
       "OwnMCP left an entry in the settings of Grok Build as it is, because it was changed or names another profile. Check the settings of Grok Build. Grok Build may still have access.",

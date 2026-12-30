@@ -7,7 +7,7 @@ import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Schedule, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { claudeOn, configuratorIn, definition, destinationIn, installationOf, installExtension, installVendor, type Options, prepareDirectory, readOnlySettingsIn, type Root, rootIn, vendorCalls } from "../test/configurator-fixture.ts";
+import { claudeOn, configuratorIn, definition, destinationIn, installationOf, installExtension, installVendor, type Options, prepareDirectory, readOnlySettingsIn, reconcileIn, type Root, rootIn, undoIn, vendorCalls } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
@@ -323,6 +323,165 @@ describe("client connect", () => {
         inClaudeApp,
       );
       expect(seen).toEqual([["claude-desktop", entry]]);
+    });
+
+    const movedTo = (where: Root, variable: "CODEX_HOME" | "CLAUDE_CONFIG_DIR"): Root => {
+      const folder = path.join(where.root, "moved settings");
+      fs.mkdirSync(folder);
+      return { ...where, surroundings: { ...where.surroundings, variables: { [variable]: folder } } };
+    };
+
+    test("finds the entry of an assistant whose settings have moved since the connect", async () => {
+      const { where, fileOf } = shared("shared-moved", ["codex-cli", "grok-build"]);
+      await onDevice(where, (client) => onWork(client, ["codex-cli", "grok-build"]));
+      const later = movedTo(where, "CODEX_HOME");
+      const file = destinationIn(later, definition("codex-cli"));
+      fs.renameSync(fileOf("codex-cli"), file);
+      const text = textIn(file);
+      const seen = await onDevice(later, (client) =>
+        Effect.gen(function* () {
+          const { otherEntries } = yield* client["client undo"]({ client: "grok-build", others: true });
+          return { otherEntries, alone: yield* client["client undo"]({ client: "codex-cli" }) };
+        }),
+      );
+      expect({ ...seen, same: text !== null && textIn(file) === text }).toEqual({
+        otherEntries: [{ client: "codex-cli", entry: "left", destination: file }],
+        alone: expect.objectContaining({ state: "client_managed", destination: file, reason: "shared_file", step: expect.objectContaining({ kind: "remove", key: "mcp_servers.ownmcp" }) }),
+        same: true,
+      });
+    });
+
+    test("names the entry at the old and at the new place, and gives the command only for the new one", async () => {
+      const { where, fileOf } = shared("shared-two-files", ["claude-code"]);
+      await onDevice(where, (client) => onWork(client, ["claude-code"]));
+      const old = fileOf("claude-code");
+      const text = (textIn(old) ?? "").replace('"args"', '"timeout": 5, "args"');
+      const later = movedTo(where, "CLAUDE_CONFIG_DIR");
+      const file = destinationIn(later, definition("claude-code"));
+      for (const each of [old, file]) fs.writeFileSync(each, text);
+      const alone = await onDevice(where, (client) => client["client undo"]({ client: "claude-code" }));
+      const answer = await onDevice(later, (client) => client["client undo"]({ client: "claude-code" }));
+      const step = { kind: "remove", key: "mcpServers.ownmcp", after: expect.any(String) } as const;
+      const command = ["claude", "mcp", "remove", "ownmcp", "--scope", "user"];
+      expect({ alone, answer, kept: [old, file].map((each) => textIn(each) === text) }).toEqual({
+        alone: { state: "client_managed", destination: old, reason: "shared_file", receipt: expect.any(String), step: { ...step, command } },
+        answer: {
+          state: "client_managed",
+          destination: old,
+          reason: "shared_file",
+          receipt: expect.any(String),
+          step,
+          alsoThere: [{ destination: file, reason: "shared_file", step: { ...step, command } }],
+        },
+        kept: [true, true],
+      });
+    });
+
+    test("names one place when the old and the new path are the same file", async () => {
+      const { where, fileOf } = shared("shared-linked", ["codex-cli"]);
+      await onDevice(where, (client) => onWork(client, ["codex-cli"]));
+      const old = fileOf("codex-cli");
+      fs.appendFileSync(old, "startup_timeout_sec = 20\n");
+      const later = movedTo(where, "CODEX_HOME");
+      const folder = path.dirname(destinationIn(later, definition("codex-cli")));
+      fs.rmdirSync(folder);
+      fs.renameSync(path.dirname(old), folder);
+      fs.symlinkSync(folder, path.dirname(old), "junction");
+      const answer = await onDevice(later, (client) => client["client undo"]({ client: "codex-cli" }));
+      expect(answer).toEqual({ state: "client_managed", destination: old, reason: "shared_file", receipt: expect.any(String), step: expect.objectContaining({ key: "mcp_servers.ownmcp" }) });
+    });
+
+    test("names the entry that stays at the new path when both paths were names of one file", async () => {
+      const { where, fileOf } = shared("shared-hard-link", ["codex-cli"]);
+      await onDevice(where, (client) => onWork(client, ["codex-cli"]));
+      const later = movedTo(where, "CODEX_HOME");
+      const file = destinationIn(later, definition("codex-cli"));
+      fs.linkSync(fileOf("codex-cli"), file);
+      const answer = await onDevice(later, (client) => client["client undo"]({ client: "codex-cli" }));
+      expect({ answer, stays: textIn(file)?.includes("ownmcp") }).toEqual({ answer: expect.objectContaining({ state: "client_managed", destination: file }), stays: true });
+    });
+
+    test.skipIf(process.platform === "win32").each([
+      ["the folder of an assistant", false, "old", { state: "entry_left", reason: "unreadable" }],
+      ["the old folder of an assistant whose settings have moved", true, "old", { state: "client_managed", alsoLeft: "unreadable" }],
+      ["the new folder of an assistant whose settings have moved", true, "new", { state: "entry_left", reason: "unreadable" }],
+    ] as const)("answers when OwnMCP cannot open %s", async (_, moves, locked, expected) => {
+      const { where, fileOf } = shared("shared-locked", ["codex-cli"]);
+      await onDevice(where, (client) => onWork(client, ["codex-cli"]));
+      const later = moves ? movedTo(where, "CODEX_HOME") : where;
+      const places = { old: fileOf("codex-cli"), new: destinationIn(later, definition("codex-cli")) };
+      if (moves) fs.copyFileSync(places.old, places.new);
+      const folder = path.dirname(places[locked]);
+      fs.chmodSync(folder, 0);
+      try {
+        const answer = await onDevice(later, (client) => client["client undo"]({ client: "codex-cli" }));
+        expect(answer).toEqual(expect.objectContaining(expected.state === "client_managed" ? { ...expected, destination: places.new } : expected));
+      } finally {
+        fs.chmodSync(folder, 0o700);
+      }
+    });
+
+    test("names the entry at the new place after a disconnect that a crash stopped at the old one", async () => {
+      const { where, fileOf } = shared("shared-crash", ["claude-code"]);
+      await onDevice(where, (client) => onWork(client, ["claude-code"]));
+      const later = movedTo(where, "CLAUDE_CONFIG_DIR");
+      const file = destinationIn(later, definition("claude-code"));
+      fs.copyFileSync(fileOf("claude-code"), file);
+      const crash = (point: Point) => (point === "undo:intent" ? Effect.die(new Error("crash")) : Effect.void);
+      await expect(undoIn(later, "claude-code", { reached: crash })).rejects.toThrow("crash");
+      await reconcileIn(later);
+      const answer = await onDevice(later, (client) => client["client undo"]({ client: "claude-code" }));
+      expect(answer).toEqual(expect.objectContaining({ state: "unresolved", destination: fileOf("claude-code"), step: { kind: "remove", key: "mcpServers.ownmcp", after: expect.any(String) }, alsoThere: [expect.objectContaining({ destination: file })] }));
+    });
+
+    test("names our entry at the new place beside a changed one at the old place", async () => {
+      const { where, fileOf } = shared("shared-changed", ["codex-cli", "grok-build"]);
+      await onDevice(where, (client) => onWork(client, ["codex-cli", "grok-build"]));
+      const old = fileOf("codex-cli");
+      const later = movedTo(where, "CODEX_HOME");
+      const file = destinationIn(later, definition("codex-cli"));
+      fs.copyFileSync(old, file);
+      fs.writeFileSync(old, '[mcp_servers.ownmcp]\ncommand = "other"\n');
+      const seen = await onDevice(later, (client) =>
+        Effect.gen(function* () {
+          const { otherEntries } = yield* client["client undo"]({ client: "grok-build", others: true });
+          return { otherEntries, alone: yield* client["client undo"]({ client: "codex-cli" }) };
+        }),
+      );
+      expect(seen).toEqual({
+        otherEntries: [
+          { client: "codex-cli", entry: "left", destination: file },
+          { client: "codex-cli", entry: "changed" },
+        ],
+        alone: expect.objectContaining({ state: "client_managed", destination: file, alsoLeft: "changed" }),
+      });
+    });
+
+    test("names the settings and the extension of an assistant that starts OwnMCP from both", async () => {
+      const { where, extensionOn } = extended("shared-both");
+      const settings = destinationIn(where, definition("claude-desktop"), claudeOn);
+      const seen = await onDevice(
+        where,
+        (client) =>
+          Effect.gen(function* () {
+            yield* connectsAs(client, "claude-code", "work");
+            yield* client["client connect"]({ client: "claude-desktop", profile: "work" });
+            const extension = extensionOn("work");
+            fs.writeFileSync(settings, JSON.stringify({ mcpServers: { ownmcp: { command: where.command, args: ["--client-profile", "work", "--installation", installationOf(where)] } } }));
+            const { otherEntries } = yield* client["client undo"]({ client: "claude-code", others: true });
+            return { extension, otherEntries, alone: yield* client["client undo"]({ client: "claude-desktop" }) };
+          }),
+        undefined,
+        inClaudeApp,
+      );
+      expect(seen).toEqual({
+        extension: seen.extension,
+        otherEntries: [
+          { client: "claude-desktop", entry: "left", destination: settings },
+          { client: "claude-desktop", entry: "extension", destination: seen.extension },
+        ],
+        alone: expect.objectContaining({ state: "client_managed", reason: "shared_file", destination: settings, alsoThere: [{ destination: seen.extension, reason: "extension", step: expect.objectContaining({ kind: "remove" }) }] }),
+      });
     });
 
     test.each([

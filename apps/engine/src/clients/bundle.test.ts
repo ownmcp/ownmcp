@@ -233,7 +233,7 @@ describe("the extension of OwnMCP in the two places of the Claude app on Windows
     const first = installed(where, "work", 0);
     const second = installed(where, "default", 1);
     expect(await profiles(where, windows)).toEqual({ ok: { named: ["work", "default"], unread: false } });
-    expect(await undo(where, windows)).toEqual({ ok: expect.objectContaining({ reason: "extension", destination: first }) });
+    expect(await undo(where, windows)).toEqual({ ok: expect.objectContaining({ reason: "extension", destination: first, alsoThere: [expect.objectContaining({ reason: "extension", destination: second })] }) });
     fs.writeFileSync(first, "{");
     expect({ profiles: await profiles(where, windows), registration: await registration(where, windows), undo: await undo(where, windows) }).toEqual({
       profiles: { ok: { named: ["default"], unread: true } },
