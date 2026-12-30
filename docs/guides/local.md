@@ -38,6 +38,16 @@ If the state is checking, wait a few seconds and run this command again. If it i
 
 OwnMCP keeps this answer for 10 minutes after the sign-in has ended.
 
+A script can read the state from the exit code of ownmcp account connect:
+
+- 0: the account is connected
+- 1: the command failed, and its output has the reason
+- 5: the sign-in was cancelled
+- 6: a person has to finish the sign-in in the Chrome window
+- 7: OwnMCP is still working, so follow the attempt again
+
+The code names the state of the sign-in. So --form cancel ends with 5 when it worked, and --form present with 6.
+
 ## 3. Connect an assistant
 
 See which assistants OwnMCP finds on this computer:
