@@ -3,6 +3,7 @@ import { asksToWait, cooldownUntil } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
 import { Clock, DateTime, Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Schema, Scope, Semaphore } from "effect";
 import type { BrowserFailure } from "../errors.ts";
+import type { SkippedEvent } from "../framing.ts";
 import type { Event } from "../supervisor.ts";
 import { type Bound, type Lost, originOf, type Tab } from "./binding.ts";
 
@@ -211,10 +212,13 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
       }
     };
 
-    const misses = (session: string, method: string) => {
+    const misses = (session: string, { method, requestId }: SkippedEvent) => {
       const isOfPage = session === page && method.startsWith("Page.");
       if (isOfPage) isUnknown = true;
-      if (method === "Network.requestWillBeSent") isUncounted = true;
+      if (method === "Network.requestWillBeSent") {
+        if (requestId === undefined) isUncounted = true;
+        else asked.set(requestId, { session, document: undefined, isArriving: false });
+      }
       shows((view) => {
         view.hasMissed = true;
         if (isOfPage) [view.change, view.loader, view.isUnknown] = ["newDocument", "", true];
@@ -249,7 +253,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
 
     const see = (event: Event): Effect.Effect<void> =>
       Effect.gen(function* () {
-        const { method, params, sessionId = "", skipped } = event;
+        const { method, params, sessionId = "" } = event;
         if (method === "Target.detachedFromTarget") return drops(Option.getOrUndefined(Left(params))?.sessionId ?? "");
         if (sessionId === watcher) return void list(params);
         if (method === "Network.responseReceived") yield* hear(params);
@@ -257,7 +261,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         if (from === undefined) return;
         if (method === "Target.attachedToTarget") return yield* joins(sessionId, params);
         if (from.isService) return;
-        if (skipped === true) return misses(sessionId, method);
+        if (event.skipped === true) return misses(sessionId, event);
         count(sessionId, event);
         if (sessionId !== page) return;
         look(event);
