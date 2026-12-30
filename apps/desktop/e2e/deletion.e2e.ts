@@ -102,10 +102,10 @@ test.describe("the dialog", () => {
     await expect(dialog).toHaveAccessibleDescription("alex-morgan on LinkedIn");
     await expect(dialog.getByRole("term")).toHaveText(["Ends", "Deleted", "Stays", "Later"]);
     await expect(dialog.getByRole("definition")).toHaveText([
-      "Assistants and apps can no longer use it. A change that is running has 5 seconds to finish, then the browser of this account closes.",
+      "Assistants and apps can no longer use it.",
       "Saved messages and profiles, and the sign-in. This cannot be undone.",
-      "Your account on LinkedIn. OwnMCP also keeps the limits and active times of this account, a record of what was changed with it, and which assistants could use it. None of this comes back with a new sign-in.",
-      "The account leaves the list. If you sign in again, it starts as a new account. Limits already used on this site still count until they reset.",
+      "Your account on LinkedIn. OwnMCP also keeps the limits, the active times, a record of changes, and which assistants could use it.",
+      "If you sign in again, it starts as a new account. Used limits still count until they reset.",
     ]);
     await expect(confirm).toHaveText("Remove and delete data");
   });
