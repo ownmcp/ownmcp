@@ -436,6 +436,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: Connect a browser extension in Chrome to the installed app
+        timeout-minutes: 15
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun apps/engine/test/installed-extension.ts apps/desktop/target/release/bundle
       - name: Read the installed engine's store and the closed fixtures with Signal 4.1.0 and multiple-ciphers 13.2.0
         run: |
           controls="$RUNNER_TEMP/controls"
