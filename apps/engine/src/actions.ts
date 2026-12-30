@@ -23,9 +23,11 @@ import { ClientConfigurator, type Configurator, leftBecause, programFor } from "
 import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
+import { confirmed, named } from "./events/authority.ts";
+import { keyOf } from "./grant-generation.ts";
 import { hasDesktopControl, readingWrites } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
-import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, stdio, unknownAssistant } from "./profiles.ts";
+import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, stdio, tailscale, unknownAssistant } from "./profiles.ts";
 import { type RegistrationEntry, Registrations } from "./registrations.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { refreshRegistry, showStatus } from "./status.ts";
@@ -221,6 +223,24 @@ const attemptedOn = ({ account, integration, attempt }: AccountConnectRequest) =
   return integration === undefined ? { attempt } : { integration };
 };
 
+const isOwn = (caller: ActionCaller, principal: GrantPrincipal) => {
+  switch (caller._tag) {
+    case "Owner":
+      return true;
+    case "Profile":
+      return keyOf(principal) === keyOf(stdio(caller.profile));
+    case "Registration":
+      return keyOf(principal) === keyOf(tailscale(caller));
+  }
+};
+
+const fenced = <A extends object, R>(change: Effect.Effect<A, CatalogError, R>) =>
+  Effect.gen(function* () {
+    const { answer, unconfirmed } = yield* confirmed(change);
+    const caller = yield* Principal;
+    return named(answer, unconfirmed.filter((principal) => isOwn(caller, principal)));
+  });
+
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
 
 const handlers = {
@@ -280,7 +300,7 @@ const handlers = {
         const { principal } = request.grant;
         const current = Effect.provideContext(inventory, yield* Effect.context<Accounts | PlatformTools>());
         const saved = principal.entry === "tailscale" ? (yield* Registrations).save(registrationOf(principal), request, current) : (yield* Profiles).save(request, current);
-        return yield* Effect.mapError(saved, pointedAt(`/grant${unknownAt(principal)}`));
+        return yield* fenced(Effect.mapError(saved, pointedAt(`/grant${unknownAt(principal)}`)));
       }),
       endedOrFailed(() => ({ kind: "saved" as const })),
       (outcome) => ({ action: "client grant", target: request.grant.principal, outcome }),
@@ -294,7 +314,7 @@ const handlers = {
         Effect.gen(function* () {
           const held = yield* Effect.fromResult(found);
           const { remove } = yield* Registrations;
-          return registrationShown(yield* Effect.mapError(remove(held.registration), pointedAt("/registration")));
+          return yield* fenced(Effect.map(Effect.mapError(remove(held.registration), pointedAt("/registration")), registrationShown));
         }),
         endedOrFailed(() => ({ kind: "removed" as const })),
         (outcome) => ({ action: "client remove", target, outcome }),
@@ -328,7 +348,7 @@ const handlers = {
                   ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}),
                 };
               });
-            return yield* trial(connecting, ({ state }) => state !== "unresolved" && state !== "not_supported");
+            return yield* fenced(trial(connecting, ({ state }) => state !== "unresolved" && state !== "not_supported"));
           }),
         ),
         endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
@@ -337,7 +357,7 @@ const handlers = {
     }),
   "client undo": ({ client, others = false }) =>
     recorded(
-      Effect.gen(function* () {
+      fenced(Effect.gen(function* () {
         const definition = yield* definitionOf(client);
         const program = programOf(client);
         const { entries } = yield* Effect.catch(configured(entriesIn), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed({ entries: {}, unread: [] })));
@@ -350,14 +370,14 @@ const handlers = {
           ...(ended.stray === undefined ? {} : { closedProfile: ended.stray }),
           ...(usedByHand(yield* profiles.all, [yield* profiles.chosenFor(program), ...ended.profiles], yield* DateTime.now) ? { maybeByHand: defaultProfile } : {}),
         };
-      }),
+      })),
       endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
       (outcome) => ({ action: "client undo", target: client, outcome }),
     ),
   "account list": () => listAccounts,
-  "account pause": ({ account }) => recorded(pauseAccount(account), changedAccount, (outcome) => ({ action: "account pause", target: account, outcome })),
+  "account pause": ({ account }) => recorded(fenced(pauseAccount(account)), changedAccount, (outcome) => ({ action: "account pause", target: account, outcome })),
   "account resume": ({ account }) => recorded(resumeAccount(account), changedAccount, (outcome) => ({ action: "account resume", target: account, outcome })),
-  "account disconnect": ({ account }) => recorded(disconnectAccount(account), changedAccount, (outcome) => ({ action: "account disconnect", target: account, outcome })),
+  "account disconnect": ({ account }) => recorded(fenced(disconnectAccount(account)), changedAccount, (outcome) => ({ action: "account disconnect", target: account, outcome })),
   "account connect": (request) => {
     if (request.form === "follow" || request.form === "present") return connectAccount(request);
     return recorded(connectAccount(request), endedOrFailed(({ state }: AccountConnectState) => ({ kind: "returned" as const, state })), (outcome) => ({ action: "account connect", target: attemptedOn(request), outcome }));
@@ -420,7 +440,7 @@ const handlers = {
     ),
   "storage renew": (request) => {
     const { store } = request;
-    return store === undefined ? renewStorage(request) : recorded(renewStorage(request), endedOrFailed(() => ({ kind: "renewed" as const })), (outcome) => ({ action: "storage renew", target: store, outcome }));
+    return store === undefined ? renewStorage(request) : recorded(fenced(renewStorage(request)), endedOrFailed(() => ({ kind: "renewed" as const })), (outcome) => ({ action: "storage renew", target: store, outcome }));
   },
   "tailscale show": () => ofOwner(Effect.flatMap(RouteSwitch, ({ shown }) => shown)),
   "tailscale route": ({ on }) =>

@@ -1,10 +1,11 @@
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
-import { Context, Effect, Layer, Option, type Scope } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, type Scope } from "effect";
 import { AccountRegistry, type Integration, Recipes } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";
 import { Connects } from "./connect.ts";
 import { AccountLease } from "./dispatch.ts";
+import { EventAuthority } from "./events/authority.ts";
 import type { DeviceStores, FenceStore } from "./platform.ts";
 
 export class RecipeChanges extends Context.Service<
@@ -15,6 +16,8 @@ export class RecipeChanges extends Context.Service<
   }
 >()("ownmcp/engine/RecipeChanges") {}
 
+const toolsOf = (integrations: ReadonlyArray<string>) => integrations.map((integration) => ({ _tag: "ToolsChanged", integration }) as const);
+
 export type RecipeFollower = (changes: RecipeChanges["Service"]) => Effect.Effect<void, never, Scope.Scope | DeviceStores | FenceStore | Recipes>;
 
 export const layerRecipeChanges = (follow: RecipeFollower) =>
@@ -24,13 +27,24 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
       const leases = yield* AccountLease;
       const connects = yield* Connects;
       const registry = yield* AccountRegistry;
+      const authority = yield* EventAuthority;
       const withdrawnAt = new WeakMap<CompiledRecipe, number>();
       let turn = 0;
       const accountsOf = (integrations: ReadonlyArray<string>) => Effect.map(registry.known, (rows) => rows.flatMap((row) => (integrations.includes(row.integration) ? [row.account] : [])));
+      const renewed = (integration: string, accounts: ReadonlyArray<string>, commit: () => void) =>
+        Effect.gen(function* () {
+          const committed = Deferred.makeUnsafe<void>();
+          const renewing = leases.renew(accounts, () => {
+            commit();
+            Deferred.doneUnsafe(committed, Exit.void);
+          });
+          const started = Effect.tap(Effect.forkChild(renewing), (fiber) => Effect.raceFirst(Deferred.await(committed), Fiber.await(fiber)));
+          yield* Fiber.join(yield* authority.change<Fiber.Fiber<void>, never>("every", () => toolsOf([integration]))(started));
+        });
       const installed = (integration: string, next: Integration, begun: number) =>
         Effect.gen(function* () {
           const kept = Option.exists(recipes.of(integration), (former) => sharesChrome(former, next.recipe));
-          yield* leases.renew(kept ? [] : yield* accountsOf([integration]), () => {
+          yield* renewed(integration, kept ? [] : yield* accountsOf([integration]), () => {
             if ((withdrawnAt.get(next.recipe) ?? 0) < begun) recipes.install(integration, next);
           });
           yield* recipes.announced;
@@ -47,12 +61,15 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
         withdraw: (withdrawn) =>
           Effect.uninterruptible(
             Effect.gen(function* () {
-              const integrations = recipes.ids().filter((integration) => Option.exists(recipes.of(integration), (recipe) => withdrawn.includes(recipe)));
-              yield* Effect.sync(() => {
-                turn += 1;
-                for (const recipe of withdrawn) withdrawnAt.set(recipe, turn);
-                recipes.withdraw(withdrawn);
-              });
+              const integrations = yield* authority.change<ReadonlyArray<string>, never>("every", (exit) => (Exit.isSuccess(exit) ? toolsOf(exit.value) : []))(
+                Effect.sync(() => {
+                  const integrations = recipes.ids().filter((integration) => Option.exists(recipes.of(integration), (recipe) => withdrawn.includes(recipe)));
+                  turn += 1;
+                  for (const recipe of withdrawn) withdrawnAt.set(recipe, turn);
+                  recipes.withdraw(withdrawn);
+                  return integrations;
+                }),
+              );
               yield* leases.renew(yield* Effect.orElseSucceed(accountsOf(integrations), () => []));
               yield* recipes.announced;
               yield* connects.removed;

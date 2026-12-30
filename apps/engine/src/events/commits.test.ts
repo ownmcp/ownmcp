@@ -1,0 +1,213 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { AccountList, type Grant, GrantAccess, Principal } from "@ownmcp.dev/contracts/grant";
+import { fencePreface, newFenceToken, preface } from "@ownmcp.dev/protocol/interface";
+import { Effect, Schema } from "effect";
+import { requestLines, scratch } from "../../test/harness.ts";
+import { callAction, fixtureRecipe, fixtureSite, installationServedAt, integration, platformAt, runDaemon, scriptedLease, testEndpoint } from "../../test/platform-engine.ts";
+import { changesOf, described } from "../../test/recipe-changes.ts";
+import { closeAll, enrolmentWith, joinedIn, until } from "../../test/registered-accounts.ts";
+import { withStoredEvents } from "../../test/stored-event.ts";
+import { controlFrame, controlFrames, controlTags } from "../control-link.ts";
+import type { Endpoint } from "../endpoint.ts";
+import { freshGrant, stdio } from "../profiles.ts";
+import { endMarker } from "../session.ts";
+import { dial, Transport } from "../transport.ts";
+
+const closers: Array<() => Promise<unknown>> = [];
+
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close();
+  await closeAll();
+});
+
+const assistant = stdio("claude-code");
+
+const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
+
+const decodeAccounts = Schema.decodeUnknownSync(AccountList);
+
+const decodeNamed = Schema.decodeUnknownSync(Schema.Struct({ unconfirmed: Schema.optionalKey(Schema.Array(Principal)) }));
+
+const namedIn = (answer: unknown) => decodeNamed(answer).unconfirmed ?? [];
+
+const engineWith = async (label: string) => {
+  const root = scratch(`commits-${label}`);
+  const accounts = await joinedIn(root, 2);
+  const [a = "", b = ""] = accounts;
+  const grant: Grant = { ...freshGrant(assistant), selection: { kind: "namedAccounts" }, entries: accounts.map((account) => ({ kind: "account", account, integration, level: "readWrite", exceptions: [] })) };
+  fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "claude-code", desktopControl: true }], grants: [grant] }));
+  const changes = changesOf();
+  const target = testEndpoint(scratch("commits-endpoint"));
+  const { lease } = scriptedLease(() => Effect.succeed(fixtureSite().executor));
+  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith(lease, new Map([[integration, fixtureRecipe]])), undefined, changes.follow, undefined, undefined, withStoredEvents);
+  await engine.announced;
+  closers.push(engine.stop);
+  return { ...changes, target, a, b };
+};
+
+type Engine = Awaited<ReturnType<typeof engineWith>>;
+
+const dialled = async (target: Endpoint, first: Uint8Array) => {
+  const duplex = await Effect.runPromise(dial(target).pipe(Effect.provide(Transport.layer)));
+  closers.push(async () => duplex.destroy());
+  await duplex.write(first);
+  return duplex;
+};
+
+const assistantAt = async (target: Endpoint, link: "confirms" | "silent" | "none") => {
+  const token = newFenceToken();
+  const control = link === "none" ? undefined : await dialled(target, fencePreface(token));
+  const data = await dialled(target, preface("mcp", "claude-code", installationServedAt(target), link === "none" ? undefined : token));
+  const tags: number[] = [];
+  let text = "";
+  let received = 0;
+  let ended = false;
+  const confirm = (tag: number, byte: number) => (link === "confirms" ? control?.write(controlFrame(tag, byte)).catch(() => undefined) : undefined);
+  void (async () => {
+    for await (const chunk of data.readable) {
+      const end = chunk.indexOf(endMarker);
+      const taken = end === -1 ? chunk : chunk.subarray(0, end);
+      text += new TextDecoder().decode(taken);
+      received += taken.length;
+      await confirm(controlTags.handed, received);
+      if (end !== -1) return;
+    }
+  })()
+    .catch(() => undefined)
+    .then(() => {
+      ended = true;
+      if (link === "confirms") control?.destroy();
+    });
+  void (async () => {
+    if (control !== undefined) for await (const { tag } of controlFrames(control.readable)) tags.push(tag);
+  })().catch(() => undefined);
+  let id = 0;
+  const reads = async (account: string) => {
+    id += 1;
+    await data.write(new TextEncoder().encode(requestLines(["tools/call", { name: "stored_event", arguments: { account } }]).replace(/"id":\d+/u, `"id":${100 + id}`)));
+    await until(async () => text.includes(`"id":${100 + id}`));
+  };
+  return { reads, tags, leaves: () => control?.destroy(), text: () => text, hasEnded: () => ended };
+};
+
+const closed = async ({ target, a, b }: Engine) => {
+  const { grant, revision } = decodeAccess(await callAction(target, "client access", { principal: assistant }));
+  return callAction(target, "client grant", { grant: { ...grant, entries: grant.entries.filter((entry) => entry.kind === "account" && entry.account === b) }, expectedRevision: revision, edit: { accepted: [], removed: [{ kind: "account", account: a, integration }] } });
+};
+
+const changes: ReadonlyArray<readonly [string, (engine: Engine) => Promise<unknown>]> = [
+  ["account pause", ({ target, a }) => callAction(target, "account pause", { account: a })],
+  ["account disconnect", ({ target, a }) => callAction(target, "account disconnect", { account: a })],
+  ["client grant", closed],
+];
+
+describe("a change that takes a stored event away from an open assistant", () => {
+  test("names nobody once the assistant took it, and leaves its connection open", async () => {
+    const seen = await Promise.all(
+      changes.map(async ([name, change]) => {
+        const engine = await engineWith(`taken-${name.replace(" ", "-")}`);
+        const session = await assistantAt(engine.target, "confirms");
+        await session.reads(engine.a);
+        const answer = await change(engine);
+        await session.reads(engine.b);
+        return { name, named: namedIn(answer), ended: session.hasEnded(), next: session.text().includes(`news of ${engine.b}`) };
+      }),
+    );
+    expect(seen).toEqual(changes.map(([name]) => ({ name, named: [], ended: false, next: true })));
+  });
+
+  test("names the assistant after its limit when nothing confirms, stops its command, and names it at once for every later change until the command is gone", async () => {
+    const seen = await Promise.all(
+      changes.map(async ([name, change]) => {
+        const engine = await engineWith(`silent-${name.replace(" ", "-")}`);
+        const session = await assistantAt(engine.target, "silent");
+        await session.reads(engine.a);
+        await session.reads(engine.b);
+        const first = await change(engine);
+        await until(async () => session.hasEnded() && session.tags.includes(controlTags.stop));
+        const from = performance.now();
+        const second = await callAction(engine.target, "account pause", { account: engine.b });
+        const atOnce = performance.now() - from < 5_000;
+        session.leaves();
+        await until(async () => namedIn(await callAction(engine.target, "account pause", { account: engine.b })).length === 0);
+        return { name, first: namedIn(first), second: namedIn(second), atOnce };
+      }),
+    );
+    expect(seen).toEqual(changes.map(([name]) => ({ name, first: [assistant], second: [assistant], atOnce: true })));
+  }, 60_000);
+
+  test("shows the saved grant and its new revision while the change still waits for the assistant", async () => {
+    const engine = await engineWith("access");
+    const session = await assistantAt(engine.target, "silent");
+    await session.reads(engine.a);
+    const access = async () => decodeAccess(await callAction(engine.target, "client access", { principal: assistant }));
+    const before = await access();
+    let answered = false;
+    const granting = closed(engine).then((answer) => {
+      answered = true;
+      return answer;
+    });
+    await until(async () => (await access()).revision !== before.revision);
+    const shown = { ...(await access()), answered };
+    session.leaves();
+    const saved = decodeAccess(await granting);
+    expect({ shown, accounts: shown.grant.entries.map((entry) => entry.kind === "account" && entry.account) }).toEqual({ shown: { grant: saved.grant, revision: saved.revision, answered: false }, accounts: [engine.b] });
+  }, 60_000);
+
+  test("holds back the deletion of the account's data until the assistant is done with it", async () => {
+    const engine = await engineWith("deleted");
+    const session = await assistantAt(engine.target, "silent");
+    await session.reads(engine.a);
+    const order: string[] = [];
+    const ended = (name: string) => () => void order.push(name);
+    const disconnecting = callAction(engine.target, "account disconnect", { account: engine.a }).then(ended("disconnected"));
+    await until(async () => decodeAccounts(await callAction(engine.target, "account list", {})).accounts.some(({ selector, state }) => selector === engine.a && state === "disconnected"));
+    const deleting = callAction(engine.target, "account delete-data", { account: engine.a, classes: ["mirror"] }).then(ended("deleted"));
+    for (let round = 0; round < 5; round += 1) await callAction(engine.target, "account list", {});
+    order.push("left");
+    session.leaves();
+    await Promise.all([disconnecting, deleting]);
+    expect(order[0]).toBe("left");
+  }, 60_000);
+
+  test("names an assistant in the answer to a deletion for as long as its command may still hand the account over", async () => {
+    const engine = await engineWith("deleted-later");
+    const session = await assistantAt(engine.target, "silent");
+    const erased = async (account: string) => namedIn(await callAction(engine.target, "account delete-data", { account, classes: ["mirror"] }));
+    for (const account of [engine.a, engine.b]) await session.reads(account);
+    for (const account of [engine.a, engine.b]) await callAction(engine.target, "account disconnect", { account });
+    const from = performance.now();
+    const held = await erased(engine.a);
+    const atOnce = performance.now() - from < 5_000;
+    session.leaves();
+    await until(async () => namedIn(await callAction(engine.target, "account disconnect", { account: engine.b })).length === 0);
+    expect({ held, atOnce, later: await erased(engine.b) }).toEqual({ held: [assistant], atOnce: true, later: [] });
+  }, 60_000);
+
+  test.each([
+    ["withdrawn", (engine: Engine) => engine.withdraw(fixtureRecipe)],
+    ["replaced", (engine: Engine) => engine.replace(described("Reads one conversation, repaired."))],
+  ])("asks the assistant to confirm when the recipe of the account is %s", async (label, change) => {
+    const engine = await engineWith(`recipe-${label}`);
+    const session = await assistantAt(engine.target, "silent");
+    await session.reads(engine.a);
+    const before = [...session.tags];
+    await change(engine);
+    await until(async () => session.tags.length > 0);
+    expect({ before, after: session.tags }).toEqual({ before: [], after: [controlTags.marker] });
+  });
+});
+
+describe("the undo of an assistant", () => {
+  test.each([
+    ["that is closed names nobody", "closed", []],
+    ["that confirms on both of its connections names nobody", "confirms", []],
+    ["with a connection without a control link names it", "none", [assistant]],
+  ] as const)("%s", async (_, link, wanted) => {
+    const engine = await engineWith(`undo-${link}`);
+    if (link !== "closed") for (let count = 0; count < 2; count += 1) await (await assistantAt(engine.target, link)).reads(engine.a);
+    expect(namedIn(await callAction(engine.target, "client undo", { client: "claude-code" }))).toEqual([...wanted]);
+  }, 60_000);
+});
