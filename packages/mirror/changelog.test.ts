@@ -1124,7 +1124,8 @@ describe("following an account", () => {
     expect(outcome).toEqual({ early: [1], late: [1, 2] });
   });
 
-  for (const [side, expected] of [["before", [2]], ["after", [1, 2]]] as const) {
+  const sides: ReadonlyArray<readonly ["before" | "after", Array<number>]> = [["before", [2]], ["after", [1, 2]]];
+  for (const [side, expected] of sides) {
     test(`a change right ${side} the first read is seen once and without a wait`, async () => {
       const entered = Deferred.makeUnsafe<void>();
       const go = Deferred.makeUnsafe<void>();
