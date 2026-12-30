@@ -69,7 +69,7 @@ describe("what a held answer leaves behind", () => {
         held("first", page.address, leading(login)),
         held("form", login, { ...leading(ticket), responseHeaders: [...leading(ticket).responseHeaders, { name: "set-cookie", value: "MoodleSession=invented-cookie" }] }, posted),
         held("back", "https://school.example/auth/return.php?ticket=invented-ticket", leading(page.address), posted),
-        { method: "Fetch.requestPaused", params: { requestId: "unreadable", request: posted, resourceType: 7 } },
+        { method: "Fetch.requestPaused", params: { requestId: "unreadable", request: { ...posted, url: 7 }, resourceType: "Image" } },
         taken,
       ];
       const { outcome, text, heard, calls, logged } = await attempted(data, frames);
@@ -99,20 +99,33 @@ describe("what a held answer leaves behind", () => {
   }, 40_000);
 });
 
-test("a decision that throws refuses its request, and the attempt goes on", async () => {
+test.each([
+  ["a page", "Document", "badAddress", ["Fetch.failRequest unjudged"]],
+  ["any other request", "Image", key, ["Fetch.failRequest unjudged", "Fetch.fulfillRequest key 200"]],
+] as const)("a decision that throws refuses %s, and ends the attempt for a page alone", async (_, type, expected, answered) => {
   await withData(async (data) => {
     const told: Told = { calls: [], heard: [], logged: [] };
-    const throwing = Object.create(Paused.prototype, { id: { value: "throws" }, at: { get: () => { throw new Error("invented"); } } }) as Paused;
-    const key1 = new Paused({ id: "key", method: "GET", type: "Document", workerScript: false, follows: false, status: 302, broke: undefined, at: "launch", leads: { to: "app", address: Redacted.make(key) } });
-    const { outcome, calls } = await attempted(data, [], {
+    const fails = () => {
+      throw new Error("invented");
+    };
+    const throwing = Object.create(Paused.prototype, { id: { value: "unjudged" }, type: { value: type }, at: { get: fails } }) as Paused;
+    const address = new Paused({ id: "key", method: "GET", type: "Document", workerScript: false, follows: false, status: 302, broke: undefined, at: "launch", leads: { to: "app", address: Redacted.make(key) } });
+    const { outcome } = await attempted(data, [], {
       instrument: (chrome) =>
         Effect.gen(function* () {
           const events = yield* PubSub.unbounded<Event>({ replay: 2 });
-          for (const params of [throwing, key1]) yield* PubSub.publish(events, { method: "Fetch.requestPaused", params });
+          for (const params of [throwing, address]) yield* PubSub.publish(events, { method: "Fetch.requestPaused", params });
           return { ...(yield* speaking(told, [])(chrome)), events: PubSub.subscribe(events) };
         }),
     });
-    expect({ outcome, unused: calls, decided: decided(told.calls) }).toEqual({ outcome: key, unused: [], decided: ["Fetch.failRequest throws", "Fetch.fulfillRequest key 200"] });
+    expect({ outcome, decided: decided(told.calls), left: foldersIn(data) }).toEqual({ outcome: expected, decided: [...answered], left: [] });
+  });
+}, 40_000);
+
+test("a page whose event nobody can decode ends the attempt", async () => {
+  await withData(async (data) => {
+    const { outcome, calls } = await attempted(data, [{ method: "Fetch.requestPaused", params: { requestId: "unjudged", resourceType: "Document" } }, taken]);
+    expect({ outcome, decided: decided(calls), left: foldersIn(data) }).toEqual({ outcome: "badAddress", decided: ["Fetch.failRequest unjudged"], left: [] });
   });
 }, 40_000);
 
