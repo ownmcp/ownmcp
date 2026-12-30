@@ -680,7 +680,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
               const { page } = ran.success;
               if (Option.isSome(paging) && page !== undefined && fits) {
                 const { store, rule } = paging.value;
-                const fill: PageFill = { page, entity: rule.entity, class: rule.class, scope: rule.scope(page.filter), rows: rule.rows(value), readAt, fenceEpoch: pageEpoch };
+                const fill: PageFill = { page, entity: rule.entity, digest: rule.digest, class: rule.class, scope: rule.scope(page.filter), rows: rule.rows(value), readAt, fenceEpoch: pageEpoch };
                 yield* Effect.ignore(fenced(tool, "read", () => store.paged(session.account, fill)));
               }
               return { value, observation: { source: "live", readAt, attribution, ...observedRows(binding, value) } } satisfies Dispatched;

@@ -343,6 +343,7 @@ export const answerPartsOf = ({ origins }: CompiledRecipe, { origin, declaration
   ...requestPartsOf(declaration),
   derived: derivedPartsOf(declaration, origins.get(origin)?.derived ?? {}),
   projection: declaration.projection,
+  ...(declaration.rows === undefined || declaration.rows.length === 0 ? {} : { rows: declaration.rows }),
 });
 
 const refusalAt = (path: Path, reason: string): Refusal => ({

@@ -299,6 +299,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const attribution = attributionOf(entity, context.subject);
     return {
       entity: name,
+      digest: answerDigest(recipe, operation),
       class: entity.class,
       scope: (filter) => (evidence.scope === "account" ? name : `${name}${canonicalJson(filter)}`),
       rows: (value) => {
