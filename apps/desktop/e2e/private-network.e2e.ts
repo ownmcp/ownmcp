@@ -211,6 +211,9 @@ for (const { label, state, on, next } of [
       await expect(again).toBeEnabled();
       await expect(again).toBeFocused();
       expect(await routeTurns(page)).toEqual([{ on }]);
+      await setRoute(page, { shown: inState(next) });
+      await expect(again).toHaveCount(0);
+      await expect(line).not.toContainText("still the same");
     });
 
     test("moves focus to the state when it takes the button away", async ({ page }) => {
@@ -276,6 +279,12 @@ test.describe("copying", () => {
   test("ends with the state it belongs to, and focus goes to the new state", async ({ page }) => {
     const { button, panel, state } = await open(page, { shown: inState("https_off") });
     await clipboard(page, true);
+    await button("Copy link").click();
+    await expect(button("Copied")).toBeVisible();
+    await setRoute(page, { shown: inState("needs_approval") });
+    await expect(state).toContainText("Tailscale waits for an approval");
+    await expect(button("Copy link")).toBeFocused();
+    await expect(panel.getByText("Paste the link in your browser.")).toHaveCount(0);
     await button("Copy link").click();
     await expect(button("Copied")).toBeVisible();
     await setRoute(page, { shown: inState("starting") });
