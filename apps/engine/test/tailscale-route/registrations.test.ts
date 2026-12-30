@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Grant, GrantSave, Level, Registration } from "@ownmcp/contracts/grant";
 import { authorize, type CurrentTool, type Resource } from "@ownmcp/core/grant";
 import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope } from "effect";
@@ -15,6 +16,7 @@ import { layerActionsFor } from "../../src/actions.ts";
 import { installationIn } from "../../src/clients/installation.ts";
 import { platformOf } from "../../src/engine.ts";
 import { Accounts, PlatformTools } from "../../src/admission.ts";
+import { DeviceActivity } from "../../src/device-activity.ts";
 import { fencedFor } from "../../src/policy.ts";
 import { type ActionCaller, actingAs, type Caller, closedGrant, freshGrant, owner, Principal, stdio, tailscale } from "../../src/profiles.ts";
 import { type RegistrationEntry, Registrations } from "../../src/registrations.ts";
@@ -23,6 +25,7 @@ import { ShellControl } from "../../src/supervised.ts";
 import { IssuerStore } from "../../src/tailscale-route/issuer/issuer.ts";
 import { closeRoutes, onEnd, registrations, within } from "./harness.ts";
 import { accessOf, binding, issuedBy, issuerAt, moving, nameOf, refreshOf, secrets } from "./issuer.ts";
+import { breakable } from "./served.ts";
 
 afterEach(closeRoutes);
 
@@ -35,6 +38,11 @@ const tools: ReadonlyArray<CurrentTool> = [{ name: "site_send", effect: "write",
 const inventory = Effect.succeed({ resources: [account, other], tools, unseen: [], absent: [], uninstalled: [] });
 
 const platform = Layer.mergeAll(accountsOf([account, other]), Layer.succeed(PlatformTools)({ current: Effect.succeed(tools) }));
+
+const eventually = async <A>(read: () => Promise<A>, expected: unknown) => {
+  for (const deadline = Date.now() + 5000; Date.now() < deadline && !Bun.deepEquals(await read(), expected); await Bun.sleep(5));
+  expect<unknown>(await read()).toEqual(expected);
+};
 
 const callerOf = (name: "A" | "B") => ({ _tag: "Registration", ...registrations[name] }) as const;
 
@@ -286,6 +294,67 @@ describe("the rights of a registration", () => {
     const now = clock.currentTimeMillisUnsafe();
     expect((await run(held.all)).map(({ registeredAt, usedAt, answeredAt }) => [now - registeredAt, now - (usedAt ?? 0), now - (answeredAt ?? 0)])).toEqual([[10_000, 5000, 0]]);
   });
+
+  test("the end of a sign-in moves with each rotation and is gone once its family is closed", async () => {
+    const { issuer, run, held, later, clock, rotated } = await engineAt();
+    const left = async () => (await run(held.all)).map(({ endsAt }) => (endsAt === undefined ? undefined : (endsAt - clock.currentTimeMillisUnsafe()) / 86_400_000));
+    const seen = [await left()];
+    later(86_400_000);
+    seen.push(await left());
+    await rotated("A");
+    seen.push(await left());
+    await run(issuer.close(registrations.A));
+    expect([...seen, await left()]).toEqual([[30], [29], [30], [undefined]]);
+  });
+
+  test("the first sign-in alone is in the activity of the device, under the name that the registration gave", async () => {
+    const { issuer, run, context, exchange, register, entry, later } = await engineAt();
+    const activity = Context.get(context, DeviceActivity);
+    const arrivals = async () => (await run(activity.attempts)).map(({ id: _id, at: _at, ...attempt }) => attempt);
+    const arrivalOf = (name: "A" | "B") => ({ by: { kind: "registration", ...registrations[name] }, action: "first sign-in", target: { clientId: registrations[name].clientId, name: nameOf(name) }, outcome: { kind: "signed_in" } });
+    await eventually(arrivals, [arrivalOf("A")]);
+    await run(register("B"));
+    const again = async (turn: number) => {
+      const { family, generation = 0 } = (await entry(registrations.A)) ?? {};
+      later(5000);
+      issuedBy(await run(issuer.start(exchange("A", { ...secrets("A", turn), family, generation, code: `secret-code-${turn}` }))));
+    };
+    await again(1);
+    await run(issuer.close(registrations.A));
+    await again(2);
+    issuedBy(await run(issuer.start(exchange("B"))));
+    await eventually(arrivals, [arrivalOf("B"), arrivalOf("A")]);
+  });
+
+  test("a first sign-in is in the activity when the store wrote it but its answer was lost", async () => {
+    let lose: CommitFailure | undefined;
+    const { issuer, run, context, exchange, register } = await engineAt({ commit: () => lose });
+    await run(register("B"));
+    lose = "after";
+    const answer = await run(Effect.flip(issuer.start(exchange("B"))));
+    lose = undefined;
+    expect(answer.refusal._tag).toBe("OutcomeUnknown");
+    await eventually(async () => (await run(Context.get(context, DeviceActivity).attempts)).map(({ target }) => target), (["B", "A"] as const).map((name) => ({ clientId: registrations[name].clientId, name: nameOf(name) })));
+  });
+
+  test("a first sign-in is in the activity after the next read when the read right after it failed", async () => {
+    const { state, fixture } = breakable();
+    const { issuer, run, context, exchange, register, held } = await engineAt(fixture);
+    await run(register("B"));
+    state.read = true;
+    issuedBy(await run(issuer.start(exchange("B"))));
+    delete state.read;
+    await run(held.all);
+    await eventually(async () => (await run(Context.get(context, DeviceActivity).attempts)).map(({ target }) => target), (["B", "A"] as const).map((name) => ({ clientId: registrations[name].clientId, name: nameOf(name) })));
+  });
+
+  test("a first sign-in is saved when the engine stops right after it", async () => {
+    const { issuer, run, exchange, register, file, stop } = await engineAt();
+    await run(register("B"));
+    issuedBy(await run(issuer.start(exchange("B"))));
+    await stop();
+    expect(fs.readFileSync(path.join(path.dirname(file), "activity.json"), "utf8")).toContain(nameOf("B"));
+  });
 });
 
 const known: ReadonlyArray<Known> = ["a", "b"].map((name, at) => ({ account: name, integration: "site", number: at + 1, placement: "device", state: "active" }));
@@ -299,7 +368,7 @@ const installed = Layer.succeed(Installed)({
   withoutAccounts: () => [],
 });
 
-const entryWith = (registration: Registration, desktopControl: boolean): RegistrationEntry => ({ registration, name: "Claude", registeredAt: 0, signedInAt: 0, usedAt: 0, answeredAt: 0, fenced: false, desktopControl, recording: false });
+const entryWith = (registration: Registration, desktopControl: boolean): RegistrationEntry => ({ registration, name: "Claude", registeredAt: 0, signedInAt: 0, endsAt: 0, usedAt: 0, answeredAt: 0, fenced: false, desktopControl, recording: false });
 
 const rightsOf = (level: Level, desktopControl: boolean) =>
   Layer.succeed(Registrations)({
@@ -336,8 +405,25 @@ describe("a registration at the device's actions", () => {
   test("sees the accounts of its grant and its own switch, and changes nothing while that switch is off", async () => {
     const own = { accounts: ["a"], foreign: "InputInvalid", connect: "GrantDenied", reclaim: "GrantDenied", detect: "GrantDenied", remove: "GrantDenied", routeShown: "GrantDenied", routeSwitched: "GrantDenied" };
     const epoch = DateTime.makeUnsafe(0);
-    const listed = (desktopControl: boolean) => ({ profiles: [], registrations: [{ ...registrations.A, name: "Claude", registeredAt: epoch, signedInAt: epoch, usedAt: epoch, desktopControl }] });
+    const listed = (desktopControl: boolean) => ({ profiles: [], registrations: [{ ...registrations.A, name: "Claude", registeredAt: epoch, signedInAt: epoch, endsAt: epoch, usedAt: epoch, desktopControl }] });
     expect({ off: await seen(callerOf("A"), rightsOf("readWrite", false)), on: await seen(callerOf("A"), rightsOf("readWrite", true)) }).toEqual({ off: { ...own, listed: listed(false), own: { state: "blocked", source: "group_off" } }, on: { ...own, listed: listed(true), own: { state: "available" } } });
+  });
+
+  test("the owner's list names why the registrations are absent, and a list of the profiles alone reads none", async () => {
+    const reasonOf = (error: CatalogError, profilesOnly: boolean) => {
+      const unread = Layer.succeed(Registrations)({ ...Registrations.defaultValue(), all: Effect.fail(error) });
+      const seams = Layer.mergeAll(layerNoPlatform, accountsOf([account, other]), installed, unread);
+      const shell = Layer.succeed(ShellControl)({ ...absentShell, autostart: Effect.succeed(false) });
+      const listed = Effect.flatMap(connected, (client) => client["client list"]({ profilesOnly }));
+      return Effect.runPromise(Effect.scoped(listed).pipe(Effect.provide(layerActionsFor(owner).pipe(Layer.provide(seams), Layer.provideMerge(shell))))).then(({ registrations: read, registrationsUnread }) => [read, registrationsUnread]);
+    };
+    const errors: ReadonlyArray<CatalogError> = [{ _tag: "StoreLocked", keyringLocked: true }, { _tag: "StoreLocked" }, { _tag: "StoreMissing", store: "registrations" }, { _tag: "StoreRefused", reason: "key_missing" }, { _tag: "StoreRefused", reason: "newer_version" }];
+    const [locked] = errors;
+    if (locked === undefined) throw new Error("No error to answer.");
+    expect({ reasons: await Promise.all(errors.map((error) => reasonOf(error, false))), profilesOnly: await reasonOf(locked, true) }).toEqual({
+      reasons: (["locked", "unknown", "lost", "lost", "unknown"] as const).map((reason) => [undefined, reason]),
+      profilesOnly: [undefined, undefined],
+    });
   });
 
   test("loses and regains a write with its level, while its switch stays off", async () => {

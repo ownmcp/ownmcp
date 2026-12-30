@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Principal } from "./grant.ts";
+import { NamedRegistration, Principal } from "./grant.ts";
 
 export const IntentId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/u));
 
@@ -65,7 +65,7 @@ export const JournalStart = Schema.Struct({ journalSince: Schema.optionalKey(Sch
 
 export type JournalStart = typeof JournalStart.Type;
 
-export const WritePage = Schema.Struct({ writes: Schema.Array(ListedWrite), cursor: Schema.NullOr(Schema.String), ...JournalStart.fields });
+export const WritePage = Schema.Struct({ writes: Schema.Array(ListedWrite), cursor: Schema.NullOr(Schema.String), registrations: Schema.optionalKey(Schema.Array(NamedRegistration)), ...JournalStart.fields });
 
 export type WritePage = typeof WritePage.Type;
 

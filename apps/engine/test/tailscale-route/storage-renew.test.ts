@@ -11,10 +11,10 @@ import { scratch } from "../harness.ts";
 import { fileCredentials, keyFile, servicesAt } from "../mirror-start.ts";
 import { enrolled, enrolmentOf, fixtureSite, integration, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../platform-engine.ts";
 import { gate, inRegistry } from "../registered-accounts.ts";
-import { closeRoutes, onEnd, until, within } from "./harness.ts";
+import { closeRoutes, issuer, onEnd, until, within } from "./harness.ts";
 import { moving } from "./issuer.ts";
 import { breakable, conversation, message, outcomeOf, read, type Served, servedAt, type ServedOptions } from "./served.ts";
-import { refusalOf } from "./sign-in.ts";
+import { metadata, refusalOf } from "./sign-in.ts";
 import { allReady, answered, type Asked, checked, refusalIn, renewal, statesOf } from "./storage-answers.ts";
 
 afterEach(closeRoutes);
@@ -51,6 +51,8 @@ const made = async () => {
 };
 
 let signedIn: ReturnType<typeof made> | undefined;
+
+const arrival = (clientId: string) => ({ by: { kind: "registration", issuer, clientId }, action: "first sign-in", target: { clientId, name: metadata.client_name }, outcome: { kind: "signed_in" } }) as const;
 
 const world = async (root = scratch("renewal")) => {
   const A = await (signedIn ??= made());
@@ -222,7 +224,7 @@ describe("a lost store of the registrations", () => {
       listed: [B.id],
       first: { bearer: 200, states: withRegistrations, renewed: [["registrations", at]] },
       later: { former: 401, bearer: 200, renewed: [["registrations", at]] },
-      activity: [{ by: { kind: "owner", face: null }, action: "storage renew", target: "registrations", outcome: { kind: "renewed" } }],
+      activity: [arrival(B.id), { by: { kind: "owner", face: null }, action: "storage renew", target: "registrations", outcome: { kind: "renewed" } }, arrival(A.id)],
       marker: true,
       aside: old === "none" ? [] : [old],
     });

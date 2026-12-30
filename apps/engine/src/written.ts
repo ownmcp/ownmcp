@@ -5,6 +5,7 @@ import { DateTime, Effect } from "effect";
 import { Installed } from "./accounts.ts";
 import { WriteHistory, WriteJournal } from "./admission.ts";
 import { Principal } from "./profiles.ts";
+import { Registrations } from "./registrations.ts";
 import { unknownAccount } from "./settings-actions.ts";
 
 const pageLength = 20;
@@ -26,6 +27,7 @@ export const listWrites = ({ account, limit = pageLength, cursor }: WriteList) =
         settledAt: settledAt === null ? null : DateTime.makeUnsafe(settledAt),
       })),
       cursor: page.cursor,
+      ...(yield* (yield* Registrations).named),
       ...(yield* startOf(yield* WriteJournal)),
     };
     return shown;

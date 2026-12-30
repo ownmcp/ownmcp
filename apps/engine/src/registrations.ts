@@ -1,17 +1,19 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Grant, GrantAccess, GrantSave, Registration } from "@ownmcp/contracts/grant";
+import type { Grant, GrantAccess, GrantSave, NamedRegistration, Registration } from "@ownmcp/contracts/grant";
 import { Context, Effect, Layer, Option, type Scope, Stream } from "effect";
 import type { Inventory } from "./accounts.ts";
+import { DeviceActivity } from "./device-activity.ts";
 import { AuthorityGate } from "./gate.ts";
 import { accessOf, closedConnection, closedGrant, type Connection, regrantOf, tailscale, unknownPrincipal } from "./profiles.ts";
 import { type Issuer, IssuerStore, type IssuerUnavailable } from "./tailscale-route/issuer/issuer.ts";
 import type { Registered, Rights } from "./tailscale-route/issuer/rows.ts";
 import { during, idleTurn, type Turn } from "./turn.ts";
 
-export type RegistrationEntry = Pick<Registered, "registration" | "name" | "registeredAt" | "signedInAt" | "usedAt" | "answeredAt" | "fenced"> & Pick<Rights, "desktopControl" | "recording">;
+export type RegistrationEntry = Pick<Registered, "registration" | "name" | "registeredAt" | "signedInAt" | "endsAt" | "usedAt" | "answeredAt" | "fenced"> & Pick<Rights, "desktopControl" | "recording">;
 
 export type Registrations = {
   readonly all: Effect.Effect<ReadonlyArray<RegistrationEntry>, CatalogError>;
+  readonly named: Effect.Effect<{ readonly registrations?: ReadonlyArray<NamedRegistration> }>;
   readonly find: (registration: Registration) => Effect.Effect<Option.Option<RegistrationEntry>>;
   readonly switches: (registration: Registration) => Stream.Stream<Pick<Rights, "desktopControl">>;
   readonly connectionOf: (registration: Registration) => Effect.Effect<Connection>;
@@ -27,8 +29,8 @@ export type Registrations = {
 
 const desktopControlRefused: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "This version keeps desktop control off for an assistant on the private network." }], paths: ["/desktopControl"] };
 
-const entryOf = ({ registration, name, registeredAt, signedInAt, usedAt, answeredAt, fenced, rights }: Registered): Option.Option<RegistrationEntry> =>
-  Option.map(Option.fromUndefinedOr(rights), ({ desktopControl, recording }) => ({ registration, name, registeredAt, signedInAt, usedAt, answeredAt, fenced, desktopControl, recording }));
+const entryOf = ({ registration, name, registeredAt, signedInAt, endsAt, usedAt, answeredAt, fenced, rights }: Registered): Option.Option<RegistrationEntry> =>
+  Option.map(Option.fromUndefinedOr(rights), ({ desktopControl, recording }) => ({ registration, name, registeredAt, signedInAt, endsAt, usedAt, answeredAt, fenced, desktopControl, recording }));
 
 const make = (issuer: Issuer, gate: AuthorityGate): Effect.Effect<Registrations, never, Scope.Scope> => {
   const known = <A>(registration: Registration, found: Option.Option<A>) => Option.match(found, { onNone: () => Effect.fail(unknownPrincipal(tailscale(registration))), onSome: Effect.succeed });
@@ -48,6 +50,7 @@ const make = (issuer: Issuer, gate: AuthorityGate): Effect.Effect<Registrations,
     );
   const registrations: Registrations = {
     all: Effect.mapBoth(issuer.registered, { onFailure: ({ refusal }) => refusal, onSuccess: (registered) => registered.flatMap((held) => Option.toArray(entryOf(held))) }),
+    named: Effect.map(issuer.names, Option.match({ onNone: () => ({}), onSome: (registrations) => ({ registrations }) })),
     find: (registration) => Effect.sync(() => Option.flatMap(issuer.held(registration), entryOf)),
     switches: (registration) =>
       Stream.map(issuer.changes(registration), (held) => ({ desktopControl: Option.exists(held, ({ fenced, rights }) => !fenced && rights?.desktopControl === true) })).pipe(Stream.changes),
@@ -74,6 +77,7 @@ const noRegistration = (registration: Registration) => Effect.fail(unknownPrinci
 export const Registrations = Context.Reference<Registrations>("ownmcp/engine/Registrations", {
   defaultValue: () => ({
     all: Effect.succeed([]),
+    named: Effect.succeed({ registrations: [] }),
     find: () => Effect.succeedNone,
     switches: () => Stream.make({ desktopControl: false }),
     connectionOf: () => Effect.succeed(closedConnection),
@@ -91,5 +95,16 @@ export const Registrations = Context.Reference<Registrations>("ownmcp/engine/Reg
 export const layerRegistrations = Layer.effect(Registrations)(
   Effect.gen(function* () {
     return yield* make(yield* IssuerStore, yield* AuthorityGate);
+  }),
+);
+
+export const layerArrivals = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const issuer = yield* IssuerStore;
+    const { noted } = yield* DeviceActivity;
+    const lifetime = yield* Effect.scope;
+    yield* issuer.onArrival(({ name, ...registration }) =>
+      Effect.asVoid(Effect.forkIn(noted({ kind: "registration", ...registration }, { action: "first sign-in", target: { clientId: registration.clientId, name }, outcome: { kind: "signed_in" } }), lifetime, { uninterruptible: true })),
+    );
   }),
 );
