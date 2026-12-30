@@ -115,10 +115,10 @@ export const makeAuthority = (opens: Opens): EventAuthority => {
     }
   };
 
-  const fenced = (lost: ReadonlyArray<Entry>): Effect.Effect<Unconfirmed> =>
+  const fenced = (lost: ReadonlyArray<Entry>, fences: ReadonlyArray<Effect.Effect<void>>): Effect.Effect<Unconfirmed> =>
     Effect.scoped(
       Effect.gen(function* () {
-        for (const entry of lost) yield* Effect.forkScoped(entry.carrier.fence(entry));
+        for (const fence of fences) yield* Effect.forkScoped(fence);
         const each = Effect.forEach(lost, ({ ended, carrier }) => Effect.raceFirst(Deferred.await(ended), Deferred.await(carrier.lost)), { concurrency: "unbounded", discard: true });
         yield* Effect.timeoutOption(each, confirmWithin);
         const left = lost.filter(({ lives }) => lives());
@@ -133,7 +133,8 @@ export const makeAuthority = (opens: Opens): EventAuthority => {
     Effect.gen(function* () {
       const lost = [...entries].filter((entry) => affected.some((each) => isLost(entry, each)));
       if (lost.length === 0) return;
-      const fence = yield* Effect.forkDetach(fenced(lost));
+      const fences = lost.map((entry) => entry.carrier.fence(entry));
+      const fence = yield* Effect.forkDetach(fenced(lost, fences));
       const open = { affected, fence };
       fencing.add(open);
       fence.addObserver(() => void fencing.delete(open));

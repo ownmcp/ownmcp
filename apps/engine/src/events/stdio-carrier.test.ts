@@ -54,18 +54,19 @@ const undo = (authority: ReturnType<typeof makeAuthority>) => confirmed(authorit
 
 describe("the end of an open connection whose control link has not come yet", () => {
   test.each([
-    ["names the assistant at once while the undo waits for it, and in each later undo until the link can no longer come", true, { first: [codex], second: [codex], later: [] }],
-    ["names nobody when no undo waited for it", false, { first: [], second: [], later: [] }],
-  ])("%s", (_, isOpenAtUndo, wanted) =>
+    ["names the assistant at once while the undo waits for it, and in each later undo until the link can no longer come", "waiting", { first: [codex], second: [codex], later: [] }],
+    ["names the assistant when it comes in the moment after the undo was saved", "saved", { first: [codex], second: [codex], later: [] }],
+    ["names nobody when no undo waited for it", "before", { first: [], second: [], later: [] }],
+  ] as const)("%s", (_, end, wanted) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const authority = makeAuthority(() => false);
         const connected = yield* Scope.make();
         const paired = yield* Scope.provide(makePairs().data(newFenceToken()), connected);
         yield* Scope.provide(stdioCarrier(authority, codex, paired, { forceEnd: Effect.void }), connected);
-        if (!isOpenAtUndo) yield* Scope.close(connected, Exit.void);
-        const undoing = yield* Effect.forkDetach(undo(authority));
-        yield* settled;
+        if (end === "before") yield* Scope.close(connected, Exit.void);
+        const undoing = yield* Effect.forkDetach(undo(authority), { startImmediately: true });
+        if (end === "waiting") yield* settled;
         yield* Scope.close(connected, Exit.void);
         const first = (yield* Fiber.join(undoing)).unconfirmed;
         const second = (yield* undo(authority)).unconfirmed;
