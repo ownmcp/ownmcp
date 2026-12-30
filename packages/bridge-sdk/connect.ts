@@ -3,7 +3,7 @@ import type { ChatError } from "effect/chat";
 import { type ChangeKind, ChangeKind as AnyChangeKind, ChatOperation } from "./capabilities.ts";
 import { type HistoryAnswer, type HistoryRequest, HistoryRequestId, More } from "./history.ts";
 import { Alias, Coverage, MessageId, OccurrenceId, Person, PersonId, Position, ThreadAddress, ThreadKind, ThreadParent } from "./identity.ts";
-import { Attachment, type Download, type DownloadRequest, type DownloadStopped } from "./media.ts";
+import { BridgeAttachment, type Download, type DownloadRequest, type DownloadStopped } from "./media.ts";
 import { EditedContent, Message } from "./message.ts";
 import { type DeleteRequest, type EditRequest, Posted, type PostRequest, PostUpdate, type WriteOutcome, WriteRequestId } from "./post.ts";
 import type { SessionStoreError } from "./session-store.ts";
@@ -44,7 +44,7 @@ export const Change = Schema.TaggedUnion({
   ThreadCleared: { ...emptied, keepsStarred: Schema.optionalKey(Schema.Literal(true)) },
   ThreadDeleted: emptied,
   PersonUpdated: { ...happened, person: Person },
-  RowObserved: { ...happened, entity: Id, key: Id, row: Schema.Json, attachments: Schema.optionalKey(Schema.Array(Attachment)) },
+  RowObserved: { ...happened, entity: Id, key: Id, row: Schema.Json, attachments: Schema.optionalKey(Schema.Array(BridgeAttachment)) },
   RowRemoved: { ...happened, entity: Id, key: Id },
 } satisfies Record<ChangeKind, Schema.Struct.Fields>).annotate({ identifier: "Change" });
 
