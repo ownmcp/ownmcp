@@ -5,17 +5,21 @@ import { Registration } from "@ownmcp.dev/contracts/grant";
 import { classOf } from "@ownmcp.dev/core/log";
 import { mcpPath } from "@ownmcp.dev/front/server";
 import { type CredentialRef, credentialId, Credentials, layerFor, removedWith } from "@ownmcp.dev/mirror/credential";
-import { Cause, Console, Deferred, Effect, Layer, Result, Schema } from "effect";
+import { Cause, Console, Deferred, Effect, Layer, Option, Result, Schema } from "effect";
 import { Command, Argument, Flag } from "effect/cli";
+import { callAt } from "./cli.ts";
 import { described, type RouteDriver } from "./daemon.ts";
 import { dataDirectory, type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
 import { engineFence } from "./fence-file.ts";
 import { probeTools } from "./probe-projection.ts";
 import { openStandIn } from "./probe-stand-in.ts";
-import { ShellControl, SupervisorChannel } from "./supervised.ts";
+import { ShellControl, SupervisorChannel, underSupervisor } from "./supervised.ts";
 import { system } from "./system.ts";
 import type { Owner } from "./tailscale-route/issuer/binding.ts";
 import { IssuerStore } from "./tailscale-route/issuer/issuer.ts";
+import { serveDriver } from "./tailscale-route/serve/driver.ts";
+import { ServeHost } from "./tailscale-route/serve/host.ts";
+import type { RouteDriven } from "./tailscale-route/serve/switch.ts";
 import type { EngineTool, Toolbox } from "./tools.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 
@@ -67,6 +71,19 @@ const ownFolder = (given: string) =>
 
 const nameOf = (folder: string) => `probe-${createHash("sha256").update(folder).digest("hex").slice(0, 16)}`;
 
+const targetOf = (folder: string): Endpoint => (system === "win32" ? pipeOf(`ownmcp-${nameOf(folder)}`, currentUserSid()) : socketIn(folder));
+
+const noRun = refused("No run of this probe answers over this folder. Start one, or name the folder of a probe that runs.");
+
+export const callProbe = (given: string) =>
+  callAt(
+    Effect.suspend(() => {
+      const folder = realOf(path.resolve(given));
+      return fs.existsSync(noteIn(folder)) ? Effect.succeed(targetOf(folder)) : noRun;
+    }),
+    noRun,
+  );
+
 const accountPrefix = (folder: string) => `${nameOf(folder)}.`;
 
 const ownKeys = (folder: string) => (credentials: Credentials["Service"]): Credentials["Service"] => {
@@ -111,7 +128,13 @@ export type IssuerRun = {
   readonly target: Endpoint;
   readonly credentials: Layer.Layer<Credentials>;
   readonly tools: (toolbox: Toolbox) => ReadonlyArray<EngineTool>;
-  readonly route: RouteDriver;
+  readonly route: RouteDriver<IssuerStore | RouteDriven>;
+};
+
+const serving = <E, R>(daemon: Effect.Effect<void, E, R>, supervised: boolean) => {
+  const probe = Effect.provideServiceEffect(daemon, ServeHost, Effect.map(ServeHost, (host) => ({ ...host, isMeasured: true, needsApp: supervised })));
+  if (supervised) return underSupervisor(probe);
+  return probe.pipe(Effect.provideService(ShellControl, shell), Effect.provideService(SupervisorChannel, { announce: (endpoint) => emit({ name: "issuer", endpoint }), ended: endOfInput }));
 };
 
 export const probeIssuer = <E, R>(run: (issuer: IssuerRun) => Effect.Effect<void, E, R>) =>
@@ -119,19 +142,27 @@ export const probeIssuer = <E, R>(run: (issuer: IssuerRun) => Effect.Effect<void
     "issuer",
     {
       folder: Argument.String("folder"),
-      port: Flag.Int("port").pipe(Flag.withDescription("Loopback port of the stand-in for Tailscale. A free one without it."), Flag.withDefault(0)),
-      host: Flag.String("host").pipe(Flag.withDescription("Name of the device in the address, <device>.<tailnet>.ts.net, with its port."), Flag.withDefault(defaultHost)),
+      port: Flag.Int("port").pipe(Flag.withDescription("Loopback port of the stand-in for Tailscale. A free one without it."), Flag.optional),
+      host: Flag.String("host").pipe(Flag.withDescription("Name of the device in the address, <device>.<tailnet>.ts.net, with its port."), Flag.optional),
       forget: Flag.Boolean("forget").pipe(Flag.withDescription("Removes the keys that earlier runs over this folder made, and ends."), Flag.withDefault(false)),
+      serve: Flag.Boolean("serve").pipe(Flag.withDescription("Runs the route over the Tailscale of this device, also on a system for which no version offers it. The switch is off in a new folder, and the folder keeps it."), Flag.withDefault(false)),
+      supervised: Flag.Boolean("supervised").pipe(Flag.withDescription("Runs under the desktop app as the daemon does. Goes with --serve."), Flag.withDefault(false)),
     },
-    ({ folder: given, port, host: named, forget }) =>
+    ({ folder: given, port: asked, host: named, forget, serve, supervised }) =>
       Effect.gen(function* () {
-        const { host, origin } = yield* addressOf(named);
+        if (serve && (Option.isSome(asked) || Option.isSome(named))) return yield* refused("--port and --host belong to the stand-in for Tailscale, so --serve takes neither.");
+        if (supervised && !serve) return yield* refused("--supervised goes with --serve.");
+        const { host, origin } = yield* addressOf(Option.getOrElse(named, () => defaultHost));
+        const port = Option.getOrElse(asked, () => 0);
         if (port < 0 || port > 65_535) return yield* refused("--port takes a number of 0 to 65535.");
         const folder = yield* ownFolder(given);
         if (forget) return yield* Effect.provide(forgotten(folder), layerFor());
+        const target = targetOf(folder);
+        const credentials = Layer.effect(Credentials)(Effect.map(Credentials, ownKeys(folder))).pipe(Layer.provide(layerFor()));
+        const issuer = { folder, target, credentials, tools: probeTools };
+        if (serve) return yield* serving(run({ ...issuer, route: serveDriver }), supervised);
         const owner: Owner = { device: "probe-device", node: "probe-node", user: "probe-user", login: "probe@example.com", issuer: origin };
         const prefix = randomBytes(16).toString("hex");
-        const target = system === "win32" ? pipeOf(`ownmcp-${nameOf(folder)}`, currentUserSid()) : socketIn(folder);
         const closed = yield* Deferred.make<never, ProbeRefused>();
         const route: RouteDriver = (open) =>
           Effect.gen(function* () {
@@ -155,9 +186,8 @@ export const probeIssuer = <E, R>(run: (issuer: IssuerRun) => Effect.Effect<void
               return Cause.hasInterruptsOnly(cause) ? Effect.void : Deferred.fail(closed, error instanceof ProbeRefused ? error : refused(`The route does not open: ${classOf(error)}`));
             }),
           );
-        const credentials = Layer.effect(Credentials)(Effect.map(Credentials, ownKeys(folder))).pipe(Layer.provide(layerFor()));
         const over = Effect.raceFirst(endOfInput, Effect.ignore(Deferred.await(closed)));
-        yield* run({ folder, target, credentials, tools: probeTools, route }).pipe(Effect.provideService(ShellControl, shell), Effect.provideService(SupervisorChannel, { announce: () => Effect.void, ended: over }));
+        yield* run({ ...issuer, route }).pipe(Effect.provideService(ShellControl, shell), Effect.provideService(SupervisorChannel, { announce: () => Effect.void, ended: over }));
         if (yield* Deferred.isDone(closed)) return yield* Deferred.await(closed);
       }),
   );
