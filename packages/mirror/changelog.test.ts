@@ -294,6 +294,21 @@ describe("what a reader of the log gets", () => {
     expect(outcome).toEqual({ first: ["1 stream/o1 applied m1 event"], second: ["2 updated m1 page"] });
   });
 
+  test("an occurrence carries the time of its arrival, and an update the time of its page", async () => {
+    const outcome = await onLog(({ mirror, read: reading }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(2_000);
+        yield* mirror.commit(batch([event("o1", "event", { at: 1_033 })]));
+        const times = (after: number) => Effect.map(changes(reading, { after, limit: 10 }), ({ items }) => items.map((item) => (item._tag === "gap" ? item._tag : [item._tag, item.time])));
+        const first = yield* times(0);
+        yield* mirror.put(read(1_500, "page"));
+        yield* mirror.commit(batch([event("o2", "older", { at: 1_400 })]));
+        return { first, all: yield* times(0) };
+      }),
+    );
+    expect(outcome).toEqual({ first: [["event", 1_033]], all: [["event", 1_033], ["updated", 1_500], ["event", 1_400]] });
+  });
+
   test("a reader with a limit of one, and one whose kinds match nothing for 1,000 changes, get each change once from the number in the answer", async () => {
     const outcome = await onLog(({ mirror, read: reading }) =>
       Effect.gen(function* () {
@@ -1009,7 +1024,7 @@ describe("a long log", () => {
             Effect.gen(function* () {
               yield* sql.unsafe("DROP TRIGGER scope_version_insert");
               yield* sql.unsafe("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200000) INSERT INTO entity (kind, id, scope, class, read_at, attribution, body, body_bytes, revision, seq) SELECT 'message', printf('%06d', i), 'granted', 'log', 1, '{\"author\":null}', 'b', 1, 1, i FROM n");
-              yield* sql.unsafe("INSERT INTO change_occurrence (seq, source, occurrence, kind, id, removed, body, projection) SELECT seq, 'stream', id, kind, id, 0, body, 'applied' FROM entity WHERE seq % 2 = 0");
+              yield* sql.unsafe("INSERT INTO change_occurrence (seq, source, occurrence, arrived_at, kind, id, removed, body, projection) SELECT seq, 'stream', id, 1, kind, id, 0, body, 'applied' FROM entity WHERE seq % 2 = 0");
               yield* sql`UPDATE change_log SET sequence = 200000`;
             }),
           );

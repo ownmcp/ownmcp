@@ -64,8 +64,8 @@ export interface EntityItem extends Entity {
 }
 
 export type ChangeItem =
-  | ({ readonly _tag: "event"; readonly source: string; readonly occurrence: string; readonly projection: Projection } & EntityItem)
-  | ({ readonly _tag: "updated" } & EntityItem)
+  | ({ readonly _tag: "event"; readonly source: string; readonly occurrence: string; readonly projection: Projection; readonly time: number } & EntityItem)
+  | ({ readonly _tag: "updated"; readonly time: number } & EntityItem)
   | ({ readonly _tag: "gap"; readonly sequence: number; readonly source: string } & SourceGap);
 
 export interface Changes {
@@ -98,8 +98,6 @@ export interface Known {
   readonly sourceEpoch: string | null;
   readonly sourceRevision: number | null;
 }
-
-export type Origin = SourceRevision & { readonly source: string };
 
 export interface Shown {
   readonly kind: string;
@@ -232,8 +230,8 @@ export const makeCommit = <Row extends Known>(sql: SqlClient.SqlClient, numbers:
       if (outcome === "contradicted" && row !== undefined) yield* rows.contradicted(row);
       if (occurrence !== undefined) {
         const gone = change.removed || (known !== undefined && known.removedAt !== null && !written);
-        yield* sql`INSERT INTO change_occurrence (seq, source, occurrence, kind, id, removed, body, digest, projection)
-          VALUES (${taken}, ${source}, ${occurrence}, ${kind}, ${id}, ${change.removed ? 1 : 0}, ${gone ? null : change.body}, ${gone ? null : (change.digest ?? null)}, ${projection})`;
+        yield* sql`INSERT INTO change_occurrence (seq, source, occurrence, arrived_at, kind, id, removed, body, digest, projection)
+          VALUES (${taken}, ${source}, ${occurrence}, ${change.arrivedAt}, ${kind}, ${id}, ${change.removed ? 1 : 0}, ${gone ? null : change.body}, ${gone ? null : (change.digest ?? null)}, ${projection})`;
       }
       return projection;
     });
@@ -286,18 +284,18 @@ export const changes = (
     Effect.gen(function* () {
       const now = yield* head(read);
       const last = Math.max(after, Math.min(through ?? now.sequence, now.sequence));
-      const events = yield* read<EntityRow & { readonly source: string; readonly occurrence: string; readonly projection: Projection }>`
-        SELECT seq AS sequence, source, occurrence, kind, id, removed, body, digest, projection FROM change_occurrence WHERE seq > ${after} AND seq <= ${last} ORDER BY seq LIMIT ${limit}`;
+      const events = yield* read<EntityRow & { readonly source: string; readonly occurrence: string; readonly projection: Projection; readonly time: number }>`
+        SELECT seq AS sequence, source, occurrence, arrived_at AS time, kind, id, removed, body, digest, projection FROM change_occurrence WHERE seq > ${after} AND seq <= ${last} ORDER BY seq LIMIT ${limit}`;
       const gaps = yield* read<Omit<SourceGap, "kinds"> & { readonly sequence: number; readonly source: string; readonly kinds: string }>`
         SELECT seq AS sequence, source, scope, epoch, start, end, noticed_at AS noticedAt, kinds FROM change_gap WHERE seq > ${after} AND seq <= ${last} ORDER BY seq LIMIT ${limit}`;
-      const updated = yield* read<EntityRow>`
-        SELECT seq AS sequence, kind, id, removed_at IS NOT NULL AS removed, body, digest FROM entity WHERE seq > 0 AND seq > ${after} AND seq <= ${last} ORDER BY seq LIMIT ${limit}`;
+      const updated = yield* read<EntityRow & { readonly time: number }>`
+        SELECT seq AS sequence, revision AS time, kind, id, removed_at IS NOT NULL AS removed, body, digest FROM entity WHERE seq > 0 AND seq > ${after} AND seq <= ${last} ORDER BY seq LIMIT ${limit}`;
       const examined = Math.min(...[events, gaps, updated].map((side) => (side.length < limit ? last : (side.at(-1)?.sequence ?? after))));
       const own = new Set(events.map(({ sequence }) => sequence));
       const open = among(kinds);
       const found: ReadonlyArray<ChangeItem> = [
-        ...events.filter(({ kind }) => open(kind)).map(({ source, occurrence, projection, ...row }): ChangeItem => ({ _tag: "event", source, occurrence, projection, ...itemOf(row) })),
-        ...updated.filter(({ sequence, kind }) => !own.has(sequence) && open(kind)).map((row): ChangeItem => ({ _tag: "updated", ...itemOf(row) })),
+        ...events.filter(({ kind }) => open(kind)).map(({ source, occurrence, projection, time, ...row }): ChangeItem => ({ _tag: "event", source, occurrence, projection, time, ...itemOf(row) })),
+        ...updated.filter(({ sequence, kind }) => !own.has(sequence) && open(kind)).map(({ time, ...row }): ChangeItem => ({ _tag: "updated", time, ...itemOf(row) })),
         ...gaps.flatMap((gap): ReadonlyArray<ChangeItem> => {
           const named: ReadonlyArray<string> = JSON.parse(gap.kinds);
           return named.some(open) ? [{ _tag: "gap", ...gap, kinds: named }] : [];
