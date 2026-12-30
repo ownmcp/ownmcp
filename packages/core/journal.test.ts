@@ -308,7 +308,7 @@ describe("write identity", () => {
     );
   });
 
-  test("repeatOf naming a claimed, in-flight or maybe_committed write refuses with no claim or debit, and names a settled one", async () => {
+  test("repeatOf naming a claimed, in-flight or maybe_committed write refuses as open with no claim or debit, names a settled one, and is invalid for a released one", async () => {
     await scratch((file) =>
       runAt(
         withJournal(
@@ -324,11 +324,14 @@ describe("write identity", () => {
               const inFlight = yield* refused();
               yield* journal.settle(original.claim.id, { outcome: "maybe_committed" }, "outcomeUnknown");
               const unknown = yield* refused();
-              expect({ pending, inFlight, unknown }).toEqual({ pending: "RepeatInvalid", inFlight: "RepeatInvalid", unknown: "RepeatInvalid" });
+              expect({ pending, inFlight, unknown }).toEqual({ pending: "RepeatOpen", inFlight: "RepeatOpen", unknown: "RepeatOpen" });
               expect((yield* journal.claims).map(({ id }) => id)).toEqual([original.claim.id]);
               expect(yield* journal.balances("account-a", budget, names)).toMatchObject({ class: { spent: 1 }, day: { spent: 1 } });
               yield* journal.settle(original.claim.id, { outcome: "committed" }, "succeeded");
               expect(yield* journal.admit(budget, repeat)).toMatchObject({ _tag: "Claimed", claim: { repeatOf: original.claim.id } });
+              const unsent = yield* journal.admit(budget, writeOf({ identity: "identity-2" }));
+              yield* journal.release(unsent.claim.id, "sessionLost");
+              expect(yield* Effect.flip(journal.admit(budget, writeOf({ identity: "identity-2", repeatOf: unsent.claim.id })))).toMatchObject({ _tag: "RepeatInvalid" });
             }),
           fresh,
         ),

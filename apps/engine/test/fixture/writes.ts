@@ -161,7 +161,7 @@ describe("writes of a signed-in account through its Chrome", () => {
     expect(seen).toEqual({ attempt: expect.any(String), same: { result: earlier, requests: {} }, other: { result: { id: "c-1-m5" }, sends: 1 }, applied: 2, down: earlier, starts: 0 });
   }, 120_000);
 
-  test("after a kill and a start with the accounts in another order, each account finds its own write, and only the finished one can be repeated", async () => {
+  test("after a kill and a start with the accounts in another order, each account finds its own write, and a repeat of the open one sends nothing", async () => {
     const seen = await composedBehindFront({ accounts: ["a", "b"], killable: true }, async ({ call, sent, site, restart }, front) => {
       const done = await call("send_message", { ...hello, intentId: "i-1" });
       const held = heldOnce(sends);
@@ -180,7 +180,7 @@ describe("writes of a signed-in account through its Chrome", () => {
     });
     expect(seen).toEqual({
       states: { a: "committed", b: "maybe_committed" },
-      refused: { answers: ["InputInvalid", "InputInvalid"], requests: {} },
+      refused: { answers: ["InputInvalid", "AttemptOpen"], requests: {} },
       repeat: { result: { id: "c-1-m5" }, sends: 1 },
       a: ["hello", "hello"],
       b: ["cut"],

@@ -179,6 +179,7 @@ const texts: Texts = {
   AnswerUnreadable: () => "OwnMCP could not read the answer. It may have been updated while it was open, so quit OwnMCP and open it again.",
   DeviceBusy: (_, { again }) => `OwnMCP is still busy with earlier requests for your account. ${again}`,
   AttemptRejected: (_, { again }) => `Your earlier try was refused, so OwnMCP did not repeat it. ${again}`,
+  AttemptOpen: () => "Your earlier try may have arrived, so OwnMCP sent nothing now. Check on the site first, and run this tool again only if your change is missing.",
   UpstreamChanged: (_, { again, look }) => (look === undefined ? `OwnMCP could not read the answer, and updating OwnMCP can help if this stays. ${again}` : `OwnMCP could not read the answer from the site. ${look}`),
   Redirected: (_, { again, look }) => `The site sent OwnMCP to another page without giving an answer. ${look ?? again}`,
   SignedOut: () => "Your account is signed out right now. Sign in to your account so this tool works again.",
@@ -230,7 +231,7 @@ const textOf = <T extends Tag>(error: Member<T>, place: Place, shown: ReadonlyAr
 
 export const failureText = (error: CatalogError, place: Place, shown: ReadonlyArray<string> = []) => [place.failed, textOf(error, place, shown)].filter((part) => part !== "").join(" ");
 
-const unclear: ReadonlySet<Tag> = new Set(["OutcomeUnknown", "UpstreamChanged", "Redirected", "ResultTooLarge"]);
+const unclear: ReadonlySet<Tag> = new Set(["OutcomeUnknown", "AttemptOpen", "UpstreamChanged", "Redirected", "ResultTooLarge"]);
 
 export const mayHaveArrived = (error: CatalogError) => unclear.has(error._tag) || (error._tag === "InputInvalid" && error.reason === "intentConflict");
 
