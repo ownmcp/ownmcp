@@ -610,7 +610,9 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             const invisible = reading === undefined ? Option.none() : yield* Effect.option(Deferred.await(reading));
             yield* Option.match(invisible, { onSome: (chrome) => Effect.andThen(chrome.idle, chrome.end), onNone: () => (tabPlace.place === "ownDesktop" ? prepared(scope, account, layout, tabPlace.place, pause) : Effect.void) });
             yield* pause.over;
-            const chrome = yield* launchedIn(scope, account, layout, "userDesktop", false);
+            const shown = launchedIn(scope, account, layout, "userDesktop", false);
+            const first = Effect.flatMap(Scope.fork(scope, "sequential"), (tried) => Effect.onError(launchedIn(tried, account, layout, "userDesktop", false, { firstAnswer }), () => Scope.close(tried, Exit.void)));
+            const chrome = yield* tabPlace.place === "ownDesktop" ? shown : Effect.catchIf(first, isSilent, () => Effect.andThen(pause.over, shown));
             return yield* pageIn(chrome);
           }).pipe(
             Effect.mapError((failure) => (failure._tag === "ChromeMissing" || failure._tag === "SignInPaused" ? failure : unavailable)),

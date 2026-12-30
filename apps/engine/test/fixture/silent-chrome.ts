@@ -164,6 +164,17 @@ describe.skipIf(process.platform === "darwin")("a Chrome that starts without a w
   }, 120_000);
 });
 
+describe.skipIf(process.platform !== "darwin")("a Chrome of the sign-in window that never answers", () => {
+  test("is replaced once, and the window opens", async () => {
+    const time = passing();
+    const { engine, chrome } = await worldOf("shown", time.clock);
+    chrome.silence(1);
+    const attempt = await engine.start({ integration });
+    await time.pass(20_000);
+    expect({ reply: await engine.waits(attempt), started: chrome.launches().map(seenOf) }).toEqual({ reply: expect.objectContaining({ state: "waiting" }), started: [silent, answering] });
+  }, 120_000);
+});
+
 describe.skipIf(process.platform === "darwin")("a Chrome that needs its time", () => {
   const slowlyChecked = async ({ engine, chrome, closedAfterSignIn }: Awaited<ReturnType<typeof worldOf>>, time: ReturnType<typeof passing>, attempt: string) => {
     const { checks } = await closedAfterSignIn(attempt, 0, 2);
