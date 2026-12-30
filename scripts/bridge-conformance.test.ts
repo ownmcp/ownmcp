@@ -23,7 +23,7 @@ const now = Date.parse("2026-12-30T00:00:00Z");
 
 const briefly = Duration.seconds(10);
 
-const shared = "Every platform, route linked: 12 of 12 cases pass";
+const shared = "Every platform, route linked: 13 of 13 cases pass";
 
 const suiteOf = (platform: string): Suite => {
   const suite = suites.find((held) => held.platform === platform);
@@ -421,6 +421,24 @@ describe.concurrent("a wrong bridge fails", () => {
     expect(await probed(forgetful, "LINE")).toEqual(Array.from({ length: 3 }, () => "the bridge asked for a renewal and saved no mark before it"));
   });
 
+  test.each([
+    ["saves something else in place of the mark", (held: ReadonlyMap<string, Uint8Array>) => held, "last-event"],
+    ["saves the mark and does not look at it", (held: ReadonlyMap<string, Uint8Array>) => new Map([...held].filter(([key]) => key !== markKey)), markKey],
+  ] as const)("if it %s, and renews again after a lost answer", async (_, seen, savedAs) => {
+    const renewing = candidateWith({
+      connect: (host, checkpoints) => {
+        const { store } = host;
+        const transact: typeof store.transact = (reads, merge) => store.transact(reads, (held) => {
+          const { set = new Map<string, Uint8Array>(), ...others } = merge(seen(held));
+          return { ...others, set: new Map([...set].map(([key, value]) => [key === markKey ? savedAs : key, value])) };
+        });
+        return chatBridge.connect({ ...host, store: { ...store, transact } }, checkpoints);
+      },
+    });
+    expect(await probed(renewing, "Signal")).toEqual([]);
+    expect(await problemsWith(renewing, generalOf("Signal", "answer-of-a-renewal-lost"))).toEqual(["step 4: answer.answer: expected 1, got 2"]);
+  });
+
   test("if it reports the end of the session during an outage and never connects again", async () => {
     const quitting = candidateWith({
       connect: (host, checkpoints) =>
@@ -491,7 +509,7 @@ describe.concurrent("a wrong bridge fails", () => {
     const { lines, failures } = await reportOf(half, [suiteOf("E-mail")]);
     expect({ failed: lines.filter((line) => line.startsWith("FAIL")), counts: lines.filter((line) => line.includes("cases pass")), failures }).toEqual({
       failed: ["FAIL E-mail, route web, case mailbox-renumbered, a reading of documents"],
-      counts: ["E-mail, route linked: 3 of 3 cases pass, 2 with current evidence", "E-mail, route web: 2 of 3 cases pass, 2 with current evidence", shared, "Every platform, route web: 12 of 12 cases pass"],
+      counts: ["E-mail, route linked: 3 of 3 cases pass, 2 with current evidence", "E-mail, route web: 2 of 3 cases pass, 2 with current evidence", shared, "Every platform, route web: 13 of 13 cases pass"],
       failures: 1,
     });
   });
@@ -501,7 +519,7 @@ describe.concurrent("a right bridge passes", () => {
   test("on the ids of every platform", async () => {
     const cases = suites.flatMap((suite) => (suite.cases.sample === undefined ? [] : generalCases(suite.cases.sample).map((bridgeCase) => ({ platform: suite.platform, bridgeCase }))));
     const verdicts = await alone(Effect.forEach(cases, ({ platform, bridgeCase }) => Effect.map(runCase(defaultCandidate, bridgeCase, "linked", briefly), ({ problems }) => ({ name: `${platform}, ${bridgeCase.id}`, problems })), { concurrency: 12 }));
-    expect(verdicts).toHaveLength(9 * 12);
+    expect(verdicts).toHaveLength(9 * 13);
     expect(verdicts.filter(({ problems }) => problems.length > 0)).toEqual([]);
   });
 
@@ -518,7 +536,7 @@ describe.concurrent("a right bridge passes", () => {
     const { lines, failures } = await reportOf(reader, [suiteOf("Signal")]);
     expect({ failures, counts: lines.filter((line) => line.includes("cases pass")), declined: lines.filter((line) => line.startsWith("not declared")) }).toEqual({
       failures: 0,
-      counts: ["Signal, route linked: 5 of 5 cases pass, 5 with current evidence", "Signal, route web: 3 of 5 cases pass, 5 with current evidence", shared, "Every platform, route web: 11 of 12 cases pass"],
+      counts: ["Signal, route linked: 5 of 5 cases pass, 5 with current evidence", "Signal, route web: 3 of 5 cases pass, 5 with current evidence", shared, "Every platform, route web: 12 of 13 cases pass"],
       declined: [
         "not declared: Signal, route web, case message-known-by-author-and-time: capabilities.json leaves out post",
         "not declared: Signal, route web, case state-for-each-recipient: capabilities.json leaves out post",
@@ -598,6 +616,7 @@ describe.concurrent("a right bridge passes", () => {
     expect({ declined: lines.filter((line) => line.startsWith("not declared")).toSorted(), failures }).toEqual({
       declined: [
         ["case worker-stopped-during-a-renewal", "renewal"],
+        ["case answer-of-a-renewal-lost", "renewal"],
         ["case older-messages-as-later-events", "pushed history"],
         ["case mentions-in-utf16-units", "mentions"],
         ["case broken-mentions-left-out", "mentions"],
@@ -610,7 +629,7 @@ describe.concurrent("a right bridge passes", () => {
   });
 
   test("if its only route has another name", async () => {
-    expect(await reportOf(candidateWith({ capabilities: routedOver("web") }), [suiteOf("LINE")])).toEqual(lastly("LINE, route web: 7 of 7 cases pass, 7 with current evidence", "Every platform, route web: 12 of 12 cases pass"));
+    expect(await reportOf(candidateWith({ capabilities: routedOver("web") }), [suiteOf("LINE")])).toEqual(lastly("LINE, route web: 7 of 7 cases pass, 7 with current evidence", "Every platform, route web: 13 of 13 cases pass"));
   });
 
   const named = (label: string) =>

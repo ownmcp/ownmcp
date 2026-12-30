@@ -66,6 +66,20 @@
       ]
     },
     {
+      "id": "answer-of-a-renewal-lost",
+      "rule": "In a running connection it asks for no renewal either while the mark is there.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": [],
+      "needs": { "has": ["renewal"] },
+      "steps": [
+        { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "kept" } },
+        { "service": { "_tag": "TokenEnds", "next": "token-3", "answer": "given" } },
+        { "engine": { "_tag": "Count", "of": "renewals" } },
+        { "answer": 1 }
+      ]
+    },
+    {
       "id": "message-linked-by-its-id",
       "rule": "A bridge links a message to a write by an id, never by equal text, author or time.",
       "self": "$self",

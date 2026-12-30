@@ -126,7 +126,7 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - `transact` reads the named keys and calls `merge` with them. `merge` returns the changes at once, without waiting for anything. The engine can call it again if another write came first.
 - A change to a key that is not in `reads` fails with `KeyUnread`.
 - A worker that is no longer the current one gets `WriterRetired`.
-- A bridge that renews a token saves a mark before the request, and the new token together with the removed mark after it. If it finds a mark at its start, it checks the saved session first and does not repeat the renewal. If the provider accepts that session, the bridge removes the mark, and a later renewal is a new one. If the provider refuses it, the bridge reports `signed_out`. If the provider gives no answer or a server error, the mark stays, and the bridge checks again later without a renewal.
+- A bridge that renews a token saves a mark before the request, and the new token together with the removed mark after it. If it finds a mark at its start, it checks the saved session first and does not repeat the renewal. In a running connection it asks for no renewal either while the mark is there. If the provider accepts that session, the bridge removes the mark, and a later renewal is a new one. If the provider refuses it, the bridge reports `signed_out`. If the provider gives no answer or a server error, the mark stays, and the bridge checks again later without a renewal.
 
 Only the person deletes the data of an account. `remove` reaches the keys of the session, and no operation of this contract reaches the data that OwnMCP keeps. If an event says that the person deleted a message or a chat on the platform, OwnMCP follows it.
 

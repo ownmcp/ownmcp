@@ -25,6 +25,7 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    The cases in `fixtures/conformance/every-platform.json` hold for every bridge. They run with the ids of the first platform that you name. Each case runs on every route that `messaging` names. After a write the check waits 3 seconds for a second send.
    The check ends each case and each probe at a time limit. It cannot end a bridge that blocks the process itself, such as with `while (true) {}`. Only the time limit of your CI job ends that run.
    The check does not compare the range in `coverage`, so check it yourself.
+   Before a renewal the check sees that the store changed, and not what changed. Check yourself that this is the mark.
    A passed check shows that the named cases are right. It does not prove a bridge free of faults.
    [`fixtures/chat/capabilities.json`](https://github.com/ownmcp/ownmcp/blob/main/fixtures/chat/capabilities.json) is a whole file as an example, with every required field.
 
