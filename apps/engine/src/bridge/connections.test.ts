@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { HostedExecutor } from "@ownmcp.dev/core/executor";
 import { Admitted } from "@ownmcp.dev/core/journal";
-import { Effect, Exit, Result, type Schema, Scope, Stream } from "effect";
+import { Effect, Exit, Layer, Result, type Schema, Scope, Stream } from "effect";
 import { chatBridge, savedSession } from "../../../../fixtures/chat/bridge.ts";
 import { startService } from "../../../../fixtures/chat/service.ts";
 import { bridgedEngine } from "../../test/bridge/bridged-engine.ts";
@@ -12,9 +12,13 @@ import { pooled } from "../../test/bridge/pooled.ts";
 import { readingRoute } from "../../test/bridge/probe-bridge.ts";
 import { linesOf, settled } from "../../test/bridge/worker.ts";
 import { isolatedEnvironment, scratch, stopPid } from "../../test/harness.ts";
+import { callAction } from "../../test/platform-engine.ts";
 import { withdrawal } from "../../test/stand-in-registry.ts";
+import { layerBridgeList } from "./connections.ts";
 import { type BridgeConnections, bridgeLease } from "./host.ts";
 import { limits } from "./limits.ts";
+import { Development } from "./own-bridges.ts";
+import { Bridges } from "./stops.ts";
 
 type Engine = Awaited<ReturnType<typeof bridgedEngine>>;
 
@@ -133,20 +137,56 @@ describe("an account of a bridge in a running engine", () => {
     expect({ before, running: engine.running(), folder: existsSync(engine.privateFolderOf(account)), forgotten }).toEqual({ before: true, running: [], folder: false, forgotten: [site] });
   }, 60_000);
 
-  test("keeps the session of a sign-in in memory alone, until it is forgotten", async () => {
+  test("keeps the session of a sign-in in memory alone, and the next sign-in begins without it", async () => {
     const engine = await bridgedEngine();
-    const account = "invented-sign-in";
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          yield* engine.candidates.hold({ account, integration: bridge, bindings: [], folder: account });
-          const keysAfter = (change: Effect.Effect<void>) => Effect.andThen(change, Effect.promise(() => echoed(engine, account, "keys")));
-          yield* Effect.promise(() => echoed(engine, account, "add", { key: "token", add: "one" }));
-          expect([yield* keysAfter(engine.lease.rest(account)), yield* keysAfter(engine.lease.forget(account))]).toEqual([["token", "end"], []]);
-        }),
-      ),
-    );
+    const account = firstOf(engine);
+    await engine.act("account disconnect", account);
+    const inSignIn = <A>(work: Effect.Effect<A>) => Effect.runPromise(Effect.scoped(Effect.andThen(engine.candidates.hold({ account, integration: bridge, bindings: [], folder: account }), Effect.ensuring(work, engine.lease.retire(account)))));
+    const keysOf = Effect.promise(() => echoed(engine, account, "keys"));
+    const first = await inSignIn(Effect.andThen(Effect.promise(() => echoed(engine, account, "add", { key: "token", add: "one" })), Effect.andThen(engine.lease.rest(account), keysOf)));
+    const second = await inSignIn(keysOf);
+    await engine.stop();
+    expect({ first, second, saved: await engine.sessionOf(account) }).toEqual({ first: ["token", "end"], second: [], saved: { keys: {} } });
   }, 60_000);
+
+  test("loses its private folder with the class browser", async () => {
+    const engine = await bridgedEngine();
+    const account = firstOf(engine);
+    await echoed(engine, account);
+    await engine.act("account disconnect", account);
+    const deleting = (name: "browser" | "capture") => callAction(engine.endpoint, "account delete-data", { account, classes: [name] });
+    const before = { answer: await deleting("capture"), folder: existsSync(engine.privateFolderOf(account)) };
+    const after = { answer: await deleting("browser"), folder: existsSync(engine.privateFolderOf(account)) };
+    expect({ before, after }).toMatchObject({
+      before: { answer: { classes: [{ name: "capture", result: "erased" }, { name: "mirror", result: "retained" }, { name: "browser", result: "retained" }] }, folder: true },
+      after: { answer: { classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "retained" }] }, folder: false },
+    });
+  }, 60_000);
+
+  test("loses its session by a disconnect also without its private folder", async () => {
+    const engine = await bridgedEngine({ saved: { format: 2, keys: { token: "one" } } });
+    const account = firstOf(engine);
+    await engine.act("account disconnect", account);
+    await engine.stop();
+    expect({ session: await engine.sessionOf(account), folder: existsSync(engine.privateFolderOf(account)) }).toEqual({ session: { keys: {} }, folder: false });
+  }, 60_000);
+
+  test("loses its session by a disconnect also when its bridge is no longer there", async () => {
+    const engine = await bridgedEngine({ integrations: ["gone-bridge"], saved: { format: 2, keys: { token: "one" } } });
+    const account = firstOf(engine);
+    mkdirSync(engine.privateFolderOf(account), { recursive: true });
+    await engine.act("account disconnect", account);
+    await engine.stop();
+    expect(await engine.sessionOf(account)).toEqual({ keys: {} });
+  }, 60_000);
+});
+
+test.each([false, true])("a folder counts as a bridge in a development run alone (%s)", async (isDevelopment) => {
+  const root = scratch("listed-folders");
+  mkdirSync(path.join(root, "folder-bridges", "site"), { recursive: true });
+  writeFileSync(path.join(root, "folder-bridges", "site", "bridge.ts"), "export default null;");
+  const listed = Effect.map(Bridges, ({ ids }) => [...ids]).pipe(Effect.provide(Layer.provide(layerBridgeList(root), Layer.succeed(Development)(isDevelopment))));
+  expect(await Effect.runPromise(listed)).toEqual(isDevelopment ? ["site"] : []);
 });
 
 describe("a bridge with two routes", () => {
