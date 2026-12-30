@@ -47,7 +47,7 @@ const askedOnce = (dispatcher: Dispatcher, { tool, input }: Written, stage: Stag
 
 const staged = (end: End) => Effect.map(Deferred.make<void>(), (reached): Stage => ({ end, creates: 0, reached }));
 
-const expected: { readonly [E in End]: { readonly first: string; readonly state: string; readonly again: string; readonly sent: number } } = {
+const expected: { readonly [E in End]: { readonly first: string; readonly state: Effect.Success<ReturnType<typeof latest>>; readonly again: string; readonly sent: number } } = {
   accepted: { first: "answer", state: "committed", again: "receipt", sent: 1 },
   "the reply to the create is lost": { first: "OutcomeUnknown", state: "maybe_committed", again: "OutcomeUnknown", sent: 1 },
   "the reply to the last read is lost": { first: "OutcomeUnknown", state: "maybe_committed", again: "OutcomeUnknown", sent: 1 },
