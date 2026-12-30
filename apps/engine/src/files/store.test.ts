@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -399,6 +399,7 @@ describe("a folder replaced by a link while the store works in it", () => {
     const root = scratch();
     await using(root, ({ files }) => files.finished(wanted(serving(photo).open)));
     const { swap, isUntouched } = swapping(root, accountFolder(root));
+    const folder = realpathSync(accountFolder(root));
     let looks: number | undefined;
     const outcome = await running(
       root,
@@ -407,7 +408,7 @@ describe("a folder replaced by a link while the store works in it", () => {
           host: {
             lstat: (file) => {
               const stats = nodeHost.lstat(file);
-              if (looks !== undefined && path.dirname(file) === accountFolder(root) && ++looks === look) swap();
+              if (looks !== undefined && path.dirname(file) === folder && ++looks === look) swap();
               return stats;
             },
           },
