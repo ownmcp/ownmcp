@@ -4,8 +4,8 @@ import { LoginAttempt } from "./attempt.ts";
 import { BridgeEvent } from "./connect.ts";
 import { HistoryAnswer, HistoryRequest } from "./history.ts";
 import { ChatError } from "./index.ts";
-import { DownloadRequest, type File } from "./media.ts";
-import { DeleteRequest, PostUpdate, WriteOutcome } from "./post.ts";
+import { DownloadRequest } from "./media.ts";
+import { DeleteRequest, EditRequest, PostUpdate, WriteOutcome } from "./post.ts";
 
 const at = "2026-12-01T10:00:00.000Z";
 
@@ -66,6 +66,7 @@ describe("what crosses between the engine and a bridge comes back unchanged from
     ["a course with a file", BridgeEvent, update({ _tag: "RowObserved", entity: "course", key: "42", row: { name: "Algorithms" }, attachments: [{ id: "file-1" }] })],
     ["a course that the person left", BridgeEvent, update({ _tag: "RowRemoved", entity: "course", key: "42" })],
     ["a file of a message", DownloadRequest, { source: { thread, messageId: "message-1" }, attachment: { id: "file-1" }, maxBytes: 100 }],
+    ["the rest of a file from byte 40 on", DownloadRequest, { source: { thread, messageId: "message-1" }, attachment: { id: "file-1" }, maxBytes: 100, resume: { from: 40, version: "v1" } }],
     ["a file of a course", DownloadRequest, { source: { entity: "course", key: "42" }, attachment: { id: "file-1" }, maxBytes: 100 }],
     ["a second id of one person", BridgeEvent, { _tag: "AliasFound", alias: { kind: "person", from: "phone-1", to: "lid-1", evidence: "event" } }],
     ["the message of a write", BridgeEvent, { _tag: "PostLinked", request: "write-1", posted: { id: "message-1", thread, timestamp: at } }],
@@ -102,10 +103,18 @@ describe("the contract refuses", () => {
     ["a checkpoint without the one before it", BridgeEvent, { _tag: "Batch", source: "live", changes: [], checkpoint: { scope: "account", epoch: "e1", value: "c2" } }],
     ["a sign-in step without a field", LoginAttempt, step({ _tag: "Input", place, fields: [] })],
     ...["about", "blob", "data", "file", "ftp", "http", "https", "javascript", "ws", "wss", "https://school.example"].map((scheme) => [`the app scheme ${scheme}`, LoginAttempt, step({ _tag: "Browser", place, address: "https://school.example/launch", scheme })] as const),
+    ["the rest of a file from byte 0 on", DownloadRequest, { source: { entity: "course", key: "42" }, attachment: { id: "file-1" }, maxBytes: 100, resume: { from: 0, version: "v1" } }],
+    ["the rest of a file without its version", DownloadRequest, { source: { entity: "course", key: "42" }, attachment: { id: "file-1" }, maxBytes: 100, resume: { from: 40 } }],
     ["a history request for no message", HistoryRequest, { id: "history-1", thread, direction: "backward", limit: 0 }],
   ] as ReadonlyArray<readonly [string, Known, unknown]>)("%s", (_, schema, value) => {
     expect(accepts(schema, value)).toBe(false);
   });
+});
+
+test("an edit has no files, also for a reader that ignores other fields", () => {
+  const read = Schema.decodeUnknownResult(Schema.toCodecJson(EditRequest));
+  const edit = { id: "write-1", thread, messageId: "message-1", content: { text: "new" } };
+  expect([edit, { ...edit, note: "ignored" }, { ...edit, content: { text: "new", files: [] } }].map((value) => Result.isSuccess(read(value)))).toEqual([true, true, false]);
 });
 
 describe("the names taken from effect/chat", () => {
@@ -130,11 +139,5 @@ describe("the names taken from effect/chat", () => {
     });
     expect(names).toEqual(Object.keys(reasons).map((name) => ["fixture", "history", name]));
     expect(accepts(ChatError.ChatErrorReason, { _tag: "Locked" })).toBe(false);
-  });
-
-  test("a file is its name, its type and its bytes", () => {
-    const file: File = { name: "a.txt", contentType: "text/plain", content: new Uint8Array([1]) };
-    const read: { readonly name: string; readonly contentType: string; readonly content: Uint8Array } = file;
-    expect(Object.keys(read)).toEqual(["name", "contentType", "content"]);
   });
 });

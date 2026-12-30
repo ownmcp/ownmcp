@@ -11,7 +11,7 @@ const candidate: Candidate = {
   bridge: chatBridge,
   platforms: "all",
   stage: ({ self, starts }) =>
-    Effect.map(startService({ token: starts === "signed out" ? null : token }), ({ reach, play, count, calls, lastWrite, open, atNamedAddress }) => ({
+    Effect.map(startService({ token: starts === "signed out" ? null : token }), ({ reach, play, count, calls, lastWrite, open, atNamedAddress, forARange, openDownloads }) => ({
       reach,
       play,
       calls,
@@ -26,6 +26,10 @@ const candidate: Candidate = {
             return writes.reduce((sum, path) => sum + count(path), 0);
           case "connections to a named address":
             return atNamedAddress();
+          case "requests for a range":
+            return forARange();
+          case "open downloads":
+            return openDownloads();
         }
       },
     })),

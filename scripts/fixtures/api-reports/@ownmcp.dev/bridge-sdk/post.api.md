@@ -4,10 +4,11 @@
 
 ```ts
 
-import { ChatAdapter } from 'effect/chat';
 import { ChatError } from 'effect/chat';
 import { ChatMessage } from 'effect/chat';
 import { Schema } from 'effect';
+import { Stream } from 'effect';
+import { YieldableError } from 'effect/Cause';
 
 // @public (undocumented)
 export const DeleteRequest: Schema.Struct<{
@@ -27,15 +28,39 @@ export const DeleteRequest: Schema.Struct<{
 export type DeleteRequest = typeof DeleteRequest.Type;
 
 // @public (undocumented)
-export interface EditRequest extends PostRequest {
-    // (undocumented)
-    readonly messageId: MessageId;
-}
+export const EditRequest: Schema.Struct<{
+    readonly id: Schema.brand<Schema.NonEmptyString, "WriteRequestId">;
+    readonly thread: Schema.Struct<{
+        readonly platform: Schema.NonEmptyString;
+        readonly account: Schema.NonEmptyString;
+        readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
+    }>;
+    readonly messageId: Schema.brand<Schema.NonEmptyString, "MessageId">;
+    readonly content: Schema.Struct<{
+        readonly text: Schema.String;
+        readonly mentions: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly kind: Schema.Literals<readonly ["user", "role", "channel", "broadcast"]>;
+            readonly id: Schema.String;
+            readonly start: Schema.Int;
+            readonly end: Schema.Int;
+            readonly isSelf: Schema.Boolean;
+        }>>>;
+        readonly replyTo: Schema.optionalKey<Schema.Struct<{
+            readonly messageId: Schema.String;
+            readonly authorId: Schema.optionalKey<Schema.String>;
+            readonly isSelf: Schema.optionalKey<Schema.Boolean>;
+        }>>;
+        readonly files: Schema.optionalKey<Schema.Never>;
+    }>;
+}>;
+
+// @public (undocumented)
+export type EditRequest = typeof EditRequest.Type;
 
 // @public (undocumented)
 export interface PostContent {
     // (undocumented)
-    readonly files?: ReadonlyArray<File_2>;
+    readonly files?: ReadonlyArray<OutgoingFile>;
     // (undocumented)
     readonly mentions?: ReadonlyArray<Mention>;
     // (undocumented)
