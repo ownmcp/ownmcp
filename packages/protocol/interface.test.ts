@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Result } from "effect";
-import { maxPrefaceBytes, preface, readPreface } from "./interface.ts";
+import { maxPrefaceBytes, preface, readPreface, type Route } from "./interface.ts";
 
 const encoder = new TextEncoder();
 
@@ -48,7 +48,9 @@ describe("the route preface", () => {
 
   const installation = "a".repeat(26);
 
-  test.each([
+  type Named = { readonly route: Route; readonly profile: string | undefined; readonly installation?: string };
+
+  test.each<readonly [string, string, Named]>([
     ["alone", "mcp later=1", { route: "mcp", profile: undefined }],
     ["on the RPC route", "rpc later=1", { route: "rpc", profile: undefined }],
     ["after the profile", "mcp work later=1", { route: "mcp", profile: "work" }],
