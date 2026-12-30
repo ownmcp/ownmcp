@@ -313,7 +313,7 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
             return before;
           }),
         ),
-      stored: { seen, reopen: alone(reopened), renew: ending(alone(renewal)), renewedAt: Effect.orElseSucceed(kept.device.use(renewedAtIn), () => undefined) },
+      stored: { seen, reopen: alone(reopened), renew: alone(renewal), renewedAt: Effect.orElseSucceed(kept.device.use(renewedAtIn), () => undefined) },
     };
     if (Option.isSome(yield* seen)) yield* Effect.catch(alone(held), ({ cause }) => Effect.logWarning(`The registrations of the private network route cannot be read, so the route stays closed: ${described(cause)}.`));
     return issuer;
