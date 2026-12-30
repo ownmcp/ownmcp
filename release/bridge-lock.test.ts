@@ -347,10 +347,23 @@ describe("a written lock", () => {
     await folderWith("risky", { "": { dependencies: { risky: "1.0.0" } }, "node_modules/risky": { version: "1.0.0", resolved: address("risky", "1.0.0"), integrity: integrityOf(bytes) } });
     const input = path.join(work, "risky.json");
     await writeFile(input, JSON.stringify([{ ...mapping, packages: "risky" }]));
-    await expect(lockOf(input, fetchArchive)).rejects.toThrow("The library of line is refused:\nnode_modules/risky/a.js:1 has Function.");
+    await expect(lockOf(input, fetchArchive)).rejects.toThrow("The library of line is refused:\nnode_modules/risky/a.js has Function, places: 1, at 1:1.");
     const known = [{ file: "node_modules/risky/a.js", sha256: new Bun.CryptoHasher("sha256").update(text).digest("hex"), kind: "Function", places: 1 }];
     await writeFile(input, JSON.stringify([{ ...mapping, packages: "risky", known }]));
     expect(Result.getOrThrow(decodeLock(await lockOf(input, fetchArchive))).mappings[0]?.placements.map(({ path: place }) => place)).toEqual(["node_modules/risky"]);
+  });
+
+  test("is not written for a refused place in a package that Linux alone gets", async () => {
+    const [plain, risky] = [packed(packageTar("plain", "1.0.0")), packed(packageTar("risky", "1.0.0", { "a.js": "eval(1);" }))];
+    const entryOf = (name: string, bytes: Uint8Array) => ({ version: "1.0.0", resolved: address(name, "1.0.0"), integrity: integrityOf(bytes) });
+    await folderWith("linux-alone", {
+      "": { dependencies: { plain: "1.0.0" }, optionalDependencies: { risky: "1.0.0" } },
+      "node_modules/plain": entryOf("plain", plain),
+      "node_modules/risky": { ...entryOf("risky", risky), optional: true, os: ["linux"] },
+    });
+    const input = path.join(work, "linux-alone.json");
+    await writeFile(input, JSON.stringify([{ ...mapping, packages: "linux-alone" }]));
+    await expect(lockOf(input, async (from) => (from === address("plain", "1.0.0") ? plain : risky))).rejects.toThrow("The library of line is refused:\nnode_modules/risky/a.js has eval, places: 1, at 1:1.");
   });
 
   test("is not written while a selected optional archive is missing", async () => {
