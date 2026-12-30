@@ -28,7 +28,9 @@ const octalsOfCommonJs = [1121, 1487, 1488, 1489];
 const syntaxErrors = (file: string, text: string) =>
   (ts.transpileModule(text, { fileName: file, reportDiagnostics: true, compilerOptions: { allowJs: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.Preserve } }).diagnostics ?? []).filter(({ code }) => !octalsOfCommonJs.includes(code));
 
-const isKey = (node: ts.Identifier) => (ts.isPropertyAssignment(node.parent) || ts.isMethodDeclaration(node.parent) || ts.isPropertyDeclaration(node.parent)) && node.parent.name === node;
+const isAssigned = ({ parent }: ts.Node) => ts.isBinaryExpression(parent.parent) && parent.parent.left === parent && parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+
+const isKey = (node: ts.Identifier) => ((ts.isPropertyAssignment(node.parent) && !isAssigned(node.parent)) || ts.isMethodDeclaration(node.parent) || ts.isPropertyDeclaration(node.parent)) && node.parent.name === node;
 
 const isTypeCheck = (node: ts.Identifier) =>
   (ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && node.parent.right === node) || (ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && node.parent.name.text === "prototype");
@@ -46,7 +48,7 @@ const nameIn = (node: ts.Node): string | undefined => {
 const dangerous = ["Worker", "eval", "Function", "_compile", "dlopen", "execve"] as const;
 const modules = ["node:vm", "node:child_process", "node:cluster", "bun:ffi"] as const;
 const variables = ["BUN_BE_BUN", "BUN_OPTIONS"] as const;
-const starting = ["spawn", "spawnSync", "$"];
+const escaping = ["spawn", "spawnSync", "$", "cron", "openInEditor", "WebView", "ModuleGraph", "plugin"];
 
 const isBun = (node: ts.Node) => (ts.isIdentifier(node) ? node.text === "Bun" && !isKey(node) : memberOf(node) === "Bun");
 
@@ -64,7 +66,7 @@ const dangerOfBun = (node: ts.Node): KnownKind | undefined => {
   if (!isBun(node) || ts.isTypeOfExpression(node.parent) || readsTruth(node)) return undefined;
   const member = memberOf(node.parent);
   if (member === "FFI") return "bun:ffi";
-  return member === undefined || starting.includes(member) ? "Bun" : undefined;
+  return member === undefined || escaping.includes(member) ? "Bun" : undefined;
 };
 
 const isImportCall = (callee: ts.Expression) => {
