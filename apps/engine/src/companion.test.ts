@@ -281,6 +281,19 @@ describe("the ports of the engine", () => {
       }),
     ));
 
+  test("say ready before the first request of a caller that asks as soon as the port is there", () =>
+    running((companions) =>
+      Effect.gen(function* () {
+        const joining = extension();
+        const asking = Stream.runForEach(companions.changes, ([port]) => (port === undefined ? Effect.void : Effect.asVoid(Effect.exit(port.request(call)))));
+        yield* Effect.forkDetach(asking, { startImmediately: true });
+        yield* companions.take(joining.duplex, origin);
+        joining.send(status);
+        yield* until(() => joining.heard().length === 2);
+        expect(joining.heard().map(({ tag }) => tag)).toEqual(["status", "request"]);
+      }),
+    ));
+
   test("give each request the answer of its own id, and drop an answer that nobody waits for", () =>
     running((companions) =>
       Effect.gen(function* () {
