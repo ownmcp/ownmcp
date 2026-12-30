@@ -78,6 +78,7 @@ export default ({ binding, wasm, found }) => ({
     ["fails outside of its start", `setTimeout(() => { throw new Error("${canary}"); }, 20); export default () => new Promise(() => {});`, "library"],
     ["ends its process", "process.exit(3);", "exited"],
     ["ends its process and leaves another one on its pipes", `import { spawn } from "node:child_process"; spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" }); process.exit(3);`, "exited"],
+    ["ends its process and leaves one of another group on its pipes", `import { spawn } from "node:child_process"; spawn(process.execPath, ["-e", "setTimeout(() => {}, 6000)"], { stdio: "inherit", detached: true }); process.exit(3);`, "exited"],
     ["never finishes its start", "export default () => new Promise(() => {});", "too late"],
     ["holds the thread in its start", "for (;;);", "too late"],
   ];

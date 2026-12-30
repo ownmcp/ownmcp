@@ -5,6 +5,7 @@ export const limits = {
   lockMillis: 10_000,
   cleanEndMillis: 5_000,
   hardEndMillis: 5_000,
+  drainMillis: 1_000,
 };
 
 export type WorkerLimits = Pick<typeof limits, "readyMillis" | "lockMillis" | "cleanEndMillis" | "hardEndMillis">;
