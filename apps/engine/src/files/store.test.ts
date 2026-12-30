@@ -308,7 +308,7 @@ describe("a folder replaced by a link while the store works in it", () => {
     const swap = () => {
       if (before !== undefined) return;
       mkdirSync(path.join(outside, inside), { recursive: true });
-      for (const name of [...readdirSync(partsFolder(root)), "0123456789abcdefghij"]) writeFileSync(path.join(outside, inside, name), foreign);
+      for (const name of [...(existsSync(partsFolder(root)) ? readdirSync(partsFolder(root)) : []), "0123456789abcdefghij"]) writeFileSync(path.join(outside, inside, name), foreign);
       if (folder !== partsFolder(root)) for (const name of placed(root).names) writeFileSync(path.join(outside, name), foreign);
       before = contents(outside);
       renameSync(folder, path.join(root, "aside"));
@@ -395,10 +395,11 @@ describe("a folder replaced by a link while the store works in it", () => {
     }
   });
 
-  test("during the deletion of the account: nothing outside changes and the deletion stays open", async () => {
+  test.each([1, 2, 3])("during the deletion of the account, at look %i into its folder: nothing outside changes and the deletion stays open", async (look) => {
     const root = scratch();
     await using(root, ({ files }) => files.finished(wanted(serving(photo).open)));
     const { swap, isUntouched } = swapping(root, accountFolder(root));
+    let looks: number | undefined;
     const outcome = await running(
       root,
       Effect.flatMap(
@@ -406,12 +407,12 @@ describe("a folder replaced by a link while the store works in it", () => {
           host: {
             lstat: (file) => {
               const stats = nodeHost.lstat(file);
-              if (path.basename(file) === "photo.png") swap();
+              if (looks !== undefined && path.dirname(file) === accountFolder(root) && ++looks === look) swap();
               return stats;
             },
           },
         }),
-        ({ files }) => Effect.result(files.erase("a")),
+        ({ files }) => Effect.andThen(Effect.sync(() => void (looks = 0)), Effect.result(files.erase("a"))),
       ),
     );
     expect({ outcome: outcomeOf(outcome), isUntouched: isUntouched() }).toEqual({ outcome: "FilesHeld", isUntouched: true });
