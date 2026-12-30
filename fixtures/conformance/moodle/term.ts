@@ -355,10 +355,14 @@ const discussionsOf = (site: string) =>
     canfavourite: true,
   }));
 
+export const demands = { policy: "sitepolicynotagreed", "new password": "forcepasswordchangenotice", profile: "usernotfullysetup" } as const;
+
+export type Demand = keyof typeof demands;
+
 const limitError = "Limit must be between 1 and 50 (inclusive)";
 
 export class Refused {
-  constructor(readonly errorcode: "requireloginerror" | "invalidrecord" | "nopermissions" | "nopermissiontoviewgrades" | "errorcoursecontextnotvalid" | "sitepolicynotagreed" | typeof limitError) {}
+  constructor(readonly errorcode: "requireloginerror" | "invalidrecord" | "nopermissions" | "nopermissiontoviewgrades" | "errorcoursecontextnotvalid" | (typeof demands)[Demand] | typeof limitError) {}
 }
 
 export interface Words {
@@ -373,23 +377,26 @@ export interface Term {
   readonly isGradeHidden: boolean;
   readonly forums: number;
   readonly left: ReadonlySet<string>;
-  readonly blocked: ReadonlySet<number>;
+  readonly demanded: ReadonlyMap<number, Demand>;
 }
 
 type Operation = (site: string, person: Person, words: Words, term: Term) => object;
 
 export const membership = (person: number, course: number) => `${person} in ${course}`;
 
-const coursesOf = (person: Person, { left, blocked }: Term) => courses.filter(({ id, members }) => !blocked.has(person.id) && members.some((key) => people[key].id === person.id) && !left.has(membership(person.id, id)));
+const coursesOf = (person: Person, { left, demanded }: Term) => courses.filter(({ id, members }) => !demanded.has(person.id) && members.some((key) => people[key].id === person.id) && !left.has(membership(person.id, id)));
 
 const chosen = (person: Person, ids: ReadonlyArray<number>, term: Term) => {
   const own = coursesOf(person, term);
   return { found: ids.length === 0 ? own : own.filter(({ id }) => ids.includes(id)), warnings: ids.filter((id) => !own.some((course) => course.id === id)).map((itemid) => ({ item: "course", itemid, warningcode: "2", message: "User is not enrolled or does not have requested capability" })) };
 };
 
-const refusedAll = new Refused("sitepolicynotagreed");
+const demandOn = (person: Person, { demanded }: Term) => {
+  const demand = demanded.get(person.id);
+  return demand === undefined ? undefined : new Refused(demands[demand]);
+};
 
-const enrolledIn = (person: Person, id: number | undefined, term: Term) => coursesOf(person, term).find((course) => course.id === id) ?? (courses.every((course) => course.id !== id) ? new Refused("invalidrecord") : term.blocked.has(person.id) ? refusedAll : new Refused("requireloginerror"));
+const enrolledIn = (person: Person, id: number | undefined, term: Term) => coursesOf(person, term).find((course) => course.id === id) ?? (courses.every((course) => course.id !== id) ? new Refused("invalidrecord") : (demandOn(person, term) ?? new Refused("requireloginerror")));
 
 const page = <A>(all: ReadonlyArray<A>, words: Words) => {
   const size = words.number("perpage") ?? 0;
@@ -404,11 +411,12 @@ export const operations = {
     if (course instanceof Refused) return course.errorcode === "invalidrecord" ? course : new Refused("errorcoursecontextnotvalid");
     return sectionsOf(site, course, words.isFiltered);
   },
-  core_calendar_get_action_events_by_timesort: (site, person, words, { lessons, blocked }) => {
-    if (blocked.has(person.id)) return refusedAll;
+  core_calendar_get_action_events_by_timesort: (site, person, words, term) => {
+    const refused = demandOn(person, term);
+    if (refused !== undefined) return refused;
     const limit = words.number("limitnum") ?? 20;
     if (limit < 1 || limit > 50) return new Refused(limitError);
-    const planned = [...(hasHandedIn(person) ? [] : [eventOf(site)]), ...lessonsOf(site, lessons)];
+    const planned = [...(hasHandedIn(person) ? [] : [eventOf(site)]), ...lessonsOf(site, term.lessons)];
     const from = planned.findIndex(({ id }) => id === words.number("aftereventid")) + 1;
     const events = planned
       .slice(from)
@@ -421,7 +429,8 @@ export const operations = {
     return { courses: found.map((course) => ({ id: course.id, fullname: course.fullname, shortname: course.shortname, timemodified: start, assignments: course === biology ? [assignment, ...exercises(term.exercises)] : [] })), warnings };
   },
   mod_assign_get_submission_status: (site, person, words, term) => {
-    if (term.blocked.has(person.id)) return refusedAll;
+    const refused = demandOn(person, term);
+    if (refused !== undefined) return refused;
     const asked = words.number("assignid") ?? 0;
     if (asked === essay.id) return statusOf(site, person);
     return exercises(term.exercises).some(({ id }) => id === asked) ? exerciseStatusOf(asked, person) : new Refused("invalidrecord");
@@ -434,7 +443,8 @@ export const operations = {
   },
   mod_forum_get_forums_by_courses: (_, person, words, term) => (chosen(person, words.numbers("courseids"), term).found.includes(biology) ? [forum, ...moreForums(term.forums)] : []),
   mod_forum_get_forum_discussions: (site, person, words, term) => {
-    if (term.blocked.has(person.id)) return refusedAll;
+    const refused = demandOn(person, term);
+    if (refused !== undefined) return refused;
     const asked = words.number("forumid") ?? 0;
     if (asked === news.id) return { discussions: page(discussionsOf(site), words), warnings: [] };
     return moreForums(term.forums).some(({ id }) => id === asked) ? { discussions: page(discussionsOf(site).slice(0, 1).map((one) => ({ ...one, id: 8000 + asked, discussion: 4000 + asked })), words), warnings: [] } : new Refused("invalidrecord");
