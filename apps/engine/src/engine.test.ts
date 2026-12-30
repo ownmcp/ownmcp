@@ -7,6 +7,7 @@ import { Runtime } from "effect";
 import { repair } from "./repair.ts";
 import { DesktopAppNotRunning, EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineAlreadyRunning, InputEnded, OutputUnread } from "./errors.ts";
 import { desktopApp } from "./launch.ts";
+import { dumpsOf } from "../test/dumps.ts";
 import { childTarget, testEngine } from "../test/platform-engine.ts";
 import { version } from "./version.ts";
 
@@ -38,6 +39,23 @@ const engine = async (args: readonly string[], env: Record<string, string>) => {
 };
 
 describe("the engine binary", () => {
+  test.skipIf(process.platform !== "linux")("keeps its memory out of every core dump in the modes daemon and stdio, and leaves the hard limit", async () => {
+    const env = environment(await home());
+    const inMode = async (mode: string) => {
+      const child = Bun.spawn(["/bin/sh", "-c", 'ulimit -S -c 2048 && exec "$0" "$@"', process.execPath, ...testEngine, mode], { env, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+      cleanups.push(async () => {
+        child.kill("SIGKILL");
+        await child.exited;
+      });
+      for (const deadline = Date.now() + 20_000; dumpsOf(child.pid).filter !== 0 && Date.now() < deadline; ) await Bun.sleep(20);
+      return dumpsOf(child.pid);
+    };
+    const daemon = await inMode("daemon");
+    while ((await engine(["doctor"], env)).exitCode !== 0) await Bun.sleep(100);
+    const { hard } = dumpsOf("self");
+    expect({ daemon, stdio: await inMode("stdio") }).toEqual({ daemon: { soft: "0", hard, filter: 0 }, stdio: { soft: "0", hard, filter: 0 } });
+  });
+
   test("leaves exit code 2 and the usage on stderr for an unknown mode", async () => {
     const seen = await engine(["unknown"], environment(await home()));
     expect({ exitCode: seen.exitCode, stdout: seen.stdout, usage: seen.stderr.includes("USAGE\n  ownmcp-engine <subcommand>") }).toEqual({ exitCode: 2, stdout: "", usage: true });

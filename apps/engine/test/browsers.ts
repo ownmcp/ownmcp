@@ -48,6 +48,7 @@ import {
   watching,
   withJournal,
 } from "./platform-engine.ts";
+import { dumpsOf } from "./dumps.ts";
 import { standInAt } from "./stand-in-site.ts";
 import { assistantAt, chromeAs, closeAll, grantedIn, joinedIn, startedOn } from "./registered-accounts.ts";
 
@@ -219,6 +220,30 @@ const installedFiles = {
 };
 
 describe("one Chrome per account across engine starts", () => {
+  test.skipIf(process.platform !== "linux")("no process of the Chrome of an account leaves its memory in a core dump", async () => {
+    await withSite(
+      Effect.promise(async () => {
+        const root = temporary("ownmcp-browsers-");
+        await seeded(root);
+        const { child, target, logs } = engineProcess(root, ["a"]);
+        await logs;
+        const client = await served(target);
+        const answer = structured(await client.called("whoami", { account: "a" }));
+        client.close();
+        const { pid } = recordOf(root, "a");
+        chromes.push(pid);
+        const rows = (await Effect.runPromise(processTable())).filter((row) => row.group === pid && !row.zombie);
+        const { hard } = dumpsOf(child.pid);
+        expect({ answer, engine: dumpsOf(child.pid), renderers: rows.some((row) => row.args?.some((words) => words.includes("--type=renderer")) === true), chrome: [...new Set(rows.map((row) => JSON.stringify(dumpsOf(row.pid))))] }).toEqual({
+          answer: { id: "a" },
+          engine: { soft: "0", hard, filter: 0 },
+          renderers: true,
+          chrome: [JSON.stringify({ soft: "0", hard, filter: 0 })],
+        });
+      }),
+    );
+  }, 120_000);
+
   test("E1: an engine killed with an open page in a and b leaves both Chromes, and the next engine of the installed composition ends both soon after its start with no call and logs one line per account", async () => {
     await withSite(
       Effect.promise(async () => {
