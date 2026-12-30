@@ -51,6 +51,8 @@ This device has to be awake, and OwnMCP has to be open on it. The window can be 
 
 Every program on a computer that is signed in to Tailscale as you can sign in to OwnMCP in the same way. It does not ask you first. This device tells you about each new assistant, and you can remove it.
 
+OwnMCP trusts this device. Another user account on it can read the address that Tailscale forwards to, and use your connected accounts through it. Leave the switch off on a device that you share.
+
 Other people in your Tailscale network cannot sign in. The same holds for a person that you share this device with in Tailscale.
 
 An assistant chooses its own name, and OwnMCP cannot check it.

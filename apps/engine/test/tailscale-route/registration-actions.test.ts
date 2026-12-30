@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { type LocalClient, localClients } from "@ownmcp/actions/clients";
+import { type LocalClient, localClients } from "@ownmcp.dev/actions/clients";
 import { Effect, Schema } from "effect";
 import { registrationsFile, registrationsMarker } from "../../src/mirror-layout.ts";
 import { closedGrant, freshGrant, stdio, tailscale } from "../../src/profiles.ts";
