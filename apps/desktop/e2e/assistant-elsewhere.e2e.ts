@@ -1,8 +1,8 @@
 import type { Page } from "@playwright/test";
 import type { RouteState } from "@ownmcp.dev/contracts/tailscale";
-import { enter, release, reread } from "./accounts.ts";
+import { enter, release, reread, set } from "./accounts.ts";
 import { alex, assistant, change, foundHere, inSettings, openDialog } from "./assistants.ts";
-import { clipboard, copiedTexts, expect, running, settle, test } from "./fixture.ts";
+import { centreOf, clipboard, copiedTexts, expect, holds, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 import { address, inState, networkView, openPage, setRoute } from "./network.ts";
 import { idOf, registered } from "./registrations.ts";
@@ -276,6 +276,70 @@ test.describe("the sign-in from the other computer", () => {
     await expect(dialog).toContainText("It cannot use any account yet.");
     await expect(dialog.getByRole("link", { name: "Choose accounts" })).toHaveAttribute("href", `/assistants/${clientId}`);
   });
+});
+
+test.describe("Cancel in the step for the other computer", () => {
+  const fromNetwork = async (page: Page, after: RouteState) => {
+    await openPage(page, "/settings/private-network", { shown: inState("ready") });
+    const row = networkView(page).setUp.getByRole("button");
+    await expect(row).toBeVisible();
+    await set(page, { holding: ["tailscale show"] });
+    await setRoute(page, { shown: inState(after) });
+    await row.press("Enter");
+    await expect(page.getByRole("dialog")).toHaveAccessibleName(stepName);
+    return () => release(page, "tailscale show");
+  };
+
+  const fromAssistants = async (page: Page, after: RouteState) => {
+    const { dialog } = await open(page, "starting");
+    await expect(dialog).toHaveAccessibleName("Your private network is starting");
+    return () => setRoute(page, { shown: inState(after) });
+  };
+
+  for (const [change, start, after, name] of [
+    ["the address arrives", fromNetwork, "ready", "Copy"],
+    ["the network turns out to be off", fromNetwork, "off", "Open Private network"],
+    ["the network becomes ready", fromAssistants, "ready", "Copy"],
+  ] as const) {
+    const opened = async (page: Page) => {
+      const arrive = await start(page, after);
+      await clipboard(page, true);
+      const dialog = page.getByRole("dialog");
+      const footer = dialog.locator("[data-slot=dialog-footer]");
+      const cancel = footer.getByRole("button", { name: "Cancel", exact: true });
+      const main = page.locator("[data-location]");
+      const from = await main.getAttribute("data-location");
+      await expect(footer.getByText(name, { exact: true })).toHaveCount(0);
+      await settle(page);
+      return {
+        cancel,
+        arrive: async () => {
+          await arrive();
+          await expect(footer.getByText(name, { exact: true })).toBeVisible();
+          await settle(page);
+        },
+        cancelled: () => expect.poll(async () => ({ open: await dialog.count(), copied: await copiedTexts(page), at: await main.getAttribute("data-location") })).toEqual({ open: 0, copied: [], at: from }),
+      };
+    };
+
+    for (const [key, hold] of holds) {
+      test(`closes it when a person holds ${key} on it while ${change}`, async ({ page }) => {
+        const { cancel, arrive, cancelled } = await opened(page);
+        const letGo = await hold(page, cancel);
+        await arrive();
+        await letGo();
+        await cancelled();
+      });
+    }
+
+    test(`closes it with a click where it was when ${change}`, async ({ page }) => {
+      const { cancel, arrive, cancelled } = await opened(page);
+      const place = await centreOf(cancel);
+      await arrive();
+      await page.mouse.click(...place);
+      await cancelled();
+    });
+  }
 });
 
 test.describe("from the page Private network", () => {
