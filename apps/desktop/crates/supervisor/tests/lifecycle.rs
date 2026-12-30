@@ -262,6 +262,61 @@ fn an_engine_that_stops_answering_is_ended_and_started_once_more() {
     supervisor.shutdown();
 }
 
+struct SlowEntry {
+    takes: Duration,
+    answered: std::sync::atomic::AtomicBool,
+}
+
+impl Autostart for SlowEntry {
+    fn enabled(&self) -> Result<bool, String> {
+        std::thread::sleep(self.takes);
+        self.answered.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(false)
+    }
+
+    fn set(&self, _enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+impl ownmcp_control::Registry for SlowEntry {
+    fn state(&self) -> ownmcp_control::generated::RegistryState {
+        ownmcp_control::Registry::state(&Off)
+    }
+
+    fn refresh(&self) {}
+}
+
+impl ownmcp_control::Needs for SlowEntry {
+    fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>, _: bool) {}
+}
+
+#[test]
+fn an_engine_that_answers_stays_while_the_supervisor_itself_stands_still_past_the_ping_limit() {
+    let state = scratch("gap");
+    let engine = Engine {
+        program: PathBuf::from(env!("CARGO_BIN_EXE_fixture-engine")),
+        args: vec!["asking".into(), state.0.clone().into()],
+        envs: Vec::new(),
+        log: None,
+    };
+    let entry = Arc::new(SlowEntry {
+        takes: UNPARKED.hang_after * 2,
+        answered: std::sync::atomic::AtomicBool::new(false),
+    });
+    let supervisor = Supervisor::start(engine, UNPARKED, entry.clone(), Arc::new(|_: &Status| {})).expect("the supervisor starts");
+    let first = running(&supervisor);
+    let deadline = Instant::now() + WITHIN;
+    while !entry.answered.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let next = supervisor.wait_until(UNPARKED.hang_after / 2, |status| status.engine != first.engine);
+    let status = supervisor.status();
+    supervisor.shutdown();
+    assert!(entry.answered.load(std::sync::atomic::Ordering::SeqCst), "the supervisor never stood still");
+    assert!(next.is_none(), "the living engine was ended: {status:?}");
+}
+
 #[test]
 fn an_engine_that_answers_no_ping_until_it_is_ready_stays_past_the_ping_limit() {
     let state = scratch("blocked");

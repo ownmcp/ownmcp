@@ -40,10 +40,15 @@ pub enum Beat {
     Hung,
 }
 
+struct Silence {
+    watched: Duration,
+    until: Instant,
+}
+
 pub struct Heartbeat {
     every: Duration,
     hang_after: Duration,
-    answered: Option<Instant>,
+    silence: Option<Silence>,
     pinged: Option<Instant>,
 }
 
@@ -52,22 +57,31 @@ impl Heartbeat {
         Heartbeat {
             every,
             hang_after,
-            answered: None,
+            silence: None,
             pinged: None,
         }
     }
 
     pub fn ready(&mut self, now: Instant) {
-        self.answered = Some(now);
+        self.silence = Some(Silence {
+            watched: Duration::ZERO,
+            until: now,
+        });
     }
 
     pub fn answer(&mut self, now: Instant) {
-        self.answered = self.answered.map(|_| now);
+        if self.silence.is_some() {
+            self.ready(now);
+        }
     }
 
     pub fn beat(&mut self, now: Instant) -> Beat {
-        if self.answered.is_some_and(|answered| now.duration_since(answered) >= self.hang_after) {
-            return Beat::Hung;
+        if let Some(silence) = &mut self.silence {
+            silence.watched += now.duration_since(silence.until).min(self.every);
+            silence.until = now;
+            if silence.watched >= self.hang_after {
+                return Beat::Hung;
+            }
         }
         if self.pinged.is_some_and(|pinged| now.duration_since(pinged) < self.every) {
             return Beat::Quiet;
@@ -141,15 +155,26 @@ mod tests {
         assert_eq!((crashes.record(at(start, 5)), crashes.count()), (false, 1));
     }
 
+    fn beats(heartbeat: &mut Heartbeat, start: Instant, seconds: std::ops::RangeInclusive<u64>) -> Vec<Beat> {
+        seconds.map(|second| heartbeat.beat(at(start, second))).collect()
+    }
+
+    fn pings_then_hung(pings: usize) -> Vec<Beat> {
+        std::iter::repeat_with(|| Beat::Ping).take(pings).chain([Beat::Hung]).collect()
+    }
+
     #[test]
     fn the_engine_is_pinged_once_per_interval_and_hangs_after_the_bound_without_an_answer() {
         let start = Instant::now();
         let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after);
         heartbeat.ready(start);
-        let beats: Vec<Beat> = [0, 500, 1000, 1500, 14_999, 15_000]
-            .map(|millis| heartbeat.beat(start + Duration::from_millis(millis)))
-            .into();
-        assert_eq!(beats, [Beat::Ping, Beat::Quiet, Beat::Ping, Beat::Quiet, Beat::Ping, Beat::Hung]);
+        let halves: Vec<Beat> = (0..=30).map(|half| heartbeat.beat(start + Duration::from_millis(500) * half)).collect();
+        let expected: Vec<Beat> = std::iter::repeat_with(|| [Beat::Ping, Beat::Quiet])
+            .take(15)
+            .flatten()
+            .chain([Beat::Hung])
+            .collect();
+        assert_eq!(halves, expected);
     }
 
     #[test]
@@ -159,10 +184,7 @@ mod tests {
         heartbeat.answer(at(start, 1));
         let starting = heartbeat.beat(at(start, 18));
         heartbeat.ready(at(start, 18));
-        assert_eq!(
-            [starting, heartbeat.beat(at(start, 32)), heartbeat.beat(at(start, 33))],
-            [Beat::Ping, Beat::Ping, Beat::Hung]
-        );
+        assert_eq!((starting, beats(&mut heartbeat, start, 19..=33)), (Beat::Ping, pings_then_hung(14)));
     }
 
     #[test]
@@ -170,7 +192,28 @@ mod tests {
         let start = Instant::now();
         let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after);
         heartbeat.ready(start);
+        beats(&mut heartbeat, start, 1..=10);
         heartbeat.answer(at(start, 10));
-        assert_eq!([heartbeat.beat(at(start, 24)), heartbeat.beat(at(start, 25))], [Beat::Ping, Beat::Hung]);
+        assert_eq!(beats(&mut heartbeat, start, 11..=25), pings_then_hung(14));
+    }
+
+    #[test]
+    fn after_an_hour_without_a_beat_the_engine_is_asked_again_and_an_answer_keeps_it() {
+        let start = Instant::now();
+        let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after);
+        heartbeat.ready(start);
+        let before = heartbeat.beat(at(start, 1));
+        let after = heartbeat.beat(at(start, 3_601));
+        heartbeat.answer(at(start, 3_601));
+        assert_eq!([before, after, heartbeat.beat(at(start, 3_602))], [Beat::Ping, Beat::Ping, Beat::Ping]);
+    }
+
+    #[test]
+    fn an_engine_silent_before_and_after_an_hour_without_a_beat_hangs_after_fifteen_watched_seconds() {
+        let start = Instant::now();
+        let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after);
+        heartbeat.ready(start);
+        let before = heartbeat.beat(at(start, 1));
+        assert_eq!((before, beats(&mut heartbeat, start, 3_601..=3_614)), (Beat::Ping, pings_then_hung(13)));
     }
 }

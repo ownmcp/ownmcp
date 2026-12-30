@@ -116,6 +116,8 @@ fn close_stdout() -> bool {
     unsafe { CloseHandle(GetStdHandle(STD_OUTPUT_HANDLE)) != 0 }
 }
 
+const REQUEST: &str = r#"{"jsonrpc":"2.0","id":1,"method":"autostart.show","params":{}}"#;
+
 const REQUEST_AND_CUT_REQUEST: &str = concat!(
     r#"{"jsonrpc":"2.0","id":1,"method":"autostart.show","params":{}}"#,
     "\n",
@@ -190,6 +192,10 @@ fn main() {
             pong_forever();
         }
         "silent" => serve(&state, false),
+        "asking" => {
+            say(REQUEST);
+            serve(&state, true);
+        }
         "cut" => cut(&state),
         #[cfg(unix)]
         "wanderer" => {
