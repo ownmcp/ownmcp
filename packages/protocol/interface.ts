@@ -5,7 +5,7 @@ export const Route = Schema.Literals(["mcp", "rpc", "fence"]);
 
 export type Route = typeof Route.Type;
 
-export const maxPrefaceBytes = 123;
+export const maxPrefaceBytes = 512;
 
 const lineFeed = 0x0a;
 
@@ -32,10 +32,9 @@ const isProfile = Schema.is(ProfileId);
 
 const isInstallation = Schema.is(InstallationId);
 
-const marked = (words: ReadonlyArray<string>, mark: string): readonly [string | undefined, ReadonlyArray<string>] => {
-  const last = words.at(-1);
-  return last?.startsWith(mark) === true ? [last.slice(mark.length), words.slice(0, -1)] : [undefined, words];
-};
+const isNamedWord = Schema.is(Schema.String.check(Schema.isPattern(/^[a-z][a-z-]*=[!-~]+$/u)));
+
+const valuesOf = (words: ReadonlyArray<string>, mark: string) => words.filter((given) => given.startsWith(mark)).map((given) => given.slice(mark.length));
 
 const routedOf = (line: Uint8Array): Named | undefined => {
   const [word, route, ...rest] = new TextDecoder().decode(line).split(" ");
@@ -44,11 +43,14 @@ const routedOf = (line: Uint8Array): Named | undefined => {
     const [token, ...others] = rest;
     return others.length === 0 && token !== undefined && isFenceToken(token) ? { route, profile: undefined, installation: undefined, fence: token } : undefined;
   }
-  if (rest.length === 0) return { route, profile: undefined, installation: undefined, fence: undefined };
-  const [fence, unfenced] = marked(rest, fenceMark);
-  const [installation, named] = marked(unfenced, installationMark);
-  const [profile, ...others] = named;
-  if (route !== "mcp" || others.length > 0) return undefined;
+  const [first, ...others] = rest;
+  const profile = first?.includes("=") === true ? undefined : first;
+  const named = profile === undefined ? rest : others;
+  if (!named.every((given) => isNamedWord(given))) return undefined;
+  const [installation, ...installations] = valuesOf(named, installationMark);
+  const [fence, ...fences] = valuesOf(named, fenceMark);
+  if (installations.length > 0 || fences.length > 0) return undefined;
+  if (route !== "mcp" && (profile !== undefined || installation !== undefined || fence !== undefined)) return undefined;
   if (profile !== undefined && !isProfile(profile)) return undefined;
   if (installation !== undefined && !isInstallation(installation)) return undefined;
   if (fence !== undefined && !isFenceToken(fence)) return undefined;
