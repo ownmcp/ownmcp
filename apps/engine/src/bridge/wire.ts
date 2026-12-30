@@ -2,6 +2,7 @@ import { SiteAnswer } from "@ownmcp.dev/bridge-sdk";
 import { LoginAttemptId, OfferedStep, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
 import { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { Binding, ProvenIdentity } from "@ownmcp.dev/bridge-sdk/identity";
+import { StateMigration } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Data, Result, Schema } from "effect";
 import { CallFailure, EventJson, Offers, OperationName, SessionFailure } from "./calls.ts";
 import { limits } from "./limits.ts";
@@ -15,7 +16,7 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const Folders = Schema.Struct({ directory: Name, assets: Name });
 export type Folders = typeof Folders.Type;
 
-export const workerFaults = ["broken frame", "unknown bridge", "other library", "lock held", "lock unknown", "library", "not connected", "signed out", "session"] as const;
+export const workerFaults = ["broken frame", "unknown bridge", "other library", "lock held", "lock unknown", "library", "not connected", "signed out", "session", "session format"] as const;
 export type WorkerFault = (typeof workerFaults)[number];
 
 const flow = {
@@ -31,7 +32,7 @@ export type FlowFrame = typeof FlowFrame.Type;
 const Entries = Schema.Array(Schema.Struct({ key: Schema.String, size: Count }));
 export type Entries = typeof Entries.Type;
 
-const serves = { binding: Binding, folders: Folders, site: Schema.optionalKey(SiteAddress), lockMillis: Schema.Int };
+const serves = { binding: Binding, folders: Folders, site: Schema.optionalKey(SiteAddress), steps: Schema.Array(StateMigration), lockMillis: Schema.Int };
 
 export const Purpose = Schema.TaggedUnion({ Connect: serves, SignIn: { ...serves, attempt: LoginAttemptId }, CheckSites: { assets: Name } });
 export type Purpose = typeof Purpose.Type;
@@ -89,6 +90,7 @@ export const FromWorker = Schema.TaggedUnion({
   Read: { ask: Count, keys: Schema.Array(Schema.String) },
   List: { ask: Count, prefix: Schema.String },
   Save: { ask: Count, entries: Entries, remove: Schema.Array(Schema.String), bytes: Schema.Uint8Array },
+  Convert: { ask: Count, entries: Entries, bytes: Schema.Uint8Array },
   Open: { stream: Count, call: Count, file: Count },
   Offer: { offer: Count, step: Schema.RedactedFromValue(OfferedStep) },
   Withdrawn: { offer: Count },

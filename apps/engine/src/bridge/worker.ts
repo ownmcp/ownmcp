@@ -201,7 +201,7 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
       return endWith({ _tag: "Ended" });
     }
 
-    const { binding, folders, site, lockMillis } = purpose;
+    const { binding, folders, site, steps, lockMillis } = purpose;
     const serving = yield* makeServing(id, { write, sessionFailed });
     const signing = purpose._tag === "SignIn" ? makeSigning(id, purpose.attempt, send) : undefined;
     const receive = (frame: Talk): Effect.Effect<void, BrokenFrame> => {
@@ -211,7 +211,11 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
     };
     yield* Effect.forkScoped(received(input, receive, ending));
     const working = Effect.gen(function* () {
-      const { capabilities, connect, signIn } = yield* opened(folders);
+      const { capabilities, connect, signIn, state } = yield* opened(folders);
+      if (steps.length > 0) {
+        const isConverted = yield* Effect.mapError(serving.convert(state, steps), () => new Fault({ reason: "session" }));
+        if (!isConverted) return yield* new Fault({ reason: "session format" });
+      }
       const host = { binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) };
       if (signing === undefined) yield* serving.serve(writableOn(binding.route, capabilities, yield* connect(host, [])));
       else yield* proven(signIn(host, signing.signIn));
