@@ -231,7 +231,7 @@ export const makeCommit = <Row extends Known>(sql: SqlClient.SqlClient, numbers:
         else yield* rows.shown({ kind, id, scope, attribution: change.attribution, body: change.body, digest: change.digest ?? null, text: change.text ?? null, time, conflict: outcome === "filled" ? (known?.conflict ?? 0) : 0, seq });
         const unordered = change.removed && known !== undefined && known.removedAt !== null && orderOf(known, source, revision) === undefined;
         yield* traced(source, change, unordered ? undefined : revision);
-      } else if (outcome === "same" && known !== undefined && revision !== undefined && orderOf(known, source, revision) === undefined) yield* traced(source, change, revision);
+      } else if (outcome === "same" && known?.sourceRevision === null && revision !== undefined) yield* traced(source, change, revision);
       if (outcome === "contradicted" && row !== undefined) yield* rows.contradicted(row);
       if (occurrence !== undefined) {
         const cleared = known !== undefined && projection === "kept" && (known.removedAt !== null || (yield* sql`SELECT seq FROM change_occurrence WHERE kind = ${kind} AND id = ${id} AND body IS NULL LIMIT 1`).length > 0);
