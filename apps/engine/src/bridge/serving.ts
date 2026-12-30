@@ -44,7 +44,7 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
     let seen = 0;
     let lastAsk = 0;
     let lastStream = 0;
-    const flow = makeFlow(send, noEventWaits.await);
+    const flow = makeFlow(send);
 
     const ask = (message: (ask: number) => FromWorker): Effect.Effect<Reply, SessionStoreError> =>
       Effect.suspend(() => {
