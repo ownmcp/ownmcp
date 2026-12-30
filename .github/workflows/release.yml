@@ -141,7 +141,8 @@ jobs:
             echo "::error::Bun $installed is installed, and package.json pins $BUN_PIN."
             exit 1
           fi
-      - name: Install the system libraries of the WebView
+      - &webview
+        name: Install the system libraries of the WebView
         if: runner.os == 'Linux'
         run: bun scripts/apt-sources.ts && bun scripts/apt-get.ts update && bun scripts/apt-get.ts install --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus xdg-utils libglib2.0-bin desktop-file-utils
       - name: Install the pinned Rust toolchain
@@ -165,7 +166,8 @@ jobs:
           chmod +x "$RUNNER_TEMP/in-image"
           echo "IN_IMAGE=$RUNNER_TEMP/in-image" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/in-image" bun scripts/release/deb.ts image
-      - name: Install the pinned NSIS 3.13 and hand it to the bundler through NSIS_PATH
+      - &nsis
+        name: Install the pinned NSIS 3.13 and hand it to the bundler through NSIS_PATH
         if: runner.os == 'Windows'
         run: |
           nsis=$(bun scripts/release/nsis.ts install "$RUNNER_TEMP")
@@ -198,7 +200,8 @@ jobs:
           suffix=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
           mkdir -p apps/desktop/src-tauri/binaries
           cp "apps/engine/dist/ownmcp-engine$suffix" "apps/desktop/src-tauri/binaries/ownmcp-engine-$triple$suffix"
-      - name: Stage the addon, the ICU library and the ICU data as members of the positive package
+      - &members
+        name: Stage the addon, the ICU library and the ICU data as members of the positive package
         run: |
           case "$RUNNER_OS" in
             macOS)
@@ -234,7 +237,8 @@ jobs:
             echo "ICU_LIBRARY_MEMBER=$icu_library"
             echo "ICU_DATA_MEMBER=$icu_data"
           } >> "$GITHUB_ENV"
-      - name: Turn the macOS app icon into icon.icns
+      - &icon
+        name: Turn the macOS app icon into icon.icns
         working-directory: apps/desktop
         run: |
           bun run tauri icon src-tauri/icons/macos/app-icon.png --output "$RUNNER_TEMP/macos-icons"
@@ -555,10 +559,11 @@ jobs:
     if: ${{ !inputs.production && !cancelled() && needs.inputs.outputs.macos != 'false' && (github.event_name != 'pull_request' || needs.inputs.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: macos-latest
     timeout-minutes: 75
-    env:
+    env: &versions
       DRILL_PORT: "47811"
+      DRILL_FROM: 0.1.0
       DRILL_NEXT: 0.1.1
-    steps:
+    steps: &drill
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with:
@@ -567,19 +572,29 @@ jobs:
         with:
           bun-version: ${{ env.BUN_PIN }}
           no-cache: true
+      - *webview
       - name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Build the SQLCipher addon and stage it for both versions
+      - *nsis
+      - name: Name the package that the updater takes on this system
         run: |
+          case "$RUNNER_OS" in
+            macOS) lines=(TARGET=darwin-aarch64-app TRIPLE=aarch64-apple-darwin BUNDLES='app dmg' PACKAGE=macos/OwnMCP.app.tar.gz) ;;
+            Windows) lines=(TARGET=windows-x86_64-nsis TRIPLE=x86_64-pc-windows-msvc BUNDLES=nsis PACKAGE="nsis/OwnMCP_${DRILL_NEXT}_x64-setup.exe") ;;
+            Linux) lines=(TARGET=linux-x86_64-deb TRIPLE=x86_64-unknown-linux-gnu BUNDLES=deb PACKAGE="deb/OwnMCP_${DRILL_NEXT}_amd64.deb") ;;
+          esac
+          printf '%s\n' "${lines[@]}" >> "$GITHUB_ENV"
+      - name: Build the SQLCipher addon and the ICU library
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export CC=clang; fi
           bun packages/sqlcipher/build.ts build
-          mkdir -p apps/desktop/src-tauri/native apps/desktop/src-tauri/binaries
-          cp packages/sqlcipher/build/*/sqlcipher.node apps/desktop/src-tauri/native/ownmcp-sqlcipher.node
-      - name: Turn the macOS app icon into icon.icns
-        working-directory: apps/desktop
-        run: |
-          bun run tauri icon src-tauri/icons/macos/app-icon.png --output "$RUNNER_TEMP/macos-icons"
-          cp "$RUNNER_TEMP/macos-icons/icon.icns" src-tauri/icons/macos/icon.icns
+          bun packages/icu/build.ts fetch
+          bun packages/icu/build.ts build
+      - name: Build the engine and the launchers
+        run: bun run build:engine
+      - *members
+      - *icon
       - name: Generate a trusted and a foreign test Minisign key
         working-directory: apps/desktop
         run: |
@@ -587,31 +602,53 @@ jobs:
           bun run tauri signer generate --ci -p '' -w "$RUNNER_TEMP/foreign.key"
       - name: Generate the drill's TUF keys and root
         run: bun scripts/release/drill-tuf.ts root "$RUNNER_TEMP/tuf-keys" "$RUNNER_TEMP/tuf"
-      - name: Build 0.1.0 and the update to the next version, ad hoc signed, with the trusted key and the drill's TUF root
+      - name: Build both versions with the trusted key and the drill's TUF root
         working-directory: apps/desktop
         run: |
-          export TAURI_SIGNING_PRIVATE_KEY="$RUNNER_TEMP/trusted.key"
+          export TAURI_SIGNING_PRIVATE_KEY="$RUNNER_TEMP/trusted.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
           export OWNMCP_DRILL_ROOT="$RUNNER_TEMP/tuf/metadata/root.json"
           export OWNMCP_DRILL_METADATA="http://127.0.0.1:$DRILL_PORT/tuf/metadata/"
           export OWNMCP_DRILL_TARGETS="http://127.0.0.1:$DRILL_PORT/tuf/targets/"
-          for version in 0.1.0 "$DRILL_NEXT"; do
+          suffix=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          read -ra bundles <<< "$BUNDLES"
+          mkdir -p src-tauri/binaries
+          for version in "$DRILL_FROM" "$DRILL_NEXT"; do
             OWNMCP_BUILD_ID="drill-$version" bun run --cwd ../.. build:engine
-            cp ../engine/dist/ownmcp-engine src-tauri/binaries/ownmcp-engine-aarch64-apple-darwin
+            cp "../engine/dist/ownmcp-engine$suffix" "src-tauri/binaries/ownmcp-engine-$TRIPLE$suffix"
             jq -n --arg version "$version" --arg pubkey "$(cat "$RUNNER_TEMP/trusted.key.pub")" --arg endpoint "http://127.0.0.1:$DRILL_PORT/feed" \
-              '{version: $version, bundle: {createUpdaterArtifacts: true, macOS: {signingIdentity: "-", files: {"Frameworks/ownmcp-sqlcipher.node": "native/ownmcp-sqlcipher.node"}}}, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint], dangerousInsecureTransportProtocol: true}}}' \
-              > "$RUNNER_TEMP/drill-$version.json"
-            bun run tauri build --ci --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/drill-$version.json" --bundles app --features update-drill,fixture-root -- --locked
-            mkdir -p "$RUNNER_TEMP/$version"
-            ditto target/release/bundle/macos "$RUNNER_TEMP/$version"
-            codesign -d -r- "$RUNNER_TEMP/$version/OwnMCP.app"
+              '{version: $version, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint], dangerousInsecureTransportProtocol: true}}}' > "$RUNNER_TEMP/drill-$version.json"
+            rm -rf target/release/bundle
+            bun run tauri build --ci --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/native.json" --config "$RUNNER_TEMP/drill-$version.json" --bundles "${bundles[@]}" --features update-drill,fixture-root -- --locked
+            mv target/release/bundle "$RUNNER_TEMP/$version"
           done
-      - name: Sign the same update archive with the foreign key
+          ls -l "$RUNNER_TEMP/$DRILL_NEXT/$PACKAGE" "$RUNNER_TEMP/$DRILL_NEXT/$PACKAGE.sig"
+      - name: Sign the same package with the foreign key
         working-directory: apps/desktop
         run: |
           mkdir -p "$RUNNER_TEMP/foreign"
-          cp "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz" "$RUNNER_TEMP/foreign/OwnMCP.app.tar.gz"
-          bun run tauri signer sign -f "$RUNNER_TEMP/foreign.key" -p '' --app-version "$DRILL_NEXT" "$RUNNER_TEMP/foreign/OwnMCP.app.tar.gz"
-      - name: Sign the update archive as a TUF target under the trusted key
-        run: bun scripts/release/drill-tuf.ts targets "$RUNNER_TEMP/tuf-keys" "$RUNNER_TEMP/tuf" "$RUNNER_TEMP/trusted.key.pub" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz" "$DRILL_NEXT"
-      - name: Update the installed 0.1.0 app through the stock updater
-        run: bun scripts/release/update-drill.ts "$RUNNER_TEMP/0.1.0/OwnMCP.app" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz.sig" "$RUNNER_TEMP/foreign/OwnMCP.app.tar.gz.sig" "$RUNNER_TEMP/tuf"
+          cp "$RUNNER_TEMP/$DRILL_NEXT/$PACKAGE" "$RUNNER_TEMP/foreign/package"
+          bun run tauri signer sign -f "$RUNNER_TEMP/foreign.key" -p '' --app-version "$DRILL_NEXT" "$RUNNER_TEMP/foreign/package"
+      - name: Sign the package as a TUF target under the trusted key
+        run: bun scripts/release/drill-tuf.ts targets "$RUNNER_TEMP/tuf-keys" "$RUNNER_TEMP/tuf" "$RUNNER_TEMP/trusted.key.pub" "$RUNNER_TEMP/$DRILL_NEXT/$PACKAGE" "$DRILL_NEXT" "$TARGET"
+      - name: Install the Secret Service for the installed app
+        if: runner.os == 'Linux'
+        run: bun scripts/apt-get.ts install --no-install-recommends gnome-keyring libsecret-1-0
+      - name: Update the installed version in the app
+        timeout-minutes: 45
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun apps/engine/test/installed-update.ts "$RUNNER_TEMP/$DRILL_FROM" "$RUNNER_TEMP/$DRILL_NEXT" "$RUNNER_TEMP/$DRILL_NEXT/$PACKAGE" "$RUNNER_TEMP/$DRILL_NEXT/$PACKAGE.sig" "$RUNNER_TEMP/foreign/package.sig" "$RUNNER_TEMP/tuf"
+
+  drill_windows:
+    name: update drill windows-latest
+    if: ${{ !inputs.production && github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'member/')) }}
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env: *versions
+    steps: *drill
+
+  drill_linux:
+    name: update drill ubuntu-latest
+    if: ${{ !inputs.production && github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'member/')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env: *versions
+    steps: *drill
