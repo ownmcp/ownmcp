@@ -69,6 +69,12 @@ const byIntent = (intentId: string) => ({ tool: "send_message", account: "a", in
 
 const shown = (record: unknown) => ({ principal: fieldOf(record, "principal"), receipt: fieldOf(record, "receipt") });
 
+const sentAndRead = async (engine: Awaited<ReturnType<typeof started>>, profile: string) => {
+  const client = await engine.stdio(profile);
+  const id = attemptIdOf(await client.callTool({ name: "send_message", arguments: { ...message, account: "a", intentId: "k1" } }));
+  return { id, read: shown((await client.callTool({ name: "ownmcp_attempt_show", arguments: byIntent("k1") })).structuredContent) };
+};
+
 const settledAtOf = (root: string, scope: string, intent: string) =>
   withJournal(root, "retained", (journal) => Effect.map(journal.attemptByIntent("a", scope, intent), Option.map(({ settledAt }) => settledAt)));
 
@@ -96,17 +102,12 @@ describe("the owner and the client profiles through the real entries", () => {
     const engine = await started(site);
     await granted(engine.target);
     const owner = await actionOver(engine.target, "tool call", { tool: "send_message", account: "a", input: message, intentId: "k1" });
-    const ids = [fieldOf(outcomeOf(owner), "attemptId")];
-    const reads = [];
-    for (const profile of entryProfiles) {
-      const client = await engine.stdio(profile);
-      ids.push(attemptIdOf(await client.callTool({ name: "send_message", arguments: { ...message, account: "a", intentId: "k1" } })));
-      reads.push(shown((await client.callTool({ name: "ownmcp_attempt_show", arguments: byIntent("k1") })).structuredContent));
-    }
+    const profiles = await Promise.all(entryProfiles.map((profile) => sentAndRead(engine, profile)));
+    const ids = [fieldOf(outcomeOf(owner), "attemptId"), ...profiles.map(({ id }) => id)];
     const ownerRead = shown(outcomeOf(await actionOver(engine.target, "attempt show", byIntent("k1"))));
     await engine.stop();
     const claims = await engine.claims();
-    expect({ mutations: site.mutations(), scopes: claims.map(({ scope }) => scope).sort(), distinct: new Set(ids).size, reads: [ownerRead, ...reads] }).toEqual({
+    expect({ mutations: site.mutations(), scopes: claims.map(({ scope }) => scope).sort(), distinct: new Set(ids).size, reads: [ownerRead, ...profiles.map(({ read }) => read)] }).toEqual({
       mutations: 4,
       scopes: ["default", "local", "local-user", ownerScope],
       distinct: 4,
@@ -253,13 +254,7 @@ describe("the owner's command line", () => {
     await granted(engine.target);
     const owner = await engine.cli(["tool", "call", "--tool", "send_message", "--account", "a", "--input", "-", "--intent-id", "k1"], JSON.stringify(message));
     const ownerId = fieldOf(owner.output, "attemptId");
-    const profiles = [];
-    for (const profile of entryProfiles) {
-      const client = await engine.stdio(profile);
-      const id = attemptIdOf(await client.callTool({ name: "send_message", arguments: { ...message, account: "a", intentId: "k1" } }));
-      const { principal, receipt } = shown((await client.callTool({ name: "ownmcp_attempt_show", arguments: byIntent("k1") })).structuredContent);
-      profiles.push({ principal, own: receipt === id });
-    }
+    const profiles = await Promise.all(entryProfiles.map((profile) => sentAndRead(engine, profile)));
     const intended = await engine.cli(["attempt", "show", "--tool", "send_message", "--account", "a", "--intentId", "k1"]);
     const handled = await engine.cli(["attempt", "show", "--attemptId", String(ownerId)]);
     await engine.stop();
@@ -269,7 +264,7 @@ describe("the owner's command line", () => {
       claims: claims.length,
       intended: shown(intended.output),
       handled: shown(handled.output),
-      profiles,
+      profiles: profiles.map(({ id, read: { principal, receipt } }) => ({ principal, own: receipt === id })),
     }).toEqual({
       owner: 0,
       claims: 4,
