@@ -1,6 +1,6 @@
 {
   "build": {
-    "beforeBuildCommand": "bun run build && bun ../../scripts/release/repair.ts target/ownmcp-repair/repair.txt"
+    "beforeBuildCommand": "bun run build && bun ../../scripts/release/repair.ts target/ownmcp-repair/repair.txt && bun ../../scripts/release/companion.ts target/ownmcp-companion"
   },
   "bundle": {
     "active": true,

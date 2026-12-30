@@ -29,6 +29,8 @@ export const commandBeside = (executable: string) => {
 
 export const stdioBeside = (executable: string) => beside(executable, "ownmcp-stdio");
 
+export const nativeHostBeside = (executable: string) => beside(executable, "ownmcp-native-host");
+
 const guidesOf = (executable: string) => {
   const engine = installed(executable);
   const guides = engine === undefined ? {} : guidesBeside(engine);

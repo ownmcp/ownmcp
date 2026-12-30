@@ -1,0 +1,76 @@
+import { expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Effect } from "effect";
+import { register, registration, registrationFile } from "./companion-registration.ts";
+
+const origin = `chrome-extension://${"a".repeat(32)}/`;
+
+const earlier = `chrome-extension://${"b".repeat(32)}/`;
+
+const other = `chrome-extension://${"c".repeat(32)}/`;
+
+const host = "/Applications/OwnMCP.app/Contents/MacOS/ownmcp-native-host";
+
+const registering = async (there: string | undefined, { at = host, folder = true }: { readonly at?: string; readonly folder?: boolean } = {}) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-registration-"));
+  try {
+    const chrome = path.join(home, "Chrome");
+    const file = path.join(chrome, "NativeMessagingHosts", registrationFile);
+    if (folder) fs.mkdirSync(chrome);
+    if (there !== undefined) {
+      fs.mkdirSync(path.dirname(file));
+      fs.writeFileSync(file, there);
+    }
+    const before = there === undefined ? undefined : fs.statSync(file).ino;
+    const outcome = await Effect.runPromise(register({ chrome, host: at, origin, earlier: [earlier] }));
+    const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
+    return { outcome, text, touched: before !== undefined && fs.statSync(file).ino !== before, files: fs.existsSync(path.dirname(file)) ? fs.readdirSync(path.dirname(file)) : [] };
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+};
+
+const ours = registration(host, origin);
+
+const changed = (change: object) => JSON.stringify({ ...JSON.parse(ours), ...change });
+
+test("writes the file that Chrome reads, with the program beside the engine and the one extension", async () => {
+  const { outcome, text, files } = await registering(undefined);
+  expect({ outcome, file: JSON.parse(text ?? "null"), files }).toEqual({
+    outcome: "written",
+    file: { name: "dev.ownmcp.companion", description: expect.any(String), path: host, type: "stdio", allowed_origins: [origin] },
+    files: ["dev.ownmcp.companion.json"],
+  });
+});
+
+test("leaves a file alone that is already right", async () => {
+  expect(await registering(ours)).toEqual({ outcome: "in place", text: ours, touched: false, files: [registrationFile] });
+});
+
+test.each([
+  ["the app moved to another folder", changed({ path: "/Users/ada/Apps/OwnMCP.app/Contents/MacOS/ownmcp-native-host" })],
+  ["an earlier release registered another extension", changed({ allowed_origins: [earlier], description: "Another text" })],
+])("replaces its own file after %s", async (_, there) => {
+  expect(await registering(there)).toEqual({ outcome: "written", text: ours, touched: true, files: [registrationFile] });
+});
+
+test.each([
+  ["with another extension", changed({ allowed_origins: [other] })],
+  ["with a second extension", changed({ allowed_origins: [origin, other] })],
+  ["with another program", changed({ path: "/usr/local/bin/bridge" })],
+  ["with a field that OwnMCP does not write", changed({ supports_native_initiated_connections: true })],
+  ["with another name", changed({ name: "dev.example.companion" })],
+  ["that is no JSON", "{"],
+])("leaves the file of somebody else %s byte for byte", async (_, there) => {
+  expect(await registering(there)).toEqual({ outcome: "foreign", text: there, touched: false, files: [registrationFile] });
+});
+
+test.each([
+  ["without Chrome", { folder: false }],
+  ["from the disk image", { at: "/Volumes/OwnMCP/OwnMCP.app/Contents/MacOS/ownmcp-native-host" }],
+  ["from the place macOS gives a downloaded app for one start", { at: "/private/var/folders/x/T/AppTranslocation/1/d/OwnMCP.app/Contents/MacOS/ownmcp-native-host" }],
+])("writes nothing %s", async (_, options) => {
+  expect(await registering(undefined, options)).toEqual({ outcome: "left out", text: undefined, touched: false, files: [] });
+});

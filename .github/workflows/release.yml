@@ -150,7 +150,7 @@ jobs:
           docker exec -e DEBIAN_FRONTEND=noninteractive build sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl git gnupg unzip xz-utils build-essential binutils pkg-config file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev > /dev/null && git config --global --add safe.directory "*"'
           cat > "$RUNNER_TEMP/in-image" <<'EOF'
           #!/bin/bash
-          docker exec -w "$PWD" -e HOME -e CI -e RUNNER_OS -e RUNNER_TEMP -e GITHUB_ENV -e GITHUB_WORKSPACE -e TRIPLE -e CARGO_TERM_COLOR -e CARGO_INCREMENTAL \
+          docker exec -w "$PWD" -e HOME -e CI -e RUNNER_OS -e RUNNER_TEMP -e GITHUB_ENV -e GITHUB_WORKSPACE -e TRIPLE -e CARGO_TERM_COLOR -e CARGO_INCREMENTAL -e OWNMCP_COMPANION_ORIGIN \
             -e CARGO_HOME="$HOME/.cargo" -e RUSTUP_HOME="$HOME/.rustup" -e PATH="$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" build "$@"
           status=$?
           docker exec build chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" "$HOME/.cargo" "$HOME/.rustup"
@@ -176,6 +176,10 @@ jobs:
         run: bun packages/mirror/selection.ts check packages/sqlcipher/build/*/build-record.json
       - name: Compare the ICU library and data digests with the ICU selection
         run: bun packages/mirror/selection.ts check-unicode packages/icu/build/*-*/build-record.json
+      - name: Name the browser extension that the test packages register
+        run: |
+          origin=$(bun apps/engine/test/test-extension.ts)
+          echo "OWNMCP_COMPANION_ORIGIN=$origin" >> "$GITHUB_ENV"
       - name: Build the engine with the build ID of this run
         env:
           OWNMCP_BUILD_ID: run-${{ github.run_id }}.attempt-${{ github.run_attempt }}.${{ env.TRIPLE }}
@@ -206,13 +210,13 @@ jobs:
               library=ownmcp-icu.dll
               icu_library=ownmcp-icu.dll
               icu_data=icudt79l.dat
-              overlay='{"bundle":{"resources":{"native/ownmcp-sqlcipher.node":"ownmcp-sqlcipher.node","native/ownmcp-icu.dll":"ownmcp-icu.dll","native/icudt79l.dat":"icudt79l.dat","native/ownmcp.exe":"ownmcp.exe","native/ownmcp-stdio.exe":"ownmcp-stdio.exe","native/ownmcp-native-host.exe":"ownmcp-native-host.exe"}}}' ;;
+              overlay='{"bundle":{"resources":{"native/ownmcp-sqlcipher.node":"ownmcp-sqlcipher.node","native/ownmcp-icu.dll":"ownmcp-icu.dll","native/icudt79l.dat":"icudt79l.dat","native/ownmcp.exe":"ownmcp.exe","native/ownmcp-stdio.exe":"ownmcp-stdio.exe","native/ownmcp-native-host.exe":"ownmcp-native-host.exe","../target/ownmcp-companion/windows-x86_64/dev.ownmcp.companion.json":"dev.ownmcp.companion.json"}}}' ;;
             Linux)
               member=usr/lib/ownmcp/ownmcp-sqlcipher.node
               library=libownmcp-icu.so
               icu_library=usr/lib/ownmcp/libownmcp-icu.so
               icu_data=usr/lib/ownmcp/icudt79l.dat
-              overlay='{"bundle":{"linux":{"deb":{"files":{"/usr/lib/ownmcp/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","/usr/lib/ownmcp/libownmcp-icu.so":"native/libownmcp-icu.so","/usr/lib/ownmcp/icudt79l.dat":"native/icudt79l.dat","/usr/bin/ownmcp":"native/ownmcp","/usr/bin/ownmcp-stdio":"native/ownmcp-stdio","/usr/bin/ownmcp-native-host":"native/ownmcp-native-host"}}}}}' ;;
+              overlay='{"bundle":{"linux":{"deb":{"files":{"/usr/lib/ownmcp/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","/usr/lib/ownmcp/libownmcp-icu.so":"native/libownmcp-icu.so","/usr/lib/ownmcp/icudt79l.dat":"native/icudt79l.dat","/usr/bin/ownmcp":"native/ownmcp","/usr/bin/ownmcp-stdio":"native/ownmcp-stdio","/usr/bin/ownmcp-native-host":"native/ownmcp-native-host","/etc/opt/chrome/native-messaging-hosts/dev.ownmcp.companion.json":"../target/ownmcp-companion/linux-x86_64/dev.ownmcp.companion.json"}}}}}' ;;
           esac
           mkdir -p apps/desktop/src-tauri/native
           cp packages/sqlcipher/build/*/sqlcipher.node apps/desktop/src-tauri/native/ownmcp-sqlcipher.node

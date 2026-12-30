@@ -23,6 +23,7 @@ import { layerClientConfigurator } from "./clients/layer.ts";
 import { callEngine } from "./cli.ts";
 import { layerCompanions } from "./companion.ts";
 import { companionOrigin } from "./companion-origin.ts";
+import { layerCompanionRegistration } from "./companion-registration.ts";
 import { layerConnects } from "./connect.ts";
 import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, type RouteDriver, stores } from "./daemon.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
@@ -162,7 +163,7 @@ export const platformOf = (place: MirrorPlace, installation: OwnInstallation, en
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(Layer.provideMerge(layerPlatform(place), layerIssuer(place)), layerCandidates))),
-    Layer.provideMerge(Layer.merge(layerAccountRegistry(place.installation), layerCompanions(origin))),
+    Layer.provideMerge(Layer.mergeAll(layerAccountRegistry(place.installation), layerCompanions(origin), layerCompanionRegistration(origin))),
   );
 
 export const fencedDaemon = (
