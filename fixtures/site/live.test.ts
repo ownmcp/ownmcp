@@ -107,7 +107,7 @@ describe("fixture site live connections", () => {
       await run(site.live.nameResumeAddress("a", "wss://gateway.invalid"));
       const { gateway } = await openAll(site.transportOrigin, "b");
       for (const direct of [site.live.askToReconnect("a"), site.live.endSession("a", false), site.live.keepLatest("a", 1, "answered"), site.live.redirectNext("a"), site.live.skipNumber("a")]) await run(direct);
-      await run(site.live.append("b"));
+      expect((await run(site.live.append("b"))).number).toBe(4);
       const payloads = (await gateway.count(3)).map(({ payload }) => JSON.parse(payload.toString("utf8")));
       expect(payloads.map(({ op, s }) => ({ op, s }))).toEqual([{ op: 10, s: null }, { op: 0, s: 1 }, { op: 0, s: 2 }]);
       expect(payloads[1].d.resume_gateway_url).toBe(`${site.transportOrigin.replace("http", "ws")}/gateway`);
@@ -141,6 +141,7 @@ describe("fixture site live connections", () => {
       Effect.gen(function* () {
         const site = yield* make();
         const { stream, socket, gateway } = yield* Effect.promise(() => openAll(site.transportOrigin));
+        yield* Effect.promise(() => openAll(site.transportOrigin, "b"));
         const sent = Effect.map(site.live.connections, (connections) => connections.map((connection) => connection.sent.length));
         yield* site.live.heartbeatEvery("a", 10_000);
         yield* TestClock.adjust(9_999);
@@ -156,6 +157,6 @@ describe("fixture site live connections", () => {
         return { early, due, later, ended, message: message[0]?.payload.toString("utf8") };
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
-    expect(heartbeats).toEqual({ early: [0, 0, 2], due: [1, 1, 3], later: [3, 3, 5], ended: [3, 3, 5], message: '{"heartbeat":true}' });
+    expect(heartbeats).toEqual({ early: [0, 0, 2, 0, 0, 2], due: [1, 1, 3, 0, 0, 2], later: [3, 3, 5, 0, 0, 2], ended: [3, 3, 5, 0, 0, 2], message: '{"heartbeat":true}' });
   });
 });

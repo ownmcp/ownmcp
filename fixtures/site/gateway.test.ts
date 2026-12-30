@@ -88,6 +88,8 @@ describe("fixture site gateway", () => {
     await append(1);
     expect(outline(await client.payloads(4))).toEqual([plain(10), dispatched(1, "READY"), dispatched(2), dispatched(4)]);
 
+    client.close();
+    await fixture.run(live.until(([connection]) => connection?.open === false));
     await fixture.run(live.skipNumber("a"));
     await fixture.run(live.drop("a", [{ event: 4 }]));
     const cut = await resume(ready.session_id, 1);
