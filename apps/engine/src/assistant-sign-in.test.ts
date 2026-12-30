@@ -296,6 +296,21 @@ describe("the attempt of an assistant", () => {
     expect({ followed, late: engine.logs.filter((line) => line.includes("writes still running")) }).toEqual({ followed: { state: "waiting", attempt, finish: "automatic" }, late: [] });
   });
 
+  test("tells the assistant that follows it with a token that the call runs, with the token and a number alone, and then the state", async () => {
+    const { clock, due, pass } = heldClock();
+    const { assistant, attemptOf, opens } = await worldOf("progress", { clock });
+    const attempt = await attemptOf({ integration });
+    await opens(attempt);
+    const asleep = due(25);
+    const following = assistant.request("tools/call", { name: connect, arguments: { form: "follow", attempt, state: "waiting" }, _meta: { progressToken: 7 } });
+    await until(async () => due(25) === asleep + 2);
+    await pass(16);
+    const told = await until(async () => assistant.told("notifications/progress").length > 0);
+    await pass(10);
+    const { result } = await following;
+    expect({ told, state: phaseIn(result?.["structuredContent"]), progress: assistant.told("notifications/progress").map(({ params }) => params) }).toEqual({ told: true, state: "waiting", progress: [{ progressToken: 7, progress: 1 }] });
+  });
+
   test("holds up no client undo while the assistant follows it, and the window stays open for the person", async () => {
     const { engine, browser, asks, attemptOf, opens } = await worldOf("undo", { chosen: { "claude-code": "default" } });
     const attempt = await attemptOf({ integration });

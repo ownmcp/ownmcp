@@ -110,7 +110,24 @@ const listedOf = (definition: ToolDefinition) =>
     return tool;
   });
 
-const registrationOf = (dispatcher: Dispatcher, report: Report, definition: ToolDefinition) =>
+const progressEvery = "15 seconds";
+
+const Watched = Schema.Struct({ progressToken: McpSchema.ProgressToken });
+
+const withProgress =
+  ({ notifications }: Registry) =>
+  <A, E, R>(call: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const { requestMetadata } = yield* McpSchema.McpRequestContext;
+      const watched = Schema.decodeUnknownOption(Watched)(requestMetadata);
+      if (Option.isNone(watched)) return yield* call;
+      let progress = 0;
+      const told = Effect.suspend(() => notifications["notifications/progress"]({ progressToken: watched.value.progressToken, progress: (progress += 1) }));
+      yield* Effect.forkScoped(Effect.forever(Effect.delay(told, progressEvery)));
+      return yield* call;
+    }).pipe(Effect.scoped);
+
+const registrationOf = (registry: Registry, dispatcher: Dispatcher, report: Report, definition: ToolDefinition) =>
   Effect.gen(function* () {
     const { name, input, annotations, revisionRead, view } = definition;
     const invalid = invalidInputFor(revisionRead);
@@ -150,6 +167,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
             });
         return call.pipe(
           Effect.matchEffect({ onFailure: (error) => Effect.succeed(failed(error, undefined, view?.refusal(viewSentence(error)))), onSuccess: answered }),
+          withProgress(registry),
         );
       },
     };
@@ -190,7 +208,7 @@ const follower = (front: Front, id: string, report: Report) =>
           let changed = false;
           for (const [name, definition] of tools) {
             if (registered.get(name) === definition) continue;
-            yield* registry.addTool(yield* registrationOf(front.dispatcher, report, definition));
+            yield* registry.addTool(yield* registrationOf(registry, front.dispatcher, report, definition));
             registered.set(name, definition);
             retired.delete(name);
             if (definition.view !== undefined) yield* offer(definition.view);
