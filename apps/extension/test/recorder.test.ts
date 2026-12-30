@@ -521,7 +521,7 @@ describe("the values of the session", () => {
     recorded(
       ({ net, frames, methods, bodies }) =>
         Effect.gen(function* () {
-          net.asks("1", { url: `${site}/api/items/${secret}?q=words&t=${secret}`, headers: { Accept: "application/json", "X-Csrf": secret }, postData: secret });
+          net.asks("1", { url: `${site}/api/items/${secret}?q=words&t=${secret}&${secret}==`, headers: { Accept: "application/json", "X-Csrf": secret }, postData: secret });
           net.sends("1", "theme=dark");
           net.answers("1", { headers: { "Content-Type": "application/json", "x-echo": secret } });
           net.ends("1");
@@ -533,7 +533,7 @@ describe("the values of the session", () => {
           expect(bodies()).toEqual([]);
           const { postData, url, headers } = frames()[0]?.params["request"] as { readonly postData?: string; readonly url: string; readonly headers: object };
           expect(postData).toBeUndefined();
-          expect(url).toBe(`${site}/api/items/${marker}?q=words&t=${marker}`);
+          expect(url).toBe(`${site}/api/items/${marker}?q=words&t=${marker}&${marker}==`);
           expect(headers).toEqual({ Accept: "application/json", "X-Csrf": marker });
           expect(JSON.stringify(frames())).not.toContain(secret);
         }),

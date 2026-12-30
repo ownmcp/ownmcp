@@ -73,8 +73,7 @@ export const openHolding = ({ origin, mainFrame, bodyOf, send, leave, run }: Aro
   };
 
   const cleaned = ({ sequence: place, event, body }: Frame): Frame => {
-    const written = body === undefined ? undefined : bytesOf(values.inBody(body));
-    return { sequence: place, event: withoutValues(event, values), ...(written === undefined || written.length > maxBodyBytes ? {} : { body: written.toBase64() }) };
+    return { sequence: place, event: withoutValues(event, values), ...(body === undefined ? {} : { body: bytesOf(values.inBody(body)).toBase64() }) };
   };
 
   const lookQuiet = () => {

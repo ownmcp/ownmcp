@@ -88,10 +88,7 @@ const plainAddress = (address: string) => {
   const [origin, url] = [originOf(address), URL.parse(address)];
   if (origin === undefined || url === null) return marker;
   const path = url.pathname.split("/").map(ifPlain).join("/");
-  const pairs = url.search.slice(1).split("&").map((pair) => {
-    const at = pair.indexOf("=");
-    return at < 0 ? ifPlain(pair) : `${pair.slice(0, at)}=${ifPlain(pair.slice(at + 1))}`;
-  });
+  const pairs = url.search.slice(1).split("&").map((pair) => pair.split("=").map(ifPlain).join("="));
   return `${origin}${path}${url.search === "" ? "" : `?${pairs.join("&")}`}`;
 };
 

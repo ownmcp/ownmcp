@@ -13,6 +13,7 @@ const cases = [
   ["Cookie", "theme=dark; n=1"],
   ["Cookie", "theme=darkmode-everywhere; layout=wide"],
   ["Cookie", "session=darkmode-everywhere"],
+  ["Cookie", 'session="darkmode-everywhere"'],
   ["Cookie", "session=short"],
   ["Cookie", `id=${unusual}`],
   ["Cookie", `id="${unusual}"`],

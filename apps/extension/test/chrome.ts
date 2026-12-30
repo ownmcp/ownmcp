@@ -1,3 +1,4 @@
+import { expect } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
@@ -133,8 +134,8 @@ export const launchChrome = async (profile: string, folder: string, pins: Readon
       await session.evaluate(`document.querySelector("#${button}").click()`, { userGesture: true });
     };
     const says = async (text: string) => {
-      const isSaid = until("such a line", async () => ((await line()).includes(text) ? true : undefined));
-      await isSaid.catch(async () => Promise.reject(new Error(`The popup says "${await line()}" and never "${text}".`)));
+      await until("such a line", async () => ((await line()).includes(text) ? true : undefined)).catch(() => undefined);
+      expect(await line()).toContain(text);
     };
     return { ...session, line, press, says, close: () => call("Target.closeTarget", { targetId }).catch(() => undefined) };
   };

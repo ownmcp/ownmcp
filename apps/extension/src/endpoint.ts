@@ -24,9 +24,7 @@ export const endpoint = (token: string) => {
       }
     };
     for (const [header, value] of Object.entries(asked.headers)) if (!isSet(header, value)) return { kind: "headerRefused", header };
-    const cookies = String(Reflect.get(Document.prototype, "cookie", document))
-      .split(";")
-      .map((pair) => pair.trim());
+    const cookies = document.cookie.split(";").map((pair) => pair.trim());
     for (const [header, { cookie, transform }] of Object.entries(asked.cookieHeaders)) {
       const pair = cookies.find((entry) => entry.startsWith(`${cookie}=`));
       if (pair === undefined) return { kind: "cookieMissing", cookie, header };

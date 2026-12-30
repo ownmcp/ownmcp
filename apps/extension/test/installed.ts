@@ -212,6 +212,7 @@ test("sends the value of a rotating cookie three times and lets none of them out
     await page.evaluate(`void document.querySelector("img[name=cookie]")?.remove()`);
     await keep();
     await page.evaluate(`void document.body.insertAdjacentHTML("beforeend", '<img name="cookie" alt="">')`);
+    expect(await page.evaluate("typeof document.cookie")).toBe("object");
     expect(await connection.request(first.origin, sendPath, await write(connection, first.origin))).toMatchObject({ kind: "reply", status: 201 });
   }
   expect(values.size).toBe(3);
@@ -357,8 +358,9 @@ test("answers with the other outcomes of the page", withChrome(async (world) => 
   expect(await page.evaluate("typeof globalThis.chrome?.runtime?.connect")).toBe("undefined");
 }));
 
-test("checks the current document and the address in the page itself", withChrome(async ({ chrome, first, second }) => {
-  const page = await chrome.open(`${second.origin}/home`);
+test("checks the current document, the address and the time in the page itself", withChrome(async (world) => {
+  const { first, second } = world;
+  const page = await signedIn(world, second.origin);
   const inPage = await page.isolated();
   const ask = (asked: object) =>
     inPage(`new Promise((resolve) => {
@@ -372,7 +374,10 @@ test("checks the current document and the address in the page itself", withChrom
   expect(await ask({ ...asked, origin: second.origin, url: `${first.origin}/api/conversations` })).toEqual({ kind: "originDenied" });
   expect(await ask({ ...asked, origin: second.origin, url: "/api/conversations", deadline: Date.now() - 1 })).toEqual({ kind: "expired" });
   expect([await requestsAt(first, "conversations"), await requestsAt(second, "conversations")]).toEqual([0, 0]);
-  expect(await ask({ ...asked, origin: second.origin, url: "/api/conversations" })).toMatchObject({ kind: "reply", status: 401 });
+  expect(await ask({ ...asked, origin: second.origin, url: "/api/conversations" })).toMatchObject({ kind: "reply", status: 200 });
+  const hold = await second.run(second.site.hold("held", "before"));
+  expect(await ask({ ...asked, origin: second.origin, url: "/api/held", deadline: Date.now() + 1_000 })).toEqual({ kind: "timeout" });
+  await second.run(hold.release);
 }));
 
 const recording = async (world: World) => {
@@ -428,7 +433,8 @@ test("records nothing of another origin, reached by an address or by the page ca
     await connection.started();
     await popup.says(`Recording ${first.origin}.`);
     await leave();
-    await until("a further call to stop", () => connection.calls("recordStop")[index]);
+    await until("a further call to stop", () => connection.calls("recordStop")[index]).catch(() => undefined);
+    expect(connection.calls("recordStop")).toHaveLength(index + 1);
     await page.evaluate(`fetch("/api/conversations").then(() => 1)`);
     await Bun.sleep(300);
     await connection.saved();

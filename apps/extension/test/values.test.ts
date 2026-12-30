@@ -42,6 +42,7 @@ describe("a value in JSON", () => {
     ["with an escaped slash", slashed],
     ["in character codes", inCodes],
     ["percent-encoded", JSON.stringify(encodeURIComponent(secret))],
+    ["percent-encoded with the signs in character codes", JSON.stringify(encodeURIComponent(secret)).replaceAll("%", "\\u0025")],
   ])("goes %s", (_, written) => {
     expect(inBody(`{ "t": ${written}, "big": 12345678901234567890, "theme":"dark" }`, `sid=${secret}`)).toBe(`{ "t": "${marker}", "big": 12345678901234567890, "theme":"dark" }`);
   });
@@ -52,11 +53,12 @@ describe("a value in JSON", () => {
 
   test("goes when the cookie has quotation marks and the body has none", () => {
     expect(inBody(`{"id":"${unusual}"}`, `id="${unusual}"`)).toBe(`{"id":"${marker}"}`);
+    expect(inBody('{"id":"darkmode-everywhere"}', 'session="darkmode-everywhere"')).toBe(`{"id":"${marker}"}`);
   });
 
   test("goes from JSON inside of a string", () => {
     const inner = JSON.stringify({ t: secret, n: digits, count: 3 });
     const cleaned = inBody(JSON.stringify({ inner: `{"n":${digits},"rest":${inner}}` }), `sid=${secret}`, `id=${digits}`);
-    expect(JSON.parse(JSON.parse(cleaned).inner)).toEqual({ n: marker, rest: { t: marker, n: marker, count: 3 } });
+    expect(cleaned).toBe(JSON.stringify({ inner: `{"n":"${marker}","rest":{"t":"${marker}","n":"${marker}","count":3}}` }));
   });
 });
