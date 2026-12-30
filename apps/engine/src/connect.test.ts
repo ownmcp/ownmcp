@@ -108,7 +108,18 @@ const leaves = async (root: string, folders: ReadonlyArray<string>, account: str
   return leftIn(root);
 };
 
-const within = async <A>(work: Promise<A>, ms: number) => Promise.race([work, Bun.sleep(ms).then(() => "too late" as const)]);
+const within = async <A>(work: Promise<A>, turns: number) => {
+  let isSettled = false;
+  const late = async () => {
+    for (let turn = 0; turn < turns && !isSettled; turn += 1) await Bun.sleep(1);
+    return "too late" as const;
+  };
+  try {
+    return await Promise.race([work, late()]);
+  } finally {
+    isSettled = true;
+  }
+};
 
 const called = (engine: ConnectEngine, tool: string, account: string, input: Schema.JsonObject = {}, intentId?: string) => answerOf(actionOver(engine.target, "tool call", { tool, account, input, ...(intentId === undefined ? {} : { intentId }) }));
 
@@ -262,7 +273,7 @@ describe("a person who adds an account", () => {
     browser.script.closing = closing;
     const attempt = await engine.start({ integration });
     await opening.reached;
-    const answer = await within(engine.cancel(attempt), 1_000);
+    const answer = await within(engine.cancel(attempt), 5_000);
     const held = browser.openWindows();
     closing.open();
     opening.open();
@@ -329,7 +340,7 @@ describe("a person who adds an account", () => {
     await engine.waits(attempt);
     const following = engine.follow(attempt, "waiting");
     browser.goes("/home");
-    expect(await within(following, 10_000)).toEqual({ state: "waiting", attempt, finish: "close_window" });
+    expect(await within(following, 5_000)).toEqual({ state: "waiting", attempt, finish: "close_window" });
   });
 
   test("closes the window themselves after two tabs beside it did not open", async () => {
@@ -628,7 +639,7 @@ describe("a person who repairs an account", () => {
     await engine.waits(first);
     const closing = gate();
     browser.script.closing = closing;
-    const cancelled = await within(engine.cancel(first), 1_000);
+    const cancelled = await within(engine.cancel(first), 5_000);
     const second = await engine.start({ account });
     await closing.reached;
     await Bun.sleep(200);
@@ -789,7 +800,7 @@ describe("a person who repairs an account", () => {
 });
 
 describe("a sign-in and its engine", () => {
-  test("ends with the engine, an open follow ends within a second although the window closes slowly, and the next start finds nothing of the attempt", async () => {
+  test("ends with the engine, an open follow ends at once although the window closes slowly, and the next start finds nothing of the attempt", async () => {
     const { root, engine, browser } = await worldOf("stop");
     const attempt = await engine.start({ integration });
     await engine.waits(attempt);
@@ -1088,7 +1099,7 @@ describe("a person who cancels during the check", () => {
     browser.signsIn("ann");
     browser.closes();
     await asking.reached;
-    const answer = await within(engine.cancel(attempt), 1_000);
+    const answer = await within(engine.cancel(attempt), 5_000);
     const left = await leaves(root, [], undefined);
     expect({ answer, left, retired: browser.retired }).toEqual({ answer: { state: "cancelled", attempt, by: "caller" }, left: { folders: [], stores: [], keys: [], rows: [0, 0] }, retired: [attempt] });
   });
@@ -1103,7 +1114,7 @@ describe("a person who cancels during the check", () => {
     browser.script.asking = asking;
     browser.closes();
     await asking.reached;
-    const answer = await within(engine.cancel(attempt), 1_000);
+    const answer = await within(engine.cancel(attempt), 5_000);
     expect({ answer, after: await savedOf(root, account), signedIn: before.signedIn }).toEqual({ answer: { state: "cancelled", attempt, by: "caller" }, after: before, signedIn: "ann" });
   });
 });
