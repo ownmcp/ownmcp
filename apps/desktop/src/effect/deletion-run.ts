@@ -1,14 +1,19 @@
-import { ClassResult, DataClass, DataDeletion } from "@ownmcp.dev/contracts/account-data";
+import { AccountFiles, ClassResult, DataDeletion, FilesChoice, FilesHeld, FolderOpened } from "@ownmcp.dev/contracts/account-data";
 import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
+import { rereads, waitingText } from "$lib/current.ts";
 import { engine } from "$lib/shell.ts";
+
+const answerWait = "2 seconds";
+
+const ofFiles = { held: Schema.NullOr(FilesHeld), total: Schema.NullOr(Schema.Number) };
 
 export const Deletion = Schema.Union([
   Schema.Struct({ step: Schema.Literal("removing"), late: Schema.Boolean }),
-  Schema.Struct({ step: Schema.Literal("deleting"), before: Schema.Array(ClassResult), recordings: Schema.Boolean }),
-  Schema.Struct({ step: Schema.Literal("answered"), at: Schema.Number, state: DataDeletion.fields.state, classes: Schema.Array(ClassResult) }),
-  Schema.Struct({ step: Schema.Literal("stopped"), at: Schema.Number, during: Schema.Literals(["removing", "deleting"]), error: CatalogError, over: Schema.Boolean }),
+  Schema.Struct({ step: Schema.Literal("deleting"), before: Schema.Array(ClassResult), recordings: Schema.Boolean, ...ofFiles }),
+  Schema.Struct({ step: Schema.Literal("answered"), at: Schema.Number, state: DataDeletion.fields.state, classes: Schema.Array(ClassResult), ...ofFiles }),
+  Schema.Struct({ step: Schema.Literal("stopped"), at: Schema.Number, during: Schema.Literals(["removing", "deleting"]), error: CatalogError, over: Schema.Boolean, before: Schema.Array(ClassResult), ...ofFiles }),
 ]);
 
 export type Deletion = typeof Deletion.Type;
@@ -86,9 +91,12 @@ const removed = (account: string) =>
 
 const whileRemoving = (account: string, next: Effect.Effect<void>) => Effect.flatMap(current(account), (now) => (now?.step === "removing" ? next : Effect.void));
 
-const erased = (account: string) => Effect.scoped(Effect.flatMap(engine, (client) => client["account delete-data"]({ account, classes: DataClass.literals })));
+const erased = (account: string, files: FilesChoice) => Effect.scoped(Effect.flatMap(engine, (client) => client["account delete"]({ account, files })));
 
-const stoppedDuring = (account: string, during: "removing" | "deleting") => (error: CatalogError) => Effect.suspend(() => record(account, { step: "stopped", at: performance.now(), during, error, over: false }));
+type Sent = Pick<Extract<Deletion, { readonly step: "deleting" }>, "before" | "held" | "total">;
+
+const stopped = (account: string, error: CatalogError, how: Sent & { readonly during: "removing" | "deleting" }) =>
+  Effect.suspend(() => record(account, { step: "stopped", at: performance.now(), error, over: false, ...how }));
 
 export const hasRecordings = (account: string) =>
   Effect.raceFirst(
@@ -96,43 +104,85 @@ export const hasRecordings = (account: string) =>
       Effect.map(({ owners }) => owners.some((owner) => "account" in owner && owner.account === account)),
       Effect.orElseSucceed(() => true),
     ),
-    Effect.as(Effect.sleep("2 seconds"), true),
+    Effect.as(Effect.sleep(answerWait), true),
   );
 
-const deleted = (account: string, before: ReadonlyArray<ClassResult>, recordings: boolean) =>
+const deleted = (account: string, files: FilesChoice, sent: Sent, recordings: boolean) =>
   Effect.gen(function* () {
-    yield* record(account, { step: "deleting", before, recordings });
+    yield* record(account, { step: "deleting", recordings, ...sent });
     const told = (classes: ReadonlyArray<ClassResult>) => (recordings ? classes : classes.filter(({ name, result }) => name !== "capture" || result !== "erased"));
-    yield* Effect.matchEffect(erased(account), {
-      onFailure: stoppedDuring(account, "deleting"),
-      onSuccess: ({ state, classes }) =>
+    yield* Effect.matchEffect(erased(account, files), {
+      onFailure: (error) => stopped(account, error, { ...sent, during: "deleting" }),
+      onSuccess: ({ state, classes, files: held }) =>
         Effect.andThen(
           state === "erased" ? tell(account) : Effect.void,
-          Effect.suspend(() => record(account, { step: "answered", at: performance.now(), state, classes: told(classes) })),
+          Effect.suspend(() => record(account, { step: "answered", at: performance.now(), state, classes: told(classes), held, total: sent.total })),
         ),
     });
   });
 
 export class DeleteData extends Command.Service<DeleteData>()("ownmcp/DeleteData", {
-  args: { ...Deleted.fields, connected: Schema.Boolean, recordings: Schema.Boolean },
+  args: { ...Deleted.fields, connected: Schema.Boolean, recordings: Schema.Boolean, files: FilesChoice, ...ofFiles },
   success: Schema.Boolean,
 }) {
-  static readonly layer = this.toLayer(({ account, label, site, connected, recordings }) =>
+  static readonly layer = this.toLayer(({ account, label, site, connected, recordings, files, held, total }) =>
     Effect.gen(function* () {
       const before = yield* current(account);
       if (before?.step === "removing" || before?.step === "deleting") return false;
       untold.set(account, { account, label, site });
-      const answered = before?.step === "answered" ? before.classes : [];
-      const deletes = deleted(account, answered, recordings || answered.some(({ name }) => name === "capture"));
+      const answered = before?.step === "answered" ? before.classes : (before?.before ?? []);
+      const sent = { before: answered, held, total };
+      const deletes = deleted(account, files, sent, recordings || answered.some(({ name }) => name === "capture"));
       const run = connected
         ? Effect.andThen(
             record(account, { step: "removing", late: false }),
-            Effect.matchEffect(removed(account), { onFailure: (error) => whileRemoving(account, stoppedDuring(account, "removing")(error)), onSuccess: () => whileRemoving(account, deletes) }),
+            Effect.matchEffect(removed(account), { onFailure: (error) => whileRemoving(account, stopped(account, error, { during: "removing", before: [], held: null, total: null })), onSuccess: () => whileRemoving(account, deletes) }),
           )
         : deletes;
       yield* Effect.forkDetach(run, { startImmediately: true });
       return true;
     }),
+  );
+}
+
+export const FilesRead = Schema.Union([
+  Schema.Struct({ step: Schema.Literal("reading") }),
+  Schema.Struct({ step: Schema.Literal("unknown") }),
+  Schema.Struct({ step: Schema.Literal("read"), asked: Schema.Number, files: AccountFiles }),
+]);
+
+export type FilesRead = typeof FilesRead.Type;
+
+const asksFiles = (account: string) =>
+  Effect.suspend(() => {
+    const asked = performance.now();
+    return Effect.scoped(Effect.flatMap(engine, (client) => client["account files"]({ account }))).pipe(
+      Effect.map((files): FilesRead => ({ step: "read", asked, files })),
+      Effect.orElseSucceed((): FilesRead => ({ step: "unknown" })),
+    );
+  });
+
+export const readFiles = (account: string) => Effect.raceFirst(asksFiles(account), Effect.as(Effect.sleep(answerWait), { step: "unknown" } satisfies FilesRead));
+
+export const filesOf = (account: string): Stream.Stream<FilesRead | null> =>
+  Stream.concat(
+    Stream.make<ReadonlyArray<FilesRead | null>>({ step: "reading" }),
+    Stream.merge(
+      Stream.switchMap(Stream.filter(rereads, (phase) => waitingText(phase) === null && phase !== "stopped"), () => Stream.fromEffect(asksFiles(account))),
+      Stream.fromEffect(Effect.as(Effect.sleep(answerWait), null)),
+    ),
+  );
+
+export const FolderNote = Schema.NullOr(Schema.Literals(["opening", ...FolderOpened.fields.result.literals]));
+
+export type FolderNote = typeof FolderNote.Type;
+
+export class OpenFolder extends Command.Service<OpenFolder>()("ownmcp/OpenFolder", { args: { account: Schema.String }, success: FolderOpened.fields.result }) {
+  static readonly layer = this.toLayer(({ account }) =>
+    Effect.scoped(Effect.flatMap(engine, (client) => client["account open-folder"]({ account }))).pipe(
+      Effect.map(({ result }) => result),
+      Effect.orElseSucceed(() => "failed" as const),
+    ),
   );
 }
 

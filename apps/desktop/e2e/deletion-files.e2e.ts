@@ -1,0 +1,626 @@
+import type { Page } from "@playwright/test";
+import type { AccountFiles, ClassResult, FilesHeld } from "@ownmcp.dev/contracts/account-data";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
+import { account, enroll, enter, heldReplies, release, reread, set } from "./accounts.ts";
+import { expect, running, settle, test } from "./fixture.ts";
+
+const folder = "/Volumes/Archive/OwnMCP/linkedin-1";
+
+const name = "IMG-20261204-WA0007.jpg";
+
+type Saved = Omit<AccountFiles, "account">;
+
+const none: Saved = { folder, files: 0, bytes: 0, others: "none", choice: null, deletion: null };
+
+const many: Saved = { ...none, files: 214, bytes: 1_840_000_000 };
+
+const folderHeld: FilesHeld = { held: "folder", folder, files: 214, bytes: 1_840_000_000 };
+
+const fileHeld = (files: number, bytes: number): FilesHeld => ({ held: "file", name, folder, files, bytes });
+
+const erased: ReadonlyArray<ClassResult> = [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }];
+
+const locked: ReadonlyArray<ClassResult> = [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "locked" }];
+
+const lost = { _tag: "OutcomeUnknown" } as const;
+
+const view = (page: Page) => {
+  const dialog = page.getByRole("dialog");
+  const button = (label: string) => dialog.getByRole("button", { name: label, exact: true });
+  return {
+    dialog,
+    button,
+    body: dialog.locator("[data-slot=scroll-area]"),
+    confirm: dialog.getByRole("button", { name: /^(Remove and delete|Delete) data$/ }),
+    open: button("Open folder"),
+    keep: dialog.getByRole("checkbox", { name: "Keep the files in this folder", exact: true }),
+    use: page.locator("[data-location] [data-part=use]"),
+    show: page.locator("[data-part=use]").getByRole("button", { name: "Show files", exact: true }),
+    again: page.locator("[data-part=use]").getByRole("button", { name: "Try again", exact: true }),
+    done: page.getByRole("group", { name: "Account deleted from this device. alex-morgan on LinkedIn", exact: true }),
+  };
+};
+
+const load = async (page: Page, state: AccountState, files: Saved) => {
+  await page.goto("/accounts/linkedin-1");
+  await set(page, { files });
+  await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", state)]);
+  await running(page);
+  await expect(page.locator("[data-location] [data-slot=badge]")).toBeVisible();
+  return view(page);
+};
+
+const pick = async (page: Page) => {
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete data on this device", exact: true }).click();
+  await expect(view(page).dialog).toBeVisible();
+};
+
+const ask = async (page: Page, state: AccountState, files: Saved) => {
+  const shown = await load(page, state, files);
+  await pick(page);
+  return shown;
+};
+
+const sent = (page: Page) => page.evaluate(() => window.ownmcpShell.deletions);
+
+const request = (files: "delete" | "keep") => ({ account: "linkedin-1", files });
+
+const asked = (page: Page, tag: string) => page.evaluate((wanted) => window.ownmcpShell.requests.filter((other) => other === wanted).length, tag);
+
+const press = async (page: Page, files: Saved, held: FilesHeld, classes = erased) => {
+  const shown = await ask(page, "disconnected", files);
+  await expect(shown.confirm).toBeEnabled();
+  await settle(page);
+  await set(page, { deletion: { state: "deleting", classes, files: held } });
+  await shown.confirm.click();
+  return shown;
+};
+
+test.describe("the dialog before the press", () => {
+  const all = "Saved messages, profiles and files, and the sign-in. This cannot be undone.";
+
+  for (const [title, files, first, deleted, forgets] of [
+    ["many files", many, "214 saved files1.8 GB", all, "OwnMCP no longer knows them after this."],
+    ["one file", { ...none, files: 1, bytes: 2_400_000 }, "1 saved file2 MB", all, "OwnMCP no longer knows them after this."],
+    ["files that only the person put there", { ...none, others: "some" }, "Folder of this account", "Saved messages and profiles, the files in this folder, and the sign-in. This cannot be undone.", "Only you can delete them after this."],
+  ] as const) {
+    for (const [state, terms] of [
+      ["active", ["Ends", "Deleted", "Stays", "Later"]],
+      ["disconnected", ["Deleted", "Stays", "Later"]],
+    ] as const) {
+      test(`names ${title} of an account that is ${state}, and its button deletes them`, async ({ page }) => {
+        const { dialog, body, confirm, done } = await ask(page, state, files);
+        await expect(body).toContainText(`${first}Open folderKeep the files in this folderFiles you put in this folder are deleted too.Move out what you want to keep.`);
+        await expect(dialog.getByRole("term")).toHaveText([...terms]);
+        await expect(dialog.getByRole("definition").nth(terms.length - 3)).toHaveText(deleted);
+        await confirm.click();
+        await expect(done).toBeVisible();
+        expect(await sent(page)).toEqual([request("delete")]);
+        expect(await asked(page, "account delete-data")).toBe(0);
+      });
+
+      test(`with the tick keeps ${title} of an account that is ${state}, and says so`, async ({ page }) => {
+        const { dialog, body, keep, confirm, done } = await ask(page, state, files);
+        await expect(keep).not.toBeChecked();
+        await page.getByText("Keep the files in this folder", { exact: true }).click();
+        await expect(keep).toBeChecked();
+        await expect(dialog.getByRole("status").filter({ hasText: "stay" })).toHaveText(`All files in this folder stay.${forgets}`);
+        await expect(body).not.toContainText("are deleted too");
+        await expect(dialog.getByRole("definition").nth(terms.length - 3)).toHaveText("Saved messages and profiles, and the sign-in. This cannot be undone.");
+        await expect(dialog.getByRole("definition").nth(terms.length - 2)).toHaveText("The files, and your account on LinkedIn. OwnMCP also keeps the limits, the active times, a record of changes, and which assistants could use it.");
+        await set(page, { deletion: { state: "erased", classes: erased, files: folderHeld } });
+        await confirm.click();
+        await expect(done).toBeVisible();
+        await expect(dialog).toHaveCount(0);
+        expect(await sent(page)).toEqual([request("keep")]);
+      });
+    }
+  }
+
+  for (const [title, leave] of [
+    ["Cancel", (page: Page) => page.getByRole("button", { name: "Cancel", exact: true }).click()],
+    ["Escape", (page: Page) => page.keyboard.press("Escape")],
+    [
+      "a list that closed it",
+      async (page: Page) => {
+        await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "active")]);
+        await reread(page);
+      },
+    ],
+  ] as const) {
+    test(`has an empty checkbox again after ${title}, and its button deletes the files`, async ({ page }) => {
+      const { dialog, keep, confirm, done } = await ask(page, "disconnected", many);
+      await keep.focus();
+      await page.keyboard.press("Space");
+      await expect(keep).toBeChecked();
+      await leave(page);
+      await expect(dialog).toHaveCount(0);
+      await pick(page);
+      await expect(keep).not.toBeChecked();
+      await confirm.click();
+      await expect(done).toBeVisible();
+      expect(await sent(page)).toEqual([request("delete")]);
+    });
+  }
+
+  test("keeps the tick when the window gets the focus back", async ({ page }) => {
+    const { body, keep, confirm, done } = await ask(page, "disconnected", many);
+    await keep.click();
+    await set(page, { files: { ...none, files: 3, bytes: 7_100_000 } });
+    await reread(page);
+    await expect(body).toContainText("3 saved files7 MB");
+    await expect(keep).toBeChecked();
+    await confirm.click();
+    await expect(done).toBeVisible();
+    expect(await sent(page)).toEqual([request("keep")]);
+  });
+
+  test("takes the tick away together with the box, and names later files without it", async ({ page }) => {
+    const { keep, confirm, done } = await ask(page, "disconnected", many);
+    await keep.click();
+    await expect(keep).toBeChecked();
+    await set(page, { files: none });
+    await reread(page);
+    await expect(keep).toHaveCount(0);
+    await set(page, { files: many });
+    await reread(page);
+    await expect(keep).not.toBeChecked();
+    await confirm.click();
+    await expect(done).toBeVisible();
+    expect(await sent(page)).toEqual([request("delete")]);
+  });
+
+  test("names recordings beside the files", async ({ page }) => {
+    const { dialog, keep } = await load(page, "disconnected", many);
+    await set(page, { recorded: [{ account: "linkedin-1", bytes: 640, opens: true }] });
+    await pick(page);
+    await expect(dialog).toContainText("Saved messages, profiles, recordings and files, and the sign-in. This cannot be undone.");
+    await keep.click();
+    await expect(dialog).toContainText("Saved messages and profiles, recordings, and the sign-in. This cannot be undone.");
+    await set(page, { files: { ...none, others: "some" } });
+    await reread(page);
+    await expect(keep).toBeChecked();
+    await keep.click();
+    await expect(dialog).toContainText("Saved messages and profiles, recordings, the files in this folder, and the sign-in. This cannot be undone.");
+  });
+
+  test("of an account without files has no box, and its button keeps what may come later", async ({ page }) => {
+    const { body, open, confirm, done } = await ask(page, "disconnected", none);
+    await expect(confirm).toBeEnabled();
+    await expect(open).toHaveCount(0);
+    await expect(body).toHaveText(/^DeletedSaved messages and profiles, and the sign-in\. This cannot be undone\./);
+    await confirm.click();
+    await expect(done).toBeVisible();
+    expect(await sent(page)).toEqual([request("keep")]);
+  });
+
+  test("looks for files before anyone can delete", async ({ page }) => {
+    const { dialog, open, confirm } = await load(page, "disconnected", many);
+    await set(page, { holding: ["account files"] });
+    await pick(page);
+    await expect(dialog.getByRole("status")).toHaveText("Looking for saved files");
+    await expect(confirm).toBeDisabled();
+    await release(page);
+    await expect(open).toBeVisible();
+    await expect(confirm).toBeEnabled();
+    await expect(dialog).not.toContainText("Looking for saved files");
+  });
+
+  for (const [title, change, path] of [
+    ["the folder cannot be read", { files: { ...none, others: "unknown" } }, folder],
+    ["the question fails", { files: many, filesFailing: lost }, ""],
+    ["the answer stays out", { files: many, holding: ["account files"] }, ""],
+  ] as const) {
+    test(`says that it cannot see the files when ${title}, and its button keeps them`, async ({ page }) => {
+      const { body, confirm, done } = await load(page, "disconnected", none);
+      await set(page, change);
+      await pick(page);
+      await expect(body).toContainText(`Folder of this account${path}Open folderOwnMCP cannot see if this folder has files.Files in it stay there.`);
+      await expect(body).toContainText("Saved messages and profiles, and the sign-in. This cannot be undone.");
+      await expect(confirm).toBeEnabled();
+      await confirm.click();
+      await expect(done).toBeVisible();
+      expect(await sent(page)).toEqual([request("keep")]);
+    });
+  }
+
+  test("says that the files stay when an open deletion already keeps them, and its button keeps them", async ({ page }) => {
+    const { body, keep, confirm, done } = await ask(page, "disconnected", { ...none, others: "some", choice: "keep" });
+    await expect(keep).toHaveCount(0);
+    await expect(body).toContainText("Open folderAll files in this folder stay.Deleted");
+    await confirm.click();
+    await expect(done).toBeVisible();
+    expect(await sent(page)).toEqual([request("keep")]);
+  });
+
+  test("reads number and size again when the window gets the focus back", async ({ page }) => {
+    const { body, open } = await ask(page, "active", many);
+    await expect(body).toContainText("214 saved files1.8 GB");
+    await set(page, { files: { ...none, files: 3, bytes: 7_100_000 } });
+    await reread(page);
+    await expect(body).toContainText("3 saved files7 MB");
+    await set(page, { files: none });
+    await reread(page);
+    await expect(open).toHaveCount(0);
+  });
+
+  for (const [title, hold, let_go] of [
+    ["the mouse", (page: Page) => page.mouse.down(), (page: Page) => page.mouse.up()],
+    ["Space", (page: Page) => page.keyboard.down("Space"), (page: Page) => page.keyboard.up("Space")],
+  ] as const) {
+    test(`that begins to name files under a button that ${title} holds deletes nothing on the release`, async ({ page }) => {
+      const { dialog, confirm, open } = await ask(page, "disconnected", none);
+      await expect(confirm).toBeEnabled();
+      await settle(page);
+      await confirm.hover();
+      await confirm.focus();
+      await hold(page);
+      await page.addStyleTag({ content: "[data-slot=dialog-footer] { position: fixed; inset: auto 0 0 }" });
+      await confirm.hover();
+      await set(page, { files: many });
+      await reread(page);
+      await expect(open).toBeVisible();
+      await let_go(page);
+      await settle(page);
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toBeFocused();
+      expect(await sent(page)).toEqual([]);
+    });
+  }
+
+  test("opens the folder with the account alone, once for a double click, and stays open", async ({ page }) => {
+    const { dialog, open } = await ask(page, "active", many);
+    await settle(page);
+    await set(page, { holding: ["account open-folder"] });
+    await open.dblclick();
+    await expect(open).toBeDisabled();
+    await release(page);
+    await expect(open).toBeEnabled();
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.ownmcpShell.folderRequests)).toEqual([{ account: "linkedin-1" }]);
+  });
+
+  for (const [title, answer, line] of [
+    ["cannot be reached", { result: "unreachable" }, "OwnMCP cannot reach this folder."],
+    ["does not open", { result: "failed" }, "This folder did not open."],
+    ["gets no answer", { refused: lost }, "This folder did not open."],
+  ] as const) {
+    test(`says in one line that the folder ${title}, and a new press takes the line back`, async ({ page }) => {
+      const { dialog, body, open } = await ask(page, "active", many);
+      await set(page, { folder: answer });
+      await open.click();
+      await expect(dialog.getByRole("status").filter({ hasText: line })).toHaveText(line);
+      await expect(body).toContainText(`Keep the files in this folder${line}Files you put in this folder are deleted too.`);
+      await set(page, { folder: { result: "opened" } });
+      await open.click();
+      await expect(dialog).not.toContainText(line);
+    });
+  }
+
+  test("is asked of the engine only for an account whose data someone wants to delete", async ({ page }) => {
+    const { confirm } = await load(page, "active", many);
+    await settle(page);
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Remove account", exact: true }).click();
+    await settle(page);
+    expect(await asked(page, "account files")).toBe(0);
+    await page.keyboard.press("Escape");
+    await pick(page);
+    await expect(confirm).toBeEnabled();
+    expect(await asked(page, "account files")).toBe(1);
+  });
+});
+
+test.describe("a folder that cannot be reached", () => {
+  test("opens the dialog with its path after the press, and Keep waiting leaves a way back", async ({ page }) => {
+    const { dialog, body, button, show, use } = await press(page, many, folderHeld);
+    await expect(dialog).toHaveAccessibleName("The files are not deleted yet");
+    await expect(dialog).toHaveAccessibleDescription("alex-morgan on LinkedIn");
+    await expect(dialog).toBeFocused();
+    await expect(body).toHaveText(
+      `214 saved files${folder}Try againOwnMCP cannot reach this folder.The deletion goes on by itself once the folder is back. If it is on another drive, connect the drive.DeletedSaved messages and profiles, and the sign-in.`,
+    );
+    await button("Keep waiting").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(use).toHaveText("The files are not deleted yetOwnMCP cannot reach their folder.Show files");
+    await expect(show).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveAccessibleName("The files are not deleted yet");
+    expect(await sent(page)).toEqual([request("delete")]);
+  });
+
+  test("with one file speaks of one file", async ({ page }) => {
+    const { dialog, body, button } = await press(page, { ...none, files: 1, bytes: 2_400_000 }, { ...folderHeld, files: 1, bytes: 2_400_000 });
+    await expect(dialog).toHaveAccessibleName("The file is not deleted yet");
+    await expect(body).toContainText(`1 saved file${folder}Try again`);
+    await button("Delete without the file").click();
+    await expect(dialog).toHaveAccessibleName("Delete this account without its file?");
+    await expect(body).toHaveText(`1 saved file stays${folder}OwnMCP no longer knows it after this. Only you can delete it then.`);
+  });
+
+  test("with files of the person alone gives no number", async ({ page }) => {
+    const { body, button } = await press(page, { ...none, others: "some" }, { ...folderHeld, files: 0, bytes: 0 });
+    await expect(body).toContainText(`Folder of this account${folder}Try again`);
+    await button("Delete without the files").click();
+    await expect(body).toContainText(`Files in this folder stay${folder}`);
+  });
+
+  test("names under Deleted only what the engine reports as deleted", async ({ page }) => {
+    const { dialog } = await press(page, many, folderHeld, locked);
+    await expect(dialog.getByRole("definition")).toHaveText(["The sign-in."]);
+  });
+
+  test("tries again in the open dialog, says so, and ends with the account gone", async ({ page }) => {
+    const { dialog, button, done } = await press(page, many, folderHeld);
+    await expect(button("Try again")).toBeEnabled();
+    await settle(page);
+    await set(page, { holding: ["account delete"] });
+    await button("Try again").focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("status").filter({ hasText: "Trying again now." })).toBeVisible();
+    await expect(button("Try again")).toBeDisabled();
+    await expect(button("Try again")).toBeFocused();
+    await expect(button("Delete without the files")).toBeDisabled();
+    await release(page);
+    await expect(dialog.getByRole("status").filter({ hasText: "OwnMCP cannot reach this folder." })).toBeVisible();
+    await expect(button("Try again")).toBeEnabled();
+    expect(await sent(page)).toEqual([request("delete"), request("delete")]);
+    await set(page, { deletion: { state: "erased", classes: erased } });
+    await button("Try again").click();
+    await expect(done).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await expect(done).toBeFocused();
+    expect(await sent(page)).toEqual([request("delete"), request("delete"), request("delete")]);
+  });
+
+  test("closes the dialog when a new try fails, and the page says why", async ({ page }) => {
+    const { dialog, button, use } = await press(page, many, folderHeld);
+    await expect(button("Try again")).toBeEnabled();
+    await set(page, { files: { ...many, choice: "delete", deletion: folderHeld }, deletion: { refused: { _tag: "StorageFull", store: "accounts", limit: "volume" } } });
+    const reads = await asked(page, "account files");
+    await reread(page);
+    await expect.poll(() => asked(page, "account files")).toBeGreaterThan(reads);
+    await settle(page);
+    await button("Try again").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(use).toContainText("Deleting its data did not finish");
+  });
+
+  test("closes the dialog once the folder is back and the engine went on by itself", async ({ page }) => {
+    const { dialog } = await press(page, many, folderHeld, locked);
+    await expect(dialog).toBeVisible();
+    await set(page, { files: { ...none, choice: "delete" } });
+    await reread(page);
+    await expect(dialog).toHaveCount(0);
+    await expect(view(page).use).toContainText("Your keyring is locked");
+  });
+
+  test("offers no press while the engine restarts", async ({ page }) => {
+    const { button } = await press(page, many, folderHeld);
+    await expect(button("Try again")).toBeEnabled();
+    await enter(page, "restarting");
+    await expect(button("Try again")).toBeDisabled();
+    await expect(button("Delete without the files")).toBeDisabled();
+    await running(page);
+    await expect(button("Try again")).toBeEnabled();
+  });
+
+  test("opens no dialog on a page that the person left and came back to", async ({ page }) => {
+    const { dialog, confirm, show } = await ask(page, "disconnected", many);
+    await set(page, { deletion: { state: "deleting", classes: erased, files: folderHeld }, holding: ["account delete"] });
+    await confirm.click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await page.locator("header").getByRole("link", { name: "Accounts" }).click();
+    await release(page);
+    await page.getByRole("link", { name: /alex-morgan/ }).click();
+    await expect(show).toBeVisible();
+    await settle(page);
+    await expect(dialog).toHaveCount(0);
+  });
+});
+
+test.describe("a file that cannot be deleted", () => {
+  test("is named with its size and the way to its folder", async ({ page }) => {
+    const { dialog, body, button, use } = await press(page, many, fileHeld(1, 2_400_000));
+    await expect(dialog).toHaveAccessibleName("One file is not deleted yet");
+    await expect(body).toHaveText(`${name}2 MBOpen folderYour device did not let OwnMCP delete it.Quit programs that may use it, then try again.DeletedThe other 213 files, saved messages and profiles, and the sign-in.`);
+    await expect(use).toContainText("One file is not deleted yetYour device did not let OwnMCP delete it.");
+    await button("Open folder").click();
+    await expect.poll(() => page.evaluate(() => window.ownmcpShell.folderRequests)).toEqual([{ account: "linkedin-1" }]);
+    await set(page, { deletion: { state: "deleting", classes: erased, files: folderHeld } });
+    await button("Try again").click();
+    await expect(dialog).toHaveAccessibleName("The files are not deleted yet");
+    expect(await sent(page)).toEqual([request("delete"), request("delete")]);
+  });
+
+  test("stands first for all files that stayed", async ({ page }) => {
+    const { dialog, body, button } = await press(page, many, fileHeld(3, 7_100_000));
+    await expect(dialog).toHaveAccessibleName("3 files are not deleted yet");
+    await expect(body).toHaveText(`${name}and 2 more, 7 MBOpen folderYour device did not let OwnMCP delete them.Quit programs that may use them, then try again.DeletedThe other 211 files, saved messages and profiles, and the sign-in.`);
+    await button("Delete without the files").click();
+    await expect(body).toContainText(`3 saved files stay${folder}`);
+  });
+
+  for (const [count, box, title, rest, stays] of [
+    [1, "1 saved file", "One file is not deleted yet", "", "1 saved file stays"],
+    [3, "3 saved files", "3 files are not deleted yet", "and 2 more", "3 saved files stay"],
+  ] as const) {
+    test(`of ${count} without a known size gives the number alone`, async ({ page }) => {
+      const { dialog, body, confirm, button } = await ask(page, "disconnected", { ...none, files: count });
+      await expect(body).toContainText(`${box}Open folder`);
+      await expect(confirm).toBeEnabled();
+      await settle(page);
+      await set(page, { deletion: { state: "deleting", classes: erased, files: fileHeld(count, 0) } });
+      await confirm.click();
+      await expect(dialog).toHaveAccessibleName(title);
+      await expect(body).toContainText(`${name}${rest}Open folder`);
+      await button(count === 1 ? "Delete without the file" : "Delete without the files").click();
+      await expect(body).toContainText(`${stays}${folder}`);
+    });
+  }
+
+  test("starts one deletion for a double click whose answer comes at once", async ({ page }) => {
+    const { confirm, button } = await ask(page, "disconnected", many);
+    await expect(confirm).toBeEnabled();
+    await settle(page);
+    await set(page, { deletion: { state: "deleting", classes: erased, files: fileHeld(1, 2_400_000) } });
+    await confirm.dblclick();
+    await expect(button("Try again")).toBeEnabled();
+    await settle(page);
+    expect(await sent(page)).toEqual([request("delete")]);
+  });
+
+  test("tries once for a double click whose answer comes between its presses", async ({ page }) => {
+    const { button } = await press(page, many, fileHeld(1, 2_400_000));
+    const again = button("Try again");
+    await expect(again).toBeEnabled();
+    await settle(page);
+    await again.click();
+    await expect.poll(() => sent(page)).toEqual([request("delete"), request("delete")]);
+    await expect(again).toBeEnabled();
+    await settle(page);
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await settle(page);
+    expect(await sent(page)).toEqual([request("delete"), request("delete")]);
+  });
+});
+
+test.describe("the way out", () => {
+  test("names what stays and where, starts with the focus on the dialog, and keeps the files", async ({ page }) => {
+    const { dialog, body, button, done } = await press(page, many, folderHeld);
+    await expect(button("Delete without the files")).toBeEnabled();
+    await settle(page);
+    await button("Delete without the files").dblclick();
+    await expect(dialog).toHaveAccessibleName("Delete this account without its files?");
+    await expect(body).toHaveText(`214 saved files stay${folder}OwnMCP no longer knows them after this. Only you can delete them then.`);
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press("Enter");
+    await settle(page);
+    await expect(dialog).toHaveAccessibleName("Delete this account without its files?");
+    expect(await sent(page)).toEqual([request("delete")]);
+    await set(page, { deletion: { state: "erased", classes: erased } });
+    await page.keyboard.press("Tab");
+    await expect(button("Keep waiting")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(button("Delete anyway")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(done).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    expect(await sent(page)).toEqual([request("delete"), request("keep")]);
+  });
+
+  test("is gone after Keep waiting, and the dialog starts with the files again", async ({ page }) => {
+    const { dialog, button, show } = await press(page, many, folderHeld);
+    await button("Delete without the files").click();
+    await button("Keep waiting").click();
+    await expect(dialog).toHaveCount(0);
+    await show.click();
+    await expect(dialog).toHaveAccessibleName("The files are not deleted yet");
+    expect(await sent(page)).toEqual([request("delete")]);
+  });
+});
+
+test.describe("after a restart of the window", () => {
+  for (const [title, held, name] of [
+    ["the folder", folderHeld, "The files are not deleted yet"],
+    ["the file", fileHeld(1, 2_400_000), "One file is not deleted yet"],
+  ] as const) {
+    test(`the page leads to ${title} that is left, and a new try deletes it`, async ({ page }) => {
+      const { dialog, show, button, again, done } = await load(page, "deleting", { ...many, choice: "delete", deletion: held });
+      await expect(show).toHaveAttribute("aria-haspopup", "dialog");
+      await expect(again).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
+      await show.click();
+      await expect(dialog).toHaveAccessibleName(name);
+      await expect(dialog.getByRole("term")).toHaveCount(0);
+      await button("Try again").click();
+      await expect(done).toBeVisible();
+      expect(await sent(page)).toEqual([request("delete")]);
+    });
+  }
+});
+
+test.describe("Try again", () => {
+  const open: Saved = { ...none, others: "some" };
+
+  for (const [title, change, files] of [
+    ["deletes the files when the engine stored that choice", { files: { ...open, choice: "delete" } }, "delete"],
+    ["keeps the files when the engine stored that choice", { files: { ...open, choice: "keep" } }, "keep"],
+    ["keeps the files when the engine names no choice", { files: open }, "keep"],
+    ["keeps the files when the question for the choice fails", { files: { ...open, choice: "delete" }, filesFailing: lost }, "keep"],
+    ["keeps the files when the answer about the choice stays out", { files: { ...open, choice: "delete" }, holding: ["account files"] }, "keep"],
+  ] as const) {
+    test(`on the page ${title}`, async ({ page }) => {
+      const { again, done } = await load(page, "disconnected", none);
+      await set(page, change);
+      await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "deleting")]);
+      await reread(page);
+      await again.click();
+      await expect(done).toBeVisible();
+      expect(await sent(page)).toEqual([request(files)]);
+    });
+
+    test(`after a deletion without an answer ${title}`, async ({ page }) => {
+      const { confirm, again, done } = await ask(page, "disconnected", many);
+      await set(page, { deletion: { refused: lost } });
+      await confirm.click();
+      await expect(again).toBeEnabled();
+      await settle(page);
+      await set(page, { ...change, deletion: { state: "erased", classes: erased } });
+      await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "deleting")]);
+      await again.click();
+      await expect(done).toBeVisible();
+      expect(await sent(page)).toEqual([request("delete"), request(files)]);
+    });
+  }
+
+  for (const [title, change] of [
+    ["fails", { filesFailing: lost }],
+    ["stays out", { holding: ["account files"] }],
+  ] as const) {
+    test(`in the dialog keeps the files when the question for the choice ${title}`, async ({ page }) => {
+      const { button, confirm, done } = await ask(page, "disconnected", many);
+      await expect(confirm).toBeEnabled();
+      await set(page, { ...change, deletion: { state: "deleting", classes: erased, files: folderHeld } });
+      await confirm.click();
+      await expect(button("Try again")).toBeEnabled();
+      await set(page, { deletion: { state: "erased", classes: erased } });
+      await button("Try again").click();
+      await expect(done).toBeVisible();
+      expect(await sent(page)).toEqual([request("delete"), request("keep")]);
+    });
+  }
+
+  test("waits on the page until the engine has said what it stored", async ({ page }) => {
+    const { again } = await load(page, "disconnected", none);
+    await set(page, { files: { ...open, choice: "delete" }, holding: ["account files"] });
+    await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "deleting")]);
+    await reread(page);
+    await expect(again).toBeDisabled();
+    await release(page);
+    await expect(again).toBeEnabled();
+  });
+});
+
+test.describe("the height", () => {
+  test("shows every line at 720 px", async ({ page }) => {
+    const { dialog, body } = await ask(page, "active", many);
+    await expect(body).toContainText("214 saved files");
+    await settle(page);
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    expect(await body.locator("[data-slot=scroll-area-viewport]").evaluate((area) => area.scrollHeight - area.clientHeight)).toBe(0);
+  });
+
+  test("keeps the buttons in view in the smallest window", async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 480 });
+    const { dialog, confirm, button } = await press(page, many, { ...folderHeld, folder: `/Volumes/Archive/${"a-long-name-of-a-folder/".repeat(12)}linkedin-1` });
+    await expect(confirm).toHaveCount(0);
+    await expect(button("Try again")).toBeEnabled();
+    await settle(page);
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    await expect(button("Keep waiting")).toBeInViewport({ ratio: 1 });
+    await expect(button("Delete without the files")).toBeInViewport({ ratio: 1 });
+  });
+});
