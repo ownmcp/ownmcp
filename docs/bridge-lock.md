@@ -1,0 +1,36 @@
+# The lock of a bridge library
+
+A bridge can need npm packages on the user's device. A maintainer writes their lock at release time:
+
+```sh
+bun release/bridge-lock.ts resolve <folder of a package.json>
+bun release/bridge-lock.ts write <bridges file> <lock file>
+```
+
+`resolve` writes the `package-lock.json` as npm 12.2.3 does. `write` fetches each archive and records its address, size and SHA-512.
+
+## Imports that stop the release
+
+Bun looks for an imported package in every folder above the library too. A package that lies there by chance would run inside OwnMCP. So `write` reads each JavaScript file of the archives, for each target, and stops with the file and each place at:
+
+- an import that leads outside the tree, or to a file other than `.js`, `.cjs`, `.mjs` and `.json`. Built-in modules are fine.
+- `import()` of a computed name
+- an import of a package that Bun replaces with its own code. The list is in `apps/engine/src/bridge/replaced.ts`.
+- `eval`, `Function`, `Worker`, `_compile` and `node:vm`. A call of `x.constructor(...)` counts as `Function`, also when it copies an object.
+- a syntax error. Octal numbers and escapes of CommonJS are fine.
+
+`write` leaves `require` alone. The process that runs the library answers each `require` from the tree or with `MODULE_NOT_FOUND`.
+
+## Known places
+
+A maintainer can allow one place in the bridges file, after reading what happens there:
+
+```json
+"known": [{ "file": "node_modules/lib/index.js", "sha256": "<of that file>", "kind": "Function", "places": 1 }]
+```
+
+`write` names the kind, the number and the line and column of each place. A changed file or another number of places stops the release again. An import that leads outside the tree can never be a known place.
+
+## What this check does not prove
+
+The check finds accidents and careless updates. It is no proof that a library is harmless. JavaScript can hide a call from every parser, for example `const F = x.constructor; new F(text)`. Two other things cover that case: the lock pins every byte, and a maintainer reads each update of a library before writing a new lock.
