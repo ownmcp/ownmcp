@@ -4,6 +4,7 @@ import { CaptureDelete, CaptureDeletion } from "@ownmcp.dev/contracts/capture";
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp.dev/contracts/connect";
 import { DeviceAttemptsShown } from "@ownmcp.dev/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp.dev/contracts/errors";
+import { FeedRead, FeedSnapshot, Position } from "@ownmcp.dev/contracts/feed";
 import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal, Registration, RegistryShown } from "@ownmcp.dev/contracts/grant";
 import { PortableSettings, SettingsImported } from "@ownmcp.dev/contracts/portable-settings";
 import { ProfileId } from "@ownmcp.dev/contracts/profile";
@@ -703,7 +704,29 @@ export const tailscaleRoute = action("tailscale route", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute);
+export const eventRead = action("event read", {
+  description:
+    "Returns what changed in one account since a position, oldest first, and the position to read on from. Take the first position from feed snapshot. after is the position of the last result, or the position of one of its items. Each item is an event, or an entity whose stored content changed (updated). It has its kind, its id and its whole body, or removed is true. Apply an item only when its sequence is above the one you hold for the same kind and id, and leave the entity as it is when projection is kept. skipped says that a body is too large for a result. An empty list of items with the same position means that nothing changed. gap says that the site did not hand over everything there: read on from its resumeAfterGap, or take a new feed snapshot when it has none. notSearched names the kinds that the tools you may use here do not cover. The read sends nothing to the site and returns only what OwnMCP has stored. A position is refused once your rights, the integration or the stored data changed, and you then take a new feed snapshot.",
+  effect: "read",
+  audience: "client",
+  mcp: "client",
+  payload: Schema.Struct({ account: Schema.String, after: Position }),
+  success: FeedRead,
+  error: CatalogError,
+});
+
+export const feedSnapshot = action("feed snapshot", {
+  description:
+    "Returns what OwnMCP has stored of one account and a position from which event read tells what changes afterwards. Read every page first: pass the continuation of a page to get the next one, until it is null. Then read on with event read from the position, which is the same on every page, and the snapshot is complete once you have read to the end. Each entity has its kind, its id, its sequence and its whole body, or removed is true. skipped says that a body is too large for a result. notSearched names the kinds that the tools you may use here do not cover. The read sends nothing to the site, and what a tool only opened singly is missing here.",
+  effect: "read",
+  audience: "client",
+  mcp: "client",
+  payload: Schema.Struct({ account: Schema.String, continuation: Schema.optionalKey(Schema.String) }),
+  success: FeedSnapshot,
+  error: CatalogError,
+});
+
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute, eventRead, feedSnapshot);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
@@ -726,6 +749,8 @@ export const nouns = {
   activity: "Lists what changed on this device.",
   storage: "Shows how much space OwnMCP uses and frees some of it.",
   tailscale: "Shows and switches the address for the private network over Tailscale.",
+  event: "Reads what changed in an account.",
+  feed: "Reads what OwnMCP has stored of an account.",
 } as const satisfies { readonly [Noun in NounOf<ActionName>]: string };
 
 export type ActionServices = Rpc.ToHandler<Actions>;
