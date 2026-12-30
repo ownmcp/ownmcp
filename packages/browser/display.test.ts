@@ -432,6 +432,13 @@ describe.skipIf(process.platform !== "linux")("the private display beside a desk
     });
   }, 30_000);
 
+  test("refuses a data folder with a colon and names the variable that moves it", async () => {
+    await withData(async (data) => {
+      const started = run(Effect.scoped(privateDisplay(accountLayout(path.join(data, "a:b"), "a"))));
+      await expect(started).rejects.toMatchObject({ detail: expect.stringMatching(/colon.*XDG_DATA_HOME/) });
+    });
+  }, 30_000);
+
   test("names the last words of an openbox that finds no display", async () => {
     await withData(async (data) => {
       expect(await failureOf(data, wrapped(data, "export DISPLAY=:9999", "openbox"))).toContain("no answer: Openbox-Message: Failed to open the display");
