@@ -503,7 +503,7 @@ describe("a device with an account", () => {
     const deciding = gate();
     const follow: RecipeFollower = (changes) =>
       Effect.flatMap(FenceStore, (fence) => Effect.provideService(followRegistry(changes), FenceStore, { ...fence, use: (work) => Effect.andThen(deciding.wait, fence.use(work)) }));
-    const holdsRecipe = () => existsSync(file) && readFileSync(file, "utf8").includes('"withdrawn"');
+    const holdsRecipe = () => existsSync(file) && readFileSync(file, "utf8").includes('"held"');
     const running = await start({ follow });
     await deciding.reached;
     registry.publish([], [withdrawal("1.0.0")]);
