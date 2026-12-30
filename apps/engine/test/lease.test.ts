@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as BunServices from "@effect/platform-bun/BunServices";
-import { traceOf } from "@ownmcp/core/log";
+import { traceOf } from "@ownmcp.dev/core/log";
 import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Result } from "effect";
 import { TestClock } from "effect/testing";
 import { type Candidate, InstalledChromes } from "../../../packages/browser/locator.ts";

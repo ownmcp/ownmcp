@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Executor } from "@ownmcp/core/executor";
+import type { Executor } from "@ownmcp.dev/core/executor";
 import { Effect } from "effect";
 import { actionOver, enrolled, enrolmentOf, fixtureSite, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../test/platform-engine.ts";
 

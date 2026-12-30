@@ -1,6 +1,6 @@
-import { type AccountNeeds, control, type RegistryState } from "@ownmcp/actions/control";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { lines } from "@ownmcp/front/lines";
+import { type AccountNeeds, control, type RegistryState } from "@ownmcp.dev/actions/control";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { lines } from "@ownmcp.dev/front/lines";
 import { Context, Deferred, Duration, Effect, Layer, Schedule, Stream } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";

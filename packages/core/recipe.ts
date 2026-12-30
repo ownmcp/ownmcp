@@ -1,16 +1,16 @@
-import { pointerOf, type ToolResultError } from "@ownmcp/contracts/errors";
-import type { Attribution, RowAttribution } from "@ownmcp/contracts/result";
-import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp/format/document";
-import { pageOf } from "@ownmcp/format/evidence";
-import { canonicalJson } from "@ownmcp/format/json";
-import type { AuthorSchema } from "@ownmcp/format/profile";
-import { answerDigest } from "@ownmcp/format/registry";
-import { pageCodec } from "@ownmcp/format/replay";
-import { buildRequest } from "@ownmcp/format/request";
-import { type Body, bodyOf, compileSelector, evaluate, readBody, select } from "@ownmcp/format/selector";
-import type { Json } from "@ownmcp/format/source";
-import { toolSchemasOf } from "@ownmcp/format/tool-schema";
-import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp/format/summary";
+import { pointerOf, type ToolResultError } from "@ownmcp.dev/contracts/errors";
+import type { Attribution, RowAttribution } from "@ownmcp.dev/contracts/result";
+import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
+import { pageOf } from "@ownmcp.dev/format/evidence";
+import { canonicalJson } from "@ownmcp.dev/format/json";
+import type { AuthorSchema } from "@ownmcp.dev/format/profile";
+import { answerDigest } from "@ownmcp.dev/format/registry";
+import { pageCodec } from "@ownmcp.dev/format/replay";
+import { buildRequest } from "@ownmcp.dev/format/request";
+import { type Body, bodyOf, compileSelector, evaluate, readBody, select } from "@ownmcp.dev/format/selector";
+import type { Json } from "@ownmcp.dev/format/source";
+import { toolSchemasOf } from "@ownmcp.dev/format/tool-schema";
+import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Effect, Option, Result, Schema } from "effect";
 import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
 import type { MirrorRule } from "./mirror-answers.ts";
@@ -32,7 +32,7 @@ import {
   type WriteDecodeFailure,
   type WriteRole,
 } from "./executor.ts";
-import { sameJson } from "@ownmcp/format/request";
+import { sameJson } from "@ownmcp.dev/format/request";
 import type { JsonObject as ToolObject, ToolDefinition } from "./tool.ts";
 
 export interface RecipeContext {

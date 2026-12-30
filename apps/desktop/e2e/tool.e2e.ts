@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import type { Level } from "@ownmcp/contracts/grant";
+import type { Level } from "@ownmcp.dev/contracts/grant";
 import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 

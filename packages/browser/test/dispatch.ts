@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
-import { makeDispatcher, type ReadBinding, region, settingsOf, type WriteBinding } from "@ownmcp/core/dispatcher";
-import { type CookieHeader, ExecutorLease, fixedLease, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
-import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
-import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
-import { FixtureSite } from "@ownmcp/fixture-site";
+import { type ToolResultError, toToolResult } from "@ownmcp.dev/contracts/errors";
+import { makeDispatcher, type ReadBinding, region, settingsOf, type WriteBinding } from "@ownmcp.dev/core/dispatcher";
+import { type CookieHeader, ExecutorLease, fixedLease, type SessionRequest, UpstreamChanged } from "@ownmcp.dev/core/executor";
+import { MirrorAnswers } from "@ownmcp.dev/core/mirror-answers";
+import type { ReadTool, WriteTool } from "@ownmcp.dev/core/tool";
+import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import { Duration, Effect, Fiber, Layer, Option, Result, Schema, type Scope, Semaphore } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";

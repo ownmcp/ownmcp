@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
-import { Credentials, unavailable } from "@ownmcp/mirror/credential";
+import { Credentials, unavailable } from "@ownmcp.dev/mirror/credential";
 import { Cause, Effect, Exit } from "effect";
 import { Command } from "effect/cli";
 import { scratch } from "../test/harness.ts";

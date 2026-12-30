@@ -1,7 +1,7 @@
-import type { Caller } from "@ownmcp/actions/client";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { Caller } from "@ownmcp.dev/actions/client";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Console, Effect } from "effect";
-import type { Declared } from "@ownmcp/actions/registry";
+import type { Declared } from "@ownmcp.dev/actions/registry";
 import type { RpcGroup } from "effect/rpc";
 import { endpoint } from "./endpoint.ts";
 import { callerOver } from "./rpc.ts";

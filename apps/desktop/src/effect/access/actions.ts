@@ -1,4 +1,4 @@
-import type { IntegrationAction } from "@ownmcp/contracts/grant";
+import type { IntegrationAction } from "@ownmcp.dev/contracts/grant";
 import type { Action } from "./draft.ts";
 
 export const actionTitle = (name: string) => {

@@ -1,7 +1,7 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { AccountState } from "@ownmcp/contracts/grant";
-import { Rule, type TimeZone, weekdayNames } from "@ownmcp/contracts/schedule";
-import type { LimitRow, ScheduleShown } from "@ownmcp/contracts/settings";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { AccountState } from "@ownmcp.dev/contracts/grant";
+import { Rule, type TimeZone, weekdayNames } from "@ownmcp.dev/contracts/schedule";
+import type { LimitRow, ScheduleShown } from "@ownmcp.dev/contracts/settings";
 import { DateTime, Effect, Fiber, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";

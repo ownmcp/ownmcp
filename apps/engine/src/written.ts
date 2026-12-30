@@ -1,6 +1,6 @@
-import type { WriteList, WritePage } from "@ownmcp/contracts/attempt";
-import { startOf, writerOf } from "@ownmcp/core/attempt";
-import { grantDenied } from "@ownmcp/core/grant";
+import type { WriteList, WritePage } from "@ownmcp.dev/contracts/attempt";
+import { startOf, writerOf } from "@ownmcp.dev/core/attempt";
+import { grantDenied } from "@ownmcp.dev/core/grant";
 import { DateTime, Effect } from "effect";
 import { Installed } from "./accounts.ts";
 import { WriteHistory, WriteJournal } from "./admission.ts";

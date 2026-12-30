@@ -6,7 +6,7 @@ import path from "node:path";
 import { Effect } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
-import { addonFile } from "@ownmcp/sqlcipher/build";
+import { addonFile } from "@ownmcp.dev/sqlcipher/build";
 import { Carrier, carrierAt } from "../carrier.ts";
 import { type Growth, growthOf, makeAuthority, volumePool } from "../storage-authority.ts";
 import { type Migrations, open, type StoreOptions } from "../store.ts";

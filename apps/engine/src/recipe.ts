@@ -1,10 +1,10 @@
-import { compileRefusals } from "@ownmcp/core/recipe-check";
-import { checkClaims, type ClaimVerdict, validateClaims } from "@ownmcp/format/claims";
-import { type Change, type ChangedValue, changedValues, diffRecipes } from "@ownmcp/format/diff";
-import { casesFile, checkDirectory, type FileRefusal, sizeRefusal } from "@ownmcp/format/directory";
-import { type CompiledRecipe, rolesOf } from "@ownmcp/format/document";
-import { type CaseFailure, type CaseVerdict, runCases, writesWithoutRepeat } from "@ownmcp/format/replay";
-import type { Json } from "@ownmcp/format/source";
+import { compileRefusals } from "@ownmcp.dev/core/recipe-check";
+import { checkClaims, type ClaimVerdict, validateClaims } from "@ownmcp.dev/format/claims";
+import { type Change, type ChangedValue, changedValues, diffRecipes } from "@ownmcp.dev/format/diff";
+import { casesFile, checkDirectory, type FileRefusal, sizeRefusal } from "@ownmcp.dev/format/directory";
+import { type CompiledRecipe, rolesOf } from "@ownmcp.dev/format/document";
+import { type CaseFailure, type CaseVerdict, runCases, writesWithoutRepeat } from "@ownmcp.dev/format/replay";
+import type { Json } from "@ownmcp.dev/format/source";
 import { Clock, Console, Effect, FileSystem, Result } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { CasesFailed, ClaimsFailed, RecipeRefused } from "./errors.ts";

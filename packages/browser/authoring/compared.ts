@@ -1,4 +1,4 @@
-import { type Credential, fromMaskedHeader, fromSetCookie, valuesUnderNames } from "@ownmcp/core/redact";
+import { type Credential, fromMaskedHeader, fromSetCookie, valuesUnderNames } from "@ownmcp.dev/core/redact";
 import { Effect, Option, Schema } from "effect";
 import type { Event } from "../supervisor.ts";
 import { bodyLimits } from "./body.ts";

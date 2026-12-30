@@ -1,5 +1,5 @@
-import type { StoreName } from "@ownmcp/contracts/errors";
-import type { CheckedStore } from "@ownmcp/contracts/storage";
+import type { StoreName } from "@ownmcp.dev/contracts/errors";
+import type { CheckedStore } from "@ownmcp.dev/contracts/storage";
 import { Effect, Result } from "effect";
 import { connectRpc } from "../../src/rpc.ts";
 import { Transport } from "../../src/transport.ts";

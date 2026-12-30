@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { makeCatalog } from "@ownmcp/core/catalog";
-import { type HttpLayer, openHttp, withoutStore } from "@ownmcp/front/server";
+import { makeCatalog } from "@ownmcp.dev/core/catalog";
+import { type HttpLayer, openHttp, withoutStore } from "@ownmcp.dev/front/server";
 import { Effect, Exit, Option, Schema, Scope } from "effect";
 import { McpServer } from "effect/ai";
 import { HttpEffect, HttpServerRequest } from "effect/http";

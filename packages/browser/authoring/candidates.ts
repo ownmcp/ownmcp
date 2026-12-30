@@ -1,4 +1,4 @@
-import type { RedactedText } from "@ownmcp/core/redact";
+import type { RedactedText } from "@ownmcp.dev/core/redact";
 import type { Evidence } from "./attribution.ts";
 import type { Observation } from "./observation.ts";
 

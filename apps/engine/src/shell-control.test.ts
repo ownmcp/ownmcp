@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import path from "node:path";
-import type { AutostartAttempt, AutostartOutcome } from "@ownmcp/contracts/device-activity";
+import type { AutostartAttempt, AutostartOutcome } from "@ownmcp.dev/contracts/device-activity";
 import { Clock, Effect, Exit, Result, Scope } from "effect";
 import { heldClock } from "../test/connect-engine.ts";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";

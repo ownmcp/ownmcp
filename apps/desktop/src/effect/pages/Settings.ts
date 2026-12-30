@@ -1,4 +1,4 @@
-import { RouteState } from "@ownmcp/contracts/tailscale";
+import { RouteState } from "@ownmcp.dev/contracts/tailscale";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";

@@ -1,4 +1,4 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect, Stream } from "effect";
 
 export type Answer = { readonly autostart: boolean; readonly version: string };

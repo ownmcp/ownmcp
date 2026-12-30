@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { unavailable } from "@ownmcp/mirror/credential";
+import { unavailable } from "@ownmcp.dev/mirror/credential";
 import { Effect, Option } from "effect";
 import { scratch } from "../harness.ts";
 import { fileCredentials } from "../mirror-start.ts";

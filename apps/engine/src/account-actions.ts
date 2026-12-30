@@ -1,10 +1,10 @@
-import type { ClientProfile } from "@ownmcp/actions/registry";
-import type { AccountConnectRequest } from "@ownmcp/contracts/connect";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
-import type { AccountChange, AccountState } from "@ownmcp/contracts/grant";
-import type { Step } from "@ownmcp/core/account";
-import { grantDenied, managesAccount, resourceLevel } from "@ownmcp/core/grant";
+import type { ClientProfile } from "@ownmcp.dev/actions/registry";
+import type { AccountConnectRequest } from "@ownmcp.dev/contracts/connect";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { DataDeletion, DataDeletionRequest } from "@ownmcp.dev/contracts/account-data";
+import type { AccountChange, AccountState } from "@ownmcp.dev/contracts/grant";
+import type { Step } from "@ownmcp.dev/core/account";
+import { grantDenied, managesAccount, resourceLevel } from "@ownmcp.dev/core/grant";
 import { Effect, Option, Stream } from "effect";
 import { AccountData } from "./account-data.ts";
 import { AccountTurns } from "./account-turns.ts";

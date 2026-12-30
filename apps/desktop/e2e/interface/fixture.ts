@@ -1,4 +1,4 @@
-import type { ActionName, Input, Output } from "@ownmcp/actions/registry";
+import type { ActionName, Input, Output } from "@ownmcp.dev/actions/registry";
 import { expect, test as base } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";

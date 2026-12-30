@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import type { AccountState } from "@ownmcp/contracts/grant";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { account, closeSlowly, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 

@@ -1,8 +1,8 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Finding } from "@ownmcp/core/connect";
-import { type CompiledRecipe, normalizeOrigin, probePartsOf } from "@ownmcp/format/document";
-import { signInDigest } from "@ownmcp/format/registry";
-import type { Comparison, Person } from "@ownmcp/mirror/fence";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Finding } from "@ownmcp.dev/core/connect";
+import { type CompiledRecipe, normalizeOrigin, probePartsOf } from "@ownmcp.dev/format/document";
+import { signInDigest } from "@ownmcp.dev/format/registry";
+import type { Comparison, Person } from "@ownmcp.dev/mirror/fence";
 import { Brand, DateTime } from "effect";
 import type { AccountLease, SignInRefusal, SignInReport, SignInWindow } from "./dispatch.ts";
 

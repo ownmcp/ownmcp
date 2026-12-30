@@ -1,8 +1,8 @@
-import { AuthorCause, type AuthorFailure, type AuthorInput, type AuthorNext, type AuthorOutcome, type AuthorReceipt, type AuthorTarget, type CaptureCause, type CaptureDisposition, type CaptureHoldings, type ChangingAction, type ChangingInput, type DispatchState, type PageChange, type PageStructure } from "@ownmcp/contracts/authoring";
-import type { ToolResultError } from "@ownmcp/contracts/errors";
-import type { ActionReceipt, AuthorAction, AuthorChain, Settlement } from "@ownmcp/core/dispatcher";
-import type { Cooldown } from "@ownmcp/core/executor";
-import type { Custodian, RedactedJson, RedactedText } from "@ownmcp/core/redact";
+import { AuthorCause, type AuthorFailure, type AuthorInput, type AuthorNext, type AuthorOutcome, type AuthorReceipt, type AuthorTarget, type CaptureCause, type CaptureDisposition, type CaptureHoldings, type ChangingAction, type ChangingInput, type DispatchState, type PageChange, type PageStructure } from "@ownmcp.dev/contracts/authoring";
+import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
+import type { ActionReceipt, AuthorAction, AuthorChain, Settlement } from "@ownmcp.dev/core/dispatcher";
+import type { Cooldown } from "@ownmcp.dev/core/executor";
+import type { Custodian, RedactedJson, RedactedText } from "@ownmcp.dev/core/redact";
 import { Clock, DateTime, Effect, Exit, Option, Predicate, Result, Schema, type Scope } from "effect";
 import { click, fieldOf, find, focusing, type Handoff, isVisible, type Look, looks, navigate, pointOf, press, type, watch } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";

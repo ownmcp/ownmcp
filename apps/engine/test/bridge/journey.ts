@@ -2,8 +2,8 @@ import { fileURLToPath } from "node:url";
 import { Effect, Queue, Redacted, Schema } from "effect";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import { type Service, startService } from "../../../../fixtures/chat/service.ts";
-import { HistoryRequest } from "@ownmcp/bridge-sdk/history";
-import { WriteRequestId } from "@ownmcp/bridge-sdk/post";
+import { HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
+import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { type Answered, type Engine, engineWith, type Observed } from "./harness.ts";
 
 export const Rows = Schema.Array(Schema.Struct({ name: Schema.String, passed: Schema.Boolean, observed: Schema.String }));
@@ -103,7 +103,7 @@ const journey = Effect.gen(function* () {
 }).pipe(Effect.scoped, Effect.timeout("60 seconds"));
 
 if (import.meta.main) {
-  const sdk = fileURLToPath(import.meta.resolve("@ownmcp/bridge-sdk"));
+  const sdk = fileURLToPath(import.meta.resolve("@ownmcp.dev/bridge-sdk"));
   console.log(JSON.stringify({ sdk, rows: await Effect.runPromise(journey) }));
   process.exit(0);
 }

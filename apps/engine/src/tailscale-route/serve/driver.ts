@@ -1,6 +1,6 @@
-import { classOf } from "@ownmcp/core/log";
-import type { RoutePhase, RouteState } from "@ownmcp/contracts/tailscale";
-import { mcpPath } from "@ownmcp/front/server";
+import { classOf } from "@ownmcp.dev/core/log";
+import type { RoutePhase, RouteState } from "@ownmcp.dev/contracts/tailscale";
+import { mcpPath } from "@ownmcp.dev/front/server";
 import { Cause, Duration, Effect, Exit, Option, Result, Scope } from "effect";
 import { SecureRandom } from "effect/crypto";
 import type { OpenRoute, RouteDriver } from "../../daemon.ts";

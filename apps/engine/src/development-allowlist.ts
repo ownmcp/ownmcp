@@ -1,4 +1,4 @@
-import { protocols } from "@ownmcp/front/server";
+import { protocols } from "@ownmcp.dev/front/server";
 import { Exit, Layer, Option, Schema } from "effect";
 import { McpSchema } from "effect/ai";
 import { DevToolsSchema } from "effect/devtools";

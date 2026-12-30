@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { existsSync, rmdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { type RedactedJson, type RedactedText, serialized } from "@ownmcp/core/redact";
+import { type RedactedJson, type RedactedText, serialized } from "@ownmcp.dev/core/redact";
 import { Clock, Effect, Exit, Latch, Predicate, Result, Schema, Scope, Semaphore } from "effect";
 import type { Reactivity } from "effect/reactivity";
 import { SqlClient, type SqlError } from "effect/sql";

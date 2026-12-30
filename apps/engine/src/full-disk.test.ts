@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import type { Executor, SessionReply, SessionRequest } from "@ownmcp/core/executor";
-import { unavailable, ready } from "@ownmcp/mirror/credential";
+import type { Executor, SessionReply, SessionRequest } from "@ownmcp.dev/core/executor";
+import { unavailable, ready } from "@ownmcp.dev/mirror/credential";
 import { Effect, Result } from "effect";
 import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { action, actions, group, layerRunningWrites } from "@ownmcp/actions/registry";
-import { CatalogError } from "@ownmcp/contracts/errors";
-import { preface } from "@ownmcp/protocol/interface";
+import { action, actions, group, layerRunningWrites } from "@ownmcp.dev/actions/registry";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { preface } from "@ownmcp.dev/protocol/interface";
 import { Cause, Clock, DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Ref, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";

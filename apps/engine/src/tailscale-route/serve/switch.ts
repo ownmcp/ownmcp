@@ -1,5 +1,5 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { nextStepsOn, type RouteShown, type RouteState, stepCommands } from "@ownmcp/contracts/tailscale";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { nextStepsOn, type RouteShown, type RouteState, stepCommands } from "@ownmcp.dev/contracts/tailscale";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { Context, Deferred, Effect, Fiber, Layer, type Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import { ShellControl } from "../../supervised.ts";

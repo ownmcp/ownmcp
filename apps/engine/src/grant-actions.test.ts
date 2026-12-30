@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { AttemptRecord, AttemptState } from "@ownmcp/contracts/attempt";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Entry, Grant, GrantEdit, Level } from "@ownmcp/contracts/grant";
-import { type CurrentTool, listed, type Resource, resourceLevel, scopeOf } from "@ownmcp/core/grant";
+import type { AttemptRecord, AttemptState } from "@ownmcp.dev/contracts/attempt";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Entry, Grant, GrantEdit, Level } from "@ownmcp.dev/contracts/grant";
+import { type CurrentTool, listed, type Resource, resourceLevel, scopeOf } from "@ownmcp.dev/core/grant";
 import { DateTime, Effect, Layer, Option, Result, Stream } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { scratch } from "../test/harness.ts";

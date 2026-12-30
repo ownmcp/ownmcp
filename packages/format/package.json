@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/format",
+  "name": "@ownmcp.dev/format",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -29,7 +29,7 @@
     "./view": "./view.ts"
   },
   "dependencies": {
-    "@ownmcp/contracts": "workspace:*",
+    "@ownmcp.dev/contracts": "workspace:*",
     "effect": "4.2.0"
   },
   "devDependencies": {

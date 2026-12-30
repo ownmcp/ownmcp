@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { ActivityChange } from "@ownmcp/contracts/settings";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { ActivityChange } from "@ownmcp.dev/contracts/settings";
 import { DateTime } from "effect";
 import type { Names } from "./activity-copy.ts";
 import { endOf, outOfDateText, settingOf } from "./activity-restore.ts";

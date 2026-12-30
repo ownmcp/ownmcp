@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { nextStepsOn, type RouteState, stepCommands } from "@ownmcp/contracts/tailscale";
+import { nextStepsOn, type RouteState, stepCommands } from "@ownmcp.dev/contracts/tailscale";
 import { enter, heldReplies, release, set } from "./accounts.ts";
 import { clipboard, copiedTexts, expect, resize, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";

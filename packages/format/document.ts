@@ -1,6 +1,6 @@
-import { CoreType, coreVersion, resemblingCoreTypes } from "@ownmcp/contracts/core";
-import { pointerOf } from "@ownmcp/contracts/errors";
-import { Period } from "@ownmcp/contracts/settings";
+import { CoreType, coreVersion, resemblingCoreTypes } from "@ownmcp.dev/contracts/core";
+import { pointerOf } from "@ownmcp.dev/contracts/errors";
+import { Period } from "@ownmcp.dev/contracts/settings";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
 import { BrandColor, logoFile } from "./brand.ts";
 import { coreGaps } from "./conformance.ts";

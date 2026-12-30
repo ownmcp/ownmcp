@@ -1,4 +1,4 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 
 type Tag = CatalogError["_tag"];
 

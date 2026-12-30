@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CeilingReached, type ExecutorFailure, OriginDenied, type Proof, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, SessionUnavailable, Throttled, UpstreamChanged } from "@ownmcp/core/executor";
+import { CeilingReached, type ExecutorFailure, OriginDenied, type Proof, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, SessionUnavailable, Throttled, UpstreamChanged } from "@ownmcp.dev/core/executor";
 import { Effect, Logger } from "effect";
 import { reported } from "./identity.ts";
 

@@ -1,6 +1,6 @@
-import type { AccountInNeed, AccountNeeds } from "@ownmcp/actions/control";
-import { accountLink } from "@ownmcp/contracts/errors";
-import { needsPerson, needWords } from "@ownmcp/contracts/need";
+import type { AccountInNeed, AccountNeeds } from "@ownmcp.dev/actions/control";
+import { accountLink } from "@ownmcp.dev/contracts/errors";
+import { needsPerson, needWords } from "@ownmcp.dev/contracts/need";
 import { Effect, Layer, Stream } from "effect";
 import { AccountRegistry, Installed, Recipes } from "./accounts.ts";
 import { byNumber, labelOf, siteOf } from "./catalog-actions.ts";

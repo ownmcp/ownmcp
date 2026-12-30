@@ -1,6 +1,6 @@
-import type { Generation } from "@ownmcp/browser/supervisor";
-import { ceilings } from "@ownmcp/core/dispatcher";
-import type { SessionRequest } from "@ownmcp/core/executor";
+import type { Generation } from "@ownmcp.dev/browser/supervisor";
+import { ceilings } from "@ownmcp.dev/core/dispatcher";
+import type { SessionRequest } from "@ownmcp.dev/core/executor";
 import { Clock, Deferred, Duration, Effect, Exit, Option, type Scope } from "effect";
 
 export const askEvery = Duration.seconds(5);

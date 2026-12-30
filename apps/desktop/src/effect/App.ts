@@ -1,4 +1,4 @@
-import { ConnectRequest } from "@ownmcp/actions/clients";
+import { ConnectRequest } from "@ownmcp.dev/actions/clients";
 import { Effect, Option, Queue, Result, Schema, Stream } from "effect";
 import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html";

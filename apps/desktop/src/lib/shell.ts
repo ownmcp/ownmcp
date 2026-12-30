@@ -1,5 +1,5 @@
-import { type Client, connect } from "@ownmcp/actions/client";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import { type Client, connect } from "@ownmcp.dev/actions/client";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Data, Effect, Queue, Stream } from "effect";
 import { Socket } from "effect/socket";

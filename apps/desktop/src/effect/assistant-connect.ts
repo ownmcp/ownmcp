@@ -1,6 +1,6 @@
-import { type Connected, ConnectRequest } from "@ownmcp/actions/clients";
-import { accessBack, affected, observations } from "@ownmcp/actions/reports";
-import { ClosedProfile } from "@ownmcp/contracts/profile";
+import { type Connected, ConnectRequest } from "@ownmcp.dev/actions/clients";
+import { accessBack, affected, observations } from "@ownmcp.dev/actions/reports";
+import { ClosedProfile } from "@ownmcp.dev/contracts/profile";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";

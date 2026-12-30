@@ -1,5 +1,5 @@
-import type { Step } from "@ownmcp/actions/clients";
-import { commandLine } from "@ownmcp/actions/reports";
+import type { Step } from "@ownmcp.dev/actions/clients";
+import { commandLine } from "@ownmcp.dev/actions/reports";
 import type { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { Button, buttonVariants } from "./ui/button.ts";

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import type { Bytes, StorageShown } from "@ownmcp/contracts/storage";
+import type { Bytes, StorageShown } from "@ownmcp.dev/contracts/storage";
 import type { MockedShell } from "./ipc.ts";
 
 export const megabytes = (count: number) => count * 1_000_000;

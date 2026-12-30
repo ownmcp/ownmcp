@@ -1,5 +1,5 @@
-import { conformance, loadFixtures } from "@ownmcp/icu/conformance";
-import { layerInstalled, Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
+import { conformance, loadFixtures } from "@ownmcp.dev/icu/conformance";
+import { layerInstalled, Unicode, UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
 import { Console, Effect } from "effect";
 import { Argument, Command } from "effect/cli";
 

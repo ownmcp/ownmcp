@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { accountLink } from "@ownmcp/contracts/errors";
+import { accountLink } from "@ownmcp.dev/contracts/errors";
 import { Option } from "effect";
 import { AppRoute, inputsOf, linkPath, noListedTools, type ToolLink } from "./routes.ts";
 

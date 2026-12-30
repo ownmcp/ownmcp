@@ -1,5 +1,5 @@
-import type { PageStructure } from "@ownmcp/contracts/authoring";
-import { type Custodian, establish, type Established, memoryCustodian, redact, type RedactedJson, type RedactedText } from "@ownmcp/core/redact";
+import type { PageStructure } from "@ownmcp.dev/contracts/authoring";
+import { type Custodian, establish, type Established, memoryCustodian, redact, type RedactedJson, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Effect, Schema } from "effect";
 import type { Apart, Bare, World } from "./binding.ts";
 import { markerOf, type Marks, withMarks } from "./marks.ts";

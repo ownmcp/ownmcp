@@ -1,7 +1,7 @@
-import type { CaptureDelete, CaptureDeletion } from "@ownmcp/contracts/capture";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { grantDenied } from "@ownmcp/core/grant";
-import type { CaptureOwner } from "@ownmcp/mirror/fence";
+import type { CaptureDelete, CaptureDeletion } from "@ownmcp.dev/contracts/capture";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { grantDenied } from "@ownmcp.dev/core/grant";
+import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
 import { Effect } from "effect";
 import { AccountData } from "./account-data.ts";
 import { Principal } from "./profiles.ts";

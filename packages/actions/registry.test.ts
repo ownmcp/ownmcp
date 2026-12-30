@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CatalogError } from "@ownmcp/contracts/errors";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Context, Deferred, Effect, Fiber, Layer, Option, Ref, Schema } from "effect";
 import { OpenRpc, type Rpc, RpcClient, type RpcGroup, RpcServer } from "effect/rpc";
 import { actionCommands } from "./cli.ts";

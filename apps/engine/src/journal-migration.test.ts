@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
-import { journalMigrations } from "@ownmcp/core/journal";
-import { Carrier } from "@ownmcp/mirror/carrier";
-import { migrationsTable, open } from "@ownmcp/mirror/store";
+import { journalMigrations } from "@ownmcp.dev/core/journal";
+import { Carrier } from "@ownmcp.dev/mirror/carrier";
+import { migrationsTable, open } from "@ownmcp.dev/mirror/store";
 import { Effect, Result } from "effect";
 import { Reactivity } from "effect/reactivity";
 import type { SqlClient } from "effect/sql";

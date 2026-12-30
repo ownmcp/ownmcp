@@ -1,4 +1,4 @@
-import type { Grant, Principal } from "@ownmcp/contracts/grant";
+import type { Grant, Principal } from "@ownmcp.dev/contracts/grant";
 import { Context, type Effect, Equal, Schema } from "effect";
 import type { Profiles } from "./profiles.ts";
 import type { Registrations } from "./registrations.ts";

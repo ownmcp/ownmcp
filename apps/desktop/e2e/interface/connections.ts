@@ -1,5 +1,5 @@
-import { type ActionName, type Input, type Output } from "@ownmcp/actions/registry";
-import { connect } from "@ownmcp/actions/client";
+import { type ActionName, type Input, type Output } from "@ownmcp.dev/actions/registry";
+import { connect } from "@ownmcp.dev/actions/client";
 import { Effect } from "effect";
 import { Socket } from "effect/socket";
 import { spawn } from "node:child_process";

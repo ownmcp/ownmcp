@@ -1,5 +1,5 @@
-import { type Controls, splitControls } from "@ownmcp/contracts/controls";
-import { catalog, CatalogError, type Detail, invalidInputFor, pointerOf, reasonsOf } from "@ownmcp/contracts/errors";
+import { type Controls, splitControls } from "@ownmcp.dev/contracts/controls";
+import { catalog, CatalogError, type Detail, invalidInputFor, pointerOf, reasonsOf } from "@ownmcp.dev/contracts/errors";
 import { Console, Context, Effect, FileSystem, Option, Result, Runtime, Schema, Stdio, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { OpenRpc, type RpcGroup } from "effect/rpc";

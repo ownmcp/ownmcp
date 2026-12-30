@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { AttemptRequest } from "@ownmcp/contracts/attempt";
-import type { Grant, Level } from "@ownmcp/contracts/grant";
+import type { AttemptRequest } from "@ownmcp.dev/contracts/attempt";
+import type { Grant, Level } from "@ownmcp.dev/contracts/grant";
 import { DateTime, Effect, Option, Result, type Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { type AttemptRecord, type Authorities, deliver, type Journal, listAttempts, lookupWrite, readAttempt, recordOf, writerOf } from "./attempt.ts";

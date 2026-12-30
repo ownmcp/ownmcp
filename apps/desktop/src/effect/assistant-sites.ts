@@ -1,4 +1,4 @@
-import { AccountState, type Grant } from "@ownmcp/contracts/grant";
+import { AccountState, type Grant } from "@ownmcp.dev/contracts/grant";
 import { Effect, Schema } from "effect";
 import type { Html } from "effect/ui/html";
 import { readAccess, stdio } from "./access/contract.ts";

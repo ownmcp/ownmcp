@@ -1,5 +1,5 @@
-import type { Disconnected, ObservedKind, Step, UncertainReason } from "@ownmcp/actions/clients";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { Disconnected, ObservedKind, Step, UncertainReason } from "@ownmcp.dev/actions/clients";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { type Disconnection, othersIn } from "./assistant-disconnect-run.ts";
 
 export type Screen = { readonly running: boolean; readonly late: boolean; readonly failure: { readonly error: CatalogError; readonly others: ReadonlyArray<string> } | null } & (

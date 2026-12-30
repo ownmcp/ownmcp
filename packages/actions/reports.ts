@@ -1,7 +1,7 @@
-import type { CaptureDelete, CaptureDeletion, CaptureOwner } from "@ownmcp/contracts/capture";
-import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp/contracts/account-data";
-import type { IntegrationList } from "@ownmcp/contracts/grant";
-import type { MissingStore, StorageRenewal, StoreContent, UsedLimit } from "@ownmcp/contracts/storage";
+import type { CaptureDelete, CaptureDeletion, CaptureOwner } from "@ownmcp.dev/contracts/capture";
+import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp.dev/contracts/account-data";
+import type { IntegrationList } from "@ownmcp.dev/contracts/grant";
+import type { MissingStore, StorageRenewal, StoreContent, UsedLimit } from "@ownmcp.dev/contracts/storage";
 import { DateTime } from "effect";
 import { type Connected, type ConnectRequest, type Disconnected, editorRefusal, type LeftReason, localClients, type Step, type UndoRequest } from "./clients.ts";
 

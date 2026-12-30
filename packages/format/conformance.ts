@@ -1,4 +1,4 @@
-import { core, coreFields, type CoreType } from "@ownmcp/contracts/core";
+import { core, coreFields, type CoreType } from "@ownmcp.dev/contracts/core";
 import { Schema } from "effect";
 import { type Located, mapSchema, resolve, within } from "./inclusion.ts";
 import { isObject } from "./input.ts";

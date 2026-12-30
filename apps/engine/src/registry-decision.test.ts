@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type RegistryEntry, RecipeVersion, type SavedSignIn, signInDigest, type Withdrawal } from "@ownmcp/format/registry";
+import { type RegistryEntry, RecipeVersion, type SavedSignIn, signInDigest, type Withdrawal } from "@ownmcp.dev/format/registry";
 import { Schema } from "effect";
 import { siteRecipeWith, siteTextWith } from "../test/edited-recipe.ts";
 import { integration } from "../test/platform-engine.ts";

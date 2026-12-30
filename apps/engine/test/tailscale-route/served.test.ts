@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
-import type { Grant } from "@ownmcp/contracts/grant";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { Effect } from "effect";
 import { registrationsFile, registrationsMarker } from "../../src/mirror-layout.ts";
 import { scratch } from "../harness.ts";

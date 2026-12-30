@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/client";
-import { errorMeta } from "@ownmcp/contracts/errors";
-import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
-import type { Dispatcher, ToolCall } from "@ownmcp/core/dispatcher";
-import type { ToolDefinition, View } from "@ownmcp/core/tool";
+import { errorMeta } from "@ownmcp.dev/contracts/errors";
+import { type Catalog, makeCatalog } from "@ownmcp.dev/core/catalog";
+import type { Dispatcher, ToolCall } from "@ownmcp.dev/core/dispatcher";
+import type { ToolDefinition, View } from "@ownmcp.dev/core/tool";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Logger, Metric, Schema, Scope, Stream, Tracer } from "effect";
 import { McpSchema, McpServer } from "effect/ai";
 import { type ByteStreams, type Connection, type Front, openConnection, registrations } from "./server.ts";

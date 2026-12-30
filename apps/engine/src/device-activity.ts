@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
-import { type AttemptedBy, type DeviceAttempt, DeviceAttempts, type Face } from "@ownmcp/contracts/device-activity";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import { type AttemptedBy, type DeviceAttempt, DeviceAttempts, type Face } from "@ownmcp.dev/contracts/device-activity";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Context, Data, DateTime, Duration, Effect, Fiber, Layer, Option, Ref, Result, Schema, Semaphore } from "effect";
 import { isAbsent, replaceFile } from "./staged-file.ts";
 

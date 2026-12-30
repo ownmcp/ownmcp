@@ -1,5 +1,5 @@
 import net from "node:net";
-import type { Executor } from "@ownmcp/core/executor";
+import type { Executor } from "@ownmcp.dev/core/executor";
 import { Effect, Layer, Schema } from "effect";
 import { actionTools } from "../src/actions.ts";
 import type { Endpoint } from "../src/endpoint.ts";

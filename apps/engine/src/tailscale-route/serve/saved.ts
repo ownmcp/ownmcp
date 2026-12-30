@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { RouteObservation, type RoutePhase } from "@ownmcp/contracts/tailscale";
+import { RouteObservation, type RoutePhase } from "@ownmcp.dev/contracts/tailscale";
 import { DateTime, Effect, Option, Schema, Semaphore } from "effect";
 import { isAbsent, replaceFile } from "../../staged-file.ts";
 

@@ -1,4 +1,4 @@
-import { type Entry, Grant, type Level } from "@ownmcp/contracts/grant";
+import { type Entry, Grant, type Level } from "@ownmcp.dev/contracts/grant";
 import { Schema } from "effect";
 import type { Account, Action } from "./draft.ts";
 

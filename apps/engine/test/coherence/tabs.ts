@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
-import { privateDisplay } from "@ownmcp/browser/display";
-import { locate } from "@ownmcp/browser/locator";
-import { accountLayout } from "@ownmcp/browser/profile";
-import type { Generation } from "@ownmcp/browser/supervisor";
-import type { SessionRequest } from "@ownmcp/core/executor";
-import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
+import { privateDisplay } from "@ownmcp.dev/browser/display";
+import { locate } from "@ownmcp.dev/browser/locator";
+import { accountLayout } from "@ownmcp.dev/browser/profile";
+import type { Generation } from "@ownmcp.dev/browser/supervisor";
+import type { SessionRequest } from "@ownmcp.dev/core/executor";
+import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
 import { Context, Effect, Layer, Result, type Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { AccountSource, type Enrolled, Recipes } from "../../src/accounts.ts";

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fullOf, type StorageFull } from "@ownmcp/mirror/storage-authority";
+import { fullOf, type StorageFull } from "@ownmcp.dev/mirror/storage-authority";
 import { Effect } from "effect";
 import { system } from "../system.ts";
 import { digestOf } from "./document.ts";

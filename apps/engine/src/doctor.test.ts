@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type AccountStore, localClients, type Registration, type Setup } from "@ownmcp/actions/clients";
+import { type AccountStore, localClients, type Registration, type Setup } from "@ownmcp.dev/actions/clients";
 import { Clock, Duration, Effect, Exit, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { decodeSupport, type Observation, observe, setupUntil, supportOf } from "./doctor.ts";

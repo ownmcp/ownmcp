@@ -1,4 +1,4 @@
-import { pointerOf } from "@ownmcp/contracts/errors";
+import { pointerOf } from "@ownmcp.dev/contracts/errors";
 import { JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
 import type { Json } from "./source.ts";
 

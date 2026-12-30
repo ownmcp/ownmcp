@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { type Icu, libraryName, literalRanges, loadIcu, type Normalized, originalRange, pinned, type Range, type Versions } from "@ownmcp/icu";
+import { type Icu, libraryName, literalRanges, loadIcu, type Normalized, originalRange, pinned, type Range, type Versions } from "@ownmcp.dev/icu";
 import { Context, Effect, Layer, Schema } from "effect";
 import { type UnicodeChoice, unicodeChoiceOf } from "./selection.ts";
 

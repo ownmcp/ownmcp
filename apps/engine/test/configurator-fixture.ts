@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { type LocalClient, localClients, type Place, type System } from "@ownmcp/actions/clients";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import { type LocalClient, localClients, type Place, type System } from "@ownmcp.dev/actions/clients";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect, Result } from "effect";
 import { type Configurator, makeConfigurator, type Point, type Settings } from "../src/clients/configurator.ts";
 import { bundleIn, extensionId } from "../src/clients/bundle.ts";

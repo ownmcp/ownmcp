@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Result } from "effect";
-import type { Grant, Level } from "@ownmcp/contracts/grant";
-import { ProfileId } from "@ownmcp/contracts/profile";
+import type { Grant, Level } from "@ownmcp.dev/contracts/grant";
+import { ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Schema } from "effect";
 import {
   type Authorities,

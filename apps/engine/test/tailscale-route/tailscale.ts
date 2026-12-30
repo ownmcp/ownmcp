@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { nextStepsOn, type RouteState } from "@ownmcp/contracts/tailscale";
+import { nextStepsOn, type RouteState } from "@ownmcp.dev/contracts/tailscale";
 import { system } from "../../src/system.ts";
 import { listenersOf, scratch } from "../harness.ts";
 import { host } from "./harness.ts";

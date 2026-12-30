@@ -1,8 +1,8 @@
-import { ConnectRequest } from "@ownmcp/actions/clients";
-import { ClientProfile, type ClientRegistration } from "@ownmcp/actions/registry";
-import { CatalogError } from "@ownmcp/contracts/errors";
-import { GrantAccess, GrantSave, Level, LocalPrincipal } from "@ownmcp/contracts/grant";
-import { defaultProfile } from "@ownmcp/contracts/profile";
+import { ConnectRequest } from "@ownmcp.dev/actions/clients";
+import { ClientProfile, type ClientRegistration } from "@ownmcp.dev/actions/registry";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { GrantAccess, GrantSave, Level, LocalPrincipal } from "@ownmcp.dev/contracts/grant";
+import { defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";

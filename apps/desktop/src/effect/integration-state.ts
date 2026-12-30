@@ -1,4 +1,4 @@
-import type { RegistryShown } from "@ownmcp/contracts/grant";
+import type { RegistryShown } from "@ownmcp.dev/contracts/grant";
 import type { Known } from "./connecting.ts";
 
 export type Failure = NonNullable<RegistryShown["failure"]>;

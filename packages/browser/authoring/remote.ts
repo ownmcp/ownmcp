@@ -1,4 +1,4 @@
-import { isList, type Node, NumberText, parsed } from "@ownmcp/core/json-text";
+import { isList, type Node, NumberText, parsed } from "@ownmcp.dev/core/json-text";
 
 export interface Argument {
   readonly text: string;

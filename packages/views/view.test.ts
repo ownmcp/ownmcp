@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ViewRejected } from "@ownmcp/format/view";
+import { ViewRejected } from "@ownmcp.dev/format/view";
 import { syntheticProfile } from "./build.ts";
 import { endpoint } from "./endpoint.ts";
 import { endpointScript } from "./generate-endpoint.ts";

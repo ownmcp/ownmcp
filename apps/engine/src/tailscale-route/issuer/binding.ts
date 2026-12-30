@@ -1,4 +1,4 @@
-import { mcpPath } from "@ownmcp/front/server";
+import { mcpPath } from "@ownmcp.dev/front/server";
 import { Context } from "effect";
 import type { HttpServerRequest } from "effect/http";
 import type { OwnerBinding } from "./rows.ts";

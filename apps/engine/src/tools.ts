@@ -1,7 +1,7 @@
-import { invalidInputFor, type ToolResultError } from "@ownmcp/contracts/errors";
-import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
-import type { Dispatched, ToolCall } from "@ownmcp/core/dispatcher";
-import type { ToolDefinition } from "@ownmcp/core/tool";
+import { invalidInputFor, type ToolResultError } from "@ownmcp.dev/contracts/errors";
+import { type Catalog, makeCatalog } from "@ownmcp.dev/core/catalog";
+import type { Dispatched, ToolCall } from "@ownmcp.dev/core/dispatcher";
+import type { ToolDefinition } from "@ownmcp.dev/core/tool";
 import { Effect, Schema } from "effect";
 import type { Principal } from "./profiles.ts";
 

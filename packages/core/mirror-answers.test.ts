@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Clock, Deferred, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
-import type { ToolResultError } from "@ownmcp/contracts/errors";
+import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { ceilings, makeDispatcher, type ReadBinding, settingsOf } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease } from "./executor.ts";
 import type { Authorities } from "./grant.ts";

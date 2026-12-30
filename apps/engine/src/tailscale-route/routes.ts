@@ -1,4 +1,4 @@
-import { mcpPath } from "@ownmcp/front/server";
+import { mcpPath } from "@ownmcp.dev/front/server";
 import { Effect, Latch, type Scope } from "effect";
 import { HttpRouter, HttpServerRequest, type HttpServerResponse } from "effect/http";
 import { answered, checkedAt, type Place, unavailable } from "./checks.ts";
