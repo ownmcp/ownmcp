@@ -67,7 +67,7 @@ windows = { workspace = true, features = ["std", "Win32_Foundation", "Win32_Secu
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 png = "=0.18.1"
-zbus.workspace = true
+zbus = { workspace = true, features = ["p2p"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

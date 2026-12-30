@@ -443,13 +443,13 @@ mod tests {
                 let (ours, theirs) = UnixStream::pair().expect("a pair of sockets");
                 let served = self.clone();
                 let serving = std::thread::spawn(move || {
-                    Builder::unix_stream(theirs)
+                    Builder::async_io_unix_stream(theirs)
                         .server(zbus::Guid::generate())
                         .and_then(|builder| builder.p2p().serve_at(system::OBJECT, served))
                         .and_then(Builder::build)
                         .expect("the file manager serves")
                 });
-                let opened = system::open_over(Builder::unix_stream(ours).p2p(), folder, Instant::now() + within);
+                let opened = system::open_over(Builder::async_io_unix_stream(ours).p2p(), folder, Instant::now() + within);
                 drop(serving.join().expect("the file manager ends"));
                 opened
             }
@@ -484,7 +484,7 @@ mod tests {
             assert!(!hangs.opens(&folder, HANGS / 6));
             let (ours, theirs) = UnixStream::pair().expect("a pair of sockets");
             drop(theirs);
-            assert!(!system::open_over(Builder::unix_stream(ours).p2p(), &folder, Instant::now() + SOON));
+            assert!(!system::open_over(Builder::async_io_unix_stream(ours).p2p(), &folder, Instant::now() + SOON));
         }
     }
 
