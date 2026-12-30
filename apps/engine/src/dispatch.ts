@@ -1,4 +1,5 @@
 import { ChromeRefused } from "@ownmcp.dev/browser/errors";
+import type { AttemptRequest } from "@ownmcp.dev/contracts/attempt";
 import { type Controls, readControlProperties } from "@ownmcp.dev/contracts/controls";
 import { CatalogError, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { markOf } from "@ownmcp.dev/core/account";
@@ -13,7 +14,7 @@ import { Clock, Context, Deferred, type Duration, Effect, Exit, Fiber, type Json
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, AccountSource, type Enrolled, Installed, Recipes } from "./accounts.ts";
 import { ConnectionLimit } from "./log.ts";
-import { type DispatcherFor, type Offer, Offered, type Provider } from "./offered.ts";
+import { type DispatcherFor, type Offer, Offered, type Provider, type ProviderDispatcher, type WriteAt } from "./offered.ts";
 import { DispatchJournal } from "./platform.ts";
 import { connectionFor, fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
 import { SettingsStores } from "./settings.ts";
@@ -70,10 +71,11 @@ type Platform = {
   readonly call: (call: PlatformCall, caller: Caller) => Effect.Effect<Dispatched, ToolResultError>;
   readonly definitionOf: (tool: string) => Effect.Effect<Option.Option<ToolDefinition>>;
   readonly refusalOf: (call: Pick<PlatformCall, "tool" | "account">, caller: Caller) => Effect.Effect<ToolResultError>;
+  readonly check: (attempt: AttemptRequest, caller: Caller) => Effect.Effect<void, CatalogError>;
 };
 
 export const PlatformDispatcher = Context.Reference<Platform>("ownmcp/engine/PlatformDispatcher", {
-  defaultValue: () => ({ call: () => Effect.fail(grantDenied), definitionOf: () => Effect.succeedNone, refusalOf: () => Effect.succeed(grantDenied) }),
+  defaultValue: () => ({ call: () => Effect.fail(grantDenied), definitionOf: () => Effect.succeedNone, refusalOf: () => Effect.succeed(grantDenied), check: () => Effect.fail(grantDenied) }),
 });
 
 const storeLocked: ToolResultError = { _tag: "StoreLocked" };
@@ -98,11 +100,11 @@ const selected = (choices: ReadonlyArray<string>, attempted: ReadonlyArray<strin
   return first === undefined && others.length === 0 ? Effect.succeed(only) : Effect.fail({ _tag: "AccountRequired", choices: offered });
 };
 
-type Request = { readonly tool: string; readonly input: Schema.Json };
+type Ask = (dispatcher: ProviderDispatcher) => Effect.Effect<Dispatched, ToolResultError>;
 
 class SessionClosed extends Schema.TaggedError<SessionClosed>()("SessionClosed", {}) {}
 
-type Kept = { readonly dispatch: (enrolled: Enrolled, provider: Provider, request: Request) => Effect.Effect<Dispatched, ToolResultError | SessionClosed>; readonly close: Effect.Effect<void> };
+type Kept = { readonly dispatch: (enrolled: Enrolled, provider: Provider, ask: Ask) => Effect.Effect<Dispatched, ToolResultError | SessionClosed>; readonly close: Effect.Effect<void> };
 
 const callsAtOnce = Number.MAX_SAFE_INTEGER;
 
@@ -170,9 +172,9 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const dispatcherFor = yield* Scope.provide(build, scope);
         const running = yield* Semaphore.make(callsAtOnce);
         let closed = false;
-        const dispatch: Kept["dispatch"] = (enrolled, provider, request) =>
+        const dispatch: Kept["dispatch"] = (enrolled, provider, ask) =>
           running.withPermit(
-            Effect.suspend((): Effect.Effect<Dispatched, ToolResultError | SessionClosed> => (closed || enrolled.connection !== connection ? Effect.fail(new SessionClosed()) : Effect.flatMap(dispatcherFor(provider, enrolled), (dispatcher) => dispatcher.dispatch(request)))),
+            Effect.suspend((): Effect.Effect<Dispatched, ToolResultError | SessionClosed> => (closed || enrolled.connection !== connection ? Effect.fail(new SessionClosed()) : Effect.flatMap(dispatcherFor(provider, enrolled), ask))),
           );
         const close = running.withPermits(callsAtOnce)(Effect.andThen(Effect.sync(() => (closed = true)), Scope.close(scope, Exit.void)));
         return { dispatch, close } satisfies Kept;
@@ -227,7 +229,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
 
     const refusalOf: Platform["refusalOf"] = ({ tool, account }, caller) => Effect.flatMap(Effect.provideContext(fencedOverKnown(caller), policy), (everKnown) => refusalOver(tool, account, everKnown));
 
-    const call = ({ tool, account, input, controls }: PlatformCall, caller: Caller) =>
+    const actingFor = (caller: Caller) =>
       Effect.gen(function* () {
         const principal = principalFor(caller);
         if (Result.isFailure(principal)) return yield* Effect.fail(principal.failure);
@@ -235,37 +237,71 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const afterSend = yield* Effect.provideContext(fencedOverKnown(caller), policy);
         const fenced = yield* Effect.provideContext(fencedFor(caller), policy);
         const connection = yield* Effect.provideContext(connectionFor(caller), policy);
+        return { principal: principal.success, scope, fenced, afterSend, connection };
+      });
+
+    const asked = ({ principal, scope, fenced, afterSend, connection }: Effect.Success<ReturnType<typeof actingFor>>, tool: string, account: string, journal: Journal, ask: Ask) => {
+      const key = JSON.stringify([account, scope, principal]);
+      const sent = (): Effect.Effect<Dispatched, ToolResultError> =>
+        Effect.gen(function* () {
+          const { enrolled, offer, reads } = yield* enrolledFor(account, tool);
+          const session = yield* sessionOf(key, enrolled.connection, opened(enrolled, offer.provider, scope, { authorities: fenced, afterSend }, journal));
+          return yield* session.dispatch(enrolled, offer.provider, ask).pipe(
+            Effect.provideService(CallConnection, connection),
+            Effect.provideService(CallRecipe, offer),
+            Effect.updateContext((current: Context.Context<never>) => Context.pick(...ofTheRuntime)(current)),
+            Effect.catchTag("SessionClosed", sent),
+            Effect.filterOrFail(
+              () => !reads || !offer.isWithdrawn(),
+              () => recipeRemoved,
+            ),
+            explained(tool, account, afterSend, offer),
+          );
+        });
+      return sent().pipe(
+        explained(tool, account, afterSend),
+        Effect.mapError((error) => (error._tag === "AccountPaused" && !connection.open() ? grantDenied : error)),
+      );
+    };
+
+    const call = ({ tool, account, input, controls }: PlatformCall, caller: Caller) =>
+      Effect.gen(function* () {
+        const acting = yield* actingFor(caller);
+        const { scope, fenced, afterSend } = acting;
         const chosen = account ?? (yield* accountFor(tool, controls.intentId, scope, fenced).pipe(explained(tool, undefined, afterSend)));
-        return yield* journals.use((journal) =>
+        return yield* journals.use((journal) => asked(acting, tool, chosen, journal, ({ dispatch }) => dispatch({ tool, input: { ...input, ...controls } })));
+      });
+
+    const attemptIn = (journal: Journal, scope: CallerScope, request: AttemptRequest) =>
+      request.attemptId === undefined
+        ? Effect.map(journal.attemptByIntent(request.account, scope, request.intentId), Option.map((found) => ({ ...found, account: request.account })))
+        : Effect.map(journal.attemptInScope(scope, request.attemptId), Option.map((found) => ({ ...found, id: request.attemptId })));
+
+    const lookupOf = (write: WriteAt) =>
+      Effect.map(source.known, (rows) => {
+        const row = rows.find((held) => held.account === write.account && held.state !== "deleting" && held.state !== "erased");
+        return row === undefined ? undefined : Option.getOrUndefined(installed.integrationOf(row.integration))?.lookup?.(write);
+      });
+
+    const check: Platform["check"] = (request, caller) =>
+      Effect.gen(function* () {
+        const acting = yield* actingFor(caller);
+        yield* journals.use((journal) =>
           Effect.gen(function* () {
-            const key = JSON.stringify([chosen, scope, principal.success]);
-            const sent = (): Effect.Effect<Dispatched, ToolResultError> =>
-              Effect.gen(function* () {
-                const { enrolled, offer, reads } = yield* enrolledFor(chosen, tool);
-                const session = yield* sessionOf(key, enrolled.connection, opened(enrolled, offer.provider, scope, { authorities: fenced, afterSend }, journal));
-                return yield* session.dispatch(enrolled, offer.provider, { tool, input: { ...input, ...controls } }).pipe(
-                  Effect.provideService(CallConnection, connection),
-                  Effect.provideService(CallRecipe, offer),
-                  Effect.updateContext((current: Context.Context<never>) => Context.pick(...ofTheRuntime)(current)),
-                  Effect.catchTag("SessionClosed", sent),
-                  Effect.filterOrFail(
-                    () => !reads || !offer.isWithdrawn(),
-                    () => recipeRemoved,
-                  ),
-                  explained(tool, chosen, afterSend, offer),
-                );
-              });
-            return yield* sent();
+            const found = Option.getOrUndefined(yield* Effect.orDie(attemptIn(journal, acting.scope, request)));
+            if (found === undefined || found.tool === null || found.attempt.state !== "maybe_committed") return;
+            const { id, tool, account } = found;
+            const lookup = yield* lookupOf({ tool, account, attempt: id });
+            if (lookup === undefined) return;
+            const { value } = yield* asked(acting, tool, account, journal, ({ lookUp }) => lookUp(tool, lookup));
+            if (value !== null) yield* journal.settle(id, { outcome: "committed", value }, "succeeded").pipe(Effect.catchTag("NotSettleable", () => Effect.void), Effect.orDie);
           }),
-        ).pipe(
-          explained(tool, chosen, afterSend),
-          Effect.mapError((error) => (error._tag === "AccountPaused" && !connection.open() ? grantDenied : error)),
         );
       });
 
     const definitionOf = (tool: string) => Effect.map(offered.current, (offers) => Option.fromUndefinedOr(definitionsIn(offers).find(({ name }) => name === tool)));
 
-    const platform: Platform = { call, definitionOf, refusalOf };
+    const platform: Platform = { call, definitionOf, refusalOf, check };
     return platform;
   }),
 );
