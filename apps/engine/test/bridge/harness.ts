@@ -27,19 +27,18 @@ export type Reach = (address: URL) => string;
 
 export interface Traffic {
   readonly refused: ReadonlyArray<string>;
-  readonly allowed: () => number;
+  readonly asked: () => number;
 }
 
 const networkOver = ({ capabilities }: Bridge, reach: Reach, site: SiteAddress | undefined) => {
   const refused: Array<string> = [];
-  let allowed = 0;
+  let asked = 0;
   const pass = (method: string, address: string) => {
     if (!allowsRequest(capabilities.requests, { method, address, ...(site === undefined ? {} : { site }) })) {
       const origin = URL.canParse(address) ? new URL(address).origin : "null";
       refused.push(origin);
       throw new RequestRefused({ origin });
     }
-    allowed += 1;
     return new URL(address);
   };
   const send = async (request: Request): Promise<Response> => {
@@ -57,13 +56,15 @@ const networkOver = ({ capabilities }: Bridge, reach: Reach, site: SiteAddress |
     }
   };
   const webSocket = (address: string, { protocols, headers }: WebSocketOptions = {}) => {
+    asked += 1;
     const url = pass("GET", address);
     return new WebSocket(reach(url), { headers: Object.fromEntries(headersOf(headers, url.host)), ...(protocols === undefined ? {} : { protocols: [...protocols] }) });
   };
-  const traffic: Traffic = { refused, allowed: () => allowed };
+  const traffic: Traffic = { refused, asked: () => asked };
   return {
     traffic,
     fetch: (input: string | URL | Request, { method, headers, body, signal, redirect }: RequestInit = {}) => {
+      asked += 1;
       const init = { ...(method === undefined ? {} : { method }), ...(headers === undefined ? {} : { headers }), ...(body === undefined ? {} : { body }), ...(signal === undefined ? {} : { signal }), ...(redirect === undefined ? {} : { redirect }) };
       return send(input instanceof Request ? new Request(input, init) : new Request(String(input), init));
     },

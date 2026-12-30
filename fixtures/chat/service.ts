@@ -25,7 +25,7 @@ const decodeClient = Schema.decodeUnknownSync(FromClient);
 
 const decodeWrite = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String, chat: Schema.String, id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String), scope: Schema.optionalKey(Schema.Literals(["self", "everyone"])) }));
 
-const renewalTime = Duration.seconds(2);
+const renewalTime = Duration.seconds(6);
 
 const savingTime = Duration.millis(100);
 

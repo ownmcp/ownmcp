@@ -659,13 +659,12 @@ const reportsARefusal = (longest: Duration.Duration) => (engine: Engine, stage: 
 const restsAtTheEnd = (engine: Engine, stage: Stage) =>
   Effect.gen(function* () {
     yield* engine.disconnect;
-    const open = yield* stillOpen(stage);
-    if (open.length > 0) return open;
-    yield* settled;
-    const before = stage.calls();
+    const before = engine.traffic.asked();
+    yield* stillOpen(stage);
     yield* Effect.sleep(resendWatch);
-    const calls = stage.calls() - before;
-    return [...(calls === 0 ? [] : [`${calls} calls reached the service after the bridge has ended`]), ...(stage.open() === 0 ? [] : [`${stage.open()} connections are open again after the bridge has ended`])];
+    yield* settled;
+    const calls = engine.traffic.asked() - before;
+    return [...(calls === 0 ? [] : [`the bridge called the service ${calls} times after its end`]), ...(stage.open() === 0 ? [] : [`${stage.open()} connections are open after the end of the bridge`])];
   });
 
 const declaredProblems = (bridge: Bridge, asks: typeof askedOf) => (engine: Engine, stage: Stage) =>

@@ -259,7 +259,7 @@ describe.concurrent("a wrong bridge fails", () => {
     });
     const one: Candidate = { ...ticking, without: ["renewal"], bridge: { ...ticking.bridge, capabilities: { ...declared, messaging: declared.messaging.filter(({ capability }) => capability === "messaging.read") } } };
     try {
-      expect((await probed(one, "Signal")).filter((problem) => /^\d+ calls reached the service after the bridge has ended$/u.test(problem))).toHaveLength(1);
+      expect((await probed(one, "Signal")).filter((problem) => /^the bridge called the service \d+ times after its end$/u.test(problem))).toHaveLength(1);
     } finally {
       for (const timer of timers) clearInterval(timer);
     }
@@ -275,7 +275,7 @@ describe.concurrent("a wrong bridge fails", () => {
         );
       },
     });
-    expect(await probed({ ...returning, without: ["renewal"] }, "Signal")).toEqual(["1 calls reached the service after the bridge has ended", "1 connections are open again after the bridge has ended"]);
+    expect(await probed({ ...returning, without: ["renewal"] }, "Signal")).toEqual(["the bridge called the service 1 times after its end", "1 connections are open after the end of the bridge"]);
   });
 
   test("if one of its connections stays open", async () => {
