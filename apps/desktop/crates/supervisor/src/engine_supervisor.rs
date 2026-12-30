@@ -718,8 +718,8 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::{Msg, deliver};
-    use ownmcp_control::generated::{AccountInNeed, RegistryState};
-    use ownmcp_control::{Autostart, Needs, Registry};
+    use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, RegistryState};
+    use ownmcp_control::{Arrivals, Autostart, Needs, Registry};
     use std::sync::mpsc::{self, TryRecvError};
 
     struct Off;
@@ -744,6 +744,12 @@ mod tests {
 
     impl Needs for Off {
         fn need(&self, _: Vec<AccountInNeed>, _: bool) {}
+    }
+
+    impl Arrivals for Off {
+        fn arrived(&self, _: AssistantArrivedParams) -> bool {
+            false
+        }
     }
 
     #[cfg(unix)]

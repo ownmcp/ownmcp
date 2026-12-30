@@ -1,5 +1,4 @@
-use crate::need::{Change, escaped, report};
-use ownmcp_control::generated::AccountInNeed;
+use crate::need::{Change, Notice, escaped, report};
 use std::collections::HashMap;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -14,10 +13,10 @@ const PRESSED: &str = "default";
 const BUS: &str = "org.freedesktop.DBus";
 
 #[derive(Clone, Default)]
-struct Shown(Arc<Mutex<HashMap<u32, AccountInNeed>>>);
+struct Shown(Arc<Mutex<HashMap<u32, Notice>>>);
 
 impl Shown {
-    fn list(&self) -> MutexGuard<'_, HashMap<u32, AccountInNeed>> {
+    fn list(&self) -> MutexGuard<'_, HashMap<u32, Notice>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -33,24 +32,25 @@ pub fn start(open: impl Fn(String) + Clone + Send + 'static) -> Sender<Change> {
     let (sender, changes) = channel::<Change>();
     std::thread::spawn(move || {
         let mut service: Option<Service> = None;
-        for Change { told, fine, done: _done } in changes {
+        for Change { told, fine, done } in changes {
             if let Some(service) = &service {
-                fine.iter().for_each(|account| report(service.withdraw(account)));
+                let ends = if done.is_some() { service.open() } else { fine };
+                ends.iter().for_each(|id| report(service.withdraw(id)));
             }
-            for need in told {
-                report(show(&mut service, need, &open));
+            for notice in told {
+                report(show(&mut service, notice, &open));
             }
         }
     });
     sender
 }
 
-fn show(service: &mut Option<Service>, need: AccountInNeed, open: &(impl Fn(String) + Clone + Send + 'static)) -> zbus::Result<()> {
+fn show(service: &mut Option<Service>, notice: Notice, open: &(impl Fn(String) + Clone + Send + 'static)) -> zbus::Result<()> {
     let held = match service.take().filter(Service::is_there) {
         Some(held) => held,
         None => Service::connect(open.clone())?,
     };
-    service.insert(held).show(need)
+    service.insert(held).show(notice)
 }
 
 impl Drop for Service {
@@ -94,19 +94,32 @@ impl Service {
             .is_ok_and(|owner| owner == self.owner)
     }
 
-    fn show(&self, need: AccountInNeed) -> zbus::Result<()> {
-        let text = if self.reads_markup { escaped(&need.text) } else { need.text.clone() };
+    fn open(&self) -> Vec<String> {
+        self.shown.list().values().map(|notice| notice.id.clone()).collect()
+    }
+
+    fn show(&self, notice: Notice) -> zbus::Result<()> {
+        let text = if self.reads_markup { escaped(&notice.text) } else { notice.text.clone() };
         let hints = HashMap::<&str, Value>::new();
-        let notice = ("OwnMCP", 0_u32, "ownmcp", need.title.clone(), text, vec![PRESSED, "Open OwnMCP"], hints, -1_i32);
+        let words = (
+            "OwnMCP",
+            0_u32,
+            "ownmcp",
+            notice.title.clone(),
+            text,
+            vec![PRESSED, "Open OwnMCP"],
+            hints,
+            -1_i32,
+        );
         let mut shown = self.shown.list();
-        let number = call(&self.connection, &self.owner, "Notify", &notice)?.body().deserialize()?;
-        shown.insert(number, need);
+        let number = call(&self.connection, &self.owner, "Notify", &words)?.body().deserialize()?;
+        shown.insert(number, notice);
         Ok(())
     }
 
-    fn withdraw(&self, account: &str) -> zbus::Result<()> {
+    fn withdraw(&self, id: &str) -> zbus::Result<()> {
         let mut shown = self.shown.list();
-        let number = shown.iter().find(|(_, need)| need.account == account).map(|(number, _)| *number);
+        let number = shown.iter().find(|(_, notice)| notice.id == id).map(|(number, _)| *number);
         if let Some(number) = number {
             shown.remove(&number);
             call(&self.connection, &self.owner, "CloseNotification", &number)?;

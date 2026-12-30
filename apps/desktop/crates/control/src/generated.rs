@@ -70,6 +70,72 @@ pub struct AccountsNeedParams {
 pub struct AccountsNeedResult {
     pub held: i64,
 }
+///`AssistantArrivedCause`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct AssistantArrivedCause(pub ::std::vec::Vec<AssistantArrivedCauseItem>);
+impl ::std::ops::Deref for AssistantArrivedCause {
+    type Target = ::std::vec::Vec<AssistantArrivedCauseItem>;
+    fn deref(&self) -> &::std::vec::Vec<AssistantArrivedCauseItem> {
+        &self.0
+    }
+}
+impl ::std::convert::From<AssistantArrivedCause>
+for ::std::vec::Vec<AssistantArrivedCauseItem> {
+    fn from(value: AssistantArrivedCause) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<AssistantArrivedCauseItem>>
+for AssistantArrivedCause {
+    fn from(value: ::std::vec::Vec<AssistantArrivedCauseItem>) -> Self {
+        Self(value)
+    }
+}
+///`AssistantArrivedCauseItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(tag = "_tag", deny_unknown_fields)]
+pub enum AssistantArrivedCauseItem {
+    Fail { error: AssistantArrivedCauseItemError },
+    Die { defect: ::serde_json::Value },
+    Interrupt {
+        #[serde(
+            rename = "fiberId",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        fiber_id: ::std::option::Option<f64>,
+    },
+}
+///`AssistantArrivedCauseItemError`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(deny_unknown_fields)]
+pub enum AssistantArrivedCauseItemError {}
+///`AssistantArrivedParams`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantArrivedParams {
+    pub assistant: ::std::string::String,
+    pub link: ::std::string::String,
+    pub text: ::std::string::String,
+    pub title: ::std::string::String,
+}
+///`AssistantArrivedResult`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantArrivedResult {
+    pub taken: bool,
+}
 ///`AutostartSetCause`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(transparent)]

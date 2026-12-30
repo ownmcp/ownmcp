@@ -1,7 +1,7 @@
 use crate::generated::{
-    AccountInNeed, AccountsNeedParams, AccountsNeedResult, AutostartSetCause, AutostartSetCauseItem, AutostartSetCauseItemError, AutostartSetParams,
-    AutostartSetResult, AutostartShowCause, AutostartShowCauseItem, AutostartShowCauseItemError, AutostartShowParams, AutostartShowResult,
-    RegistryRefreshParams, RegistryRefreshResult, RegistryShowParams, RegistryShowResult, RegistryState,
+    AccountInNeed, AccountsNeedParams, AccountsNeedResult, AssistantArrivedParams, AssistantArrivedResult, AutostartSetCause, AutostartSetCauseItem,
+    AutostartSetCauseItemError, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowCauseItem, AutostartShowCauseItemError,
+    AutostartShowParams, AutostartShowResult, RegistryRefreshParams, RegistryRefreshResult, RegistryShowParams, RegistryShowResult, RegistryState,
 };
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -23,9 +23,13 @@ pub trait Needs {
     fn need(&self, accounts: Vec<AccountInNeed>, connected: bool);
 }
 
-pub trait Shell: Autostart + Registry + Needs {}
+pub trait Arrivals {
+    fn arrived(&self, assistant: AssistantArrivedParams) -> bool;
+}
 
-impl<T: Autostart + Registry + Needs> Shell for T {}
+pub trait Shell: Autostart + Registry + Needs + Arrivals {}
+
+impl<T: Autostart + Registry + Needs + Arrivals> Shell for T {}
 
 struct Members<'a>(Vec<(String, &'a RawValue)>);
 
@@ -187,6 +191,11 @@ fn call(method: &str, params: Option<&RawValue>, shell: &dyn Shell) -> Result<Va
             let held = i64::try_from(accounts.len()).unwrap_or(i64::MAX);
             shell.need(accounts, connected);
             Ok(encoded(AccountsNeedResult { held }))
+        }
+        "assistant.arrived" => {
+            let assistant: AssistantArrivedParams = parse(params)?;
+            let taken = shell.arrived(assistant);
+            Ok(encoded(AssistantArrivedResult { taken }))
         }
         _ => Err(Failure::UnknownMethod),
     }
