@@ -75,6 +75,8 @@ export const unclearEnd = ({ operation, now }: Called, heard: Heard): HostWriteF
 
 export const Written = Schema.Struct({ request: Schema.String, reference: Schema.optionalKey(Schema.String) });
 
+const neverLeft = (reason: Reason) => reason._tag === "Transport" && reason.retry === "retry";
+
 const refusalOf = (reason: Reason, called: Called, heard: Heard): HostWriteFailure => {
   const { operation, now } = called;
   switch (meaningOf(reason)) {
@@ -83,8 +85,9 @@ const refusalOf = (reason: Reason, called: Called, heard: Heard): HostWriteFailu
     case "paused":
       return new Throttled({ operation, ...waitOf(now, askedWait(reason)), zeroEffect: true });
     case "denied":
-    case "unreached":
       return new Rejected({ operation, error: "RequestDenied" });
+    case "unreached":
+      return neverLeft(reason) ? new Rejected({ operation, error: "RequestDenied" }) : unclearEnd(called, heard);
     case "unclear":
       return unclearEnd(called, heard);
   }
