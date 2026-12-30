@@ -998,6 +998,20 @@ describe.concurrent("a peculiarity of one platform", () => {
     expect(await Promise.all(["message-edited", "message-deleted"].map((id) => problemsWith(named, generalOf("Signal", id))))).toEqual([[], []]);
   });
 
+  test("is the author of a message that shows no text, which a case can leave out and a bridge too", async () => {
+    const unnamed = changing((change) => {
+      if (change._tag !== "MessageCreated" || change.message.contentState === "normal") return change;
+      const { authorId: _, ...message } = change.message;
+      return { ...change, message };
+    });
+    expect(await problemsWith(unnamed, caseOf("WhatsApp", "hidden-content-keeps-its-thread"))).toEqual([]);
+    const sent = { chat: "chat-1", id: "message-1", at: "2026-12-29T10:00:00.000Z", from: "person-2", mine: false, hides: "key" } as const;
+    const message = { id: "message-1", thread: "chat-1", timestamp: sent.at, contentState: "withheld" };
+    const naming = (named: object) => invented([{ service: { _tag: "MessageSent", message: sent } }, { change: { _tag: "MessageCreated", message: { ...message, ...named } }, source: "live" }, { engine: { _tag: "FetchMessage", chat: "chat-1", message: "message-1" } }, { answer: message }], { changeKinds: ["MessageCreated"] });
+    expect(await problemsWith(defaultCandidate, naming({}))).toEqual([]);
+    expect(await problemsWith(defaultCandidate, naming({ authorId: "person-3" }))).toEqual(['step 2: arrived.change.message.authorId: expected "person-3", got "person-2"']);
+  });
+
   test("is a gap, which may name more kinds than the case and not fewer", async () => {
     const naming = (...changeKinds: readonly [Change["_tag"], ...Change["_tag"][]]) => reporting((event) => (event._tag === "SyncGap" ? { ...event, changeKinds } : event));
     const bridgeCase = caseOf("Telegram", "gap-after-a-long-absence");
