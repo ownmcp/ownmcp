@@ -5,6 +5,7 @@ import type { Bytes } from "@ownmcp.dev/contracts/storage";
 import { Schema } from "effect";
 import type { Html } from "effect/ui/html";
 import { keyStore, windows, YourKeyStore } from "$lib/platform.ts";
+import type { Turn } from "$lib/turn.ts";
 import type { Site } from "./access/contract.ts";
 import { accountCopy } from "./account-copy.ts";
 import { removable, type ShownState } from "./account-state.ts";
@@ -65,7 +66,7 @@ type Held = AccountList["accounts"][number];
 
 export type Seen = { readonly account: Held | null; readonly state: ShownState | null; readonly deletion: Deletion | null };
 
-export const seenIn = (found: { readonly account: Held | null; readonly asked: number } | null, deletion: Deletion | null): Seen => {
+export const seenIn = (found: { readonly account: Held | null; readonly asked: Turn } | null, deletion: Deletion | null): Seen => {
   const account = found?.account ?? null;
   if (found === null || account === null) return { account: null, state: null, deletion };
   if (deletion === null) return { account, state: account.state, deletion };

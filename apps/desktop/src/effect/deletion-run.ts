@@ -4,7 +4,7 @@ import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";
 import { engine } from "$lib/shell.ts";
-import { nextTurn } from "$lib/turn.ts";
+import { nextTurn, Turn } from "$lib/turn.ts";
 
 const answerWait = "2 seconds";
 
@@ -13,8 +13,8 @@ const ofFiles = { held: Schema.NullOr(FilesHeld), total: Schema.NullOr(Schema.Nu
 export const Deletion = Schema.Union([
   Schema.Struct({ step: Schema.Literal("removing"), late: Schema.Boolean }),
   Schema.Struct({ step: Schema.Literal("deleting"), before: Schema.Array(ClassResult), recordings: Schema.Boolean, ...ofFiles }),
-  Schema.Struct({ step: Schema.Literal("answered"), at: Schema.Number, state: DataDeletion.fields.state, classes: Schema.Array(ClassResult), ...ofFiles }),
-  Schema.Struct({ step: Schema.Literal("stopped"), at: Schema.Number, during: Schema.Literals(["removing", "deleting"]), error: CatalogError, over: Schema.Boolean, before: Schema.Array(ClassResult), ...ofFiles }),
+  Schema.Struct({ step: Schema.Literal("answered"), at: Turn, state: DataDeletion.fields.state, classes: Schema.Array(ClassResult), ...ofFiles }),
+  Schema.Struct({ step: Schema.Literal("stopped"), at: Turn, during: Schema.Literals(["removing", "deleting"]), error: CatalogError, over: Schema.Boolean, before: Schema.Array(ClassResult), ...ofFiles }),
 ]);
 
 export type Deletion = typeof Deletion.Type;
@@ -71,7 +71,7 @@ const keeping = (kept: (deletion: Deletion, account: string) => Deletion | null)
       ),
   );
 
-const settled = (deletion: Deletion, connected: boolean, asked: number): Deletion | null => {
+const settled = (deletion: Deletion, connected: boolean, asked: Turn): Deletion | null => {
   if (deletion.step === "removing" || deletion.step === "deleting" || asked <= deletion.at) return deletion;
   if (deletion.step === "answered") return connected ? null : deletion;
   if (!connected) return deletion.over ? null : deletion;
@@ -80,12 +80,12 @@ const settled = (deletion: Deletion, connected: boolean, asked: number): Deletio
   return explains ? { ...deletion, over: true } : null;
 };
 
-const endsUnlisted = (deletion: Deletion, asked: number) => {
+const endsUnlisted = (deletion: Deletion, asked: Turn) => {
   if (deletion.step === "answered") return deletion.state === "deleting" && asked > deletion.at;
   return deletion.step === "stopped" && deletion.during === "deleting" && !deletion.over && (deletion.error._tag === "OutcomeUnknown" || deletion.error._tag === "InputInvalid") && asked > deletion.at;
 };
 
-export const settleDeletions = ({ listed, connected }: { readonly listed: ReadonlySet<string>; readonly connected: ReadonlySet<string> }, asked: number) =>
+export const settleDeletions = ({ listed, connected }: { readonly listed: ReadonlySet<string>; readonly connected: ReadonlySet<string> }, asked: Turn) =>
   Effect.gen(function* () {
     for (const [account, deletion] of yield* SubscriptionRef.get(deletions)) if (!listed.has(account) && endsUnlisted(deletion, asked)) yield* Effect.forkDetach(tell(account, (files) => (files === "keep" ? keptOf(account) : Effect.succeed(false))), { startImmediately: true });
     yield* keeping((deletion, account) => settled(deletion, connected.has(account), asked));
@@ -162,7 +162,7 @@ export class DeleteData extends Command.Service<DeleteData>()("ownmcp/DeleteData
 export const FilesRead = Schema.Union([
   Schema.Struct({ step: Schema.Literal("reading") }),
   Schema.Struct({ step: Schema.Literal("unknown") }),
-  Schema.Struct({ step: Schema.Literal("read"), asked: Schema.Number, files: AccountFiles }),
+  Schema.Struct({ step: Schema.Literal("read"), asked: Turn, files: AccountFiles }),
 ]);
 
 export type FilesRead = typeof FilesRead.Type;
