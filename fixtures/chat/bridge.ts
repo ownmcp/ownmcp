@@ -154,6 +154,12 @@ const threadOf = (known: Known, { chat, kind, name, topic, under, readOnly: isRe
 
 const occurred = ({ event, at }: { readonly event?: string; readonly at?: string }) => ({ ...(event === undefined ? {} : { occurrence: OccurrenceId.make(event) }), ...(at === undefined ? {} : { timestamp: instant(at) }) });
 
+const timesOf = (messages: ReadonlyArray<Sent>) => {
+  const times = messages.map(({ at }) => at).toSorted();
+  const [since, until] = [times[0], times.at(-1)];
+  return since === undefined || until === undefined ? {} : { since: instant(since), until: instant(until) };
+};
+
 const emptied = (known: Known, happening: Extract<Happening, { readonly _tag: "ChatEmptied" | "ChatGone" }>) => ({ ...occurred(happening), thread: addressIn(known.host, happening.chat), ...(happening.upTo === undefined ? {} : { lastMessageAt: instant(happening.upTo) }) });
 
 const changeOf = (known: Known, happening: Happening): Change | undefined => {
@@ -257,7 +263,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     const { person } = session;
     const services = yield* Effect.context<never>();
     const known: Known = { host, mine: new Set([person]) };
-    let health: HealthState = "ready";
+    let health: HealthState = "disconnected";
     const ending = new AbortController();
     let renewing: Fiber.Fiber<void, SessionStoreError> | undefined;
     const held = checkpoints.find((checkpoint) => checkpoint.scope === "account");
@@ -265,6 +271,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     let numbering = held?.epoch;
     let origin = socketOrigin;
     const events = yield* Queue.unbounded<BridgeEvent>();
+    const begun = yield* Deferred.make<void>();
     const report = (event: BridgeEvent) => Effect.asVoid(Queue.offer(events, event));
     const reportHealth = (next: HealthState, from?: ReadonlyArray<HealthState>) =>
       Effect.suspend(() => {
@@ -380,7 +387,9 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       }
     }).pipe(Effect.scoped);
 
+    yield* report({ _tag: "Health", state: health });
     yield* Effect.gen(function* () {
+      yield* Deferred.await(begun);
       while ((yield* listen) === "lost") {
         yield* reportHealth("disconnected", ["ready"]);
         yield* Effect.sleep("20 millis");
@@ -400,7 +409,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
           rows,
           ...(older.reached === null ? {} : { reached: Position.make(older.reached) }),
           more: older.more ? "yes" : "no",
-          ...(older.starts === undefined || newest === undefined ? {} : { coverage: { from: Position.make(older.starts), to: Position.make(newest), covered } }),
+          ...(older.starts === undefined || newest === undefined ? {} : { coverage: { from: Position.make(older.starts), to: Position.make(newest), ...(before === null ? timesOf(older.messages) : {}), covered } }),
         };
       });
 
@@ -483,7 +492,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     yield* Effect.addFinalizer(() => Effect.sync(() => ending.abort()));
 
     return {
-      events: Stream.fromQueue(events),
+      events: Stream.unwrap(Effect.as(Deferred.succeed(begun, undefined), Stream.fromQueue(events))),
       history,
       post,
       edit: ({ id, thread, messageId, content }) => write("/edit", id, thread, { id: messageId, text: content.text }),

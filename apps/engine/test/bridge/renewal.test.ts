@@ -6,7 +6,7 @@ import { Effect, Fiber, Queue, References, type Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { chatBridge, savedSession } from "../../../../fixtures/chat/bridge.ts";
 import { type Service, startService } from "../../../../fixtures/chat/service.ts";
-import { type Answered, digestOf, type Engine, engineWith } from "./harness.ts";
+import { type Answered, digestOf, type Engine, engineWith, firstOf } from "./harness.ts";
 
 const at = "2026-12-01T10:00:00.000Z";
 
@@ -70,7 +70,7 @@ const connected = ({ answer, save = 0, mark = 0 }: Slow = {}) =>
     };
     const engine = yield* engineWith({ bridge, account: "account-1", route: "linked", reach: service.reach, session: savedSession({ token: "token-1", person: "person-1" }) });
     expect(yield* engine.connect).toBeUndefined();
-    yield* whileTicking(Queue.take(engine.events));
+    yield* whileTicking(firstOf(engine));
     const held = () => {
       const session = engine.session.get("session");
       return { token: session === undefined ? undefined : JSON.parse(decoder.decode(session)).token, isMarked: engine.session.has("renewal") };
@@ -176,7 +176,7 @@ describe.concurrent("a renewal at the end of its connection", () => {
         const after = { ...open.held(), renewals: open.renewals() };
         yield* Queue.clear(engine.events);
         const refusal = yield* engine.connect;
-        return { after, refusal, next: yield* whileTicking(Queue.take(engine.events)) };
+        return { after, refusal, next: yield* whileTicking(firstOf(engine)) };
       }),
     );
     expect(seen).toEqual({ after: { token: "token-1", isMarked: false, renewals: 0 }, refusal: undefined, next: { json: { _tag: "Health", state: "ready" } } });
@@ -429,7 +429,7 @@ test("the removal of an old mark leaves the mark of a renewal that began before 
       yield* soon(() => service.count("/renew") === 1, "the renewal");
       const before = engine.session.has("renewal");
       yield* TestClock.adjust(300);
-      const ready = yield* Queue.take(engine.events);
+      const ready = yield* firstOf(engine);
       const after = engine.session.has("renewal");
       yield* whileTicking(engine.stop);
       return { before, ready, after };
@@ -461,14 +461,14 @@ test("a renewal that reaches the provider only after a restart ends in signed_ou
       };
       const engine = yield* engineWith({ bridge: delayed, account: "account-1", route: "linked", reach: service.reach, session: savedSession({ token: "token-1", person: "person-1" }) });
       yield* engine.connect;
-      yield* Queue.take(engine.events);
+      yield* firstOf(engine);
       yield* roomsHeld(service);
       yield* tokenEnds(service);
       yield* soon(() => deliver !== undefined, "the first renewal");
       yield* whileTicking(engine.stop);
       const isMarked = engine.session.has("renewal");
       yield* engine.connect;
-      const restarted = yield* Queue.take(engine.events);
+      const restarted = yield* firstOf(engine);
       const first = yield* rooms(engine);
       yield* Effect.promise(async () => deliver?.());
       const asked = service.count("/ask");
@@ -503,7 +503,7 @@ const refusedWith = (answer: "given" | "kept", release: (refused: number) => Pro
     };
     const engine = yield* engineWith({ bridge, account: "account-1", route: "linked", reach: service.reach, session: savedSession({ token: "token-1", person: "person-1" }) });
     yield* engine.connect;
-    yield* Queue.take(engine.events);
+    yield* firstOf(engine);
     yield* roomsHeld(service);
     yield* service.play({ _tag: "TokenEnds", next: "token-2", answer, unsaid: true });
     const after = (answers: ReadonlyArray<Answered>) =>
@@ -585,7 +585,7 @@ const sender = (service: Service, takes: (path: string, token: string | null) =>
     const isHere = (path: string) => ["/send", "/edit", "/delete", "/sent"].includes(path);
     const engine = yield* engineWith({ bridge: chatBridge, account: "account-1", route: "linked", reach: (address) => (isHere(address.pathname) ? `http://127.0.0.1:${provider.port}${address.pathname}` : service.reach(address)), session: savedSession({ token: "token-1", person: "person-1" }) });
     yield* engine.connect;
-    yield* Queue.take(engine.events);
+    yield* firstOf(engine);
     yield* expired(service);
     return { engine, seen: () => ({ requests, taken, renewals: service.count("/renew") }) };
   });
@@ -644,7 +644,7 @@ describe.concurrent("every call at the end of its connection", () => {
         const service = yield* startService({ token: "token-1" });
         const engine = yield* engineWith({ bridge: silent, account: "account-1", route: "linked", reach: service.reach, session: savedSession({ token: "token-1", person: "person-1" }) });
         yield* engine.connect;
-        yield* Queue.take(engine.events);
+        yield* firstOf(engine);
         isHeld = true;
         const calling = yield* Effect.forkScoped(call(engine, "write-1"));
         yield* soon(() => asked === 1, "the call");

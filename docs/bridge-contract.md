@@ -22,6 +22,10 @@ A bridge keeps in its private folder only what it can make again from its sessio
 
 `connect` also gets the last checkpoint that the engine saved for each scope, and goes on from there. The list is empty for a new account.
 
+`connect` may return before the connection to the provider is open. The bridge then reports `disconnected`, and `ready` once the connection is open.
+
+A bridge confirms no event to its provider before `connect` has returned, because the engine records only from then on what may be lost. A library that confirms an event on receipt, as the one for WhatsApp does, starts its connection only after `connect` has returned, for example when the engine begins to read `events`.
+
 After the end of a connection the bridge calls the provider no more, except for a renewal that is under way. A read or a download under way fails with a `BridgeFailure`.
 
 The names follow `effect/chat` where both mean the same. `Mention`, `ReplyTo`, `Attachment` and `ChatError` are the ones of `effect/chat`, and the package exports them.
@@ -76,7 +80,7 @@ A sign-in stays valid after a restart. `connect` opens the saved session without
 - `authorId` in `MessageEdited` and `MessageDeleted` is the author of the message. Without `authorId` the change applies to whoever wrote the message. A bridge whose message ids are unique only per sender has to set it.
 - `authorId` in an `expiring`, `view_once` or `withheld` message is its author. A bridge names it if the provider names it, and leaves it out otherwise.
 - A `ReactionRemoved` without `emoji` removes every reaction of that person to the message.
-- `ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it. Both hold for the messages up to `lastMessageAt`, or for all that arrived before if it is missing. A later message stays. `keepsStarred` says that the person kept the starred messages of an emptied chat. The engine then deletes only what it knows to be without a star, and records a gap if it does not know.
+- `ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it. Both hold for the messages up to `lastMessageAt`, or up to `timestamp` if it is missing. A message of exactly that time belongs to them, and a later one stays. A bridge names at least one of the two times, as the provider gives it, and never the time at which the change arrived. If both are missing, the engine deletes nothing and records a gap for the chat: a change that arrives late or twice would otherwise delete messages sent after it. `keepsStarred` says that the person kept the starred messages of an emptied chat. The engine then deletes only what it knows to be without a star, and records a gap if it does not know.
 - For both, the engine deletes its copy of these messages: the text, the files and the entries in the search. It keeps a marker without content. The marker holds against history that arrives later too: an old page does not bring the messages back.
 - `RowRemoved` takes back a `RowObserved` with the same `entity` and `key`.
 
@@ -117,6 +121,7 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - `from` is excluded. It is the place that an earlier page reached, or a message that OwnMCP already has.
 - `reached` is the place up to which the bridge looked, also on an empty page.
 - `more` says whether another page exists. `coverage` says which range is complete. A last page alone proves no complete range.
+- `coverage` can also name a time, from `since` to `until`. Both ends belong to it, and neither comes without the other. A bridge names the two only if its provider delivered every message of that time. A place in a history is opaque, so only a time lets the engine prove that there is no message.
 - A batch and `HistoryDone` name a history request only if the provider names it too. Messages that a provider sends after a new link have no request.
 
 ## Writes
