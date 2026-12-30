@@ -1,6 +1,6 @@
 import net from "node:net";
 import type { Executor } from "@ownmcp.dev/core/executor";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Schedule, Schema } from "effect";
 import { actionTools } from "../src/actions.ts";
 import type { Endpoint } from "../src/endpoint.ts";
 import { fencedDaemon, runCommand } from "../src/engine.ts";
@@ -10,9 +10,11 @@ import { Transport } from "../src/transport.ts";
 import { failNextPipes, overwriteLastError } from "./pipe-failure.ts";
 import { enrolled, enrolmentOf, fixtureSite, platformAt, scriptedLease, sourceWith } from "./platform-engine.ts";
 
-export type Setup = { readonly writeMs?: number; readonly within?: number; readonly stopHangs?: true; readonly breaksAtStart?: true; readonly notBefore?: number; readonly notAfter?: number };
+export type Setup = { readonly writeMs?: number; readonly within?: number; readonly stopHangs?: true; readonly breaksAtStart?: true; readonly notBefore?: number; readonly notAfter?: number; readonly writesUntilRefused?: true };
 
 export const runningAfter = (ms: number) => `The engine still runs ${ms} ms after the first error.`;
+
+export const refusedDuringWrite = "The engine refuses a new connection while a write runs.";
 
 export const Break = Schema.Struct({ how: Schema.Literals(["exception", "rejection", "socket", "pipe"]), after: Schema.Array(Schema.Number) });
 
@@ -28,11 +30,33 @@ const breaking = (how: typeof Break.Type.how) => () => {
 const breakTool: EngineTool = {
   definition: { name: "break", description: "Leaves errors that nothing catches.", input: Break, output: Schema.Struct({}), annotations: { readOnlyHint: true } },
   run: (input) =>
-    Effect.sync(() => {
+    Effect.promise(async () => {
       const { how, after } = Schema.decodeUnknownSync(Break)(input);
       for (const ms of after) setTimeout(breaking(how), ms);
+      if (how === "socket") await new Promise((broken) => setTimeout(broken, Math.max(...after)));
       return { value: {} };
     }),
+};
+
+const untilRefused = (target: Endpoint) => {
+  const broken = new Promise((resolve) => {
+    process.once("uncaughtException", resolve);
+    process.once("unhandledRejection", resolve);
+  });
+  const taken = Transport.use(({ attempt }) => attempt(target)).pipe(
+    Effect.match({
+      onFailure: () => false,
+      onSuccess: (duplex) => {
+        if (duplex !== "absent") duplex.destroy();
+        return duplex !== "absent";
+      },
+    }),
+  );
+  return Effect.promise(() => broken).pipe(
+    Effect.andThen(Effect.repeat(taken, { while: (again) => again, schedule: Schedule.spaced("50 millis") })),
+    Effect.andThen(Effect.sync(() => console.error(refusedDuringWrite))),
+    Effect.provide(Transport.layer),
+  );
 };
 
 const sinceFirstError = (ms: number | undefined, then: (ms: number) => void) => {
@@ -52,7 +76,8 @@ if (import.meta.main) {
     },
   });
   const site = fixtureSite();
-  const executor: Executor = { ...site.executor, write: (request) => Effect.andThen(Effect.sleep(setup.writeMs ?? 0), site.executor.write(request)) };
+  const refused = setup.writesUntilRefused === true ? untilRefused(target) : Effect.void;
+  const executor: Executor = { ...site.executor, write: (request) => refused.pipe(Effect.andThen(Effect.sleep(setup.writeMs ?? 0)), Effect.andThen(site.executor.write(request))) };
   const enrolment = enrolmentOf(sourceWith([enrolled("a")]), scriptedLease(() => Effect.succeed(executor)).lease);
   const hanging = Layer.effectDiscard(Effect.addFinalizer(() => (setup.stopHangs === true ? Effect.never : Effect.void)));
   const starting = Effect.andThen(
