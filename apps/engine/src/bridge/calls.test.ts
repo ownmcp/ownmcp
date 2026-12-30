@@ -1,0 +1,210 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import path from "node:path";
+import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
+import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import { FileStopped } from "@ownmcp.dev/bridge-sdk/media";
+import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
+import { Deferred, Effect, Exit, Fiber, Scope, Stream } from "effect";
+import { scratch } from "../../test/harness.ts";
+import { appOf, linesOf, placeOf, programWith, settled } from "../../test/bridge/worker.ts";
+import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
+import { memoryKeeper } from "./session.ts";
+import { startWorker, type WorkerOptions } from "./supervisor.ts";
+
+const running = async (options: Partial<WorkerOptions> = {}, news: (event: BridgeNews) => Effect.Effect<void> = () => Effect.void) => {
+  const scope = Scope.makeUnsafe();
+  const place = await placeOf([appOf("export default () => null;")]);
+  const folder = scratch("probe");
+  const mark = path.join(folder, "mark");
+  const { keeper, held } = memoryKeeper();
+  const heard: Health[] = [];
+  const worker = await Effect.runPromise(
+    Scope.provide(
+      startWorker({ ...place.worker, folders: { directory: path.join(folder, "account"), assets: folder }, workingFolders: path.join(folder, "working"), program: programWith({ bridge: "probe", mark }), keeper, hears: (health) => void heard.push(health), takes: news, ...options }),
+      scope,
+    ),
+  );
+  return { worker, heard, session: held, notes: () => linesOf(mark).filter((note) => !note.startsWith("start ")), close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+};
+
+let opened: Awaited<ReturnType<typeof running>>[] = [];
+const probe = async (...given: Parameters<typeof running>) => {
+  const started = await running(...given);
+  opened.push(started);
+  return started;
+};
+afterEach(async () => {
+  const closing = opened;
+  opened = [];
+  await Promise.all(closing.map(({ close }) => close()));
+});
+
+const thread = { platform: "probe", account: "a", id: ThreadId.make("t") };
+const ownRead = ({ operations }: BridgeCalls, name: string, input: Parameters<Extract<NonNullable<Connection["operations"]>[string], { readonly effect: "read" }>["run"]>[0] = null) => {
+  const own = operations?.[name];
+  return own?.effect === "read" ? own.run(input) : Effect.die(new Error(`no read ${name}`));
+};
+const post = ({ post: send }: BridgeCalls, text: string, files?: Parameters<NonNullable<Connection["post"]>>[0]["content"]["files"]) =>
+  send === undefined ? Effect.die(new Error("no post")) : send({ id: WriteRequestId.make(text), thread, content: { text, ...(files === undefined ? {} : { files }) } });
+const reasonOf = (call: Effect.Effect<unknown, { readonly _tag: string }>) => Effect.match(call, { onSuccess: () => "answered", onFailure: (failure) => ("reason" in failure && typeof failure.reason === "object" && failure.reason !== null && "_tag" in failure.reason ? failure.reason._tag : failure._tag) });
+
+describe("the calls of a worker", () => {
+  test("name what the bridge offers, and answer side by side", async () => {
+    const { worker: { connection } } = await probe();
+    expect(Object.keys(connection).toSorted()).toEqual(["download", "operations", "post"]);
+    const answers = await Effect.runPromise(Effect.all([1, 2, 3].map((value) => ownRead(connection, "echo", { value })), { concurrency: "unbounded" }));
+    expect(answers).toEqual([{ value: 1 }, { value: 2 }, { value: 3 }]);
+  });
+
+  test("carry an input and an answer above the size of a frame", async () => {
+    const { worker: { connection } } = await probe();
+    const large = "a".repeat(5 * 1024 * 1024);
+    expect((await Effect.runPromise(ownRead(connection, "echo", large))) === large).toBe(true);
+  });
+
+  test("hand over the bytes of a file, from the start for each reading", async () => {
+    const { worker: { connection }, notes } = await probe();
+    const file = (content: Stream.Stream<Uint8Array, FileStopped>) => ({ name: "a.txt", contentType: "text/plain", size: 4, sha256: "0".repeat(64), content });
+    const sent = await Effect.runPromise(post(connection, "with files", [file(Stream.make(new TextEncoder().encode("two "), new TextEncoder().encode("parts"))), file(Stream.make(new TextEncoder().encode("second")))]));
+    expect({ sent: sent._tag, notes: notes() }).toEqual({ sent: "Submitted", notes: ["file two parts", "file second", "sent with files"] });
+  });
+
+  test("bring a download whole, and end it when nobody reads on", async () => {
+    const { worker: { connection } } = await probe();
+    const size = 6 * 1024 * 1024;
+    const download = (bytes: number) => connection.download?.({ source: { thread, messageId: MessageId.make("m") }, attachment: { id: "f", name: "f" }, maxBytes: bytes }) ?? Effect.die(new Error("no download"));
+    const read = await Effect.runPromise(Effect.scoped(Effect.flatMap(download(size), ({ content, size: stated }) => Effect.map(Stream.runFold(content, () => 0, (sum, part) => sum + part.length), (sum) => ({ sum, stated })))));
+    expect(read).toEqual({ sum: size, stated: size });
+    const left = await Effect.runPromise(Effect.scoped(Effect.flatMap(download(1024 ** 3), ({ content }) => Stream.runHead(content))));
+    expect({ left: left._tag, after: await Effect.runPromise(ownRead(connection, "echo", "after")) }).toEqual({ left: "Some", after: "after" });
+  });
+
+  test("give a fixed failure for a defect of the library, and the worker goes on", async () => {
+    const { worker: { connection } } = await probe();
+    const failure = await Effect.runPromise(Effect.flip(ownRead(connection, "throws")));
+    expect({ text: JSON.stringify(failure).includes("canary"), reason: await Effect.runPromise(reasonOf(Effect.fail(failure))), after: await Effect.runPromise(ownRead(connection, "echo", 1)) }).toEqual({ text: false, reason: "InvalidResponse", after: 1 });
+  });
+});
+
+describe("a worker that ends during its calls", () => {
+  test("loses its reads, and leaves a write that has gone out unknown", async () => {
+    const { worker: { connection, end }, notes } = await probe();
+    const [read, written] = await Effect.runPromise(Effect.all([reasonOf(ownRead(connection, "hang")), post(connection, "exit")], { concurrency: "unbounded" }));
+    expect({ read, written: written._tag, end: await Effect.runPromise(end), notes: notes().filter((note) => note.startsWith("sent")) }).toEqual({ read: "Transport", written: "Unknown", end: "exited", notes: ["sent exit"] });
+    const late = await Effect.runPromise(post(connection, "late"));
+    expect(late).toMatchObject({ _tag: "Rejected", reason: { _tag: "Transport", retry: "retry" } });
+  });
+
+  test("never sends a write whose call was interrupted before it left", async () => {
+    const { worker: { connection }, notes } = await probe();
+    const program = Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(post(connection, "interrupted"), { startImmediately: true });
+      yield* Fiber.interrupt(fiber);
+      yield* post(connection, "next");
+    });
+    await Effect.runPromise(program);
+    expect(notes()).toEqual(["sent next"]);
+  });
+
+  test("is full at its limit of calls, and answers again after that", async () => {
+    const { worker: { connection, isFull } } = await probe();
+    const program = Effect.gen(function* () {
+      const hanging = yield* Effect.forEach(Array.from({ length: 32 }), () => Effect.forkChild(ownRead(connection, "hang"), { startImmediately: true }));
+      const during = { isFull: isFull(), read: yield* reasonOf(ownRead(connection, "echo", 1)), write: (yield* post(connection, "refused"))._tag };
+      yield* Fiber.interruptAll(hanging);
+      return { during, isFull: isFull(), after: yield* ownRead(connection, "echo", 2) };
+    });
+    expect(await Effect.runPromise(program)).toEqual({ during: { isFull: true, read: "Transport", write: "Rejected" }, isFull: false, after: 2 });
+  });
+
+  test("is full at its limit of bytes", async () => {
+    const { worker: { connection, isFull } } = await probe();
+    const program = Effect.gen(function* () {
+      const hanging = yield* Effect.forEach(Array.from({ length: 2 }), () => Effect.forkChild(ownRead(connection, "hang", "a".repeat(4 * 1024 * 1024)), { startImmediately: true }));
+      const during = isFull();
+      yield* Fiber.interruptAll(hanging);
+      return { during, after: isFull() };
+    });
+    expect(await Effect.runPromise(program)).toEqual({ during: true, after: false });
+  });
+});
+
+describe("the events of a worker", () => {
+  test("arrive before the answer that follows them, a pause of the service too", async () => {
+    let taken = 0;
+    const { worker: { connection }, heard } = await probe({}, () => Effect.sync(() => void (taken += 1)));
+    const lost = await Effect.runPromise(reasonOf(ownRead(connection, "flood", { events: 64, bytes: 10, limited: true })));
+    expect({ lost, heard: heard.map(({ state }) => state), taken }).toEqual({ lost: "Transport", heard: ["rate_limited"], taken: 64 });
+  });
+
+  test("arrive whole when they are large, and hold back no later call", async () => {
+    const sizes: number[] = [];
+    const { worker: { connection } } = await probe({}, (event) => Effect.sync(() => void sizes.push(JSON.stringify(event).length)));
+    expect(await Effect.runPromise(ownRead(connection, "flood", { events: 3, bytes: 5 * 1024 * 1024 }))).toBe(3);
+    expect({ sizes: sizes.map((size) => size > 5 * 1024 * 1024), after: await Effect.runPromise(ownRead(connection, "echo", 1)) }).toEqual({ sizes: [true, true, true], after: 1 });
+  });
+
+  test("wait in the worker while the engine takes none, and all arrive afterwards", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    let taken = 0;
+    const { worker: { connection }, notes } = await probe({}, () =>
+      Effect.gen(function* () {
+        yield* Deferred.await(gate);
+        taken += 1;
+      }),
+    );
+    const program = Effect.gen(function* () {
+      const flooding = yield* Effect.forkChild(ownRead(connection, "flood", { events: 500, bytes: 10 }), { startImmediately: true });
+      yield* Effect.promise(() => settled(() => notes().some((note) => note.startsWith("left"))));
+      const before = notes().filter((note) => note.startsWith("left"));
+      yield* Deferred.succeed(gate, undefined);
+      return { before, answer: yield* Fiber.join(flooding), taken };
+    });
+    expect(await Effect.runPromise(program)).toEqual({ before: ["left 435"], answer: 500, taken: 500 });
+  });
+
+  test("that nobody takes stop no write", async () => {
+    const { worker: { connection } } = await probe();
+    const program = Effect.forEach(Array.from({ length: 100 }), (_, index) => Effect.andThen(ownRead(connection, "flood", { events: 5, bytes: 10 }), Effect.map(post(connection, `write ${index}`), ({ _tag }) => _tag)));
+    expect(new Set(await Effect.runPromise(program))).toEqual(new Set(["Submitted"]));
+  });
+});
+
+describe("the saved session of a worker", () => {
+  test("takes two changes of one value one after the other", async () => {
+    const { worker: { connection }, session } = await probe();
+    await Effect.runPromise(Effect.all([ownRead(connection, "add", { key: "k", add: "a" }), ownRead(connection, "add", { key: "k", add: "b" })], { concurrency: "unbounded" }));
+    expect([...new TextDecoder().decode(session().get("k"))].toSorted()).toEqual(["a", "b"]);
+    expect(await Effect.runPromise(ownRead(connection, "keys"))).toEqual(["k"]);
+  });
+
+  test("takes a change of 3 MiB whole", async () => {
+    const { worker: { connection }, session } = await probe();
+    await Effect.runPromise(ownRead(connection, "add", { key: "k", add: "a", size: 3 * 1024 * 1024 }));
+    expect(session().get("k")?.length).toBe(3 * 1024 * 1024);
+  });
+
+  test("ends the worker for a change above the limit, and keeps the old value", async () => {
+    const { worker: { connection, end }, session } = await probe();
+    await Effect.runPromise(ownRead(connection, "add", { key: "k", add: "old" }));
+    const lost = await Effect.runPromise(reasonOf(ownRead(connection, "add", { key: "k", add: "new", size: 65 * 1024 * 1024 })));
+    expect({ lost, end: await Effect.runPromise(end), kept: new TextDecoder().decode(session().get("k")) }).toEqual({ lost: "Transport", end: "session", kept: "old" });
+  });
+
+  test("ends the worker when the engine cannot save", async () => {
+    const { keeper } = memoryKeeper();
+    const { worker: { connection, end } } = await probe({ keeper: { ...keeper, save: () => Effect.die(new Error("disk full")) } });
+    expect({ lost: await Effect.runPromise(reasonOf(ownRead(connection, "add", { key: "k", add: "a" }))), end: await Effect.runPromise(end) }).toEqual({ lost: "Transport", end: "session" });
+  });
+
+  test("takes a change during a clean end, and none of a retired worker", async () => {
+    const [clean, retired] = await Promise.all([running(), running()]);
+    await clean.close();
+    await Effect.runPromise(retired.worker.retire);
+    await retired.close();
+    expect({ clean: { end: await Effect.runPromise(clean.worker.end), notes: clean.notes(), kept: clean.session().size }, retired: { notes: retired.notes(), kept: retired.session().size } }).toEqual({
+      clean: { end: "ended", notes: ["end Success"], kept: 1 },
+      retired: { notes: ["end Failure"], kept: 0 },
+    });
+  });
+});
