@@ -8,11 +8,11 @@ export type Check = { readonly workflow: string; readonly shapes: readonly [Shap
 
 const macos = "platform macos-latest";
 
+const checks: Shape = ["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", macos, "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
+
 export const ci: Check = {
   workflow: ".github/workflows/ci.yml",
-  shapes: [
-    ["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", macos, "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"],
-  ],
+  shapes: [checks, [...checks, "test:bridge-conformance"]],
 };
 const inPlatform = `platform / ${macos}`;
 export const platform: Check = { workflow: ".github/workflows/platform.yml", shapes: [["tested tree", inPlatform]] };
