@@ -76,9 +76,9 @@ export const makeDelivery =
           yield* publish(uri);
         }).pipe(authority.permitted([account]));
 
-      const told = (uri: string, feed: Feed) =>
+      const told = (uri: string, feed: Feed, isRepeat: boolean) =>
         Effect.gen(function* () {
-          if (waiting.some((update) => update.uri === uri && update.leaving.lives())) return;
+          if (waiting.some((update) => update.uri === uri && update.leaving.lives())) return yield* isRepeat ? publish(uri) : Effect.void;
           const subject = yield* feeds.subject(caller, feed.account);
           if (yield* feeds.isBehind(caller, feed.account, (now) => delivered.at(session, feed, subscription, now))) yield* updated(uri, feed, subject);
         }).pipe(Effect.ignore);
@@ -86,8 +86,10 @@ export const makeDelivery =
       const followed = (uri: string, feed: Feed) =>
         Effect.gen(function* () {
           yield* Effect.acquireRelease(Effect.sync(() => delivered.opened({ session, subscription, feed })), (close) => Effect.sync(close));
-          yield* Stream.merge(follow(feed.account), Stream.fromSchedule(Schedule.spaced(feedHeadInterval))).pipe(
-            Stream.runForEach(() => told(uri, feed)),
+          const news = Stream.map(follow(feed.account), () => false);
+          const repeats = Stream.map(Stream.fromSchedule(Schedule.spaced(feedHeadInterval)), () => true);
+          yield* Stream.merge(news, repeats).pipe(
+            Stream.runForEach((isRepeat) => told(uri, feed, isRepeat)),
             Effect.ignore,
             Effect.repeat(followAgain),
           );
