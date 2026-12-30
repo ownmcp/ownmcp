@@ -155,6 +155,16 @@ const elementsAt = (drawn: Drawn, text: number): ReadonlyArray<number> => {
   return [element, ...slots].map(drawn.identity);
 };
 
+const skippedIn = (drawn: Drawn) => {
+  const boxes = new Map(
+    drawn.laid.flatMap(({ node, box, style }) => {
+      const shows = style("content-visibility");
+      return shows === "auto" || shows === "hidden" ? [[node, shows === "auto" ? [box] : []] as const] : [];
+    }),
+  );
+  return downwards<ReadonlyArray<Box> | undefined>(drawn, undefined, (above, node) => above ?? boxes.get(node));
+};
+
 const readShown = (shown: Shown, index: number, { view, documents, matching, pause }: Around) =>
   Effect.gen(function* () {
     const { drawn, frame, effects, svgs } = shown;
@@ -175,9 +185,9 @@ const readShown = (shown: Shown, index: number, { view, documents, matching, pau
     const pieces = piecesOf(drawn);
     yield* pause;
     const laidOf = new Map(drawn.laid.map((laid) => [laid.node, laid]));
-    const isCopied = copiedIn(shown);
+    const [isCopied, skipped] = [copiedIn(shown), skippedIn(drawn)];
     const isDrawnElsewhere = (node: number) => (effects[node]?.size ?? 0) > 0 || isCopied(node);
-    const isShown = ({ laid, field }: Piece) => isDrawnElsewhere(laid.node) || isVisible(field === undefined && laid.lines.length > 0 ? laid.lines : [laid.box]);
+    const isShown = ({ laid, field }: Piece) => isDrawnElsewhere(laid.node) || isVisible(field !== undefined ? [laid.box] : laid.lines.length > 0 ? laid.lines : (skipped[laid.node] ?? [laid.box]));
     if (yield* holdsCopied(shown, isCopied, matching)) return yield* new NoPicture({ reason: "use" });
     const { known, matched } = yield* matchedIn(drawn, pieces, isShown, matching);
     if (frame === undefined) for (const { laid } of [...known, ...matched]) elements.push(...elementsAt(drawn, laid.node));

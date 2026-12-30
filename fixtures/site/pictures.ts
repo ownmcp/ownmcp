@@ -115,6 +115,7 @@ const kept = {
   unnamedField: `<input class="kept" value="Blue horse, 9 stairs" name="topic">`,
   smallMarker: `<ul class="kept" style="list-style-image:url('${small}')"><li>one<li>two</ul>`,
   selectionColour: `<style>::selection { background: lightyellow }</style><p class="r">${pictureSecret}</p><p class="kept">words</p><script>getSelection().selectAllChildren(document.body)</script>`,
+  skippedText: `<p class="kept">words</p><section class="skipped" style="content-visibility:hidden;height:60px"><p>${pictureSecret}</p></section><div style="height:3000px"></div><section class="skipped" style="content-visibility:auto;contain-intrinsic-size:auto 500px"><p>${pictureSecret}</p></section><script>requestAnimationFrame(() => setTimeout(() => { for (const skipped of document.querySelectorAll(".skipped p")) getComputedStyle(skipped, "::first-line").textShadow }))</script>`,
   highlightColour: `<style>::highlight(a\\.b) { background: lightyellow }</style><p class="r">${pictureSecret}</p><p class="kept" id="chosen">words</p>${highlighted("a.b")}`,
   checkbox: `<div style="filter:grayscale(0)"><input type="checkbox" value="${pictureSecret}"></div><p class="kept">words</p>`,
 };

@@ -19,6 +19,7 @@ const styles = [
   "list-style-image",
   "content",
   "initial-letter",
+  "content-visibility",
 ] as const;
 
 export type Style = (typeof styles)[number];
