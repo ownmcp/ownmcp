@@ -134,7 +134,9 @@ export const inodeOf = (file: string) =>
     return info === undefined ? undefined : `${info.dev}:${info.ino}`;
   });
 
-export const isSameFile = (one: string, other: string) => Effect.map(Effect.all([inodeOf(one), inodeOf(other)]), ([first, second]) => one === other || (first !== undefined && first === second));
+const reachableInode = (file: string) => Effect.catchDefect(inodeOf(file), () => Effect.succeed(undefined));
+
+export const isSameFile = (one: string, other: string) => (one === other ? Effect.succeed(true) : Effect.map(Effect.all([reachableInode(one), reachableInode(other)]), ([first, second]) => first !== undefined && first === second));
 
 export const generationAt = (file: string) => Effect.map(observe(file), (observed) => (observed._tag === "Present" ? observed.generation : undefined));
 
