@@ -38,7 +38,7 @@ describe("an ordinary end removes the mapping", () => {
   const ends: ReadonlyArray<readonly [string, (engine: Switched) => Promise<unknown>]> = [
     ["the switch-off", (engine) => engine.turn(false)],
     ["the end of tailscale serve", async ({ tailscale }) => process.kill(servePid(tailscale), "SIGKILL")],
-    ["the end of the desktop app", (engine) => engine.stop()],
+    ["the end of the desktop app", (engine) => engine.stopAlone()],
   ];
 
   test.each(ends)("%s, and another program on the freed port gets no request", async (_, end) => {
@@ -153,7 +153,7 @@ describe("a tailscale that never answers", () => {
     tailscale.set({ hangs });
     const switching = isReady ? Promise.resolve() : engine.turn(true).catch(() => undefined);
     await until(() => tailscale.calls().slice(before).some(({ command }) => command === hangs[0]), 30_000);
-    const inTime = await endsInTime(engine.stop);
+    const inTime = await endsInTime(engine.stopAlone);
     const isEnded = await areEnded(tailscale);
     tailscale.set({ hangs: [] });
     await switching;
