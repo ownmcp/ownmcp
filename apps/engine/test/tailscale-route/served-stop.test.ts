@@ -6,6 +6,7 @@ import { fileCredentials } from "../mirror-start.ts";
 import { seedAccounts } from "../platform-engine.ts";
 import { gate } from "../registered-accounts.ts";
 import { closeRoutes, dialled, host } from "./harness.ts";
+import { moving } from "./issuer.ts";
 import { answerTo, conversation, heldSite, read, registrationOf, running, type Served, servedAt, silentClient } from "./served.ts";
 import { resource } from "./sign-in.ts";
 
@@ -47,7 +48,7 @@ describe("the stop of the engine", () => {
     const root = scratch("served-stop");
     await seedAccounts(root);
     const site = heldSite();
-    const engine = await servedAt({ root, executor: site.executor });
+    const engine = await servedAt({ root, executor: site.executor, time: moving(2_000) });
     await engine.switchOn();
     const { id, access, refresh } = await engine.signedIn();
     const late = await engine.calling(access, "whoami", { account: "a" }, 1);
@@ -76,7 +77,7 @@ describe("the stop of the engine", () => {
 
   test("serves no route that opens meanwhile, whether its opening began before or after the stop", async () => {
     const site = heldSite();
-    const engine = await servedAt({ executor: site.executor });
+    const engine = await servedAt({ executor: site.executor, time: moving(2_000) });
     await engine.switchOn();
     const { id, access } = await engine.signedIn();
     const reading = await engine.calling(access, "get_conversation", conversation);
@@ -99,7 +100,7 @@ describe("the stop of the engine", () => {
   });
 
   test("lets a request for a token that has begun end and send its answer", async () => {
-    const engine = await servedAt();
+    const engine = await servedAt({ time: moving(2_000) });
     await engine.switchOn();
     const { id, refresh } = await engine.signedIn();
     const body = new URLSearchParams({ grant_type: "refresh_token", client_id: id, refresh_token: refresh, resource }).toString();

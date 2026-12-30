@@ -5,6 +5,7 @@ import { Deferred, Effect, Exit, Schema } from "effect";
 import { maxOpenListens } from "../../src/tailscale-route/registries.ts";
 import { heldClock } from "../connect-engine.ts";
 import { call, change, closeRoutes, listed, listen, type Name, openRoute, raw, type Route, rpc, silentListen, tokenOf, toolOf, until } from "./harness.ts";
+import { moving } from "./issuer.ts";
 
 afterEach(closeRoutes);
 
@@ -100,10 +101,13 @@ describe("the end of a registration", () => {
   });
 
   test("lets a call that ends within the grace give its own answer", async () => {
-    const route = await openRoute();
+    const { clock, later } = moving(4000);
+    const route = await openRoute({ clock });
     const running = await held(route);
     await route.sides.A.started(1);
     const ending = route.end("A", { grace: 4000 });
+    await settled();
+    later(3999);
     await settled();
     route.sides.A.release("held");
     await ending;
