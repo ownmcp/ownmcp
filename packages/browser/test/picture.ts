@@ -335,6 +335,20 @@ for (const screen of screens)
       expect(await seenAs(name)).toMatchObject({ verdict: `no picture: ${reason}` });
     });
 
+    test("leaves only one line without gaps, at most 2 pixels high, open below a text that is underlined far below", async () => {
+      const seen = await onChrome((looked) =>
+        Effect.gen(function* () {
+          yield* looked.show("underlined");
+          const { width } = yield* boxOn(looked, "p");
+          const reading = yield* looked.read;
+          const picture = yield* maskedPicture(yield* looked.shoot(reading.view), reading.view, reading.areas);
+          const { red, at } = pixelsOf(picture);
+          return { gaps: (at.right - at.left + 1) * (at.bottom - at.top + 1) - red, isLow: red > 0 && red <= 2 * width * (picture.width / reading.view.width) ** 2 };
+        }),
+      );
+      expect(seen).toEqual({ gaps: 0, isLow: true });
+    });
+
     test.each(Object.keys(pictureBodies.ordinary))("masks no word of %s, as the structure", async (name) => {
       const seen = await onChrome(({ hidden, read, show }) =>
         Effect.gen(function* () {

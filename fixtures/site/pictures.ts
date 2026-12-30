@@ -248,6 +248,8 @@ const settings = `<h1>Settings</h1><form><input type="hidden" name="csrf_token" 
 
 const deep = `<div style="height:30000px"></div><p style="margin-left:100px">${secret}</p><div style="height:3000px"></div>`;
 
+const underlined = `<p style="width:max-content;margin:30px;text-decoration:underline red;text-underline-offset:9px">${pictureSecret}</p>`;
+
 const scrolled = `<div style="height:300px"></div><p style="margin-left:100px">${secret}</p><div style="width:3000px;height:3000px"></div>`;
 
 const page = (body: string) =>
@@ -263,7 +265,7 @@ const lists = {
 
 export const pictureBodies = { text, field, picture, kept, ordinary, refused, lists };
 
-const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...picture, ...kept, ...ordinary, ...refused, ...lists, deep, large: nested(20, 2000) + lines(5000), moving, scrolled, settings };
+const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...picture, ...kept, ...ordinary, ...refused, ...lists, deep, large: nested(20, 2000) + lines(5000), moving, scrolled, settings, underlined };
 
 export const picturePage = (name: string, secondOrigin: string) => {
   const body = Object.hasOwn(bodies, name) ? bodies[name] : undefined;
