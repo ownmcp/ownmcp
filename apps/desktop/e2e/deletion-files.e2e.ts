@@ -689,7 +689,7 @@ test.describe("Try again", () => {
   for (const [title, change, files] of [
     ["deletes the files when the engine stored that choice", { files: { ...open, choice: "delete" } }, "delete"],
     ["keeps the files when the engine stored that choice", { files: { ...open, choice: "keep" } }, "keep"],
-    ["keeps the files when the engine names no choice", { files: open }, "keep"],
+    ["keeps what may come later when the engine names neither files nor a choice", { files: none }, "keep"],
   ] as const) {
     test(`on the page ${title}`, async ({ page }) => {
       const { again, done } = await load(page, "disconnected", none);
@@ -714,6 +714,42 @@ test.describe("Try again", () => {
       expect(await sent(page)).toEqual([request("delete"), request(files)]);
     });
   }
+
+  for (const [title, keeps, files] of [
+    ["deletes them", false, "delete"],
+    ["keeps them with the tick", true, "keep"],
+  ] as const) {
+    test(`on the page asks about files that nobody decided about, and the dialog ${title}`, async ({ page }) => {
+      const { again, dialog, keep, confirm, done } = await load(page, "disconnected", none);
+      await set(page, { files: many });
+      await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "deleting")]);
+      await reread(page);
+      await again.click();
+      await expect(dialog).toContainText("214 saved files");
+      expect(await sent(page)).toEqual([]);
+      if (keeps) await keep.click();
+      await confirm.click();
+      await expect(done).toBeVisible();
+      expect(await sent(page)).toEqual([request(files)]);
+    });
+  }
+
+  test("after a deletion without an answer asks again about files that nobody decided about, and Cancel deletes nothing", async ({ page }) => {
+    const { confirm, again, dialog, button } = await ask(page, "disconnected", many);
+    await set(page, { deletion: { refused: lost } });
+    await confirm.click();
+    await expect(again).toBeEnabled();
+    await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "deleting")]);
+    await reread(page);
+    await expect(page.locator("[data-location] [data-slot=badge]")).toHaveText("Deleting");
+    await again.click();
+    await expect(dialog).toContainText("214 saved files");
+    await button("Cancel").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(again).toBeEnabled();
+    await expect(again).toBeFocused();
+    expect(await sent(page)).toEqual([request("delete")]);
+  });
 
   const unchecked = "OwnMCP cannot check the files of this account right now. Try again in a moment.";
 
