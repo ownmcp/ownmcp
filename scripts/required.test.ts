@@ -400,10 +400,15 @@ describe("the status required on a head that leaves macOS to a train", () => {
   const tested = (changes: Commit = {}): Commit => ({ ci: { branch: "train/1", jobs: passing }, review: { branch: "train/1", jobs: reviewed }, release: { branch: "train/1", jobs: packaged }, ...changes });
   const openTrain: Pull = { number: 440, head: train, branch: "train/1" };
 
-  const evaluate = async (commits: Readonly<Record<string, Commit>>, pulls: readonly Pull[], held: Readonly<Record<string, readonly string[] | undefined>>, on = member) => {
+  type Status = { readonly context: string; readonly state: string; readonly description: string; readonly target_url: string; readonly creator: { readonly login: string; readonly type: string } };
+
+  const evaluate = async (commits: Readonly<Record<string, Commit>>, pulls: readonly Pull[], held: Readonly<Record<string, readonly string[] | undefined>>, on = member, statuses: Readonly<Record<string, readonly Status[]>> = {}, asked: string[] = []) => {
     const files = [["ci.yml", "ci"], ["ci.yml", "twin"], ["dependency-review.yml", "review"], ["release.yml", "release"], ["platform.yml", "platform"], ["platform.yml", "platformTwin"]] as const;
     const runs = Object.entries(commits).flatMap(([sha, commit]) => files.flatMap(([file, key]) => (commit[key] ? [{ sha, file, result: commit[key] }] : [])));
     const get: Get = async (url) => {
+      asked.push(url);
+      const status = /^repos\/ownmcp\/ownmcp\/commits\/([0-9a-f]{40})\/statuses\?per_page=100$/u.exec(url)?.[1];
+      if (status !== undefined) return { body: statuses[status] ?? [], next: undefined };
       if (url === "repos/ownmcp/ownmcp/pulls?state=open&base=main&per_page=100") {
         return { body: pulls.map(({ number, head: sha, branch, repository = "ownmcp/ownmcp" }) => ({ number, state: "open", draft: true, head: { ref: branch, sha, repo: { full_name: repository } }, base: { ref: "main" } })), next: undefined };
       }
@@ -432,6 +437,37 @@ describe("the status required on a head that leaves macOS to a train", () => {
 
   test("passes each head that a green train holds", async () => {
     for (const head of [member, other]) expect(await evaluate(green, [openTrain], holdsBoth, head)).toEqual({ state: "success", summary: "Train #440: ci, dependency review and release succeeded on 2 pull requests." });
+  });
+
+  const status = (state: string, context = "required", creator = { login: "github-actions[bot]", type: "Bot" }): Status => ({ context, state, creator, description: "ci, dependency review and release succeeded on 2 pull requests.", target_url: "https://github.com/ownmcp/ownmcp/actions/runs/3" });
+
+  test("takes the verdict that the train already has", async () => {
+    const asked: string[] = [];
+    expect(await evaluate(green, [openTrain], holdsBoth, member, { [train]: [status("success", "changelog"), status("success"), status("pending")] }, asked)).toEqual({ state: "success", summary: "Train #440: ci, dependency review and release succeeded on 2 pull requests." });
+    expect(asked).toHaveLength(6);
+  });
+
+  test.each([
+    ["the train got a new head after its verdict", newerTrain, { [newerTrain]: [member, other] }, { [newerTrain]: tested({ ci: { branch: "train/1", status: "in_progress" } }) }, "Train #440: .github/workflows/ci.yml run 8 is in_progress."],
+    ["the new head of the train lacks it", newerTrain, { [newerTrain]: [other] }, {}, "This head waits for a train."],
+    ["the train with the verdict never held it", train, { [train]: [other] }, {}, "This head waits for a train."],
+  ] as const)("keeps the head pending when %s", async (_, head, held, commits, summary) => {
+    expect(await evaluate({ ...green, ...commits }, [{ ...openTrain, head }], { ...holdsBoth, ...held }, member, { [train]: [status("success")] })).toEqual({ state: "pending", summary });
+  });
+
+  test.each<[string, readonly Status[]]>([
+    ["is pending", [status("pending")]],
+    ["is red", [status("failure")]],
+    ["was green before it turned red", [status("failure"), status("success")]],
+    ["was green before it started again", [status("pending"), status("success")]],
+    ["is green in another context", [status("success", "changelog")]],
+    ["is green by the hand of a person", [status("success", "required", { login: "stickerdaniel", type: "User" })]],
+    ["is green by the hand of a person after a red verdict", [status("success", "required", { login: "stickerdaniel", type: "User" }), status("failure")]],
+    ["is green by another app", [status("success", "required", { login: "other[bot]", type: "Bot" })]],
+  ])("judges the train itself when its status %s", async (_, earlier) => {
+    const red = tested({ ci: { branch: "train/1", jobs: conclude(passing, "check ubuntu-latest", "failure") } });
+    expect(await evaluate({ ...green, [train]: red }, [openTrain], holdsBoth, member, { [train]: earlier })).toEqual({ state: "failure", summary: "Train #440: check ubuntu-latest ended with failure." });
+    expect((await evaluate(green, [openTrain], holdsBoth, member, { [train]: earlier })).state).toBe("success");
   });
 
   test("passes the train itself", async () => {

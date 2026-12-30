@@ -208,12 +208,22 @@ export const evaluateOwn = async (source: Source, head: string): Promise<{ reado
   return { verdict: { ...ciVerdict, summary: `${ci.workflow} and ${dependencyReview.workflow} succeeded.` }, waits };
 };
 
+const verdictAuthor = "github-actions[bot]";
+
+const passedBefore = async ({ get, repo }: Source, head: string): Promise<Verdict | undefined> => {
+  const { body: newestFirst } = await get(`repos/${repo}/commits/${head}/statuses?per_page=100`);
+  const latest: unknown = Array.isArray(newestFirst) ? newestFirst.find((status) => field(status, "context") === "required") : undefined;
+  if (field(latest, "state") !== "success" || field(field(latest, "creator"), "login") !== verdictAuthor) return undefined;
+  const url = field(latest, "target_url");
+  return { state: "success", summary: String(field(latest, "description")), ...(typeof url === "string" ? { url } : {}) };
+};
+
 export const evaluateHead = async (source: Source, head: string): Promise<Verdict> => {
   const { verdict: own, waits } = await evaluateOwn(source, head);
   if (own.state !== "success" || !waits) return own;
   const train = await newestTrain(source, head);
   if (train === undefined) return { state: "pending", summary: "This head waits for a train." };
-  const result = await evaluateTrain(source, train.head);
+  const result = (await passedBefore(source, train.head)) ?? (await evaluateTrain(source, train.head));
   return { ...result, summary: `Train #${train.number}: ${result.summary}` };
 };
 
