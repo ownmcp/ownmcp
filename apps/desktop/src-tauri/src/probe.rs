@@ -2,7 +2,7 @@ use ownmcp_supervisor::{Paused, Supervisor};
 use std::io::{BufRead, Read};
 use tauri::ipc::Invoke;
 use tauri::plugin::TauriPlugin;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewWindow, Wry};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, RunEvent, Url, WebviewWindow, Wry};
 
 const SCRIPT: &str = include_str!("probe.js");
 
@@ -35,11 +35,10 @@ pub fn plugin() -> TauriPlugin<Wry> {
         .js_init_script(format!(
             "window.__OWNMCP_PROBE_REMOTE__ = {remote};\nwindow.__OWNMCP_PROBE_MODE__ = {mode};\n{SCRIPT}"
         ))
-        .setup(|app, _| {
-            if std::env::var("OWNMCP_PROBE_MODE").as_deref() == Ok("driver") {
+        .on_event(|app, event| {
+            if matches!(event, RunEvent::Ready) && std::env::var("OWNMCP_PROBE_MODE").as_deref() == Ok("driver") {
                 drive(app.clone());
             }
-            Ok(())
         })
         .build()
 }
