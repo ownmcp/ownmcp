@@ -2,7 +2,7 @@ import type { ClosedProfile } from "@ownmcp.dev/contracts/profile";
 import type { Locator, Page } from "@playwright/test";
 import { enter, heldReplies, release, reread } from "./accounts.ts";
 import { added, allowed, assistant, change, type Client, closeSlowly, elsewhere, foundHere, inSettings, openAssistants, openDialog, requests } from "./assistants.ts";
-import { expect, running, settle, test } from "./fixture.ts";
+import { expect, pauseClock, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -29,8 +29,6 @@ const runUntil = (page: Page, shown: Locator) =>
       { intervals: [20] },
     )
     .toBe(true);
-
-const pauseClock = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
 
 const centreOf = async (place: Locator) => {
   const box = await place.boundingBox();
