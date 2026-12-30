@@ -10,8 +10,8 @@ import { savedNewTools } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureRecipe, fixtureSite, integration, mcpAt, scriptedLease } from "../test/platform-engine.ts";
 import { changesOf, described, renamed, withTool } from "../test/recipe-changes.ts";
-import { answerOf, assistantAt, closeAll, enrolmentWith, gate, grantedIn, joinedIn, startedOn, until } from "../test/registered-accounts.ts";
-import { registryFile } from "./account-registry.ts";
+import { answerOf, assistantAt, closeAll, enrolmentWith, gate, grantedIn, inRegistry, joinedIn, startedOn, until } from "../test/registered-accounts.ts";
+import { freshSelector, registryFile } from "./account-registry.ts";
 
 afterEach(closeAll);
 
@@ -98,6 +98,32 @@ describe("a write whose recipe is replaced by one that renames its limit class",
     expect({ failed: resultOf(cut) !== undefined, before, repeats, mutations: site.mutations() }).toEqual({ failed: true, before: 0, repeats: [{ id: "c-1-m2" }, expect.objectContaining({ outcome: "committed" })], mutations: 1 });
   });
 });
+
+test("a stop of a bridge ends the connections of its accounts alone", async () => {
+  const world = await worldOf("bridge-stop");
+  const [first, second] = [freshSelector(), freshSelector()];
+  await inRegistry(world.root, (registry) => Effect.andThen(registry.enrol(first, "line", "several"), registry.enrol(second, "whatsapp", "several")));
+  const engine = await engineOn(world, fixtureSite().executor);
+  await engine.stopBridge("line");
+  expect(engine.renewals).toEqual([[first]]);
+});
+
+test("a stop of a bridge ends the connections of its accounts once, although the list of accounts cannot be read at first", async () => {
+  const world = await worldOf("bridge-stop-unread");
+  const first = freshSelector();
+  await inRegistry(world.root, (registry) => registry.enrol(first, "line", "several"));
+  const engine = await engineOn(world, fixtureSite().executor);
+  const accounts = new Database(registryFile(world.root));
+  accounts.run("ALTER TABLE account RENAME TO away");
+  const paused = await answerOf(actionOver(engine.target, "account pause", { account: first }));
+  await engine.stopBridge("line");
+  const unread = [...engine.renewals];
+  accounts.run("ALTER TABLE away RENAME TO account");
+  accounts.close();
+  await until(async () => engine.renewals.length > 0);
+  await Bun.sleep(1_500);
+  expect({ paused, unread, later: engine.renewals }).toEqual({ paused: "StoreRefused", unread: [], later: [[first]] });
+}, 30_000);
 
 describe("a recipe that is withdrawn", () => {
   const repaired = described("Reads one conversation, repaired.");

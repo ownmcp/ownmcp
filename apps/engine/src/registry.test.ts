@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import promises from "node:fs/promises";
 import path from "node:path";
 import { RegistryShown } from "@ownmcp.dev/contracts/grant";
-import { signInDigest } from "@ownmcp.dev/format/registry";
+import { RecipeVersion, signInDigest } from "@ownmcp.dev/format/registry";
 import { ready, unavailable } from "@ownmcp.dev/mirror/credential";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result, Schema, Stream } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, heldClock, scriptedBrowser } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { savedNewTools } from "../test/grants.ts";
@@ -17,6 +17,8 @@ import { probedBrowser } from "../test/probed-browser.ts";
 import { answerOf, assistantAt, closeAll, gate, grantedIn, inRegistry, until } from "../test/registered-accounts.ts";
 import { absentShell, entryOf, standInRegistry, withdrawal } from "../test/stand-in-registry.ts";
 import { registryFile } from "./account-registry.ts";
+import { Recipes } from "./accounts.ts";
+import { bridgeStops } from "./bridge/stops.ts";
 import { FenceStore } from "./platform.ts";
 import type { RecipeFollower } from "./recipe-changes.ts";
 import { recipeFileIn } from "./recipe-file.ts";
@@ -167,6 +169,127 @@ describe("an empty device", () => {
     const engine = await start();
     expect(await engine.refresh()).toEqual(expect.objectContaining({ failure: "unanswered", integrations: [] }));
   });
+});
+
+describe("a bridge", () => {
+  const whatsapp = { id: "whatsapp", version: RecipeVersion.make("1.2.0") };
+  const line = { id: "line", version: RecipeVersion.make("1.2.0") };
+  const deviceWithBridges = (label: string) => {
+    const { root, registry, start } = deviceOf(label);
+    const started = async (options: ConnectOptions = {}, versions = [whatsapp, line]) => {
+      const bridges = bridgeStops(versions);
+      const stopped = () => versions.filter(({ id }) => bridges.isStopped(id)).map(({ id }) => id);
+      const ended: Array<{ readonly bridges: ReadonlyArray<string>; readonly stopped: ReadonlyArray<string> }> = [];
+      const announced: Array<ReadonlyArray<string>> = [];
+      const follow: RecipeFollower = (changes) =>
+        Effect.gen(function* () {
+          const { changes: heard } = yield* Recipes;
+          yield* Effect.forkScoped(Stream.runForEach(heard, () => Effect.sync(() => announced.push(stopped()))));
+          const withdraw: typeof changes.withdraw = (recipes, ids = []) => Effect.andThen(Effect.sync(() => ended.push({ bridges: ids, stopped: stopped() })), changes.withdraw(recipes, ids));
+          yield* followRegistry({ ...changes, withdraw });
+        });
+      return { ...(await start({ bridges, follow, ...options })), stopped, ended, announced };
+    };
+    const stored = () => JSON.parse(readFileSync(recipeFileIn(root), "utf8")).withdrawn;
+    return { root, registry, started, stored };
+  };
+
+  test.each([
+    ["the entry has its id and a range with its version", withdrawal("1.1.0", "1.3.0", "whatsapp"), ["whatsapp"]],
+    ["the entry has another id and a range with its version", withdrawal("1.1.0", "1.3.0", "other-site"), []],
+    ["the entry has its id and an older version", withdrawal("1.0.0", "1.1.9", "whatsapp"), []],
+  ])("stops only when id and version fit: %s", async (_, entry, stopped) => {
+    const { registry, started } = deviceWithBridges("bridge-match");
+    registry.publish([], [entry]);
+    const engine = await started();
+    await engine.refresh();
+    expect(engine.stopped()).toEqual(stopped);
+  });
+
+  test("is off before its accounts end, once, and stays off after a restart without a network", async () => {
+    const { registry, started, stored } = deviceWithBridges("bridge-restart");
+    const engine = await started();
+    registry.publish([], [withdrawal("1.2.0", "1.2.0", "whatsapp")]);
+    await engine.refresh();
+    await engine.refresh();
+    await until(async () => stored() !== undefined);
+    await engine.stop();
+    const alone = await started({ shell: absentShell });
+    expect({ ended: engine.ended, alone: alone.stopped() }).toEqual({ ended: [{ bridges: ["whatsapp"], stopped: ["whatsapp"] }], alone: ["whatsapp"] });
+  });
+
+  test("runs again when the next list leaves the entry out, also after a restart, and keeps its stop while a check fails", async () => {
+    const { registry, started, stored } = deviceWithBridges("bridge-back");
+    registry.publish([], [withdrawal("1.2.0", "1.2.0", "whatsapp")]);
+    const engine = await started();
+    await engine.refresh();
+    registry.damage([]);
+    await engine.refresh();
+    const failed = { stopped: engine.stopped(), stored: stored().length };
+    registry.publish([]);
+    await engine.refresh();
+    const back = engine.stopped();
+    const heard = await until(async () => engine.announced.at(-1)?.length === 0 && engine.announced.some((ids) => ids.length > 0));
+    await until(async () => stored().length === 0);
+    await engine.stop();
+    const alone = await started({ shell: absentShell });
+    expect({ failed, back, heard, alone: alone.stopped() }).toEqual({ failed: { stopped: ["whatsapp"], stored: 1 }, back: [], heard: true, alone: [] });
+  });
+
+  test.each([
+    ["a newer version that is withdrawn too", { id: "whatsapp", version: "1.3.0" }, ["whatsapp"]],
+    ["an older version that is withdrawn too", { id: "whatsapp", version: "1.1.0" }, ["whatsapp"]],
+    ["a newer version that is not withdrawn", { id: "whatsapp", version: "1.4.0" }, []],
+    ["a withdrawn bridge that the former app did not have", { id: "signal", version: "2.0.0" }, ["signal"]],
+  ])("follows the known withdrawals after a change of the app without a network: %s", async (_, { id, version: next }, stopped) => {
+    const { registry, started, stored } = deviceWithBridges("bridge-app");
+    registry.publish([], [withdrawal("1.1.0", "1.3.0", "whatsapp"), withdrawal("2.0.0", "2.0.0", "signal")]);
+    const engine = await started();
+    await engine.refresh();
+    await until(async () => stored() !== undefined);
+    await engine.stop();
+    const alone = await started({ shell: absentShell }, [{ id, version: RecipeVersion.make(next) }]);
+    expect(alone.stopped()).toEqual(stopped);
+  });
+
+  test("follows the next list without a network when it moves the range of a withdrawal", async () => {
+    const { registry, started, stored } = deviceWithBridges("bridge-moved");
+    const engine = await started();
+    for (const version of ["1.2.0", "1.3.0"]) {
+      registry.publish([], [withdrawal(version, version, "whatsapp")]);
+      await engine.refresh();
+      await until(async () => stored()?.[0]?.from === version);
+    }
+    await engine.stop();
+    const versions = { former: whatsapp, next: { ...whatsapp, version: RecipeVersion.make("1.3.0") } };
+    const former = await started({ shell: absentShell }, [versions.former]);
+    await former.stop();
+    const next = await started({ shell: absentShell }, [versions.next]);
+    expect({ former: former.stopped(), next: next.stopped() }).toEqual({ former: [], next: ["whatsapp"] });
+  }, 30_000);
+
+  test("keeps the withdrawal of a bridge that only the next app has, also under a new registry line", async () => {
+    const { registry, started, stored } = deviceWithBridges("bridge-foreign");
+    registry.publish([], [withdrawal("2.0.0", "2.0.0", "signal")]);
+    const engine = await started();
+    await engine.refresh();
+    await until(async () => stored() !== undefined);
+    await engine.stop();
+    const signal = [{ id: "signal", version: RecipeVersion.make("2.0.0") }];
+    const same = await started({ shell: absentShell }, signal);
+    await same.stop();
+    const later = await started({ shell: absentShell, line: 2 }, signal);
+    expect({ same: same.stopped(), later: later.stopped() }).toEqual({ same: ["signal"], later: ["signal"] });
+  }, 30_000);
+
+  test("stops at once although the disk refuses the change", async () => {
+    const { root, registry, started } = deviceWithBridges("bridge-refused");
+    mkdirSync(path.join(`${recipeFileIn(root)}.partial`, "inner"), { recursive: true });
+    registry.publish([], [withdrawal("1.2.0", "1.2.0", "whatsapp")]);
+    const engine = await started();
+    const { failure } = await engine.refresh();
+    expect({ failure, stopped: engine.stopped(), written: existsSync(recipeFileIn(root)) }).toEqual({ failure: "storage", stopped: ["whatsapp"], written: false });
+  }, 30_000);
 });
 
 describe("the status of an integration", () => {
@@ -380,7 +503,7 @@ describe("a device with an account", () => {
     const deciding = gate();
     const follow: RecipeFollower = (changes) =>
       Effect.flatMap(FenceStore, (fence) => Effect.provideService(followRegistry(changes), FenceStore, { ...fence, use: (work) => Effect.andThen(deciding.wait, fence.use(work)) }));
-    const holdsRecipe = () => existsSync(file) && readFileSync(file, "utf8").includes('"withdrawn"');
+    const holdsRecipe = () => existsSync(file) && readFileSync(file, "utf8").includes('"held"');
     const running = await start({ follow });
     await deciding.reached;
     registry.publish([], [withdrawal("1.0.0")]);

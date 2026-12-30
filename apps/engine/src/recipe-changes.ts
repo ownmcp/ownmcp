@@ -11,7 +11,7 @@ export class RecipeChanges extends Context.Service<
   RecipeChanges,
   {
     readonly replace: <E, R>(integration: string, decide: Effect.Effect<Option.Option<Integration>, E, R>) => Effect.Effect<void, E | CatalogError, R>;
-    readonly withdraw: (recipes: ReadonlyArray<CompiledRecipe>) => Effect.Effect<void>;
+    readonly withdraw: (recipes: ReadonlyArray<CompiledRecipe>, bridges?: ReadonlyArray<string>) => Effect.Effect<void>;
   }
 >()("ownmcp/engine/RecipeChanges") {}
 
@@ -47,7 +47,7 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
               return Effect.flatMap(decide, Option.match({ onNone: () => Effect.void, onSome: (next) => Effect.uninterruptible(installed(integration, next, begun)) }));
             }),
           ),
-        withdraw: (withdrawn) =>
+        withdraw: (withdrawn, bridges = []) =>
           Effect.uninterruptible(
             Effect.gen(function* () {
               const integrations = recipes.ids().filter((integration) => Option.exists(recipes.of(integration), (recipe) => withdrawn.includes(recipe)));
@@ -56,7 +56,7 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
                 for (const recipe of withdrawn) withdrawnAt.set(recipe, turn);
                 recipes.withdraw(withdrawn);
               });
-              const accounts = accountsOf(integrations);
+              const accounts = accountsOf([...integrations, ...bridges]);
               yield* Effect.matchEffect(accounts, { onFailure: () => Effect.forkIn(Effect.flatMap(Effect.retry(accounts, readEvery), (read) => leases.renew(read)), scope), onSuccess: (read) => leases.renew(read) });
               yield* recipes.announced;
               yield* connects.removed;

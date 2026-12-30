@@ -14,7 +14,7 @@ export type PublishedWithdrawal = { readonly id: string; readonly from: string; 
 
 export const entryOf = (version: string, edits: Parameters<typeof siteTextWith>[0] = {}, sameId: ReadonlyArray<string> = []): PublishedEntry => ({ id: integration, version, sameId, name: "Fixture site", logo: fixtureLogo, recipe: siteTextWith({ id: integration, ...edits }) });
 
-export const withdrawal = (from: string, through = from): PublishedWithdrawal => ({ id: integration, from, through, reason: "The test withdraws it." });
+export const withdrawal = (from: string, through = from, id = integration): PublishedWithdrawal => ({ id, from, through, reason: "The test withdraws it." });
 
 const refused = Effect.fail<CatalogError>({ _tag: "SettingRefused", setting: "autostart" });
 
