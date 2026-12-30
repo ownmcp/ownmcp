@@ -13,10 +13,7 @@ const quiet = "export default () => null;";
 const canary = "canary-of-a-message";
 
 const counted = (starts: string) => ({ program: { ...workerProgram, args: [...workerProgram.args, starts] } });
-const running = (result: RunningWorker | string) => {
-  if (typeof result === "string") throw new Error(`The worker did not start: ${result}`);
-  return result;
-};
+const lastOf = async (result: RunningWorker | string) => (typeof result === "string" ? result : { end: await Effect.runPromise(result.end), isAlive: isAlive(result.pid) });
 
 describe("the start of a worker", () => {
   const planted = { BUN_BE_BUN: "0", BUN_OPTIONS: "--smol", NODE_PATH: "/nowhere", NODE_OPTIONS: "--no-warnings", HTTP_PROXY: "http://127.0.0.1:9", https_proxy: "http://127.0.0.1:9", OWNMCP_SECRET: "secret" };
@@ -137,7 +134,7 @@ export const close = async () => { await speak(); return "closed"; };`;
     const { worker, told } = await placeOf([appOf(speaking)]);
     const { result, close } = await opened(worker);
     await close();
-    expect({ end: await Effect.runPromise(running(result).end), told: told(), closed: told("closed") }).toEqual({ end: "ended", told: "spoke", closed: "closed" });
+    expect({ last: await lastOf(result), told: told(), closed: told("closed") }).toEqual({ last: { end: "ended", isAlive: false }, told: "spoke", closed: "closed" });
   }, 60_000);
 
   test("reaches no output of the engine", async () => {
@@ -155,8 +152,7 @@ export const close = async () => { await speak(); return "closed"; };`;
   test("straight to the pipe later ends the worker as a broken frame", async () => {
     const { worker } = await placeOf([appOf(`import { writeSync } from "node:fs"; export default () => void setTimeout(() => writeSync(1, "${canary}"), 200);`)]);
     const { result, close } = await opened(worker);
-    const { pid, end } = running(result);
-    expect({ end: await Effect.runPromise(end), isAlive: isAlive(pid) }).toEqual({ end: "broken frame", isAlive: false });
+    expect(await lastOf(result)).toEqual({ end: "broken frame", isAlive: false });
     await close();
   }, 60_000);
 });
