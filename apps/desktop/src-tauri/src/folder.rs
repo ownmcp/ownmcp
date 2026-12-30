@@ -422,9 +422,11 @@ mod tests {
 
         const HANGS: Duration = Duration::from_secs(3);
 
+        type Asked = (Vec<String>, String);
+
         #[derive(Clone, Default)]
         struct FileManager {
-            asked: Arc<Mutex<Vec<(Vec<String>, String)>>>,
+            asked: Arc<Mutex<Vec<Asked>>>,
             hangs: bool,
         }
 
