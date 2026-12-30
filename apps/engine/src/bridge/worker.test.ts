@@ -73,6 +73,8 @@ export default ({ binding, wasm, found }) => ({
     ["throws", `throw new Error("${canary}");`, "library"],
     ["fails later in its start", `export default () => new Promise((_, reject) => setTimeout(reject, 20, new Error("${canary}")));`, "library"],
     ["fails outside of its start", `setTimeout(() => { throw new Error("${canary}"); }, 20); export default () => new Promise(() => {});`, "library"],
+    ["leaves a rejection of its start alone", `Promise.reject(new Error("${canary}")); export default () => new Promise(() => {});`, "library"],
+    ["says that it ended before it was ready", `import { writeSync } from "node:fs"; writeSync(1, Buffer.from("${Buffer.from(encodeFrame({ _tag: "Ended" })).toString("base64")}", "base64")); export default () => new Promise(() => {});`, "broken frame"],
     ["ends its process", "process.exit(3);", "exited"],
     ["ends its process and leaves another one on its pipes", `import { spawn } from "node:child_process"; spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" }); process.exit(3);`, "exited"],
     ["ends its process and leaves one of another group on its pipes", `import { spawn } from "node:child_process"; spawn(process.execPath, ["-e", "setTimeout(() => {}, 6000)"], { stdio: "inherit", detached: true }); process.exit(3);`, "exited"],
