@@ -4,9 +4,11 @@ import { client, field, type Get } from "../../scripts/github.ts";
 import { sha256 } from "../tuf/metadata.ts";
 import { manifestName, publisher, repository } from "./addresses.ts";
 import { type Feed, feedOf, type Manifest, manifestIn, numberOf, packagesIn, treeReader, trustIn } from "./feed.ts";
+import { problemsOf, type Stores, type StoresOf, storesAt, storesHere } from "./stores.ts";
 import { isHigher, isStopped, isVersion, publishedIn } from "./versions.ts";
 
 const bot = "github-actions[bot]";
+const checkout = path.join(import.meta.dir, "..", "..");
 const stopOf = (condition: boolean, message: string) => {
   if (condition) throw new Error(message);
 };
@@ -67,9 +69,12 @@ export const admitOffer = async (start: Start, version: string, yes: string, fil
   return accepted(files, version);
 };
 
-export const prepare = async (get: Get, version: string) => {
-  const other = (await publishedIn(get)).find((one) => !isHigher(version, one.version));
+export const prepare = async (get: Get, version: string, stores: Stores, storesOf: StoresOf) => {
+  const published = await publishedIn(get);
+  const other = published.find((one) => !isHigher(version, one.version));
   stopOf(other !== undefined, `${version} is not higher than ${other?.version}, which is released.`);
+  const problems = (await Promise.all(published.map(async (one) => problemsOf(stores, one.version, await storesOf(one.version))))).flat();
+  stopOf(problems.length > 0, `${version} cannot open the data of a released version. ${problems.join(" ")}`);
 };
 
 const offeredIn = async (served: string): Promise<Feed | undefined> => {
@@ -91,7 +96,7 @@ if (import.meta.main) {
     console.log(`manifest=${digest}\nversion=${manifest.version}\ncommit=${manifest.commit}\nserved=${numberOf(feed)}`);
   };
   try {
-    if (command === "prepare" && first !== undefined && rest.length === 1) await prepare(get, first);
+    if (command === "prepare" && first !== undefined && rest.length === 1) await prepare(get, first, await storesHere(checkout), storesAt(checkout));
     else if (command === "new" && first !== undefined && second !== undefined && third !== undefined && rest.length === 3) {
       await admit(first, (start) => admitNew(start, { run: input("RUN"), version: input("VERSION"), text: input("TEXT"), yes: input("YES") }, second, third));
     } else if (command === "offer" && first !== undefined && second !== undefined && rest.length === 2) await admit(first, (start) => admitOffer(start, input("OFFER"), input("YES"), second));
