@@ -77,8 +77,12 @@ const frames = (asked: { readonly served: string }, school: School) => {
 };
 
 describe("the address of the app", () => {
-  test.concurrent("comes back whole, and the program that owns its scheme never starts", async () => {
-    expect(await beside({})).toEqual(neverStarts("connected"));
+  test.concurrent("comes back whole, and the program that owns its scheme never starts while Chrome still runs", async () => {
+    const instrument: Case["instrument"] = (chrome) => ({
+      ...chrome,
+      call: (method, ...rest) => (method === "Fetch.fulfillRequest" || method === "Fetch.continueResponse" ? Effect.tap(chrome.call(method, ...rest), () => Effect.sleep(4_000)) : chrome.call(method, ...rest)),
+    });
+    expect(await beside({ instrument })).toEqual(neverStarts("connected"));
   });
 
   test.concurrent("with another scheme than the named one ends the attempt, and its program never starts", async () => {
