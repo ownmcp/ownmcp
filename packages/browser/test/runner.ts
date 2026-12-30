@@ -117,7 +117,7 @@ const sessionIn = (browser: Generation, type: string, origin: string) =>
 const crashes = (browser: Generation, session: string) =>
   Effect.andThen(
     browser.call("Inspector.enable", {}, session),
-    heardAfter(browser, session, Effect.timeoutOption(Effect.ignore(browser.call("Page.crash", {}, session)), Duration.millis(100)), "Inspector.targetCrashed", () => true, Duration.seconds(20)),
+    heardAfter(browser, session, Effect.timeoutOption(Effect.ignore(browser.call("Page.navigate", { url: "chrome://kill" }, session)), Duration.millis(100)), "Inspector.targetCrashed", () => true, Duration.seconds(20)),
   );
 
 describe("an author action in Chrome", () => {
