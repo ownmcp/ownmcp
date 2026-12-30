@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import { bridge, fetched, optionsOf, packagesOf, registryOf, type Release, releaseOf, statesOf, used } from "../../test/bridge/library.ts";
@@ -78,6 +78,12 @@ describe("the fetch of a bridge library", () => {
       });
     expect(await fetched(installation, next, { at })).toBe("disk");
     expect({ states: await statesOf(installation), used: await used(optionsOf(installation, old)) }).toEqual({ states: ["selected"], used: { version: "1.0.0", answer: 42 } });
+  }, 60_000);
+
+  test("selects nothing where the folder of the bridges is a link, because no use would accept it", async () => {
+    const installation = scratch("bridge");
+    symlinkSync(scratch("elsewhere"), path.join(installation, "bridges"), "junction");
+    expect({ fetched: await fetched(installation, old), states: await statesOf(installation), used: await used(optionsOf(installation, old)) }).toEqual({ fetched: "disk", states: [], used: "not fetched" });
   }, 60_000);
 
   for (const [halt, states, newLibrary] of [

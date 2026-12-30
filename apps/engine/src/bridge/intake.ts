@@ -3,7 +3,7 @@ import path from "node:path";
 import { Data, Duration, Effect, Exit } from "effect";
 import { lockedMembers } from "./fingerprint.ts";
 import { onDisk, type PublishStep, syncedFolder, writtenOnce } from "./generation.ts";
-import { type BridgeOptions, checkedTree, keptArchive } from "./loader.ts";
+import { type BridgeOptions, checkedInPlace, keptArchive } from "./loader.ts";
 import { npmRegistry, type Placement, placementsOf } from "./lock.ts";
 import type { Member } from "./tar.ts";
 
@@ -67,7 +67,7 @@ export const fetchLibrary = ({ generations, lock, target, registry = npmRegistry
     const folder = yield* generations.staging(id, placements);
     yield* Effect.gen(function* () {
       yield* staged(folder, tree, at("writing"));
-      yield* checkedTree(folder, placements);
+      yield* checkedInPlace(generations, folder, placements);
       yield* generations.publish(id, folder, at);
     }).pipe(Effect.mapError((cause) => new NotFetched({ reason: "disk", cause })), Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.ignore(onDisk(() => fs.rm(folder, { recursive: true, force: true }))))));
   });

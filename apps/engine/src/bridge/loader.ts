@@ -38,7 +38,7 @@ const entriesOf = async (root: string, folder = ""): Promise<readonly string[]> 
   return nested.flat();
 };
 
-export const checkedTree = (root: string, placements: readonly Placement[]): Effect.Effect<Library, Incompatible> =>
+const checkedTree = (root: string, placements: readonly Placement[]): Effect.Effect<Library, Incompatible> =>
   Effect.gen(function* () {
     const found = new Set(yield* Effect.tryPromise({ try: () => entriesOf(root), catch: unread }));
     const expected = new Set<string>();
@@ -67,6 +67,12 @@ export const checkedTree = (root: string, placements: readonly Placement[]): Eff
     return { root, wasm: wasm.flat() };
   });
 
+export const checkedInPlace = (generations: Generations, folder: string, placements: readonly Placement[]): Effect.Effect<Library, Incompatible> =>
+  Effect.gen(function* () {
+    const isInPlace = yield* Effect.mapError(generations.isInPlace(folder), ({ cause }) => unread(cause));
+    return yield* isInPlace ? checkedTree(folder, placements) : Effect.fail(incompatible("missing file"));
+  });
+
 export type BridgeOptions = { readonly generations: Generations; readonly lock: BridgeLock; readonly target: Target };
 
 export const loadLibrary = ({ generations, lock, target }: BridgeOptions, id: string): Effect.Effect<Library, Incompatible, Scope.Scope> =>
@@ -78,9 +84,7 @@ export const loadLibrary = ({ generations, lock, target }: BridgeOptions, id: st
       Effect.gen(function* () {
         const scope = yield* Scope.fork(outer);
         yield* Scope.provide(generations.lease(folder), scope);
-        const inPlace = Effect.mapError(generations.isInPlace(folder), ({ cause }) => unread(cause));
-        const checked = Effect.flatMap(inPlace, (isInPlace) => (isInPlace ? checkedTree(folder, placements) : Effect.fail(incompatible("missing file"))));
-        return yield* Effect.onError(checked, () => Scope.close(scope, Exit.void));
+        return yield* Effect.onError(checkedInPlace(generations, folder, placements), () => Scope.close(scope, Exit.void));
       });
     const [selected, previous] = yield* Effect.mapError(generations.candidates(id), () => incompatible("unreadable file"));
     if (selected === undefined) return yield* incompatible("not fetched");
