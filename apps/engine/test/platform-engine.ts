@@ -236,7 +236,7 @@ const shown = (part: unknown) => (part instanceof Error ? Cause.pretty(Cause.fai
 
 const lineOf = ({ message, cause }: Logger.Options<unknown>) => [...(Array.isArray(message) ? message : [message]).map(shown), ...(cause.reasons.length === 0 ? [] : [Cause.pretty(cause)])].join("\n");
 
-export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock, follow?: RecipeFollower, instead?: ShellControl, route?: RouteDriver, toolbox = productToolbox) => {
+export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock, follow?: RecipeFollower, instead?: ShellControl, route?: RouteDriver, toolbox = productToolbox, origin?: string) => {
   servesFrom(target, place.installation);
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const logs: Array<string> = [];
@@ -246,7 +246,7 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
     Effect.scoped(
       Effect.gen(function* () {
         const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => announced.resolve() });
-        const served = fencedDaemon(toolbox, place, { target, ...(wait === undefined ? {} : { wait }), ...(enrolment === undefined ? {} : { enrolment }), ...(follow === undefined ? {} : { follow }), ...(route === undefined ? {} : { route }) }).pipe(
+        const served = fencedDaemon(toolbox, place, { target, ...(wait === undefined ? {} : { wait }), ...(enrolment === undefined ? {} : { enrolment }), ...(follow === undefined ? {} : { follow }), ...(route === undefined ? {} : { route }), ...(origin === undefined ? {} : { origin }) }).pipe(
           Effect.provideService(SupervisorChannel, channel),
           Effect.provideService(ShellControl, instead ?? shell),
           Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), logger)),
