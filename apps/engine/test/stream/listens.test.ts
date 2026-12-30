@@ -1,0 +1,182 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { FeedHead, FeedRead, FeedSnapshot } from "@ownmcp.dev/contracts/feed";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
+import { preface } from "@ownmcp.dev/protocol/interface";
+import { Effect, Schema } from "effect";
+import { uriOfFeed } from "../../src/events/surface.ts";
+import { freshGrant, stdio, tailscale } from "../../src/profiles.ts";
+import { dial, Transport } from "../../src/transport.ts";
+import { requestLines, scratch } from "../harness.ts";
+import { fixtureSite, grantOver, installationServedAt, integration, json, type McpReply, seededSite } from "../platform-engine.ts";
+import { joinedIn } from "../registered-accounts.ts";
+import { closeRoutes, onEnd, post, raw, rpc, until } from "../tailscale-route/harness.ts";
+import { registrationOf, servedAt } from "../tailscale-route/served.ts";
+import { both, forBoth, type Who } from "./feeds.ts";
+
+afterEach(closeRoutes);
+
+type Fields = Readonly<Record<string, Schema.Json>>;
+
+type Listening = { readonly updates: () => ReadonlyArray<unknown>; readonly isOpen: () => boolean };
+
+type Assistant = {
+  readonly principal: Grant["principal"];
+  readonly ask: (method: string, params?: Fields, meta?: Fields) => Promise<McpReply>;
+  readonly listen: (...accounts: ReadonlyArray<string>) => Promise<Listening>;
+};
+
+const listenMethod = "subscriptions/listen";
+
+const acknowledged = "notifications/subscriptions/acknowledged";
+
+const updated = "notifications/resources/updated";
+
+const named = "io.modelcontextprotocol/subscriptionId";
+
+const uriOf = (account: string) => uriOfFeed({ integration, account });
+
+const subscribing = (accounts: ReadonlyArray<string>) => ({ notifications: { resourceSubscriptions: accounts.map(uriOf) } });
+
+const Message = Schema.Struct({ method: Schema.optionalKey(Schema.String), params: Schema.optionalKey(Schema.Unknown) });
+
+const messagesIn = (text: string) => text.split("\n").flatMap((line) => (line.startsWith("data: ") && line.endsWith("}") ? [Schema.decodeUnknownSync(Schema.fromJsonString(Message))(line.slice(6))] : []));
+
+const Update = Schema.Struct({ uri: Schema.String, _meta: Schema.Struct({ [named]: Schema.Union([Schema.String, Schema.Number]) }) });
+
+const updateIn = Schema.decodeUnknownSync(Update, { onExcessProperty: "error" });
+
+const engineWith = async (served: Parameters<typeof servedAt>[0], accounts: ReadonlyArray<string>) => {
+  const [account = ""] = accounts;
+  const engine = await servedAt({ ...served, accounts });
+  await engine.switchOn();
+  const { id, access } = await engine.signedIn();
+  const local = await engine.local();
+  let listens = 0;
+  const assistants: Record<Who, Assistant> = {
+    profile: {
+      principal: stdio("default"),
+      ask: (method, params = {}, _meta = {}) => local.request(method, { ...params, _meta }),
+      listen: async (...accounts) => {
+        listens += 1;
+        const [count, before] = [listens, local.told(updated).length];
+        void local.request(listenMethod, subscribing(accounts));
+        await until(() => local.told(acknowledged).length >= count);
+        return { updates: () => local.told(updated).slice(before).map(({ params }) => params), isOpen: () => true };
+      },
+    },
+    registration: {
+      principal: tailscale(registrationOf(id)),
+      ask: async (method, params = {}, _meta = {}) => (await rpc(post(engine.route(), method, { ...params, _meta }, { path: "/mcp", token: access, ...(typeof params["uri"] === "string" ? { headers: { "mcp-name": params["uri"] } } : {}) }))).body,
+      listen: async (...accounts) => {
+        const client = await raw(engine.route(), listenMethod, subscribing(accounts), { path: "/mcp", token: access });
+        await client.until(({ text }) => text.includes(acknowledged));
+        return { updates: () => messagesIn(client.state.text).flatMap(({ method, params }) => (method === updated ? [params] : [])), isOpen: () => !client.state.closed && !client.state.text.endsWith("0\r\n\r\n") };
+      },
+    },
+  };
+  const regrant = ({ principal }: Assistant, fields: Partial<Grant>) => grantOver(engine.target, { ...freshGrant(principal), ...fields }, accounts);
+  for (const assistant of Object.values(assistants)) await regrant(assistant, { selection: { kind: "allAccounts", defaultLevel: "readWrite" } });
+  await called(assistants.profile, "list_conversations", { account });
+  await called(assistants.profile, "list_messages", { account, conversation: "c-1" });
+  return { engine, access, assistants, regrant };
+};
+
+const seededEngine = () => {
+  const site = seededSite();
+  return engineWith({ executor: () => site.executor }, ["a", "b"]);
+};
+
+const joinedEngine = async () => {
+  const root = scratch("listens");
+  const [account = "", other = ""] = await joinedIn(root, 2);
+  const site = fixtureSite(({ operation, account }) => {
+    if (operation === "listConversations") return json(200, { account: { id: account }, items: [{ id: "c-1", title: "Pat" }], next: null, end: true, epoch: 1 });
+    if (operation !== "listMessages") return undefined;
+    return json(200, { account, messages: [{ id: "m-1", text: "Hi", sentAt: "2026-01-01T10:01:00.000Z", author: { id: "p-1", name: "Pat" }, direction: "in" }], next: null, end: true });
+  });
+  return { account, other, ...(await engineWith({ root, executor: () => site.executor }, [account, other])) };
+};
+
+const called = async ({ ask }: Assistant, name: string, input: Fields, meta?: Fields) => (await ask("tools/call", { name, arguments: input }, meta)).result?.["structuredContent"];
+
+const snapshotOf = async (assistant: Assistant) => Schema.decodeUnknownSync(FeedSnapshot)(await called(assistant, "ownmcp_feed_snapshot", { account: "a" }));
+
+const readOf = async (assistant: Assistant, after: string, meta?: Fields) => Schema.decodeUnknownSync(FeedRead)(await called(assistant, "ownmcp_event_read", { account: "a", after }, meta));
+
+const Contents = Schema.Struct({ contents: Schema.Tuple([Schema.Struct({ text: Schema.fromJsonString(FeedHead) })]) });
+
+const headOf = async ({ ask }: Assistant, meta: Fields) => Schema.decodeUnknownSync(Contents)((await ask("resources/read", { uri: uriOf("a") }, meta)).result).contents[0].text;
+
+const only = (account: string): Partial<Grant> => ({ selection: { kind: "namedAccounts" }, entries: [{ kind: "account", account, integration, level: "read", exceptions: [] }] });
+
+describe("a listen of an assistant on the feed of an account", () => {
+  test("hears of a change with the address and an id alone, and is caught up once a read names that id", async () => {
+    const { engine, assistants } = await seededEngine();
+    const observed = await forBoth(async (who) => {
+      const assistant = assistants[who];
+      const listening = await assistant.listen("a");
+      const idle = await assistant.listen("b");
+      await until(() => listening.updates().length > 0);
+      const { uri, _meta } = updateIn(listening.updates()[0]);
+      const { position } = await snapshotOf(assistant);
+      await readOf(assistant, position, _meta);
+      const { delivered, head } = await headOf(assistant, _meta);
+      return { uri, caughtUp: delivered === head, listening, idle, position };
+    });
+    const before = { profile: observed.profile.listening.updates().length, registration: observed.registration.listening.updates().length };
+    await called(assistants.profile, "list_messages", { account: "a", conversation: "c-2" });
+    const later = await forBoth(async (who) => {
+      const { listening, idle, uri, caughtUp, position } = observed[who];
+      await until(() => listening.updates().length > before[who]);
+      const grown = (await readOf(assistants[who], position)).items.length > 0;
+      return { uri, caughtUp, grown, others: idle.updates().filter((update) => updateIn(update).uri === uriOf("b")).length };
+    });
+    expect(later).toEqual(both({ uri: uriOf("a"), caughtUp: true, grown: true, others: 0 }));
+  }, 60_000);
+
+  test("is refused over the private network with 403 for an account outside the grant and for an unknown one alike, and with AccountPaused for a paused one", async () => {
+    const { engine, access, assistants, regrant, account, other } = await joinedEngine();
+    const refused = async (account: string) => {
+      const { status, body } = await rpc(post(engine.route(), listenMethod, subscribing([account]), { path: "/mcp", token: access }));
+      return { status, id: body.id, code: body.error.data.code };
+    };
+    await regrant(assistants.registration, only(account));
+    const [hidden, unknown] = [await refused(other), await refused("nobody")];
+    await engine.pause(account);
+    expect({ hidden, unknown, paused: await refused(account) }).toEqual({ hidden: { status: 403, id: 1, code: "grant_denied" }, unknown: hidden, paused: { status: 400, id: 1, code: "account_paused" } });
+  }, 60_000);
+
+  test("ends over the private network when its account is paused, stays open over stdio, and neither hears of the account after the answer", async () => {
+    const { engine, assistants, account } = await joinedEngine();
+    const listening = await forBoth((who) => assistants[who].listen(account));
+    for (const { updates } of Object.values(listening)) await until(() => updates().length > 0);
+    const answer = await engine.pause(account);
+    const before = { profile: listening.profile.updates().length, registration: listening.registration.updates().length };
+    await until(() => !listening.registration.isOpen());
+    await engine.time.later(31_000);
+    await assistants.profile.ask("tools/list");
+    expect({ answer, after: { profile: listening.profile.updates().length, registration: listening.registration.updates().length }, open: listening.profile.isOpen() }).toEqual({ answer: { account, state: "paused" }, after: before, open: true });
+  }, 60_000);
+
+  test("is refused as AssistantOutdated on a connection without a control link, like the two reads", async () => {
+    const { engine } = await seededEngine();
+    const duplex = await Effect.runPromise(dial(engine.target).pipe(Effect.provide(Transport.layer)));
+    onEnd(async () => duplex.destroy());
+    await duplex.write(preface("mcp", "default", installationServedAt(engine.target)));
+    let text = "";
+    void (async () => {
+      for await (const chunk of duplex.readable) text += new TextDecoder().decode(chunk);
+    })().catch(() => undefined);
+    const answers = () => text.split("\n").filter((line) => line.includes('"id":'));
+    const asked = [
+      [listenMethod, subscribing(["a"])],
+      ["tools/call", { name: "ownmcp_event_read", arguments: { account: "a", after: "x" } }],
+      ["tools/call", { name: "ownmcp_feed_snapshot", arguments: { account: "a" } }],
+    ] as const;
+    for (const [at, request] of asked.entries()) {
+      await duplex.write(new TextEncoder().encode(requestLines(request).replace(/"id":\d+/u, `"id":${100 + at}`)));
+      await until(() => answers().length > at);
+    }
+    expect(answers().map((line) => line.includes("AssistantOutdated"))).toEqual([true, true, true]);
+  }, 60_000);
+});

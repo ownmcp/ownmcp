@@ -2,7 +2,7 @@ import type { ActionName, Input } from "@ownmcp.dev/actions/registry";
 import type { Grant, Level, Principal, Registration } from "@ownmcp.dev/contracts/grant";
 import type { Executor } from "@ownmcp.dev/core/executor";
 import type { Registry } from "@ownmcp.dev/front/server";
-import { Context, Effect, Exit, Schema, Scope } from "effect";
+import { Context, Effect, Exit, Schema, Scope, SubscriptionRef } from "effect";
 import { expect } from "bun:test";
 import type { OpenRoute, RouteDriver } from "../../src/daemon.ts";
 import { AuthorityGate } from "../../src/gate.ts";
@@ -77,8 +77,9 @@ export const servedAt = async ({ root, fixture = {}, time = moving(), accounts =
     await time.later(ms);
   };
   const target = testEndpoint(scratch("served-endpoint"));
+  const source = sourceWith(accounts.map((account) => enrolled(account)));
   const { driver, ready } = drivenRoute();
-  const daemon = runDaemon(platformAt(data, fixture).place, target, undefined, enrolmentOf(sourceWith(accounts.map((account) => enrolled(account))), lease), time.clock, undefined, undefined, driver, toolbox);
+  const daemon = runDaemon(platformAt(data, fixture).place, target, undefined, enrolmentOf(source, lease), time.clock, undefined, undefined, driver, toolbox);
   let stopping: ReturnType<typeof daemon.stop> | undefined;
   const stop = () => (stopping ??= daemon.stop());
   onEnd(async () => void (await stop()));
@@ -99,6 +100,10 @@ export const servedAt = async ({ root, fixture = {}, time = moving(), accounts =
     return opened;
   };
   const use = (opened: Opened) => void (current = opened);
+  const pause = async (account: string) => {
+    await Effect.runPromise(SubscriptionRef.set(source, accounts.map((each) => enrolled(each, each === account))));
+    return await action("account pause", { account });
+  };
   const action = <Name extends ActionName>(name: Name, input: Input<Name>) => callAction(target, name, input);
   const sentWith = (token: string) => ({ path: "/mcp", token });
   const rebind = (bound: Owner) => Effect.runPromise(store.bind(bindingOf(bound)));
@@ -107,7 +112,7 @@ export const servedAt = async ({ root, fixture = {}, time = moving(), accounts =
   const listening = (token: string) => listen(route(), "A", sentWith(token));
   const toolsOf = async (token: string): Promise<ReadonlyArray<string>> => (await rpc(post(route(), "tools/list", {}, sentWith(token)))).body.result.tools.map(({ name }: { readonly name: string }) => name).sort();
   const registriesOf = (clientId: string) => route().listener.registrations().filter((held) => held.clientId === clientId).length;
-  return { root: data, target, site, time: { clock: time.clock, later }, store, authority, logs: daemon.logs, stop, switchOn, use, rebind, route, action, called, calling, listening, toolsOf, registriesOf, local: (profile = "default") => mcpAt(target, profile), ...signInOver(() => route().port) };
+  return { root: data, target, site, time: { clock: time.clock, later }, store, authority, logs: daemon.logs, stop, switchOn, use, rebind, route, action, pause, called, calling, listening, toolsOf, registriesOf, local: (profile = "default") => mcpAt(target, profile), ...signInOver(() => route().port) };
 };
 
 export const routeOpenedBeside = async () => {

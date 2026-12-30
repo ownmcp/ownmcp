@@ -2,7 +2,7 @@ import type { Principal } from "@ownmcp.dev/contracts/grant";
 import { Context, Deferred, Effect } from "effect";
 import { keyOf } from "./grant-generation.ts";
 
-type Side = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+export type Side = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
 export type AuthorityGate = {
   readonly holding: (principal: Principal) => Side;
