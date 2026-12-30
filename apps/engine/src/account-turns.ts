@@ -77,7 +77,7 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
         const reopened = Effect.sync(() => {
           turn.closed = false;
         });
-        const leaving = Effect.andThen(Effect.timeoutOption(turn.quiet.await, leaveWithin), retire(account)).pipe(Effect.tapError(() => reopened), Effect.andThen(reopened));
+        const leaving = Effect.andThen(Effect.timeoutOption(turn.quiet.await, leaveWithin), retire(account)).pipe(Effect.ensuring(reopened));
         const work = Effect.tap(Effect.uninterruptible(marked(account, turn, "Disconnect")), (step) => (step._tag === "Moved" || step._tag === "Unchanged" ? leaving : Effect.void));
         return Effect.flatMap(fork(turn.changing.withPermit(Effect.andThen(permitted, work))), Fiber.join);
       }),
