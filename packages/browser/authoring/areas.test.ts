@@ -10,7 +10,7 @@ import { makeMarks } from "./marks.ts";
 import type { NoPicture } from "./no-picture.ts";
 import type { Page } from "./page.ts";
 import { makeRedacted } from "./snapshot.ts";
-import { viewOf } from "./view.ts";
+import { type Box, viewOf } from "./view.ts";
 
 type Written<A> = { -readonly [K in keyof A]: Written<A[K]> };
 
@@ -31,23 +31,24 @@ const recorded = (): Written<Record<"one" | "two" | "moved", Recorded>> =>
 
 const custodian = memoryCustodian("accounts", [{ value: pictureSecret, identified: true }]);
 
-const agreeing = ({ metrics, snapshot }: Answers): Effect.Effect<Page, NoPicture> =>
-  Effect.gen(function* () {
-    const [drawn] = yield* documentsOf(snapshot, yield* viewOf(metrics));
-    const places = new Map(drawn?.laid.map(({ node, box, text, lines }) => [drawn.identity(node), text === undefined ? [box] : lines]));
-    return { names: Effect.succeed({ names: [], isBehind: false }), textsOf: () => Effect.succeed([]), placesOf: (nodes) => Effect.succeed(nodes.map(({ node }) => places.get(node) ?? [])), withoutPseudo: () => Effect.void };
-  });
-
 interface Given {
   readonly comparison?: Comparison;
   readonly given?: Custodian;
   readonly page?: Partial<Page>;
+  readonly textsAt?: (lines: ReadonlyArray<Box>) => ReadonlyArray<Box>;
 }
 
-const read = (answers: Answers, { comparison, given = custodian, page: other }: Given = {}) =>
+const agreeing = ({ metrics, snapshot }: Answers, textsAt: Given["textsAt"] = (lines) => lines): Effect.Effect<Page, NoPicture> =>
+  Effect.gen(function* () {
+    const [drawn] = yield* documentsOf(snapshot, yield* viewOf(metrics));
+    const places = new Map(drawn?.laid.map(({ node, box, text, lines }) => [drawn.identity(node), text === undefined ? [box] : textsAt(lines)]));
+    return { names: Effect.succeed({ names: [], isBehind: false }), textsOf: () => Effect.succeed([]), placesOf: (nodes) => Effect.succeed(nodes.map(({ node }) => places.get(node) ?? [])), withoutPseudo: () => Effect.void };
+  });
+
+const read = (answers: Answers, { comparison, given = custodian, page: other, textsAt }: Given = {}) =>
   Effect.gen(function* () {
     const { page } = yield* makeRedacted({ required: ["accounts"], custodians: Effect.succeed([custodian]), marks: makeMarks("s") });
-    return yield* readingOf(answers, { comparison: comparison ?? (yield* establish(["accounts"], [given])), page }, { ...(yield* agreeing(answers)), ...other });
+    return yield* readingOf(answers, { comparison: comparison ?? (yield* establish(["accounts"], [given])), page }, { ...(yield* agreeing(answers, textsAt)), ...other });
   });
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
@@ -68,6 +69,13 @@ describe("the areas of a recorded page", () => {
     expect([one.length === two.length, far]).toEqual([true, []]);
   });
 
+  test("reach past the lines of a text by a tenth of their height", async () => {
+    const answers = recorded().one;
+    const [area] = (await run(read(answers))).areas;
+    const lines = answers.snapshot.documents[0]?.textBoxes.bounds.map(([, , , height = 0]) => height) ?? [];
+    expect(lines.some((height) => Math.abs((area?.height ?? 0) - 1.2 * height) < 0.01)).toBe(true);
+  });
+
   test("cover the whole way of the photo when it moves between two readings", async () => {
     const { two, moved } = recorded();
     const way = areasOver(await run(read(two)), await run(read(moved)))?.filter(({ reason }) => reason === "picture").at(-1);
@@ -83,9 +91,14 @@ describe("a page without areas", () => {
     expect(await refusal(recorded().one, given)).toMatchObject({ _tag: "NoPicture", reason: "comparison" });
   });
 
+  test.each<[string, NonNullable<Given["textsAt"]>]>([
+    ["elsewhere", (lines) => lines.map((line) => ({ ...line, x: line.x + 300 }))],
+    ["nowhere", () => []],
+  ])("says place when the page draws its texts %s", async (_, textsAt) => {
+    expect(await refusal(recorded().one, { textsAt })).toMatchObject({ _tag: "NoPicture", reason: "place" });
+  });
+
   test.each<[string, Partial<Page>]>([
-    ["place", { placesOf: (nodes) => Effect.succeed(nodes.map(() => [{ x: 400, y: 60, width: 200, height: 22 }])) }],
-    ["place", { placesOf: (nodes) => Effect.succeed(nodes.map(() => [])) }],
     ["name", { names: Effect.succeed({ names: ["Password: correcthorse"], isBehind: false }), textsOf: () => Effect.succeed([[{ data: "Password:", boxes: [] }]]) }],
     ["size", { names: Effect.succeed({ names: ["words ".repeat(20_000).trim()], isBehind: false }) }],
     ["failed", { placesOf: () => Effect.die(new Error("The page is gone.")) }],
