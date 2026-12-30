@@ -32,6 +32,7 @@ import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { Occupied } from "./busy.ts";
 import { ownTest } from "./clients/programs.ts";
+import { Companions } from "./companion.ts";
 import { FeedUpdatesOnStdio, makePairs, type Paired, UpToDate, upToDate } from "./control-link.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Carrier as Delivery, CurrentCarrier, EventAuthority } from "./events/authority.ts";
@@ -483,7 +484,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         yield* ended;
       });
 
-    const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Pick<Routed, "profile" | "installation">, paired: Paired) =>
+    const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Extract<Routed, { readonly route: "mcp" | "rpc" }>, paired: Paired) =>
       Effect.gen(function* () {
         const session = yield* sessions.open(duplex);
         const log = Effect.runForkWith(yield* Effect.context<never>());
@@ -511,10 +512,18 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           if (yield* Deferred.isDone(stopping)) return duplex.destroy();
           const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
           if (Option.isNone(routed)) return duplex.destroy();
-          const { route, readable, fence } = routed.value;
-          if (route === "fence") return yield* pairs.control(fence, { ...duplex, readable }, Deferred.await(stopping));
-          if (route === "mcp") return yield* during(serveMcp({ ...duplex, readable }, routed.value, yield* pairs.data(fence)));
-          yield* serveRpcUntilStop({ ...duplex, readable });
+          const { readable } = routed.value;
+          const continued = { ...duplex, readable };
+          switch (routed.value.route) {
+            case "fence":
+              return yield* pairs.control(routed.value.fence, continued, Deferred.await(stopping));
+            case "mcp":
+              return yield* during(serveMcp(continued, routed.value, yield* pairs.data(routed.value.fence)));
+            case "companion":
+              return yield* (yield* Companions).take(continued, routed.value.origin);
+            case "rpc":
+              return yield* serveRpcUntilStop(continued);
+          }
         }),
       );
 
