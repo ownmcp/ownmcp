@@ -4,13 +4,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { Duration, Effect, Exit, Result, Scope } from "effect";
+import { Duration, Effect, Exit, PubSub, Result, Schema, Scope } from "effect";
 import { locate } from "../locator.ts";
 import { processTable } from "../processes.ts";
 import type { Layout } from "../profile.ts";
-import { generation, stopSteps } from "../supervisor.ts";
+import { type Generation, generation, stopSteps } from "../supervisor.ts";
 import { foreground } from "./foreground.ts";
 import { suspend, suspended } from "./hold.ts";
+import { echo, largeNames, largePageNames, largePages, larges, largeText } from "./large.ts";
 import { removeOnceReleased } from "./removal.ts";
 import { alive, holders, run, withData } from "./support.ts";
 
@@ -488,10 +489,102 @@ describe("the installed Google Chrome Stable", () => {
     });
   }, 120_000);
 
-  test("a reply frame over the budget fails the generation, and no process of the profile remains", async () => {
+  const mebibyte = 1024 * 1024;
+
+  const Created = Schema.decodeUnknownEffect(Schema.Struct({ targetId: Schema.String }));
+  const Attached = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String }));
+  const Evaluated = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value: Schema.Unknown }) }));
+
+  const tabAt = (chrome: Generation, host: string) =>
+    Effect.gen(function* () {
+      const { targetId } = yield* Effect.flatMap(chrome.call("Target.createTarget", { url: `http://${host}/`, background: true }), Created);
+      const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Attached);
+      const evaluate = (expression: string) =>
+        Effect.map(Effect.flatMap(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId, Duration.seconds(30)), Evaluated), ({ result }) => result.value);
+      while ((yield* evaluate(`document.readyState === "complete" && location.host === ${JSON.stringify(host)}`)) !== true) yield* Effect.sleep(Duration.millis(50));
+      return { sessionId, evaluate };
+    });
+
+  const twoTabs = <A, E>(use: (chrome: Generation, tab: Effect.Success<ReturnType<typeof tabAt>>, other: Effect.Success<ReturnType<typeof tabAt>>, host: string) => Effect.Effect<A, E, Scope.Scope>, budget?: number) =>
+    withData((_data, layout) =>
+      run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* echo;
+            const chrome = yield* generation({ executable, layout, admission: Effect.void, ...(budget === undefined ? {} : { budget }) });
+            return yield* use(chrome, yield* tabAt(chrome, host), yield* tabAt(chrome, host), host);
+          }),
+        ),
+      ).then(async (seen) => ({ seen, left: await holders(layout) })),
+    );
+
+  test.each(largeNames)("%s of a page is skipped with a mark, and another tab answers", async (name) => {
+    const { methods, script } = larges[name];
+    const { seen } = await twoTabs((chrome, tab, other, host) =>
+      Effect.gen(function* () {
+        const events = yield* chrome.events;
+        yield* chrome.call("Network.enable", {}, tab.sessionId);
+        const done = yield* tab.evaluate(script(host));
+        const answered = yield* other.evaluate("1 + 1");
+        const marks = (yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY)).flatMap(({ method, sessionId, skipped }) => (skipped === true ? [[method, sessionId === tab.sessionId]] : []));
+        return { done, answered, marks };
+      }),
+    );
+    expect(seen).toEqual({ done: true, answered: 2, marks: methods.map((method) => [method, true]) });
+  }, 120_000);
+
+  test.each(largePageNames)("%s is skipped with a mark, and another tab answers", async (name) => {
+    const { methods, script } = largePages[name];
+    const { seen } = await twoTabs((chrome, tab, other) =>
+      Effect.gen(function* () {
+        const events = yield* chrome.events;
+        yield* chrome.call("Page.enable", {}, tab.sessionId);
+        yield* tab.evaluate(script);
+        const answers = [yield* tab.evaluate("1 + 1"), yield* other.evaluate("1 + 1")];
+        const marks = (yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY)).flatMap(({ method, sessionId, skipped }) => (skipped === true ? [[method, sessionId === tab.sessionId]] : []));
+        return { answers, marks };
+      }),
+    );
+    expect(seen).toEqual({ answers: [2, 2], marks: methods.map((method) => [method, true]) });
+  }, 120_000);
+
+  test("an answer over the budget fails its own call alone, and the open call of another tab gets its answer", async () => {
+    const { seen } = await twoTabs((_chrome, tab, other) =>
+      Effect.gen(function* () {
+        const [open, failed] = yield* Effect.all(
+          [
+            other.evaluate("new Promise((resolve) => { globalThis.release = resolve; })"),
+            Effect.gen(function* () {
+              while ((yield* other.evaluate(`typeof globalThis.release === "function"`)) !== true) yield* Effect.sleep(Duration.millis(20));
+              const failure = yield* Effect.flip(tab.evaluate(largeText));
+              yield* other.evaluate("void release(7)").pipe(Effect.ignore);
+              return failure._tag;
+            }),
+          ],
+          { concurrency: 2 },
+        );
+        return { open, failed, after: yield* tab.evaluate("1 + 1") };
+      }),
+    );
+    expect(seen).toEqual({ open: 7, failed: "AnswerTooLarge", after: 2 });
+  }, 120_000);
+
+  test("a target event over the budget ends the generation, and no process of the profile remains", async () => {
+    const ended = await twoTabs((chrome, tab) =>
+      Effect.gen(function* () {
+        yield* chrome.call("Target.setDiscoverTargets", { discover: true });
+        yield* Effect.ignore(tab.evaluate(`history.pushState(0, "", "/#" + "x".repeat(${1.5 * mebibyte}))`));
+        return (yield* chrome.ended)._tag;
+      }),
+      mebibyte,
+    );
+    expect(ended).toEqual({ seen: "FrameTooLarge", left: [] });
+  }, 120_000);
+
+  test("a first answer over the budget fails the start, and no process of the profile remains", async () => {
     await withData(async (_data, layout) => {
       const exit = await run(Effect.exit(Effect.scoped(generation({ executable, layout, admission: Effect.void, budget: 64 }))));
-      expect({ failure: Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "none", left: await holders(layout) }).toEqual({ failure: expect.stringContaining("FrameTooLarge"), left: [] });
+      expect({ failure: Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "none", left: await holders(layout) }).toEqual({ failure: expect.stringContaining("AnswerTooLarge"), left: [] });
     });
   }, 60_000);
 });
