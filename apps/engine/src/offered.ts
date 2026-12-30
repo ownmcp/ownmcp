@@ -1,6 +1,7 @@
 import type { IntegrationAction, IntegrationList } from "@ownmcp.dev/contracts/grant";
 import { type Binding, type Dispatcher, makeSession } from "@ownmcp.dev/core/dispatcher";
 import type { CurrentTool } from "@ownmcp.dev/core/grant";
+import type { ReadOperation } from "@ownmcp.dev/core/kernel";
 import { said } from "@ownmcp.dev/core/log";
 import type { ExecutorLease } from "@ownmcp.dev/core/executor";
 import { type CompiledTools, compileRecipe } from "@ownmcp.dev/core/recipe";
@@ -13,7 +14,11 @@ import type { AccountLease } from "./dispatch.ts";
 import type { RecipeLimits } from "./settings.ts";
 import { type RefusedView, viewsOf, withView } from "./views.ts";
 
-export type DispatcherFor = (provider: Provider, enrolled: Enrolled) => Effect.Effect<Dispatcher>;
+export type WriteAt = { readonly tool: string; readonly account: string; readonly attempt: string };
+
+export type ProviderDispatcher = Dispatcher & { readonly lookUp: (tool: string, lookup: ReadOperation) => ReturnType<Dispatcher["dispatch"]> };
+
+export type DispatcherFor = (provider: Provider, enrolled: Enrolled) => Effect.Effect<ProviderDispatcher>;
 
 type Opened = ReturnType<typeof makeSession>;
 
@@ -25,6 +30,7 @@ export type Provider = {
   readonly limits: RecipeLimits;
   readonly tools: ReadonlyArray<CurrentTool>;
   readonly offer: (device: string) => Result.Result<ReadonlyArray<ToolDefinition>, string>;
+  readonly lookup?: (write: WriteAt) => ReadOperation | undefined;
   readonly session: (device: string, ...opened: Parameters<typeof makeSession>) => Effect.Effect<DispatcherFor, Effect.Error<Opened>, Effect.Services<Opened>>;
   readonly leaseOf: (browser: Pick<AccountLease["Service"], "leaseOf">, account: string) => ExecutorLease["Service"];
   readonly withView: (definition: ToolDefinition) => ToolDefinition;
@@ -58,6 +64,8 @@ const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
 
 const recipeBehind = new WeakMap<Provider, CompiledRecipe>();
 
+const lookUp: ProviderDispatcher["lookUp"] = (tool) => Effect.die(new Error(`A recipe looks up no write of ${tool}.`));
+
 const recipeSession: Provider["session"] = (device, ...opened) =>
   Effect.map(makeSession(...opened), (dispatcherOf) => {
     const kept = new WeakMap<Provider, { readonly signedIn: string; readonly bindings: ToolBindings }>();
@@ -67,10 +75,10 @@ const recipeSession: Provider["session"] = (device, ...opened) =>
         if (recipe === undefined) return yield* Effect.die(new Error(`The session of ${enrolled.account} runs recipes, and ${provider.id} is none.`));
         const signedIn = JSON.stringify(enrolled.bindings);
         const known = kept.get(provider);
-        if (known?.signedIn === signedIn) return dispatcherOf<never>(known.bindings);
+        if (known?.signedIn === signedIn) return { ...dispatcherOf<never>(known.bindings), lookUp };
         const bindings = yield* boundFor(enrolled, recipe, device);
         kept.set(provider, { signedIn, bindings });
-        return dispatcherOf<never>(bindings);
+        return { ...dispatcherOf<never>(bindings), lookUp };
       });
   });
 
