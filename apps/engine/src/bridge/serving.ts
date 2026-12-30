@@ -5,6 +5,7 @@ import { KeyUnread, type SessionStore, type SessionStoreError } from "@ownmcp.de
 import { Cause, Deferred, Duration, Effect, Fiber, FiberSet, Latch, Option, Schema, Semaphore, Stream } from "effect";
 import { ChatError } from "effect/chat";
 import { type CallFailure, type Offers, type Operation, operations } from "./calls.ts";
+import { eventFrames } from "./event-frames.ts";
 import { decoded, failed, notSent } from "./failures.ts";
 import { makeFlow } from "./flow.ts";
 import { limits } from "./limits.ts";
@@ -88,12 +89,11 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
 
     const roomFor = (size: number): Effect.Effect<void> => Effect.suspend(() => (hasRoom(size) ? Effect.void : Effect.andThen(freed.await, roomFor(size))));
 
-    const report = (event: BridgeEvent) =>
+    const leaves = (frame: Uint8Array, isHealth: boolean) =>
       Effect.suspend(() => {
         seen += 1;
-        const frame = workerFrame({ _tag: "Event", event });
         const leave = Effect.sync(() => write(frame));
-        if (event._tag === "Health") return leave;
+        if (isHealth) return leave;
         noEventWaits.closeUnsafe();
         return roomFor(frame.length).pipe(
           Effect.andThen(Effect.sync(() => void unconfirmed.push(frame.length))),
@@ -101,6 +101,8 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
           Effect.ensuring(Effect.sync(() => void noEventWaits.openUnsafe())),
         );
       });
+
+    const report = (event: BridgeEvent) => Effect.suspend(() => Effect.forEach(eventFrames(event), (frame) => leaves(frame, event._tag === "Health"), { discard: true }));
 
     const eventsSent = (left = limits.settleMillis): Effect.Effect<void> =>
       Effect.flatMap(noEventWaits.await, () => {
