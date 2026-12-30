@@ -1,0 +1,316 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { inflateSync } from "node:zlib";
+import { establish, memoryCustodian } from "@ownmcp.dev/core/redact";
+import { BunServices } from "@effect/platform-bun";
+import { FixtureSite, layerWith, pictureBodies, pictureSecret } from "@ownmcp.dev/fixture-site";
+import { Effect, Exit, Layer, ManagedRuntime, Option, Schema, Scope } from "effect";
+import { type Area, areasOver, readingOf } from "../authoring/areas.ts";
+import { bind, worldOf } from "../authoring/binding.ts";
+import { snapshotAsked } from "../authoring/drawn.ts";
+import { makeMarks } from "../authoring/marks.ts";
+import type { Compared } from "../authoring/matching.ts";
+import { type MaskedPicture, maskedPicture } from "../authoring/pixels.ts";
+import { type Copied, makeRedacted, structureOf } from "../authoring/snapshot.ts";
+import { type Box, clipOf, type View } from "../authoring/view.ts";
+import { locate } from "../locator.ts";
+import { legacyLayout } from "../profile.ts";
+import { generation } from "../supervisor.ts";
+import { data, opened, printSamplesAtTheEnd } from "./chrome.ts";
+
+printSamplesAtTheEnd();
+
+interface Screen {
+  readonly scale?: number;
+  readonly zoom?: number;
+}
+
+const isWindows = process.platform === "win32";
+
+const screens: ReadonlyArray<Screen> = isWindows ? [{}] : [{ scale: 1 }, { scale: 2 }];
+
+const zoomLevel = (zoom: number) => Math.log(zoom) / Math.log(1.2);
+
+const startedOn = ({ scale, zoom }: Screen) =>
+  Effect.gen(function* () {
+    const directory = yield* data;
+    const layout = legacyLayout(directory);
+    const given = process.env["OWNMCP_TEST_CHROME"];
+    const { executable } = given === undefined ? yield* locate : { executable: given };
+    const scaled = path.join(directory, "scaled-chrome");
+    if (scale !== undefined) writeFileSync(scaled, `#!/bin/sh\nexec "${executable}" --force-device-scale-factor=${scale} "$@"\n`, { mode: 0o755 });
+    if (zoom !== undefined) {
+      mkdirSync(path.join(layout.profile, "Default"), { recursive: true });
+      writeFileSync(path.join(layout.profile, "Default", "Preferences"), JSON.stringify({ partition: { default_zoom_level: { x: zoomLevel(zoom) } } }));
+    }
+    return yield* generation({ executable: scale === undefined ? executable : scaled, layout, admission: Effect.void });
+  });
+
+const comparing: Effect.Effect<Compared> = Effect.gen(function* () {
+  const custodian = memoryCustodian("accounts", [{ value: pictureSecret, identified: true }]);
+  const { page } = yield* makeRedacted({ required: ["accounts"], custodians: Effect.succeed([custodian]), marks: makeMarks("s") });
+  return { comparison: yield* establish(["accounts"], [custodian]), page };
+});
+
+const Shot = Schema.decodeUnknownEffect(Schema.Struct({ data: Schema.String }));
+
+const written: Copied = (text) => Effect.succeed(text);
+
+const looking = (screen: Screen) =>
+  Effect.gen(function* () {
+    const site = yield* FixtureSite;
+    const browser = yield* startedOn(screen);
+    const page = yield* opened(browser, site.origin);
+    const compared = yield* comparing;
+    const call = (method: string, params: object = {}) => browser.call(method, params, page.sessionId);
+    const named = (copied: Copied) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const bound = yield* bind({ generation: browser, current: Effect.succeed(Option.some(browser)), target: page.targetId, origin: site.origin });
+          return (yield* structureOf(yield* worldOf(bound), copied))?.elements.map(({ name = "" }) => name) ?? [];
+        }),
+      );
+    return {
+      call,
+      page,
+      show: (name: string) =>
+        Effect.gen(function* () {
+          yield* page.evaluate(`location.href = ${JSON.stringify(`/picture/${name}`)}`);
+          yield* page.until(`location.pathname === ${JSON.stringify(`/picture/${name}`)} && document.readyState === "complete"`);
+        }),
+      hidden: Effect.gen(function* () {
+        const [names, copies] = [yield* named(written), yield* named(compared.page)];
+        return names.filter((name, index) => name !== copies[index]);
+      }),
+      read: Effect.gen(function* () {
+        const metrics = yield* call("Page.getLayoutMetrics");
+        return yield* readingOf({ metrics, snapshot: yield* call("DOMSnapshot.captureSnapshot", snapshotAsked) }, compared);
+      }),
+      shoot: (view: View) => Effect.map(Effect.flatMap(call("Page.captureScreenshot", { format: "png", clip: clipOf(view) }), Shot), (shot) => shot.data),
+    };
+  });
+
+type Looking = Effect.Success<ReturnType<typeof looking>>;
+
+const hookWithin = 60_000;
+
+const sharedChrome = (screen: Screen) => {
+  const runtime = ManagedRuntime.make(Layer.mergeAll(BunServices.layer, layerWith({})));
+  const scope = Scope.makeUnsafe();
+  let shared: Looking | undefined;
+  beforeAll(async () => {
+    shared = await runtime.runPromise(Scope.provide(looking(screen), scope));
+  }, hookWithin);
+  afterAll(async () => {
+    await runtime.runPromise(Scope.close(scope, Exit.void));
+    await runtime.dispose();
+  }, hookWithin);
+  return <A, E>(use: (shared: Looking) => Effect.Effect<A, E>) => (shared === undefined ? Promise.reject(new Error("Chrome did not start.")) : runtime.runPromise(use(shared)));
+};
+
+const strong = 60;
+
+type Pixel = readonly [red: number, green: number, blue: number];
+
+const pixelsOf = ({ png, width, height }: MaskedPicture) => {
+  const body = Buffer.from(png);
+  const [channels, length] = [body[25] === 6 ? 4 : 3, body.readUInt32BE(33)];
+  const rows = inflateSync(body.subarray(41, 41 + length));
+  const pixel = (x: number, y: number): Pixel => {
+    const from = y * (width * channels + 1) + 1 + x * channels;
+    return [rows[from] ?? 0, rows[from + 1] ?? 0, rows[from + 2] ?? 0];
+  };
+  let [red, green, blue] = [0, 0, 0];
+  for (let row = 0; row < height; row += 1)
+    for (let at = row * (width * channels + 1) + 1, end = at + width * channels; at < end; at += channels) {
+      const [one, two, three] = [rows[at] ?? 0, rows[at + 1] ?? 0, rows[at + 2] ?? 0];
+      if (one - Math.max(two, three) > strong) red += 1;
+      else if (two - Math.max(one, three) > strong) green += 1;
+      else if (three - Math.max(one, two) > strong) blue += 1;
+    }
+  return { pixel, red, green, blue };
+};
+
+interface Seen {
+  readonly name: string;
+  readonly verdict: string;
+  readonly hides: boolean;
+  readonly open: number;
+}
+
+const seenOf = ({ show, hidden, read, shoot }: Looking, name: string) =>
+  Effect.gen(function* () {
+    yield* show(name);
+    const hides = (yield* hidden).length > 0;
+    return yield* Effect.gen(function* () {
+      const reading = yield* read;
+      const shot = yield* shoot(reading.view);
+      const [before, after] = [pixelsOf(yield* maskedPicture(shot, reading.view, [])), pixelsOf(yield* maskedPicture(shot, reading.view, reading.areas))];
+      const drawn = Math.max(before.red, before.blue);
+      const verdict = drawn === 0 ? "nothing was drawn" : after.green === 0 ? "the control is hidden" : after.red > 0 ? `${after.red} of ${before.red} pixels open` : after.blue > 0 ? "kept" : "masked";
+      return { name, verdict, hides, open: after.red } satisfies Seen;
+    }).pipe(Effect.catchTag("NoPicture", ({ reason }) => Effect.succeed<Seen>({ name, verdict: `no picture: ${reason}`, hides, open: 0 })));
+  });
+
+const verdictsOf = (seen: ReadonlyArray<Seen>) => Object.fromEntries(seen.map(({ name, verdict }) => [name, verdict]));
+
+const openOf = (seen: ReadonlyArray<Seen>) => seen.filter(({ hides, open }) => hides && open > 0).map(({ name }) => name);
+
+const each = (names: object, verdict: string) => Object.fromEntries(Object.keys(names).map((name) => [name, verdict]));
+
+const boxOn = ({ page }: Looking, selector: string) =>
+  Effect.flatMap(
+    page.evaluate(`(({ x, y, width, height }) => ({ x: x - visualViewport.offsetLeft, y: y - visualViewport.offsetTop, width, height }))(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`),
+    Schema.decodeUnknownEffect(Schema.Struct({ x: Schema.Number, y: Schema.Number, width: Schema.Number, height: Schema.Number })),
+  );
+
+const coloursIn = (picture: MaskedPicture, view: View, { x, y, width, height }: Box) => {
+  const [scale, { pixel }, colours] = [picture.width / view.width, pixelsOf(picture), new Set<string>()];
+  for (let row = Math.ceil(y * scale); row < (y + height) * scale - 1; row += 1) for (let column = Math.ceil(x * scale); column < (x + width) * scale - 1; column += 1) colours.add(pixel(column, row).join(" "));
+  return [...colours];
+};
+
+const plain = "128 128 128";
+
+const grown = ({ x, y, width, height }: Box, by: number): Box => ({ x: x - by, y: y - by, width: width + 2 * by, height: height + 2 * by });
+
+const placed = (looked: Looking, name: string, prepare: Effect.Effect<unknown, unknown>) =>
+  Effect.gen(function* () {
+    yield* looked.show(name);
+    yield* prepare;
+    const reading = yield* looked.read;
+    const shot = yield* looked.shoot(reading.view);
+    const picture = yield* maskedPicture(shot, reading.view, reading.areas);
+    const box = yield* boxOn(looked, "b");
+    const isInside = box.x > 0 && box.y > 0 && box.x + box.width < reading.view.width && box.y + box.height < reading.view.height;
+    return { isInside, isDrawn: pixelsOf(yield* maskedPicture(shot, reading.view, [])).red > 0, colours: coloursIn(picture, reading.view, grown(box, 1.5)), open: pixelsOf(picture).red };
+  });
+
+const covered = { isInside: true, isDrawn: true, colours: [plain], open: 0 };
+
+const hiddenTexts: ReadonlyArray<string> = [];
+
+for (const screen of screens)
+  describe(`a picture on a screen of ${screen.scale ?? "its own scale"}`, () => {
+    const onChrome = sharedChrome(screen);
+
+    const seenIn = (names: object) => onChrome((looked) => Effect.forEach(Object.keys(names), (name) => seenOf(looked, name)));
+
+    test("shows the control and one plain colour in place of the credential, with 2 pixels around it", async () => {
+      const seen = await onChrome((looked) =>
+        Effect.gen(function* () {
+          yield* looked.show("plain");
+          const reading = yield* looked.read;
+          const picture = yield* maskedPicture(yield* looked.shoot(reading.view), reading.view, reading.areas);
+          const [credential, control] = [yield* boxOn(looked, "b"), yield* boxOn(looked, "#control")];
+          return { reasons: reading.areas.map(({ reason }) => reason), credential: coloursIn(picture, reading.view, grown(credential, 1.5)), control: coloursIn(picture, reading.view, grown(control, -1)) };
+        }),
+      );
+      expect(seen).toEqual({ reasons: ["text"], credential: [plain], control: ["0 170 0"] });
+    });
+
+    test("covers the credential on a scrolled page", async () => {
+      expect(await onChrome((looked) => placed(looked, "scrolled", looked.page.evaluate("scrollTo(40, 150)")))).toEqual(covered);
+    });
+
+    test("masks each text", async () => {
+      const seen = await seenIn(pictureBodies.text);
+      expect(verdictsOf(seen)).toEqual(each(pictureBodies.text, "masked"));
+      expect(openOf(seen)).toEqual([]);
+      expect(seen.filter(({ hides }) => hides).map(({ name }) => name)).toEqual([...hiddenTexts]);
+    });
+
+    test("masks each field that holds a secret", async () => {
+      const seen = await seenIn(pictureBodies.field);
+      expect(verdictsOf(seen)).toEqual(each(pictureBodies.field, "masked"));
+      expect(openOf(seen)).toEqual([]);
+    });
+
+    test("masks each picture", async () => {
+      expect(verdictsOf(await seenIn(pictureBodies.picture))).toEqual(each(pictureBodies.picture, "masked"));
+    });
+
+    test("leaves icons, charts and what is not drawn as they are", async () => {
+      const seen = await seenIn(pictureBodies.kept);
+      expect(verdictsOf(seen)).toEqual(each(pictureBodies.kept, "kept"));
+      expect(openOf(seen)).toEqual([]);
+    });
+
+    test("is missing where a credential is drawn a second time", async () => {
+      expect(verdictsOf(await seenIn(pictureBodies.refused))).toEqual({
+        shadow: "no picture: shadow",
+        stroke: "no picture: stroke",
+        filter: "no picture: filter",
+        reflection: "no picture: reflection",
+        filterInShadow: "no picture: filter",
+        filterAroundFrame: "no picture: filter",
+        filteredField: "no picture: filter",
+        reflectedPicture: "no picture: reflection",
+        backdrop: "no picture: backdrop",
+        use: "no picture: use",
+      });
+    });
+
+    test("covers the credential after a pinch", async () => {
+      const seen = await onChrome(({ call, page, ...looked }) =>
+        placed(
+          { call, page, ...looked },
+          "scrolled",
+          Effect.gen(function* () {
+            yield* call("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+            yield* page.until("visualViewport.scale === 2");
+            yield* page.evaluate(`document.querySelector("b").scrollIntoView({ block: "center", inline: "center" })`);
+            yield* page.until("visualViewport.offsetTop > 0");
+          }),
+        ),
+      );
+      expect(seen).toEqual(covered);
+    });
+  });
+
+describe.each([{ zoom: 1.5 }, ...(isWindows ? [] : [{ scale: 2, zoom: 1.5 }, { scale: 1.25 }])])("a page at %o", (screen) => {
+  const onChrome = sharedChrome(screen);
+
+  test.each(["scrolled", "deep"])("covers the credential on the page %s", async (name) => {
+    expect(await onChrome((looked) => placed(looked, name, looked.page.evaluate(`document.querySelector("b").scrollIntoView({ block: "center" })`)))).toEqual(covered);
+  });
+});
+
+describe("two readings of a page", () => {
+  const onChrome = sharedChrome({});
+
+  test("differ when a match, its place or the masked elements change", async () => {
+    const verdicts = await onChrome(({ page, read, show }) =>
+      Effect.gen(function* () {
+        yield* show("moving");
+        const found: Record<string, string> = {};
+        let before = yield* read;
+        for (const change of ["nothing()", "ticks()", "slides(230)", "shows()", "swaps()", "shifts()", "hides()", "arrives()", "scrolls()"]) {
+          yield* page.evaluate(`void change.${change}`);
+          const after = yield* read;
+          found[change] = areasOver(before, after) === undefined ? "differ" : "are equal";
+          before = after;
+        }
+        return found;
+      }),
+    );
+    expect(verdicts).toEqual({ "nothing()": "are equal", "ticks()": "are equal", "slides(230)": "are equal", "shows()": "differ", "swaps()": "differ", "shifts()": "differ", "hides()": "differ", "arrives()": "differ", "scrolls()": "differ" });
+  });
+
+  test("mask a picture that moves on its whole way", async () => {
+    const left = await onChrome(({ page, read, shoot, show }) =>
+      Effect.gen(function* () {
+        yield* show("moving");
+        const first = yield* read;
+        yield* page.evaluate("void change.slides(120)");
+        const shot = yield* shoot(first.view);
+        yield* page.evaluate("void change.slides(230)");
+        const second = yield* read;
+        const red = (areas: ReadonlyArray<Area>) => Effect.map(maskedPicture(shot, first.view, areas), (picture) => pixelsOf(picture).red);
+        return { isOpenInBoth: (yield* red([...first.areas, ...second.areas])) > 0, open: yield* red(areasOver(first, second) ?? []) };
+      }),
+    );
+    expect(left).toEqual({ isOpenInBoth: true, open: 0 });
+  });
+});
