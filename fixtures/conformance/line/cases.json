@@ -3,6 +3,17 @@
   "version": 1,
   "platform": "LINE",
   "sources": { "@evex-dev/linejs": "3.6.12", "LINE Help Center": "read on 2026-12-29", "LINE Developers": "read on 2026-12-30", "beeper-line": "8391c3b9485200676f18091bc370bac4eaf01185" },
+  "sample": {
+    "self": "u00000000000000000000000000000001",
+    "person": "u00000000000000000000000000000002",
+    "other": "u00000000000000000000000000000003",
+    "chat": "c00000000000000000000000000000001",
+    "one": { "id": "500000000000000101", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "500000000000000106", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "500000000000000111", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "500000000000000116", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "500000000000000121", "at": "2026-12-01T10:20:00.000Z" }
+  },
   "cases": [
     {
       "id": "code-then-pin",
@@ -62,37 +73,6 @@
       "steps": [{ "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "lost" } }, { "engine": { "_tag": "Restart" } }, { "engine": { "_tag": "Count", "of": "renewals" } }, { "answer": 1 }]
     },
     {
-      "id": "worker-stopped-during-a-renewal",
-      "rule": "If it finds a mark at its start, it checks the saved session first and does not repeat the renewal.",
-      "self": "u00000000000000000000000000000001",
-      "starts": "linked",
-      "changeKinds": ["MessageCreated"],
-      "steps": [
-        { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "held" } },
-        { "engine": { "_tag": "Restart" } },
-        { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "given" } },
-        { "engine": { "_tag": "Count", "of": "renewals" } },
-        { "answer": 1 },
-        { "service": { "_tag": "MessageSent", "message": { "chat": "u00000000000000000000000000000002", "id": "500000000000000031", "at": "2026-12-01T10:00:00.000Z", "from": "u00000000000000000000000000000002", "mine": false, "text": "The key is under the pot" } } },
-        {
-          "change": {
-            "_tag": "MessageCreated",
-            "message": {
-              "id": "500000000000000031",
-              "thread": "u00000000000000000000000000000002",
-              "timestamp": "2026-12-01T10:00:00.000Z",
-              "contentState": "normal",
-              "author": { "id": "u00000000000000000000000000000002", "isSelf": false },
-              "text": "The key is under the pot",
-              "mentions": [],
-              "attachments": []
-            }
-          },
-          "source": "live"
-        }
-      ]
-    },
-    {
       "id": "no-key-for-old-messages",
       "rule": "A message that expires, that a person can open once, or that the bridge cannot show has its id, its thread and its time, and no text, preview or file.",
       "differs": "A new device has no key for some old messages.",
@@ -127,66 +107,6 @@
       ]
     },
     {
-      "id": "history-in-pages",
-      "rule": "`from` is excluded. It is the place that an earlier page reached, or a message that OwnMCP already has.",
-      "self": "u00000000000000000000000000000001",
-      "starts": "linked",
-      "changeKinds": [],
-      "steps": [
-        {
-          "service": {
-            "_tag": "HistoryHeld",
-            "chat": "c00000000000000000000000000000001",
-            "messages": [
-              { "chat": "c00000000000000000000000000000001", "id": "500000000000000023", "at": "2026-11-03T08:00:00.000Z", "from": "u00000000000000000000000000000002", "mine": false, "text": "The third invented message" },
-              { "chat": "c00000000000000000000000000000001", "id": "500000000000000022", "at": "2026-11-02T08:00:00.000Z", "from": "u00000000000000000000000000000001", "mine": true, "text": "The second invented message" },
-              { "chat": "c00000000000000000000000000000001", "id": "500000000000000021", "at": "2026-11-01T08:00:00.000Z", "from": "u00000000000000000000000000000002", "mine": false, "text": "The first invented message" }
-            ]
-          }
-        },
-        { "engine": { "_tag": "History", "id": "history-1", "chat": "c00000000000000000000000000000001", "from": { "id": "500000000000000023", "at": "2026-11-03T08:00:00.000Z", "mine": false }, "limit": 1 } },
-        {
-          "answer": {
-            "_tag": "Page",
-            "rows": [
-              {
-                "id": "500000000000000022",
-                "thread": "c00000000000000000000000000000001",
-                "timestamp": "2026-11-02T08:00:00.000Z",
-                "contentState": "normal",
-                "author": { "id": "u00000000000000000000000000000001", "isSelf": true },
-                "text": "The second invented message",
-                "mentions": [],
-                "attachments": []
-              }
-            ],
-            "reached": true,
-            "more": "yes"
-          }
-        },
-        { "engine": { "_tag": "History", "id": "history-2", "chat": "c00000000000000000000000000000001", "from": "reached", "limit": 1 } },
-        {
-          "answer": {
-            "_tag": "Page",
-            "rows": [
-              {
-                "id": "500000000000000021",
-                "thread": "c00000000000000000000000000000001",
-                "timestamp": "2026-11-01T08:00:00.000Z",
-                "contentState": "normal",
-                "author": { "id": "u00000000000000000000000000000002", "isSelf": false },
-                "text": "The first invented message",
-                "mentions": [],
-                "attachments": []
-              }
-            ],
-            "reached": true,
-            "more": "no"
-          }
-        }
-      ]
-    },
-    {
       "id": "receipt-for-all-before",
       "rule": "With `upTo` the state holds for all earlier messages of the thread too.",
       "differs": "A receipt holds for all earlier messages.",
@@ -196,91 +116,6 @@
       "steps": [
         { "service": { "_tag": "Receipt", "chat": "u00000000000000000000000000000002", "id": "500000000000000031", "who": "u00000000000000000000000000000002", "state": "read", "at": "2026-12-01T10:00:00.000Z", "andBefore": true } },
         { "event": { "_tag": "PostUpdated", "update": { "thread": "u00000000000000000000000000000002", "messageId": "500000000000000031", "upTo": true, "state": "read", "recipient": "u00000000000000000000000000000002", "timestamp": "2026-12-01T10:00:00.000Z" } } }
-      ]
-    },
-    {
-      "id": "mentions-in-utf16-units",
-      "rule": "Mentions count in UTF-16 units of the text as it arrived.",
-      "self": "u00000000000000000000000000000001",
-      "starts": "linked",
-      "changeKinds": ["MessageCreated"],
-      "steps": [
-        {
-          "service": {
-            "_tag": "MessageSent",
-            "message": {
-              "chat": "c00000000000000000000000000000001",
-              "id": "500000000000000041",
-              "at": "2026-12-01T10:00:00.000Z",
-              "from": "u00000000000000000000000000000003",
-              "mine": false,
-              "text": "🚀 @Ada, café with @Bo at noon",
-              "marks": [{ "who": "u00000000000000000000000000000001", "start": 3, "end": 7 }, { "who": "u00000000000000000000000000000002", "start": 20, "end": 23 }]
-            }
-          }
-        },
-        {
-          "change": {
-            "_tag": "MessageCreated",
-            "message": {
-              "id": "500000000000000041",
-              "thread": "c00000000000000000000000000000001",
-              "timestamp": "2026-12-01T10:00:00.000Z",
-              "contentState": "normal",
-              "author": { "id": "u00000000000000000000000000000003", "isSelf": false },
-              "text": "🚀 @Ada, café with @Bo at noon",
-              "mentions": [{ "kind": "user", "id": "u00000000000000000000000000000001", "start": 3, "end": 7, "isSelf": true }, { "kind": "user", "id": "u00000000000000000000000000000002", "start": 20, "end": 23, "isSelf": false }],
-              "attachments": []
-            }
-          },
-          "source": "live"
-        }
-      ]
-    },
-    {
-      "id": "broken-mentions-left-out",
-      "rule": "`validMentions` leaves out each range that cuts a character, is empty, is outside the text or overlaps another one.",
-      "self": "u00000000000000000000000000000001",
-      "starts": "linked",
-      "changeKinds": ["MessageCreated"],
-      "steps": [
-        {
-          "service": {
-            "_tag": "MessageSent",
-            "message": {
-              "chat": "c00000000000000000000000000000001",
-              "id": "500000000000000051",
-              "at": "2026-12-01T10:00:00.000Z",
-              "from": "u00000000000000000000000000000003",
-              "mine": false,
-              "text": "🚀 @Ada and @Bo and @Cy",
-              "marks": [
-                { "who": "u00000000000000000000000000000004", "start": 1, "end": 2 },
-                { "who": "u00000000000000000000000000000001", "start": 3, "end": 7 },
-                { "who": "u00000000000000000000000000000002", "start": 12, "end": 15 },
-                { "who": "u00000000000000000000000000000005", "start": 13, "end": 16 },
-                { "who": "u00000000000000000000000000000006", "start": 20, "end": 20 },
-                { "who": "u00000000000000000000000000000007", "start": 20, "end": 24 }
-              ]
-            }
-          }
-        },
-        {
-          "change": {
-            "_tag": "MessageCreated",
-            "message": {
-              "id": "500000000000000051",
-              "thread": "c00000000000000000000000000000001",
-              "timestamp": "2026-12-01T10:00:00.000Z",
-              "contentState": "normal",
-              "author": { "id": "u00000000000000000000000000000003", "isSelf": false },
-              "text": "🚀 @Ada and @Bo and @Cy",
-              "mentions": [{ "kind": "user", "id": "u00000000000000000000000000000001", "start": 3, "end": 7, "isSelf": true }],
-              "attachments": []
-            }
-          },
-          "source": "live"
-        }
       ]
     },
     {
@@ -321,17 +156,6 @@
           "source": "repair",
           "repeatable": true
         }
-      ]
-    },
-    {
-      "id": "message-unsent",
-      "rule": "A `MessageDeleted` names its thread.",
-      "self": "u00000000000000000000000000000001",
-      "starts": "linked",
-      "changeKinds": ["MessageDeleted"],
-      "steps": [
-        { "service": { "_tag": "MessageGone", "chat": "c00000000000000000000000000000001", "id": "500000000000000071", "at": "2026-12-01T10:06:00.000Z" } },
-        { "change": { "_tag": "MessageDeleted", "timestamp": "2026-12-01T10:06:00.000Z", "thread": "c00000000000000000000000000000001", "messageId": "500000000000000071" }, "source": "live" }
       ]
     }
   ]

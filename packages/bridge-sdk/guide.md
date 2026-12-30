@@ -16,12 +16,15 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    bun run test:bridge-conformance --bridge <file>
    ```
 
-   The file has a `Candidate` as its default export, whose type is in `fixtures/chat/case.ts`:
+   A relative `<file>` counts from the root of the checkout. It has a `Candidate` as its default export, whose type is in `fixtures/chat/case.ts`:
    - `bridge` is what `defineBridge` returned.
    - `platforms` names the platforms whose cases it has to pass, such as `["Signal"]`.
-   - `stage` starts an invented service for one case. It plays what the case says that the service does, and it counts what reaches it.
+   - `stage` starts an invented service for one case. It plays what the case says that the service does, and it counts what reaches it. `fixtures/chat/candidate.ts` and `fixtures/chat/service.ts` are the example.
+   - `without` names what the platform does not have, such as `["mentions"]`. The report lists each case that this leaves out.
 
-   Each case runs on every route that `messaging` names. After a lost answer the check waits 3 seconds for a second send.
+   The cases in `fixtures/conformance/every-platform.json` hold for every bridge. They run with the ids of the first platform that you name. Each case runs on every route that `messaging` names. After a write the check waits 3 seconds for a second send.
+   The check does not compare the range in `coverage`, so check it yourself.
+   A passed check shows that the named cases are right. It does not prove a bridge free of faults.
    [`fixtures/chat/capabilities.json`](https://github.com/ownmcp/ownmcp/blob/main/fixtures/chat/capabilities.json) is a whole file as an example, with every required field.
 
 | Import | What it has |

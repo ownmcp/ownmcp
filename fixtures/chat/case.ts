@@ -15,6 +15,7 @@ export const EngineAction = Schema.TaggedUnion({
   Answer: { fields: Schema.Record(Schema.String, Schema.String) },
   Connect: {},
   Restart: {},
+  Stop: {},
   History: { id: Id, chat: Id, from: Schema.optionalKey(Schema.Union([Schema.Literal("reached"), Schema.Struct({ id: Id, at: Id, mine: Schema.NullOr(Schema.Boolean) })])), limit: Schema.Int },
   Post: { id: Id, chat: Id, text: Schema.String },
   Edit: { id: Id, chat: Id, message: Id, text: Schema.String },
@@ -44,7 +45,11 @@ export const CaseStep = Schema.Union([
 
 export type CaseStep = typeof CaseStep.Type;
 
-export const Needs = Schema.Struct({ runtime: Schema.optionalKey(Schema.Literal("process")), targets: Schema.optionalKey(Schema.NonEmptyArray(Target)) }).annotate({ identifier: "Needs" });
+export const Feature = Schema.Literals(["connection", "renewal", "mentions", "withheld messages", "history pages", "pushed history"]).annotate({ identifier: "Feature" });
+
+export type Feature = typeof Feature.Type;
+
+export const Needs = Schema.Struct({ checkpoint: Schema.optionalKey(Schema.Literal(true)), has: Schema.optionalKey(Schema.NonEmptyArray(Feature)), runtime: Schema.optionalKey(Schema.Literal("process")), targets: Schema.optionalKey(Schema.NonEmptyArray(Target)) }).annotate({ identifier: "Needs" });
 
 export type Needs = typeof Needs.Type;
 
@@ -65,14 +70,24 @@ export const ExistingCase = Schema.Struct({ differs: Id, recipe: Id, case: Id })
 
 export type ExistingCase = typeof ExistingCase.Type;
 
+const Named = Schema.Struct({ id: Id, at: Id });
+
+export const Sample = Schema.Struct({ self: Id, person: Id, other: Id, chat: Id, one: Named, two: Named, three: Named, mine: Named, later: Named }).annotate({ identifier: "Sample" });
+
+export type Sample = typeof Sample.Type;
+
+export const GeneralCases = Schema.Struct({ format: Schema.Literal("ownmcp.general-bridge-cases"), version: Schema.Literal(1), cases: Schema.NonEmptyArray(BridgeCase) }).annotate({ identifier: "GeneralCases" });
+
 export const BridgeCases = Schema.Struct({
   format: Schema.Literal(casesFormat),
   version: Schema.Literal(casesVersion),
   platform: Id,
   sources: Schema.Record(Schema.String, Schema.String),
+  sample: Schema.optionalKey(Sample),
   cases: Schema.Array(BridgeCase),
   existing: Schema.optionalKey(Schema.NonEmptyArray(ExistingCase)),
 })
+  .check(Schema.makeFilter(({ cases, sample }) => cases.length === 0 || sample !== undefined, { expected: "a sample of the ids of the platform beside its cases" }))
   .check(Schema.makeFilter(({ cases, existing }) => cases.length > 0 || existing !== undefined, { expected: "a case, or the name of an existing one" }))
   .annotate({ identifier: "BridgeCases" });
 
@@ -99,6 +114,7 @@ export interface Stage {
 export interface Candidate {
   readonly bridge: Bridge;
   readonly platforms: "all" | ReadonlyArray<string>;
+  readonly without?: ReadonlyArray<Feature>;
   readonly stage: (start: Pick<BridgeCase, "self" | "starts"> & { readonly route: string }) => Effect.Effect<Stage, never, Scope.Scope>;
 }
 
@@ -106,7 +122,7 @@ const isExpectation = (step: CaseStep) => !("service" in step) && !("engine" in 
 
 export const expectationOf = ({ needs, steps }: BridgeCase): ReadonlyArray<CaseStep | { readonly needs: Needs }> => [...(needs === undefined ? [] : [{ needs }]), ...steps.filter(isExpectation)];
 
-const messagesOf = (happening: Happening): ReadonlyArray<Sent> => {
+export const messagesOf = (happening: Happening): ReadonlyArray<Sent> => {
   switch (happening._tag) {
     case "MessageSent":
       return [happening.message];

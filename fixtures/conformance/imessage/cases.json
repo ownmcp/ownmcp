@@ -3,6 +3,17 @@
   "version": 1,
   "platform": "iMessage",
   "sources": { "imsg": "b10e2f7ada92f2cf82608b3282db15abad74980f", "mautrix-imessage": "300ba6d0e5566d1f841d42ee1555779a9b6fa4be" },
+  "sample": {
+    "self": "mailto:ada@example.com",
+    "person": "mailto:bo@example.com",
+    "other": "mailto:cy@example.com",
+    "chat": "iMessage;-;bo@example.com",
+    "one": { "id": "00000000-0000-4000-8000-000000000101", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "00000000-0000-4000-8000-000000000106", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "00000000-0000-4000-8000-000000000111", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "00000000-0000-4000-8000-000000000116", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "00000000-0000-4000-8000-000000000121", "at": "2026-12-01T10:20:00.000Z" }
+  },
   "cases": [
     {
       "id": "one-system-alone",

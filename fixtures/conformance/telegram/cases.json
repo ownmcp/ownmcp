@@ -3,6 +3,17 @@
   "version": 1,
   "platform": "Telegram",
   "sources": { "Telegram API": "read on 2026-12-29" },
+  "sample": {
+    "self": "1001",
+    "person": "2002",
+    "other": "3003",
+    "chat": "2002",
+    "one": { "id": "101", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "106", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "111", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "116", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "121", "at": "2026-12-01T10:20:00.000Z" }
+  },
   "cases": [
     {
       "id": "code-then-password",
@@ -115,61 +126,6 @@
         { "service": { "_tag": "ConnectionBack" } },
         { "event": { "_tag": "Health", "state": "ready" } },
         { "event": { "_tag": "SyncGap", "source": "repair", "changeKinds": ["MessageCreated"] } }
-      ]
-    },
-    {
-      "id": "goes-on-after-a-restart",
-      "rule": "`connect` also gets the last checkpoint that the engine saved for each scope, and goes on from there.",
-      "self": "1001",
-      "starts": "linked",
-      "changeKinds": ["MessageCreated"],
-      "steps": [
-        { "service": { "_tag": "MessageSent", "place": "101", "message": { "chat": "2002", "id": "5", "at": "2026-12-01T10:00:00.000Z", "from": "2002", "mine": false, "text": "The seeds have arrived" } } },
-        {
-          "change": { "_tag": "MessageCreated", "message": { "id": "5", "thread": "2002", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "2002", "isSelf": false }, "text": "The seeds have arrived", "mentions": [], "attachments": [] } },
-          "source": "live",
-          "repeatable": true
-        },
-        { "engine": { "_tag": "Restart" } },
-        { "service": { "_tag": "MessageSent", "place": "102", "message": { "chat": "2002", "id": "6", "at": "2026-12-01T12:00:00.000Z", "from": "2002", "mine": false, "text": "The beans came one hour later" } } },
-        {
-          "change": { "_tag": "MessageCreated", "message": { "id": "6", "thread": "2002", "timestamp": "2026-12-01T12:00:00.000Z", "contentState": "normal", "author": { "id": "2002", "isSelf": false }, "text": "The beans came one hour later", "mentions": [], "attachments": [] } },
-          "source": "live",
-          "repeatable": true
-        },
-        { "engine": { "_tag": "Messages" } },
-        { "answer": [["5"], ["6"]] }
-      ]
-    },
-    {
-      "id": "own-message-edited",
-      "rule": "`post`, `edit`, `delete` and a write of `operations` have the id of the engine, and they never fail with an error.",
-      "self": "1001",
-      "starts": "linked",
-      "changeKinds": [],
-      "steps": [
-        { "service": { "_tag": "NextWrite", "ends": "accepted" } },
-        { "engine": { "_tag": "Edit", "id": "write-1", "chat": "2002", "message": "7", "text": "The seeds arrive on Monday" } },
-        { "answer": { "_tag": "Submitted", "request": "write-1" } },
-        { "engine": { "_tag": "Count", "of": "writes" } },
-        { "answer": 1 }
-      ]
-    },
-    {
-      "id": "own-message-deleted-here-or-for-everyone",
-      "rule": "`DeleteRequest` has the author of the message as far as OwnMCP knows it, because a provider can ask for it.",
-      "self": "1001",
-      "starts": "linked",
-      "changeKinds": [],
-      "steps": [
-        { "service": { "_tag": "NextWrite", "ends": "accepted" } },
-        { "engine": { "_tag": "Delete", "id": "write-1", "chat": "2002", "message": "7", "author": "1001", "mine": true, "scope": "self" } },
-        { "answer": { "_tag": "Submitted", "request": "write-1" } },
-        { "service": { "_tag": "NextWrite", "ends": "accepted" } },
-        { "engine": { "_tag": "Delete", "id": "write-2", "chat": "2002", "message": "8", "author": "1001", "mine": true, "scope": "everyone" } },
-        { "answer": { "_tag": "Submitted", "request": "write-2" } },
-        { "engine": { "_tag": "Count", "of": "writes" } },
-        { "answer": 2 }
       ]
     }
   ]

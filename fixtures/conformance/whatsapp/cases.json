@@ -3,6 +3,17 @@
   "version": 1,
   "platform": "WhatsApp",
   "sources": { "@oxidezap/whatsapp-rust-bridge": "0.26.9", "baileys": "6.7.24" },
+  "sample": {
+    "self": "12025550101@s.whatsapp.net",
+    "person": "12025550102@s.whatsapp.net",
+    "other": "12025550103@s.whatsapp.net",
+    "chat": "120363000000000001@g.us",
+    "one": { "id": "3A00000000000201", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "3A00000000000206", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "3A00000000000211", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "3A00000000000216", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "3A00000000000221", "at": "2026-12-01T10:20:00.000Z" }
+  },
   "cases": [
     {
       "id": "code-replaced-twice",
@@ -337,57 +348,6 @@
         { "change": { "_tag": "ReactionAdded", "occurrence": "3A0000000000000083", "timestamp": "2026-12-01T10:02:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3EB0000000000000000001", "userId": "12025550102@s.whatsapp.net", "emoji": "👍" }, "source": "live" },
         { "engine": { "_tag": "Reactions" } },
         { "answer": ["3A0000000000000081", "3A0000000000000082", "3A0000000000000083"] }
-      ]
-    },
-    {
-      "id": "message-edited-and-deleted",
-      "rule": "A `MessageEdited` has the new content. Its `timestamp` is the time of the edit.",
-      "self": "12025550101@s.whatsapp.net",
-      "starts": "linked",
-      "changeKinds": ["MessageDeleted", "MessageEdited"],
-      "steps": [
-        { "service": { "_tag": "MessageChanged", "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000091", "at": "2026-12-01T10:05:00.000Z", "text": "The corrected invented text" } },
-        { "change": { "_tag": "MessageEdited", "timestamp": "2026-12-01T10:05:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3A0000000000000091", "content": { "text": "The corrected invented text", "mentions": [] } }, "source": "live" },
-        { "service": { "_tag": "MessageGone", "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000091", "at": "2026-12-01T10:06:00.000Z" } },
-        { "change": { "_tag": "MessageDeleted", "timestamp": "2026-12-01T10:06:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3A0000000000000091" }, "source": "live" }
-      ]
-    },
-    {
-      "id": "write-refused-or-without-an-answer",
-      "rule": "`Rejected` needs a proof that nothing was sent. A lost or unreadable answer is `Unknown`.",
-      "self": "12025550101@s.whatsapp.net",
-      "starts": "linked",
-      "changeKinds": [],
-      "steps": [
-        { "service": { "_tag": "NextWrite", "ends": "refused" } },
-        { "engine": { "_tag": "Post", "id": "write-1", "chat": "120363000000000002@g.us", "text": "Refused by the invented server" } },
-        { "answer": { "_tag": "Rejected", "request": "write-1", "reason": { "_tag": "Forbidden" } } },
-        { "service": { "_tag": "NextWrite", "ends": "lost" } },
-        { "engine": { "_tag": "Post", "id": "write-2", "chat": "12025550102@s.whatsapp.net", "text": "Its answer gets lost on the way" } },
-        { "answer": { "_tag": "Unknown", "request": "write-2" } },
-        { "engine": { "_tag": "Count", "of": "writes" } },
-        { "answer": 2 }
-      ]
-    },
-    {
-      "id": "connection-lost-and-back",
-      "rule": "It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back.",
-      "self": "12025550101@s.whatsapp.net",
-      "starts": "linked",
-      "changeKinds": ["MessageCreated"],
-      "steps": [
-        { "service": { "_tag": "ConnectionLost" } },
-        { "event": { "_tag": "Health", "state": "disconnected" } },
-        { "service": { "_tag": "ConnectionBack" } },
-        { "event": { "_tag": "Health", "state": "ready" } },
-        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000101", "at": "2026-12-01T10:10:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "The connection is back" } } },
-        {
-          "change": {
-            "_tag": "MessageCreated",
-            "message": { "id": "3A0000000000000101", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:10:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "The connection is back", "mentions": [], "attachments": [] }
-          },
-          "source": "live"
-        }
       ]
     },
     {

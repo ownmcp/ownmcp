@@ -3,6 +3,17 @@
   "version": 1,
   "platform": "Threema",
   "sources": { "Threema Cryptography Whitepaper": "June 26, 2026", "Three Lessons From Threema": "USENIX Security 2023", "Threema FAQ": "read on 2026-12-29" },
+  "sample": {
+    "self": "INVENTD1",
+    "person": "INVENTD2",
+    "other": "INVENTD3",
+    "chat": "INVENTD2",
+    "one": { "id": "9007199254740993", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "9007199254741003", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "9007199254741013", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "9007199254741023", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "9007199254741033", "at": "2026-12-01T10:20:00.000Z" }
+  },
   "cases": [
     {
       "id": "symbols-on-both-devices",

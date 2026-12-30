@@ -233,11 +233,11 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     const events = yield* Queue.unbounded<BridgeEvent>();
     const report = (event: BridgeEvent) => Effect.asVoid(Queue.offer(events, event));
 
-    const call = (path: string, body?: Schema.Json) => host.fetch(`${callOrigin}${path}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: token }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const call = (path: string, signal: AbortSignal, body?: Schema.Json) => host.fetch(`${callOrigin}${path}`, { signal, method: body === undefined ? "GET" : "POST", headers: { authorization: token }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
     const read = <A>(op: string, schema: Schema.Codec<A, unknown>, path: string, body?: Schema.Json) =>
       Effect.gen(function* () {
-        const response = yield* Effect.tryPromise({ try: () => call(path, body), catch: () => away(op) });
+        const response = yield* Effect.tryPromise({ try: (signal) => call(path, signal, body), catch: () => away(op) });
         if (!response.ok) return yield* failure(op, reasonOf(response));
         const json = yield* Effect.tryPromise({ try: (): Promise<unknown> => response.json(), catch: () => failure(op, new ChatError.InvalidResponse({})) });
         return yield* Schema.decodeUnknownEffect(schema)(json).pipe(Effect.mapError(() => failure(op, new ChatError.InvalidResponse({}))));
@@ -267,6 +267,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         const frame = taken.value;
         if ("welcome" in frame) {
           isUp = true;
+          yield* host.store.transact([renewalKey], () => ({ remove: [renewalKey], result: undefined }));
           yield* report({ _tag: "Health", state: "ready" });
           if (after !== null && after.numbering !== frame.numbering) {
             yield* report({ _tag: "SyncGap", source: "repair", changeKinds: ["MessageCreated"] });
@@ -312,7 +313,8 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
 
     const write = (path: string, id: WriteRequestId, thread: ThreadAddress, body: Schema.JsonObject): Effect.Effect<WriteOutcome> =>
       Effect.gen(function* () {
-        const response = yield* Effect.tryPromise(() => call(path, { ...body, key: id, chat: thread.id }));
+        const response = yield* Effect.tryPromise((signal) => call(path, signal, { ...body, key: id, chat: thread.id }));
+        if (response.status >= 500) return { _tag: "Unknown", request: id } as const;
         if (!response.ok) return { _tag: "Rejected", request: id, reason: reasonOf(response) } as const;
         const accepted = Schema.decodeUnknownSync(Accepted)(yield* Effect.tryPromise((): Promise<unknown> => response.json()));
         if (accepted.id !== undefined && accepted.at !== undefined) yield* report({ _tag: "PostLinked", request: id, posted: { id: MessageId.make(accepted.id), thread, timestamp: instant(accepted.at) } });
@@ -323,7 +325,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       Stream.unwrap(
         Effect.gen(function* () {
           const address = yield* read("download", Schema.String, `/file?id=${encodeURIComponent(attachment.id)}`);
-          const response = yield* Effect.tryPromise({ try: () => host.fetch(address), catch: () => failure("download", new ChatError.Forbidden({})) });
+          const response = yield* Effect.tryPromise({ try: (signal) => host.fetch(address, { signal }), catch: () => failure("download", new ChatError.Forbidden({})) });
           if (!response.ok || response.body === null) return yield* failure("download", reasonOf(response));
           const { body } = response;
           return Stream.fromReadableStream({ evaluate: () => body, onError: () => away("download") });

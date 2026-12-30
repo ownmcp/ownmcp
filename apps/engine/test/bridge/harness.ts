@@ -226,6 +226,11 @@ export interface EngineOptions {
   readonly known?: Known;
 }
 
+const chatWrites: ReadonlyArray<ChatOperation> = ["post", "edit", "delete"];
+
+export const isOffered = ({ descriptor, messaging }: Bridge["capabilities"], route: string, operation: ChatOperation) =>
+  descriptor.capabilities.includes(operation) && (!chatWrites.includes(operation) || messaging.some((held) => held.route === route && held.capability === "messaging.send"));
+
 export interface Engine {
   readonly binding: Binding;
   readonly known: Known;
@@ -339,8 +344,11 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
     const connect = Effect.gen(function* () {
       yield* disconnect;
       const scope = yield* Scope.fork(whole);
-      const connected = yield* Effect.exit(bridge.connect(hostNow(), checkpoints).pipe(Effect.provideService(Scope.Scope, scope)));
-      if (Exit.isFailure(connected)) return refusalOf(Option.getOrUndefined(Exit.findErrorOption(connected)) ?? connected.cause);
+      const connected = yield* Effect.exit(bridge.connect(hostNow(), checkpoints).pipe(Effect.provideService(Scope.Scope, scope), Effect.onInterrupt(() => Scope.close(scope, Exit.void))));
+      if (Exit.isFailure(connected)) {
+        yield* Scope.close(scope, connected);
+        return refusalOf(Option.getOrUndefined(Exit.findErrorOption(connected)) ?? connected.cause);
+      }
       open = { connection: connected.value, scope };
       yield* connected.value.events.pipe(
         Stream.runForEach(arrived),
@@ -352,7 +360,7 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
 
     const lacking = () => {
       const connection = open?.connection;
-      const chat = capabilities.descriptor.capabilities.filter((operation) => connection?.[operation] === undefined);
+      const chat = capabilities.descriptor.capabilities.filter((operation) => isOffered(capabilities, route, operation) && connection?.[operation] === undefined);
       const own = capabilities.operations.filter(({ name, effect }) => connection?.operations?.[name]?.effect !== effect);
       return [...chat, ...own.map(({ name }) => name)];
     };

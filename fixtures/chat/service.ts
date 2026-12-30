@@ -1,4 +1,5 @@
-import { Effect, Schema, type Scope } from "effect";
+import { createServer } from "node:http";
+import { Duration, Effect, Schema, type Scope } from "effect";
 import type { Write } from "./case.ts";
 import { Happening, type Sent } from "./happening.ts";
 
@@ -24,7 +25,13 @@ const decodeClient = Schema.decodeUnknownSync(FromClient);
 
 const decodeWrite = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String, chat: Schema.String, id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String), scope: Schema.optionalKey(Schema.Literals(["self", "everyone"])) }));
 
+const renewalTime = Duration.seconds(3);
+
+const savingTime = Duration.millis(100);
+
 const operations = { "/send": "post", "/edit": "edit", "/delete": "delete" } as const;
+
+const isWrite = (pathname: string): pathname is keyof typeof operations => Object.hasOwn(operations, pathname);
 
 const decodeOlder = Schema.decodeUnknownSync(Schema.Struct({ chat: Schema.String, before: Schema.NullOr(Schema.String), limit: Schema.Int }));
 
@@ -53,13 +60,16 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     let token: string | null = firstToken;
     let retired: string | null = null;
     let online = true;
+    let isSilent = false;
     let numbering = "e1";
     let isUnlocked = false;
     let atNamedAddress = 0;
+    let requests = 0;
     const sockets = new Set<Bun.ServerWebSocket<undefined>>();
     let number = 0;
     let socket: Bun.ServerWebSocket<undefined> | undefined;
     let greeted = Promise.withResolvers<void>();
+    let isGreeted = false;
     let asked: Case<"SecretAsked"> | undefined;
     let nextWrite: Case<"NextWrite"> = { _tag: "NextWrite", ends: "accepted" };
     let renewal: Case<"TokenEnds"> | undefined;
@@ -91,14 +101,15 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       for (const happening of missed.splice(0)) void push(happening);
     };
 
-    const write = async (request: Request, operation: Write["operation"]) => {
-      const { chat, id: message, text, scope } = decodeWrite(await request.json());
+    const write = (body: unknown, operation: Write["operation"]) => {
+      const { chat, id: message, text, scope } = decodeWrite(body);
       lastWrite = { operation, chat, ...(message === undefined ? {} : { message }), ...(text === undefined ? {} : { text }), ...(scope === undefined ? {} : { scope }) };
       const { ends, id, at, reference } = nextWrite;
       nextWrite = { _tag: "NextWrite", ends: "accepted" };
       if (ends === "refused") return new Response("", { status: 403 });
       if (ends === "paused") return new Response("", { status: 429, headers: { "retry-after": "30" } });
       if (ends === "lost") return unreadable();
+      if (ends === "unavailable") return new Response("", { status: 502 });
       return Response.json({ ...(id === undefined ? {} : { id }), ...(at === undefined ? {} : { at }), ...(reference === undefined ? {} : { reference }) });
     };
 
@@ -126,9 +137,10 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       renewal = undefined;
       renewalAsked.resolve();
       if (answer === "held") await new Promise<void>((resolve) => request.signal.addEventListener("abort", () => resolve()));
-      if (answer !== "given") return unreadable();
+      if (answer === "held" || answer === "lost") return unreadable();
       retired = token;
       token = next;
+      if (answer === "kept") return unreadable();
       return Response.json({ token: next });
     };
 
@@ -144,7 +156,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
         case "/send":
         case "/edit":
         case "/delete":
-          return write(request, operations[url.pathname]);
+          return write(await request.json(), operations[url.pathname]);
         case "/older":
           return older(request);
         case "/renew":
@@ -163,16 +175,47 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     };
 
     const hello = ({ token: given, after, signsIn }: (typeof Hello.Type)["hello"]) => {
+      if (isSilent) return;
       if (!signsIn && (given === null || given !== token || given === retired)) return void socket?.send(JSON.stringify({ number: 0, happening: { _tag: "SessionEnded", why: "signed_out" } }));
       socket?.send(JSON.stringify({ welcome: true, numbering }));
       welcome(after);
+      isGreeted = true;
       greeted.resolve();
     };
 
     const hungUp = () => {
       socket = undefined;
       for (const done of taken.values()) done();
-      greeted = Promise.withResolvers<void>();
+      if (isGreeted) greeted = Promise.withResolvers<void>();
+      isGreeted = false;
+    };
+
+    const count = (pathname: string) => void counts.set(pathname, (counts.get(pathname) ?? 0) + 1);
+
+    const cutting = yield* Effect.acquireRelease(
+      Effect.promise(async () => {
+        const listening = createServer((request) => {
+          const parts: Array<Buffer> = [];
+          request.on("data", (part: Buffer) => parts.push(part));
+          request.on("end", () => {
+            const { pathname } = new URL(request.url ?? "", callOrigin);
+            count(pathname);
+            if (isWrite(pathname)) write(JSON.parse(Buffer.concat(parts).toString("utf8")), operations[pathname]);
+            request.socket.destroy();
+          });
+        });
+        const ready = Promise.withResolvers<void>();
+        listening.listen(0, "127.0.0.1", () => ready.resolve());
+        await ready.promise;
+        return listening;
+      }),
+      (listening) => Effect.sync(() => void listening.close()),
+    );
+
+    const cuttingPort = () => {
+      const address = cutting.address();
+      if (address === null || typeof address === "string") throw new Error("the invented service has no port for a cut connection");
+      return address.port;
     };
 
     const server = yield* Effect.acquireRelease(
@@ -182,8 +225,11 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
           hostname: "127.0.0.1",
           fetch: async (request, listening) => {
             const url = new URL(`https://${request.headers.get("host") ?? ""}${new URL(request.url).pathname}${new URL(request.url).search}`);
-            counts.set(url.pathname, (counts.get(url.pathname) ?? 0) + 1);
-            if (url.pathname !== "/socket") return answer(request, url);
+            count(url.pathname);
+            if (url.pathname !== "/socket") {
+              requests += 1;
+              return answer(request, url).finally(() => (requests -= 1));
+            }
             if (!online || request.headers.get(clientHeader) === null) return new Response("", { status: 503 });
             if (!listening.upgrade(request)) return new Response("", { status: 400 });
             if (`wss://${url.host}` !== socketOrigin) atNamedAddress += 1;
@@ -236,18 +282,25 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
         case "ConnectionLost":
           online = false;
           return void socket?.close();
+        case "ConnectionSilent":
+          isSilent = true;
+          return;
         case "ConnectionBack":
           online = true;
+          if (isSilent) for (const opened of sockets) opened.close();
+          isSilent = false;
           return greeted.promise;
         default:
       }
       if (!online) return isKnownOnlyWhenOnline(happening) ? void missed.push(happening) : undefined;
+      if (placeOf(happening) !== undefined && sockets.size === 0) return;
       if (happening._tag === "SecretAsked") asked = happening;
       if (happening._tag === "TokenEnds") [renewal, renewalAsked] = [happening, Promise.withResolvers<void>()];
       if (happening._tag === "SignedIn") token = happening.token;
       await greeted.promise;
       const taking = push(happening);
-      await (happening._tag === "TokenEnds" && happening.answer === "held" ? Promise.race([taking, renewalAsked.promise]) : taking);
+      if (happening._tag === "TokenEnds") await Promise.race([renewalAsked.promise.then(() => Bun.sleep(happening.answer === "given" ? Duration.toMillis(savingTime) : 0)), Bun.sleep(Duration.toMillis(renewalTime))]);
+      if (happening._tag !== "TokenEnds" || happening.answer !== "held") await taking;
       if (happening._tag !== "SessionEnded") return;
       const over = socket;
       hungUp();
@@ -255,12 +308,12 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     };
 
     return {
-      reach: ({ protocol, pathname, search }) => `${protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${server.port}${pathname}${search}`,
+      reach: ({ protocol, pathname, search }) => `${protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${nextWrite.ends === "cut" && isWrite(pathname) ? cuttingPort() : server.port}${pathname}${search}`,
       play: (happening) => Effect.promise(() => play(happening)),
       count: (path) => counts.get(path) ?? 0,
       calls: () => [...counts.values()].reduce((sum, count) => sum + count, 0),
       lastWrite: () => lastWrite,
       atNamedAddress: () => atNamedAddress,
-      open: () => sockets.size,
+      open: () => sockets.size + requests,
     };
   });
