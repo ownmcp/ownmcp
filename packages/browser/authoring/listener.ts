@@ -66,6 +66,7 @@ const Child = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.Strin
 const Left = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String }));
 const Listed = Schema.decodeUnknownOption(Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.Literal("shared_worker") }) }));
 const Navigated = Schema.decodeUnknownOption(Schema.Struct({ frame: Schema.Struct({ id: Schema.String, loaderId: Schema.String, parentId: Schema.optionalKey(Schema.String) }) }));
+const Restored = Schema.decodeUnknownOption(Schema.Struct({ type: Schema.Literal("BackForwardCacheRestore") }));
 const Removed = Schema.decodeUnknownOption(Schema.Struct({ frameId: Schema.String, reason: Schema.Literal("remove") }));
 const Moved = Schema.decodeUnknownOption(Schema.Struct({ frameId: Schema.String, url: Schema.String }));
 const Loading = Schema.decodeUnknownOption(Schema.Struct({ frameId: Schema.String }));
@@ -235,7 +236,9 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         if (method === "Target.attachedToTarget") return yield* joins(sessionId, params);
         if (from.isService) return;
         count(sessionId, event);
-        if (sessionId === page) look(event);
+        if (sessionId !== page) return;
+        look(event);
+        if (method === "Page.frameNavigated" && Option.isSome(Restored(params))) yield* FiberSet.run(work, Effect.ignore(generation.call("Target.setAutoAttach", joinsAll, page)));
       });
 
     const caughtUp = lane.withPermits(1)(
