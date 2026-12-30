@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { type BigIntStats, constants, linkSync, mkdirSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
+import { type BigIntStats, constants, linkSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { FileReference } from "@ownmcp.dev/contracts/file";
 import { ClassHeld, removedFiles } from "@ownmcp.dev/mirror/erase";
@@ -31,7 +31,7 @@ const mediaIn = (installation: string) => {
   const { media } = mirrorLayout(installation);
   try {
     mkdirSync(media, privateFolder);
-    return [media];
+    return statSync(media).isDirectory() ? [media] : [];
   } catch {
     return [];
   }
