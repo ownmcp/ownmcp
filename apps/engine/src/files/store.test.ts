@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { nodeHost } from "@ownmcp.dev/mirror/storage";
@@ -71,6 +71,8 @@ const standings = ({ files }: OpenedFiles) => Effect.map(files.list, (rows) => O
 
 const states = ({ fence }: OpenedFiles) => Effect.map(fence.files, (rows) => rows.map(({ state }): string => state));
 
+const hasModes = process.platform !== "win32" && process.getuid?.() !== 0;
+
 const clocked = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.andThen(TestClock.setTime(Date.now()), work).pipe(Effect.provide(TestClock.layer()));
 
 describe("the engine", () => {
@@ -128,6 +130,45 @@ describe("the engine", () => {
     rmSync(path.dirname(fence), { recursive: true });
     const lost = await ensured(root);
     expect({ refused: lost.state.includes("StoreMissing"), current: lost.current, fence: existsSync(fence), placed: placed(root).names }).toEqual({ refused: true, current: "Unavailable", fence: false, placed: ["photo.png"] });
+  });
+
+  test("starts beside a file in the place of the folder", async () => {
+    const root = scratch();
+    writeFileSync(mirrorLayout(root).media, "mine");
+    expect(await ensured(root)).toEqual({ state: "Started", current: "Started" });
+  });
+
+  test("starts beside files of the user, since only a folder of the store is one of its own", async () => {
+    const root = scratch();
+    const { media } = mirrorLayout(root);
+    mkdirSync(path.join(media, "pictures"), { recursive: true });
+    writeFileSync(path.join(media, "notes.txt"), "mine");
+    writeFileSync(path.join(media, "pictures", "cat.png"), "mine");
+    expect(await ensured(root)).toEqual({ state: "Started", current: "Started" });
+  });
+
+  const closed = (folder: string) => {
+    mkdirSync(folder, { recursive: true });
+    chmodSync(folder, 0);
+    return { [Symbol.dispose]: () => chmodSync(folder, 0o700) };
+  };
+
+  test.skipIf(!hasModes)("starts beside a folder that cannot be read", async () => {
+    const root = scratch();
+    using _ = closed(mirrorLayout(root).media);
+    expect(await ensured(root)).toEqual({ state: "Started", current: "Started" });
+  });
+
+  test.skipIf(!hasModes)("starts on a disk with a folder that cannot be read, and still reports a lost record there", async () => {
+    const root = scratch();
+    const disk = scratch();
+    symlinkSync(disk, mirrorLayout(root).media);
+    using _ = closed(path.join(disk, "lost+found"));
+    const first = await ensured(root);
+    await using(root, ({ files }) => files.finished(wanted(serving(photo).open)));
+    rmSync(path.dirname(mirrorLayout(root).fence), { recursive: true });
+    const lost = await ensured(root);
+    expect({ first, refused: lost.state.includes("StoreMissing"), current: lost.current }).toEqual({ first: { state: "Started", current: "Started" }, refused: true, current: "Unavailable" });
   });
 
   const elsewhere = process.env["OWNMCP_TEST_FULL_VOLUME"] ?? "/dev/shm";

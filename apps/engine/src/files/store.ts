@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { type BigIntStats, constants, linkSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync } from "node:fs";
+import { type BigIntStats, constants, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { FileReference } from "@ownmcp.dev/contracts/file";
 import { ClassHeld, removedFiles } from "@ownmcp.dev/mirror/erase";
@@ -38,6 +38,14 @@ const mediaIn = (installation: string) => {
 };
 
 export const installationGrowth = (installation: string) => Effect.suspend(() => volumeGrowth([...mediaIn(installation), installation]));
+
+export const holdsFiles = (media: string) => {
+  try {
+    return readdirSync(media).some((account) => existsSync(path.join(media, account, parts)));
+  } catch {
+    return false;
+  }
+};
 
 export type SourceState = "normal" | "protected" | "unknown";
 
