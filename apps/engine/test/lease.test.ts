@@ -43,11 +43,11 @@ describe("the Chrome lease of an installation without accounts", () => {
     const layouts = ["a", "b"].map((account) => accountLayout(data, account));
     for (const layout of layouts) await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_646, created: "never", profile: layout.profile }));
     let listings = 0;
-    const table = Effect.suspend(() => {
+    const table = Effect.sync((): ReadonlyArray<Row> => {
       listings += 1;
-      return processTable();
+      return [];
     });
-    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services)))));
+    await Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services)))).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
     expect({ listings, records: layouts.map((layout) => existsSync(layout.record)) }).toEqual({ listings: 1, records: [false, false] });
   });
 });
@@ -185,7 +185,7 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
     const layout = accountLayout(data, "a");
     await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_646, created: "never", profile: layout.profile }));
     let listings = 0;
-    const table = stalled ? Effect.never : Effect.sync((): ReadonlyArray<Row> => (listings++ < unreadableReads ? [exiting] : []));
+    const table = Effect.suspend((): Effect.Effect<ReadonlyArray<Row>> => (listings++ < unreadableReads ? Effect.succeed([exiting]) : stalled ? Effect.never : Effect.succeed([])));
     return Effect.scoped(
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services))));
@@ -220,16 +220,15 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
     ]);
   });
 
-  test("E12: finishes recovery within 1 s of its start when the listings before the end of a recorded holder stall", async () => {
-    const data = scratch("lease-stalled");
-    const layout = accountLayout(data, "a");
-    await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_600, created: "1", profile: layout.profile }));
-    let listings = 0;
-    const table = Effect.suspend((): Effect.Effect<ReadonlyArray<Row>> => (listings++ === 0 ? Effect.succeed([exiting]) : Effect.never));
-    const started = performance.now();
-    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services)))));
-    expect({ withinTime: performance.now() - started < 1_500, listings, record: existsSync(layout.record) }).toEqual({ withinTime: true, listings: 2, record: true });
-  }, 60_000);
+  test("E12: finishes recovery once 1 s ends, and not before, when a listing after the first one stalls", async () => {
+    expect(await recovery(1, [Duration.millis(950), Duration.millis(100)], true)).toEqual({
+      listings: 2,
+      seen: [
+        { built: false, record: true },
+        { built: true, record: true },
+      ],
+    });
+  });
 
   test("E13: waits past 1 s for a recorded holder that ends slowly after its end, and recovers it within 25 s", async () => {
     const data = scratch("lease-slow-end");
