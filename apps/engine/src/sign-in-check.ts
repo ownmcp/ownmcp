@@ -22,7 +22,7 @@ export const askedBeside = (binding: Pick<Binding, "origin" | "proof">, beside: 
   const { origin, proof } = binding;
   const { generation } = beside;
   const unavailable = new SessionUnavailable({ account: beside.account });
-  const ready = Effect.flatMap(Effect.andThen(pause.over, open), ({ targetId }) => bindAppChromeTab({ ...beside, origin, proof, target: targetId, timeLimit, keepsDownloads: true, current: Effect.succeedSome(generation) }));
+  const ready = Effect.flatMap(Effect.andThen(pause.over, open), ({ targetId }) => bindAppChromeTab({ ...beside, origin, proof, target: targetId, timeLimit, current: Effect.succeedSome(generation) }));
   const failed = (probed: boolean) => ({ _tag }: { readonly _tag: string }) =>
     Effect.map(answersAtAll(generation), (answers): CheckAnswer => (answers ? { _tag: _tag === "Refused" || _tag === "SignInPaused" ? "Unopened" : "Unanswered" } : { _tag: "Silent", probed }));
   const asked = Effect.matchEffect(ready, { onFailure: failed(false), onSuccess: ({ identify }) => Effect.catch(reported(identify(pause.at(origin)), unavailable), failed(true)) });
