@@ -1,9 +1,9 @@
-import { type Effect, Schema, type Stream } from "effect";
+import { type Effect, Schema, type Scope, type Stream } from "effect";
 import type { ChatError } from "effect/chat";
 import { type ChangeKind, ChangeKind as AnyChangeKind, ChatOperation } from "./capabilities.ts";
 import { type HistoryAnswer, type HistoryRequest, HistoryRequestId, More } from "./history.ts";
 import { Alias, Coverage, MessageId, OccurrenceId, Person, PersonId, Position, ThreadAddress, ThreadKind, ThreadParent } from "./identity.ts";
-import { Attachment, type DownloadRequest, type DownloadStopped } from "./media.ts";
+import { Attachment, type Download, type DownloadRequest, type DownloadStopped } from "./media.ts";
 import { EditedContent, Message } from "./message.ts";
 import { type DeleteRequest, type EditRequest, Posted, type PostRequest, PostUpdate, type WriteOutcome, WriteRequestId } from "./post.ts";
 import type { SessionStoreError } from "./session-store.ts";
@@ -89,7 +89,7 @@ export interface Connection {
   readonly edit?: (request: EditRequest) => Effect.Effect<WriteOutcome>;
   readonly delete?: (request: DeleteRequest) => Effect.Effect<WriteOutcome>;
   readonly fetchMessage?: (thread: ThreadAddress, messageId: MessageId) => Effect.Effect<Message, BridgeFailure>;
-  readonly download?: (request: DownloadRequest) => Stream.Stream<Uint8Array, BridgeFailure | DownloadStopped>;
+  readonly download?: (request: DownloadRequest) => Effect.Effect<Download, BridgeFailure | DownloadStopped, Scope.Scope>;
   readonly getThread?: (thread: ThreadAddress) => Effect.Effect<ThreadInfo, BridgeFailure>;
   readonly operations?: Readonly<Record<string, ReadOperation | WriteOperation>>;
 }

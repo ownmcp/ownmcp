@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { BridgeEvent } from "@ownmcp.dev/bridge-sdk/connect";
-import { Effect, Queue, Schema } from "effect";
+import { MessageId } from "@ownmcp.dev/bridge-sdk/identity";
+import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
+import { Effect, Queue, Schema, Stream } from "effect";
 import candidate from "../../../../fixtures/chat/candidate.ts";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import type { Happening, Sent } from "../../../../fixtures/chat/happening.ts";
-import { engineWith, type Known, openKnown } from "./harness.ts";
+import { digestOf, engineWith, type Known, openKnown } from "./harness.ts";
 
 const sentBy = (from: string, id: string): Sent => ({ chat: "chat-1", id, at: "2026-12-01T10:00:00.000Z", from, mine: false, text: "An invented message" });
 
@@ -68,5 +70,44 @@ describe("the small engine of the conformance cases", () => {
       }).pipe(Effect.scoped),
     );
     expect(seen).toEqual(["WriterRetired", "session"]);
+  });
+
+  const engineOf = (bridge: typeof chatBridge) =>
+    Effect.gen(function* () {
+      const stage = yield* candidate.stage({ self: "person-1", starts: "linked", route: "linked" });
+      const engine = yield* engineWith({ bridge, account: "account-1", route: "linked", reach: stage.reach, session: stage.session });
+      yield* engine.connect;
+      return engine;
+    });
+
+  test("checks each reading of an upload, and stops the one whose bytes have changed", async () => {
+    const readings: Array<string> = [];
+    const twice: typeof chatBridge = {
+      ...chatBridge,
+      connect: (host, checkpoints) =>
+        Effect.map(chatBridge.connect(host, checkpoints), (connection) => ({
+          ...connection,
+          post: ({ id, content: { files = [] } }) =>
+            Effect.forEach([...files, ...files], ({ content }) => Stream.runDrain(content).pipe(Effect.match({ onSuccess: () => "whole", onFailure: ({ _tag }) => _tag }), Effect.map((ended) => void readings.push(ended)))).pipe(Effect.as({ _tag: "Unknown", request: id } as const)),
+        })),
+    };
+    const [first, second] = [new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 4])];
+    let read = 0;
+    const content = Stream.suspend(() => Stream.make((read += 1) === 1 ? first : second));
+    const file = { name: "invented.bin", contentType: "application/octet-stream", size: 3, sha256: digestOf(first), content };
+    await Effect.runPromise(Effect.flatMap(engineOf(twice), (engine) => engine.post({ id: WriteRequestId.make("write-1"), thread: engine.address("chat-1"), content: { text: "", files: [file] } })).pipe(Effect.scoped));
+    expect(readings).toEqual(["whole", "FileStopped"]);
+  });
+
+  test.each([
+    ["a start that nobody asked for", { from: 2 }, "from is 2, and only 0 or 3 is right"],
+    ["a size that the file does not have", { from: 3, version: "version-1", size: 9 }, "size is 9, and the file has 5 bytes"],
+    ["a digest of other bytes", { from: 0, sha256: "0" }, `sha256 is 0, and the file has ${digestOf(new Uint8Array([4, 5]))}`],
+    ["the rest of a file whose version has changed", { from: 3, version: "version-2" }, "from is 3 with the version version-2, and resume has version-1"],
+    ["an empty version", { from: 0, version: "" }, "version is empty, and a bridge without one leaves it out"],
+  ])("refuses a download with %s", async (_, stated, malformed) => {
+    const wrong: typeof chatBridge = { ...chatBridge, connect: (host, checkpoints) => Effect.map(chatBridge.connect(host, checkpoints), (connection) => ({ ...connection, download: () => Effect.succeed({ ...stated, content: Stream.make(new Uint8Array([4, 5])) }) })) };
+    const seen = await Effect.runPromise(Effect.flatMap(engineOf(wrong), (engine) => engine.fetchFile({ source: { thread: engine.address("chat-1"), messageId: MessageId.make("message-1") }, attachment: { id: "file-1" }, maxBytes: 10 }, { bytes: new Uint8Array([1, 2, 3]), version: "version-1" })).pipe(Effect.scoped));
+    expect(seen).toEqual({ malformed, of: "download" });
   });
 });
