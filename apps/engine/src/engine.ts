@@ -16,7 +16,7 @@ import { layerAccountRegistry, layerRegistered } from "./account-registry.ts";
 import { AccountSource, layerAccounts, Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
-import { withBridges } from "./bridge/connections.ts";
+import { layerBridgeList, withBridges } from "./bridge/connections.ts";
 import { Development } from "./bridge/own-bridges.ts";
 import { type Candidates, layerCandidates } from "./candidates.ts";
 import { heldInstallation } from "./clients/installation.ts";
@@ -163,7 +163,7 @@ export const platformOf = (place: MirrorPlace, installation: OwnInstallation, en
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(withBridges(place.installation, enrolment), Layer.merge(Layer.provideMerge(layerPlatform(place), layerIssuer(place)), layerCandidates))),
-    Layer.provideMerge(layerAccountRegistry(place.installation)),
+    Layer.provideMerge(Layer.merge(layerAccountRegistry(place.installation), layerBridgeList(place.installation))),
   );
 
 export const fencedDaemon = (

@@ -430,7 +430,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       const lifetime = yield* Effect.scope;
       const registry = yield* AccountRegistry;
       const deletionsOf = yield* deletionsAt(place.installation);
-      const isOfBridge = bridgeAccounts(registry, (yield* Bridges).versions);
+      const isOfBridge = bridgeAccounts(registry, (yield* Bridges).ids);
       const leftover = yield* Latch.make(false);
       const { fence, fileOf, directoryOf } = mirrorLayout(place.installation);
       const services = yield* Effect.cached(Scope.provide(Layer.build(place.journalServices), lifetime));
