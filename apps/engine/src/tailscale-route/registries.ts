@@ -6,7 +6,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { CurrentCarrier } from "../events/authority.ts";
 import { tailscale } from "../profiles.ts";
 import { readBody, unauthorized, unavailable } from "./checks.ts";
-import { answerCarrier, type OwnedBody, ownBody } from "./owned-body.ts";
+import { type AnswerCarrier, answerCarrier, type OwnedBody, ownBody } from "./owned-body.ts";
 
 export type Bearer = { readonly registration: Registration; readonly family: string; readonly generation: number; readonly token: string; readonly expiresAt: number };
 
@@ -27,6 +27,7 @@ export type Registries = {
   readonly answer: (request: HttpServerRequest.HttpServerRequest, bearer: Bearer) => Answer;
   readonly registrations: () => ReadonlyArray<Registration>;
   readonly endListens: (registration: Registration) => Effect.Effect<void>;
+  readonly cutStored: (registration: Registration) => Effect.Effect<void>;
   readonly end: (registration: Registration, ending: Ending) => Effect.Effect<Effect.Effect<void>>;
   readonly refuse: Effect.Effect<void>;
   readonly close: (ending: Ending) => Effect.Effect<void>;
@@ -34,7 +35,7 @@ export type Registries = {
 
 type Signal = Deferred.Deferred<void>;
 
-type Request = { readonly scope: Scope.Closeable; readonly done: Signal; readonly listenEnd: Signal | undefined; admitted: boolean };
+type Request = { readonly scope: Scope.Closeable; readonly done: Signal; readonly listenEnd: Signal | undefined; readonly bearer: Bearer; admitted: boolean; leaving: AnswerCarrier | undefined };
 
 type Registry = {
   readonly registration: Registration;
@@ -138,9 +139,9 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
       return Effect.asVoid(Effect.forkIn(Effect.delay(Scope.close(own, Exit.void), silentWithin), scope));
     };
 
-    const entered = (registry: Registry, request: HttpServerRequest.HttpServerRequest, scope: Scope.Closeable) =>
+    const entered = (registry: Registry, request: HttpServerRequest.HttpServerRequest, bearer: Bearer, scope: Scope.Closeable) =>
       Effect.gen(function* () {
-        const own: Request = { scope, done: Deferred.makeUnsafe(), listenEnd: isListen(request) ? Deferred.makeUnsafe() : undefined, admitted: false };
+        const own: Request = { scope, done: Deferred.makeUnsafe(), listenEnd: isListen(request) ? Deferred.makeUnsafe() : undefined, bearer, admitted: false, leaving: undefined };
         registry.requests.add(own);
         yield* Scope.addFinalizer(
           scope,
@@ -166,7 +167,7 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
         const { issuer, clientId } = bearer.registration;
         const taken = yield* Effect.suspend(() =>
           !isFired(refusing) && standingOf(bearer) === "current"
-            ? Effect.flatMap(Scope.provide(RcMap.get(registries, { issuer, clientId }), scope), (registry) => Effect.map(entered(registry, request, scope), (own) => Option.some({ registry, own })))
+            ? Effect.flatMap(Scope.provide(RcMap.get(registries, { issuer, clientId }), scope), (registry) => Effect.map(entered(registry, request, bearer, scope), (own) => Option.some({ registry, own })))
             : Effect.succeedNone,
         ).pipe(inOneStep);
         if (Option.isNone(taken)) return yield* lost;
@@ -187,6 +188,7 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
         });
         if (!admitted) return yield* lost;
         const leaving = answerCarrier(tailscale(bearer.registration));
+        own.leaving = leaving;
         yield* Scope.addFinalizer(scope, Effect.sync(leaving.end));
         const response = yield* face.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request), Effect.provideService(CurrentCall, leaving.call), Effect.provideService(CurrentCarrier, leaving.carrier), Scope.provide(scope));
         const source = yield* sourceOf(response, own.listenEnd, leaving.isHeld);
@@ -217,6 +219,14 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
           Effect.forEach(
             heldOf(registration).flatMap((registry) => [...registry.requests].filter(({ admitted }) => admitted).map((request) => ({ registry, request }))),
             ({ registry, request }) => endListen(registry, request),
+            { discard: true },
+          ),
+        ),
+      cutStored: (registration) =>
+        Effect.suspend(() =>
+          Effect.forEach(
+            heldOf(registration).flatMap(({ requests }) => [...requests].flatMap(({ bearer, leaving }) => (leaving?.isHeld() === true && standingOf(bearer) !== "current" ? [leaving.carrier] : []))),
+            ({ cut }) => cut,
             { discard: true },
           ),
         ),

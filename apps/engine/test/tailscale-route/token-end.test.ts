@@ -39,17 +39,18 @@ describe("an open listen", () => {
   });
 });
 
-const unread = async () => {
+const unread = async (token: "first" | "next" = "first") => {
   const root = scratch("unread");
   const [account = ""] = await joinedIn(root, 1);
   const engine = await servedAt({ root, accounts: [account], toolbox: withStoredEvents });
   const { listener } = await engine.switchOn();
-  const { id, access } = await engine.signedIn();
+  const { id, access, refresh } = await engine.signedIn();
+  const next = token === "next" ? (await engine.refresh(id, refresh)).body.access_token : undefined;
   const length = 32 * 1024 * 1024;
-  const client = await raw(listener, "tools/call", { name: "stored_event", arguments: { account, length } }, { token: access, headers: { "tailscale-user-login": owner.login } });
+  const client = await raw(listener, "tools/call", { name: "stored_event", arguments: { account, length } }, { token: next ?? access, headers: { "tailscale-user-login": owner.login } });
   await client.status();
   client.socket.pause();
-  return { engine, id, account, client, length };
+  return { engine, id, access, refresh, account, client, length };
 };
 
 type Unread = Awaited<ReturnType<typeof unread>>;
@@ -59,6 +60,8 @@ describe("a stored answer whose client does not read", () => {
     ["the registration is removed", async ({ engine, id }: Unread) => expect(await engine.action("client remove", { registration: id })).not.toHaveProperty("unconfirmed")],
     ["the owner of the private network changes", async ({ engine }: Unread) => void (await engine.rebind(otherOwner))],
     ["the account is paused", async ({ engine, account }: Unread) => expect(await engine.action("account pause", { account })).toEqual({ account, state: "paused" })],
+    ["its access token is revoked", async ({ engine, id, access }: Unread) => expect((await engine.revoke(id, access)).status).toBe(200)],
+    ["its refresh token is revoked, which ends the whole sign-in", async ({ engine, id, refresh }: Unread) => expect((await engine.revoke(id, refresh)).status).toBe(200)],
   ])("is cut when %s", async (_, change) => {
     const asked = await unread();
     const { client, length } = asked;
@@ -66,6 +69,14 @@ describe("a stored answer whose client does not read", () => {
     client.socket.resume();
     await client.until(({ closed }) => closed);
     expect({ status: await client.status(), whole: client.state.text.length > length }).toEqual({ status: 200, whole: false });
+  }, 60_000);
+
+  test("goes on when the older access token of the same sign-in is revoked", async () => {
+    const { engine, id, access, client, length } = await unread("next");
+    const revoked = (await engine.revoke(id, access)).status;
+    client.socket.resume();
+    await client.until(({ closed, text }) => closed || text.length > length);
+    expect({ revoked, whole: client.state.text.length > length }).toEqual({ revoked: 200, whole: true });
   }, 60_000);
 
   test("lets the owner see the saved grant and its new revision while the change still waits", async () => {
