@@ -1,12 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { buildLaunchers } from "../build.ts";
 import { filesystemOf } from "../src/clients/layer.ts";
 import { system } from "../src/system.ts";
 import { version } from "../src/version.ts";
 import { launchIn } from "./client-entry.ts";
 import { privateOnWindows } from "./configurator-fixture.ts";
-import { buildEngine, type Environment, isolatedEnvironment, july, open, row, run, scratch, script, startDaemon, verdict } from "./harness.ts";
+import { buildInstalled, type Environment, isolatedEnvironment, july, open, row, run, scratch, script, startDaemon, verdict } from "./harness.ts";
 
 type Reply = { readonly [key: string]: unknown };
 
@@ -24,8 +23,7 @@ await script(async () => {
   privateOnWindows(work);
   const bin = path.join(work, "Own MCP", "bin");
   fs.mkdirSync(bin, { recursive: true });
-  const engine = await buildEngine(bin);
-  const [, stdio = ""] = await buildLaunchers(bin);
+  const { engine, stdio } = await buildInstalled(bin);
   const codexHome = path.join(work, "codex home");
   fs.mkdirSync(codexHome);
   const base = isolatedEnvironment();

@@ -5,7 +5,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
-import { build, engineEntry, executable } from "../build.ts";
+import { build, buildLaunchers, engineEntry, executable } from "../build.ts";
 import { type System, system } from "../src/system.ts";
 import { stdioIn } from "./stdio-arguments.ts";
 
@@ -81,6 +81,12 @@ export const scratch = (label: string) => {
 export const engineName = executable("ownmcp-engine");
 
 export const buildEngine = (directory: string, entry = engineEntry) => build(entry, path.join(directory, engineName));
+
+export const buildInstalled = async (directory: string) => {
+  const engine = await buildEngine(directory);
+  const [command = "", stdio = ""] = await buildLaunchers(directory);
+  return { engine, command, stdio };
+};
 
 export type Environment = Record<string, string>;
 
