@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { AccountPaused, type ProbeRole, type SessionRequest } from "@ownmcp.dev/core/executor";
-import { maxBodyBytes, type RequestOutcome } from "@ownmcp.dev/protocol/companion";
-import { Deferred, Effect, Exit, Fiber, Option } from "effect";
+import { maxBodyBytes, MessageTooLarge, type RequestOutcome } from "@ownmcp.dev/protocol/companion";
+import { Clock, Deferred, Effect, Exit, Fiber, Option } from "effect";
 import { advance, runAt } from "../core/test/journal-store.ts";
 import { type ExtensionCall, type ExtensionPort, openExtensionLine } from "./extension-executor.ts";
 import { account, probeAt } from "./test/chrome.ts";
@@ -22,10 +22,10 @@ const answeredHere: RequestOutcome = { kind: "reply", document: "l", status: 200
 
 const settles = Effect.replicateEffect(Effect.yieldNow, 50, { discard: true });
 
-const held = () => {
+const held = (portEnds: Effect.Effect<void>) => {
   const open: Array<{ readonly call: ExtensionCall; readonly answer: Effect.Effect<boolean> }> = [];
   const port: ExtensionPort = {
-    ended: Effect.never,
+    ended: portEnds,
     request: (call) =>
       Effect.gen(function* () {
         const answer = yield* Deferred.make<RequestOutcome>();
@@ -37,13 +37,25 @@ const held = () => {
   return { port, sent: () => open.length, answerFirst };
 };
 
-const fullLine = Effect.gen(function* () {
-  const line = held();
+const lineFullUntil = (portEnds: Effect.Effect<void>) => Effect.gen(function* () {
+  const line = held(portEnds);
   const executor = yield* pickedOn(line, probeAt(origin));
   const read = (request: SessionRequest = conversation) => Effect.tap(Effect.forkChild(Effect.exit(executor.read(request))), () => settles);
   const open = yield* Effect.forEach(Array.from({ length: 72 }), () => read());
-  return { ...line, read, open };
+  return { ...line, executor, read, open };
 });
+
+const fullLine = lineFullUntil(Effect.never);
+
+const conditioned: SessionRequest = { ...bare, method: "POST", subject: { provider: "the site applies a write only for the account the request names", mismatch: 412 } };
+
+const answering = (answer: ReturnType<ExtensionPort["request"]>) => {
+  const calls: ExtensionCall[] = [];
+  const port: ExtensionPort = { ended: Effect.never, request: (call) => Effect.suspend(() => (calls.push(call), answer)) };
+  return { port, calls };
+};
+
+const outcomeOf = (work: Effect.Effect<unknown, { readonly _tag: string }>) => Effect.map(Effect.exit(work), ended);
 
 describe("what the answer of the extension means", () => {
   type Meaning = { readonly read: ToolResultError; readonly write: ToolResultError; readonly settled: "rejected" | "maybe_committed"; readonly proof: ToolResultError };
@@ -174,7 +186,6 @@ describe("what the extension is asked for", () => {
   test("a body of 8,388,608 bytes arrives whole, and one byte more sends nothing", async () => {
     const whole = `${"€".repeat(2_796_202)}é`;
     const over = `${whole}a`;
-    const conditioned: SessionRequest = { ...bare, method: "POST", subject: { provider: "the site applies a write only for the account the request names", mismatch: 412 } };
     const observed = await runAt(
       Effect.gen(function* () {
         const double = yield* doubled([reply(201, {})]);
@@ -252,5 +263,145 @@ describe("the 72 places of a connection", () => {
     );
     const left = { afterAnswer: 72, withNext: 73 };
     expect(observed).toEqual({ paused: { early: false, result: "AccountPaused", ...left }, deadline: { early: true, result: "SessionChanged", ...left }, caller: { early: true, result: "gone", ...left } });
+  });
+});
+
+describe("the time and the end of a request", () => {
+  test("a message carries the rest of the time after the pause was asked, the end of the write and the ceiling of the binding", async () => {
+    const observed = await runAt(
+      Effect.gen(function* () {
+        const { port, calls } = answering(Effect.succeed({ ...answeredHere, status: 201 }));
+        const executor = yield* pickedOn({ port }, probeAt(origin), { timeLimit: 10_000, bodyCeiling: 4_096 });
+        const now = yield* Clock.currentTimeMillis;
+        const write = yield* Effect.forkChild(executor.write({ ...conditioned, notAfter: now + 30_000, unpaused: Effect.sleep(1_000) }));
+        yield* settles;
+        yield* advance(1_000);
+        yield* Fiber.join(write);
+        return calls.map(({ timeLimit, notAfter = 0, ceiling }) => ({ timeLimit, notAfter: notAfter - now, ceiling }));
+      }),
+    );
+    expect(observed).toEqual([{ timeLimit: 9_000, notAfter: 30_000, ceiling: 4_096 }]);
+  });
+
+  test("a request whose time runs out while the pause is asked sends nothing", async () => {
+    const observed = await runAt(
+      Effect.gen(function* () {
+        const { port, calls } = answering(Effect.succeed(answeredHere));
+        const executor = yield* pickedOn({ port }, probeAt(origin), { timeLimit: 1_000 });
+        const read = yield* Effect.forkChild(outcomeOf(executor.read({ ...conversation, unpaused: Effect.sleep(1_000) })));
+        yield* settles;
+        yield* advance(1_000);
+        return { result: yield* Fiber.join(read), sent: calls.length };
+      }),
+    );
+    expect(observed).toEqual({ result: "SessionChanged", sent: 0 });
+  });
+
+  test.each([
+    ["a write that gets no answer ends five seconds after its last moment", true, "ReplyLost"],
+    ["the proof of a write that gets no answer leaves the write unsent", false, "SessionChanged"],
+  ] as const)("%s", async (_, proved, result) => {
+    const observed = await runAt(
+      Effect.gen(function* () {
+        const { port, calls } = answering(Effect.never);
+        const executor = yield* pickedOn({ port }, probeAt(origin));
+        if (!proved) yield* withoutPick(executor, probeAt(origin));
+        const now = yield* Clock.currentTimeMillis;
+        const write = yield* Effect.forkChild(outcomeOf(executor.write({ ...conditioned, notAfter: now + 10_000 })));
+        yield* settles;
+        yield* advance(14_999);
+        yield* settles;
+        const early = write.pollUnsafe() !== undefined;
+        yield* advance(1);
+        return { early, result: yield* Fiber.join(write), methods: calls.map(({ method }) => method) };
+      }),
+    );
+    expect(observed).toEqual({ early: false, result, methods: [proved ? "POST" : "GET"] });
+  });
+
+  test("a write whose proof still waits in the line at the last moment ends there and sends nothing", async () => {
+    const observed = await runAt(
+      Effect.gen(function* () {
+        const { executor, sent } = yield* fullLine;
+        const now = yield* Clock.currentTimeMillis;
+        yield* advance(1);
+        const write = yield* Effect.forkChild(outcomeOf(executor.write({ ...conditioned, notAfter: now + 50_000 })));
+        yield* settles;
+        yield* advance(49_998);
+        yield* settles;
+        const early = write.pollUnsafe() !== undefined;
+        yield* advance(1);
+        yield* settles;
+        const inTime = write.pollUnsafe() !== undefined;
+        return { early, inTime, result: yield* Fiber.join(write), sent: sent() };
+      }),
+    );
+    expect(observed).toEqual({ early: false, inTime: true, result: "SessionChanged", sent: 72 });
+  });
+
+  test("a port that ends while a request waits in the line gets nothing more", async () => {
+    const observed = await runAt(
+      Effect.gen(function* () {
+        const portEnds = yield* Deferred.make<void>();
+        const { read, sent, answerFirst } = yield* lineFullUntil(Deferred.await(portEnds));
+        const waiting = yield* read();
+        yield* Deferred.succeed(portEnds, undefined);
+        yield* answerFirst;
+        return { result: ended(yield* Fiber.join(waiting)), sent: sent() };
+      }),
+    );
+    expect(observed).toEqual({ result: "SessionChanged", sent: 72 });
+  });
+
+  test("a write that is too large for a message was never sent", async () => {
+    const observed = await runAt(
+      Effect.gen(function* () {
+        const executor = yield* pickedOn(answering(Effect.fail(new MessageTooLarge({ limit: 1 }))), probeAt(origin));
+        return yield* outcomeOf(executor.write(conditioned));
+      }),
+    );
+    expect(observed).toBe("SessionChanged");
+  });
+});
+
+describe("whom a request reaches", () => {
+  test("a request for another account sends nothing", async () => {
+    const observed = await runAt(
+      Effect.gen(function* () {
+        const { port, calls } = answering(Effect.succeed(answeredHere));
+        const executor = yield* pickedOn({ port }, probeAt(origin));
+        return { result: yield* outcomeOf(executor.read({ ...conversation, account: "acc_other" })), sent: calls.length };
+      }),
+    );
+    expect(observed).toEqual({ result: "SessionChanged", sent: 0 });
+  });
+
+  test("a paused account gets no reply, not even the one of the pick", async () => {
+    const observed = await runAt(
+      Effect.gen(function* () {
+        const { port, calls } = answering(Effect.succeed(answeredHere));
+        const proof = probeAt(origin);
+        const executor = yield* pickedOn({ port }, proof);
+        return { result: yield* outcomeOf(executor.read({ ...proof.request(), unpaused: Effect.fail(new AccountPaused({ account })) })), sent: calls.length };
+      }),
+    );
+    expect(observed).toEqual({ result: "AccountPaused", sent: 0 });
+  });
+
+  test("a preparation that another document answers ends the session", async () => {
+    const observed = await runAt(Effect.flatMap(pickedOn(answering(Effect.succeed({ kind: "ready", document: "m" })), probeAt(origin)), (executor) => outcomeOf(executor.prepare(conditioned))));
+    expect(observed).toBe("SessionChanged");
+  });
+
+  test("a refusal for too many requests is heard from another document too", async () => {
+    const observed = await runAt(
+      Effect.gen(function* () {
+        const executor = yield* pickedOn(answering(Effect.succeed({ ...answeredHere, status: 429, document: "m" })), probeAt(origin));
+        const heard: number[] = [];
+        const result = yield* outcomeOf(executor.read({ ...conversation, heard: ({ status }) => Effect.sync(() => void heard.push(status)) }));
+        return { heard, result };
+      }),
+    );
+    expect(observed).toEqual({ heard: [429], result: "SessionChanged" });
   });
 });
