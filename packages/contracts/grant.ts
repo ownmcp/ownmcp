@@ -101,7 +101,7 @@ export type IntegrationAction = typeof IntegrationAction.Type;
 
 const site = { integration: Schema.String, label: Schema.String, logo: Schema.String };
 
-const Auth = Schema.Literals(["browserSession", "anonymous"]);
+const Auth = Schema.Literals(["browserSession", "anonymous", "steps"]);
 
 export const IntegrationList = Schema.Struct({ integrations: Schema.Array(Schema.Struct({ ...site, auth: Auth })) });
 
