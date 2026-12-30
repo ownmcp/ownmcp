@@ -28,7 +28,7 @@ export type Registries = {
   readonly answer: (request: HttpServerRequest.HttpServerRequest, bearer: Bearer) => Answer;
   readonly registrations: () => ReadonlyArray<Registration>;
   readonly endListens: (registration: Registration) => Effect.Effect<void>;
-  readonly cutStored: (registration: Registration) => Effect.Effect<void>;
+  readonly cutStored: (registration: Registration, scope: "answers" | "answersAndListens") => Effect.Effect<void>;
   readonly end: (registration: Registration, ending: Ending) => Effect.Effect<Effect.Effect<void>>;
   readonly refuse: Effect.Effect<void>;
   readonly close: (ending: Ending) => Effect.Effect<void>;
@@ -234,10 +234,10 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
             { discard: true },
           ),
         ),
-      cutStored: (registration) =>
+      cutStored: (registration, scope) =>
         Effect.suspend(() =>
           Effect.forEach(
-            heldOf(registration).flatMap(({ requests }) => [...requests].flatMap(({ bearer, leaving, listenEnd }) => (leaving !== undefined && (listenEnd !== undefined || leaving.isHeld()) && standingOf(bearer) !== "current" ? [leaving.carrier] : []))),
+            heldOf(registration).flatMap(({ requests }) => [...requests].flatMap(({ bearer, leaving, listenEnd }) => (leaving !== undefined && ((scope === "answersAndListens" && listenEnd !== undefined) || leaving.isHeld()) && standingOf(bearer) !== "current" ? [leaving.carrier] : []))),
             ({ cut }) => cut,
             { discard: true },
           ),

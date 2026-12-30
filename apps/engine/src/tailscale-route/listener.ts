@@ -21,9 +21,9 @@ export const openListener = ({ host, prefix, access, routes: others, frontOf, bo
         case "registration":
           return Effect.asVoid(ends.end(registration, orderly));
         case "family":
-          return Effect.andThen(cutStored(registration), ends.endListens(registration));
+          return Effect.andThen(cutStored(registration, "answers"), ends.endListens(registration));
         case "token":
-          return cutStored(registration);
+          return cutStored(registration, "answersAndListens");
       }
     });
     const server = BunHttpServer.layerServer({ hostname: "127.0.0.1", port: 0, development: false, maxRequestBodySize: 2 * maxBodyBytes, gracefulShutdownTimeout: "500 millis" });
