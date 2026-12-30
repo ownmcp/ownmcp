@@ -49,6 +49,8 @@ const isWeb = (url: URL) => url.protocol === "https:" || url.protocol === "http:
 
 const hostOf = (url: URL) => `${url.hostname.replace(/\.$/u, "")}:${url.port}`;
 
+export const opensAtSite = ({ site, address }: SignInPage) => hostOf(new URL(address)) === hostOf(new URL(site));
+
 const comparing = ({ site, address, scheme }: SignInPage) => {
   const school = new URL(site);
   const launch = new URL(address);

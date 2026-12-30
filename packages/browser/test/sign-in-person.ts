@@ -7,6 +7,8 @@ const Evaluated = Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Struct
 
 const Targets = Schema.decodeUnknownSync(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String, title: Schema.String })) }));
 
+const Bounds = Schema.decodeUnknownSync(Schema.Struct({ windowId: Schema.Number, bounds: Schema.Struct({ windowState: Schema.optionalKey(Schema.String) }) }));
+
 const link = { x: 200, y: 200 };
 
 export type Click = { readonly button?: "left" | "middle" | "right"; readonly with?: "control" | "shift" };
@@ -44,6 +46,7 @@ export const personAt = (chrome: Generation) => {
         const { button = "left" } = click;
         for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, ...link, button, modifiers: modifierOf(click), clickCount: 1 }, sessionId);
       };
+      const browserWindow = async () => Bounds(await call("Browser.getWindowForTarget", { targetId: found.targetId }));
       while ((await evaluate("document.readyState")) !== "complete") await Bun.sleep(50);
       return {
         evaluate,
@@ -51,6 +54,11 @@ export const personAt = (chrome: Generation) => {
         types: async (field: string, value: string) => {
           await evaluate(`document.getElementById("${field}").value = ""; document.getElementById("${field}").focus()`);
           await call("Input.insertText", { text: value }, sessionId);
+        },
+        minimizes: async () => call("Browser.setWindowBounds", { windowId: (await browserWindow()).windowId, bounds: { windowState: "minimized" } }),
+        isIn: async (state: string) => {
+          for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(100)) if ((await browserWindow()).bounds.windowState === state) return true;
+          return false;
         },
         sends: () => evaluate(`document.getElementById("form").submit()`),
         chooses: async (entry: keyof typeof menuEntries) => {
