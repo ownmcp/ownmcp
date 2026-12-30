@@ -23,17 +23,19 @@ export const engineOutfile = path.join(import.meta.dir, "dist", executable("ownm
 
 export const launcherRoot = path.join(import.meta.dir, "launcher");
 
+const launcherTarget = path.join(launcherRoot, "target");
+
 export const launchers = ["ownmcp", "ownmcp-stdio"] as const;
 
 export const buildLaunchers = async (directory = path.join(import.meta.dir, "dist")) => {
-  const child = Bun.spawn(["cargo", "build", "--release", "--locked"], { cwd: launcherRoot, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["cargo", "build", "--release", "--locked", "--target-dir", launcherTarget], { cwd: launcherRoot, stdout: "pipe", stderr: "pipe" });
   const [output, errors, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
   if (exitCode !== 0) throw new Error(`cargo build exited with ${exitCode}.\n${output}${errors}`);
   await mkdir(directory, { recursive: true });
   return Promise.all(
     launchers.map(async (name) => {
       const outfile = path.join(directory, executable(name));
-      await copyFile(path.join(launcherRoot, "target", "release", executable(name)), outfile);
+      await copyFile(path.join(launcherTarget, "release", executable(name)), outfile);
       return outfile;
     }),
   );
