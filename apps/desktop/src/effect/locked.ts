@@ -3,7 +3,7 @@ import type { Html } from "effect/ui/html";
 import { Button, type ButtonVariants } from "./ui/button.ts";
 import type { DialogParts } from "./ui/dialog.ts";
 import { Icon, type IconData } from "./ui/icon.ts";
-import { CircleAlertIcon } from "./ui/icons.ts";
+import { CircleAlertIcon, InfoIcon } from "./ui/icons.ts";
 
 const copy = { title: "OwnMCP cannot open your data", again: "Try again" };
 
@@ -27,9 +27,13 @@ const words = <Msg>(h: Html.H<Msg>, shown: Words) => [
 export const Notice = <Msg>(h: Html.H<Msg>, { role, ...shown }: Words & { readonly role: "alert" | "status" }) =>
   h.div.attr("role", role).class("bg-background flex gap-2.5 rounded-[10px] border px-4 py-3").children(...words(h, shown));
 
-export const LockedNotice = <Msg>(h: Html.H<Msg>, { text }: { readonly text: string }) =>
+const withButtons = <Msg>(h: Html.H<Msg>, attrs: { readonly role?: "alert"; readonly "data-part": string }, shown: Words) =>
   <const C extends View.Children<Msg>>(...buttons: C) =>
-    h.div.attrs({ role: "alert", "data-part": "locked" }).class("bg-background flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[10px] border px-4 py-3").children(
-      h.div.class("flex min-w-0 flex-1 basis-56 gap-2.5").children(...words(h, { icon: CircleAlertIcon, title: copy.title, text })),
+    h.div.attrs(attrs).class("bg-background flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[10px] border px-4 py-3").children(
+      h.div.class("flex min-w-0 flex-1 basis-56 gap-2.5").children(...words(h, shown)),
       h.div.class("ml-auto flex flex-wrap justify-end gap-2 empty:hidden").children(buttons),
     );
+
+export const LockedNotice = <Msg>(h: Html.H<Msg>, { text }: { readonly text: string }) => withButtons(h, { role: "alert", "data-part": "locked" }, { icon: CircleAlertIcon, title: copy.title, text });
+
+export const DoneNotice = <Msg>(h: Html.H<Msg>, shown: { readonly title: string; readonly text: string }) => withButtons(h, { "data-part": "done" }, { icon: InfoIcon, ...shown });
