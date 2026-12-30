@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { account, closeSlowly, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
-import { expect, running, settle, test } from "./fixture.ts";
+import { expect, pauseClock, running, settle, test } from "./fixture.ts";
 
 const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "linkedin", state);
 
@@ -315,6 +315,7 @@ test("the page of the account says what happens, and after 10 seconds that the b
   await page.clock.install();
   const { confirm, badge, failure } = await ask(page, own);
   await set(page, { holding: ["account disconnect"] });
+  await pauseClock(page);
   await confirm.click();
   await expect(page.getByText("Removing this account", { exact: true })).toBeVisible();
   await expect(page.getByText(soon, { exact: true })).toBeVisible();
@@ -324,7 +325,7 @@ test("the page of the account says what happens, and after 10 seconds that the b
   await page.clock.runFor("00:02");
   await expect(page.getByText(late, { exact: true })).toBeVisible();
   await release(page);
-  await page.clock.runFor(100);
+  await page.clock.resume();
   await expect(badge).toHaveText("Disconnected");
   await expect(page.getByText("Assistants and apps cannot use this account", { exact: true })).toBeVisible();
   await expect(page.getByText("Removing this account", { exact: true })).toHaveCount(0);
