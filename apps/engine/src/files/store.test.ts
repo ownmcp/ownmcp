@@ -1530,23 +1530,31 @@ describe("the folder of an account that is deleted with its files", () => {
   });
 
   test.each([
-    ["on the disk below", false],
-    ["on another disk whose root has the same number", true],
-  ])("is held while a copy lies in the place of the disk, %s, and goes once the disk is back", async (_, isNumbered) => {
+    ["on the disk below", () => ({})],
+    ["on another disk whose root has the same number", (ino: bigint) => ({ ino })],
+    ["on another disk whose root has the same number and that keeps no birth time", (ino: bigint) => ({ ino, birthtimeNs: 0n })],
+  ])("is held while a copy lies in the place of the disk, %s, and goes once the disk is back", async (_, shown) => {
     const { root, folder } = await filled();
     const media = realpathSync(mirrorLayout(root).media);
-    const { ino } = nodeHost.lstat(media);
-    const lstat: typeof nodeHost.lstat = (file) => Object.assign(nodeHost.lstat(file), isNumbered && file === media ? { ino } : {});
+    const first = nodeHost.lstat(media).ino;
+    let shift = 0n;
+    const lstat: typeof nodeHost.lstat = (file) => {
+      const stats = nodeHost.lstat(file);
+      const { ino = stats.ino, birthtimeNs = stats.birthtimeNs }: { readonly ino?: bigint; readonly birthtimeNs?: bigint } = shown(first);
+      return Object.assign(stats, { ino: file === media ? ino : stats.ino, birthtimeNs, dev: stats.dev + shift });
+    };
     const before = placed(root).names;
     const swapped = ({ files, fence }: OpenedFiles) =>
       Effect.gen(function* () {
         renameSync(media, `${media}-away`);
+        shift = 1n;
         mkdirSync(path.join(media, "a"), { recursive: true });
         for (const name of readdirSync(path.join(`${media}-away`, "a"))) cpSync(path.join(`${media}-away`, "a", name), path.join(media, "a", name), { recursive: true });
         const error = yield* Effect.flip(files.erase("a"));
         const copy = placed(root).names;
         rmSync(media, { recursive: true });
         renameSync(`${media}-away`, media);
+        shift = 0n;
         const back = placed(root).names;
         const records = (yield* fence.files).length;
         return { error, copy, back, records, removed: yield* files.erase("a"), left: readdirSync(folder) };
