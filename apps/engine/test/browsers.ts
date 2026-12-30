@@ -2594,8 +2594,8 @@ describe("a Chrome that stands still", () => {
 
   const standing = async <A>(pids: ReadonlyArray<number>, use: () => Promise<A>) => {
     if (pids.length === 0) throw new Error("No process was found to stop.");
-    for (const pid of pids) suspend(pid);
     try {
+      for (const pid of pids) suspend(pid);
       return await use();
     } finally {
       goesOn(pids);

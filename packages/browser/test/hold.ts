@@ -38,19 +38,23 @@ const stands = (pid: number) =>
     ? orGone(() => readdirSync(`/proc/${pid}/task`), []).every((thread) => threadStands(pid, thread))
     : /^([TZ]|$)/.test(Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)]).stdout.toString().trim());
 
-const standsWithin = 10_000;
+const goesOn = (pid: number) => void process.kill(pid, "SIGCONT");
 
-const posix = (): Control => ({
-  suspend: (pid) => {
-    process.kill(pid, "SIGSTOP");
-    const deadline = performance.now() + standsWithin;
-    while (!stands(pid)) {
-      if (performance.now() > deadline) throw new Error(`Process ${pid} still runs ${standsWithin} ms after SIGSTOP.`);
+export const suspendUntil = (isStanding: (pid: number) => boolean, within: number) => (pid: number) => {
+  process.kill(pid, "SIGSTOP");
+  try {
+    const deadline = performance.now() + within;
+    while (!isStanding(pid)) {
+      if (performance.now() > deadline) throw new Error(`Process ${pid} still runs ${within} ms after SIGSTOP.`);
       Bun.sleepSync(1);
     }
-  },
-  resume: (pid) => void process.kill(pid, "SIGCONT"),
-});
+  } catch (error) {
+    orGone(() => goesOn(pid), undefined);
+    throw error;
+  }
+};
+
+const posix = (): Control => ({ suspend: suspendUntil(stands, 10_000), resume: goesOn });
 
 const control = process.platform === "win32" ? native() : posix();
 
