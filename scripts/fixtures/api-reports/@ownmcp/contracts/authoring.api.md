@@ -33,6 +33,7 @@ export const AuthorCause: Schema.TaggedUnion<{
         readonly found: Schema.Int;
     }>;
     readonly TargetCovered: Schema.TaggedStruct<"TargetCovered", {}>;
+    readonly PasswordField: Schema.TaggedStruct<"PasswordField", {}>;
     readonly CaptureUnavailable: Schema.TaggedStruct<"CaptureUnavailable", {
         readonly cause: Schema.Literals<readonly ["locked", "keyMissing", "unreadable", "storeFull", "diskFull"]>;
     }>;
@@ -76,6 +77,7 @@ export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
             readonly found: Schema.Int;
         }>;
         readonly TargetCovered: Schema.TaggedStruct<"TargetCovered", {}>;
+        readonly PasswordField: Schema.TaggedStruct<"PasswordField", {}>;
         readonly CaptureUnavailable: Schema.TaggedStruct<"CaptureUnavailable", {
             readonly cause: Schema.Literals<readonly ["locked", "keyMissing", "unreadable", "storeFull", "diskFull"]>;
         }>;
@@ -207,6 +209,7 @@ export const AuthorReceipt: Schema.Struct<{
             readonly found: Schema.Int;
         }>;
         readonly TargetCovered: Schema.TaggedStruct<"TargetCovered", {}>;
+        readonly PasswordField: Schema.TaggedStruct<"PasswordField", {}>;
         readonly CaptureUnavailable: Schema.TaggedStruct<"CaptureUnavailable", {
             readonly cause: Schema.Literals<readonly ["locked", "keyMissing", "unreadable", "storeFull", "diskFull"]>;
         }>;

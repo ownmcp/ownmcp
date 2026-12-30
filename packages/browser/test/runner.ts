@@ -752,6 +752,53 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ answers: [refused, refused, refused, [...works, undefined], ["OutcomeUnknown", "unknown", "complete", undefined]], noted: 0, foreign: "" });
   });
 
+  test("types a password nowhere, also not where a page shows it, hands its focus on or changes the field, and types beside it", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { browser, page, tab, desk } = yield* at();
+        const fields = `<input id="plain" type="PassWord"><input id="shown" autocomplete="Current-Password webauthn"><input id="fresh" autocomplete="section-a new-password"><input id="near" autocomplete="username"><input id="hands"><input id="turns"><input id="inward"><div id="closed"></div>`;
+        yield* page.evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(fields)}); window.at = (id) => document.querySelector("#" + id); window.inner = at("closed").attachShadow({ mode: "closed" }); inner.innerHTML = '<input type="password">'; at("hands").onfocus = () => at("plain").focus(); at("turns").onfocus = () => void (at("turns").type = "password"); at("inward").onfocus = () => inner.querySelector("input").focus(); 1`);
+        const values = page.evaluate(`JSON.stringify([...["plain", "shown", "fresh", "near", "hands", "turns", "inward"].map((id) => at(id).value), inner.querySelector("input").value])`);
+        const moves: Tab = {
+          ...tab,
+          generation: {
+            ...browser,
+            call: (method, params, sessionId, within) =>
+              String(Reflect.get(params ?? {}, "functionDeclaration")).startsWith("function paintedInPage") ? Effect.tap(browser.call(method, params, sessionId, within), () => Effect.orDie(page.evaluate(`at("plain").focus(); 1`))) : browser.call(method, params, sessionId, within),
+          },
+        };
+        return yield* desk(({ act, runner, session: own }) =>
+          Effect.gen(function* () {
+            const typing = (after: string, id: string) => ({ action: "type", after, target: { selector: `#${id}` }, text: "x" }) as const;
+            const refused = yield* Effect.forEach(["plain", "shown", "fresh"], (id) => told(act(typing(own, id))));
+            for (const focus of [`at("plain")`, `at("shown")`, `inner.querySelector("input")`]) {
+              yield* page.evaluate(`${focus}.focus(); 1`);
+              refused.push(yield* told(act({ action: "press", after: own, key: "Space" })));
+            }
+            const answers: Array<unknown> = [];
+            let after = own;
+            const answered = (acting: ReturnType<typeof act>) =>
+              Effect.map(told(acting), (answer) => {
+                if ("id" in answer) after = answer.id;
+                answers.push([...brief(answer), "cause" in answer ? answer.cause?._tag : undefined, answer.next.kind]);
+              });
+            for (const id of ["near", "hands", "turns", "inward"]) yield* answered(act(typing(after, id)));
+            yield* page.evaluate(`at("near").focus(); 1`);
+            yield* answered(runner({ tab: moves })({ action: "press", after, key: "Space" }));
+            yield* answered(act({ action: "press", after, key: "Tab" }));
+            return { refused: refused.map(brief), answers, values: yield* values };
+          }),
+        );
+      }),
+    );
+    const unknown = ["OutcomeUnknown", "unknown", "complete", "PasswordField", "ask_the_user"];
+    expect(seen).toEqual({
+      refused: Array.from({ length: 6 }, () => ["PasswordField", "not-started"]),
+      answers: [[...works, undefined, "continue"], unknown, unknown, unknown, ["notSent", "not-started", "complete", "PasswordField", "ask_the_user"], [...works, undefined, "continue"]],
+      values: JSON.stringify(["", "", "", "x", "", "", "", ""]),
+    });
+  });
+
   test.each([
     ["60,000 elements", `Array.from({ length: 20_000 }, (_, i) => "<p>Row <a href=/next?" + i + ">link " + i + "</a> <b>x</b></p>").join("")`, "Row"],
     ["a list with 20,000 entries", `"<ul>" + Array.from({ length: 20_000 }, (_, i) => "<li>Entry " + i + "</li>").join("") + "</ul>"`, "Entry 0"],

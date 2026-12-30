@@ -4,7 +4,7 @@ import type { Acted, ActionReceipt, AuthorAction, AuthorChain, Settlement } from
 import type { Cooldown } from "@ownmcp/core/executor";
 import type { Custodian, RedactedJson, RedactedText } from "@ownmcp/core/redact";
 import { Clock, DateTime, Effect, Exit, Option, Predicate, Schema, type Scope } from "effect";
-import { click, fieldOf, find, focusing, type Handoff, isVisible, type Look, looks, navigate, pointOf, press, type, watch } from "./actions.ts";
+import { click, fieldOf, find, focusOf, focusing, type Handoff, isVisible, type Look, looks, navigate, password, pointOf, press, type, watch } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";
 import { type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
 import { makeRedacted, structureOf } from "./snapshot.ts";
@@ -103,6 +103,7 @@ const nextOf = (cause: AuthorCause): AuthorNext => {
     case "AccountPaused":
     case "SessionUnavailable":
     case "StoreRefused":
+    case "PasswordField":
       return { kind: "ask_the_user" };
     case "CoolingDown":
       return { kind: "wait_until", until: cause.until };
@@ -282,7 +283,7 @@ export const makeRunner = (options: RunnerOptions) => {
 
       const names = (action: NamedAction) => Effect.mapError(opened.action(action), ({ cause }) => lostBefore(cause));
 
-      return { id: opened.id, isOpen, begins, navigates: (to: { readonly loader: string; readonly address: string }) => void (navigation = to), prepared, names, stops };
+      return { id: opened.id, bound, isOpen, begins, navigates: (to: { readonly loader: string; readonly address: string }) => void (navigation = to), prepared, names, stops };
     });
 
   type Live = Effect.Success<ReturnType<typeof recording>>;
@@ -307,12 +308,14 @@ export const makeRunner = (options: RunnerOptions) => {
         }
         case "type": {
           yield* targeted(world, input.target);
-          const { role, isEditable } = yield* reached(fieldOf(world));
+          const { role, isEditable, isPassword } = yield* reached(fieldOf(world));
+          if (isPassword) return yield* Effect.fail(password);
           if (!isEditable) return yield* Effect.fail(missing);
           yield* live.names({ kind: "type", role: yield* redacted.text(role) });
           return (handoff: Handoff) => type(handoff, input.text);
         }
         case "press":
+          if (input.key === "Space" && (yield* reached(focusOf({ bound: live.bound, world }))) === "password") return yield* Effect.fail(password);
           yield* live.names({ kind: "press", target: yield* redacted.fields({ key: input.key }) });
           return (handoff: Handoff) => press(handoff, input.key);
       }
@@ -378,6 +381,7 @@ export const makeRunner = (options: RunnerOptions) => {
               }).pipe(
                 Effect.catch((error) =>
                   Effect.map(watching.now, ({ cooldown }): Settlement => {
+                    if (isCause(error) && error._tag === "PasswordField") stopped = error;
                     if (hasLeft) return cooldown === undefined ? { outcome: "maybe_committed" } : throttled(cooldown);
                     stopped = isCause(error) ? error : unreachable;
                     return unsent;
@@ -395,8 +399,8 @@ export const makeRunner = (options: RunnerOptions) => {
           if (late !== undefined && Exit.isSuccess(yield* Effect.exit(Effect.tapError(cools(late), () => Effect.logError("The store could not keep the wait that a website asked for, so the next action may go out before its end."))))) until = late.until;
           const acted = Exit.isSuccess(exit) ? exit.value : yield* Effect.orElseSucceed(chain.lookup(action), () => undefined);
           const own = acted !== undefined && "receipt" in acted && acted.receipt.capture.id === live.id ? acted.receipt : undefined;
-          const cause = stopped === undefined ? {} : { cause: stopped };
-          const ending: Ending = own !== undefined ? { ...endingOf(own), ...cause } : Exit.isSuccess(exit) ? { dispatch: "not-started", cause: refusalOf(exit.value) } : stoppedBy(exit, acted === undefined ? "unknown" : "not-started");
+          const named: { readonly cause?: AuthorCause } = stopped === undefined ? {} : { cause: stopped };
+          const ending: Ending = own !== undefined ? { ...endingOf(own), ...named } : Exit.isSuccess(exit) ? { dispatch: "not-started", cause: refusalOf(exit.value) } : stoppedBy(exit, acted === undefined ? "unknown" : "not-started");
           const { disposition, holds } = yield* ends(ending);
           const kept: CaptureDisposition = own === undefined ? disposition : yield* Effect.match(chain.captureEnded(own.id, disposition), { onFailure: () => "pending" as const, onSuccess: () => disposition });
           if (Exit.isFailure(exit)) {
@@ -408,8 +412,9 @@ export const makeRunner = (options: RunnerOptions) => {
           const receipt = receiptOf({ ...exit.value.receipt, capture: { id: live.id, disposition: kept } });
           return {
             ...receipt,
-            ...cause,
+            ...named,
             capture: { ...receipt.capture, ...(holds === undefined ? {} : { holds }) },
+            ...(named.cause?._tag === "PasswordField" ? { next: { ...nextOf(named.cause), after: receipt.id } } : {}),
             ...(until === undefined ? {} : { next: { kind: "wait_until", after: receipt.id, until: DateTime.makeUnsafe(until) } }),
           } satisfies AuthorReceipt;
         }),
