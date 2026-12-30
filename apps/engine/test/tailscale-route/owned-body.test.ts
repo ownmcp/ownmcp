@@ -163,6 +163,16 @@ describe("an owned body", () => {
     expect({ before, after: [waiting.overs(), quiet.overs()] }).toEqual({ before: [0, 0], after: [1, 1] });
   }, 30_000);
 
+  test("gives nothing when it was cut before it began, or when its first piece is not admitted", async () => {
+    const ended = owned(new Uint8Array(300).fill(late));
+    ended.cut();
+    const refused = owned(new Uint8Array(300).fill(late), { admits: () => false });
+    const clients = [await silent(ended.port), await silent(refused.port)];
+    for (const { socket } of clients) socket.resume();
+    for (const client of clients) await client.over();
+    expect({ overs: [ended.overs(), refused.overs()], late: clients.map(({ seen }) => seen.late), complete: clients.map((client) => client.complete()) }).toEqual({ overs: [1, 1], late: [0, 0], complete: [false, false] });
+  }, 30_000);
+
   test("ends with an error before the first piece that it no longer admits", async () => {
     let admitted = true;
     let give: ReadableStreamDefaultController<Uint8Array> | undefined;
