@@ -105,3 +105,6 @@ export const supervisorChannel = Effect.suspend(() => {
     },
   });
 });
+
+export const underSupervisor = <A, E, R>(daemon: Effect.Effect<A, E, R>) =>
+  Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon.pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell))));

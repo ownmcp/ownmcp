@@ -14,6 +14,7 @@ import { closeRoutes } from "../test/tailscale-route/harness.ts";
 import { forgotten, type IssuerRun, probeIssuer } from "./probe-issuer.ts";
 import { SupervisorChannel } from "./supervised.ts";
 import { IssuerStore } from "./tailscale-route/issuer/issuer.ts";
+import { layerRouteSwitch } from "./tailscale-route/serve/switch.ts";
 
 const homes = ["HOME", "XDG_DATA_HOME", "LOCALAPPDATA"];
 
@@ -92,6 +93,16 @@ describe("the folder of the sign-in probe", () => {
   });
 });
 
+test.skipIf(process.platform !== "linux").each([[[]], [["--serve"]]])("the sign-in probe with the flags %j gives a key the name of its folder", async (flags) => {
+  const folder = path.join(scratch("probe-keys"), "data");
+  const ref = { purpose: "issuer", account: "test-alone", generation: "1" } as const;
+  const run = ({ credentials }: IssuerRun) =>
+    Credentials.use(({ create, remove }) => Effect.andThen(Effect.exit(create(ref, new Uint8Array(32))), Effect.exit(remove(ref)))).pipe(Effect.provide(credentials), Effect.asVoid);
+  await Effect.runPromise(Command.runWith(probeIssuer(run), { version: "1" })([folder, ...flags]).pipe(Effect.provide(BunServices.layer)));
+  const own = `probe-${createHash("sha256").update(fs.realpathSync.native(folder)).digest("hex").slice(0, 16)}`;
+  expect(JSON.parse(fs.readFileSync(path.join(folder, "probe-issuer.json"), "utf8"))).toEqual({ keys: [{ ...ref, account: `${own}.test-alone` }] });
+});
+
 describe("the sign-in probe", () => {
   afterEach(closeRoutes);
 
@@ -101,6 +112,9 @@ describe("the sign-in probe", () => {
     ["a name with a port that no address has", ["--host", "device.net.ts.net:65536"], "--host takes the name of a device in a tailnet"],
     ["a port above the range", ["--port", "65536"], "--port takes a number of 0 to 65535."],
     ["a port below the range", ["--port", "-1"], "--port takes a number of 0 to 65535."],
+    ["a port of the stand-in beside the installed Tailscale", ["--serve", "--port", "0"], "so --serve takes neither."],
+    ["a name of the stand-in beside the installed Tailscale", ["--serve", "--host", "device.net.ts.net"], "so --serve takes neither."],
+    ["the desktop app without the installed Tailscale", ["--supervised"], "--supervised goes with --serve."],
   ] as const)("refuses %s before it makes its folder", async (_name, flags, reason) => {
     const { home } = withRealFolder();
     const folder = path.join(home, "probe");
@@ -115,7 +129,7 @@ describe("the sign-in probe", () => {
         const { ended } = yield* SupervisorChannel;
         yield* Effect.exit(Effect.scoped(route(() => Effect.die(new TypeError("closed")))));
         yield* Effect.timeoutOption(ended, "2 seconds");
-      }).pipe(Effect.provideService(IssuerStore, issuer));
+      }).pipe(Effect.provideService(IssuerStore, issuer), Effect.provide(layerRouteSwitch(path.join(scratch("probe-switch"), "tailscale-route.json"))));
     const exit = await Effect.runPromiseExit(Command.runWith(probeIssuer(run), { version: "1" })([path.join(scratch("probe-closed"), "data")]).pipe(Effect.provide(BunServices.layer)));
     expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit).toMatchObject({ _tag: "ProbeRefused", message: "The route does not open: TypeError" });
   });
