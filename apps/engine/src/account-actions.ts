@@ -11,6 +11,7 @@ import { AccountTurns } from "./account-turns.ts";
 import { type Absent, Installed, type Known, stateOf, type Unsaved } from "./accounts.ts";
 import { visibleTo } from "./catalog-actions.ts";
 import { Connects, type Guest, type View } from "./connect.ts";
+import { EventAuthority, named } from "./events/authority.ts";
 import { type Assistant, Principal, Profiles, stdio, Stopping } from "./profiles.ts";
 import { authorizedAmong, unknownAccount } from "./settings-actions.ts";
 
@@ -120,7 +121,7 @@ export const deleteAccountData = ({ account, classes }: DataDeletionRequest) =>
       case "Absent":
         return yield* Effect.fail(refusedAt("This version does not support this account."));
       case "Done":
-        return { account, state: answer.state, classes: answer.classes } satisfies DataDeletion;
+        return named({ account, state: answer.state, classes: answer.classes }, (yield* EventAuthority).holding(account)) satisfies DataDeletion;
     }
   });
 

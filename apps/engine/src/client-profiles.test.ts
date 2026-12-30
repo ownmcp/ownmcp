@@ -696,11 +696,12 @@ describe("the platform tools of a client profile", () => {
     await within(answered.promise);
     const frames = controlFrames(control.readable);
     const marker = frames.next();
-    await callAction(target, "client undo", { client: "claude-code" });
+    const undoing = callAction(target, "client undo", { client: "claude-code" });
     await within(ended);
     const seen = await within(marker);
     const closed = await Promise.race([frames.next().then(() => "closed"), Bun.sleep(200).then(() => "open")]);
-    expect({ marker: seen.value, closed }).toEqual({ marker: { tag: controlTags.marker, byte: received }, closed: "open" });
+    control.destroy();
+    expect({ marker: seen.value, closed, undone: await within(undoing) }).toEqual({ marker: { tag: controlTags.marker, byte: received }, closed: "open", undone: expect.not.objectContaining({ unconfirmed: expect.anything() }) });
   });
 
   test("no device action of an assistant starts after the answer of its undo, however many wait", async () => {

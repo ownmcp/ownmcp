@@ -27,6 +27,8 @@ export const Principal = Schema.Union([...LocalPrincipal.members, Schema.Struct(
 
 export type Principal = typeof Principal.Type;
 
+export const Unconfirmed = { unconfirmed: Schema.optionalKey(Schema.NonEmptyArray(Principal)) };
+
 const Names = Schema.Array(Schema.String);
 
 const held = { integration: Schema.String, level: Level, exceptions: Names };
@@ -68,6 +70,10 @@ export const GrantAccess = Schema.Struct({ grant: Grant, revision: GrantRevision
 
 export type GrantAccess = typeof GrantAccess.Type;
 
+export const GrantSaved = Schema.Struct({ ...GrantAccess.fields, ...Unconfirmed });
+
+export type GrantSaved = typeof GrantSaved.Type;
+
 export const AccountState = Schema.Literals(["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]);
 
 export type AccountState = typeof AccountState.Type;
@@ -75,6 +81,10 @@ export type AccountState = typeof AccountState.Type;
 export const AccountChange = Schema.Struct({ account: Schema.String, state: AccountState });
 
 export type AccountChange = typeof AccountChange.Type;
+
+export const AccountEnd = Schema.Struct({ ...AccountChange.fields, ...Unconfirmed });
+
+export type AccountEnd = typeof AccountEnd.Type;
 
 export const AccountList = Schema.Struct({
   accounts: Schema.Array(Schema.Struct({ selector: Schema.String, label: Schema.String, integration: Schema.String, executionPlacement: Schema.String, state: AccountState, integrationInstalled: Schema.Boolean })),

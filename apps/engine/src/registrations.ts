@@ -3,6 +3,7 @@ import type { Grant, GrantAccess, GrantSave, NamedRegistration, Registration } f
 import { Context, Effect, Layer, Option, type Scope, Stream } from "effect";
 import type { Inventory } from "./accounts.ts";
 import { DeviceActivity } from "./device-activity.ts";
+import { EventAuthority } from "./events/authority.ts";
 import { AuthorityGate } from "./gate.ts";
 import type { CurrentGrant } from "./grant-generation.ts";
 import { accessOf, closedConnection, closedGrant, type Connection, regrantOf, tailscale, unknownPrincipal } from "./profiles.ts";
@@ -36,7 +37,7 @@ const entryOf = ({ registration, name, registeredAt, signedInAt, endsAt, usedAt,
 
 const unheld = (registration: Registration): CurrentGrant => ({ grant: closedGrant(tailscale(registration)), generation: undefined });
 
-const make = (issuer: Issuer, gate: AuthorityGate): Effect.Effect<Registrations, never, Scope.Scope> => {
+const make = (issuer: Issuer, gate: AuthorityGate, authority: EventAuthority): Effect.Effect<Registrations, never, Scope.Scope> => {
   const known = <A>(registration: Registration, found: Option.Option<A>) => Option.match(found, { onNone: () => Effect.fail(unknownPrincipal(tailscale(registration))), onSome: Effect.succeed });
   const grantIn = ({ fenced, rights }: Registered) => Option.fromUndefinedOr(fenced ? undefined : rights?.grant);
   const grantOf = (registration: Registration, held: Option.Option<Registered>) => Option.getOrElse(Option.flatMap(held, grantIn), () => closedGrant(tailscale(registration)));
@@ -70,10 +71,17 @@ const make = (issuer: Issuer, gate: AuthorityGate): Effect.Effect<Registrations,
     grant: (registration) => Effect.sync(() => grantOf(registration, issuer.held(registration))),
     grants: (registration) => Stream.map(issuer.changes(registration), (held) => grantOf(registration, held)).pipe(Stream.changes),
     access: (registration) => answered(registration, issuer.find(registration), accessIn),
-    save: (registration, request, inventory) => gate.changing(tailscale(registration))(answered(registration, issuer.regrant(registration, (saved) => regrantOf(saved, request, inventory)), accessIn)),
+    save: (registration, request, inventory) => gate.changing(tailscale(registration))(
+        authority.change<GrantAccess, CatalogError>([], () => [{ _tag: "Narrowed", principal: tailscale(registration), grant: grantOf(registration, issuer.held(registration)) }])(
+          answered(registration, issuer.regrant(registration, (saved) => regrantOf(saved, request, inventory)), accessIn),
+        ),
+      ),
     setDesktopControl: (registration, desktopControl) => (desktopControl ? Effect.fail(desktopControlRefused) : answered(registration, issuer.turn(registration, { desktopControl }), entryOf)),
     setRecording: (registration, recording) => answered(registration, issuer.turn(registration, { recording }), entryOf),
-    remove: (registration) => answered(registration, issuer.remove(registration), entryOf),
+    remove: (registration) =>
+      authority.change<RegistrationEntry, CatalogError>([], () => (Option.isSome(Option.flatMap(issuer.held(registration), entryOf)) ? [] : [{ _tag: "AssistantEnded", principal: tailscale(registration), connections: true }]))(
+        answered(registration, issuer.remove(registration), entryOf),
+      ),
   };
   return Effect.as(issuer.onEnd(({ registration, ended }) => Effect.sync(() => void (ended === "registration" && turns.delete(registration.clientId)))), registrations);
 };
@@ -101,7 +109,7 @@ export const Registrations = Context.Reference<Registrations>("ownmcp/engine/Reg
 
 export const layerRegistrations = Layer.effect(Registrations)(
   Effect.gen(function* () {
-    return yield* make(yield* IssuerStore, yield* AuthorityGate);
+    return yield* make(yield* IssuerStore, yield* AuthorityGate, yield* EventAuthority);
   }),
 );
 

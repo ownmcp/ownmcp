@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { StoreName } from "./errors.ts";
+import { Unconfirmed } from "./grant.ts";
 import { LimitRow } from "./settings.ts";
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
@@ -80,6 +81,6 @@ export const UsedLimit = Schema.Struct({ account: Schema.String, integration: Sc
 
 export type UsedLimit = typeof UsedLimit.Type;
 
-export const StorageRenewal = Schema.Struct({ renewed: Schema.NullOr(StoreName), missing: Schema.Array(MissingStore), usedLimits: Schema.Array(UsedLimit) });
+export const StorageRenewal = Schema.Struct({ renewed: Schema.NullOr(StoreName), missing: Schema.Array(MissingStore), usedLimits: Schema.Array(UsedLimit), ...Unconfirmed });
 
 export type StorageRenewal = typeof StorageRenewal.Type;
