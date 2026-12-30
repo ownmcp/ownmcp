@@ -2432,6 +2432,73 @@
                   "unreadable"
                 ]
               },
+              "alsoThere": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "destination": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "existing_file",
+                        "missing_directory",
+                        "no_qualified_operation",
+                        "shared_file",
+                        "replacement",
+                        "extension"
+                      ]
+                    },
+                    "step": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "add",
+                            "remove"
+                          ]
+                        },
+                        "key": {
+                          "type": "string"
+                        },
+                        "entry": {
+                          "type": "string"
+                        },
+                        "commandBefore": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "command": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "after": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "key",
+                        "after"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "reason",
+                    "step"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "alsoDisconnected": {
                 "type": "array",
                 "items": {
@@ -2565,6 +2632,73 @@
                   "changed",
                   "unreadable"
                 ]
+              },
+              "alsoThere": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "destination": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "existing_file",
+                        "missing_directory",
+                        "no_qualified_operation",
+                        "shared_file",
+                        "replacement",
+                        "extension"
+                      ]
+                    },
+                    "step": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "add",
+                            "remove"
+                          ]
+                        },
+                        "key": {
+                          "type": "string"
+                        },
+                        "entry": {
+                          "type": "string"
+                        },
+                        "commandBefore": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "command": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "after": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "key",
+                        "after"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "reason",
+                    "step"
+                  ],
+                  "additionalProperties": false
+                }
               },
               "alsoDisconnected": {
                 "type": "array",
