@@ -2,7 +2,7 @@ import { describe, expect, onTestFinished, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fallbackDirectory, pinned, readToolchain, type Toolchain, toolchainProblems } from "./nsis.ts";
+import { fallbackDirectory, pinned, readToolchain, refusalProblems, type Toolchain, toolchainProblems } from "./nsis.ts";
 
 const sound: Toolchain = {
   nsisPath: "D:\\a\\_temp\\nsis-3.13",
@@ -39,5 +39,15 @@ describe("the makensis record", () => {
       `${nsisPath} holds no makensis.exe`,
       `the bundler downloaded its own NSIS into ${path.join(tools, fallbackDirectory)}`,
     ]);
+  });
+});
+
+describe("the setup on an older Windows", () => {
+  test("accepts the exit code for a too old Windows with nothing installed", () => {
+    expect(refusalProblems({ exitCode: 1150, installed: false })).toEqual([]);
+  });
+
+  test("names a setup that installs OwnMCP anyway", () => {
+    expect(refusalProblems({ exitCode: 0, installed: true })).toEqual(["the setup ends with 0 on Windows 8, and it has to end with 1150", "the setup installs OwnMCP on Windows 8"]);
   });
 });

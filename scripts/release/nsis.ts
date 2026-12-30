@@ -55,6 +55,20 @@ export const install = async (parent: string) => {
   return path.join(parent, pinned.directory);
 };
 
+export type Refusal = { readonly exitCode: number | null; readonly installed: boolean };
+
+const tooOld = 1150;
+
+export const refusalProblems = ({ exitCode, installed }: Refusal) => [
+  ...(exitCode === tooOld ? [] : [`the setup ends with ${exitCode} on Windows 8, and it has to end with ${tooOld}`]),
+  ...(installed ? ["the setup installs OwnMCP on Windows 8"] : []),
+];
+
+export const refusalOf = (setup: string, programs: string): Refusal => {
+  const ran = Bun.spawnSync([setup, "/S"], { env: { ...process.env, __COMPAT_LAYER: "WIN8RTM" } });
+  return { exitCode: ran.exitCode, installed: existsSync(path.join(programs, "OwnMCP")) };
+};
+
 if (import.meta.main) {
   const [command, directory] = process.argv.slice(2);
   if (command === "install" && directory !== undefined) {
@@ -65,8 +79,15 @@ if (import.meta.main) {
     console.log(JSON.stringify(toolchain, null, 2));
     for (const problem of problems) console.error(`::error::${problem}`);
     process.exitCode = problems.length === 0 ? 0 : 1;
+  } else if (command === "refuses" && directory !== undefined) {
+    const refusal = refusalOf(directory, process.env["LOCALAPPDATA"] ?? "");
+    console.log(JSON.stringify(refusal));
+    for (const problem of refusalProblems(refusal)) {
+      console.error(`::error::${problem}`);
+      process.exitCode = 1;
+    }
   } else {
-    console.error("Usage: bun scripts/release/nsis.ts install <parent directory> | record <tauri tools directory>");
+    console.error("Usage: bun scripts/release/nsis.ts install <parent directory> | record <tauri tools directory> | refuses <setup>");
     process.exitCode = 1;
   }
 }
