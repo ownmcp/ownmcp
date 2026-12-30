@@ -691,6 +691,32 @@ const oldFileRemovalCase = async (target: Target) => {
   if (installed.exitCode !== 0) throw new Error(`The install after the removal failed: ${shown(installed)}`);
 };
 
+const longFolderCase = async (target: Target, setup: string) => {
+  const usual = path.dirname(target.shell);
+  const longest = 140;
+  const [fits, refused] = [longest, longest + 1].map((length) => "C:\\".padEnd(length, "x"));
+  if (fits === undefined || refused === undefined) throw new Error("The case names no folder.");
+  await target.remove();
+  await row(`folder of ${refused.length} characters: the first installation refuses it and writes no file`, async () => {
+    const installed = await run([setup, "/S", `/D=${refused}`], { timeoutMs: long });
+    const files = fs.existsSync(refused) ? fs.readdirSync(refused, { recursive: true }) : [];
+    return verdict(installed.exitCode !== 0 && files.length === 0, `${shown(installed)}, files ${JSON.stringify(files)}`);
+  });
+  await row(`folder of ${fits.length} characters: the first installation and an update after it pass, as every later version has to`, async () => {
+    const installed = await run([setup, "/S", `/D=${fits}`], { timeoutMs: long });
+    const shell = path.join(fits, path.basename(target.shell));
+    const before = identities([shell]);
+    const updated = await run([setup, "/S", "/UPDATE"], { timeoutMs: long });
+    const after = identities([shell]);
+    return verdict(installed.exitCode === 0 && updated.exitCode === 0 && before[0] !== "missing" && after[0] !== "missing" && before[0] !== after[0], `${shown(installed)}, ${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
+  });
+  const uninstaller = path.join(fits, "uninstall.exe");
+  if (fs.existsSync(uninstaller)) await run([uninstaller, "/S", `_?=${fits}`], { timeoutMs: long });
+  for (const folder of [fits, refused]) fs.rmSync(folder, { recursive: true, force: true });
+  const installed = await run([setup, "/S", `/D=${usual}`], { timeoutMs: long });
+  if (installed.exitCode !== 0) throw new Error(`The install into the usual folder failed: ${shown(installed)}`);
+};
+
 const updateCase = async (target: Target, setup: string) => {
   const { mode, flags } = updateFlags();
   await row(`update: the ${mode} update over the installed version shows no window and starts the shell again`, async () => {
@@ -716,6 +742,7 @@ const updateCase = async (target: Target, setup: string) => {
   await setupByHandCase(target, setup);
   await engineAloneUpdateCase(target, setup);
   await oldFileRemovalCase(target);
+  await longFolderCase(target, setup);
 };
 
 await script(async () => {
