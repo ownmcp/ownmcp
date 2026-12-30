@@ -1,4 +1,4 @@
-type Direct = DirectUnderlyingSource<Uint8Array>;
+type Direct = Bun.DirectUnderlyingSource<Uint8Array>;
 
 type Body = { waiting: number; written: number; isCut: boolean };
 
