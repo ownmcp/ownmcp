@@ -1,8 +1,8 @@
 import { appendFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import type { Bridge } from "@ownmcp.dev/bridge-sdk";
-import type { BridgeEvent, BridgeFailure } from "@ownmcp.dev/bridge-sdk/connect";
-import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import type { BridgeEvent, BridgeFailure, Change } from "@ownmcp.dev/bridge-sdk/connect";
+import { MessageId, PersonId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { WriteOutcome } from "@ownmcp.dev/bridge-sdk/post";
 import { Cause, DateTime, Effect, Option, Queue, Schema, Stream } from "effect";
 import { ChatError } from "effect/chat";
@@ -40,6 +40,10 @@ export const probeBridge = (mark: string): Bridge => {
           _tag: "Batch",
           source: "live",
           changes: [{ _tag: "MessageDeleted", thread: { platform: "probe", account: binding.account, id: ThreadId.make("x".repeat(Math.max(1, bytes))) }, messageId: MessageId.make(String(number)) }],
+        });
+        const file = (id: string, inThread: string, size: number): Change => ({
+          _tag: "MessageCreated",
+          message: { id: MessageId.make(id), thread: { platform: "probe", account: binding.account, id: inThread as ThreadId }, timestamp: at, contentState: "normal", author: { id: PersonId.make("p"), isSelf: false }, text: "canary-of-a-message", mentions: [], attachments: [{ id: "f", size }] },
         });
         const lost = new ChatError.ChatError({ platform: "probe", op: "flood", reason: new ChatError.Transport({ retry: "retry" }) });
         const added = (key: string, add: string, size: number) =>
@@ -91,6 +95,14 @@ export const probeBridge = (mark: string): Bridge => {
                 }),
             },
             sizes: { effect: "read", run: () => Effect.flatMap(store.keys(""), (keys) => store.transact(keys, (held) => ({ result: [...held.values()].map(({ length }) => length) }))) },
+            oddFiles: {
+              effect: "read",
+              run: () =>
+                Effect.sync(() => {
+                  Queue.offerUnsafe(events, { _tag: "Batch", source: "live", changes: [file("1", "t", 1), file("2", "t", 2 ** 53), file("3", "t", 3), file("4", "", 4)], checkpoint: { scope: "account", epoch: "e", after: null, value: "c" } });
+                  return null;
+                }),
+            },
             flood: {
               effect: "read",
               run: (input) =>
