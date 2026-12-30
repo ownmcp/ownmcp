@@ -674,7 +674,7 @@ let snapshot: EngineState = { phase: "starting", since: Date.now(), episode: 0, 
 let held: ReadonlyArray<{ readonly tag: string; readonly send: () => void }> = [];
 const restarts: Restart[] = [];
 const updateListeners = new Map<number, Listener>();
-let updates: Updates = { installed: "0.1.0", checkedAt: null, update: { kind: "none" } };
+let updates: Updates = { installed: "0.1.0", overdue: null, update: { kind: "none" } };
 
 const showUpdates = (state: Updates) => {
   updates = state;
