@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
 import { ChatError } from "@ownmcp.dev/bridge-sdk";
-import type { WriteOutcome } from "@ownmcp.dev/bridge-sdk/post";
+import type { WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { AccountPaused, type Host, type HostedExecutor } from "@ownmcp.dev/core/executor";
 import { Admitted } from "@ownmcp.dev/core/journal";
 import { Context, Effect, Result, type Schema, Stream } from "effect";
@@ -160,6 +160,29 @@ describe("what a bridge writes", () => {
     const answer = await over({ post: ({ id }) => Effect.sync((): WriteOutcome => ((sent += 1), { _tag: "Submitted", request: id })) }, (host) => writing(host, "post", post, Date.now() - 1));
     expect(Result.isFailure(answer) && answer.failure._tag).toBe("ReplyLost");
     expect(sent).toBe(0);
+  });
+});
+
+describe("a write that only this bridge has", () => {
+  const { capabilities } = chatBridge;
+  const declared = { ...capabilities, operations: [...capabilities.operations, { name: "leave_room", effect: "write" as const, input: { type: "object" } }] };
+  const left = async (outcomeOf: (request: WriteRequestId) => WriteOutcome) => {
+    const asked: Array<unknown> = [];
+    const run = (input: Schema.Json, id: WriteRequestId) => Effect.sync(() => (asked.push([input, id]), outcomeOf(id)));
+    return { answer: await over({ operations: { leave_room: { effect: "write", run } } }, (host) => writing(host, "leave_room", { room: "room" }), declared), asked };
+  };
+
+  test("runs once with its input and the id of the attempt", async () => {
+    const { answer, asked } = await left((request) => ({ _tag: "Submitted", request }));
+    expect({ answer: Result.isSuccess(answer) && answer.success, asked }).toEqual({ answer: { request: claim }, asked: [[{ room: "room" }, claim]] });
+  });
+
+  test.each([
+    ["no known end", (request: WriteRequestId): WriteOutcome => ({ _tag: "Unknown", request })],
+    ["a server error", (request: WriteRequestId): WriteOutcome => ({ _tag: "Rejected", request, reason: new ChatError.PlatformUnavailable({ retry: "retry" }) })],
+  ])("runs once and stays unclear after %s", async (_, outcomeOf) => {
+    const { answer, asked } = await left(outcomeOf);
+    expect({ failure: Result.isFailure(answer) && answer.failure._tag, sent: asked.length }).toEqual({ failure: "ReplyLost", sent: 1 });
   });
 });
 
