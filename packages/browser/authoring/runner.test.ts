@@ -17,6 +17,7 @@ import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
 import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
 import { looks as settling } from "./actions.ts";
+import { reconcile } from "./reconciliation.ts";
 import type { Tab } from "./runner.ts";
 
 let base = "";
@@ -115,8 +116,7 @@ type Scene = Post & { readonly browser: Page; readonly act: ReturnType<Post["run
 const at = <A, E>(desk: Partial<Desk>, use: (scene: Scene) => Effect.Effect<A, E>) =>
   Effect.flatMap(makePage, (browser) => seated(browser.tab, { root: place(), ...desk }, (post) => use({ ...post, browser, act: post.runner() })));
 
-const withoutIdling = (live: Clock.Clock): Clock.Clock => {
-  let ahead = 0;
+const withoutIdling = (live: Clock.Clock, ahead: number): Clock.Clock => {
   const millis = () => live.currentTimeMillisUnsafe() + ahead;
   const nanos = () => live.currentTimeNanosUnsafe() + BigInt(ahead) * 1_000_000n;
   const monotonic = () => live.monotonicTimeNanosUnsafe() + BigInt(ahead) * 1_000_000n;
@@ -131,7 +131,7 @@ const withoutIdling = (live: Clock.Clock): Clock.Clock => {
   };
 };
 
-const run = <A, E>(program: Effect.Effect<A, E>) => Effect.runPromise(Clock.clockWith((live) => Effect.provideService(program, Clock.Clock, withoutIdling(live))));
+const run = <A, E>(program: Effect.Effect<A, E>, ahead = 0) => Effect.runPromise(Clock.clockWith((live) => Effect.provideService(program, Clock.Clock, withoutIdling(live, ahead))));
 
 const click = (after: string, selector = "#save") => ({ action: "click", after, target: { selector } }) as const;
 
@@ -571,6 +571,146 @@ describe("a changing action", () => {
       ),
     );
     expect(seen).toEqual({ answers: [["PredecessorUnknown", "not-started"], ["SessionEnded", "not-started"], ["SessionEnded", "not-started"]], calls: [] });
+  });
+});
+
+describe("the recordings that a stop left open", () => {
+  const restarted = <A, E>(desk: Desk, own: string, use: (post: Post) => Effect.Effect<A, E>, ahead = 0) => run(Effect.flatMap(makePage, (browser) => seated(browser.tab, desk, use, own)), ahead);
+
+  const kindsOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>) => entries.map(({ kind, detail }) => (kind === "outcome" ? detail : kind));
+
+  const dispositionOf = ({ journal }: Pick<Post, "journal">, own: string, id: string) => Effect.map(journal.receiptOf(own, id), (receipt) => receipt?.capture.disposition);
+
+  const unknown = { dispatch: "unknown", outcome: "OutcomeUnknown" };
+
+  test("say after a crash behind the send that the outcome is unknown, and read lost in the journal", async () => {
+    const [root, keys] = [place(), makeKeys()];
+    let isGone = false;
+    const refuses = (text: string) => (isGone && !/^(?:SELECT|PRAGMA|WITH)/u.test(text.trim()) ? refusing(10, "disk I/O error") : undefined);
+    const own = await run(
+      at(
+        {
+          root,
+          keys,
+          captureFault: refuses,
+          intercept: (text) => {
+            const error = refuses(text);
+            return error === undefined ? undefined : { when: "before", error };
+          },
+        },
+        ({ act, session: opened, browser }) =>
+          Effect.gen(function* () {
+            browser.during.onSend = Effect.sync(() => void (isGone = true));
+            yield* told(act(changing.click(opened)));
+            return opened;
+          }),
+      ),
+    );
+    const seen = await restarted({ root, keys }, own, (post) =>
+      Effect.gen(function* () {
+        const [cut] = yield* post.captures.list(owner);
+        const id = cut?.id ?? "";
+        const before = kindsOf(yield* post.entries(id));
+        const receipt = yield* post.runner()(changing.click(own));
+        const waiting = yield* dispositionOf(post, own, receipt.id);
+        const reconciled = yield* post.reconciled;
+        return { ended: cut?.ended, before, waiting, isSame: reconciled[0]?.id === id, reconciled: reconciled.map(({ id: _, ...rest }) => rest), after: kindsOf(yield* post.entries(id)), kept: yield* dispositionOf(post, own, receipt.id), again: yield* post.reconciled };
+      }),
+    );
+    expect(seen).toEqual({ ended: null, before: ["source", "click"], waiting: "pending", isSame: true, reconciled: [{ disposition: "lost" }], after: ["source", "click", unknown], kept: "lost", again: [] });
+  });
+
+  const unnoted = async () => {
+    const [root, keys] = [place(), makeKeys()];
+    const kept = await run(
+      at({ root, keys, intercept: (text) => (text.startsWith("UPDATE author_action SET disposition") ? { when: "before", error: refusing(10, "disk I/O error") } : undefined) }, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.onSend = browser.publish(exchange({ id: "asked", url: `${fixture}/api` }));
+          return { own, receipt: yield* act(changing.press(own)) };
+        }),
+      ),
+    );
+    expect([brief(kept.receipt), kept.receipt.capture.holds?.hops]).toEqual([["delivered", "sent", "pending"], 2]);
+    return { ...kept, desk: { root, keys }, counted: { id: kept.receipt.capture.id, hops: 2, sockets: { sent: 0, received: 0 } } };
+  };
+
+  test("read complete with what they hold when only their note is missing, also 31 days later, and keep their own outcome", async () => {
+    const { own, receipt, desk, counted } = await unnoted();
+    const seen = await restarted(desk, own, (post) => Effect.map(Effect.all([post.reconciled, dispositionOf(post, own, receipt.id)]), (answers) => answers), 31 * 24 * 60 * 60 * 1000);
+    expect(seen).toEqual([[{ ...counted, disposition: "complete" }], "complete"]);
+    const entries = await restarted(desk, own, (post) => post.entries(receipt.capture.id));
+    expect(kindsOf(entries)).toEqual(["source", "press", "request", "request", "observed", { dispatch: "sent", outcome: "delivered" }]);
+  });
+
+  test("stay pending while their store does not open, and are asked again at the next start", async () => {
+    const { own, receipt, desk, counted } = await unnoted();
+    const answers = (post: Post) => Effect.all([post.reconciled, dispositionOf(post, own, receipt.id)]);
+    desk.keys.state.service = "ItemLocked";
+    const locked = await restarted(desk, own, answers);
+    desk.keys.state.service = "open";
+    expect([locked, await restarted(desk, own, answers)]).toEqual([
+      [[{ id: counted.id, disposition: "pending" }], "pending"],
+      [[{ ...counted, disposition: "complete" }], "complete"],
+    ]);
+  });
+
+  test("read lost without a count when they were deleted", async () => {
+    const { own, receipt, desk, counted } = await unnoted();
+    const seen = await restarted(desk, own, (post) => Effect.andThen(post.captures.erase(owner), Effect.all([post.reconciled, dispositionOf(post, own, receipt.id)])));
+    expect(seen).toEqual([[{ id: counted.id, disposition: "lost" }], "lost"]);
+  });
+
+  const latch = Effect.gen(function* () {
+    const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    return { holds: Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(released)), reached: Deferred.await(reached), releases: Deferred.succeed(released, undefined) };
+  });
+
+  test.each(["during its send", "after its outcome", "between the end of its recording and the note of it"])("leave out an action that is held %s, which ends complete", async (when) => {
+    const seen = await run(
+      at({}, (post) =>
+        Effect.gen(function* () {
+          const { runner, chain, session: own, browser, reconciled, captures, entries } = post;
+          const { holds, reached, releases } = yield* latch;
+          if (when === "during its send") browser.during.onSend = holds;
+          const act = runner({
+            chain: {
+              ...chain,
+              dispatch: (action, mark) => Effect.tap(chain.dispatch(action, mark), () => (when === "after its outcome" ? holds : Effect.void)),
+              captureEnded: (id, disposition) => Effect.andThen(when.startsWith("between") ? holds : Effect.void, chain.captureEnded(id, disposition)),
+            },
+          });
+          const acting = yield* Effect.forkChild(act(changing.click(own)));
+          yield* reached;
+          const [held] = yield* captures.list(owner);
+          yield* reconciled;
+          yield* releases;
+          const receipt = yield* Fiber.join(acting);
+          return { ended: held?.ended !== null, receipt: brief(receipt), kept: yield* dispositionOf(post, own, receipt.id), ends: kindsOf(yield* entries(receipt.capture.id)).slice(2) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ ended: when.startsWith("between"), receipt: ["delivered", "sent", "complete"], kept: "complete", ends: ["observed", { dispatch: "sent", outcome: "delivered" }] });
+  });
+
+  test("leave out an action whose recording ends while they are read", async () => {
+    const seen = await run(
+      at({}, (post) =>
+        Effect.gen(function* () {
+          const { runner, chain, session: own, browser, journal, stored } = post;
+          const [sending, noting] = [yield* latch, yield* latch];
+          browser.during.onSend = sending.holds;
+          const act = runner({ chain: { ...chain, captureEnded: (id, disposition) => Effect.andThen(noting.holds, chain.captureEnded(id, disposition)) } });
+          const acting = yield* Effect.forkChild(act(changing.click(own)));
+          yield* sending.reached;
+          yield* reconcile(journal, { ...stored, settled: (...asked) => Effect.tap(stored.settled(...asked), () => Effect.andThen(sending.releases, noting.reached)) });
+          yield* sending.releases;
+          yield* noting.releases;
+          const receipt = yield* Fiber.join(acting);
+          return [receipt.capture.disposition, yield* dispositionOf(post, own, receipt.id)];
+        }),
+      ),
+    );
+    expect(seen).toEqual(["complete", "complete"]);
   });
 });
 
