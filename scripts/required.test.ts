@@ -402,7 +402,7 @@ describe("the status required on a head that leaves macOS to a train", () => {
 
   type Status = { readonly context: string; readonly state: string; readonly description: string; readonly target_url: string; readonly creator: { readonly login: string; readonly type: string } };
 
-  const evaluate = async (commits: Readonly<Record<string, Commit>>, pulls: readonly Pull[], held: Readonly<Record<string, readonly string[] | undefined>>, on = member, statuses: Readonly<Record<string, readonly Status[]>> = {}, asked: string[] = []) => {
+  const evaluate = async (commits: Readonly<Record<string, Commit>>, pulls: readonly Pull[], held: Readonly<Record<string, readonly string[] | undefined>>, on = member, statuses: Readonly<Record<string, readonly Status[]>> = {}, asked: string[] = [], emptyAnswers: Readonly<Record<string, number>> = {}) => {
     const files = [["ci.yml", "ci"], ["ci.yml", "twin"], ["dependency-review.yml", "review"], ["release.yml", "release"], ["platform.yml", "platform"], ["platform.yml", "platformTwin"]] as const;
     const runs = Object.entries(commits).flatMap(([sha, commit]) => files.flatMap(([file, key]) => (commit[key] ? [{ sha, file, result: commit[key] }] : [])));
     const get: Get = async (url) => {
@@ -414,6 +414,8 @@ describe("the status required on a head that leaves macOS to a train", () => {
       }
       const [, file, sha] = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/([a-z-]+\.yml)\/runs\?head_sha=([0-9a-f]{40})&per_page=100$/u.exec(url) ?? [];
       if (file !== undefined) {
+        const answered = asked.filter((earlier) => earlier === url).length;
+        if (answered <= (emptyAnswers[sha ?? ""] ?? 0)) return { body: { total_count: 0, workflow_runs: [] }, next: undefined };
         const listed = runs.flatMap(({ result: { status = "completed", conclusion, event, branch, repository }, ...run }, index) =>
           run.file === file && run.sha === sha ? [runOf(`.github/workflows/${file}`)({ id: index + 1, status, conclusion, event, branch, repository, head_sha: sha })] : [],
         );
@@ -526,6 +528,21 @@ describe("the status required on a head that leaves macOS to a train", () => {
     ["a push only", { [other]: { ci: { event: "push", branch: "feature", jobs: passing } } }],
   ])("refuses a train with a commit that was the head of %s", async (_, commits) => {
     expect(await evaluate({ [member]: waiting, [train]: tested(), ...commits }, [openTrain], holdsBoth)).toEqual({ state: "failure", summary: `Train #440: The train holds ${other}, which was never the head of a pull request.` });
+  });
+
+  test.each([
+    ["passes", 1, "success", "Train #440: ci, dependency review and release succeeded on 2 pull requests."],
+    ["refuses", 2, "failure", `Train #440: The train holds ${other}, which was never the head of a pull request.`],
+  ])("%s a train when GitHub lists no run of one of its commits %d times", async (_, times, state, summary) => {
+    const asked: string[] = [];
+    expect(await evaluate(green, [openTrain], holdsBoth, member, {}, asked, { [other]: times })).toEqual({ state: state as "failure", summary });
+    expect(asked.filter((url) => url.includes(other))).toHaveLength(2);
+  });
+
+  test("asks once about a commit that was the head of another train only", async () => {
+    const asked: string[] = [];
+    await evaluate({ ...green, [other]: { ci: { branch: "train/0", jobs: passing } } }, [openTrain], holdsBoth, member, {}, asked);
+    expect(asked.filter((url) => url.includes(other))).toHaveLength(1);
   });
 
   test.each([[undefined], [[]]])("fails a train that holds %p itself", async (held) => {
