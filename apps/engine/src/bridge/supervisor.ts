@@ -144,7 +144,7 @@ const started = (options: WorkerOptions) =>
     const cleanEnd = Effect.sync(() => {
       isEnding = true;
       post(() => engineFrame({ _tag: "End" }));
-    }).pipe(Effect.andThen(Deferred.await(ended)), Effect.andThen(remote.drained));
+    }).pipe(Effect.andThen(remote.refuse), Effect.andThen(Deferred.await(ended)), Effect.andThen(remote.drained));
     yield* Effect.addFinalizer(() => cleanEnd.pipe(Effect.interruptible, Effect.timeoutOption(Duration.millis(limits.cleanEndMillis)), Effect.andThen(remote.retire), Effect.andThen(remote.lose)));
     return { pid: worker.pid, end: Deferred.await(ended), ready: Deferred.await(ready), isFull: remote.isFull, retire: remote.retire };
   });

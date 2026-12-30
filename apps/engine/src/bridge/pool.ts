@@ -52,8 +52,13 @@ const stateOf = (state: Health["state"], until?: number): Health => ({ _tag: "He
 
 export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => false, isDevelopment = false, takes = () => Effect.void, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
   Effect.gen(function* () {
-    const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
     const accounts = new Map<string, Held>();
+    const allLeft: Effect.Effect<void> = Effect.suspend(() => {
+      const leaving = [...accounts.values()].flatMap((held) => (held.leaving === undefined ? [] : [held.leaving.over.await]));
+      return leaving.length === 0 ? Effect.void : Effect.andThen(Effect.all(leaving, { concurrency: "unbounded", discard: true }), allLeft);
+    });
+    yield* Effect.addFinalizer(() => allLeft);
+    const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
     let isStopping = false;
 
     const heldOf = (account: string): Held => {
@@ -66,16 +71,21 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
 
     const recent = ({ starts }: Held, now: number) => starts.filter((start) => start > now - standard.startsWithinMillis);
 
+    const waitAfter = (held: Held, verdict: Verdict): Effect.Effect<number | undefined> =>
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        if (isStopping || held.leaving !== undefined) return undefined;
+        const count = recent(held, now).length;
+        const wait = verdict === "restart" && count < standard.startsAtOnce ? restartMillis * 2 ** Math.max(0, count - 1) : undefined;
+        held.health = stateOf(verdict === "restart" ? "disconnected" : verdict, wait === undefined ? undefined : now + wait);
+        return wait;
+      });
+
     const ended = (account: string, held: Held, verdict: Verdict): Effect.Effect<void> =>
       Effect.gen(function* () {
-        if (isStopping || held.leaving !== undefined) return;
+        const wait = yield* waitAfter(held, verdict);
+        if (held.leaving !== undefined) return;
         held.slot = undefined;
-        if (verdict !== "restart") return;
-        const now = yield* Clock.currentTimeMillis;
-        const count = recent(held, now).length;
-        if (count >= standard.startsAtOnce) return;
-        const wait = restartMillis * 2 ** Math.max(0, count - 1);
-        held.health = stateOf("disconnected", now + wait);
+        if (wait === undefined) return;
         held.restart = yield* Effect.forkIn(
           Effect.andThen(
             Effect.sleep(Duration.millis(wait)),
@@ -131,11 +141,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         yield* Scope.addFinalizer(slot.scope, Deferred.succeed(slot.closed, undefined));
         const life = running(account, held, slot).pipe(
           Effect.catchDefect(() => Effect.succeed<Verdict>("disconnected")),
-          Effect.tap((verdict) =>
-            Effect.sync(() => {
-              if (!isStopping && held.leaving === undefined) held.health = stateOf(verdict === "restart" ? "disconnected" : verdict);
-            }),
-          ),
+          Effect.tap((verdict) => waitAfter(held, verdict)),
           Effect.ensuring(Deferred.succeed(slot.over, undefined)),
           Effect.tap(() => closed(slot)),
           Effect.flatMap((verdict) => ended(account, held, verdict)),
