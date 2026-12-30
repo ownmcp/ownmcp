@@ -18,6 +18,7 @@ const styles = [
   "-webkit-mask-box-image-source",
   "list-style-image",
   "content",
+  "initial-letter",
 ] as const;
 
 export type Style = (typeof styles)[number];

@@ -155,7 +155,7 @@ const seenOf = ({ show, hidden, read, shoot }: Looking, name: string) =>
 
 const verdictsOf = (seen: ReadonlyArray<Seen>) => Object.fromEntries(seen.map(({ name, verdict }) => [name, verdict]));
 
-const openOf = (seen: ReadonlyArray<Seen>) => seen.filter(({ hides, open }) => hides && open > 0).map(({ name }) => name);
+const summed = (seen: ReadonlyArray<Seen>) => ({ verdicts: verdictsOf(seen), open: seen.filter(({ hides, open }) => hides && open > 0).map(({ name }) => name) });
 
 const each = (names: object, verdict: string) => Object.fromEntries(Object.keys(names).map((name) => [name, verdict]));
 
@@ -179,17 +179,39 @@ const placed = (looked: Looking, name: string, prepare: Effect.Effect<unknown, u
   Effect.gen(function* () {
     yield* looked.show(name);
     yield* prepare;
+    const box = yield* boxOn(looked, "b");
     const reading = yield* looked.read;
     const shot = yield* looked.shoot(reading.view);
     const picture = yield* maskedPicture(shot, reading.view, reading.areas);
-    const box = yield* boxOn(looked, "b");
     const isInside = box.x > 0 && box.y > 0 && box.x + box.width < reading.view.width && box.y + box.height < reading.view.height;
     return { isInside, isDrawn: pixelsOf(yield* maskedPicture(shot, reading.view, [])).red > 0, colours: coloursIn(picture, reading.view, grown(box, 1.5)), open: pixelsOf(picture).red };
   });
 
 const covered = { isInside: true, isDrawn: true, colours: [plain], open: 0 };
 
-const hiddenTexts: ReadonlyArray<string> = [];
+const hiddenTexts: ReadonlyArray<keyof typeof pictureBodies.text> = [
+  "plain",
+  "upperCase",
+  "halfAbove",
+  "newKey",
+  "buttonName",
+  "linkName",
+  "blockName",
+  "headingName",
+  "captionName",
+  "legendName",
+  "labelName",
+  "termName",
+  "labelledName",
+  "comment",
+  "commentInText",
+  "wordBreakInText",
+  "beforeName",
+  "afterName",
+  "firstLetter",
+  "before",
+  "svgText",
+];
 
 for (const screen of screens)
   describe(`a picture on a screen of ${screen.scale ?? "its own scale"}`, () => {
@@ -202,8 +224,8 @@ for (const screen of screens)
         Effect.gen(function* () {
           yield* looked.show("plain");
           const reading = yield* looked.read;
-          const picture = yield* maskedPicture(yield* looked.shoot(reading.view), reading.view, reading.areas);
           const [credential, control] = [yield* boxOn(looked, "b"), yield* boxOn(looked, "#control")];
+          const picture = yield* maskedPicture(yield* looked.shoot(reading.view), reading.view, reading.areas);
           return { reasons: reading.areas.map(({ reason }) => reason), credential: coloursIn(picture, reading.view, grown(credential, 1.5)), control: coloursIn(picture, reading.view, grown(control, -1)) };
         }),
       );
@@ -216,15 +238,12 @@ for (const screen of screens)
 
     test("masks each text", async () => {
       const seen = await seenIn(pictureBodies.text);
-      expect(verdictsOf(seen)).toEqual(each(pictureBodies.text, "masked"));
-      expect(openOf(seen)).toEqual([]);
-      expect(seen.filter(({ hides }) => hides).map(({ name }) => name)).toEqual([...hiddenTexts]);
+      expect({ ...summed(seen), hidden: seen.filter(({ hides }) => hides).map(({ name }) => name) }).toEqual({ verdicts: each(pictureBodies.text, "masked"), open: [], hidden: [...hiddenTexts] });
     });
 
     test("masks each field that holds a secret", async () => {
       const seen = await seenIn(pictureBodies.field);
-      expect(verdictsOf(seen)).toEqual(each(pictureBodies.field, "masked"));
-      expect(openOf(seen)).toEqual([]);
+      expect(summed(seen)).toEqual({ verdicts: each(pictureBodies.field, "masked"), open: [] });
     });
 
     test("masks each picture", async () => {
@@ -233,22 +252,32 @@ for (const screen of screens)
 
     test("leaves icons, charts and what is not drawn as they are", async () => {
       const seen = await seenIn(pictureBodies.kept);
-      expect(verdictsOf(seen)).toEqual(each(pictureBodies.kept, "kept"));
-      expect(openOf(seen)).toEqual([]);
+      expect(summed(seen)).toEqual({ verdicts: each(pictureBodies.kept, "kept"), open: [] });
     });
 
     test("is missing where a credential is drawn a second time", async () => {
-      expect(verdictsOf(await seenIn(pictureBodies.refused))).toEqual({
-        shadow: "no picture: shadow",
-        stroke: "no picture: stroke",
-        filter: "no picture: filter",
-        reflection: "no picture: reflection",
-        filterInShadow: "no picture: filter",
-        filterAroundFrame: "no picture: filter",
-        filteredField: "no picture: filter",
-        reflectedPicture: "no picture: reflection",
-        backdrop: "no picture: backdrop",
-        use: "no picture: use",
+      expect(summed(await seenIn(pictureBodies.refused))).toEqual({
+        verdicts: {
+          shadow: "no picture: shadow",
+          stroke: "no picture: stroke",
+          filter: "no picture: filter",
+          reflection: "no picture: reflection",
+          filterInShadow: "no picture: filter",
+          filterAroundFrame: "no picture: filter",
+          filteredField: "no picture: filter",
+          reflectedPicture: "no picture: reflection",
+          backdrop: "no picture: backdrop",
+          initialLetter: "no picture: initial-letter",
+          shadowFromAbove: "no picture: shadow",
+          filterFromAbove: "no picture: filter",
+          useFromAbove: "no picture: use",
+          useOfSymbol: "no picture: use",
+          useOfHidden: "no picture: use",
+          useOfName: "no picture: use",
+          useOfDefinition: "no picture: use",
+          use: "no picture: use",
+        },
+        open: [],
       });
     });
 
