@@ -189,11 +189,13 @@ const headOf =
 
 const behind =
   (delivered: (now: Rank) => number | undefined): Work<boolean> =>
-  (cut) =>
-    Effect.map(
-      releasedAfter(cut, delivered({ logGeneration: cut.log.generation, grant: cut.checked.grant }) ?? 0, () => undefined),
-      (row) => row !== undefined,
-    );
+  (cut) => {
+    let lost: Lost | undefined;
+    const pull = releasedAfter(cut, delivered({ logGeneration: cut.log.generation, grant: cut.checked.grant }) ?? 0, (gap) => {
+      lost = gap;
+    });
+    return Effect.map(pull, (row) => row !== undefined || lost !== undefined);
+  };
 
 const ownerGrant = 0;
 
