@@ -3,12 +3,12 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
+import { factorPath, form, launchPath, opensTheApp, type Plan, probeScheme, providerForm, type School, sendsItself, titled, wideLink, withSchool } from "../../../fixtures/site/school.ts";
 import { locate } from "../locator.ts";
 import { signInLayout } from "../profile.ts";
 import { signInWindows } from "../sign-in-window.ts";
-import { type Program, probeScheme, registered } from "./programs.ts";
+import { type Program, registered } from "./programs.ts";
 import { removeOnceReleased } from "./removal.ts";
-import { factorPath, form, launchPath, opensTheApp, type Plan, providerForm, type School, sendsItself, titled, wideLink, withSchool } from "./school.ts";
 import { attempt, attemptIn, type Case, folders, startsWithout, watchedMs } from "./sign-in-attempt.ts";
 import type { Person } from "./sign-in-person.ts";
 import { alive, run, withData, withEnvironment } from "./support.ts";
@@ -288,6 +288,23 @@ describe("the sign-in page", () => {
     };
     const pages: Plan["pages"] = { "/login/worker.js": () => ({ script: `fetch("/login/worked")` }) };
     expect(await outcomeOf({ plan: { ...waits, more: `<script>new Worker("/login/worker.js")</script>`, pages }, act })).toEqual(connected);
+  });
+});
+
+describe("the window of the sign-in", () => {
+  test.concurrent("comes back when its caller raises it", async () => {
+    const { promise: raising, resolve } = Promise.withResolvers<() => Promise<void>>();
+    const states: Array<boolean> = [];
+    const act = async (person: Person) => {
+      const page = await person.page("sign in");
+      await page.minimizes();
+      states.push(await page.isIn("minimized"));
+      await (await raising)();
+      states.push(await page.isIn("normal"));
+      await page.sends();
+    };
+    const observed = await outcomeOf({ plan: waits, act, alone: true, opened: async (raise) => resolve(raise) });
+    expect({ ...observed, states }).toEqual({ ...connected, states: [true, true] });
   });
 });
 

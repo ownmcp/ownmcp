@@ -117,6 +117,34 @@ test("a decision that throws refuses its request, and the attempt goes on", asyn
 }, 40_000);
 
 describe("the window", () => {
+  test("is named to its caller once it is open, comes to the front when the caller raises it, and raising it after its end does nothing", async () => {
+    await withData(async (data) => {
+      const raises: Array<Effect.Effect<void>> = [];
+      const told: Told = { calls: [], heard: [], logged: [] };
+      const { promise: raised, resolve } = Promise.withResolvers<void>();
+      const opened = (raise: Effect.Effect<void>) =>
+        Effect.gen(function* () {
+          raises.push(raise);
+          yield* raise;
+          resolve();
+        });
+      const instrument = (chrome: Generation) =>
+        Effect.map(speaking(told, [taken])(chrome), (speaks): Generation => ({ ...speaks, call: (method, ...rest) => (method === "Fetch.fulfillRequest" ? Effect.andThen(Effect.promise(() => raised), speaks.call(method, ...rest)) : speaks.call(method, ...rest)) }));
+      const { outcome } = await attempted(data, [], { opened, instrument });
+      const during = told.calls.filter((call) => call === "Target.createTarget" || call === "Target.activateTarget");
+      await Promise.all(raises.map((raise) => run(raise)));
+      expect({ outcome, during, raises: raises.length }).toEqual({ outcome: key, during: ["Target.createTarget", "Target.activateTarget"], raises: 1 });
+    });
+  }, 40_000);
+
+  test("never opens for an address at another host or port than its site", async () => {
+    await withData(async (data) => {
+      const outcomes: Array<string> = [];
+      for (const address of ["https://other.example/launch.php", "https://school.example:8443/launch.php"]) outcomes.push((await attempted(data, [taken], { page: { ...page, address } })).outcome);
+      expect({ outcomes, left: foldersIn(data) }).toEqual({ outcomes: ["SetupFailed", "SetupFailed"], left: [] });
+    });
+  }, 40_000);
+
   test("holds every answer before the first page opens, and asks Chrome for nothing but these commands", async () => {
     await withData(async (data) => {
       const { outcome, calls } = await attempted(data, [held("first", page.address, leading(login)), held("form", login), held("click", "https://school.example/summary.php"), taken]);
