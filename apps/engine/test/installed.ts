@@ -365,7 +365,7 @@ const answersAgain = async (target: Target) => {
   return reply;
 };
 
-const atLogon = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
+const atEachLogon = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 const connectedUpdateCase = async (target: Target, setup: string) => {
   const label = "update with a connected assistant";
@@ -411,7 +411,7 @@ const writeBlocker = (file: string) =>
 const holderOnceThere = (file: string, sharing: string) =>
   besideUpdate(`'waits'; while ($file -eq $null) { try { $file = [IO.File]::Open('${file}', 'Open', 'Read', '${sharing}') } catch {} }; Start-Sleep 600`);
 
-const commandsAtLogon = async () => (await powershell(`$key = Get-Item '${atLogon}'; $key.GetValueNames() | Where-Object { $_ -like '*OwnMCP*' } | ForEach-Object { $key.GetValue($_) }`)).stdout.split(/\r?\n/).filter((line) => line !== "");
+const commandsAtLogon = async () => (await powershell(`foreach ($key in Get-Item '${atEachLogon}', '${atEachLogon}Once') { $key.GetValueNames() | Where-Object { $_ -like 'OwnMCP *' } | ForEach-Object { $key.GetValue($_) } }`)).stdout.split(/\r?\n/).filter((line) => line !== "");
 
 const logon = async (command: string) => {
   const ran = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$once = (New-Object -ComObject WScript.Shell).Run('${command.replaceAll("'", "''")}', 0, $true); "ended $once"`], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
@@ -448,7 +448,11 @@ const nextLogon = async (label: string, target: Target, before: readonly string[
   for (const command of commands) told.push(await logon(command));
   await row(`${label}: the next logon brings the old version back`, async () => {
     const after = identities(programsOf(target));
-    return verdict(isDeepStrictEqual(before, after) && unfinished(target).length === 0, `before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, left ${JSON.stringify(unfinished(target))}, commands ${JSON.stringify(commands)}, ${JSON.stringify(told)}`);
+    const later = await commandsAtLogon();
+    return verdict(
+      isDeepStrictEqual(before, after) && unfinished(target).length === 0 && later.length === 0,
+      `before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, left ${JSON.stringify(unfinished(target))}, commands ${JSON.stringify(commands)}, ${JSON.stringify(told)}, commands after it ${JSON.stringify(later)}`,
+    );
   });
   const started = await startedShells(target);
   await row(`${label}: the old version starts at that logon and answers discovery`, async () => {
@@ -456,7 +460,6 @@ const nextLogon = async (label: string, target: Target, before: readonly string[
     return verdict(started.length === 1 && reply.result === "pass", `shells ${JSON.stringify(started)}, ${reply.observed}`);
   });
   for (const pid of started) await stopPid(pid);
-  await powershell(`Remove-ItemProperty '${atLogon}' -Name '!OwnMCP*'`);
   return commands;
 };
 
@@ -477,7 +480,7 @@ const interruptedUpdateCase = async (target: Target, setup: string, what: string
   return nextLogon(label, target, before);
 };
 
-const finishedUpdateCase = async (target: Target, setup: string, then: "logon" | "failing setup") => {
+const finishedUpdateCase = async (target: Target, setup: string, interrupted: readonly string[], then: "logon" | "failing setup") => {
   const label = `update that ends right after its last move, then a ${then}`;
   await launch(target);
   const before = identities(programsOf(target));
@@ -489,7 +492,8 @@ const finishedUpdateCase = async (target: Target, setup: string, then: "logon" |
   updating.kill();
   await ended([updating]);
   const between = identities(programsOf(target));
-  const wasArmed = fs.existsSync(script) && (await commandsAtLogon()).length === 1;
+  const [command] = interrupted;
+  const wasArmed = fs.existsSync(script) && command !== undefined && (await powershell(`Set-ItemProperty '${atEachLogon}' -Name 'OwnMCP put-back-1.cmd' -Value '${command.replaceAll("'", "''")}'`)).exitCode === 0;
   beside.kill();
   await ended([beside]);
   await endPrograms(target);
@@ -505,13 +509,16 @@ const finishedUpdateCase = async (target: Target, setup: string, then: "logon" |
   await row(`${label}: the new version stays`, async () => {
     const after = identities(programsOf(target));
     const left = unfinished(target).filter((name) => name !== "new");
-    return verdict(wasArmed && before.every((id, index) => id !== between[index]) && isDeepStrictEqual(between, after) && left.length === 0, `armed ${wasArmed}, before ${JSON.stringify(before)}, between ${JSON.stringify(between)}, after ${JSON.stringify(after)}, left ${JSON.stringify(left)}`);
+    const commands = await commandsAtLogon();
+    return verdict(
+      wasArmed && before.every((id, index) => id !== between[index]) && isDeepStrictEqual(between, after) && left.length === 0 && commands.length === 0,
+      `armed ${wasArmed}, before ${JSON.stringify(before)}, between ${JSON.stringify(between)}, after ${JSON.stringify(after)}, left ${JSON.stringify(left)}, at logon ${JSON.stringify(commands)}`,
+    );
   });
   await endPrograms(target);
   await launch(target);
   await row(`${label}: the new version answers discovery`, () => answersAgain(target));
   await endPrograms(target);
-  await powershell(`Remove-ItemProperty '${atLogon}' -Name '!OwnMCP*'`);
 };
 
 const heldPutBackCase = async (target: Target, setup: string) => {
@@ -526,6 +533,12 @@ const heldPutBackCase = async (target: Target, setup: string) => {
   await row(`${label}: the setup and a second one fail and keep the old file`, async () =>
     verdict(updated.exitCode !== 0 && again.exitCode !== 0 && isDeepStrictEqual(kept, identities([old])) && before.includes(kept[0] ?? ""), `${shown(updated)}, ${shown(again)}, before ${JSON.stringify(before)}, kept ${JSON.stringify(kept)}, left ${JSON.stringify(unfinished(target))}`),
   );
+  const [command = ""] = await commandsAtLogon();
+  const held = logon(command);
+  await Bun.sleep(5_000);
+  await powershell(`Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $_.CommandLine -like '*put-back-1.cmd*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`);
+  await held;
+  await row(`${label}: a logon that ends too early leaves the command for the next one`, async () => verdict(command !== "" && isDeepStrictEqual(await commandsAtLogon(), [command]), `before ${command}, after ${JSON.stringify(await commandsAtLogon())}`));
   for (const holder of holders) holder.kill();
   await ended(holders);
   await endPrograms(target);
@@ -599,8 +612,8 @@ const updateCase = async (target: Target, setup: string) => {
   await failedUpdateCase(target, setup, "a text that nobody may write", () => readersOf(path.join(path.dirname(target.shell), "guides", "local.txt"), "Read"));
   const interrupted = await interruptedUpdateCase(target, setup, "after its first move", 1, () => readersOf(target.engine, "ReadWrite"));
   await interruptedUpdateCase(target, setup, "before the new engine is in its place", 7, () => holderOnceThere(newFile(target, target.engine), "ReadWrite"));
-  await finishedUpdateCase(target, setup, "logon");
-  await finishedUpdateCase(target, setup, "failing setup");
+  await finishedUpdateCase(target, setup, interrupted, "logon");
+  await finishedUpdateCase(target, setup, interrupted, "failing setup");
   await heldPutBackCase(target, setup);
   await readUpdateCase(target, setup, interrupted);
   await oldFileRemovalCase(target);

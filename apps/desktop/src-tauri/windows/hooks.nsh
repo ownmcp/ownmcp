@@ -1,3 +1,4 @@
+!define AT_EACH_LOGON "Software\Microsoft\Windows\CurrentVersion\Run"
 !define ONCE_AT_LOGON "Software\Microsoft\Windows\CurrentVersion\RunOnce"
 !define LONGEST_COMMAND_AT_LOGON 260
 
@@ -138,17 +139,23 @@ Var StillAside
   !insertmacro EACH_PROGRAM_FILE_APP_LAST BRING_BACK
 !macroend
 
-!macro FORGET_PUT_BACK
-  StrCpy $R9 50
-  ${DoWhile} $R9 > 0
-    Delete "$INSTDIR\put-back-$AsideNumber.cmd"
-    ${IfNot} ${FileExists} "$INSTDIR\put-back-$AsideNumber.cmd"
-      ${Break}
-    ${EndIf}
-    IntOp $R9 $R9 - 1
-    Sleep 100
+!macro REMOVE_PUT_BACKS
+  FindFirst $R8 $R9 "$INSTDIR\put-back-*.cmd"
+  ${DoUntil} $R9 == ""
+    DeleteRegValue HKCU "${AT_EACH_LOGON}" "OwnMCP $R9"
+    System::Call "advapi32::RegFlushKey(p 0x80000001)"
+    StrCpy $R7 50
+    ${DoWhile} $R7 > 0
+      Delete "$INSTDIR\$R9"
+      ${IfNot} ${FileExists} "$INSTDIR\$R9"
+        ${Break}
+      ${EndIf}
+      IntOp $R7 $R7 - 1
+      Sleep 100
+    ${Loop}
+    FindNext $R8 $R9
   ${Loop}
-  DeleteRegValue HKCU "${ONCE_AT_LOGON}" "!OwnMCP update $AsideNumber"
+  FindClose $R8
 !macroend
 
 !macro WRITE_TAKE_OUT file
@@ -174,6 +181,7 @@ Var StillAside
   FileWrite $R9 `:done$\r$\n`
   FileWrite $R9 `rd /s /q new$\r$\n`
   FileWrite $R9 `del *.$AsideNumber.old$\r$\n`
+  FileWrite $R9 `reg delete "HKCU\${AT_EACH_LOGON}" /v "OwnMCP put-back-$AsideNumber.cmd" /f >nul 2>&1$\r$\n`
   FileWrite $R9 `del "%~f0" & exit /b 0$\r$\n`
   FileWrite $R9 `:wait$\r$\n`
   FileWrite $R9 `set /a tries-=1$\r$\n`
@@ -181,7 +189,7 @@ Var StillAside
   FileWrite $R9 `ping -n 2 127.0.0.1 >nul$\r$\n`
   FileWrite $R9 `goto again$\r$\n`
   FileClose $R9
-  WriteRegStr HKCU "${ONCE_AT_LOGON}" "!OwnMCP update $AsideNumber" $PutBackCommand
+  WriteRegStr HKCU "${AT_EACH_LOGON}" "OwnMCP put-back-$AsideNumber.cmd" $PutBackCommand
   ${If} ${Errors}
     Abort "OwnMCP could not prepare the way back to the installed version."
   ${EndIf}
@@ -241,7 +249,7 @@ Function .onInstFailed
     SetOutPath $INSTDIR
     !insertmacro PUT_BACK
     ${If} $StillAside == ""
-      !insertmacro FORGET_PUT_BACK
+      !insertmacro REMOVE_PUT_BACKS
       RMDir /r "$INSTDIR\new"
       !insertmacro REMOVE_OLD_FILES
     ${EndIf}
@@ -269,17 +277,16 @@ FunctionEnd
         ${EndIf}
       ${EndIf}
     ${EndIf}
-    !insertmacro FORGET_PUT_BACK
     IntOp $AsideNumber $AsideNumber + 1
   ${EndWhile}
-  Delete "$INSTDIR\put-back-*.cmd"
+  !insertmacro REMOVE_PUT_BACKS
   RMDir /r "$INSTDIR\new"
   !insertmacro REMOVE_OLD_FILES
   StrCpy $AsideNumber 1
   ${While} ${FileExists} "$INSTDIR\*.$AsideNumber.old"
     IntOp $AsideNumber $AsideNumber + 1
   ${EndWhile}
-  StrCpy $PutBackCommand `cmd /d /c cd /d "$INSTDIR" && ((if exist put-back-$AsideNumber.cmd call .\put-back-$AsideNumber.cmd) & if exist ownmcp-desktop.exe start .\ownmcp-desktop.exe --background)`
+  StrCpy $PutBackCommand `cmd /d /c cd /d "$INSTDIR" && call .\put-back-$AsideNumber.cmd & if exist ownmcp-desktop.exe start .\ownmcp-desktop.exe --background`
   StrLen $R9 $PutBackCommand
   ${If} $R9 > ${LONGEST_COMMAND_AT_LOGON}
     Abort "The name of the folder $INSTDIR is too long. Choose a folder with a shorter name."
@@ -299,7 +306,7 @@ FunctionEnd
   ${EndIf}
   !insertmacro EACH_PROGRAM_FILE_APP_FIRST SET_ASIDE
   !insertmacro EACH_PROGRAM_FILE_APP_LAST TAKE_NEW
-  !insertmacro FORGET_PUT_BACK
+  !insertmacro REMOVE_PUT_BACKS
   StrCpy $AsideNumber ""
   RMDir /r "$INSTDIR\new"
   !insertmacro END_PROGRAMS "ownmcp-desktop|ownmcp-engine"
@@ -322,7 +329,7 @@ FunctionEnd
     !insertmacro END_PROGRAMS "ownmcp-desktop|ownmcp-engine|ownmcp-stdio|ownmcp"
     !insertmacro REMOVE_OLD_FILES
     RMDir /r "$INSTDIR\new"
-    Delete "$INSTDIR\put-back-*.cmd"
+    !insertmacro REMOVE_PUT_BACKS
     Delete "$INSTDIR\ownmcp-engine.exe"
     ${If} ${FileExists} "$INSTDIR\ownmcp-engine.exe"
       Abort "OwnMCP could not remove $INSTDIR\ownmcp-engine.exe because a process still uses it."
