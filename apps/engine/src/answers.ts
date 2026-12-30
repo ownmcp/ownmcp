@@ -53,7 +53,7 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
           Effect.map((row) => {
             const epoch = row?.fenceEpoch ?? null;
             const digest = row?.digest ?? null;
-            if (row === undefined || epoch === null || digest === null) return Option.none<Answer>();
+            if (row === undefined || row.retentionClass === "log" || epoch === null || digest === null) return Option.none<Answer>();
             const entry = table.get(indexOf(account, fence));
             if (entry !== undefined && (entry._tag === "Withheld" || entry.readAt !== row.revision || entry.epoch !== epoch)) return Option.none<Answer>();
             return Option.map(decodeBody(row.body), (body): Answer => ({ digest, body, readAt: row.readAt, epoch }));

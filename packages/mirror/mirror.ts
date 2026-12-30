@@ -41,6 +41,7 @@ export interface Mirrored {
   readonly conflict: boolean;
   readonly fenceEpoch: number | null;
   readonly digest: string | null;
+  readonly retentionClass: Retention["class"];
 }
 
 export type Written = "stored" | "unchanged" | "stale" | "conflict" | "discarded";
@@ -334,7 +335,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       Effect.gen(function* () {
         const [row] = yield* sql.unsafe<EntityRow>(`SELECT ${columns} FROM entity e WHERE e.kind = ? AND e.id = ? AND ${live}`, [kind, id, yield* now]);
         if (row === undefined || (yield* verdicts([row]))[0] !== "eligible") return undefined;
-        return { kind: row.kind, id: row.id, scope: row.scope, body: row.body, source: "mirror", readAt: row.readAt, attribution: decodeAttribution(row.attribution), revision: row.revision, conflict: row.conflict === 1, fenceEpoch: row.fenceEpoch, digest: row.digest };
+        return { kind: row.kind, id: row.id, scope: row.scope, body: row.body, source: "mirror", readAt: row.readAt, attribution: decodeAttribution(row.attribution), revision: row.revision, conflict: row.conflict === 1, fenceEpoch: row.fenceEpoch, digest: row.digest, retentionClass: row.retentionClass };
       });
 
     const candidates = (generation: Generation, options: { readonly needle: string; readonly scopes: ReadonlyArray<string>; readonly after: number; readonly limit: number }) =>
