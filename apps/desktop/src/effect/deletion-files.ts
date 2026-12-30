@@ -60,6 +60,8 @@ export const namesFiles = (read: FilesRead) => read.step === "read" && read.file
 
 export const choiceFor = (read: FilesRead, keeps: boolean): FilesChoice => (namesFiles(read) && !keeps ? "delete" : "keep");
 
+export const isUndecided = (read: FilesRead) => read.step === "read" && read.files.choice === null && namesFiles(read);
+
 export const storedChoice = (read: FilesRead): FilesChoice | null => (read.step === "read" ? (read.files.choice ?? "keep") : null);
 
 export const turnsToDelete = (before: { readonly files: FilesRead; readonly keeps: boolean }, after: { readonly files: FilesRead; readonly keeps: boolean }) =>
