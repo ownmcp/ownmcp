@@ -29,10 +29,11 @@ export const restartEngine = (episode: number) => invoke<null>("restart", { epis
 
 export type Update =
   | { readonly kind: "none" }
-  | { readonly kind: "downloading" | "ready" | "installing" | "notInstalled" | "byHand"; readonly version: string }
+  | { readonly kind: "downloading" | "installing" | "notInstalled" | "byHand"; readonly version: string }
+  | { readonly kind: "ready"; readonly version: string; readonly unreached: boolean }
   | { readonly kind: "failed"; readonly version: string; readonly at: "download" | "integrity" | "space" };
 
-export type Updates = { readonly installed: string; readonly checkedAt: number | null; readonly update: Update };
+export type Updates = { readonly installed: string; readonly overdue: { readonly checkedAt: number | null } | null; readonly update: Update };
 
 export const updates = Stream.callback<Updates>((queue) =>
   Effect.acquireRelease(
