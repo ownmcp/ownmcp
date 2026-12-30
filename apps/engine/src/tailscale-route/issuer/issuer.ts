@@ -90,6 +90,8 @@ const registering = (outcome: rows.Registering): Effect.Effect<Registration, Iss
 
 const heldIn = ({ registered }: rows.Memory, registration: Registration) => Option.filter(Option.fromUndefinedOr(registered.get(registration.clientId)), (held) => rows.isSame(held.registration, registration));
 
+const hasSignedIn = ({ rights }: rows.Registered) => rights !== undefined;
+
 export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.Effect<Issuer, never, Scope.Scope> =>
   Effect.gen(function* () {
     const lifetime = yield* Effect.scope;
@@ -97,6 +99,7 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
     const lock = Semaphore.makeUnsafe(1);
     const listeners = new Set<OnEnd>();
     const arrivals = new Set<OnArrival>();
+    const arriving: Registration[] = [];
     const file = registrationsFile(place.installation);
     const kept = yield* deviceAt(registrationsOpener(place), file, yield* Effect.cached(Scope.provide(services, lifetime)), Effect.sync(() => isExpected(place.installation)));
     let source: SqlClient.SqlClient | undefined;
@@ -120,6 +123,13 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
     const told = (end: AccessEnd) =>
       Effect.forEach([...listeners], (listener) => Effect.catchCause(listener(end), (cause) => Effect.logError(`The end of an access was not carried out: ${classOf(Cause.squash(cause))}`)), { discard: true });
 
+    const arrived = (read: rows.Memory) =>
+      Effect.forEach(
+        arriving.splice(0).flatMap((registration) => Option.toArray(Option.filter(heldIn(read, registration), hasSignedIn))),
+        ({ registration, name }) => Effect.forEach([...arrivals], (listener) => Effect.catchCause(listener({ ...registration, name }), (cause) => Effect.logError(`A first sign-in was not reported: ${classOf(Cause.squash(cause))}`)), { discard: true }),
+        { discard: true },
+      );
+
     const reread = (sql: SqlClient.SqlClient) =>
       Effect.gen(function* () {
         const read = yield* Effect.onError(Effect.mapError(rows.readMemory(sql), closedBy), () => Effect.sync(() => void (memory = undefined)));
@@ -128,6 +138,7 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
         source = sql;
         yield* SubscriptionRef.set(last, read);
         yield* Effect.forEach(ends, told, { discard: true });
+        yield* arrived(read);
         return read;
       });
 
@@ -220,21 +231,13 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
       return Option.some([...read.registered.values()].flatMap(({ registration, name, rights }) => (rights === undefined ? [] : [{ ...registration, name }])));
     });
 
-    const newIn = (before: rows.Memory, registration: Registration) =>
-      Effect.suspend(() => {
-        const known = Option.exists(heldIn(before, registration), ({ rights }) => rights !== undefined);
-        return Option.match(Option.filter(heldIn(SubscriptionRef.getUnsafe(last), registration), ({ rights }) => !known && rights !== undefined), {
-          onNone: () => Effect.void,
-          onSome: ({ name }) => Effect.forEach([...arrivals], (listener) => Effect.catchCause(listener({ ...registration, name }), (cause) => Effect.logError(`A first sign-in was not reported: ${classOf(Cause.squash(cause))}`)), { discard: true }),
-        });
-      });
-
     const started = (exchange: rows.Exchange) =>
       Effect.gen(function* () {
         const sql = yield* ready;
-        const before = yield* readIn(sql);
-        const start = Effect.map(written(sql, (within, now) => rows.start(within, exchange, now)), ({ result }) => result);
-        return yield* Effect.ensuring(start, newIn(before, exchange.registration));
+        const { registration } = exchange;
+        if (!Option.exists(heldIn(yield* readIn(sql), registration), hasSignedIn)) arriving.push(registration);
+        const { result } = yield* written(sql, (within, now) => rows.start(within, exchange, now));
+        return result;
       });
 
     const boundTo = (binding: rows.OwnerBinding) =>

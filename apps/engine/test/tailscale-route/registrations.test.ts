@@ -25,6 +25,7 @@ import { ShellControl } from "../../src/supervised.ts";
 import { IssuerStore } from "../../src/tailscale-route/issuer/issuer.ts";
 import { closeRoutes, onEnd, registrations, within } from "./harness.ts";
 import { accessOf, binding, issuedBy, issuerAt, moving, nameOf, refreshOf, secrets } from "./issuer.ts";
+import { breakable } from "./served.ts";
 
 afterEach(closeRoutes);
 
@@ -333,6 +334,17 @@ describe("the rights of a registration", () => {
     const answer = await run(Effect.flip(issuer.start(exchange("B"))));
     lose = undefined;
     expect(answer.refusal._tag).toBe("OutcomeUnknown");
+    await eventually(async () => (await run(Context.get(context, DeviceActivity).attempts)).map(({ target }) => target), (["B", "A"] as const).map((name) => ({ clientId: registrations[name].clientId, name: nameOf(name) })));
+  });
+
+  test("a first sign-in is in the activity after the next read when the read right after it failed", async () => {
+    const { state, fixture } = breakable();
+    const { issuer, run, context, exchange, register, held } = await engineAt(fixture);
+    await run(register("B"));
+    state.read = true;
+    issuedBy(await run(issuer.start(exchange("B"))));
+    delete state.read;
+    await run(held.all);
     await eventually(async () => (await run(Context.get(context, DeviceActivity).attempts)).map(({ target }) => target), (["B", "A"] as const).map((name) => ({ clientId: registrations[name].clientId, name: nameOf(name) })));
   });
 
