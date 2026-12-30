@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { type ClassResult, DataClass, type HeldCause } from "@ownmcp/contracts/account-data";
 import type { AccountState } from "@ownmcp/contracts/grant";
 import { account, closeSlowly, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
-import { expect, running, settle, test } from "./fixture.ts";
+import { expect, pauseClock, running, settle, test } from "./fixture.ts";
 import { schedules } from "./schedules.ts";
 
 const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "linkedin", state);
@@ -427,6 +427,7 @@ test.describe("one click", () => {
     await page.clock.install();
     const { confirm, use, gone } = await ask(page, "active");
     await set(page, { holding: ["account disconnect"] });
+    await pauseClock(page);
     await confirm.click();
     await expect(use).toContainText("A change that is running has 5 seconds to finish");
     await page.clock.runFor("00:09");
@@ -434,7 +435,7 @@ test.describe("one click", () => {
     await page.clock.runFor("00:02");
     await expect(use).toContainText("The browser of this account does not answer. This can take up to a minute, then its data is deleted. This goes on when you leave this page, but do not quit OwnMCP before the data is deleted.");
     await release(page);
-    await page.clock.runFor(200);
+    await page.clock.resume();
     await expect(gone).toBeVisible();
   });
 });
