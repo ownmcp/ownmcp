@@ -1,7 +1,7 @@
 import type { AuthorCause, AuthorKey, AuthorOutcome, AuthorTarget, PageChange } from "@ownmcp.dev/contracts/authoring";
 import { asksToWait, cooldownUntil } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
-import { Clock, Duration, Effect, Option, PubSub, Schema } from "effect";
+import { Clock, Duration, Effect, Fiber, Option, PubSub, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { type Apart, type Bare, type Bound, type Given, originOf, type Tab, type World } from "./binding.ts";
@@ -99,6 +99,17 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
       return seen.some(({ sessionId }) => sessionId === bound.session);
     });
 
+    const answersInQuiet = (within: number) =>
+      Effect.gen(function* () {
+        const asking = yield* Effect.forkChild(Effect.isSuccess(bound.call("Runtime.evaluate", { expression: "0" }, Duration.millis(within))));
+        for (;;) {
+          const hasEnded = asking.pollUnsafe() !== undefined;
+          if ((yield* caughtUp) || change === "closed") return yield* Effect.as(Fiber.interrupt(asking), false);
+          if (hasEnded) return yield* Fiber.join(asking);
+          yield* Effect.timeoutOption(Fiber.await(asking), looks.every);
+        }
+      });
+
     const now = (settled: boolean): Look => ({ change, loader, settled: settled && !hasMissed, addresses: [...addresses], ...(cooldown === undefined ? {} : { cooldown }) });
 
     return {
@@ -114,9 +125,9 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
             if (change === "closed") return now(true);
             if (isBusy || asked.size > 0 || isLoading) quietSince = at;
             if (!hasMissed && at - quietSince >= looks.quiet) {
-              const hasAnswered = yield* Effect.isSuccess(bound.call("Runtime.evaluate", { expression: "0" }, Duration.millis(Math.max(looks.quiet, longest - (at - begun)))));
-              if (yield* caughtUp) quietSince = yield* Clock.currentTimeMillis;
-              else if (hasAnswered) return now(true);
+              if (yield* answersInQuiet(Math.max(looks.quiet, longest - (at - begun)))) return now(true);
+              quietSince = yield* Clock.currentTimeMillis;
+              continue;
             }
             if (at - begun >= longest) return now(false);
             yield* Effect.sleep(looks.every);
