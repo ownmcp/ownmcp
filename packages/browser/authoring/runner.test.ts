@@ -1329,6 +1329,21 @@ describe("a website that asks for a wait", () => {
     expect(logged).toEqual(isKept ? [] : ["Error"]);
   });
 
+  test("in a tab that the action opened stops the next action", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, journal }) =>
+        Effect.gen(function* () {
+          browser.during.onSend = browser.publish([{ ...answeredWith(429, { "retry-after": "120" }), sessionId: "of an opened tab" }]);
+          const first = yield* act(changing.press(own));
+          const before = browser.sent();
+          const next = yield* told(act(changing.press(first.id)));
+          return { first: brief(first), asks: first.next.kind, next: String(next.dispatch), sent: browser.sent() - before, cools: (yield* Effect.result(journal.cooled(session.account, fixture)))._tag };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ first: ["OutcomeUnknown", "unknown", "complete"], asks: "wait_until", next: "not-started", sent: 0, cools: "Failure" });
+  });
+
   test("on another origin stops nothing", async () => {
     const seen = await run(
       at({}, ({ act, session: own, browser }) =>
