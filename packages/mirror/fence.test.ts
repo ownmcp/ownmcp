@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { type Fence, fenceMigrations, type Person } from "./fence.ts";
 import { open } from "./store.ts";
 import { fenceKey, makeLog, openFence, runLifetime, vaultOf } from "./test/lifetime-support.ts";
+import { before } from "./test/migration-sets.ts";
 import { scratch } from "./test/support.ts";
 
 const personOf = (probe: string, { subject = "ann", selector = "#/id", sameId = [] }: { readonly subject?: string; readonly selector?: string; readonly sameId?: ReadonlyArray<string> } = {}): Person => ({
@@ -57,7 +58,6 @@ test("an account keeps every request that has proven its person, after a repair 
 });
 
 test("the store of an earlier version keeps the request of each account", async () => {
-  const { "0004_proofs": _proofs, "0005_captures": _captures, ...former } = fenceMigrations;
   const observed = await scratch((root) =>
     runLifetime(
       makeLog(),
@@ -66,7 +66,7 @@ test("the store of an earlier version keeps the request of each account", async 
         const file = path.join(root, "fence.db");
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const sql = yield* open({ path: file, key: fenceKey, identity: "fence", generation: "fresh", migrations: former });
+            const sql = yield* open({ path: file, key: fenceKey, identity: "fence", generation: "fresh", migrations: before(fenceMigrations, "0004_proofs") });
             yield* sql`INSERT INTO identity (account, scope, subject, bindings, label, folder) VALUES ('a', '["site","https://site.example","#/id","d0"]', 'ann', '[]', '', 'a'), ('b', 'a former scope', 'bob', '[]', '', 'b')`;
           }),
         );

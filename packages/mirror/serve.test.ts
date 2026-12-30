@@ -10,6 +10,7 @@ import { type Candidate, type FenceCheck, type FenceRow, type Mirror, mirrorMigr
 import { type AccountSearch, search, type SearchPage, type SearchRequest } from "./search.ts";
 import { open } from "./store.ts";
 import { cache, ledger, mirrorAt, nameOf, observation, runMirror } from "./test/mirror-support.ts";
+import { before } from "./test/migration-sets.ts";
 import { carrier, keyOf, scratch } from "./test/support.ts";
 
 const scopes = ["granted"];
@@ -1261,15 +1262,14 @@ describe("reconcile at open", () => {
 });
 
 describe("migration and indexed text", () => {
-  test("R6 a store at 0003 keeps its rows, hits and coverage under 0004 to 0007, each range with its scope as entity and as membership, which proves no negative", () =>
+  test("R6 a store at 0003 keeps its rows, hits and coverage under every later migration, each range with its scope as entity and as membership, which proves no negative", () =>
     scratch((dir) =>
       runMirror(
         Effect.gen(function* () {
           const file = `${dir}/m`;
-          const { "0004_fence_epoch": _, "0005_coverage_entity": __, "0006_coverage_kind": ___, "0007_answer_digest": ____, ...earlier } = mirrorMigrations;
           yield* Effect.scoped(
             Effect.gen(function* () {
-              const sql = yield* open({ path: file, key: keyOf(5), identity: "account", generation: "fresh", migrations: earlier });
+              const sql = yield* open({ path: file, key: keyOf(5), identity: "account", generation: "fresh", migrations: before(mirrorMigrations, "0004_fence_epoch") });
               yield* sql`INSERT INTO coverage (scope, start, end, verified_at) VALUES ('granted', 0, 10, 5)`;
               yield* sql`INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision) VALUES ('message', 'C', 'granted', 'cache', 10000, 1, '{"author":null}', 'zebra', 5, 1)`;
               yield* sql`INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision) VALUES ('message', 'L', 'granted', 'log', NULL, 1, '{"author":null}', 'zebra log', 9, 1)`;
