@@ -59,6 +59,7 @@ export interface Service {
   readonly atNamedAddress: () => number;
   readonly forARange: () => number;
   readonly openDownloads: () => number;
+  readonly confirmations: () => number;
   readonly open: () => number;
 }
 
@@ -103,6 +104,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     let forARange = 0;
     let requests = 0;
     let stalled = 0;
+    let confirmations = 0;
     const sockets = new Set<Bun.ServerWebSocket<undefined>>();
     let number = 0;
     let socket: Bun.ServerWebSocket<undefined> | undefined;
@@ -334,7 +336,10 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
             message: (_, text) => {
               const frame = decodeClient(JSON.parse(String(text)));
               if ("hello" in frame) return hello(frame.hello);
-              if ("took" in frame) return taken.get(frame.took)?.();
+              if ("took" in frame) {
+                confirmations += 1;
+                return taken.get(frame.took)?.();
+              }
               if (asked === undefined) return;
               if (frame.secrets[asked.secret] === asked.accepts) isUnlocked ||= asked.unlocks === true;
               else void push(asked);
@@ -412,6 +417,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       atNamedAddress: () => atNamedAddress,
       forARange: () => forARange,
       openDownloads: () => stalled,
+      confirmations: () => confirmations,
       open: () => sockets.size + requests + stalled,
     };
   });

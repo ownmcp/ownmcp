@@ -11,7 +11,7 @@ const candidate: Candidate = {
   bridge: chatBridge,
   platforms: "all",
   stage: ({ self, starts }) =>
-    Effect.map(startService({ token: starts === "signed out" ? null : token }), ({ reach, play, count, calls, lastWrite, open, atNamedAddress, forARange, openDownloads }) => ({
+    Effect.map(startService({ token: starts === "signed out" ? null : token }), ({ reach, play, count, calls, lastWrite, open, atNamedAddress, forARange, openDownloads, confirmations }) => ({
       reach,
       play,
       calls,
@@ -30,6 +30,8 @@ const candidate: Candidate = {
             return forARange();
           case "open downloads":
             return openDownloads();
+          case "confirmations":
+            return confirmations();
         }
       },
     })),

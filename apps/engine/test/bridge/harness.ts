@@ -182,6 +182,10 @@ export const openKnown = (): Known => {
   };
 };
 
+const isAway = Schema.is(Schema.Struct({ json: Schema.Struct({ _tag: Schema.Literal("Health"), state: Schema.Literal("disconnected") }) }));
+
+export const firstOf = ({ events }: Pick<Engine, "events">): Effect.Effect<Observed> => Queue.take(events).pipe(Effect.repeat({ until: (seen) => !isAway(seen) }));
+
 const hasMentions = Schema.is(Schema.Struct({ text: Schema.String, mentions: Schema.Array(Mention) }));
 
 const brokenMentions = (value: unknown): ReadonlyArray<string> => {
