@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { Duration, Effect } from "effect";
 import { closeWorlds, contentIn, folderIn, placeIn, saveIn, type World, worldAt, type WorldOptions } from "../test/account-files.ts";
@@ -17,6 +17,8 @@ afterEach(async () => {
 const every = ["browser", "mirror", "capture"] as const;
 
 const retry = Duration.millis(20);
+
+const hasModes = process.platform !== "win32" && process.getuid?.() !== 0;
 
 const own = { "photo.png": "a picture", "letter.pdf": "a letter" };
 
@@ -205,7 +207,7 @@ describe("the stored choice", () => {
     ["keep", { ...own, ...persons }],
   ] as const)("%s holds over a stop after the first class is gone", async (files, left) => {
     const { root, account, folder } = await accountsAt(`files-later-${files}`, { saved: own, placed: persons });
-    const world = await disconnectedAt(root, account, { store: { before: () => Effect.die(new Error("The process is gone.")) } });
+    const world = await disconnectedAt(root, account, { before: () => Effect.die(new Error("The process is gone.")) });
     await world.call("account delete", { account, files }).catch(() => undefined);
     await world.close();
     const between = { files: contentIn(folder), stores: filledStoresIn(root).includes(account) };
@@ -306,15 +308,23 @@ describe("the answer of account delete", () => {
     expect({ first, again, after: [await delete_(next, "keep"), await delete_(next, "delete")], files: contentIn(folder), folder: existsSync(folder) }).toEqual({ first: kept, again: answer, after: [answer, answer], files: placed, folder: Object.keys(placed).length > 0 });
   });
 
-  test("names the first file that cannot go, and the next try ends the deletion once it can", async () => {
-    const { root, account, folder } = await accountsAt("files-stuck", { saved: own });
-    let stuck = true;
-    const world = await disconnectedAt(root, account, { retry, store: { isStuck: (name) => stuck && name === "letter.pdf" } });
+  test.skipIf(!hasModes)("names the first file that cannot go, and the next try ends the deletion once it can", async () => {
+    const name = path.join("trip", "letter.pdf");
+    const { root, account, folder } = await accountsAt("files-stuck", { saved: { "photo.png": "a picture", [name]: "a letter" } });
+    const world = await disconnectedAt(root, account, { retry });
+    chmodSync(path.join(folder, "trip"), 0o500);
     const answer = await world.call("account delete", { account, files: "delete" });
     const { deletion } = Object(await world.call("account files", { account }));
-    stuck = false;
-    const held = { held: "file", name: "letter.pdf", folder, files: 2, bytes: 17 };
-    expect({ answer, deletion, gone: await isGone(world, account), left: existsSync(folder) }).toEqual({ answer: { account, state: "deleting", classes: [...erasedClasses(...every), { name: "file", result: "held", cause: "fileError" }], files: held, kept: false }, deletion: held, gone: true, left: false });
+    const during = contentIn(folder);
+    chmodSync(path.join(folder, "trip"), 0o700);
+    const held = { held: "file", name, folder, files: 1, bytes: expect.any(Number) };
+    expect({ answer, deletion, during, gone: await isGone(world, account), left: existsSync(folder) }).toEqual({
+      answer: { account, state: "deleting", classes: [...erasedClasses(...every), { name: "file", result: "held", cause: "fileError" }], files: held, kept: false },
+      deletion: held,
+      during: { [name]: "a letter" },
+      gone: true,
+      left: false,
+    });
   });
 
   test("leaves one entry in the activity for a deletion that is sent again, before and after a restart, and one for each call that is refused or changes the choice", async () => {
