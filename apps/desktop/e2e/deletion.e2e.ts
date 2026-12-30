@@ -760,12 +760,13 @@ test.describe("after the deletion", () => {
     await confirm.click();
     await at(page, "/accounts");
     await expect(done).toHaveText("Account deleted from this devicealex-morgan on LinkedIn");
+    await settle(page);
     await expect(done).toBeFocused();
     await expect(done.getByRole("button")).toHaveCount(1);
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText("sam-lee");
     await expect(gone).toHaveCount(0);
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(test.info().project.name.startsWith("webkit") ? "Alt+Tab" : "Tab");
     await expect(done.getByRole("button", { name: "Close", exact: true })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(done).toHaveCount(0);
@@ -813,6 +814,7 @@ test.describe("after the deletion", () => {
     await settle(page);
     await at(page, "/settings");
     await page.getByRole("link", { name: "Accounts", exact: true }).click();
+    await settle(page);
     await expect(done).toBeFocused();
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await at(page, "/settings");
