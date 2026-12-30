@@ -10,7 +10,15 @@
 /scripts/macos-jobs.test.ts @stickerdaniel
 /scripts/required.ts @stickerdaniel
 /scripts/changelog.ts @stickerdaniel
+/scripts/github.ts @stickerdaniel
 /release/cleared.json @stickerdaniel
+/release/manifest.ts @stickerdaniel
+/release/minisign.ts @stickerdaniel
+/release/registry/ @stickerdaniel
+/release/targets.ts @stickerdaniel
+/release/tuf/ @stickerdaniel
+/release/updates/ @stickerdaniel
+/release/verify.ts @stickerdaniel
 /scripts/tested-trees.ts @stickerdaniel
 /scripts/train.ts @stickerdaniel
 /scripts/train-merges.ts @stickerdaniel

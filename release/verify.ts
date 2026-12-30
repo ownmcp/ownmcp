@@ -1,55 +1,26 @@
-import { createPublicKey, verify as verifyEd25519 } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { Result, Schema } from "effect";
 import { type BridgeLock, decodeLock } from "../apps/engine/src/bridge/lock.ts";
 import { appRoot, codeDirectoryOf, controlFields, type Entry, type Extractor, gunzip, latin1, limits, machineOf, type Payload, peOf, plistDict, sevenZip, unar, unpack, untar } from "./formats.ts";
 import { type Artifact, type Build, decodeManifest, type Manifest } from "./manifest.ts";
+import { minisignProblem, type PublicKey, publicKeyOf } from "./minisign.ts";
 import { isBridgeId } from "./registry/bridge-ids.ts";
 import { buildMarker, type Kind, kindsOf, type Requirement, type Required, required, updaterKinds } from "./targets.ts";
 
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-const octalMode = (mode: number | undefined) => (mode === undefined ? "none" : `0${mode.toString(8).padStart(3, "0")}`);
-
-const spki = Buffer.from("302a300506032b6570032100", "hex");
-const ed25519 = (key: Uint8Array, message: Uint8Array, signature: Uint8Array) =>
-  signature.length === 64 && verifyEd25519(null, message, createPublicKey({ key: Buffer.concat([spki, key]), format: "der", type: "spki" }), signature);
-const keyIdOf = (bytes: Uint8Array) => Buffer.from(bytes).reverse().toString("hex").toUpperCase();
-
-type PublicKey = { readonly keyId: string; readonly key: Uint8Array };
-
-export const publicKeyOf = (line: string): PublicKey | undefined => {
-  const raw = Buffer.from(line, "base64");
-  return raw.length === 42 && latin1(raw, 0, 2) === "Ed" ? { keyId: keyIdOf(raw.subarray(2, 10)), key: raw.subarray(10) } : undefined;
-};
-
-export const minisignProblem = (encoded: string, signed: Uint8Array, key: PublicKey): string | undefined => {
-  const [, signatureLine, trustedLine, globalLine] = Buffer.from(encoded.trim(), "base64").toString("utf8").split("\n");
-  const signature = Buffer.from(signatureLine ?? "", "base64");
-  const trusted = trustedLine?.startsWith("trusted comment: ") ? trustedLine.slice("trusted comment: ".length) : undefined;
-  if (signature.length !== 74 || trusted === undefined || globalLine === undefined) return "is no minisign signature";
-  const algorithm = latin1(signature, 0, 2);
-  if (algorithm !== "Ed" && algorithm !== "ED") return `uses the unknown algorithm ${algorithm}`;
-  const keyId = keyIdOf(signature.subarray(2, 10));
-  if (keyId !== key.keyId) return `names the key ${keyId}, and the authorized key is ${key.keyId}`;
-  const message = algorithm === "ED" ? new Bun.CryptoHasher("blake2b512").update(signed).digest() : signed;
-  if (!ed25519(key.key, message, signature.subarray(10))) return "does not verify the staged bytes";
-  if (!ed25519(key.key, Buffer.concat([signature.subarray(10), Buffer.from(trusted, "utf8")]), Buffer.from(globalLine, "base64"))) {
-    return "does not verify its trusted comment";
-  }
-  return undefined;
-};
+export const octalMode = (mode: number | undefined) => (mode === undefined ? "none" : `0${mode.toString(8).padStart(3, "0")}`);
 
 const compare = (field: string, actual: unknown, wanted: string) =>
   actual === undefined ? [`${field} is absent.`] : actual === wanted ? [] : [`${field} is ${JSON.stringify(actual)}, and the manifest requires ${wanted}.`];
 
-const markerPattern = /ownmcp-build:(?:darwin-aarch64|windows-x86_64|linux-x86_64|development):[A-Za-z0-9._-]{1,64}/gu;
+export const markerPattern = /ownmcp-build:(?:darwin-aarch64|windows-x86_64|linux-x86_64|development):[A-Za-z0-9._-]{1,64}/gu;
 
 type Mapping = Omit<BridgeLock["mappings"][number], "placements">;
 const mappingList = (mappings: readonly Mapping[]) => JSON.stringify(mappings.map(({ id, version, repository, commit, member, sha256: digest }) => [id, version, repository, commit, member, digest]).sort());
 
 const bridgeFile = /(?:^|\/)(?:bridge\.lock\.json|mappings)(?:\/|$)/iu;
-const lockName = /(?:^|\/)bridge\.lock\.json$/u;
+export const lockName = /(?:^|\/)bridge\.lock\.json$/u;
 const mappingName = /(?:^|\/)mappings\/[^/]+$/u;
 
 type Layout = { readonly executables: readonly string[]; readonly engine: string; readonly machine: string };
@@ -170,28 +141,44 @@ const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifes
 
 export type Tools = { readonly extractor: Extractor; readonly required: Required; readonly expanded: number };
 
-type Inspection = { readonly problems: readonly string[]; readonly payload?: Payload };
-type Inspect = (file: string, bytes: Uint8Array, build: Build, artifact: Artifact, manifest: Manifest) => Inspection;
+class NotOneApp extends Error {}
 
-const inspectors = ({ extractor, required: release, expanded }: Tools): Record<Kind, Inspect> => ({
-  dmg: (file, bytes, build, artifact, manifest) => {
-    if (latin1(bytes, bytes.length - 512, 4) !== "koly") return { problems: ["the file is no UDIF disk image."] };
-    const payload = unpack(extractor, file, { include: ["*/*.app"], root: appRoot, sizes: true }, expanded);
-    return { problems: appProblems(payload, build, artifact, manifest, release[build.target]), payload };
-  },
-  app: (_file, bytes, build, artifact, manifest) => {
+export type Unpacking = Omit<Tools, "required">;
+
+export const payloadsOf = ({ extractor, expanded }: Unpacking): Record<Kind, (file: string, bytes: Uint8Array) => Payload> => ({
+  dmg: (file) => unpack(extractor, file, { include: ["*/*.app"], root: appRoot, sizes: true }, expanded),
+  app: (_file, bytes) => {
     const entries = untar(gunzip(bytes));
     const roots = [...new Set([...entries.keys()].map((name) => name.split("/", 1)[0] ?? ""))];
     const [root] = roots;
-    if (roots.length !== 1 || root === undefined || !root.endsWith(".app") || entries.get(root)?.type === "file" || entries.get(root)?.type === "link") {
-      return { problems: ["the archive does not hold exactly one .app bundle."] };
-    }
-    const payload = new Map([...entries].flatMap(([name, entry]) => (name === root ? [] : [[name.slice(root.length + 1), entry] as const])));
+    if (roots.length !== 1 || root === undefined || !root.endsWith(".app") || entries.get(root)?.type === "file" || entries.get(root)?.type === "link") throw new NotOneApp();
+    return new Map([...entries].flatMap(([name, entry]) => (name === root ? [] : [[name.slice(root.length + 1), entry] as const])));
+  },
+  nsis: (file) => unpack(extractor, file, { include: [], root: () => undefined, skip: "$PLUGINSDIR", sizes: false }, expanded),
+  deb: (_file, bytes) => untar(gunzip(unar(bytes).get("data.tar.gz") ?? new Uint8Array())),
+});
+
+type Inspection = { readonly problems: readonly string[]; readonly payload?: Payload };
+type Inspect = (file: string, bytes: Uint8Array, build: Build, artifact: Artifact, manifest: Manifest) => Inspection;
+
+const inspectors = ({ extractor, required: release, expanded }: Tools, payloads = payloadsOf({ extractor, expanded })): Record<Kind, Inspect> => ({
+  dmg: (file, bytes, build, artifact, manifest) => {
+    if (latin1(bytes, bytes.length - 512, 4) !== "koly") return { problems: ["the file is no UDIF disk image."] };
+    const payload = payloads.dmg(file, bytes);
     return { problems: appProblems(payload, build, artifact, manifest, release[build.target]), payload };
+  },
+  app: (file, bytes, build, artifact, manifest) => {
+    try {
+      const payload = payloads.app(file, bytes);
+      return { problems: appProblems(payload, build, artifact, manifest, release[build.target]), payload };
+    } catch (error) {
+      if (error instanceof NotOneApp) return { problems: ["the archive does not hold exactly one .app bundle."] };
+      throw error;
+    }
   },
   nsis: (file, bytes, build, _artifact, manifest) => {
     const pe = peOf(bytes);
-    const payload = unpack(extractor, file, { include: [], root: () => undefined, skip: "$PLUGINSDIR", sizes: false }, expanded);
+    const payload = payloads.nsis(file, bytes);
     return {
       problems: [
         ...(pe.machine === "pe/x86" ? [] : [`the setup is ${pe.machine}, and the NSIS setup must be pe/x86.`]),
@@ -202,13 +189,13 @@ const inspectors = ({ extractor, required: release, expanded }: Tools): Record<K
       ],
     };
   },
-  deb: (_file, bytes, build, _artifact, manifest) => {
+  deb: (file, bytes, build, _artifact, manifest) => {
     const members = unar(bytes);
     if (latin1(members.get("debian-binary") ?? new Uint8Array()) !== "2.0\n") return { problems: ["the package holds no debian-binary 2.0."] };
     const control = fileOf(untar(gunzip(members.get("control.tar.gz") ?? new Uint8Array())), "control");
     if (control === undefined) return { problems: ["the package holds no control file."] };
     const fields = controlFields(Buffer.from(control.bytes).toString("utf8"));
-    const payload = untar(gunzip(members.get("data.tar.gz") ?? new Uint8Array()));
+    const payload = payloads.deb(file, bytes);
     return {
       problems: [
         ...compare("Package", fields.get("package"), build.identity),
