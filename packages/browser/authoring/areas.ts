@@ -28,7 +28,7 @@ export interface Reading {
   readonly areas: ReadonlyArray<Area>;
 }
 
-type Effects = "filter" | "reflection" | "shadow" | "stroke";
+type Effects = "filter" | "initial-letter" | "reflection" | "shadow" | "stroke";
 
 interface Shown {
   readonly drawn: Drawn;
@@ -51,6 +51,7 @@ const isSet = (value: string, unset: string) => value !== "" && value !== unset;
 
 const effectsOf = ({ style }: Laid): ReadonlyArray<Effects> => [
   ...(isSet(style("filter"), "none") ? (["filter"] as const) : []),
+  ...(isSet(style("initial-letter"), "normal") ? (["initial-letter"] as const) : []),
   ...(isSet(style("-webkit-box-reflect"), "none") ? (["reflection"] as const) : []),
   ...(isSet(style("text-shadow"), "none") ? (["shadow"] as const) : []),
   ...(isSet(style("-webkit-text-stroke-width"), "0px") ? (["stroke"] as const) : []),
@@ -123,6 +124,16 @@ const matchedIn = (drawn: Drawn, pieces: ReadonlyArray<Piece>, isShown: (piece: 
     return pieces.filter((piece, index) => found.has(index) && shownPieces.has(index) && (piece.field !== undefined || piece.shown.trim() !== ""));
   });
 
+const isCopied = ({ drawn, svgs }: Shown, pieces: ReadonlyArray<Piece>, { isMatch, inNeighbours }: Matching) =>
+  Effect.gen(function* () {
+    if (!drawn.names.includes("use")) return false;
+    const written = drawn.names.flatMap((name, node) => (name === "#text" && svgs[node] !== undefined ? [{ svg: svgs[node], text: drawn.written(node) }] : []));
+    if ((yield* inNeighbours(written.map(({ text }) => text))).size > 0) return true;
+    const whole = [...Map.groupBy(written, ({ svg }) => svg).values()].map((texts) => texts.map(({ text }) => text).join(""));
+    for (const text of [...pieces.flatMap(({ laid, shown }) => (svgs[laid.node] === undefined ? [] : [shown])), ...written.map(({ text }) => text), ...whole]) if (yield* isMatch(text)) return true;
+    return false;
+  });
+
 const readShown = (shown: Shown, index: number, { view, documents, matching, pause }: Around) =>
   Effect.gen(function* () {
     const { drawn, frame, effects, svgs } = shown;
@@ -142,9 +153,9 @@ const readShown = (shown: Shown, index: number, { view, documents, matching, pau
 
     const pieces = piecesOf(drawn);
     yield* pause;
-    const isShown = ({ laid, field }: Piece) => isVisible(field === undefined && laid.lines.length > 0 ? laid.lines : [laid.box]);
     const laidOf = new Map(drawn.laid.map((laid) => [laid.node, laid]));
-    const isCopied = drawn.laid.some(({ node }) => drawn.name(node) === "use");
+    const isShown = ({ laid, field }: Piece) => (effects[laid.node]?.size ?? 0) > 0 || isVisible(field === undefined && laid.lines.length > 0 ? laid.lines : [laid.box]);
+    if (yield* isCopied(shown, pieces, matching)) return yield* new NoPicture({ reason: "use" });
     for (const { laid, shown: text, field } of yield* matchedIn(drawn, pieces, isShown, matching)) {
       yield* drawnInPlace(laid.node);
       const boxes = field === undefined ? laid.lines : [laid.box];
@@ -153,7 +164,6 @@ const readShown = (shown: Shown, index: number, { view, documents, matching, pau
       yield* cover(laid.node, boxes, field === undefined ? "text" : "field");
       const svg = svgs[laid.node];
       if (svg === undefined) continue;
-      if (isCopied) return yield* new NoPicture({ reason: "use" });
       const outermost = laidOf.get(svg);
       if (outermost !== undefined) yield* cover(svg, [outermost.box], "picture");
     }

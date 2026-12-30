@@ -43,7 +43,7 @@ const text = {
   wordBreakInText: `<p class="r">${half}<wbr>${rest}</p>`,
   beforeName: `<style>.q::before { content: "4f9a2b" }</style><button class="r q">7c1e8d</button>`,
   afterName: `<style>.q::after { content: "7c1e8d" }</style><button class="r q">4f9a2b</button>`,
-  slot: `<div class="r" id="host">${pictureNewKey}</div><script>document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = "<p>words <slot></slot></p>"</script>`,
+  slot: `<div class="r" id="host">${pictureNewKey}</div><script>document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = "<p style='color:aqua'>words <b style='color:red'><slot></slot></b></p>"</script>`,
   slotName: `<div class="r" id="host">4f9a2b</div><script>document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = '<button style="color:red"><slot></slot>7c1e8d</button>'</script>`,
   slotAtEnd: `<div class="r" id="host">7c1e8d</div><script>document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = '<button style="color:red"><b>4f9a2b</b><slot></slot></button>'</script>`,
   firstLetter: `<style>p::first-letter { font-weight: bold }</style><p class="r">${pictureNewKey}</p>`,
@@ -107,7 +107,7 @@ const kept = {
   chart: `<svg width="200" height="100"><rect width="200" height="60" fill="blue"/><text y="90">Monday</text></svg>`,
   hiddenField: `<form><input type="hidden" name="csrf_token" value="${pictureSecret}"><p class="kept">words</p></form>`,
   hiddenText: `<p class="r" style="display:none;filter:blur(1px)">${pictureSecret}</p><p class="kept">words</p>`,
-  farBelow: `<p class="kept">words</p><div style="height:3000px"></div><p class="r" style="filter:grayscale(1)">${pictureSecret}</p>`,
+  farBelow: `<p class="kept">words</p><div style="height:3000px"></div><p class="r">${pictureSecret}</p>`,
   useApart: `<svg width="20" height="20"><symbol id="mark"><rect width="20" height="20" fill="blue"/></symbol><use href="#mark"/></svg><p class="r">${pictureSecret}</p>`,
   unnamedField: `<input class="kept" value="Blue horse, 9 stairs" name="topic">`,
   smallMarker: `<ul class="kept" style="list-style-image:url('${small}')"><li>one<li>two</ul>`,
@@ -124,6 +124,14 @@ const refused = {
   filteredField: `<div style="filter:drop-shadow(0 60px 0 red)"><input ${typed} name="password"></div>`,
   reflectedPicture: `<div style="-webkit-box-reflect:below 10px;width:300px"><img src="${large}" alt=""></div>`,
   backdrop: `<svg width="0" height="0"><filter id="moved" x="0" y="0" width="1" height="1"><feOffset dy="60"/></filter></svg><div style="position:fixed;inset:0 0 auto 0;height:200px;backdrop-filter:url(#moved)"></div>${secret}`,
+  initialLetter: `<style>p::first-letter { initial-letter: 4 }</style><p class="r">${pictureNewKey} <span style="color:aqua">${"words ".repeat(80)}</span></p>`,
+  shadowFromAbove: `<div style="position:absolute;top:-60px;text-shadow:0 160px 0 red">${secret}</div>`,
+  filterFromAbove: `<div style="position:absolute;top:-60px;filter:drop-shadow(0 160px 0 red)">${secret}</div>`,
+  useFromAbove: `<svg width="600" height="100" style="position:absolute;top:-200px"><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></svg><svg width="600" height="100"><use href="#copied"/></svg>`,
+  useOfSymbol: `<svg width="600" height="100"><symbol id="copied"><text x="5" y="40" fill="red">${pictureSecret}</text></symbol><use href="#copied"/></svg>`,
+  useOfHidden: `<svg style="display:none"><symbol id="copied"><text x="5" y="40" fill="red">${pictureSecret}</text></symbol></svg><svg width="600" height="100"><use href="#copied"/></svg>`,
+  useOfName: `<svg width="600" height="100"><defs><a id="copied" href="/next"><text y="40" fill="red"><tspan x="5">4f9a2b</tspan><tspan>7c1e8d</tspan></text></a></defs><use href="#copied"/></svg>`,
+  useOfDefinition: `<svg width="600" height="100"><defs><text id="copied" x="5" y="40" fill="red"><tspan>${half}</tspan><tspan>${rest}</tspan></text></defs><use href="#copied"/></svg>`,
   use: `<svg width="600" height="100"><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></svg><svg width="600" height="100"><use href="#copied"/></svg>`,
 };
 
@@ -149,7 +157,7 @@ const deep = `<div style="height:30000px"></div><p style="margin-left:100px">${s
 const scrolled = `<div style="height:300px"></div><p style="margin-left:100px">${secret}</p><div style="width:3000px;height:3000px"></div>`;
 
 const page = (body: string) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Picture</title><style>body { font: 20px sans-serif; margin: 8px } .r { color: red } .kept { color: blue } input, textarea, select, button { font-size: 20px } #control { position: fixed; right: 4px; bottom: 4px; width: 60px; height: 30px; background: #00aa00 }</style></head><body>${body}<div id="control"></div></body></html>`;
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Picture</title><style>body { font: 20px sans-serif; margin: 8px; color: aqua } svg { fill: aqua } .r { color: red } .kept { color: blue } input, textarea, select, button { font-size: 20px; color: inherit } #control { position: fixed; right: 4px; bottom: 4px; width: 60px; height: 30px; background: #00aa00 }</style></head><body>${body}<div id="control"></div></body></html>`;
 
 export const pictureBodies = { text, field, picture, kept, refused };
 
