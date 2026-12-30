@@ -79,7 +79,7 @@ const makePage = Effect.gen(function* () {
         return answered(page.focus);
       case "DOM.describeNode":
         return Effect.succeed({ node: {} });
-      case "visibleInPage":
+      case "frontInPage":
         return answered(page.isVisible);
       case "paintedInPage":
         return answered(true);
