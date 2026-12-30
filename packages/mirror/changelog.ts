@@ -207,6 +207,9 @@ export const makeCommit = <Row extends Known>(sql: SqlClient.SqlClient, numbers:
       if (added.length > 0) yield* numbers.next;
     });
 
+  const traced = (source: string, { kind, id }: Change, revision: SourceRevision | undefined) =>
+    sql`UPDATE entity SET source = ${revision === undefined ? null : source}, source_epoch = ${revision?.epoch ?? null}, source_revision = ${revision?.number ?? null} WHERE kind = ${kind} AND id = ${id}`;
+
   const changed = (source: string, change: Change) =>
     Effect.gen(function* () {
       const { kind, id, scope, occurrence, revision } = change;
@@ -224,9 +227,8 @@ export const makeCommit = <Row extends Known>(sql: SqlClient.SqlClient, numbers:
         if (change.removed) yield* rows.hidden(row, { kind, id, scope, removedAt: time, revision: time, seq });
         else yield* rows.shown({ kind, id, scope, attribution: change.attribution, body: change.body, digest: change.digest ?? null, text: change.text ?? null, time, conflict: outcome === "filled" ? (known?.conflict ?? 0) : 0, seq });
         const unordered = change.removed && known !== undefined && known.removedAt !== null && orderOf(known, source, revision) === undefined;
-        const origin = unordered || revision === undefined ? undefined : revision;
-        yield* sql`UPDATE entity SET source = ${origin === undefined ? null : source}, source_epoch = ${origin?.epoch ?? null}, source_revision = ${origin?.number ?? null} WHERE kind = ${kind} AND id = ${id}`;
-      }
+        yield* traced(source, change, unordered ? undefined : revision);
+      } else if (outcome === "same" && known !== undefined && revision !== undefined && orderOf(known, source, revision) === undefined) yield* traced(source, change, revision);
       if (outcome === "contradicted" && row !== undefined) yield* rows.contradicted(row);
       if (occurrence !== undefined) {
         const gone = change.removed || (known !== undefined && known.removedAt !== null && !written);
