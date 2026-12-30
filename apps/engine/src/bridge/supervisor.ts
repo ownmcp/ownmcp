@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
@@ -32,7 +33,9 @@ export type WorkerOptions = {
 
 export type RunningWorker = { readonly pid: number; readonly end: Effect.Effect<WorkerEnd>; readonly connection: BridgeCalls; readonly isFull: () => boolean; readonly retire: Effect.Effect<void> };
 
-const engineBinary = { executable: process.execPath, args: [workerMode] };
+const sourceEntry = path.join(import.meta.dir, "../main.ts");
+
+const ownProgram = () => ({ executable: process.execPath, args: existsSync(sourceEntry) ? ["--no-install", sourceEntry, workerMode] : [workerMode] });
 
 const failed = (reason: WorkerEnd) => new WorkerFailed({ reason });
 
@@ -95,10 +98,22 @@ const started = (options: WorkerOptions) =>
   Effect.gen(function* () {
     const limits: WorkerLimits = { ...standard, ...options.limits };
     const { keeper, hears = () => undefined, takes = () => Effect.void } = options;
-    const ended = yield* Effect.acquireRelease(Deferred.make<WorkerEnd>(), (end) => Deferred.succeed(end, "exited"));
-    const library: Library = options.development === undefined ? yield* loadLibrary(options.library, options.id) : { root: options.development, wasm: [] };
-    const directory = yield* emptyFolder(options.workingFolders);
-    const worker = yield* Effect.mapError(startProcess({ ...(options.program ?? engineBinary), directory, hardEndMillis: limits.hardEndMillis }), () => failed("not started"));
+    const told = (fact: string) => Effect.logInfo(`bridge worker of account ${options.binding.account} ${fact}`);
+    let hasStarted = false;
+    const ended = yield* Effect.acquireRelease(Deferred.make<WorkerEnd>(), (end) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(end, "exited");
+        if (hasStarted) yield* told(`ended: ${yield* Deferred.await(end)}`);
+      }),
+    );
+    const { library, worker } = yield* Effect.gen(function* () {
+      const library: Library = options.development === undefined ? yield* loadLibrary(options.library, options.id) : { root: options.development, wasm: [] };
+      const directory = yield* emptyFolder(options.workingFolders);
+      const worker = yield* Effect.mapError(startProcess({ ...(options.program ?? ownProgram()), directory, hardEndMillis: limits.hardEndMillis }), () => failed("not started"));
+      return { library, worker };
+    }).pipe(Effect.tapError(({ reason }) => told(`did not start: ${reason}`)));
+    hasStarted = true;
+    yield* told("started");
     const outbox = yield* Queue.unbounded<Parcel>();
     const post = (parcel: Parcel) => void Queue.offerUnsafe(outbox, parcel);
     const sessionLost = yield* Deferred.make<WorkerEnd>();
@@ -111,8 +126,8 @@ const started = (options: WorkerOptions) =>
         yield* worker.kill;
         yield* worker.exited;
         yield* remote.lose;
-        yield* Deferred.fail(ready, failed(end));
         yield* Deferred.succeed(ended, end);
+        yield* Deferred.fail(ready, failed(end));
       }),
     );
     const writing = Effect.gen(function* () {
@@ -123,7 +138,8 @@ const started = (options: WorkerOptions) =>
       }
     });
     yield* Effect.forkScoped(Effect.ignore(writing));
-    const connection = yield* Effect.timeoutOrElse(Deferred.await(ready), { duration: Duration.millis(limits.readyMillis), orElse: () => Effect.fail(failed("too late")) });
+    const connection = yield* Effect.timeoutOrElse(Deferred.await(ready), { duration: Duration.millis(limits.readyMillis), orElse: () => Effect.andThen(Deferred.succeed(ended, "too late"), Effect.fail(failed("too late"))) });
+    yield* told("is ready");
     const cleanEnd = Effect.andThen(Effect.sync(() => post(() => engineFrame({ _tag: "End" }))), Deferred.await(ended));
     yield* Effect.addFinalizer(() => cleanEnd.pipe(Effect.interruptible, Effect.timeoutOption(Duration.millis(limits.cleanEndMillis)), Effect.andThen(remote.retire), Effect.andThen(remote.lose)));
     return { pid: worker.pid, end: Deferred.await(ended), connection, isFull: remote.isFull, retire: remote.retire };
