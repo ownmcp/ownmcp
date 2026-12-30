@@ -14,12 +14,18 @@ const blank = /^[\p{Default_Ignorable_Code_Point}\p{Z}\u2800]*$/u;
 
 const rightToLeft = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
 
-const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const charactersOf = (text: string) => {
+  try {
+    return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), ({ segment }) => segment);
+  } catch {
+    return Array.from(text);
+  }
+};
 
 const shownName = (name: string) => {
   const plain = name.toWellFormed().replaceAll(unseen, "").replaceAll(quotes, '"').replaceAll(spaces, " ").trim();
   if (blank.test(plain)) return unnamed;
-  const characters = Array.from(segmenter.segment(plain), ({ segment }) => segment);
+  const characters = charactersOf(plain);
   const line = characters.length > nameCharacters ? `${characters.slice(0, nameCharacters - 1).join("").trimEnd()}…` : characters.join("");
   return rightToLeft.test(line) ? `\u2068${line}\u2069` : line;
 };

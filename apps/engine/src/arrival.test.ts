@@ -34,3 +34,16 @@ test.each([
 ])("a name with %s", (_, name, expected) => {
   expect(shown(name)).toBe(expected);
 });
+
+test("an engine whose system cannot segment text starts, and cuts a long name by code points", async () => {
+  const program = `
+    Intl.Segmenter = class { constructor() { throw new TypeError("failed to initialize Segmenter"); } };
+    const { arrivalOf } = await import("./arrival.ts");
+    const textOf = (name) => arrivalOf({ issuer: "https://device.example.ts.net", clientId: "${clientId}", name }).text;
+    console.log(JSON.stringify([textOf("Claude"), textOf("\u{1f469}".repeat(61))]));
+  `;
+  const child = Bun.spawn([process.execPath, "-e", program], { cwd: import.meta.dir, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  expect(exitCode, stderr).toBe(0);
+  expect(JSON.parse(stdout)).toEqual(["Claude", `${"\u{1f469}".repeat(59)}…`].map((name) => `“${name}” can use all your accounts. Not you? Open this to remove it.`));
+});
