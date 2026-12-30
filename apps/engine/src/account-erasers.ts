@@ -15,7 +15,7 @@ import { setAsideIn } from "@ownmcp.dev/mirror/store";
 import { Context, Effect, Option, Result } from "effect";
 import type { AccountRegistry } from "./accounts.ts";
 import { sessionEraser } from "./bridge/session-store.ts";
-import { Bridges, type BridgeVersion } from "./bridge/stops.ts";
+import { Bridges } from "./bridge/stops.ts";
 import { removed } from "./browser-folder.ts";
 import type { JournalServices } from "./daemon.ts";
 import type { Files, FilesHeld as HeldInStore, Survey } from "./files/store.ts";
@@ -29,10 +29,11 @@ export const captureClass = "capture";
 export const fileClass = "file";
 
 export const keptClass = "file-kept";
+
 const sessionClass = "session";
 
-export const bridgeAccounts = ({ known }: Pick<AccountRegistry, "known">, versions: ReadonlyArray<BridgeVersion>) => (account: string) =>
-  versions.length === 0 ? Effect.succeed(false) : Effect.map(known, (rows) => rows.some((row) => row.account === account && versions.some(({ id }) => id === row.integration)));
+export const bridgeAccounts = ({ known }: Pick<AccountRegistry, "known">, ids: ReadonlySet<string>) => (account: string) =>
+  ids.size === 0 ? Effect.succeed(false) : Effect.map(known, (rows) => rows.some((row) => row.account === account && ids.has(row.integration)));
 
 export const EraserTable = Context.Reference<ProcessTable>("ownmcp/engine/EraserTable", { defaultValue: () => processTable() });
 
@@ -139,10 +140,10 @@ export const deletionsAt = (installation: string) =>
     const setAside = () => [...new Set([journalFile(installation), settingsFile(installation)].map((file) => path.dirname(file)))].flatMap(setAsideIn);
     const table = yield* EraserTable;
     const added = yield* ClassErasers;
-    const { versions } = yield* Bridges;
+    const { ids } = yield* Bridges;
     return (handles: Handles, fence: Fence, services: Context.Context<JournalServices>, registry: Pick<AccountRegistry, "apply" | "known">, captures: Captures, files: FilesOfAccounts) => {
       const credentials = Context.get(services, Credentials);
-      const ofBridge = bridgeAccounts(registry, versions);
+      const ofBridge = bridgeAccounts(registry, ids);
       const isOfBridge = (account: string) => Effect.orElseSucceed(ofBridge(account), () => true);
       const session = sessionEraser({ directoryOf, fileOf }, fence, services);
       const signIns = signInEraser(browserEraser(installation, fence, table), session, isOfBridge);

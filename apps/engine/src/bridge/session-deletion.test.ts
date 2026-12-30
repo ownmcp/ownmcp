@@ -11,7 +11,7 @@ import type { SqlClient } from "effect/sql";
 import { savedSession } from "../../../../fixtures/chat/bridge.ts";
 import { startService } from "../../../../fixtures/chat/service.ts";
 import { pooled } from "../../test/bridge/pooled.ts";
-import { childProgram, disconnectProgram, savedAt, twoFormats } from "../../test/bridge/saved.ts";
+import { childProgram, disconnectProgram, inFile, savedAt, twoFormats } from "../../test/bridge/saved.ts";
 import { scratch } from "../../test/harness.ts";
 import { fileCredentials, keyFile, markerIn, servicesAt } from "../../test/mirror-start.ts";
 import { settled } from "../../test/bridge/worker.ts";
@@ -24,16 +24,6 @@ import { savedKeeper } from "./session-store.ts";
 import { bridgeStops } from "./stops.ts";
 
 const generation = "g1";
-
-const inFile = <A>(root: string, account: string, use: (sql: SqlClient.SqlClient) => Effect.Effect<A, unknown>) =>
-  Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const key = yield* keyFor({ purpose: "mirror", account, generation }, "retained");
-        return yield* use(yield* open({ path: mirrorLayout(root).fileOf(account, generation), key, identity: account, generation: "retained", migrations: mirrorMigrations }));
-      }),
-    ).pipe(Effect.provide(servicesAt(root))),
-  );
 
 const signedIn = (root: string, account: string) => inFile(root, account, (sql) => sql`INSERT INTO bridge_session (kind, name, value) VALUES ('format', '', 2), ('site', '', ''), ('key', 'token', x'01')`);
 
