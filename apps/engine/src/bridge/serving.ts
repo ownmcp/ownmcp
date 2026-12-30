@@ -17,8 +17,14 @@ export type Received = Exclude<FromEngine, { readonly _tag: "Start" | "Piece" | 
 export type Output = { readonly write: (frame: Uint8Array) => void; readonly sessionFailed: () => never };
 
 const nextTurn = Effect.callback<void>((resume) => {
-  const timer = setTimeout(() => resume(Effect.void), 0);
-  return Effect.sync(() => clearTimeout(timer));
+  let immediate: NodeJS.Immediate | undefined;
+  const timer = setTimeout(() => {
+    immediate = setImmediate(() => resume(Effect.void));
+  }, 0);
+  return Effect.sync(() => {
+    clearTimeout(timer);
+    clearImmediate(immediate);
+  });
 });
 
 const offersOf = (connection: Connection): Offers => ({
@@ -93,9 +99,9 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
       });
 
     const eventsSent = (until = performance.now() + limits.settleMillis): Effect.Effect<void> =>
-      Effect.suspend(() => {
+      Effect.flatMap(noEventWaits.await, () => {
         const before = seen;
-        return nextTurn.pipe(Effect.andThen(noEventWaits.await), Effect.andThen(Effect.suspend(() => (seen === before || performance.now() > until ? Effect.void : eventsSent(until)))));
+        return Effect.flatMap(Effect.andThen(nextTurn, nextTurn), () => ((seen === before && noEventWaits.isOpen()) || performance.now() > until ? Effect.void : eventsSent(until)));
       });
 
     const answered = ({ call }: Asked, outcome: Effect.Effect<Schema.Json, CallFailure>) =>
