@@ -1,3 +1,4 @@
+import type { AttemptExecutor } from "@ownmcp.dev/contracts/attempt";
 import { ceilings } from "@ownmcp.dev/core/dispatcher";
 import {
   type AccountPaused,
@@ -43,12 +44,14 @@ export type Binding = {
   readonly witness?: Witness;
 };
 
-export type AppChromeExecutor = {
-  readonly name: "desktop";
+export type AccountExecutor<Name extends AttemptExecutor = AttemptExecutor> = {
+  readonly name: Name;
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
 };
+
+export type AppChromeExecutor = AccountExecutor<"desktop">;
 
 export type Watched = Pick<SessionRequest, "unpaused" | "heard">;
 
