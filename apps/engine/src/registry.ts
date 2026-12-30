@@ -79,12 +79,9 @@ const siteOf = (copy: RecipeCopy, integration: string) => copy.sites.find(({ id 
 
 const withSite = (copy: RecipeCopy, line: number, site: Site): RecipeCopy => ({ ...copy, line: Math.max(copy.line, line), sites: [...copy.sites.filter(({ id }) => id !== site.id), site] });
 
-const isStopStored = (copy: RecipeCopy, { id, version }: BridgeVersion) => (copy.bridges ?? []).some((bridge) => bridge.id === id && bridge.version === version && bridge.withdrawn);
-
-const withBridges = (copy: RecipeCopy, versions: ReadonlyArray<BridgeVersion>, isWithdrawn: (bridge: BridgeVersion) => boolean): RecipeCopy => {
-  const before = copy.bridges ?? [];
-  const bridges = [...before.filter(({ id }) => versions.every((bridge) => bridge.id !== id)), ...versions.map(({ id, version }) => ({ id, version, withdrawn: isWithdrawn({ id, version }) }))];
-  return Bun.deepEquals(before, bridges) ? copy : { ...copy, bridges };
+const withRanges = (copy: RecipeCopy, { withdrawn }: Registry): RecipeCopy => {
+  const ranges = withdrawn.map(({ id, from, through }) => ({ id, from, through }));
+  return Bun.deepEquals(copy.withdrawn ?? [], ranges) ? copy : { ...copy, withdrawn: ranges };
 };
 
 const isOn = (copy: RecipeCopy, line: number, { held }: Site) => !held.withdrawn && held.line >= Math.max(copy.line, line);
@@ -130,7 +127,7 @@ export const layerRegistryRecipes = (installation: string) =>
       const compiled = makeCompiled();
       const line = yield* RegistryLine;
       const bridges = yield* Bridges;
-      bridges.set(bridges.versions.filter((bridge) => isStopStored(copy, bridge)).map(({ id }) => id));
+      bridges.set(bridges.versions.filter((bridge) => withdrawnBy({ withdrawn: copy.withdrawn ?? [] }, bridge) !== undefined).map(({ id }) => id));
       const needsNewer = (integration: string) => {
         const site = siteOf(held.copy, integration);
         return site !== undefined && isOn(held.copy, line, site) && Result.isFailure(compiled(site.held.entry));
@@ -331,7 +328,7 @@ export const followRegistry: RecipeFollower = (changes) =>
         const flagged = (copy: RecipeCopy): RecipeCopy => {
           const sites = copy.sites.map((site) => (site.held.withdrawn || withdrawnBy(next, site.held.entry) === undefined ? site : { ...site, held: { ...site.held, withdrawn: true } }));
           const kept = copy.line >= line && sites.every((site, at) => site === copy.sites[at]) ? copy : { ...copy, line: Math.max(copy.line, line), sites };
-          return withBridges(kept, bridges.versions, (bridge) => withdrawnBy(next, bridge) !== undefined);
+          return withRanges(kept, next);
         };
         const storage = yield* FiberMap.run(settling, "", untilStored("", stored(flagged)));
         yield* off;

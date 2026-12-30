@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { traceOf } from "@ownmcp/core/log";
-import { RegistryEntry } from "@ownmcp/format/registry";
+import { RegistryEntry, WithdrawnRange } from "@ownmcp/format/registry";
 import { fullOf } from "@ownmcp/mirror/storage-authority";
 import { Data, Effect, Schema } from "effect";
 import { isAbsent } from "./staged-file.ts";
@@ -12,9 +12,7 @@ const Held = Schema.Struct({ line: Schema.Int, withdrawn: Schema.Boolean, entry:
 
 const Site = Schema.Struct({ id: Schema.String, name: Schema.String, tools: Schema.Record(Schema.String, Schema.Literals(["read", "write"])), held: Held });
 
-const Bridge = Schema.Struct({ id: Schema.String, version: Schema.String, withdrawn: Schema.Boolean });
-
-const RecipeCopy = Schema.Struct({ format: Schema.Literal(1), line: Schema.Int, sites: Schema.Array(Site), bridges: Schema.optionalKey(Schema.Array(Bridge)) });
+const RecipeCopy = Schema.Struct({ format: Schema.Literal(1), line: Schema.Int, sites: Schema.Array(Site), withdrawn: Schema.optionalKey(Schema.Array(WithdrawnRange)) });
 
 export type Held = typeof Held.Type;
 

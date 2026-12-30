@@ -86,10 +86,10 @@ export const Registry: Schema.Struct<{
         readonly recipe: Schema.String;
     }>>;
     readonly withdrawn: Schema.$Array<Schema.Struct<{
+        readonly reason: Schema.NonEmptyString;
         readonly id: Schema.String;
         readonly from: Schema.brand<Schema.String, "RecipeVersion">;
         readonly through: Schema.brand<Schema.String, "RecipeVersion">;
-        readonly reason: Schema.NonEmptyString;
     }>>;
 }>;
 
@@ -157,7 +157,19 @@ export const validateRegistry: (bytes: Uint8Array) => Result.Result<Registry, Re
 export type Withdrawal = typeof Withdrawal_2.Type;
 
 // @public (undocumented)
-export const withdrawnBy: (input: Pick<Registry, "withdrawn">, input2: Pick<RegistryEntry, "id" | "version">) => Withdrawal | undefined;
+export const withdrawnBy: <Range extends WithdrawnRange>(input: {
+    readonly withdrawn: ReadonlyArray<Range>;
+}, input2: Pick<RegistryEntry, "id" | "version">) => Range | undefined;
+
+// @public (undocumented)
+export const WithdrawnRange: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly from: Schema.brand<Schema.String, "RecipeVersion">;
+    readonly through: Schema.brand<Schema.String, "RecipeVersion">;
+}>;
+
+// @public (undocumented)
+export type WithdrawnRange = typeof WithdrawnRange.Type;
 
 // (No @packageDocumentation comment for this package)
 
