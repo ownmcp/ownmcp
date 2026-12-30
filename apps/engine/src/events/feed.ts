@@ -27,7 +27,7 @@ type Checked = OpenKinds & { readonly reader: Reader; readonly installation: str
 
 type Retained = Place & { readonly retained: number };
 
-type Cut = { readonly read: SqlClient.SqlClient; readonly log: Retained; readonly checked: Checked; readonly positions: Positions };
+type Cut = { readonly read: SqlClient.SqlClient; readonly log: Retained; readonly checked: Omit<Checked, "opens">; readonly positions: Positions };
 
 export type Shown = Exclude<ChangeItem, { readonly _tag: "gap" }>;
 
