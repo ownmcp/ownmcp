@@ -730,6 +730,44 @@ describe("client connect", () => {
     });
   });
 
+  describe("a connect to a closed profile after the settings of Codex have moved", () => {
+    const own = (file: string) => fs.appendFileSync(file, "startup_timeout_sec = 30\n");
+    const returning = expect.objectContaining({ paths: ["/others"], profile: { id: "work", returning: ["codex-cli"], unread: [] } });
+    const unread = expect.objectContaining({ paths: ["/others"], profile: { id: "work", returning: [], unread: ["codex-cli"] } });
+
+    test.each([
+      ["asks about the entry that OwnMCP wrote and a person changed", "codex-cli", true, own, returning],
+      ["asks about the entry that a person added for the Codex app", "codex-desktop", false, () => {}, returning],
+      ["asks about settings that nobody can read", "codex-cli", true, (file: string) => fs.writeFileSync(file, "[mcp_servers.ownmcp\n"), unread],
+      ["asks nothing once the entry is gone", "codex-cli", true, (file: string) => fs.rmSync(file), "applied"],
+    ] as const)("%s", async (_, assistant, qualified, change, expected) => {
+      const where = rootIn("client-connect-moved");
+      for (const id of ["claude-code", "codex-cli"] as const) prepareDirectory(where, definition(id));
+      const file = destinationIn(where, definition("codex-cli"));
+      await onDevice(
+        where,
+        (client) =>
+          Effect.gen(function* () {
+            const connected = yield* connectsAs(client, assistant, "work");
+            if (connected.state === "client_managed") fs.writeFileSync(file, connected.step.entry ?? "");
+          }),
+        undefined,
+        { qualified },
+      );
+      change(file);
+      const before = fs.existsSync(file) && fs.readFileSync(file, "utf8");
+      const later = { ...where, surroundings: { ...where.surroundings, variables: { CODEX_HOME: fs.mkdtempSync(path.join(where.root, "moved-")) } } };
+      const seen = await onDevice(later, (client) =>
+        Effect.gen(function* () {
+          yield* client["client undo"]({ client: "codex-cli" });
+          const again = yield* Effect.result(connectsAs(client, "claude-code", "work"));
+          return { again: Result.isFailure(again) ? again.failure : again.success.state, ended: yield* endedIn(client) };
+        }),
+      );
+      expect({ ...seen, same: (fs.existsSync(file) && fs.readFileSync(file, "utf8")) === before }).toEqual({ again: expected, ended: expected === "applied" ? [] : ["work"], same: true });
+    });
+  });
+
   test("an assistant that asks for a closed profile learns nothing about it and changes nothing, also when it says yes", async () => {
     const file = store();
     await served(file, (client) =>

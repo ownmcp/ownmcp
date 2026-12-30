@@ -361,9 +361,11 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const profilesIn: Configurator["profilesIn"] = (client) =>
     Effect.gen(function* () {
       const written = yield* Effect.option(settingsEntryIn(client));
-      const held = yield* elsewhereIn(client);
+      const known = yield* Effect.option(journal.pathsOf(osUser, readersOf(system, client), alias));
+      const current = destinationOf(client, system, settings.surroundings);
+      const held = yield* elsewhereIn(client, Option.getOrElse(known, () => []).filter((file) => file !== current));
       const named = [Option.getOrUndefined(written), ...held.map(({ entry }) => entry)].map(profileOf).filter((profile) => profile !== undefined);
-      return { named: [...new Set(named)], unread: Option.isNone(written) || held.some(({ entry }) => entry === undefined) };
+      return { named: [...new Set(named)], unread: Option.isNone(written) || Option.isNone(known) || held.some(({ entry }) => entry === undefined) };
     });
 
   const throughExtension = (client: LocalClient, id: string, wanted: Intended, ready: Effect.Effect<void, CatalogError>): Effect.Effect<Connected, CatalogError> =>
