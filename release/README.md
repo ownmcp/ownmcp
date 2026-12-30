@@ -36,7 +36,7 @@ Stop it at once, then tell the owner:
 
 The stop is finished once `mark` is green and that run is deleted. Until then a rerun could still publish the version.
 
-Apps with the broken version keep it until a higher version comes. The run moves "Latest" on GitHub and warns in the notes of each higher version.
+Apps with the broken version keep it until a higher version comes. A version that only repairs changes no store format, because people could otherwise not go back to the version before by hand. The run moves "Latest" on GitHub and warns in the notes of each higher version.
 
 Ask the owner for a new yes, and give its link as `yes`, for:
 
