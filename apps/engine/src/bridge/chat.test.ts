@@ -133,7 +133,7 @@ describe("the invented chat bridge in a worker", () => {
   test("keeps a token that was renewed while its worker ended, and connects with it", async () => {
     const outcome = await played((service) =>
       Effect.gen(function* () {
-        const { pool, use, sessionOf, healthOf } = yield* poolFor(service);
+        const { pool, use, sessionOf } = yield* poolFor(service);
         yield* use("a", () => lateAnswer(service));
         yield* Effect.promise(() => settled(() => service.count("/renew") === 1));
         const ending = yield* Effect.forkChild(pool.renew(["a"]), { startImmediately: true });
@@ -146,10 +146,11 @@ describe("the invented chat bridge in a worker", () => {
           const room = operations?.["list_rooms"];
           return room?.effect === "read" ? room.run({}) : missing("list_rooms");
         });
-        return { kept, next, renewals: service.count("/renew"), health: (yield* Effect.promise(() => healthOf("a"))).state };
+        const isReady = yield* Effect.promise(() => settled(() => Effect.runSync(pool.health("a")).state === "ready"));
+        return { kept, next, renewals: service.count("/renew"), isReady };
       }),
     );
-    expect(outcome).toEqual({ kept: { token: "token-2", keys: ["session"] }, next: ["room-1"], renewals: 1, health: "ready" });
+    expect(outcome).toEqual({ kept: { token: "token-2", keys: ["session"] }, next: ["room-1"], renewals: 1, isReady: true });
   }, 60_000);
 
   test("saves no token after a disconnect", async () => {
