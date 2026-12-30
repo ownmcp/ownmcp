@@ -1,4 +1,4 @@
-import { type AccountNeeds, type AssistantArrival, control, type RegistryState } from "@ownmcp.dev/actions/control";
+import { type AccountNeeds, type AssistantArrival, control, type FolderOpened, type RegistryState } from "@ownmcp.dev/actions/control";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { lines } from "@ownmcp.dev/front/lines";
 import { Context, Deferred, Duration, Effect, Layer, Schedule, Stream } from "effect";
@@ -22,6 +22,7 @@ export type ShellControl = {
   readonly refreshRegistry: Effect.Effect<RegistryState, CatalogError>;
   readonly need: (needs: AccountNeeds) => Effect.Effect<void, CatalogError>;
   readonly arrived: (arrival: AssistantArrival) => Effect.Effect<void, CatalogError>;
+  readonly openFolder: (folder: string) => Effect.Effect<FolderOpened, CatalogError>;
 };
 
 const noShell: CatalogError = { _tag: "DesktopAppNotRunning" };
@@ -35,6 +36,7 @@ export const ShellControl = Context.Reference<ShellControl>("ownmcp/engine/Shell
     refreshRegistry: Effect.fail(noShell),
     need: () => Effect.fail(noShell),
     arrived: () => Effect.fail(noShell),
+    openFolder: () => Effect.fail(noShell),
   }),
 });
 
@@ -94,6 +96,7 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
       refreshRegistry: asked(client("registry.refresh", {})),
       need: (needs) => Effect.asVoid(asked(client("accounts.need", needs))),
       arrived: (arrival) => Effect.asVoid(asked(client("assistant.arrived", arrival))),
+      openFolder: (folder) => asked(client("folder.open", { folder })),
     };
     return { channel: { announce: (endpoint) => Effect.asVoid(Effect.andThen(say(`ready ${endpoint}`), Deferred.succeed(announced, undefined))), ended: Deferred.await(ended) } satisfies SupervisorChannel, shell };
   });

@@ -138,6 +138,20 @@ fn cut(state: &Path) {
     lines.for_each(drop);
 }
 
+fn ask_for_a_folder(state: &Path) {
+    say(r#"{"jsonrpc":"2.0","id":1,"method":"folder.open","params":{"folder":"/Users/a/Files"}}"#);
+    say(r#"{"jsonrpc":"2.0","id":2,"method":"autostart.show","params":{}}"#);
+    let replies = state.join(format!("replies-{}", std::process::id()));
+    let mut replies = std::fs::File::create(replies).expect("the record of the replies");
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        if line == "ping" {
+            say("pong");
+        } else {
+            writeln!(replies, "{line}").expect("the record takes a reply");
+        }
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let mode = args.next().unwrap_or_default();
@@ -196,6 +210,7 @@ fn main() {
         }
         "silent" => serve(&state, false),
         "cut" => cut(&state),
+        "folder" => ask_for_a_folder(&state),
         #[cfg(unix)]
         "wanderer" => {
             wander();
