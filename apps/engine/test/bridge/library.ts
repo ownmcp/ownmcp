@@ -23,7 +23,7 @@ export const placed = ({ path: placement, version, files = {}, manifest = {} }: 
   const bytes = packed(tarOf(file("package/package.json", JSON.stringify({ name, version, ...manifest })), ...Object.entries(files).map(([member, body]) => file(`package/${member}`, body))), 0);
   const archive = archiveOf(bytes);
   const members = Result.getOrThrow(openArchive({ name, version, archive }, bytes));
-  const address = `${npmRegistry}/${name}/-/${name}-${version}.tgz`;
+  const address = `${npmRegistry}/${name}/-/${path.posix.basename(name)}-${version}.tgz`;
   return { bytes, locked: { path: placement, name, version, address, archive, ...contentsOf(members), targets: [target] } satisfies Placement };
 };
 
