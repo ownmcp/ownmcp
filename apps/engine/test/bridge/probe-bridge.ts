@@ -55,7 +55,7 @@ export const probeBridge = (mark: string): Bridge => {
           }),
         );
         return {
-          events: Stream.fromEffectRepeat(Queue.take(events)),
+          events: Stream.concat(existsSync(path.join(directory, "speaks-first")) ? Stream.make<BridgeEvent[]>(batch(1, 1), { _tag: "Health", state: "rate_limited", until: at }) : Stream.empty, Stream.fromEffectRepeat(Queue.take(events))),
           download: ({ maxBytes }) => Effect.succeed({ from: 0, size: maxBytes, content: Stream.map(Stream.rechunk(Stream.range(1, Math.ceil(maxBytes / 524_288)), 1), () => new Uint8Array(524_288).fill(7)).pipe(Stream.ensuring(Effect.sync(() => noted("download over")))) }),
           post: ({ id, content }) => {
             if (content.text === "throws") throw new Error("canary-of-an-exception");
