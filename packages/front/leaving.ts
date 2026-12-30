@@ -47,10 +47,13 @@ export const callsOf = () => {
   let last = 0;
   let written = 0;
 
-  const ended = (number: number, { leavings, close }: Asked) => {
+  const over = (number: number, { close }: Asked) => {
     close();
-    for (const { end } of leavings) end();
-    asked.delete(number);
+    return asked.delete(number);
+  };
+
+  const ended = (number: number, held: Asked) => {
+    if (over(number, held)) for (const { end } of held.leavings) end();
   };
 
   const ask = (line: string): Asking | undefined => {
@@ -64,10 +67,7 @@ export const callsOf = () => {
     return {
       line: `${JSON.stringify({ ...request, params: { ...params, _meta: { ...params._meta, [label]: number } } })}\n`,
       cancelled: () => ended(number, held),
-      answered: () => {
-        held.close();
-        asked.delete(number);
-      },
+      answered: () => void over(number, held),
     };
   };
 
@@ -87,9 +87,10 @@ export const callsOf = () => {
 
   const leaves = (number: number) => {
     const held = asked.get(number);
-    if (held?.leavings.every(({ lives }) => lives()) === true) return held.leavings;
-    if (held !== undefined) ended(number, held);
-    return undefined;
+    if (held === undefined) return undefined;
+    if (!held.leavings.every(({ lives }) => lives())) return void ended(number, held);
+    over(number, held);
+    return held.leavings;
   };
 
   const taken = (message: string): Taken | undefined => {

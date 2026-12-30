@@ -131,19 +131,21 @@ describe("an answer that a change can still withhold", () => {
     expect({ ended, answers: connection.answers(3), again: connection.seenOf("again")?.bytes.length }).toEqual({ ended: { ended: 1, bytes: [] }, answers: [{ tool: "again" }], again: 1 });
   });
 
-  test("ends with a read that runs on after its cancel, and never takes the answer of a new request with the same id", async () => {
+  test("ends with a read that runs on after its cancel, and a later request with the same id gets its own answer", async () => {
     const connection = await opened();
     connection.send(call(3, "stubborn"));
     await connection.started(1);
-    connection.send(cancel(3), call(3, "again"));
-    await connection.started(2);
-    const running = connection.seenOf("stubborn")?.ended;
+    connection.send(cancel(3), call(4, "again"));
     connection.release("again");
     await connection.answered("again");
+    const running = connection.seenOf("stubborn")?.ended;
     connection.release("stubborn");
     await connection.held(2);
     await settle();
-    expect({ running, stubborn: connection.seenOf("stubborn"), answers: connection.answers(3) }).toEqual({ running: 0, stubborn: { ended: 1, bytes: [] }, answers: [{ tool: "again" }] });
+    connection.send(call(3, "plain"));
+    connection.release("plain");
+    await connection.answered("plain");
+    expect({ running, stubborn: connection.seenOf("stubborn"), answers: connection.answers(3) }).toEqual({ running: 0, stubborn: { ended: 1, bytes: [] }, answers: [{ tool: "plain" }] });
   });
 
   test("stays inside once it is withheld, and the next message leaves", async () => {
