@@ -343,7 +343,7 @@ test("closes its tab after the person dragged another one, which keeps Chrome fr
     await Bun.sleep(1_500);
     expect(await isOpen()).toBe(true);
   } finally {
-    mouse("mouseup", "1");
+    mouse("mouseup", "1", "mousemove", "600", "500");
   }
   await until("the closed tab", async () => ((await isOpen()) ? undefined : true));
 }));
