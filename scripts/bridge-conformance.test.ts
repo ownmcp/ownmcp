@@ -11,7 +11,7 @@ import type { Happening } from "../fixtures/chat/happening.ts";
 import type { BridgeEvent, Change, Connection } from "../packages/bridge-sdk/connect.ts";
 import { type Bridge, ChatError } from "../packages/bridge-sdk/index.ts";
 import { MessageId, Position, RouteId } from "../packages/bridge-sdk/identity.ts";
-import { type WriteOutcome, WriteRequestId } from "../packages/bridge-sdk/post.ts";
+import { type DeleteRequest, type WriteOutcome, WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { ceilings } from "../packages/core/dispatcher.ts";
 import { casesFolder, conformance, contractFile, coverageProblems, generalCases, operationProblems, readContract, readSuites, resendWatch, runCase, sampleOf, type Suite, suiteReport } from "./bridge-conformance.ts";
 
@@ -62,6 +62,8 @@ const invented = (steps: BridgeCase["steps"], more: Partial<BridgeCase> = {}): B
 const problemsWith = (candidate: Candidate, bridgeCase: BridgeCase, longest = briefly) => Effect.runPromise(Effect.map(runCase(candidate, bridgeCase, "linked", longest), ({ problems }) => problems));
 
 const reportOf = (candidate: Candidate, held: ReadonlyArray<Suite>, at = now) => alone(conformance(candidate, contract, held, { only: held.map(({ platform }) => platform), now: at, longest: briefly }));
+
+const unsupported = ({ id }: DeleteRequest): WriteOutcome => ({ _tag: "Rejected", request: id, reason: new ChatError.Unsupported({ capability: "delete" }) });
 
 const inFirstEpoch = (event: BridgeEvent): BridgeEvent => (event._tag === "Batch" && event.checkpoint !== undefined ? { ...event, checkpoint: { ...event.checkpoint, epoch: "e1" } } : event);
 
@@ -213,6 +215,32 @@ describe.concurrent("a wrong bridge fails", () => {
     for (const operation of ["edit", "delete"]) expect(problems.filter((problem) => problem.startsWith(`${operation} reached the service 0 times`))).toHaveLength(ends.length);
   });
 
+  const refusing = (isRefused: (scope: "self" | "everyone") => boolean) =>
+    writing((writes) => ({ delete: (request) => (isRefused(request.scope) ? Effect.succeed(unsupported(request)) : writes.delete(request)) }));
+
+  test("if it declares delete and refuses both scopes", async () => {
+    expect(await probed(refusing(() => true), "E-mail")).toEqual(
+      ends.flatMap((after, at) => [...(at === 1 ? [] : [`delete answered "Rejected" after ${after}, and only ${at === 0 ? "Submitted" : "Unknown"} is right`]), `delete reached the service 0 times after ${after}, and a bridge sends once`]),
+    );
+  });
+
+  test("if it deletes for everyone and answers that it refused", async () => {
+    const denying = writing((writes) => ({ delete: (request) => (request.scope === "self" ? writes.delete(request) : Effect.as(writes.delete(request), unsupported(request))) }));
+    expect(await probed(denying, "E-mail")).toEqual(ends.flatMap((after, at) => (at === 1 ? [] : [`delete answered "Rejected" after ${after}, and only ${at === 0 ? "Submitted" : "Unknown"} is right`])));
+  });
+
+  test("on the ids of the platform that its author names first", async () => {
+    const astray = writing(({ post }) => ({ post: (request) => post(elsewhere(request)) }));
+    const chatOf = async (candidate: Candidate, only?: ReadonlyArray<string>) => {
+      const { lines } = await alone(conformance(candidate, contract, suites, { ...(only === undefined ? {} : { only }), now, longest: briefly }));
+      return lines.filter((line) => line.startsWith("FAIL route linked: post after an accepted answer: "));
+    };
+    const expected = (platform: string) => [`FAIL route linked: post after an accepted answer: sent.chat: expected "${sampleOf([suiteOf(platform)]).chat}", got "chat-other"`];
+    expect(await chatOf({ ...astray, platforms: ["X", "Discord"] })).toEqual(expected("X"));
+    expect(await chatOf(astray, ["X", "Discord"])).toEqual(expected("X"));
+    expect(expected("X")).not.toEqual(expected("Discord"));
+  });
+
   const retrying = (isFailed: (response: Response) => boolean) => candidateWith({
     connect: (host, checkpoints) => {
       const again = async (left: number, ...request: Parameters<typeof host.fetch>): Promise<Response> => {
@@ -343,6 +371,31 @@ describe.concurrent("a wrong bridge fails", () => {
     expect(await probed(repeated, "Signal")).toContain("the bridge renewed 2 times after the provider refused the saved session, and a found mark allows no repetition");
   });
 
+  test("if it saves no mark before it asks for a renewal", async () => {
+    const forgetful = candidateWith({
+      connect: (host, checkpoints) => {
+        const { store } = host;
+        const transact: typeof store.transact = (reads, merge) => store.transact(reads, (held) => {
+          const { set = new Map<string, Uint8Array>(), ...others } = merge(held);
+          return { ...others, set: new Map([...set].filter(([key]) => key !== markKey)) };
+        });
+        return chatBridge.connect({ ...host, store: { ...store, transact } }, checkpoints);
+      },
+    });
+    expect(await probed(forgetful, "LINE")).toEqual(Array.from({ length: 3 }, () => "the bridge asked for a renewal and saved no mark before it"));
+  });
+
+  test("if it reports the end of the session during an outage and never connects again", async () => {
+    const quitting = candidateWith({
+      connect: (host, checkpoints) =>
+        Effect.gen(function* () {
+          if (Option.isNone(yield* host.store.get(markKey))) return yield* chatBridge.connect(host, checkpoints);
+          return { events: Stream.concat(Stream.make<[BridgeEvent]>({ _tag: "Health", state: "signed_out" }), Stream.never) };
+        }),
+    });
+    expect((await probed(quitting, "Signal")).toSorted()).toEqual(["the bridge reported signed_out with a server error for the saved session", "the bridge reported signed_out with no answer for the saved session"]);
+  });
+
   test("if it keeps the mark after the provider accepted the session", async () => {
     const stubborn = candidateWith({
       connect: (host, checkpoints) => {
@@ -365,6 +418,14 @@ describe.concurrent("a wrong bridge fails", () => {
   test("if it reports a refused session as a lost connection", async () => {
     const vague = reporting((event) => (event._tag === "Health" && event.state === "signed_out" ? { ...event, state: "disconnected" } : event));
     expect(await probed(vague, "Signal")).toEqual(["the bridge reported disconnected after the provider refused the saved session, and only signed_out is right"]);
+  });
+
+  test.each([
+    ["history", ["history pages", "pushed history"], "older-messages-in-pages and older-messages-as-later-events"],
+    ["deliveries", ["connection"], "connection-lost-and-back"],
+  ] as const)("if its file names %s and its author leaves the cases out", async (name, without, ids) => {
+    const { lines, failures } = await reportOf({ ...defaultCandidate, without }, [suiteOf("Signal")]);
+    expect({ failed: lines.filter((line) => line.startsWith("FAIL")), failures }).toEqual({ failed: [`FAIL capabilities.json names ${name}, and the candidate is without ${without.join(" and ")}, which leaves out ${ids}`], failures: 1 });
   });
 
   test("if it breaks a rule for every platform and names one whose own cases leave that rule out", async () => {
@@ -489,6 +550,12 @@ describe.concurrent("a right bridge passes", () => {
     expect(await probed(strict, "Signal")).toEqual([]);
   });
 
+  test("if its platform deletes a message on the own side alone", async () => {
+    const mailing = connectedAs(({ delete: remove }) => (remove === undefined ? {} : { delete: (request) => (request.scope === "self" ? remove(request) : Effect.succeed(unsupported(request))) }));
+    const { lines, failures } = await reportOf(mailing, [suiteOf("E-mail")]);
+    expect({ failed: lines.filter((line) => line.startsWith("FAIL")), failures }).toEqual({ failed: [], failures: 0 });
+  });
+
   test("without what its platform does not have, and the report names it", async () => {
     const without: Candidate = { ...defaultCandidate, without: ["renewal", "mentions", "pushed history"] };
     const { lines, failures } = await reportOf(without, [suiteOf("Signal")]);
@@ -501,8 +568,6 @@ describe.concurrent("a right bridge passes", () => {
       ].map(([id, feature]) => `not declared: Every platform, route linked, case ${id}: the candidate is without ${feature}`),
       failures: 0,
     });
-    const silent = await reportOf({ ...defaultCandidate, without: ["history pages", "pushed history"] }, [suiteOf("Signal")]);
-    expect(silent.lines).toContain("FAIL capabilities.json names history, and the candidate is without history pages and pushed history");
   });
 
   test("if its only route has another name", async () => {

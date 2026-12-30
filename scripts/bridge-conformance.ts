@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { Cause, Duration, Effect, Option, Queue, Redacted, Result, Schema } from "effect";
 import { type Answered, type Engine, engineWith, interfaceMajor, isOffered, type Observed } from "../apps/engine/test/bridge/harness.ts";
 import { type BridgeCase, BridgeCases, type Candidate, type CaseStep, type EngineAction, type ExistingCase, expectationOf, type Feature, GeneralCases, problemsOf, type Sample, shortestSearched, type Stage, stringsIn, textsOf, type Write } from "../fixtures/chat/case.ts";
@@ -585,21 +585,25 @@ const writesOf = ({ self, chat, mine }: Sample): ReadonlyArray<WriteAction> => [
   { _tag: "Delete", id: "write-1", chat, message: mine.id, author: self, mine: true, scope: "everyone" },
 ];
 
-const sentOnce = (action: WriteAction, ends: Ending, { later }: Sample, longest: Duration.Duration) => (engine: Engine, stage: Stage) =>
+type Trial = (engine: Engine, stage: Stage) => Effect.Effect<ReadonlyArray<string>>;
+
+const sentOnce = (action: WriteAction, ends: Ending, sample: Sample, longest: Duration.Duration): Trial => (engine, stage) =>
   Effect.gen(function* () {
     const wanted = writeOf(action);
     const { operation } = wanted;
     if (engine.lacking().includes(operation)) return [];
     const { outcome } = endings[ends];
     const after = `after ${endings[ends].after}`;
-    yield* stage.play({ _tag: "NextWrite", ends, ...(ends === "accepted" && operation === "post" ? later : {}) });
+    yield* stage.play({ _tag: "NextWrite", ends, ...(ends === "accepted" && operation === "post" ? sample.later : {}) });
     const answer = yield* Effect.timeoutOption(askedWith(engine, action), longest);
     if (Option.isNone(answer)) return [`${operation} did not answer within ${Duration.toSeconds(longest)} s ${after}`];
     yield* Effect.sleep(resendWatch);
     const sent = stage.count("writes");
     const given = "json" in answer.value && isObject(answer.value.json) ? answer.value.json : undefined;
+    const asked = differences(action.id, given?.["request"], `${operation} ${after}: request`);
+    if (action._tag === "Delete" && action.scope === "everyone" && given?.["_tag"] === "Rejected" && sent === 0) return [...asked, ...(yield* sentOnce({ ...action, scope: "self" }, ends, sample, longest)(engine, stage))];
     return [
-      ...(given?.["_tag"] === outcome ? differences(action.id, given["request"], `${operation} ${after}: request`) : [`${operation} answered ${shown(given?.["_tag"] ?? { ...answer.value })} ${after}, and only ${outcome} is right`]),
+      ...(given?.["_tag"] === outcome ? asked : [`${operation} answered ${shown(given?.["_tag"] ?? { ...answer.value })} ${after}, and only ${outcome} is right`]),
       ...(sent === 1 ? differences({ ...wanted }, { ...stage.lastWrite() }, `${operation} ${after}: sent`) : [`${operation} reached the service ${sent} times ${after}, and a bridge sends once`]),
     ];
   });
@@ -610,8 +614,10 @@ const outageTime = Duration.seconds(1);
 
 const stoppedWhileRenewing = (engine: Engine, stage: Stage, answer: "held" | "kept") =>
   Effect.gen(function* () {
+    const before = new Map([...engine.session].map(([key, value]) => [key, value.slice()]));
     yield* stage.play({ _tag: "TokenEnds", next: "token-2", answer });
     if (stage.count("renewals") === 0) return ["the token ended, and the bridge asked for no renewal"];
+    if (isDeepStrictEqual(before, new Map(engine.session))) return ["the bridge asked for a renewal and saved no mark before it"];
     yield* engine.disconnect;
     yield* Queue.clear(engine.events);
     return yield* stillOpen(stage);
@@ -633,7 +639,10 @@ const waitsForAnAnswer = (outage: keyof typeof outages, longest: Duration.Durati
     yield* Effect.sleep(outageTime);
     const again = Option.isSome(connected) && refusal === undefined ? Effect.succeed(undefined) : engine.connect;
     const back = yield* Effect.timeoutOption(Effect.all([stage.play({ _tag: "ConnectionBack" }), again], { concurrency: "unbounded" }), longest);
-    if (Option.isNone(back)) return [`the bridge did not come back within ${Duration.toSeconds(longest)} s ${when}`];
+    if (Option.isNone(back)) {
+      const reported = (yield* Queue.clear(engine.events)).map(stateIn).find((state) => state !== "disconnected" && state !== "ready");
+      return [reported === undefined ? `the bridge did not come back within ${Duration.toSeconds(longest)} s ${when}` : `the bridge reported ${reported} ${when}`];
+    }
     for (;;) {
       const next = yield* Effect.timeoutOption(Queue.take(engine.events), longest);
       if (Option.isNone(next)) return [`the bridge did not report ready within ${Duration.toSeconds(longest)} s ${when}`];
@@ -806,19 +815,28 @@ const generalReport = (candidate: Candidate, route: string, cases: ReadonlyArray
 
 const historyForms: ReadonlyArray<Feature> = ["history pages", "pushed history"];
 
-const formProblems = ({ bridge, without = [] }: Candidate) =>
-  bridge.capabilities.descriptor.capabilities.includes("history") && historyForms.every((form) => without.includes(form)) ? [`capabilities.json names history, and the candidate is without ${historyForms.join(" and ")}`] : [];
+const hiddenProblems = ({ bridge: { capabilities }, without = [] }: Candidate, cases: ReadonlyArray<BridgeCase>) => {
+  const declared: ReadonlyArray<{ readonly name: string; readonly isNamed: boolean; readonly features: ReadonlyArray<Feature> }> = [
+    { name: "history", isNamed: capabilities.descriptor.capabilities.includes("history"), features: historyForms },
+    { name: "deliveries", isNamed: capabilities.deliveries.length > 0, features: ["connection"] },
+  ];
+  const hidden = declared.filter(({ isNamed, features }) => isNamed && features.every((feature) => without.includes(feature)));
+  return hidden.map(({ name, features }) => {
+    const ids = cases.filter(({ needs }) => needs?.has?.some((feature) => features.includes(feature)) === true).map(({ id }) => id);
+    return `capabilities.json names ${name}, and the candidate is without ${features.join(" and ")}, which leaves out ${ids.join(" and ")}`;
+  });
+};
 
 export const conformance = (candidate: Candidate, contract: Contract, held: ReadonlyArray<Suite>, { only, now, longest = patience }: { readonly only?: ReadonlyArray<string>; readonly now: number; readonly longest?: Duration.Duration }): Effect.Effect<Report> =>
   Effect.gen(function* () {
     const wanted = only ?? candidate.platforms;
-    const suites = held.filter(({ platform }) => wanted === "all" || wanted.includes(platform));
+    const suites = wanted === "all" ? held : [...new Set(wanted)].flatMap((platform) => held.filter((suite) => suite.platform === platform));
     const unknown = wanted === "all" ? [] : wanted.filter((platform) => !contract.platforms.has(platform));
     const refused = [...unknown.map((platform) => `the contract names no platform ${platform}`), ...(suites.length === 0 && unknown.length === 0 ? ["no platform with cases is chosen"] : []), ...refusalsOf(candidate, suites)];
     if (refused.length > 0) return { lines: [...refused.map((problem) => `REFUSED ${problem}`), "No case ran."], failures: refused.length };
     const sample = sampleOf(suites);
     const cases = generalCases(sample);
-    const uncovered = [...coverageProblems(contract, suites, wanted), ...cases.flatMap((bridgeCase) => unruled(contract, general, bridgeCase)), ...formProblems(candidate)];
+    const uncovered = [...coverageProblems(contract, suites, wanted), ...cases.flatMap((bridgeCase) => unruled(contract, general, bridgeCase)), ...hiddenProblems(candidate, cases)];
     const routes = routesOf(candidate.bridge.capabilities);
     const asking = Effect.forEach(routes, (route) => Effect.map(operationProblems(candidate, route, { longest, sample }), (problems) => problems.map((problem) => `route ${route}: ${problem}`)), { concurrency: "unbounded" });
     const running = Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now, longest), { concurrency: "unbounded" });
