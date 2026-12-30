@@ -1671,6 +1671,34 @@ describe("a tab between two calls", () => {
     expect(seen).toEqual({ during: refused, after: refused, sent: 0, ended: [true, true] });
   });
 
+  test("a wait whose listening ends is answered at once, as a page that is not settled", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const browser = yield* makePage;
+        const [asks, isGone] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        return yield* seated(browser.tab, { root: place() }, ({ runner }) =>
+          Effect.gen(function* () {
+            const scope = yield* Scope.make();
+            const act = yield* Scope.provide(runner(), scope);
+            browser.during.before = (method, _index, params) => {
+              if (Reflect.get(params ?? {}, "expression") !== "0") return Effect.void;
+              const held = Deferred.isDoneUnsafe(asks) ? Effect.void : Effect.andThen(Deferred.succeed(asks, undefined), Deferred.await(isGone));
+              return Effect.andThen(held, Effect.fail(new Refused({ method, detail: "no session" })));
+            };
+            const waiting = yield* Effect.forkChild(act({ action: "wait", upTo: 30_000 }));
+            yield* Deferred.await(asks);
+            yield* Scope.close(scope, Exit.void);
+            const since = yield* Clock.currentTimeMillis;
+            yield* Deferred.succeed(isGone, undefined);
+            const { outcome, settled } = yield* Fiber.join(waiting);
+            return { outcome, settled, isSoon: (yield* Clock.currentTimeMillis) - since < 5000 };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ outcome: "elapsed", settled: false, isSoon: true });
+  });
+
   test("begins without the state of a page that does not tell it, and stays open until the page has loaded", async () => {
     const seen = await run(
       Effect.gen(function* () {
