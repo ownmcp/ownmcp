@@ -185,7 +185,7 @@ const inspectors = ({ extractor, required: release, expanded }: Tools, payloads 
         ...compare("ProductVersion", pe.strings.get("ProductVersion"), manifest.version),
         ...compare("ProductName", pe.strings.get("ProductName"), build.identity),
         ...(pe.authenticode ? ["the setup carries an Authenticode signature that the manifest does not record."] : []),
-        ...payloadProblems(payload, layoutOf("", "ownmcp-desktop", ".exe", "pe/x86_64"), build, release[build.target]),
+        ...payloadProblems(payload, layoutOf("ownmcp-new/", "ownmcp-desktop", ".exe", "pe/x86_64"), build, release[build.target]),
       ],
     };
   },
