@@ -10,7 +10,7 @@ import type { BridgeCase, Candidate, CaseStep } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import type { BridgeEvent, Change, Connection } from "../packages/bridge-sdk/connect.ts";
 import { type Bridge, ChatError, defineBridge } from "../packages/bridge-sdk/index.ts";
-import { MessageId, Position, RouteId } from "../packages/bridge-sdk/identity.ts";
+import { MessageId, PersonId, Position, RouteId } from "../packages/bridge-sdk/identity.ts";
 import { type DeleteRequest, type WriteOutcome, WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { ceilings } from "../packages/core/dispatcher.ts";
 import { fileProbes } from "./bridge-conformance-files.ts";
@@ -991,6 +991,11 @@ describe.concurrent("a peculiarity of one platform", () => {
     const bridgeCase = caseOf("Signal", "program-of-its-own");
     expect(await problemsWith(own, bridgeCase)).toEqual(['capabilities.json.runtime: expected "process", got "library"']);
     expect(await problemsWith({ ...own, bridge: { ...chatBridge, capabilities: { ...capabilities, runtime: "process" } } }, bridgeCase)).toEqual([]);
+  });
+
+  test("is an edit and a deletion that name the author of the message", async () => {
+    const named = changing((change) => (change._tag === "MessageEdited" || change._tag === "MessageDeleted" ? { ...change, authorId: PersonId.make("person-2") } : change));
+    expect(await Promise.all(["message-edited", "message-deleted"].map((id) => problemsWith(named, generalOf("Signal", id))))).toEqual([[], []]);
   });
 
   test("is a gap, which may name more kinds than the case and not fewer", async () => {

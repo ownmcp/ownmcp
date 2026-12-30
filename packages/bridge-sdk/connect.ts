@@ -28,14 +28,16 @@ export type ThreadInfo = typeof ThreadInfo.Type;
 
 const happened = { occurrence: Schema.optionalKey(OccurrenceId), timestamp: Schema.optionalKey(Instant) };
 
+const byAuthor = { authorId: Schema.optionalKey(PersonId) };
+
 const emptied = { ...happened, thread: ThreadAddress, lastMessageAt: Schema.optionalKey(Instant) };
 
 const reaction = { ...happened, thread: ThreadAddress, messageId: MessageId, userId: Schema.NullOr(PersonId) };
 
 export const Change = Schema.TaggedUnion({
   MessageCreated: { ...happened, message: Message },
-  MessageEdited: { ...happened, thread: ThreadAddress, messageId: MessageId, content: EditedContent },
-  MessageDeleted: { ...happened, thread: Schema.optionalKey(ThreadAddress), messageId: MessageId },
+  MessageEdited: { ...happened, ...byAuthor, thread: ThreadAddress, messageId: MessageId, content: EditedContent },
+  MessageDeleted: { ...happened, ...byAuthor, thread: Schema.optionalKey(ThreadAddress), messageId: MessageId },
   ReactionAdded: { ...reaction, emoji: Id },
   ReactionRemoved: { ...reaction, emoji: Schema.optionalKey(Id) },
   ThreadUpdated: { ...happened, info: ThreadInfo },

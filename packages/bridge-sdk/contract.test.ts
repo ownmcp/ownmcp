@@ -55,6 +55,8 @@ describe("what crosses between the engine and a bridge comes back unchanged from
     ["a receipt for a message from the phone", PostUpdate, { state: "delivered", messageId: "message-1", thread }],
     ["a receipt for a message and all before it", PostUpdate, { state: "read", recipient: "person-2", messageId: "message-1", thread, upTo: true }],
     ["an edit that names no time of the message", BridgeEvent, update({ _tag: "MessageEdited", thread, messageId: "message-1", timestamp: at, content: { text: "new", mentions: [] } })],
+    ["an edit that names the author of the message", BridgeEvent, update({ _tag: "MessageEdited", thread, messageId: "message-1", authorId: "person-2", content: { text: "new", mentions: [] } })],
+    ["a deletion that names the author of the message", BridgeEvent, update({ _tag: "MessageDeleted", thread, messageId: "message-1", authorId: "person-2" })],
     ["a reaction", BridgeEvent, update({ _tag: "ReactionAdded", thread, messageId: "message-1", userId: "person-2", emoji: "👍" })],
     ["a removal of every reaction of a person", BridgeEvent, update({ _tag: "ReactionRemoved", thread, messageId: "message-1", userId: "person-2" })],
     ["a batch with its checkpoint", BridgeEvent, { _tag: "Batch", source: "live", changes: [{ _tag: "MessageCreated", occurrence: "event-1", message }, { _tag: "RowObserved", entity: "course", key: "42", row: { name: "Algorithms" } }], checkpoint: { scope: "account", epoch: "e1", after: null, value: "c1" } }],
