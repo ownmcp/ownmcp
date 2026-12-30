@@ -1,0 +1,485 @@
+use ownmcp_control::generated::FolderOpenResultResult as Outcome;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
+use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
+
+const WITHIN: Duration = Duration::from_secs(10);
+
+struct Press {
+    folder: PathBuf,
+    until: Instant,
+    outcome: oneshot::Sender<Outcome>,
+}
+
+pub struct Folders {
+    presses: Sender<Press>,
+    within: Duration,
+}
+
+impl Folders {
+    pub fn start() -> Folders {
+        Folders::through(WITHIN, system::open)
+    }
+
+    fn through(within: Duration, open: impl Fn(&Path, Instant) -> bool + Send + 'static) -> Folders {
+        let (presses, pressed) = channel::<Press>();
+        std::thread::spawn(move || {
+            for Press { folder, until, outcome } in pressed {
+                if Instant::now() < until {
+                    let _ = outcome.send(shown(&folder, |folder| open(folder, until)));
+                }
+            }
+        });
+        Folders { presses, within }
+    }
+
+    pub fn open(&self, folder: PathBuf, answer: impl FnOnce(Outcome) + Send + 'static) {
+        let (outcome, shown) = oneshot::channel();
+        let within = self.within;
+        let _ = self.presses.send(Press {
+            folder,
+            until: Instant::now() + within,
+            outcome,
+        });
+        tauri::async_runtime::spawn(async move {
+            let shown = tokio::time::timeout(within, shown).await;
+            answer(shown.ok().and_then(Result::ok).unwrap_or(Outcome::Failed));
+        });
+    }
+}
+
+fn shown(folder: &Path, open: impl FnOnce(&Path) -> bool) -> Outcome {
+    if !folder.is_absolute() {
+        return Outcome::Failed;
+    }
+    match std::fs::metadata(folder) {
+        Ok(found) if !found.is_dir() => Outcome::Failed,
+        Ok(_) if std::fs::read_dir(folder).is_ok() => {
+            if open(folder) {
+                Outcome::Opened
+            } else {
+                Outcome::Failed
+            }
+        }
+        _ => Outcome::Unreachable,
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod system {
+    use std::path::Path;
+    use std::time::Instant;
+    use tauri::Url;
+    use zbus::blocking::Connection;
+    use zbus::blocking::connection::Builder;
+
+    pub const SERVICE: &str = "org.freedesktop.FileManager1";
+    pub const OBJECT: &str = "/org/freedesktop/FileManager1";
+
+    pub fn open(folder: &Path, until: Instant) -> bool {
+        Builder::session().is_ok_and(|bus| open_over(bus, folder, until))
+    }
+
+    pub fn open_over(bus: Builder, folder: &Path, until: Instant) -> bool {
+        let left = until.saturating_duration_since(Instant::now());
+        bus.method_timeout(left).build().and_then(|bus| show(&bus, folder)).is_ok()
+    }
+
+    fn show(bus: &Connection, folder: &Path) -> zbus::Result<()> {
+        let address = Url::from_file_path(folder).map_err(|()| zbus::Error::Unsupported)?;
+        bus.call_method(Some(SERVICE), OBJECT, Some(SERVICE), "ShowFolders", &([address.as_str()].as_slice(), ""))?;
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod system {
+    use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsPackageKey};
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    const FINDER: &str = "com.apple.finder";
+
+    pub fn is_package(folder: &Path) -> bool {
+        let Some(name) = folder.to_str() else {
+            return true;
+        };
+        let address = NSURL::fileURLWithPath(&NSString::from_str(name));
+        let mut value = None;
+        let read = unsafe { address.getResourceValue_forKey_error(&mut value, NSURLIsPackageKey) };
+        let package = value.and_then(|value| value.downcast::<NSNumber>().ok());
+        read.is_err() || package.is_none_or(|package| package.as_bool())
+    }
+
+    pub fn open(folder: &Path, until: Instant) -> bool {
+        let Ok(folder) = std::fs::canonicalize(folder) else {
+            return false;
+        };
+        !is_package(&folder) && ran(Command::new("/usr/bin/open").args(["-b", FINDER]).arg(folder), until)
+    }
+
+    pub fn ran(command: &mut Command, until: Instant) -> bool {
+        let Ok(mut child) = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
+            return false;
+        };
+        while Instant::now() < until {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => break,
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        false
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    use std::path::{Path, PathBuf};
+    use std::time::Instant;
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{
+        SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
+    };
+    use windows::core::{HSTRING, Result, w};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    struct Apartment;
+
+    impl Apartment {
+        fn enter() -> Result<Apartment> {
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+            Ok(Apartment)
+        }
+    }
+
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
+    }
+
+    pub struct Item(pub *mut ITEMIDLIST);
+
+    impl Drop for Item {
+        fn drop(&mut self) {
+            unsafe { CoTaskMemFree(Some(self.0.cast())) };
+        }
+    }
+
+    pub fn item(folder: &Path) -> Result<Item> {
+        let name = HSTRING::from(folder.components().collect::<PathBuf>().as_path());
+        let mut item = Item(std::ptr::null_mut());
+        unsafe { SHParseDisplayName(&name, None, &mut item.0, 0, None)? };
+        Ok(item)
+    }
+
+    pub fn open(folder: &Path, _: Instant) -> bool {
+        show(folder).is_ok()
+    }
+
+    fn show(folder: &Path) -> Result<()> {
+        let _apartment = Apartment::enter()?;
+        let item = item(folder)?;
+        let mut asked = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_IDLIST | SEE_MASK_CLASSNAME,
+            lpVerb: w!("explore"),
+            lpClass: w!("folder"),
+            lpIDList: item.0.cast(),
+            nShow: SW_SHOWNORMAL,
+            ..Default::default()
+        };
+        unsafe { ShellExecuteExW(&mut asked) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Folders, Outcome, system};
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::{Duration, Instant};
+
+    const SOON: Duration = Duration::from_secs(20);
+
+    fn names() -> Vec<&'static str> {
+        let mut names = vec![
+            "-n",
+            "Files, 100% new",
+            "a%20b",
+            "%TEMP%",
+            "a&calc",
+            "it's;$(id)`id`",
+            "Übergrößen 資料 👩🏽‍💻",
+            "a#b",
+        ];
+        if cfg!(unix) {
+            names.extend(["a\"b", "a?b", "a\\b", "a\nb"]);
+        }
+        names
+    }
+
+    fn made(name: &str) -> (tempfile::TempDir, PathBuf) {
+        let root = tempfile::tempdir().expect("a folder");
+        let folder = root.path().canonicalize().expect("the folder has a path").join(name);
+        std::fs::create_dir(&folder).unwrap_or_else(|error| panic!("the folder {name}: {error}"));
+        (root, folder)
+    }
+
+    fn pressed(folders: &Folders, folder: &Path) -> Receiver<Outcome> {
+        let (sender, outcome) = channel();
+        folders.open(folder.to_owned(), move |answer| {
+            let _ = sender.send(answer);
+        });
+        outcome
+    }
+
+    fn outcome(folders: &Folders, folder: &Path) -> Outcome {
+        pressed(folders, folder).recv_timeout(SOON).expect("an answer")
+    }
+
+    #[test]
+    fn only_an_existing_folder_is_handed_on_and_the_answer_says_what_the_system_did() {
+        let (root, folder) = made("Files");
+        let file = folder.join("report.pdf");
+        std::fs::write(&file, "report").expect("a file");
+        let handed = Arc::new(Mutex::new(Vec::new()));
+        let through = |opens: bool| {
+            let handed = handed.clone();
+            Folders::through(SOON, move |folder, _| {
+                handed.lock().unwrap_or_else(PoisonError::into_inner).push(folder.to_owned());
+                opens
+            })
+        };
+        let opens = through(true);
+        for (path, expected) in [
+            (file.clone(), Outcome::Failed),
+            (PathBuf::from("."), Outcome::Failed),
+            (file.join("below"), Outcome::Unreachable),
+            (root.path().join("gone"), Outcome::Unreachable),
+        ] {
+            assert_eq!(outcome(&opens, &path), expected, "{}", path.display());
+        }
+        assert!(handed.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
+        assert_eq!(
+            (outcome(&opens, &folder), outcome(&through(false), &folder)),
+            (Outcome::Opened, Outcome::Failed)
+        );
+        assert_eq!(*handed.lock().unwrap_or_else(PoisonError::into_inner), [folder.clone(), folder]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_read_is_unreachable() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_root, folder) = made("Files");
+        let closed = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).expect("the mode of the folder");
+        closed(0o000);
+        let answer = outcome(&Folders::through(SOON, |_, _| true), &folder);
+        closed(0o700);
+        assert_eq!(answer, Outcome::Unreachable);
+    }
+
+    #[test]
+    fn a_file_manager_that_hangs_holds_up_nobody_and_gets_no_folder_whose_time_is_over() {
+        const LIMIT: Duration = Duration::from_secs(2);
+        let (_root, folder) = made("Files");
+        let (entered, enters) = channel();
+        let (release, released) = channel::<()>();
+        let folders = Folders::through(LIMIT, move |_, _| {
+            let _ = entered.send(());
+            released.recv_timeout(SOON).is_ok()
+        });
+        let started = Instant::now();
+        let first = pressed(&folders, &folder);
+        enters.recv_timeout(SOON).expect("the file manager gets the first folder");
+        let second = pressed(&folders, &folder);
+        assert!(started.elapsed() < SOON / 2, "the press waited for the file manager");
+        let answers = [first, second].map(|outcome| outcome.recv_timeout(SOON).ok());
+        assert_eq!(answers, [Some(Outcome::Failed), Some(Outcome::Failed)]);
+        assert!(started.elapsed() >= LIMIT);
+
+        release.send(()).expect("the file manager goes on");
+        release.send(()).expect("the file manager goes on");
+        assert_eq!(outcome(&folders, &folder), Outcome::Opened);
+        assert_eq!(enters.try_iter().count(), 1, "a folder was opened after its answer");
+    }
+
+    #[cfg(target_os = "linux")]
+    mod linux {
+        use super::{SOON, made, names, system};
+        use std::os::unix::net::UnixStream;
+        use std::sync::{Arc, Mutex, PoisonError};
+        use std::time::{Duration, Instant};
+        use tauri::Url;
+        use zbus::blocking::connection::Builder;
+
+        const HANGS: Duration = Duration::from_secs(3);
+
+        #[derive(Clone, Default)]
+        struct FileManager {
+            asked: Arc<Mutex<Vec<(Vec<String>, String)>>>,
+            hangs: bool,
+        }
+
+        #[zbus::interface(name = "org.freedesktop.FileManager1")]
+        impl FileManager {
+            fn show_folders(&self, addresses: Vec<String>, startup: String) {
+                self.asked.lock().unwrap_or_else(PoisonError::into_inner).push((addresses, startup));
+                if self.hangs {
+                    std::thread::sleep(HANGS);
+                }
+            }
+        }
+
+        impl FileManager {
+            fn opens(&self, folder: &std::path::Path, within: Duration) -> bool {
+                let (ours, theirs) = UnixStream::pair().expect("a pair of sockets");
+                let served = self.clone();
+                let serving = std::thread::spawn(move || {
+                    Builder::unix_stream(theirs)
+                        .server(zbus::Guid::generate())
+                        .and_then(|builder| builder.p2p().serve_at(system::OBJECT, served))
+                        .and_then(Builder::build)
+                        .expect("the file manager serves")
+                });
+                let opened = system::open_over(Builder::unix_stream(ours).p2p(), folder, Instant::now() + within);
+                drop(serving.join().expect("the file manager ends"));
+                opened
+            }
+        }
+
+        #[test]
+        fn the_file_manager_gets_the_address_of_exactly_this_folder_whatever_its_name() {
+            for name in names() {
+                let (_root, folder) = made(name);
+                let manager = FileManager::default();
+                assert!(manager.opens(&folder, SOON), "{name}");
+                let asked = manager.asked.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let [(addresses, startup)] = asked.as_slice() else {
+                    panic!("{name}: {asked:?}");
+                };
+                let folders: Vec<_> = addresses
+                    .iter()
+                    .map(|address| Url::parse(address).ok().and_then(|address| address.to_file_path().ok()))
+                    .collect();
+                assert_eq!((folders, startup.as_str()), (vec![Some(folder)], ""), "{name}");
+                assert!(addresses[0].bytes().all(|byte| byte.is_ascii_graphic()), "{}", addresses[0]);
+            }
+        }
+
+        #[test]
+        fn a_file_manager_without_an_answer_and_a_missing_one_open_nothing() {
+            let (_root, folder) = made("Files");
+            let hangs = FileManager {
+                hangs: true,
+                ..FileManager::default()
+            };
+            assert!(!hangs.opens(&folder, HANGS / 6));
+            let (ours, theirs) = UnixStream::pair().expect("a pair of sockets");
+            drop(theirs);
+            assert!(!system::open_over(Builder::unix_stream(ours).p2p(), &folder, Instant::now() + SOON));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    mod macos {
+        use super::{Folders, Outcome, SOON, made, names, outcome, system};
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        #[test]
+        fn a_folder_that_macos_treats_as_a_program_or_a_package_is_refused_also_behind_a_link() {
+            for name in ["Files.app", "FILES.APP", "Files.bundle", "Files.rtfd"] {
+                let (root, folder) = made(name);
+                assert!(system::is_package(&folder), "{name}");
+                let link = root.path().join("Files");
+                std::os::unix::fs::symlink(&folder, &link).expect("a link");
+                let folders = Folders::start();
+                assert_eq!([outcome(&folders, &folder), outcome(&folders, &link)], [Outcome::Failed; 2], "{name}");
+            }
+        }
+
+        #[test]
+        fn a_folder_that_only_looks_unusual_is_no_package() {
+            for name in names().into_iter().chain(["Files.app.old", "dev.example.files", "app"]) {
+                let (_root, folder) = made(name);
+                assert!(!system::is_package(&folder), "{name}");
+            }
+        }
+
+        #[test]
+        fn an_opener_that_hangs_ends_at_its_limit_and_one_that_fails_opens_nothing() {
+            let started = Instant::now();
+            assert!(!system::ran(Command::new("/bin/sleep").arg("60"), started + Duration::from_millis(500)));
+            assert!(started.elapsed() < SOON / 2);
+            assert!(!system::ran(&mut Command::new("/usr/bin/false"), Instant::now() + SOON));
+            assert!(system::ran(&mut Command::new("/usr/bin/true"), Instant::now() + SOON));
+        }
+    }
+
+    #[cfg(windows)]
+    mod windows_shell {
+        use super::{Folders, Outcome, SOON, made, names, outcome, system};
+        use std::path::{Path, PathBuf};
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+        use windows::Win32::UI::Shell::SHGetPathFromIDListW;
+
+        fn shell_path(folder: &Path) -> PathBuf {
+            let path = folder.to_str().expect("a path in Unicode");
+            PathBuf::from(path.strip_prefix(r"\\?\").unwrap_or(path))
+        }
+
+        fn named(item: &system::Item) -> PathBuf {
+            let mut name = [0u16; 260];
+            assert!(unsafe { SHGetPathFromIDListW(item.0, &mut name) }.as_bool(), "the item has no path");
+            let length = name.iter().position(|unit| *unit == 0).unwrap_or(name.len());
+            PathBuf::from(String::from_utf16_lossy(&name[..length]))
+        }
+
+        #[test]
+        fn the_shell_gets_exactly_this_folder_whatever_its_name_and_its_neighbours() {
+            for name in names() {
+                let (_root, folder) = made(name);
+                let folder = shell_path(&folder);
+                std::fs::write(folder.with_file_name(format!("{name}.exe")), "").expect("a neighbour");
+                let item = system::item(&folder).unwrap_or_else(|error| panic!("{name}: {error}"));
+                assert_eq!(named(&item), folder);
+            }
+        }
+
+        fn powershell(script: &str, folder: &Path) -> String {
+            let output = Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                .env("OWNMCP_TEST_FOLDER", folder)
+                .output()
+                .expect("PowerShell runs");
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        }
+
+        #[test]
+        fn explorer_shows_the_folder_in_a_window() {
+            if std::env::var_os("CI").is_none() {
+                return;
+            }
+            let (_root, folder) = made("Files, 100% new & a");
+            let folder = shell_path(&folder);
+            assert_eq!(outcome(&Folders::start(), &folder), Outcome::Opened);
+            let deadline = Instant::now() + SOON;
+            let script = "$found = @((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $env:OWNMCP_TEST_FOLDER }); $found | ForEach-Object { $_.Quit() }; $found.Count";
+            while powershell(script, &folder) != "1" {
+                assert!(Instant::now() < deadline, "no window shows the folder");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+}

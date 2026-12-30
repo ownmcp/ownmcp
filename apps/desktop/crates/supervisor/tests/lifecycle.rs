@@ -60,6 +60,12 @@ impl ownmcp_control::Arrivals for Off {
     }
 }
 
+impl ownmcp_control::Folders for Off {
+    fn open_folder(&self, _: String, answer: Box<dyn FnOnce(ownmcp_control::generated::FolderOpenResultResult) + Send>) {
+        answer(ownmcp_control::generated::FolderOpenResultResult::Failed);
+    }
+}
+
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {

@@ -1,16 +1,18 @@
 use ownmcp_control::generated::{
     AccountInNeed, AccountsNeedCause, AccountsNeedParams, AccountsNeedResult, AssistantArrivedCause, AssistantArrivedParams, AssistantArrivedResult,
-    AutostartSetCause, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowParams, AutostartShowResult,
+    AutostartSetCause, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowParams, AutostartShowResult, FolderOpenCause, FolderOpenParams,
+    FolderOpenResult, FolderOpenResultResult,
 };
 use ownmcp_control::generated::{
     RegistryRefreshCause, RegistryRefreshParams, RegistryRefreshResult, RegistryShowCause, RegistryShowParams, RegistryShowResult, RegistryState,
 };
-use ownmcp_control::{Arrivals, Autostart, Needs, Registry, answer};
+use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::io::Write;
+use std::sync::mpsc::channel;
 
 #[derive(Default)]
 struct Entry {
@@ -24,7 +26,12 @@ struct Entry {
     refreshes: Cell<usize>,
     needs: RefCell<Vec<Value>>,
     arrivals: RefCell<Vec<Value>>,
+    folder: Option<FolderOpenResultResult>,
+    folders: RefCell<Vec<String>>,
+    waiting: RefCell<Vec<FolderAnswer>>,
 }
+
+type FolderAnswer = Box<dyn FnOnce(FolderOpenResultResult) + Send>;
 
 impl Autostart for Entry {
     fn enabled(&self) -> Result<bool, String> {
@@ -79,9 +86,25 @@ impl Arrivals for Entry {
     }
 }
 
+impl Folders for Entry {
+    fn open_folder(&self, folder: String, answer: FolderAnswer) {
+        self.folders.borrow_mut().push(folder);
+        match self.folder {
+            Some(result) => answer(result),
+            None => self.waiting.borrow_mut().push(answer),
+        }
+    }
+}
+
 impl Entry {
     fn dispatches(&self) -> usize {
-        self.reads.get() + self.writes.borrow().len() + self.shows.get() + self.refreshes.get() + self.needs.borrow().len() + self.arrivals.borrow().len()
+        self.reads.get()
+            + self.writes.borrow().len()
+            + self.shows.get()
+            + self.refreshes.get()
+            + self.needs.borrow().len()
+            + self.arrivals.borrow().len()
+            + self.folders.borrow().len()
     }
 }
 
@@ -91,6 +114,7 @@ struct Shell {
     refused: Option<String>,
     unreadable: Option<String>,
     registry: Option<RegistryState>,
+    folder: Option<FolderOpenResultResult>,
 }
 
 #[derive(Deserialize)]
@@ -132,6 +156,12 @@ fn cases() -> Cases {
     serde_json::from_str(include_str!("../../../../../packages/actions/control.cases.json")).expect("control.cases.json holds the cases")
 }
 
+fn answer(input: &str, entry: &Entry) -> Option<String> {
+    let (sender, late) = channel();
+    let now = ownmcp_control::answer(input, entry, move |line| sender.send(line).expect("the test reads the answer"));
+    now.or_else(|| late.try_recv().ok())
+}
+
 fn reply(input: &str, entry: &Entry) -> Value {
     serde_json::from_str(&answer(input, entry).expect("the shell answers")).expect("the reply is JSON")
 }
@@ -153,7 +183,10 @@ fn refusal(id: Value, code: i32) -> Value {
 #[test]
 fn the_shell_dispatches_exactly_the_parameters_that_its_draft_7_roots_admit() {
     for case in cases().admission {
-        let entry = Entry::default();
+        let entry = Entry {
+            folder: Some(FolderOpenResultResult::Opened),
+            ..Entry::default()
+        };
         let answered = reply(&request(&case.method, &case.params, json!(7)), &entry);
         let written = match (case.admitted, case.method.as_str()) {
             (true, "autostart.set") => vec![case.params["enabled"].as_bool().expect("an admitted write names enabled")],
@@ -173,7 +206,8 @@ fn the_shell_dispatches_exactly_the_parameters_that_its_draft_7_roots_admit() {
                 entry.shows.get(),
                 entry.refreshes.get(),
                 entry.needs.borrow().clone(),
-                entry.arrivals.borrow().clone()
+                entry.arrivals.borrow().clone(),
+                entry.folders.borrow().clone()
             ),
             (
                 admitted(&["autostart.show", "autostart.set"]),
@@ -181,7 +215,8 @@ fn the_shell_dispatches_exactly_the_parameters_that_its_draft_7_roots_admit() {
                 admitted(&["registry.show", "registry.refresh"]),
                 admitted(&["registry.refresh"]),
                 vec![case.params.clone(); admitted(&["accounts.need"])],
-                vec![case.params.clone(); admitted(&["assistant.arrived"])]
+                vec![case.params.clone(); admitted(&["assistant.arrived"])],
+                vec![case.params["folder"].as_str().unwrap_or_default().to_owned(); admitted(&["folder.open"])]
             ),
             "{} {}",
             case.method,
@@ -198,6 +233,7 @@ fn the_shell_emits_the_recorded_result_or_cause_under_the_request_id() {
             refusal: case.shell.refused,
             unreadable: case.shell.unreadable,
             registry: case.shell.registry,
+            folder: case.shell.folder,
             ..Entry::default()
         };
         let expected = match (case.result, case.cause) {
@@ -305,6 +341,19 @@ fn a_write_applies_once_and_returns_the_setting_that_holds() {
     assert_eq!(*entry.writes.borrow(), vec![true]);
 }
 
+#[test]
+fn a_folder_gets_its_answer_under_the_request_id_once_the_shell_has_one() {
+    let entry = Entry::default();
+    let (sender, late) = channel();
+    let input = request("folder.open", &json!({ "folder": "/Users/a/Files" }), json!("11"));
+    let now = ownmcp_control::answer(&input, &entry, move |line| sender.send(line).expect("the test reads the answer"));
+    assert_eq!((now, late.try_recv().ok()), (None, None));
+    let answer = entry.waiting.borrow_mut().pop().expect("the shell got the folder");
+    answer(FolderOpenResultResult::Unreachable);
+    let line: Value = serde_json::from_str(&late.try_recv().expect("the late answer")).expect("the answer is JSON");
+    assert_eq!(line, json!({ "jsonrpc": "2.0", "id": "11", "result": { "result": "unreachable" } }));
+}
+
 fn differs<'a, T: DeserializeOwned>(root: &str, cases: impl IntoIterator<Item = (&'a Value, bool)>) -> Vec<String> {
     cases
         .into_iter()
@@ -347,6 +396,7 @@ fn the_generated_module_reports_where_its_raw_decode_differs_from_the_draft_7_ro
     } = cases();
     let (show, set) = ("autostart.show", "autostart.set");
     let (state, refresh, need, arrived) = ("registry.show", "registry.refresh", "accounts.need", "assistant.arrived");
+    let folder = "folder.open";
     let differences = [
         differs::<AutostartShowParams>("AutostartShowParams", inputs(&admission, show)),
         differs::<AutostartSetParams>("AutostartSetParams", inputs(&admission, set)),
@@ -372,6 +422,9 @@ fn the_generated_module_reports_where_its_raw_decode_differs_from_the_draft_7_ro
         differs::<AssistantArrivedParams>("AssistantArrivedParams", inputs(&admission, arrived)),
         differs::<AssistantArrivedResult>("AssistantArrivedResult", results(&replies, arrived).chain(each(&malformed.result, false))),
         differs::<AssistantArrivedCause>("AssistantArrivedCause", each(&malformed.cause, false).chain(each(&accepted.cause, true))),
+        differs::<FolderOpenParams>("FolderOpenParams", inputs(&admission, folder)),
+        differs::<FolderOpenResult>("FolderOpenResult", results(&replies, folder).chain(each(&malformed.result, false))),
+        differs::<FolderOpenCause>("FolderOpenCause", each(&malformed.cause, false).chain(each(&accepted.cause, true))),
     ]
     .concat();
     let mut diagnostic = std::io::stderr().lock();

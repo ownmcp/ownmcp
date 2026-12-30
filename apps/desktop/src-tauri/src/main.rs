@@ -16,6 +16,7 @@ mod claude;
 mod drill;
 #[cfg(windows)]
 mod explorer;
+mod folder;
 mod links;
 mod need;
 #[cfg(target_os = "linux")]
@@ -34,8 +35,8 @@ use bridge::Bridge;
 #[cfg(target_os = "macos")]
 use center::ask;
 use links::{Delivery, Links, Place};
-use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, RegistryState};
-use ownmcp_control::{Arrivals, Autostart, Needs, Registry};
+use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, FolderOpenResultResult, RegistryState};
+use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry};
 use ownmcp_supervisor::{Engine, Phase, RestartRefused, Retirement, Status, Supervisor, Timing};
 use std::collections::HashMap;
 use std::io::Write;
@@ -100,6 +101,12 @@ impl Needs for Shell {
 impl Arrivals for Shell {
     fn arrived(&self, assistant: AssistantArrivedParams) -> bool {
         take_arrival(&self.app, assistant)
+    }
+}
+
+impl Folders for Shell {
+    fn open_folder(&self, folder: String, answer: Box<dyn FnOnce(FolderOpenResultResult) + Send>) {
+        self.app.state::<folder::Folders>().open(folder.into(), answer);
     }
 }
 
@@ -1338,6 +1345,7 @@ fn main() {
         .manage(Links::default())
         .manage(need::Held::default())
         .manage(need::Question::default())
+        .manage(folder::Folders::start())
         .manage(Shown::default())
         .manage(Bridge::default())
         .manage(Front(Box::new(may_come_to_front)))
