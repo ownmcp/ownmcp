@@ -5,14 +5,14 @@ import { type CatalogError, isToolResultError, type ToolResultError } from "@own
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import type { RouteShown } from "@ownmcp.dev/contracts/tailscale";
 import type { JsonObject, ToolDefinition } from "@ownmcp.dev/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
+import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { type Connected, type Disconnected, type LeftReason, type LocalDefinition, localClients, type ManagedReason, type OtherEntry, type Undone } from "@ownmcp.dev/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp.dev/core/attempt";
 import { grantDenied } from "@ownmcp.dev/core/grant";
-import { accountEffective, connectAccount, deleteAccountData, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
+import { accountEffective, accountWithFiles, connectAccount, deleteAccountData, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
 import { accountsRead, inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { deleteCaptures } from "./capture-actions.ts";
@@ -423,6 +423,9 @@ const handlers = {
       endedOrFailed(({ state, classes }) => ({ kind: "returned" as const, state, held: classes.flatMap(({ name, result }) => (result === "held" ? [name] : [])) })),
       (outcome) => ({ action: "account delete-data", target: request.account, asked: request.classes, outcome }),
     ),
+  "account files": ({ account }) => accountWithFiles(account),
+  "account open-folder": ({ account }) => accountWithFiles(account),
+  "account delete": ({ account }) => accountWithFiles(account),
   "capture delete": (request) =>
     request.account === undefined && request.site === undefined
       ? deleteCaptures(request)
@@ -548,6 +551,9 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "account disconnect": toolOf(accountDisconnect, handlers["account disconnect"]),
   "account connect": toolOf(accountConnect, handlers["account connect"]),
   "account delete-data": toolOf(accountDeleteData, handlers["account delete-data"]),
+  "account files": toolOf(accountFiles, handlers["account files"]),
+  "account open-folder": toolOf(accountOpenFolder, handlers["account open-folder"]),
+  "account delete": toolOf(accountDelete, handlers["account delete"]),
   "capture delete": toolOf(captureDelete, handlers["capture delete"]),
   "integration list": toolOf(integrationList, handlers["integration list"]),
   "integration refresh": toolOf(integrationRefresh, handlers["integration refresh"]),
