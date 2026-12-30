@@ -15,6 +15,8 @@ export const interfaceMajor = 1;
 
 const redirectsFollowed = 20;
 
+const redirectStatuses = [301, 302, 303, 307, 308];
+
 const ownedByTheEngine = /^(?:host|content-length|transfer-encoding|connection|upgrade|expect|te|trailer|sec-websocket-.*)$/iu;
 
 const headersOf = (given: ConstructorParameters<typeof Headers>[0], host: string) => {
@@ -49,7 +51,9 @@ const networkOver = ({ capabilities }: Bridge, reach: Reach, site: SiteAddress |
       const url = pass(method, address);
       const response = await fetch(reach(url), { method, headers: headersOf(request.headers, url.host), redirect: "manual", signal: request.signal, ...(body === undefined ? {} : { body }) });
       const location = response.headers.get("location");
-      if (response.status < 300 || response.status > 399 || location === null || request.redirect === "manual") return response;
+      if (!redirectStatuses.includes(response.status) || request.redirect === "manual") return response;
+      if (request.redirect === "error") throw new TypeError("the answer is a redirect");
+      if (location === null) return response;
       const next = new URL(location, url);
       if (next.origin !== url.origin || followed === redirectsFollowed) return response;
       if (response.status === 303 || (method === "POST" && response.status < 303)) [method, body] = ["GET", undefined];

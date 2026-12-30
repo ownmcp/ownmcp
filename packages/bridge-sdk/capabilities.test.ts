@@ -222,6 +222,22 @@ describe("defineBridge", () => {
     expect(() => defineBridge({ ...parts, capabilities: chat, checkSite })).toThrow("A bridge whose site is fixed has no checkSite.");
   });
 
+  const changes: NonNullable<Bridge["state"]> = { migrate: (_, held) => held, opens: () => true };
+  const formats = (reads: ReadonlyArray<number>, ...migrations: ReadonlyArray<{ readonly from: number; readonly to: number }>) => ({ ...chat, state: { reads, writes: 2, migrations } });
+  const step = { from: 1, to: 2 };
+
+  test("asks for state exactly when the file names migrations", () => {
+    expect(defineBridge({ ...parts, capabilities: formats([1, 2], step), state: changes }).state).toBe(changes);
+    expect(defineBridge({ ...parts, capabilities: formats([2]) }).state).toBeUndefined();
+    expect(() => defineBridge({ ...parts, capabilities: formats([1, 2], step) })).toThrow("A bridge with migrations has state.");
+    expect(() => defineBridge({ ...parts, capabilities: formats([2]), state: changes })).toThrow("A bridge without migrations has no state.");
+  });
+
+  test("refuses a readable format without a path to the written one", () => {
+    expect(() => defineBridge({ ...parts, capabilities: formats([1, 2]) })).toThrow("The format 1 has no path to the format 2, which the bridge writes.");
+    expect(() => defineBridge({ ...parts, capabilities: formats([1, 2, 3], step), state: changes })).toThrow("The format 3 has no path to the format 2, which the bridge writes.");
+  });
+
   test("refuses a file with a misspelled field", () => {
     expect(() => defineBridge({ ...parts, capabilities: { ...chat, accouts: "one" } })).toThrow("accouts");
   });

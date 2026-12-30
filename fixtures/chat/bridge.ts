@@ -6,6 +6,7 @@ import { type Alias, MessageId, OccurrenceId, PersonId, Position, type ProvenIde
 import { bounded, type Download, type DownloadRequest, DownloadStopped, type OutgoingFile } from "@ownmcp.dev/bridge-sdk/media";
 import { type Message, validMentions } from "@ownmcp.dev/bridge-sdk/message";
 import type { Posted, PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
+import type { HeldState, StateChanges } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Cause, DateTime, Deferred, Duration, Effect, Option, Queue, type Redacted, Redacted as Secret, Schema, type Scope, Stream } from "effect";
 import capabilities from "./capabilities.json";
 import { type Happening, type Mark, Sent } from "./happening.ts";
@@ -13,7 +14,9 @@ import { callOrigin, clientHeader, digestHeader, type Hello, namedAddress, Pushe
 
 const platform = capabilities.descriptor.platform;
 
-const Session = Schema.fromJsonString(Schema.Struct({ token: Schema.String, who: Schema.String }));
+const FirstSession = Schema.fromJsonString(Schema.Struct({ token: Schema.String, who: Schema.String }));
+
+const Session = Schema.fromJsonString(Schema.Struct({ token: Schema.String, person: Schema.String }));
 
 type Session = typeof Session.Type;
 
@@ -31,7 +34,17 @@ const covered = capabilities.reads.flatMap((read) => read.covered);
 
 const bytesOf = (session: Session) => new TextEncoder().encode(Schema.encodeSync(Session)(session));
 
-export const savedSession = (session: Session): ReadonlyMap<string, Uint8Array> => new Map([[sessionKey, bytesOf(session)]]);
+export const savedSession = (session: Session): HeldState => new Map([[sessionKey, bytesOf(session)]]);
+
+const sessionIn = <A>(schema: Schema.Codec<A, string>, held: HeldState) => Schema.decodeUnknownOption(schema)(new TextDecoder().decode(held.get(sessionKey)));
+
+const state: StateChanges = {
+  migrate: (_, held) => {
+    const { token, who } = Option.getOrThrow(sessionIn(FirstSession, held));
+    return new Map([...held, ...savedSession({ token, person: who })]);
+  },
+  opens: (held) => Option.isSome(sessionIn(Session, held)),
+};
 
 const instant = (at: string) => DateTime.makeUnsafe(at);
 
@@ -89,7 +102,7 @@ const signIn = (host: Host, attempt: SignIn): Effect.Effect<ProvenIdentity, Brid
           return yield* failure("signIn", new ChatError.Unauthenticated({ detail: happening.why }));
         case "SignedIn": {
           const { space, who, name, token } = happening;
-          yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token, who }), remove: [renewalKey], result: undefined }));
+          yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token, person: who }), remove: [renewalKey], result: undefined }));
           yield* send({ took: number });
           return { authority: space, subject: who, ...(name === undefined ? {} : { displayName: name }) };
         }
@@ -232,8 +245,8 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     const session = Option.getOrUndefined(yield* saved(host));
     if (session === undefined) return yield* failure("connect", new ChatError.Unauthenticated({}));
     let { token } = session;
-    const { who } = session;
-    const known: Known = { host, mine: new Set([who]) };
+    const { person } = session;
+    const known: Known = { host, mine: new Set([person]) };
     let isUp = true;
     const held = checkpoints.find((checkpoint) => checkpoint.scope === "account");
     let after = held === undefined ? null : { numbering: held.epoch, place: held.value };
@@ -257,7 +270,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       if (isMarked) return;
       const answer = yield* Effect.option(read("renew", Schema.Struct({ token: Schema.String }), "/renew", { token }));
       if (Option.isNone(answer)) return;
-      yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token: answer.value.token, who }), remove: [renewalKey], result: undefined }));
+      yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token: answer.value.token, person }), remove: [renewalKey], result: undefined }));
       token = answer.value.token;
     });
 
@@ -397,4 +410,4 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     };
   });
 
-export const chatBridge: Bridge = defineBridge({ capabilities, signIn, connect });
+export const chatBridge: Bridge = defineBridge({ capabilities, signIn, connect, state });

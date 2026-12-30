@@ -14,6 +14,13 @@ export const StateFormats = Schema.Struct({ reads: Schema.NonEmptyArray(StateVer
 
 export type StateFormats = typeof StateFormats.Type;
 
+export type HeldState = ReadonlyMap<string, Uint8Array>;
+
+export interface StateChanges {
+  readonly migrate: (step: StateMigration, held: HeldState) => HeldState;
+  readonly opens: (held: HeldState) => boolean;
+}
+
 export class UndeclaredFormat extends Schema.TaggedError<UndeclaredFormat>()("UndeclaredFormat", { found: Schema.Int, supported: Schema.Array(StateVersion) }) {}
 
 const shortest = (migrations: ReadonlyArray<StateMigration>, found: StateVersion, target: StateVersion) => {
@@ -34,7 +41,6 @@ const shortest = (migrations: ReadonlyArray<StateMigration>, found: StateVersion
 };
 
 export const migrationPath = ({ reads, writes, migrations }: StateFormats, found: number): Result.Result<ReadonlyArray<StateMigration>, UndeclaredFormat> => {
-  const path = shortest(migrations, found, writes);
-  if (path !== undefined) return Result.succeed(path);
-  return reads.includes(found) ? Result.succeed([]) : Result.fail(new UndeclaredFormat({ found, supported: reads }));
+  const path = reads.includes(found) ? shortest(migrations, found, writes) : undefined;
+  return path === undefined ? Result.fail(new UndeclaredFormat({ found, supported: reads })) : Result.succeed(path);
 };
