@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
-import { Deferred, Duration, Effect, Fiber, Option, Queue, Schedule, type Schema, Stream } from "effect";
+import { Deferred, Duration, Effect, Fiber, Option, Queue, Schedule, Schema, Stream } from "effect";
 import { type Answered, digestOf, type Downloaded, type Engine, type HeldPart, isOffered, type Refused } from "../apps/engine/test/bridge/harness.ts";
 import type { Sample, SentFile, Stage, Write } from "../fixtures/chat/case.ts";
 import type { Capabilities, ChatOperation } from "../packages/bridge-sdk/capabilities.ts";
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
-import { FileStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
+import { BridgeAttachment, FileStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 
 export interface Judged {
@@ -54,12 +54,16 @@ export const lateAfter = (longest: Duration.Duration) => `no answer came within 
 
 export const held = ({ stage }: Asked, letters: string, more: { readonly version?: string; readonly sends?: number; readonly unstated?: true; readonly stalls?: true } = {}) => stage.play({ _tag: "FileHeld", id: file.id, host: "media-invented-1", content: contentOf(letters), version: "version-1", ...more });
 
-const givenIds = new WeakMap<Engine, string>();
+type Given = Pick<BridgeAttachment, "id" | "locator">;
 
-const idsIn = (value: Schema.Json): ReadonlyArray<string> => {
-  if (Array.isArray(value)) return value.flatMap(idsIn);
+const given = new WeakMap<Engine, Given>();
+
+const readGiven = Schema.decodeUnknownOption(BridgeAttachment);
+
+const givenIn = (value: Schema.Json): ReadonlyArray<Given> => {
+  if (Array.isArray(value)) return value.flatMap(givenIn);
   if (typeof value !== "object" || value === null) return [];
-  return Object.entries(value).flatMap(([key, held]) => (key === "attachments" && Array.isArray(held) ? held.flatMap((file) => (typeof file === "object" && file !== null && "id" in file && typeof file["id"] === "string" ? [file["id"]] : [])) : idsIn(held)));
+  return Object.entries(value).flatMap(([key, held]) => (key === "attachments" && Array.isArray(held) ? held.flatMap((one) => Option.toArray(readGiven(one))) : givenIn(held)));
 };
 
 export const shared = ({ engine, stage, sample, longest }: Asked) =>
@@ -67,19 +71,19 @@ export const shared = ({ engine, stage, sample, longest }: Asked) =>
     const { chat, person, one } = sample;
     yield* stage.play({ _tag: "MessageSent", message: { chat, id: one.id, at: one.at, from: person, mine: false, text: "The invented file", files: [{ ...file }] } });
     const arrived = yield* Queue.take(engine.events).pipe(
-      Effect.map((seen) => ("json" in seen ? idsIn(seen.json)[0] : undefined)),
-      Effect.repeat({ until: (id) => id !== undefined }),
+      Effect.map((seen) => ("json" in seen ? givenIn(seen.json)[0] : undefined)),
+      Effect.repeat({ until: (found) => found !== undefined }),
       Effect.timeoutOption(longest),
     );
-    const id = Option.getOrUndefined(arrived);
-    if (id === undefined) return [`the message with the file: ${lateAfter(longest)}`];
-    givenIds.set(engine, id);
+    const found = Option.getOrUndefined(arrived);
+    if (found === undefined) return [`the message with the file: ${lateAfter(longest)}`];
+    given.set(engine, { id: found.id, ...(found.locator === undefined ? {} : { locator: found.locator }) });
     return [];
   });
 
 export const fetched = ({ engine, sample, longest }: Asked, part?: HeldPart, { size, maxBytes = partBytes * changed.length }: { readonly size?: number; readonly maxBytes?: number } = {}): Effect.Effect<Downloaded> => {
   const source = { thread: engine.address(sample.chat), messageId: MessageId.make(sample.one.id) };
-  return engine.fetchFile({ source, attachment: { ...file, id: givenIds.get(engine) ?? file.id, ...(size === undefined ? {} : { size }) }, maxBytes }, part).pipe(Effect.timeoutOption(longest), Effect.map(Option.getOrElse((): Downloaded => ({ refused: lateAfter(longest) }))));
+  return engine.fetchFile({ source, attachment: { ...file, ...given.get(engine), ...(size === undefined ? {} : { size }) }, maxBytes }, part).pipe(Effect.timeoutOption(longest), Effect.map(Option.getOrElse((): Downloaded => ({ refused: lateAfter(longest) }))));
 };
 
 export const said = (seen: Exclude<Downloaded, { readonly arrival: unknown }>) => ("malformed" in seen ? seen.malformed : [seen.refused, seen.detail].filter((part) => part !== undefined).join(" "));
