@@ -34,6 +34,7 @@ import { probeUnicode } from "./probe-unicode.ts";
 import { probeTime } from "./probe-time.ts";
 import { doctor } from "./doctor.ts";
 import { EngineFenced, UsageError } from "./errors.ts";
+import { layerFeeds } from "./events/feed.ts";
 import { engineFence, fenceIn } from "./fence-file.ts";
 import { homeFolders } from "./home-folder.ts";
 import { DesktopApp } from "./launch.ts";
@@ -41,6 +42,7 @@ import { layerChromeLease } from "./lease.ts";
 import { lineOf } from "./log.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
 import { type FenceStore, layerPlatform } from "./platform.ts";
+import { layerGrantAuthority } from "./policy.ts";
 import { layerProfiles } from "./profiles.ts";
 import { layerNeeds } from "./need.ts";
 import { layerSavedAccounts } from "./saved-accounts.ts";
@@ -155,7 +157,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
   });
 
 export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followRegistry) =>
-  Layer.mergeAll(layerActions, layerPlatformDispatcher, layerNeeds, layerArrivals).pipe(
+  Layer.mergeAll(layerActions, layerPlatformDispatcher, layerNeeds, layerArrivals, layerFeeds(installation).pipe(Layer.provide(layerGrantAuthority))).pipe(
     Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json")))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
