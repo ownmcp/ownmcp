@@ -1529,14 +1529,20 @@ describe("the folder of an account that is deleted with its files", () => {
     expect(removed).toBe(0);
   });
 
-  test("is held while an older copy lies in the place of the disk, and goes once the disk is back", async () => {
+  test.each([
+    ["on the disk below", false],
+    ["on another disk whose root has the same number", true],
+  ])("is held while a copy lies in the place of the disk, %s, and goes once the disk is back", async (_, isNumbered) => {
     const { root, folder } = await filled();
-    const { media } = mirrorLayout(root);
+    const media = realpathSync(mirrorLayout(root).media);
+    const { ino } = nodeHost.lstat(media);
+    const lstat: typeof nodeHost.lstat = (file) => Object.assign(nodeHost.lstat(file), isNumbered && file === media ? { ino } : {});
     const before = placed(root).names;
-    const observed = await using(root, ({ files, fence }) =>
+    const swapped = ({ files, fence }: OpenedFiles) =>
       Effect.gen(function* () {
         renameSync(media, `${media}-away`);
-        cpSync(`${media}-away`, media, { recursive: true });
+        mkdirSync(path.join(media, "a"), { recursive: true });
+        for (const name of readdirSync(path.join(`${media}-away`, "a"))) cpSync(path.join(`${media}-away`, "a", name), path.join(media, "a", name), { recursive: true });
         const error = yield* Effect.flip(files.erase("a"));
         const copy = placed(root).names;
         rmSync(media, { recursive: true });
@@ -1544,9 +1550,23 @@ describe("the folder of an account that is deleted with its files", () => {
         const back = placed(root).names;
         const records = (yield* fence.files).length;
         return { error, copy, back, records, removed: yield* files.erase("a"), left: readdirSync(folder) };
+      });
+    const observed = await using(root, swapped, { host: { lstat } });
+    expect(observed).toMatchObject({ error: { _tag: "FilesHeld", open: { _tag: "Folder", folder } }, copy: before, back: before, records: 2, removed: 5, left: [] });
+  });
+
+  test("goes after a person deleted it by hand and the next file made it again", async () => {
+    const root = scratch();
+    const folder = accountFolder(root);
+    mkdirSync(folder, { recursive: true });
+    const observed = await using(root, ({ files }) =>
+      Effect.gen(function* () {
+        rmSync(folder, { recursive: true });
+        yield* files.finished(wanted(serving(photo).open, { source: attachment("3"), name: "third.png" }));
+        return { removed: yield* files.erase("a"), left: readdirSync(folder) };
       }),
     );
-    expect(observed).toMatchObject({ error: { _tag: "FilesHeld", open: { _tag: "Folder", folder } }, copy: before, back: before, records: 2, removed: 5, left: [] });
+    expect(observed).toEqual({ removed: 1, left: [] });
   });
 
   test("goes after its disk came back with another device number", async () => {

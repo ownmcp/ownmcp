@@ -147,7 +147,7 @@ const referenceOf = ({ id, path: file, type, size, state, sha256 }: FileRow): Fi
 
 const keyOf = (account: string, source: FileSource) => JSON.stringify([account, ...Object.entries(source).toSorted(([left], [right]) => left.localeCompare(right))]);
 
-const makePlaces = (media: string, lstat: Host["lstat"], seen: Map<string, Pick<BigIntStats, "dev" | "ino">>) => {
+const makePlaces = (media: string, lstat: Host["lstat"], seen: Map<string, Pick<BigIntStats, "dev" | "ino" | "birthtimeNs">>) => {
   const statOf = (file: string) => {
     try {
       return lstat(file);
@@ -196,7 +196,8 @@ const makePlaces = (media: string, lstat: Host["lstat"], seen: Map<string, Pick<
     const folder = path.join(rootFolder(), account);
     if (path.dirname(folder) !== root || path.basename(folder) !== account) throw new FileRefused({ reason: "held" });
     if (!isReal(folder)) return undefined;
-    if (!seen.has(account)) seen.set(account, home());
+    const { dev, ino } = home();
+    if (!seen.has(account)) seen.set(account, { dev, ino, birthtimeNs: statOf(folder)?.birthtimeNs ?? 0n });
     isReal(path.join(folder, parts));
     return folder;
   };
@@ -211,6 +212,7 @@ const makePlaces = (media: string, lstat: Host["lstat"], seen: Map<string, Pick<
     const known = folderOf(account);
     const folder = path.join(rootFolder(), account);
     for (const wanted of known === undefined ? [folder, path.join(folder, parts)] : [path.join(folder, parts)]) if (mkdirSync(wanted, privateFolder) !== undefined) syncedDirectory(path.dirname(wanted));
+    if (known === undefined) seen.delete(account);
     folderOf(account);
   };
 
@@ -643,7 +645,8 @@ export const makeFiles = (options: FilesOptions) =>
         const isElsewhere = [before, after].some(({ dev, ino }) => ino !== known.ino || (folder === undefined && dev !== known.dev));
         if (isElsewhere) return yield* new FileRefused({ reason: "unavailable" });
         if (folder === undefined) return 0;
-        const device = yield* io(() => at.statOf(folder)?.dev);
+        const { dev: device, birthtimeNs } = (yield* io(() => at.statOf(folder))) ?? {};
+        if (birthtimeNs !== known.birthtimeNs) return yield* new FileRefused({ reason: "unavailable" });
         const left: Array<{ readonly file: string; readonly bytes: number; readonly cause: ClassHeld["cause"] }> = [];
         let mounted: string | undefined;
         let count = 0;
