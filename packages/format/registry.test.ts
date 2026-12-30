@@ -142,6 +142,7 @@ describe("answerDigest", () => {
     ["the name of a tuple", requesting({ query: [{ name: "variables", tuple: { locale: "en" } }] }), requesting({ query: [{ name: "features", tuple: { locale: "en" } }] })],
     ["the projection", projecting(titled), projecting({ ...titled, title: "#/conversation/messages/0/text" })],
     ["the rows that it names", reading({}), reading({ rows: [{ pointer: "#/messages", entity: "message" }] })],
+    ["the entity of its rows", reading({ rows: [{ pointer: "#/messages", entity: "message" }] }), reading({ rows: [{ pointer: "#/messages", entity: "conversation" }] })],
   ])("changes for a read that differs in %s", (_, first, second) => {
     expect(digestWith(second)).not.toBe(digestWith(first));
   });
