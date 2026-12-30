@@ -200,26 +200,26 @@ jobs:
               library=libownmcp-icu.dylib
               icu_library=Contents/Frameworks/libownmcp-icu.dylib
               icu_data=Contents/Resources/icudt79l.dat
-              overlay='{"bundle":{"macOS":{"files":{"Frameworks/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","Frameworks/libownmcp-icu.dylib":"native/libownmcp-icu.dylib","Resources/icudt79l.dat":"native/icudt79l.dat","MacOS/ownmcp":"native/ownmcp","MacOS/ownmcp-stdio":"native/ownmcp-stdio"}}}}' ;;
+              overlay='{"bundle":{"macOS":{"files":{"Frameworks/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","Frameworks/libownmcp-icu.dylib":"native/libownmcp-icu.dylib","Resources/icudt79l.dat":"native/icudt79l.dat","MacOS/ownmcp":"native/ownmcp","MacOS/ownmcp-stdio":"native/ownmcp-stdio","MacOS/ownmcp-native-host":"native/ownmcp-native-host"}}}}' ;;
             Windows)
               member=ownmcp-sqlcipher.node
               library=ownmcp-icu.dll
               icu_library=ownmcp-icu.dll
               icu_data=icudt79l.dat
-              overlay='{"bundle":{"resources":{"native/ownmcp-sqlcipher.node":"ownmcp-sqlcipher.node","native/ownmcp-icu.dll":"ownmcp-icu.dll","native/icudt79l.dat":"icudt79l.dat","native/ownmcp.exe":"ownmcp.exe","native/ownmcp-stdio.exe":"ownmcp-stdio.exe"}}}' ;;
+              overlay='{"bundle":{"resources":{"native/ownmcp-sqlcipher.node":"ownmcp-sqlcipher.node","native/ownmcp-icu.dll":"ownmcp-icu.dll","native/icudt79l.dat":"icudt79l.dat","native/ownmcp.exe":"ownmcp.exe","native/ownmcp-stdio.exe":"ownmcp-stdio.exe","native/ownmcp-native-host.exe":"ownmcp-native-host.exe"}}}' ;;
             Linux)
               member=usr/lib/ownmcp/ownmcp-sqlcipher.node
               library=libownmcp-icu.so
               icu_library=usr/lib/ownmcp/libownmcp-icu.so
               icu_data=usr/lib/ownmcp/icudt79l.dat
-              overlay='{"bundle":{"linux":{"deb":{"files":{"/usr/lib/ownmcp/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","/usr/lib/ownmcp/libownmcp-icu.so":"native/libownmcp-icu.so","/usr/lib/ownmcp/icudt79l.dat":"native/icudt79l.dat","/usr/bin/ownmcp":"native/ownmcp","/usr/bin/ownmcp-stdio":"native/ownmcp-stdio"}}}}}' ;;
+              overlay='{"bundle":{"linux":{"deb":{"files":{"/usr/lib/ownmcp/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","/usr/lib/ownmcp/libownmcp-icu.so":"native/libownmcp-icu.so","/usr/lib/ownmcp/icudt79l.dat":"native/icudt79l.dat","/usr/bin/ownmcp":"native/ownmcp","/usr/bin/ownmcp-stdio":"native/ownmcp-stdio","/usr/bin/ownmcp-native-host":"native/ownmcp-native-host"}}}}}' ;;
           esac
           mkdir -p apps/desktop/src-tauri/native
           cp packages/sqlcipher/build/*/sqlcipher.node apps/desktop/src-tauri/native/ownmcp-sqlcipher.node
           cp packages/icu/build/*-*/"$library" "apps/desktop/src-tauri/native/$library"
           cp packages/icu/build/assets/icudt79l.dat apps/desktop/src-tauri/native/icudt79l.dat
           suffix=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
-          for launcher in ownmcp ownmcp-stdio; do
+          for launcher in ownmcp ownmcp-stdio ownmcp-native-host; do
             cp "apps/engine/dist/$launcher$suffix" "apps/desktop/src-tauri/native/$launcher$suffix"
           done
           echo "$overlay" > "$RUNNER_TEMP/native.json"
@@ -294,13 +294,13 @@ jobs:
               hdiutil attach -readonly -nobrowse -mountpoint "$mount" dmg/*.dmg > /dev/null
               listing=$(cd "$mount" && find . -type f)
               hdiutil detach "$mount" > /dev/null
-              expected=('./OwnMCP.app/Contents/MacOS/ownmcp-desktop' './OwnMCP.app/Contents/MacOS/ownmcp-engine' './OwnMCP.app/Contents/MacOS/ownmcp' './OwnMCP.app/Contents/MacOS/ownmcp-stdio') ;;
+              expected=('./OwnMCP.app/Contents/MacOS/ownmcp-desktop' './OwnMCP.app/Contents/MacOS/ownmcp-engine' './OwnMCP.app/Contents/MacOS/ownmcp' './OwnMCP.app/Contents/MacOS/ownmcp-stdio' './OwnMCP.app/Contents/MacOS/ownmcp-native-host') ;;
             Windows)
               listing=$(7z l -slt nsis/*-setup.exe | tr -d '\r' | sed -n 's/^Path = //p')
-              expected=('ownmcp-desktop.exe' 'ownmcp-engine.exe' 'ownmcp.exe' 'ownmcp-stdio.exe') ;;
+              expected=('ownmcp-desktop.exe' 'ownmcp-engine.exe' 'ownmcp.exe' 'ownmcp-stdio.exe' 'ownmcp-native-host.exe') ;;
             Linux)
               listing=$(dpkg-deb --fsys-tarfile deb/*.deb | tar -t | sed 's|^\./||')
-              expected=('usr/bin/ownmcp-desktop' 'usr/bin/ownmcp-engine' 'usr/bin/ownmcp' 'usr/bin/ownmcp-stdio') ;;
+              expected=('usr/bin/ownmcp-desktop' 'usr/bin/ownmcp-engine' 'usr/bin/ownmcp' 'usr/bin/ownmcp-stdio' 'usr/bin/ownmcp-native-host') ;;
           esac
           grep -i 'ownmcp' <<< "$listing" || true
           for entry in "${expected[@]}"; do

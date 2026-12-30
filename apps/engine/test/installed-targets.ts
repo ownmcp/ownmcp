@@ -29,6 +29,7 @@ export type Target = {
   readonly engine: string;
   readonly command: string;
   readonly stdio: string;
+  readonly host: string;
   readonly repair: string;
   readonly guides: string;
   readonly addon: string;
@@ -93,6 +94,7 @@ const linux = async (bundle: string): Promise<Target> => {
     engine: "/usr/bin/ownmcp-engine",
     command: "/usr/bin/ownmcp",
     stdio: "/usr/bin/ownmcp-stdio",
+    host: "/usr/bin/ownmcp-native-host",
     repair: "/usr/lib/ownmcp/repair.txt",
     guides: "/usr/lib/ownmcp/guides",
     addon: "/usr/lib/ownmcp/ownmcp-sqlcipher.node",
@@ -132,9 +134,10 @@ const windows = async (bundle: string): Promise<Target> => {
   const shell = path.join(root, "ownmcp-desktop.exe");
   const command = path.join(root, "ownmcp.exe");
   const stdio = path.join(root, "ownmcp-stdio.exe");
+  const host = path.join(root, "ownmcp-native-host.exe");
   const repair = path.join(root, "repair.txt");
   const guidesFolder = path.join(root, "guides");
-  const payload = [shell, command, stdio, path.join(root, "ownmcp-engine.exe"), repair, ...guides.map(({ name }) => path.join(guidesFolder, name)), path.join(root, "uninstall.exe")];
+  const payload = [shell, command, stdio, host, path.join(root, "ownmcp-engine.exe"), repair, ...guides.map(({ name }) => path.join(guidesFolder, name)), path.join(root, "uninstall.exe")];
   const run_ = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
   const uninstall = async (...flags: readonly string[]) => {
     const ran = await run([path.join(root, "uninstall.exe"), "/S", ...flags], { timeoutMs: long });
@@ -152,6 +155,7 @@ const windows = async (bundle: string): Promise<Target> => {
     engine: path.join(root, "ownmcp-engine.exe"),
     command,
     stdio,
+    host,
     repair,
     guides: guidesFolder,
     addon: path.join(root, "ownmcp-sqlcipher.node"),
@@ -197,6 +201,7 @@ const macos = async (bundle: string): Promise<Target> => {
     engine: path.join(app, "Contents", "MacOS", "ownmcp-engine"),
     command: path.join(app, "Contents", "MacOS", "ownmcp"),
     stdio: path.join(app, "Contents", "MacOS", "ownmcp-stdio"),
+    host: path.join(app, "Contents", "MacOS", "ownmcp-native-host"),
     repair: path.join(app, "Contents", "Resources", "repair.txt"),
     guides: path.join(app, "Contents", "Resources", "guides"),
     addon: path.join(app, "Contents", "Frameworks", "ownmcp-sqlcipher.node"),

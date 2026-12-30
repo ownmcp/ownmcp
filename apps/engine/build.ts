@@ -23,7 +23,7 @@ export const engineOutfile = path.join(import.meta.dir, "dist", executable("ownm
 
 export const launcherRoot = path.join(import.meta.dir, "launcher");
 
-export const launchers = ["ownmcp", "ownmcp-stdio"] as const;
+export const launchers = ["ownmcp", "ownmcp-stdio", "ownmcp-native-host"] as const;
 
 export const buildLaunchers = async (directory = path.join(import.meta.dir, "dist")) => {
   const child = Bun.spawn(["cargo", "build", "--release", "--locked"], { cwd: launcherRoot, stdout: "pipe", stderr: "pipe" });

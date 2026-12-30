@@ -71,7 +71,7 @@ const removal = async (label: string, target: Target, seeded: Seeded, how: Remov
   const again = await target.install();
   await row(`${label}: the reinstall brings the payload back, and the per-user value and the Claude Code entry keep their bytes`, async () => {
     const lost = changed(seeded);
-    const missing = [...target.payload, target.shell, target.engine, target.command, target.stdio].filter((file) => !fs.existsSync(file));
+    const missing = [...target.payload, target.shell, target.engine, target.command, target.stdio, target.host].filter((file) => !fs.existsSync(file));
     return verdict(again.exitCode === 0 && missing.length === 0 && lost.length === 0, `reinstall ${shown(again)}, missing payload ${JSON.stringify(missing)}, changed or missing ${JSON.stringify(lost)}`);
   });
 };
