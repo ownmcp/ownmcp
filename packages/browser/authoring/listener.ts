@@ -71,7 +71,7 @@ const Removed = Schema.decodeUnknownOption(Schema.Struct({ frameId: Schema.Strin
 const Moved = Schema.decodeUnknownOption(Schema.Struct({ frameId: Schema.String, url: Schema.String }));
 const Loading = Schema.decodeUnknownOption(Schema.Struct({ frameId: Schema.String }));
 const Sent = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, loaderId: Schema.String, frameId: Schema.optionalKey(Schema.String) }));
-const Streams = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, type: Schema.Literal("EventSource") }));
+const Streams = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, type: Schema.Literals(["EventSource", "Media"]) }));
 const Ended = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
 const Answered = Schema.decodeUnknownOption(Schema.Struct({ response: Schema.Struct({ url: Schema.String, status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String) }) }));
 

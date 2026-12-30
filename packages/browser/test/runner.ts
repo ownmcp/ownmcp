@@ -979,6 +979,26 @@ describe("a tab between two calls in Chrome", () => {
     expect(seen).toEqual({ streaming: false, streamed: true, asked: false, answered: true, failed: true, isOpen: true });
   });
 
+  test("settles beside a sound that goes on loading", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk } = yield* at();
+        const sound = yield* site.stall("sound");
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            yield* page.evaluate(`window.sound = new Audio("/stalled/sound?as=sound&begun"); 1`);
+            yield* reaches("sound", sound);
+            const settled = yield* settles(act);
+            const isLoading = yield* page.evaluate("sound.networkState === HTMLMediaElement.NETWORK_LOADING");
+            yield* sound.release;
+            return { settled, isLoading };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ settled: true, isLoading: true });
+  });
+
   test("stays open for the script and for a request of a worker, and settles once the worker has ended, beside a shared worker and a service worker", async () => {
     const seen = await run(
       Effect.gen(function* () {

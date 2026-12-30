@@ -305,10 +305,11 @@ const stalledParts = {
   page: ["text/html; charset=utf-8", `<!doctype html><html lang="en"><head><title>Stalled</title></head><body><h1>Begun</h1>${" ".repeat(4096)}`, "<p>Ended</p></body></html>"],
   script: ["text/javascript", `/*${" ".repeat(4096)}*/`, "self.ended = true;"],
   events: ["text/event-stream", ": begun\n\n", "data: ended\n\n"],
+  sound: ["audio/wav", "RIFF", " "],
   text: ["text/plain", "begun", "ended"],
 } as const;
 
-const decodeStalled = Schema.decodeUnknownOption(Schema.Literals(["page", "script", "events", "text"]));
+const decodeStalled = Schema.decodeUnknownOption(Schema.Literals(["page", "script", "events", "sound", "text"]));
 
 const stalled = (state: State, request: HttpServerRequest.HttpServerRequest) =>
   Effect.gen(function* () {
