@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { client, field, type Get, GitHubError, readEvent, workflowText } from "./github.ts";
+import { client, field, type Get, GitHubError, isObject, type Post, readEvent, workflowText } from "./github.ts";
 import { inRepository, isTrain, type Members, readMembers } from "./train-merges.ts";
 
 export const repository = "ownmcp/ownmcp";
@@ -332,25 +332,36 @@ const treeOf = async (get: Get, repo: string, sha: string): Promise<Tree> => {
   );
 };
 
-const snapshotOf = async (get: Get, repo: string, tree: Tree, texts: Map<string, string>): Promise<Snapshot> => {
-  const snapshot = new Map<string, Blob>();
-  for (const [file, { mode, sha }] of tree) {
-    if (!isRelevant(file)) continue;
-    if (mode !== "100644" && mode !== "100755") {
-      snapshot.set(file, { mode, text: "" });
-      continue;
-    }
-    let text = texts.get(sha);
-    if (text === undefined) {
-      const content = field((await get(`repos/${repo}/git/blobs/${sha}`)).body, "content");
-      if (typeof content !== "string") throw new ChangelogError(`GitHub returned no content for ${file}.`);
-      text = Buffer.from(content, "base64").toString("utf8");
-      texts.set(sha, text);
-    }
-    snapshot.set(file, { mode, text });
-  }
-  return snapshot;
+const hasText = (file: string, mode: string): boolean => isRelevant(file) && (mode === "100644" || mode === "100755");
+
+const textOf = async (get: Get, repo: string, sha: string): Promise<string> => {
+  const content = field((await get(`repos/${repo}/git/blobs/${sha}`)).body, "content");
+  if (typeof content !== "string") throw new ChangelogError(`GitHub returned no content for the blob ${sha}.`);
+  return Buffer.from(content, "base64").toString("utf8");
 };
+
+export const textsPerRequest = 100;
+
+const textsOf = async ({ get, post, repo, trees }: { readonly get: Get; readonly post: Post; readonly repo: string; readonly trees: readonly Tree[] }): Promise<ReadonlyMap<string, string>> => {
+  const wanted = [...new Set(trees.flatMap((tree) => [...tree].flatMap(([file, { mode, sha }]) => (hasText(file, mode) ? [sha] : []))))];
+  const [owner, name] = repo.split("/");
+  const texts = new Map<string, string>();
+  for (let start = 0; start < wanted.length; start += textsPerRequest) {
+    const asked = wanted.slice(start, start + textsPerRequest).map((sha, index) => [`b${index}`, sha] as const);
+    const query = `query($owner: String!, $name: String!, ${asked.map(([key]) => `$${key}: GitObjectID!`).join(", ")}) { repository(owner: $owner, name: $name) { ${asked.map(([key]) => `${key}: object(oid: $${key}) { ... on Blob { text isTruncated } }`).join(" ")} } }`;
+    const answer = field(field(await post("graphql", { query, variables: { owner, name, ...Object.fromEntries(asked) } }), "data"), "repository");
+    if (!isObject(answer)) throw new ChangelogError("GitHub returned no texts for the fragments, manifests and changelogs.");
+    for (const [key, sha] of asked) {
+      const text = field(answer[key], "text");
+      const isWhole = typeof text === "string" && field(answer[key], "isTruncated") === false;
+      texts.set(sha, isWhole ? text : await textOf(get, repo, sha));
+    }
+  }
+  return texts;
+};
+
+const snapshotOf = (tree: Tree, texts: ReadonlyMap<string, string>): Snapshot =>
+  new Map([...tree].flatMap(([file, { mode, sha }]) => (isRelevant(file) ? [[file, { mode, text: hasText(file, mode) ? (texts.get(sha) ?? "") : "" }] as const] : [])));
 
 export type Wait = (milliseconds: number) => Promise<unknown>;
 export const mergeReads = 10;
@@ -380,16 +391,15 @@ const testMerge = async ({ get, repo, number, head, wait }: { readonly get: Get;
   }
 };
 
-export const loadPull = async ({ get, repo, number, head, wait = Bun.sleep }: { readonly get: Get; readonly repo: string; readonly number: number; readonly head: string; readonly wait?: Wait }): Promise<Pull & { readonly main: string; readonly merge: string }> => {
+export const loadPull = async ({ get, post, repo, number, head, wait = Bun.sleep }: { readonly get: Get; readonly post: Post; readonly repo: string; readonly number: number; readonly head: string; readonly wait?: Wait }): Promise<Pull & { readonly main: string; readonly merge: string }> => {
   const { title, main, merge } = await testMerge({ get, repo, number, head, wait });
   const before = await treeOf(get, repo, main);
   const after = await treeOf(get, repo, merge);
   const files = treeChanges(before, after);
   const changed = files.filter(({ path: file, status }) => status !== "D" && isRelevant(file)).length;
   if (changed > maxRelevantChanges) throw new ChangelogError(`This pull request changes ${changed} fragments, manifests or changelogs, and the limit is ${maxRelevantChanges}.`);
-  const texts = new Map<string, string>();
-  const base = await snapshotOf(get, repo, before, texts);
-  return { number, title, files, base, after: await snapshotOf(get, repo, after, texts), main, merge };
+  const texts = await textsOf({ get, post, repo, trees: [before, after] });
+  return { number, title, files, base: snapshotOf(before, texts), after: snapshotOf(after, texts), main, merge };
 };
 
 export const membersOnTrain = async ({ get, repo, pull, files, members }: { readonly get: Get; readonly repo: string; readonly pull: unknown; readonly files: readonly Change[]; readonly members: Members }): Promise<ReadonlySet<number>> => {
@@ -409,8 +419,8 @@ const checkCommand = async () => {
   const number = field(pull, "number");
   const head = shaOf(field(pull, "head"));
   if (typeof number !== "number" || typeof head !== "string") throw new ChangelogError("The event holds no pull request number and head.");
-  const { get } = client(token, root);
-  const loaded = await loadPull({ get, repo, number, head });
+  const { get, post } = client(token, root);
+  const loaded = await loadPull({ get, post, repo, number, head });
   const members = await inRepository((folder) => membersOnTrain({ get, repo, pull, files: loaded.files, members: readMembers(folder, `${server}/${repo}`, "main") }));
   const { errors, needed } = evaluate({ ...loaded, members });
   for (const error of errors) console.error(`::error::${workflowText(error)}`);
