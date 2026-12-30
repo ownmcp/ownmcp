@@ -19,7 +19,7 @@ struct Request {
 
 fn noted(log: &Path, text: &str) {
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
-        let _ = writeln!(file, "{} {text}", std::process::id());
+        let _ = file.write_all(format!("{} {text}\n", std::process::id()).as_bytes());
     }
 }
 

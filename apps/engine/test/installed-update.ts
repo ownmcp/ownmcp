@@ -217,7 +217,9 @@ const calledMeanwhile = async (target: Target, feed: ReturnType<typeof serve>) =
     const last = assistant(target);
     const answered = await reaches("The answer after the install", last.answered, minute);
     last.end();
-    return verdict(calls > 0 && answered && shells.length === 1 && shells[0]?.version === next, `${calls} starts, ${absent} times without a program, answered ${answered}, ${observed()}`);
+    const back = pages().some((shown) => shown.pid === successor()?.pid && settingsOf(next)(shown));
+    const wrong = pages().filter(({ page }) => page.words.some((words) => words.includes("did not install")));
+    return verdict(calls > 0 && answered && back && wrong.length === 0 && shells.length === 1 && shells[0]?.version === next, `back ${back}, ${wrong.length} times "did not install", ${calls} starts, ${absent} times without a program, answered ${answered}, ${observed()}`);
   });
 };
 

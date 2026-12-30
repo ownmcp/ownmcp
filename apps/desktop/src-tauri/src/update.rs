@@ -7,6 +7,7 @@ use ownmcp_trust::{Download, Selected, UpdaterKey};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -80,11 +81,7 @@ struct Attempt {
     stage: Stage,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct Attempts {
-    digest: String,
-    list: Vec<Attempt>,
-}
+type Attempts = BTreeMap<String, Vec<Attempt>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
@@ -113,6 +110,7 @@ pub trait Apply: Send + Sync {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     Unreachable,
+    Unlisted,
     Refused,
     Full,
 }
@@ -257,12 +255,11 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
             version: version.clone(),
             phase,
         };
-        let refused = |refusal| {
-            failed(match refusal {
-                Refusal::Unreachable => Phase::Download,
-                Refusal::Refused => Phase::Integrity,
-                Refusal::Full => Phase::Space,
-            })
+        let refused = |refusal| match refusal {
+            Refusal::Unlisted => Checked::Unanswered,
+            Refusal::Unreachable => failed(Phase::Download),
+            Refusal::Refused => failed(Phase::Integrity),
+            Refusal::Full => failed(Phase::Space),
         };
         if !self.host.unattended() {
             return match self.trust.select(&version, &file, &key, Download::Never).await {
@@ -304,7 +301,11 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
             return None;
         }
         let digest = fs::read_to_string(self.dir.join(DIGEST)).ok()?;
-        let failed = self.attempts(&digest).last().is_some_and(|last| last.stage != Stage::Accepted);
+        let failed = self.attempts(&digest).last().is_some_and(|last| match last.stage {
+            Stage::Accepted => false,
+            Stage::HandedOff => !Comeback::is_under_way(&self.dir, (self.clock)(), &self.installed.to_string()),
+            Stage::StopRefused | Stage::ApplyFailed => true,
+        });
         Some(Waiting { version, failed })
     }
 
@@ -386,7 +387,7 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         match self.trust.select(&cached.version, &file, &key, Download::Never).await {
             Ok(selected) if selected.sha256 == digest => {}
             Ok(_) => return Err(self.discarded(Applied::Changed)),
-            Err(Refusal::Refused) => return Err(self.discarded(Applied::Withdrawn)),
+            Err(Refusal::Refused | Refusal::Unlisted) => return Err(self.discarded(Applied::Withdrawn)),
             Err(Refusal::Unreachable | Refusal::Full) => return Err(Applied::Deferred),
         }
         if !self.host.unattended() {
@@ -404,25 +405,24 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
             automatic,
             stage: Stage::Accepted,
         });
-        let mut attempts = Attempts { digest: digest.clone(), list };
-        if self.record(&attempts).is_err() {
+        if self.record(digest, &list).is_err() {
             return Applied::Deferred;
         }
         let Some(held) = self.stop.stop() else {
-            attempts.list[last].stage = Stage::StopRefused;
-            let _ = self.record(&attempts);
+            list[last].stage = Stage::StopRefused;
+            let _ = self.record(digest, &list);
             return Applied::StopRefused;
         };
-        attempts.list[last].stage = Stage::HandedOff;
-        if self.record(&attempts).is_err() {
+        list[last].stage = Stage::HandedOff;
+        if self.record(digest, &list).is_err() {
             drop(held);
             return Applied::Deferred;
         }
         if self.apply.apply(update, bytes).is_ok() {
             return Applied::HandedOff;
         }
-        attempts.list[last].stage = Stage::ApplyFailed;
-        let _ = self.record(&attempts);
+        list[last].stage = Stage::ApplyFailed;
+        let _ = self.record(digest, &list);
         drop(held);
         Applied::ApplyFailed
     }
@@ -464,17 +464,21 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         let _ = synced(&self.dir);
     }
 
-    fn attempts(&self, digest: &str) -> Vec<Attempt> {
+    fn recorded(&self) -> Attempts {
         fs::read(self.dir.join(ATTEMPTS))
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Attempts>(&bytes).ok())
-            .filter(|attempts| attempts.digest == digest)
-            .map(|attempts| attempts.list)
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
     }
 
-    fn record(&self, attempts: &Attempts) -> io::Result<()> {
-        durable(&self.dir.join(ATTEMPTS), &serde_json::to_vec(attempts)?)
+    fn attempts(&self, digest: &str) -> Vec<Attempt> {
+        self.recorded().remove(digest).unwrap_or_default()
+    }
+
+    fn record(&self, digest: &str, list: &[Attempt]) -> io::Result<()> {
+        let mut recorded = self.recorded();
+        recorded.insert(digest.to_owned(), list.to_vec());
+        durable(&self.dir.join(ATTEMPTS), &serde_json::to_vec(&recorded)?)
     }
 }
 
@@ -505,6 +509,7 @@ impl Installer {
 impl Apply for Installer {
     fn apply(&self, update: &Update, bytes: &[u8]) -> tauri_plugin_updater::Result<()> {
         let comeback = Comeback {
+            from: self.app.package_info().version.to_string(),
             at: now_millis(),
             settings: true,
             ..Comeback::default()
@@ -533,6 +538,7 @@ struct AtStart {
 impl Apply for AtStart {
     fn apply(&self, update: &Update, bytes: &[u8]) -> tauri_plugin_updater::Result<()> {
         let comeback = Comeback {
+            from: self.installer.app.package_info().version.to_string(),
             at: now_millis(),
             hidden: self.hidden,
             settings: false,
@@ -666,7 +672,7 @@ pub fn durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 pub mod tests {
     use super::{ATTEMPTS, Attempts, BYTES, Build, Cause, Checked, Host, Parts, Phase, RELEASE, STALL, Stage, TARGET, Updates, Waiting};
-    use super::{Applied, Apply, Authorized, Refusal, Stop, Trust, configured, digest};
+    use super::{Applied, Apply, Authorized, Comeback, Refusal, Stop, Trust, configured, digest};
     use ownmcp_trust::{Download, Selected, StagedTarget, UpdaterKey};
     use semver::Version;
     use std::path::{Path, PathBuf};
@@ -823,7 +829,7 @@ pub mod tests {
         pubkey: Mutex<String>,
         withheld: Mutex<Option<Authorized>>,
         signed: Mutex<Vec<u8>>,
-        listed: AtomicBool,
+        listed: Arc<AtomicBool>,
         is_full: AtomicBool,
         downloads: AtomicU32,
     }
@@ -841,7 +847,7 @@ pub mod tests {
 
         async fn select(&self, _: &str, file: &str, _: &UpdaterKey, download: Download<'_>) -> Result<Selected, Refusal> {
             if !self.listed.load(Ordering::SeqCst) {
-                return Err(Refusal::Refused);
+                return Err(Refusal::Unlisted);
             }
             let signed = self.signed.lock().unwrap().clone();
             let sha256 = digest(&signed);
@@ -924,7 +930,7 @@ pub mod tests {
         std::fs::read(dir.join(ATTEMPTS))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Attempts>(&bytes).ok())
-            .map(|attempts| attempts.list.iter().map(|attempt| attempt.stage).collect())
+            .map(|attempts| attempts.values().flatten().map(|attempt| attempt.stage).collect())
             .unwrap_or_default()
     }
 
@@ -938,6 +944,7 @@ pub mod tests {
         pub dir: PathBuf,
         pub updates: Arc<Updates<Engine, Native, Mirror>>,
         pub hours: Arc<AtomicU64>,
+        pub listed: Arc<AtomicBool>,
         _folder: TempDir,
     }
 
@@ -974,6 +981,7 @@ pub mod tests {
         let dir = folder.path().to_path_buf();
         let engine = Engine { dir: dir.clone(), ..engine };
         let shipped: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let listed = Arc::new(AtomicBool::new(true));
         let trust = Mirror {
             feed: feed.clone(),
             dir: scratch(),
@@ -981,7 +989,7 @@ pub mod tests {
             pubkey: Mutex::new(shipped["plugins"]["updater"]["pubkey"].as_str().unwrap().into()),
             withheld: Mutex::new(None),
             signed: Mutex::new(PACKAGE.to_vec()),
-            listed: AtomicBool::new(true),
+            listed: listed.clone(),
             is_full: AtomicBool::new(false),
             downloads: AtomicU32::new(0),
         };
@@ -1003,6 +1011,7 @@ pub mod tests {
             dir,
             updates,
             hours,
+            listed,
             _folder: folder,
         }
     }
@@ -1094,7 +1103,7 @@ pub mod tests {
             let selected = (rig.check().await, rig.kept());
             assert_eq!(
                 (refused, selected, rig.feed.downloads.load(Ordering::SeqCst)),
-                ((broken(Phase::Integrity), false), (Checked::Ready { version: "0.1.1".into() }, true), 0)
+                ((Checked::Unanswered, false), (Checked::Ready { version: "0.1.1".into() }, true), 0)
             );
         });
     }
@@ -1404,6 +1413,37 @@ pub mod tests {
     }
 
     #[test]
+    fn a_package_that_comes_back_after_another_one_gets_no_further_attempts() {
+        tauri::async_runtime::block_on(async {
+            let failing = Native {
+                fail: true,
+                ..Native::default()
+            };
+            let rig = rig(Host::Nsis, Engine::default(), failing).await;
+            *rig.updates.trust.pubkey.lock().unwrap() = SECOND_KEY.trim().into();
+            let mut started = Vec::new();
+            for (package, signature) in [(PACKAGE, SECOND_SIGNED), (REBUILT, REBUILT_SIGNED), (PACKAGE, SECOND_SIGNED)] {
+                rig.feed.set(Reply::Offer {
+                    version: "0.1.1",
+                    signature,
+                    path: "/package",
+                });
+                *rig.feed.package.lock().unwrap() = package.to_vec();
+                *rig.updates.trust.signed.lock().unwrap() = package.to_vec();
+                assert_eq!(rig.check().await, Checked::Ready { version: "0.1.1".into() });
+                for _ in 0..3 {
+                    rig.hours.fetch_add(24, Ordering::SeqCst);
+                    started.push(rig.updates.starts_by_itself());
+                    if started.last() == Some(&true) {
+                        assert_eq!(rig.updates.apply(at_start()).await, Applied::ApplyFailed);
+                    }
+                }
+            }
+            assert_eq!(started, [true, true, false, true, true, false, false, false, false]);
+        });
+    }
+
+    #[test]
     fn clicks_hold_the_next_start_back_for_a_day_and_use_up_none_of_its_attempts() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
@@ -1443,6 +1483,17 @@ pub mod tests {
             assert_eq!(rig.updates.waiting(), waiting(false));
             assert_eq!(rig.apply().await, Applied::HandedOff);
             assert_eq!(rig.updates.waiting(), waiting(true));
+            let now = rig.hours.load(Ordering::SeqCst) * 3_600_000;
+            let left = |from: &str| {
+                let comeback = Comeback {
+                    from: from.into(),
+                    at: now,
+                    ..Comeback::default()
+                };
+                comeback.leave(&rig.dir).unwrap();
+                rig.updates.waiting()
+            };
+            assert_eq!([left("0.1.0"), left("0.0.9")], [waiting(false), waiting(true)]);
             Arc::get_mut(&mut rig.updates).unwrap().installed = Version::new(0, 1, 1);
             assert_eq!((rig.updates.waiting(), rig.kept(), stages(&rig.dir)), (None, false, Vec::new()));
         });
@@ -1458,7 +1509,7 @@ pub mod tests {
                 (found, rig.check().await, rig.downloads(), rig.kept(), rig.apply().await, rig.stops()),
                 (
                     Checked::ByHand { version: "0.1.1".into() },
-                    broken(Phase::Integrity),
+                    Checked::Unanswered,
                     0,
                     false,
                     Applied::Unavailable,

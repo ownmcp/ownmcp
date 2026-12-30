@@ -1011,6 +1011,18 @@ fn open_again(app: &AppHandle) {
     start_new(app, links)
 }
 
+fn by_assistant() -> bool {
+    std::env::args().any(|argument| argument == BY_ASSISTANT)
+}
+
+fn comeback(folder: &std::path::Path, installed: &str, by_assistant: bool) -> Option<Comeback> {
+    let now = now_millis();
+    if by_assistant && Comeback::is_under_way(folder, now, installed) {
+        return None;
+    }
+    Comeback::take(folder, now)
+}
+
 fn come_back<R: tauri::Runtime>(app: &AppHandle<R>, comeback: Option<Comeback>) {
     let links = app.state::<Links>();
     let Some(Comeback {
@@ -1036,7 +1048,10 @@ fn own<R: tauri::Runtime>(app: &AppHandle<R>) -> std::io::Result<()> {
     let directory = app.path().app_data_dir().map_err(std::io::Error::other)?;
     match claim(&directory) {
         Ok(lock) => {
-            come_back(app, Comeback::take(&directory.join(update::FOLDER), now_millis()));
+            come_back(
+                app,
+                comeback(&directory.join(update::FOLDER), &app.package_info().version.to_string(), by_assistant()),
+            );
             *lease = Lease::Held { _lock: lock };
             Ok(())
         }
@@ -1313,7 +1328,7 @@ fn or_refuse(set_up: impl FnOnce(&mut App) -> SetUp + Send + 'static) -> impl Fn
 }
 
 fn install_at_start(app: &App) -> SetUp {
-    if std::env::args().any(|argument| argument == BY_ASSISTANT) {
+    if by_assistant() {
         return Ok(());
     }
     let mut links = app.state::<Links>().kept();
@@ -1760,6 +1775,25 @@ mod tests {
         assert!(matches!(kept, Err(crate::Claim::Held)), "the claim before the engine retired was {kept:?}");
         assert!(freed.is_ok(), "the claim after a retired engine was {freed:?}");
         assert_eq!((owned, released), (Ok(()), true));
+    }
+
+    #[test]
+    fn a_start_by_an_assistant_leaves_the_way_back_to_the_new_version() {
+        let folder = folder("comeback");
+        let left = crate::Comeback {
+            from: "0.1.0".to_owned(),
+            at: crate::now_millis(),
+            ..crate::Comeback::default()
+        };
+        let mut taken = [("0.1.0", true), ("0.1.1", true), ("0.1.1", false), ("0.1.0", false)].map(|(installed, by_assistant)| {
+            left.leave(folder.path()).unwrap();
+            crate::comeback(folder.path(), installed, by_assistant).is_some()
+        });
+        assert_eq!(taken, [false, true, true, true]);
+        left.leave(folder.path()).unwrap();
+        taken = [("0.1.0", true), ("0.1.0", true), ("0.1.1", false), ("0.1.1", false)]
+            .map(|(installed, by_assistant)| crate::comeback(folder.path(), installed, by_assistant).is_some());
+        assert_eq!(taken, [false, false, true, false]);
     }
 
     #[test]
