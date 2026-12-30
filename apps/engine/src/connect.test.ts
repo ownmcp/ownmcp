@@ -10,7 +10,7 @@ import { ready, unavailable } from "@ownmcp/mirror/credential";
 import { Context, Effect, Exit, Layer, Logger, Result, Schema, Scope } from "effect";
 import { connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, enrolmentWith, heldClock, type Reply, scriptedBrowser, type ScriptedBrowser, stableChrome } from "../test/connect-engine.ts";
+import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, enrolmentWith, heldClock, type Reply, scriptedBrowser, type ScriptedBrowser, stableChrome, standingClock } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
@@ -874,18 +874,17 @@ describe("a sign-in and its engine", () => {
   });
 
   test("has a result that can be read for 600 seconds", async () => {
-    const { clock, at } = shifted();
+    const { clock, pass } = standingClock();
     const { engine, browser } = await worldOf("receipt", { clock });
     const attempt = await engine.start({ integration });
     await engine.waits(attempt);
     browser.closes();
     const end = await engine.ends(attempt);
-    const ended = Date.now();
     const after = async (seconds: number) => {
-      at(new Date(ended + seconds * 1_000).toISOString());
+      await pass(seconds);
       return engine.follow(attempt);
     };
-    expect({ end, at599: await after(599), at601: await after(601) }).toEqual({ end: { state: "cancelled", attempt, by: "window" }, at599: end, at601: { error: "ReceiptUnavailable" } });
+    expect({ end, at599: await after(599), at601: await after(2) }).toEqual({ end: { state: "cancelled", attempt, by: "window" }, at599: end, at601: { error: "ReceiptUnavailable" } });
   });
 });
 
@@ -1008,7 +1007,7 @@ describe("an add and a repair of one site", () => {
 
 describe("the time of a sign-in", () => {
   const slow = async (label: string) => {
-    const { clock, pass } = heldClock();
+    const { clock, pass } = standingClock();
     const world = await withAnn(label, { clock });
     signedOut(world.root, world.account);
     return { ...world, pass };
