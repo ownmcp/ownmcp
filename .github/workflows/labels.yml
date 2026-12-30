@@ -18,6 +18,6 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: stickerdaniel/pr-guardrails@51403b5506f33dfceb572e310614ace0f6af5460 # main
+      - uses: stickerdaniel/pr-guardrails@2e1667f81c9b32c5dfd78e2f81bb8a973822143e # v2.0.0
         with:
           check: labels
