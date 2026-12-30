@@ -1,11 +1,11 @@
 import { RouteState } from "@ownmcp.dev/contracts/tailscale";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { mac } from "$lib/platform.ts";
 import { answered, observed, recoveryRow, type Restart } from "$lib/recovery.ts";
 import { readings } from "$lib/setting.ts";
-import { engine, enginePhases, engineStates, restartEngine } from "$lib/shell.ts";
+import { engine, enginePhases, engineStates, installUpdate, restartEngine, retryUpdate, updates } from "$lib/shell.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { known as knowns } from "../accounts.ts";
 import { failureText, places } from "../catalog.ts";
@@ -22,6 +22,7 @@ import { Icon } from "../ui/icon.ts";
 import { ChevronRightIcon, RotateCwIcon } from "../ui/icons.ts";
 import { Label } from "../ui/label.ts";
 import { Switch } from "../ui/switch.ts";
+import { updateRow, type UpdateRow, UpdatesSeen } from "../updates.ts";
 import { WayButtons } from "../ways.ts";
 
 const EngineState = Schema.Struct({ phase: Schema.String, since: Schema.Number, episode: Schema.Number, version: Schema.String });
@@ -30,9 +31,17 @@ const RestartState = Schema.Struct({ pending: Schema.optionalKey(Schema.Number),
 
 const Checks = Schema.Struct({ registry: Known.fields.registry, runs: Schema.Boolean, now: Schema.Number });
 
+const Wanted = Schema.Literals(["install", "again"]);
+
 const SettingsMessage = UiSchema.TaggedEnum({
   ChangedEngine: { state: EngineState },
-  ReadSettings: { autostart: Schema.Boolean, version: Schema.String },
+  SawUpdates: { shown: UpdatesSeen, held: Schema.Boolean, now: Schema.Number },
+  ClickedUpdate: { wanted: Wanted },
+  AnsweredUpdate: { accepted: Schema.Boolean },
+  ClickedNewest: {},
+  CopiedNewest: { done: Schema.Boolean },
+  Focused: {},
+  ReadSettings: { autostart: Schema.Boolean },
   FailedRead: { failure: Schema.String },
   ToggledAutostart: { wanted: Schema.Boolean },
   SucceededAutostart: { autostart: Schema.Boolean },
@@ -48,9 +57,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
 
 const read = Effect.scoped(
   Effect.flatMap(engine, (client) =>
-    Effect.all({ setting: client["settings show"]({}), status: client["status show"]({}) }).pipe(
-      Effect.map(({ setting, status }) => ({ autostart: setting.autostart, version: status.version })),
-    ),
+    Effect.map(client["settings show"]({}), ({ autostart }) => ({ autostart })),
   ),
 );
 
@@ -82,6 +89,24 @@ class RestartEngine extends Command.Service<RestartEngine>()("ownmcp/RestartEngi
   );
 }
 
+class ActOnUpdate extends Command.Service<ActOnUpdate>()("ownmcp/ActOnUpdate", {
+  args: { wanted: Wanted },
+  success: SettingsMessage,
+}) {
+  static readonly layer = this.toLayer(({ wanted }) =>
+    Effect.promise(() =>
+      (wanted === "install" ? installUpdate() : retryUpdate()).then(
+        () => true,
+        () => false,
+      ),
+    ).pipe(Effect.map((accepted) => SettingsMessage.AnsweredUpdate({ accepted }))),
+  );
+}
+
+const VersionRow = Html.ref("Settings.version", "div");
+
+const holdsUpdate = () => document.activeElement?.closest("[data-part=update]") != null;
+
 const waits = mac ? "OwnMCP starts with your Mac and waits in the menu bar" : "OwnMCP starts when you sign in and waits in the system tray";
 
 const toRestart = (restart: Restart): typeof RestartState.Type => ({
@@ -100,11 +125,34 @@ const linkRow = <Msg>(h: Html.H<Msg>, { href, title, subtitle }: { readonly href
     Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4 shrink-0" }),
   );
 
+const versionRow = (h: Html.H<typeof SettingsMessage.Type>, { title, text, button, busy }: UpdateRow, { asked, newest }: { readonly asked: boolean; readonly newest: boolean | null }) => {
+  const size = "h-7 shrink-0 gap-1.5 rounded-lg px-2.5";
+  const props = { disabled: busy || asked, focusableWhenDisabled: true };
+  return h.div.key("version").ref(VersionRow).attrs({ tabindex: "-1", "data-part": "version" }).class("flex min-h-14 items-center gap-3 px-4 py-2 outline-none").children(
+    h.div.class("flex min-w-0 grow flex-col").attr("role", "status").children(
+      h.p.class("text-sm leading-5 font-medium text-balance wrap-break-word").children(title),
+      text === null ? null : h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children(text),
+    ),
+    button === null
+      ? null
+      : h.div.key(button).class("contents").attr("data-part", "update").children(
+          button === "install"
+            ? Button(h, { class: size, props, onPress: SettingsMessage.ClickedUpdate({ wanted: "install" }) }).children(Icon(h, RotateCwIcon), "Restart to update")
+            : button === "again"
+              ? Button(h, { variant: "outline", class: size, props, onPress: SettingsMessage.ClickedUpdate({ wanted: "again" }) }).children("Try again")
+              : WayButtons(h, [{ way: "copy", variant: "outline" }], { trying: false, copied: newest, onCheck: SettingsMessage.Focused(), onCopy: SettingsMessage.ClickedNewest(), class: size }),
+        ),
+  );
+};
+
 export const SettingsNoDeps = Html.component({
   name: "Settings",
   model: Schema.Struct({
     autostart: Schema.NullOr(Schema.Boolean),
-    version: Schema.NullOr(Schema.String),
+    updates: Schema.NullOr(UpdatesSeen),
+    now: Schema.Number,
+    asked: Schema.Boolean,
+    newest: Schema.NullOr(Schema.Boolean),
     failure: Schema.NullOr(Schema.String),
     pending: Schema.Boolean,
     current: Schema.NullOr(EngineState),
@@ -115,11 +163,21 @@ export const SettingsNoDeps = Html.component({
   }),
   message: SettingsMessage,
 }).make({
-  init: () => ({ autostart: null, version: null, failure: null, pending: false, current: null, restart: {}, checks: { registry: null, runs: false, now: 0 }, route: null, copied: null }),
+  init: () => ({ autostart: null, updates: null, now: 0, asked: false, newest: null, failure: null, pending: false, current: null, restart: {}, checks: { registry: null, runs: false, now: 0 }, route: null, copied: null }),
   update: ($, message) =>
     SettingsMessage.match(message, {
       ChangedEngine: ({ state }) => $.evolve({ current: state, restart: toRestart(observed($.model.restart, state)) }),
-      ReadSettings: ({ autostart, version }) => $.evolve({ autostart, version, failure: null }),
+      SawUpdates: ({ shown, held, now }) => {
+        const buttonOf = (seen: typeof UpdatesSeen.Type | null) => (seen === null ? null : updateRow(seen, { now, copied: null }).button);
+        const evolved = $.evolve({ updates: shown, now, asked: false, newest: null });
+        return held && buttonOf(shown) !== buttonOf($.model.updates) ? evolved.run(HtmlCommand.focus(VersionRow, () => SettingsMessage.Focused())) : evolved;
+      },
+      ClickedUpdate: ({ wanted }) => ($.model.asked ? $ : $.evolve({ asked: true }).run(ActOnUpdate.make({ wanted }))),
+      AnsweredUpdate: ({ accepted }) => (accepted ? $ : $.evolve({ asked: false })),
+      ClickedNewest: () => $.evolve({ newest: null }).run(CopyNewestLink.pipe(Command.map((done) => SettingsMessage.CopiedNewest({ done })))),
+      CopiedNewest: ({ done }) => $.evolve({ newest: done }),
+      Focused: () => $,
+      ReadSettings: ({ autostart }) => $.evolve({ autostart, failure: null }),
       FailedRead: ({ failure }) => $.evolve({ failure }),
       ToggledAutostart: ({ wanted }) => $.evolve({ pending: true }).run(SetAutostart.make({ wanted })),
       SucceededAutostart: ({ autostart }) => $.evolve({ autostart, pending: false, failure: null }),
@@ -136,6 +194,10 @@ export const SettingsNoDeps = Html.component({
     Subscription.make(
       "engine",
       engineStates.pipe(Stream.map((state) => SettingsMessage.ChangedEngine({ state }))),
+    ),
+    Subscription.make(
+      "updates",
+      Stream.map(updates, (shown) => SettingsMessage.SawUpdates({ shown, held: holdsUpdate(), now: Date.now() })),
     ),
     Subscription.make(
       "checks",
@@ -156,6 +218,7 @@ export const SettingsNoDeps = Html.component({
     const recovery = model.current === null ? undefined : recoveryRow(model.current, model.restart);
     const episode = model.current?.episode ?? 0;
     const { registry, runs, now } = model.checks;
+    const version = model.updates === null ? null : updateRow(model.updates, { now: model.now, copied: model.newest });
     const last = registry === null ? null : lastCheck(registry, { runs, copied: model.copied, now });
     return h.div.class("contents").children(
       h.section.class("flex flex-col gap-2").children(
@@ -198,9 +261,8 @@ export const SettingsNoDeps = Html.component({
                   .attr("data-test", "restart-engine")
                   .children(Icon(h, RotateCwIcon), "Restart engine"),
               )
-            : model.version !== null
-              ? row(h).children(h.p.class("truncate text-sm leading-5 font-medium").children(`OwnMCP ${model.version}`))
-              : null,
+            : null,
+          version === null || (recovery !== undefined && version.names === "installed") ? null : versionRow(h, version, model),
         ),
       ),
       h.section.class("flex flex-col gap-2").children(
@@ -216,4 +278,4 @@ export const SettingsNoDeps = Html.component({
   },
 });
 
-export const Settings = SettingsNoDeps.pipe(Component.provide([SetAutostart.layer, RestartEngine.layer, CopyText.layer]));
+export const Settings = SettingsNoDeps.pipe(Component.provide([SetAutostart.layer, RestartEngine.layer, ActOnUpdate.layer, CopyText.layer]));

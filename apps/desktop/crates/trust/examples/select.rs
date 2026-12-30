@@ -1,4 +1,4 @@
-use ownmcp_trust::{Repository, Request, Store, key, select};
+use ownmcp_trust::{Download, Repository, Request, Store, key, select};
 use semver::Version;
 use std::error::Error;
 use std::time::Duration;
@@ -45,7 +45,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("{}", authorized.key_id);
             return Ok(());
         };
-        let staged = select(&store, &shipped, http(), &repository, &request, &authorized).await?;
+        let selected = select(&store, &shipped, http(), &repository, &request, &authorized, Download::Always).await?;
+        let staged = selected.staged.ok_or("the package was not downloaded")?;
         println!("{} {}", staged.sha256, staged.length);
         Ok(fs::remove_file(&staged.path)?)
     })

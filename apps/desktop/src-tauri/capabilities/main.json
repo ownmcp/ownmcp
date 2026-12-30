@@ -16,8 +16,10 @@
     "allow-engine-front",
     "allow-claude-open",
     "allow-claude-show",
-    "allow-update-check",
-    "allow-update-apply",
+    "allow-updates",
+    "allow-updates-close",
+    "allow-update-install",
+    "allow-update-retry",
     "core:window:allow-start-dragging"
   ]
 }
