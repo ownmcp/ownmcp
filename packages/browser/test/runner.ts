@@ -56,6 +56,8 @@ const brief = (answer: object) => {
 
 const works = ["delivered", "sent", "complete"];
 
+const closedOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>) => Reflect.get(Object(entries.find(({ kind }) => kind === "observed")?.detail), "closed");
+
 describe("an author action in Chrome", () => {
   test("runs each of the six with a recording of its own that holds what the action asked for, and the page takes the input as a person's", async () => {
     const seen = await run(
@@ -124,7 +126,7 @@ describe("an author action in Chrome", () => {
             const kept = yield* Effect.forEach([first, second], ({ capture }) => entries(capture.id));
             return {
               told: [first, second].map((receipt) => [receipt.outcome, receipt.dispatch, receipt.settled]),
-              closed: kept.map((list) => Reflect.get(Object(list.at(-1)?.detail), "closed")),
+              closed: kept.map(closedOf),
               isDone: yield* page.evaluate("globalThis.isDone"),
               other: yield* other.evaluate("1 + 1"),
               count: yield* effects,
@@ -150,7 +152,7 @@ describe("an author action in Chrome", () => {
             const first = yield* act(click(own));
             const second = yield* runner({ tab: tabOf(browser, other, site.origin) })(click(first.id));
             const kept = yield* entries(first.capture.id);
-            return { told: [first, second].map(({ outcome, change, settled }) => [outcome, change, settled]), closed: Reflect.get(Object(kept.at(-1)?.detail), "closed") };
+            return { told: [first, second].map(({ outcome, change, settled }) => [outcome, change, settled]), closed: closedOf(kept) };
           }),
         );
       }),

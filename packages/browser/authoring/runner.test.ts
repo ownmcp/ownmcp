@@ -159,6 +159,8 @@ const brief = (answer: object) => {
   return [outcome, dispatch, capture?.disposition, ...(cause === undefined ? [] : [cause._tag])];
 };
 
+const closedOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>) => Reflect.get(Object(entries.find(({ kind }) => kind === "observed")?.detail), "closed");
+
 describe("the six inputs of an author", () => {
   test("take a predecessor in each changing action and in no observation, a wait of at most 30 s and one form of a target", () => {
     const isInput = Schema.is(AuthorInput);
@@ -250,7 +252,7 @@ describe("a changing action", () => {
           const since = yield* Clock.currentTimeMillis;
           const waited = yield* act({ action: "wait", upTo: 20_000 });
           const isWhole = (yield* Clock.currentTimeMillis) - since >= 20_000;
-          const receipts = yield* Effect.forEach([clicked, looked, waited], (receipt) => Effect.map(entries(receipt.capture.id), (kept) => [receipt.outcome, receipt.settled, Reflect.get(Object(kept.at(-1)?.detail), "closed")]));
+          const receipts = yield* Effect.forEach([clicked, looked, waited], (receipt) => Effect.map(entries(receipt.capture.id), (kept) => [receipt.outcome, receipt.settled, closedOf(kept)]));
           return { receipts, isWhole };
         }),
       ),
@@ -266,11 +268,11 @@ describe("a changing action", () => {
           browser.during.onSend = browser.publish([{ method, sessionId: tab.session, skipped: true }, ...exchange({ id: "after" })]);
           const clicked = yield* act(changing.click(own));
           const kept = yield* entries(clicked.capture.id);
-          return { change: clicked.change, settled: clicked.settled, isKnown: clicked.page === looked.page, kinds: kept.map(({ kind }) => kind), closed: Reflect.get(Object(kept.at(-1)?.detail), "closed") };
+          return { change: clicked.change, settled: clicked.settled, isKnown: clicked.page === looked.page, kinds: kept.map(({ kind }) => kind), closed: closedOf(kept) };
         }),
       ),
     );
-    expect(seen).toEqual({ change: "newDocument", settled: false, isKnown: false, kinds: ["click", "observed"], closed: "lost" });
+    expect(seen).toEqual({ change: "newDocument", settled: false, isKnown: false, kinds: ["source", "click", "observed", "outcome"], closed: "lost" });
   });
 
   const releases: { readonly [name in keyof typeof changing]: number } = { navigate: 0, click: 1, type: 0, press: 1 };
