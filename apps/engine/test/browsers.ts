@@ -1715,7 +1715,9 @@ describe("the sign-in window of an account", () => {
     const listed = (async () => {
       while (listing) {
         const { holders } = holdersOf(process.platform, await Effect.runPromise(processTable()), profile);
-        lists.push(holders.filter(({ args }) => !args?.some((arg) => arg.startsWith("--type="))).map(({ pid }) => pid));
+        const mains = holders.filter(({ args }) => !args?.some((arg) => arg.startsWith("--type=")));
+        lists.push(mains.filter(({ parent }) => !mains.some(({ pid }) => pid === parent)).map(({ pid }) => pid));
+        await Bun.sleep(20);
       }
     })();
     return async () => {
@@ -1780,12 +1782,11 @@ describe("the sign-in window of an account", () => {
         const refusal = Effect.map(Effect.flip(call), ({ _tag }) => _tag);
         return yield* Effect.promise(async () => {
           const listed = mainProcessesOf(root);
-          const { second, opening } = await sentAway({ time, watch }, site, async () => {
-            const calls = Effect.runPromise(Effect.provideService(Effect.catch(call, () => refusal), Clock.Clock, time.clock));
-            await settles(async () => watch.watched().length > 0, "The Chrome of the first call");
-            return { second: calls, opening: window("a", site.origin) };
-          });
+          const { second } = await sentAway({ time, watch }, site, async () => ({
+            second: Effect.runPromise(Effect.provideService(Effect.catch(call, () => refusal), Clock.Clock, time.clock)),
+          }));
           await settles(async () => asked > 1, "The second call");
+          const opening = window("a", site.origin);
           await settles(async () => Option.isSome(await Effect.runPromise(Effect.timeoutOption(refusal, 50))), "The refusal of a call beside the window");
           await Effect.runPromise(Deferred.succeed(released, undefined));
           const { refused, close } = await opening;
