@@ -26,7 +26,7 @@ import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, type RouteD
 import { layerDeviceActivity } from "./device-activity.ts";
 import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
-import { probeIssuer } from "./probe-issuer.ts";
+import { callProbe, probeIssuer } from "./probe-issuer.ts";
 import { probeCarrier, probeStore } from "./probe-store.ts";
 import { probeLifecycle } from "./probe-lifecycle.ts";
 import { probeSearch } from "./probe-search.ts";
@@ -54,7 +54,7 @@ import { stdio } from "./shim.ts";
 import { type IssuerStore, layerIssuer } from "./tailscale-route/issuer/issuer.ts";
 import { serveDriver } from "./tailscale-route/serve/driver.ts";
 import { layerRouteSwitch, type RouteDriven } from "./tailscale-route/serve/switch.ts";
-import { ShellControl, SupervisorChannel, supervisorChannel } from "./supervised.ts";
+import { underSupervisor } from "./supervised.ts";
 import { system } from "./system.ts";
 import { escapingConsole } from "./terminal.ts";
 import type { Toolbox } from "./tools.ts";
@@ -186,7 +186,7 @@ const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<
       Command.make("daemon", { supervised: Flag.Boolean("supervised").pipe(Flag.withDefault(false)) }, ({ supervised }) =>
         Effect.flatMap(dataDirectory, (data) =>
           supervised
-            ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => fencedDaemon(toolbox, installedMirror(data), { daemonLayer, ...(recipes === undefined ? {} : { recipes }) }).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell))))
+            ? underSupervisor(fencedDaemon(toolbox, installedMirror(data), { daemonLayer, ...(recipes === undefined ? {} : { recipes }) }))
             : fencedDaemon(toolbox, installedMirror(data), { daemonLayer, ...(recipes === undefined ? {} : { recipes }) }),
         ),
       ),
@@ -200,7 +200,9 @@ const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<
     ]),
   );
 
-const publicCommand = (commands: Commands) => Command.make("ownmcp").pipe(Command.withSubcommands([...commands, recipe]), Command.provideEffect(Console.Console, escapingConsole));
+const publicCommand = (commands: Commands | ReturnType<typeof probedCommands>) => Command.make("ownmcp").pipe(Command.withSubcommands([...commands, recipe]), Command.provideEffect(Console.Console, escapingConsole));
+
+const probedCommands = (folder: string) => actionCommands(actions, callProbe(folder)(actions), nouns);
 
 const reported = (daemon: boolean) => (cause: Cause.Cause<unknown>) => {
   if (Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))) return Effect.void;
@@ -226,6 +228,7 @@ const program = (toolbox: ProductToolbox, args: readonly string[], grace: number
   Effect.gen(function* () {
     const [mode, ...rest] = args;
     if (mode === "cli") return yield* Command.runWith(publicCommand(commands), { version })(rest);
+    if (probing() && mode === "probe" && rest[0] === "cli") return yield* Command.runWith(publicCommand(probedCommands(rest[1] ?? "")), { version })(rest.slice(2));
     return yield* Command.runWith(modes(toolbox, grace, daemonLayer, commands, recipes), { version })(args);
   });
 
