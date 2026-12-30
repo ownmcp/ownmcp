@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { type Blob, type Change, check, entryErrors, evaluate, fold, type Fragment, loadPull, membersOnTrain, mergeReads, releaseNotes, type Snapshot } from "./changelog.ts";
-import { field, type Get, type Post } from "./github.ts";
+import type { Get } from "./github.ts";
 
 const root = path.join(import.meta.dir, "..");
 
@@ -354,9 +354,7 @@ const blobOf = (sha: string, text: string) => ({ sha, encoding: "base64", conten
 const openPull = { number: 80, state: "open", title: "fix(engine): Keep the lock", head: { sha: "head" }, base: { ref: "main", sha: "stale" }, mergeable: true, merge_commit_sha: "merge" };
 const mergeCommit = (parents: readonly string[]) => ({ sha: "merge", tree: { sha: "t-merge" }, parents: parents.map((sha) => ({ sha, url: `https://api.github.com/repos/ownmcp/ownmcp/git/commits/${sha}` })) });
 
-type Fake = { readonly pulls?: readonly unknown[]; readonly cut?: readonly string[]; readonly refused?: boolean };
-
-const github = ({ pulls = [openPull], cut = [], refused = false, ...overrides }: Fake & Readonly<Record<string, unknown>> = {}) => {
+const github = ({ pulls = [openPull], ...overrides }: { readonly pulls?: readonly unknown[] } & Readonly<Record<string, unknown>> = {}) => {
   const responses: Readonly<Record<string, unknown>> = {
     "repos/ownmcp/ownmcp/git/commits/merge": mergeCommit(["main", "head"]),
     "repos/ownmcp/ownmcp/git/trees/main?recursive=1": treeOf([
@@ -389,19 +387,7 @@ const github = ({ pulls = [openPull], cut = [], refused = false, ...overrides }:
     if (!(url in responses)) throw new Error(`unexpected request ${url}`);
     return { body: responses[url], next: undefined };
   };
-  const post: Post = async (url, body) => {
-    requests.push(url);
-    const { owner, name, ...asked } = field(body, "variables") as Readonly<Record<string, string>>;
-    if (url !== "graphql" || owner !== "ownmcp" || name !== "ownmcp") throw new Error(`unexpected request ${url}`);
-    const read = (sha: string) => {
-      const blob = responses[`repos/ownmcp/ownmcp/git/blobs/${sha}`];
-      if (blob === undefined) throw new Error(`unexpected blob ${sha}`);
-      const text = Buffer.from(String(field(blob, "content")), "base64").toString();
-      return cut.includes(sha) ? { text: text.slice(0, 5), isTruncated: true } : { text, isTruncated: false };
-    };
-    return { data: { repository: refused ? null : Object.fromEntries(Object.entries(asked).map(([key, sha]) => [key, read(sha)])) } };
-  };
-  const load = () => loadPull({ get, post, repo: "ownmcp/ownmcp", number: 80, head: "head", wait: async (milliseconds) => waits.push(milliseconds) });
+  const load = () => loadPull({ get, repo: "ownmcp/ownmcp", number: 80, head: "head", wait: async (milliseconds) => waits.push(milliseconds) });
   return { load, requests, waits };
 };
 
@@ -426,25 +412,10 @@ describe("the test merge from GitHub", () => {
     expect(after.get("apps/desktop/src-tauri/tauri.conf.json")).toEqual({ mode: "100644", text: '{"version":"0.1.0"}\n' });
   });
 
-  test("reads 339 fragments with fewer than 10 requests", async () => {
-    const texts = Array.from({ length: 339 }, (_, index) => ({ number: index + 100, sha: `s${index}`, text: `The engine keeps lock ${index}.\n` }));
-    const tree = treeOf(texts.map(({ number, sha }) => ({ path: `changelog.d/desktop/${number}.fix.md`, sha })));
-    const { load, requests } = github({
-      "repos/ownmcp/ownmcp/git/trees/main?recursive=1": tree,
-      "repos/ownmcp/ownmcp/git/trees/merge?recursive=1": tree,
-      ...Object.fromEntries(texts.map(({ sha, text }) => [`repos/ownmcp/ownmcp/git/blobs/${sha}`, blobOf(sha, text)])),
-    });
-    const { after } = await load();
-    expect(Object.fromEntries(after)).toEqual(Object.fromEntries(texts.map(({ number, text }) => [`changelog.d/desktop/${number}.fix.md`, { mode: "100644", text }])));
-    expect(requests.length).toBeLessThan(10);
-  });
-
-  test("reads the whole text of a file that GitHub cuts", async () => {
-    expect((await github({ cut: ["f79"] }).load()).base.get("changelog.d/desktop/79.fix.md")?.text).toBe("The tray names each account.\n");
-  });
-
-  test("fails when GitHub returns no texts", async () => {
-    await expect(github({ refused: true }).load()).rejects.toThrow("GitHub returned no texts");
+  test("reads each blob once", async () => {
+    const { load, requests } = github();
+    await load();
+    expect(requests.filter((url) => url.includes("/git/blobs/")).toSorted()).toEqual(["repos/ownmcp/ownmcp/git/blobs/f80", "repos/ownmcp/ownmcp/git/blobs/m1", "repos/ownmcp/ownmcp/git/blobs/f79"].toSorted());
   });
 
   test("keeps the change of main in a manifest that the pull request edits elsewhere", async () => {
@@ -511,7 +482,7 @@ describe("the test merge from GitHub", () => {
     const fragments = Array.from({ length: 51 }, (_, index) => ({ path: `changelog.d/desktop/${index + 1}.fix.md`, sha: `f${index + 1}` }));
     const { load, requests } = github({ "repos/ownmcp/ownmcp/git/trees/merge?recursive=1": treeOf(fragments) });
     await expect(load()).rejects.toThrow("changes 51 fragments, manifests or changelogs, and the limit is 50");
-    expect(requests.some((url) => url === "graphql" || url.includes("/git/blobs/"))).toBe(false);
+    expect(requests.some((url) => url.includes("/git/blobs/"))).toBe(false);
   });
 
   test("fails the executable fragment it read", async () => {
