@@ -215,6 +215,35 @@ const dropped = ({ side }: Scope, base: JsonObject, candidate: JsonObject, path:
     .map((name) => `the candidate drops the output field /${side}${pointer([...path, "properties", name])}`);
 };
 
+const fieldAt = (alternative: Json, name: string, definitions: JsonObject) => target(at(at(target(alternative, definitions), "properties"), name), definitions);
+
+const valuesAt = (alternative: Json, name: string, definitions: JsonObject): ReadonlyArray<Json> => {
+  const field = fieldAt(alternative, name, definitions);
+  const single = at(field, "const");
+  return isObject(field) && single !== undefined ? [single] : isObject(field) ? listAt(field, "enum") : [];
+};
+
+const isAnyText = (field: Json | undefined) => isObject(field) && field["type"] === "string" && Object.keys(field).every((name) => name === "type" || prose.has(name));
+
+const openPlaces = (alternatives: ReadonlyArray<Json>, name: string, definitions: JsonObject) => [...alternatives.entries()].flatMap(([index, alternative]) => (isAnyText(fieldAt(alternative, name, definitions)) ? [index] : []));
+
+const kindFieldOf = (alternatives: ReadonlyArray<Json>, definitions: JsonObject) =>
+  members(at(target(alternatives[0], definitions), "properties"), undefined).find((name) => {
+    const open = openPlaces(alternatives, name, definitions);
+    return open.length > 0 && open.length < alternatives.length && alternatives.every((alternative, index) => open.includes(index) || valuesAt(alternative, name, definitions).length > 0);
+  });
+
+const kindsLost = (scope: Scope, alternatives: ReadonlyArray<Json>, replacements: ReadonlyArray<Json>, field: string, path: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const place = `/${scope.side}${pointer(path)}`;
+  const kept = replacements.flatMap((replacement) => valuesAt(replacement, field, scope.candidate));
+  const gone = alternatives.flatMap((alternative) => valuesAt(alternative, field, scope.base)).filter((value) => !kept.includes(value));
+  const [open, ...others] = openPlaces(replacements, field, scope.candidate);
+  return [
+    ...gone.map((value) => `the candidate drops the kind ${JSON.stringify(value)} at ${place}`),
+    ...(open === replacements.length - 1 && others.length === 0 ? [] : [`the candidate needs one alternative with any ${field}, as the last one, at ${place}`]),
+  ];
+};
+
 const unreadChanges = (scope: Scope, before: Json | undefined, after: Json | undefined, path: ReadonlyArray<string>, visited: ReadonlySet<string> = new Set()): ReadonlyArray<string> => {
   const references = [at(before, "$ref"), at(after, "$ref")];
   const key = JSON.stringify(references);
@@ -239,10 +268,20 @@ const unreadChanges = (scope: Scope, before: Json | undefined, after: Json | und
       const [before, after] = scope.side === "input" ? [held[index] ?? true, holders[other] ?? true] : [holders[other] ?? true, held[index] ?? true];
       return [...gapsOf(scope, before, after, place), ...unreadChanges(scope, before, after, place, seen)];
     };
-    return [...held.keys()].flatMap((index) => {
-      if ([...holders.keys()].some((other) => pair(index, other).length === 0)) return [];
+    const field = scope.side === "output" ? kindFieldOf(alternatives, scope.base) : undefined;
+    const sameKind = (index: number) => {
+      if (field === undefined) return [];
+      const values = valuesAt(held[index] ?? true, field, scope.candidate);
+      return [...holders.keys()].filter((other) => valuesAt(holders[other] ?? true, field, scope.base).some((value) => values.includes(value)));
+    };
+    const lost = field === undefined ? [] : kindsLost(scope, alternatives, replacements, field, path);
+    const changes = [...held.keys()].flatMap((index) => {
+      const same = sameKind(index);
+      if ((same.length > 0 ? same : [...holders.keys()]).some((other) => pair(index, other).length === 0)) return [];
+      if (same[0] !== undefined) return pair(index, same[0]);
       return index < holders.length ? pair(index, index) : [`no alternative holds /${scope.side}${pointer([...path, "anyOf", String(index)])} of the ${scope.side === "input" ? "base" : "candidate"}`];
     });
+    return [...lost, ...changes];
   }
   const hidden = !scope.sameDefinitions && unread.some((name) => [base, candidate].some((node) => subschemas(name, at(node, name) ?? null).some(hasReference)));
   if (hidden || unread.includes("anyOf") || !unread.every((name) => Bun.deepEquals(at(base, name), at(candidate, name), true))) return inconclusiveHere([...new Set([...unreadIn(base), ...unreadIn(candidate)])]);

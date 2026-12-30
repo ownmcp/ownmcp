@@ -3,6 +3,7 @@ import { DataDeletion } from "./account-data.ts";
 import { StoreName } from "./errors.ts";
 import { AccountState, NamedRegistration, Principal, Registration } from "./grant.ts";
 import { RouteState } from "./tailscale.ts";
+import { orUnlisted, Unlisted } from "./unlisted.ts";
 
 export const faceHeader = "ownmcp-face";
 
@@ -11,7 +12,7 @@ export const Face = Schema.Literals(["interface", "command"]);
 export type Face = typeof Face.Type;
 
 export const AttemptedBy = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("owner"), face: Schema.NullOr(Face) }),
+  Schema.Struct({ kind: Schema.Literal("owner"), face: Schema.NullOr(orUnlisted(Face)) }),
   Schema.Struct({ kind: Schema.Literal("assistant"), profile: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("registration"), ...Registration.fields }),
 ]);
@@ -33,7 +34,7 @@ export type AutostartOutcome = typeof AutostartOutcome.Type;
 export const AutostartAttempt = Schema.Struct({
   ...attemptFields,
   action: Schema.Literal("settings set"),
-  target: Schema.Literal("autostart"),
+  target: orUnlisted(Schema.Literal("autostart")),
   wanted: Schema.Boolean,
   outcome: AutostartOutcome,
 });
@@ -101,7 +102,7 @@ export const ReclaimAttempt = Schema.Struct({
   outcome: ended(Schema.Struct({ ...returned, completed: Count, remaining: Count, skipped: Count })),
 });
 
-export const RenewalAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("storage renew"), target: StoreName, outcome: ended(Schema.Struct({ kind: Schema.Literal("renewed") })) });
+export const RenewalAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("storage renew"), target: orUnlisted(StoreName), outcome: ended(Schema.Struct({ kind: Schema.Literal("renewed") })) });
 
 export const RemovalAttempt = Schema.Struct({
   ...attemptFields,
@@ -125,11 +126,21 @@ export const ArrivalAttempt = Schema.Struct({
   outcome: Schema.Struct({ kind: Schema.Literal("signed_in") }),
 });
 
+export const UnlistedAttempt = Schema.Struct({ ...attemptFields, action: Unlisted });
+
+export type UnlistedAttempt = typeof UnlistedAttempt.Type;
+
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
+export const ListedAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
+
+export type ListedAttempt = typeof ListedAttempt.Type;
+
+export const DeviceAttempt = Schema.Union([...ListedAttempt.members, UnlistedAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
+
+export const isListedAttempt = (attempt: DeviceAttempt): attempt is ListedAttempt => "outcome" in attempt;
 
 export const DeviceAttempts = Schema.Struct({ attempts: Schema.Array(DeviceAttempt) });
 

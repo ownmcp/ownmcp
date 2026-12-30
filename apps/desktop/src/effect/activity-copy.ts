@@ -1,8 +1,9 @@
 import type { ListedWrite } from "@ownmcp.dev/contracts/attempt";
-import type { DeviceAttempt } from "@ownmcp.dev/contracts/device-activity";
+import { type DeviceAttempt, isListedAttempt, type ListedAttempt } from "@ownmcp.dev/contracts/device-activity";
 import type { StoreName } from "@ownmcp.dev/contracts/errors";
 import type { Principal } from "@ownmcp.dev/contracts/grant";
 import type { ActivityChange, LimitRow } from "@ownmcp.dev/contracts/settings";
+import type { Unlisted } from "@ownmcp.dev/contracts/unlisted";
 import { actionTitle } from "./access/actions.ts";
 import { amountText } from "./limits.ts";
 
@@ -37,6 +38,7 @@ export const activityCopy = {
   notDone: "Not done",
   unfinished: "Did not finish",
   done: "Done",
+  unlistedChange: "Made another change",
   noValues: "OwnMCP did not keep the values of this change.",
   empty: { title: "Nothing yet", text: "When an assistant sends or changes something, it shows up here." },
   earlier: "Show earlier",
@@ -137,6 +139,8 @@ const renewals: { readonly [S in StoreName]: string } = {
   registrations: "a new list of assistants on your private network",
 };
 
+const renewalOf = (store: StoreName | Unlisted) => new Map<string, string>(Object.entries(renewals)).get(store) ?? "with a new file";
+
 const byHand = ({ outcome }: { readonly outcome: { readonly kind: string } }) => "state" in outcome && outcome.state === "client_managed";
 
 const signIn = ({ target, outcome }: Extract<DeviceAttempt, { readonly action: "account connect" }>, names: Names): Deed => {
@@ -162,10 +166,10 @@ const holderOf = (principal: Principal, names: Names): Holder => {
   }
 };
 
-const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
+const deedOf = (attempt: ListedAttempt, names: Names): Deed => {
   switch (attempt.action) {
     case "settings set":
-      return switched(attempt.wanted, quoted("Open at login"));
+      return attempt.target === "autostart" ? switched(attempt.wanted, quoted("Open at login")) : deed("Changed", "change", "a setting");
     case "client group": {
       const { words, named } = attempt.registration === true ? foreign(names.registration(attempt.target)) : own(names.assistant(attempt.target));
       return switched(attempt.wanted, `${quoted("Change OwnMCP settings")} for ${words}`, named);
@@ -197,7 +201,7 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
     case "storage reclaim":
       return deed("Cleared", "clear", "temporary files");
     case "storage renew":
-      return deed("Started", "start", renewals[attempt.target]);
+      return deed("Started", "start", renewalOf(attempt.target));
     case "first sign-in":
       return deed("Signed in", "sign in", "over the private network");
     case "tailscale route":
@@ -205,9 +209,9 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
   }
 };
 
-const endedUnstarted = (attempt: DeviceAttempt) => attempt.action === "account connect" && !("attempt" in attempt.target) && attempt.outcome.kind === "returned" && attempt.outcome.state === "cancelled";
+const endedUnstarted = (attempt: ListedAttempt) => attempt.action === "account connect" && !("attempt" in attempt.target) && attempt.outcome.kind === "returned" && attempt.outcome.state === "cancelled";
 
-const endOf = (attempt: DeviceAttempt): string | null => {
+const endOf = (attempt: ListedAttempt): string | null => {
   const { action, outcome } = attempt;
   if (outcome.kind === "unknown" || (action === "client connect" && "state" in outcome && outcome.state === "unresolved")) return activityCopy.unclear;
   if (outcome.kind === "failed" || outcome.kind === "refused" || endedUnstarted(attempt)) return activityCopy.unfinished;
@@ -216,6 +220,7 @@ const endOf = (attempt: DeviceAttempt): string | null => {
 };
 
 export const deviceTold = (attempt: DeviceAttempt, names: Names): Told => {
+  if (!isListedAttempt(attempt)) return { sentence: activityCopy.unlistedChange, named: null, word: null, result: null };
   const { done, plain, named } = deedOf(attempt, names);
   const word = endOf(attempt);
   return { sentence: word === null ? done : `Tried to ${plain}`, named, word, result: word ?? activityCopy.done };

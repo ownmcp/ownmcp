@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { StoreName } from "./errors.ts";
 import { LimitRow } from "./settings.ts";
+import { orUnlisted } from "./unlisted.ts";
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
@@ -16,7 +17,9 @@ export const SelectionId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{
 
 export const StorageCategory = Schema.Literals(["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]);
 
-export const CategoryBytes = Schema.Struct({ category: StorageCategory, files: Count, apparent: Bytes, allocated: Bytes, payload: Bytes, reusable: Bytes });
+export type StorageCategory = typeof StorageCategory.Type;
+
+export const CategoryBytes = Schema.Struct({ category: orUnlisted(StorageCategory), files: Count, apparent: Bytes, allocated: Bytes, payload: Bytes, reusable: Bytes });
 
 export const DestinationBytes = Schema.Struct({ id: DestinationId, available: Bytes, quota: Bytes, apparent: Bytes, allocated: Bytes, categories: Schema.Array(CategoryBytes) });
 
@@ -64,7 +67,7 @@ export const StoreState = Schema.Literals(["ready", "locked", ...LostState.liter
 
 export type StoreState = typeof StoreState.Type;
 
-export const CheckedStore = Schema.Struct({ store: StoreName, state: StoreState, reason: Schema.NullOr(Schema.Literals(["storage_full", "newer_version"])), restartFirst: Schema.Boolean, canRenew: Schema.Boolean, renewedAt: Schema.NullOr(Schema.DateTimeUtcFromString) });
+export const CheckedStore = Schema.Struct({ store: orUnlisted(StoreName), state: StoreState, reason: Schema.NullOr(Schema.Literals(["storage_full", "newer_version"])), restartFirst: Schema.Boolean, canRenew: Schema.Boolean, renewedAt: Schema.NullOr(Schema.DateTimeUtcFromString) });
 
 export type CheckedStore = typeof CheckedStore.Type;
 
@@ -72,7 +75,7 @@ export const StorageChecked = Schema.Struct({ stores: Schema.Array(CheckedStore)
 
 export type StorageChecked = typeof StorageChecked.Type;
 
-export const MissingStore = Schema.Struct({ store: StoreName, state: LostState, file: Schema.String, restartFirst: Schema.Boolean, canRenew: Schema.Boolean, lost: Schema.Array(StoreContent) });
+export const MissingStore = Schema.Struct({ store: orUnlisted(StoreName), state: LostState, file: Schema.String, restartFirst: Schema.Boolean, canRenew: Schema.Boolean, lost: Schema.Array(orUnlisted(StoreContent)) });
 
 export type MissingStore = typeof MissingStore.Type;
 
@@ -80,6 +83,6 @@ export const UsedLimit = Schema.Struct({ account: Schema.String, integration: Sc
 
 export type UsedLimit = typeof UsedLimit.Type;
 
-export const StorageRenewal = Schema.Struct({ renewed: Schema.NullOr(StoreName), missing: Schema.Array(MissingStore), usedLimits: Schema.Array(UsedLimit) });
+export const StorageRenewal = Schema.Struct({ renewed: Schema.NullOr(orUnlisted(StoreName)), missing: Schema.Array(MissingStore), usedLimits: Schema.Array(UsedLimit) });
 
 export type StorageRenewal = typeof StorageRenewal.Type;

@@ -1,5 +1,6 @@
 import type { CaptureDelete, CaptureDeletion, CaptureOwner } from "@ownmcp.dev/contracts/capture";
 import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp.dev/contracts/account-data";
+import type { StoreName } from "@ownmcp.dev/contracts/errors";
 import type { IntegrationList } from "@ownmcp.dev/contracts/grant";
 import type { MissingStore, StorageRenewal, StoreContent, UsedLimit } from "@ownmcp.dev/contracts/storage";
 import { DateTime } from "effect";
@@ -193,7 +194,9 @@ export const captureReport = ({ deletion, owners }: CaptureDeletion, { account, 
 export const integrationReport = ({ integrations }: IntegrationList) =>
   integrations.length === 0 ? "This version of OwnMCP has no sites." : paragraphs("This version of OwnMCP has these sites:", integrations.map(({ integration, label, auth }) => `  ${label} (${integration})${auth === "anonymous" ? ", needs no sign-in" : ""}`).join("\n"));
 
-const storeFile: { readonly [S in MissingStore["store"]]: string } = { journal: "storage/dispatch.sqlite", settings: "storage/settings.sqlite", accounts: "fence/fence.db", account_list: "accounts.sqlite", registrations: "storage/registrations.sqlite" };
+const listedAs = <Text>(texts: { readonly [name: string]: Text }, name: string) => (Object.hasOwn(texts, name) ? texts[name] : undefined);
+
+const storeFile: { readonly [S in StoreName]: string } = { journal: "storage/dispatch.sqlite", settings: "storage/settings.sqlite", accounts: "fence/fence.db", account_list: "accounts.sqlite", registrations: "storage/registrations.sqlite" };
 
 const contents: { readonly [C in StoreContent]: string } = {
   sent_record: "The record of what was sent. A message that was already sent can be sent a second time once the limits are free again.",
@@ -222,6 +225,7 @@ const usedText = (limits: ReadonlyArray<UsedLimit>) =>
 
 const wayOn = ({ store, state, restartFirst, canRenew }: MissingStore) => {
   if (store === "accounts" || store === "account_list") return "This version of OwnMCP cannot start a new one.";
+  if (!Object.hasOwn(storeFile, store)) return "This version of OwnMCP cannot start a new one. Update OwnMCP, then open it again.";
   const command = run(["ownmcp", "storage", "renew", "--store", store]);
   if (!restartFirst && !canRenew) return "OwnMCP cannot start a new one now.";
   if (state !== "missing") return paragraphs("To start a new one without these:", command, "OwnMCP then keeps the old file beside the new one, with the time and .lost at the end of its name, until you delete the data of all accounts.");
@@ -232,7 +236,7 @@ const reopened = "quit OwnMCP and open it again";
 
 const changesLost = `If you moved it or have a backup, put it back, then ${reopened}. A backup lacks every change made after it.`;
 
-const wayBack: { readonly [store in MissingStore["store"]]: string } = {
+const wayBack: { readonly [S in StoreName]: string } = {
   journal: `If you moved it, put it back, then ${reopened}. Everything below is then kept. Do not use an older backup: it does not know what OwnMCP sent after it, so a message could be sent a second time.`,
   settings: changesLost,
   accounts: changesLost,
@@ -241,7 +245,7 @@ const wayBack: { readonly [store in MissingStore["store"]]: string } = {
 };
 
 const lossText: { readonly [state in MissingStore["state"]]: (lost: MissingStore) => string } = {
-  missing: ({ file, store }) => `The file ${file} is missing. ${wayBack[store]}`,
+  missing: ({ file, store }) => `The file ${file} is missing. ${listedAs(wayBack, store) ?? changesLost}`,
   key_missing: ({ file }) => `The key for the file ${file} is no longer on this device, so OwnMCP cannot open the file.`,
   key_malformed: ({ file }) => `The key that this device keeps for the file ${file} is not a key of OwnMCP, so OwnMCP cannot open the file or start a new one.`,
   unreadable: ({ file }) => `The file ${file} is damaged, or its key does not fit, so OwnMCP cannot open it.`,
@@ -250,7 +254,7 @@ const lossText: { readonly [state in MissingStore["state"]]: (lost: MissingStore
 const missingText = (missing: MissingStore, usedLimits: ReadonlyArray<UsedLimit>) =>
   paragraphs(
     lossText[missing.state](missing),
-    indented(missing.lost.map((content) => `${contents[content]}${content === "used_limits" ? usedText(usedLimits).map((line) => `\n  ${line}`).join("") : ""}`).join("\n")),
+    indented(missing.lost.map((content) => `${listedAs(contents, content) ?? `Data that this version of OwnMCP has no words for: ${content}.`}${content === "used_limits" ? usedText(usedLimits).map((line) => `\n  ${line}`).join("") : ""}`).join("\n")),
     wayOn(missing),
   );
 
@@ -258,5 +262,5 @@ export const renewalReport = ({ renewed, missing, usedLimits }: StorageRenewal) 
   const rest = missing.map((held) => missingText(held, usedLimits));
   if (renewed === null) return rest.length === 0 ? `No file of OwnMCP is missing or unreadable. Nothing was changed. If you just put a file back, ${reopened}.` : paragraphs(...rest, "Nothing was changed.");
   const used = renewed === "journal" && usedLimits.length > 0 ? [paragraphs("These limits count as used up:", indented(usedText(usedLimits).join("\n")))] : [];
-  return paragraphs(`OwnMCP started a new file ${storeFile[renewed]}.`, ...used, ...rest);
+  return paragraphs(`OwnMCP started a new file ${listedAs(storeFile, renewed) ?? `for ${renewed}`}.`, ...used, ...rest);
 };

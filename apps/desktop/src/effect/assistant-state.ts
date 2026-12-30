@@ -6,7 +6,7 @@ import type { Html } from "effect/ui/html";
 import { usedAgo } from "$lib/used.ts";
 import { engine } from "$lib/shell.ts";
 import { wordOf } from "./account-state.ts";
-import { type LocalClientId, nameOf, programOf, shownPrograms, tooOld } from "./assistant-programs.ts";
+import { type LocalClientId, nameOf, programIdOf, shownPrograms, tooOld } from "./assistant-programs.ts";
 import { Badge } from "./ui/badge.ts";
 
 export const ListedProfile = clientList.successSchema.fields.profiles.value;
@@ -20,7 +20,7 @@ type Named = Extract<Registration, { readonly profile: string }>;
 const isNamed = (registration: Registration): registration is Named => "profile" in registration;
 
 const isOf = (profile: ListedProfile) => ({ client }: Registered) => {
-  const { id } = programOf(client);
+  const id = programIdOf(client);
   return profile.programs === undefined ? profile.id === id : profile.programs.includes(id);
 };
 

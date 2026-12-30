@@ -31,6 +31,12 @@ export const Rule = Schema.Struct({
 
 export type Rule = typeof Rule.Type;
 
+export const RuleAnswered = Schema.Struct({ ...Rule.fields, zone: Schema.String });
+
+export type RuleAnswered = typeof RuleAnswered.Type;
+
 export const Schedule = Schema.Struct({ on: Schema.Boolean, closedDates: Schema.Array(CalendarDate), rules: Schema.Array(Rule) });
 
 export type Schedule = typeof Schedule.Type;
+
+export const ScheduleAnswered = Schema.Struct({ ...Schedule.fields, rules: Schema.Array(RuleAnswered) });

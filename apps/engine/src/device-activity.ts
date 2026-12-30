@@ -1,10 +1,10 @@
 import fs from "node:fs/promises";
-import { type AttemptedBy, type DeviceAttempt, DeviceAttempts, type Face } from "@ownmcp.dev/contracts/device-activity";
+import { type AttemptedBy, DeviceAttempt, type Face, type ListedAttempt } from "@ownmcp.dev/contracts/device-activity";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Context, Data, DateTime, Duration, Effect, Fiber, Layer, Option, Ref, Result, Schema, Semaphore } from "effect";
 import { isAbsent, replaceFile } from "./staged-file.ts";
 
-export type Attempted = { readonly [A in DeviceAttempt["action"]]: Omit<Extract<DeviceAttempt, { readonly action: A }>, "id" | "at" | "by"> }[DeviceAttempt["action"]];
+export type Attempted = { readonly [A in ListedAttempt["action"]]: Omit<Extract<ListedAttempt, { readonly action: A }>, "id" | "at" | "by"> }[ListedAttempt["action"]];
 
 export type Unknown = { readonly kind: "unknown" };
 
@@ -34,10 +34,17 @@ const callerOf = (by: AttemptedBy): string => {
   }
 };
 
-const kept = (attempts: ReadonlyArray<DeviceAttempt>) => {
+type Unread = { readonly unread: Schema.Json };
+
+type Entry = DeviceAttempt | Unread;
+
+const isRead = (entry: Entry): entry is DeviceAttempt => !("unread" in entry);
+
+const kept = (entries: ReadonlyArray<Entry>) => {
   const counts = new Map<string, number>();
-  return attempts.filter(({ by, action }) => {
-    const group = action === "first sign-in" ? action : callerOf(by);
+  return entries.filter((entry) => {
+    if (!isRead(entry)) return true;
+    const group = entry.action === "first sign-in" ? entry.action : callerOf(entry.by);
     const count = (counts.get(group) ?? 0) + 1;
     counts.set(group, count);
     return count <= attemptsPerCaller;
@@ -56,14 +63,14 @@ export const endedOrFailed =
   (result: Result.Result<A, CatalogError>) =>
     Result.match(result, { onSuccess: ended, onFailure: (error): Unknown | { readonly kind: "failed"; readonly error: string } => (error._tag === "OutcomeUnknown" ? unknown : { kind: "failed", error: error._tag }) });
 
-type Save = { readonly write: (attempts: ReadonlyArray<DeviceAttempt>) => Effect.Effect<void>; readonly late: Effect.Effect<void> };
+type Save = { readonly write: (entries: ReadonlyArray<Entry>) => Effect.Effect<void>; readonly late: Effect.Effect<void> };
 
 const saveWait = Duration.seconds(1);
 
-const make = (held: Ref.Ref<ReadonlyArray<DeviceAttempt>>, { write, late }: Save): DeviceActivity => {
+const make = (held: Ref.Ref<ReadonlyArray<Entry>>, { write, late }: Save): DeviceActivity => {
   const writing = Semaphore.makeUnsafe(1);
   const latest = writing.withPermits(1)(Effect.flatMap(Ref.get(held), write));
-  const commit = (update: (attempts: ReadonlyArray<DeviceAttempt>) => ReadonlyArray<DeviceAttempt>) =>
+  const commit = (update: (entries: ReadonlyArray<Entry>) => ReadonlyArray<Entry>) =>
     Effect.gen(function* () {
       yield* Ref.update(held, update);
       const saving = yield* Effect.forkDetach(latest);
@@ -73,44 +80,64 @@ const make = (held: Ref.Ref<ReadonlyArray<DeviceAttempt>>, { write, late }: Save
   const added = (by: AttemptedBy, attempted: Attempted) =>
     Effect.gen(function* () {
       const [id, at] = [crypto.randomUUID(), yield* DateTime.now];
-      yield* commit((attempts) => kept([{ id, at, by, ...attempted }, ...attempts]));
+      yield* commit((entries) => kept([{ id, at, by, ...attempted }, ...entries]));
       return { id, at };
     });
   return {
-    attempts: Ref.get(held),
+    attempts: Effect.map(Ref.get(held), (entries) => entries.filter(isRead)),
     noted: (by, attempted) => Effect.asVoid(added(by, attempted)),
     recorded: (by, change, outcomeOf, attempted) =>
       Effect.gen(function* () {
         const { id, at } = yield* added(by, attempted(unknown));
         const result = yield* Effect.result(change);
-        yield* commit((attempts) => attempts.map((attempt) => (attempt.id === id ? { id, at, by, ...attempted(outcomeOf(result)) } : attempt)));
+        yield* commit((entries) => entries.map((entry) => (isRead(entry) && entry.id === id ? { id, at, by, ...attempted(outcomeOf(result)) } : entry)));
         return yield* Effect.fromResult(result);
       }),
   };
 };
 
 export const DeviceActivity = Context.Reference<DeviceActivity>("ownmcp/engine/DeviceActivity", {
-  defaultValue: () => make(Ref.makeUnsafe<ReadonlyArray<DeviceAttempt>>([]), { write: () => Effect.void, late: Effect.void }),
+  defaultValue: () => make(Ref.makeUnsafe<ReadonlyArray<Entry>>([]), { write: () => Effect.void, late: Effect.void }),
 });
 
-const Stored = Schema.fromJsonString(DeviceAttempts);
+const Stored = Schema.fromJsonString(Schema.Struct({ attempts: Schema.Array(Schema.Json) }));
 
 const decodeStored = Schema.decodeUnknownEffect(Stored);
 
 const encodeStored = Schema.encodeEffect(Stored);
 
+const decodeAttempt = Schema.decodeUnknownEffect(DeviceAttempt);
+
+const encodeAttempt = Schema.encodeEffect(DeviceAttempt);
+
+type Loaded = ReadonlyMap<Entry, Schema.Json>;
+
 class RecordUnread extends Data.TaggedError("RecordUnread")<{ readonly absent: boolean }> {}
 
-const loaded = (file: string) =>
+const loadedEntry = (stored: Schema.Json) => Effect.map(Effect.option(decodeAttempt(stored)), (attempt): readonly [Entry, Schema.Json] => [Option.getOrElse(attempt, () => ({ unread: stored })), stored]);
+
+const loaded = (file: string): Effect.Effect<Loaded> =>
   Effect.tryPromise({ try: () => fs.readFile(file, "utf8"), catch: (cause) => new RecordUnread({ absent: isAbsent(cause) }) }).pipe(
-    Effect.flatMap((text) => Effect.mapError(decodeStored(text), () => new RecordUnread({ absent: false }))),
-    Effect.map(({ attempts }) => attempts),
-    Effect.catchTag("RecordUnread", ({ absent }) => Effect.as(absent ? Effect.void : Effect.logWarning(`The record of device changes in ${file} cannot be read, so it starts empty.`), [])),
+    Effect.flatMap((text) =>
+      Effect.mapError(
+        Effect.flatMap(decodeStored(text), ({ attempts }) => Effect.forEach(attempts, loadedEntry)),
+        () => new RecordUnread({ absent: false }),
+      ),
+    ),
+    Effect.map((entries): Loaded => new Map(entries)),
+    Effect.tap((entries) => ([...entries.keys()].every(isRead) ? Effect.void : Effect.logWarning(`The record of device changes in ${file} has entries that this version cannot read. They stay in the file.`))),
+    Effect.catchTag("RecordUnread", ({ absent }) => Effect.as(absent ? Effect.void : Effect.logWarning(`The record of device changes in ${file} cannot be read, so it starts empty.`), new Map<Entry, Schema.Json>())),
   );
 
-const saveIn = (file: string): Save => {
+const saveIn = (file: string, before: Loaded): Save => {
   const late = Effect.logWarning(`The record of device changes in ${file} cannot be saved, so the next start may miss the latest one.`);
-  return { late, write: (attempts) => Effect.catch(Effect.flatMap(encodeStored({ attempts }), (text) => replaceFile(file, text)), () => late) };
+  const storedOf = (entry: Entry) => {
+    if (!isRead(entry)) return Effect.succeed(entry.unread);
+    const stored = before.get(entry);
+    return stored === undefined ? encodeAttempt(entry) : Effect.succeed(stored);
+  };
+  return { late, write: (entries) => Effect.catch(Effect.forEach(entries, storedOf).pipe(Effect.flatMap((stored) => encodeStored({ attempts: stored })), Effect.flatMap((text) => replaceFile(file, text))), () => late) };
 };
 
-export const layerDeviceActivity = (file: string) => Layer.effect(DeviceActivity)(Effect.map(Effect.flatMap(loaded(file), Ref.make), (held) => make(held, saveIn(file))));
+export const layerDeviceActivity = (file: string) =>
+  Layer.effect(DeviceActivity)(Effect.flatMap(loaded(file), (before) => Effect.map(Ref.make<ReadonlyArray<Entry>>([...before.keys()]), (held) => make(held, saveIn(file, before)))));

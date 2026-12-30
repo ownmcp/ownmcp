@@ -191,6 +191,35 @@ export type PortableSettings = typeof PortableSettings.Type;
 export const portableVersion = 1;
 
 // @public (undocumented)
+export const SettingsExported: Schema.Struct<{
+    readonly accounts: Schema.$Array<Schema.Struct<{
+        readonly schedule: Schema.optionalKey<Schema.Struct<{
+            readonly rules: Schema.$Array<Schema.Struct<{
+                readonly zone: Schema.String;
+                readonly weekdays: Schema.NonEmptyArray<Schema.Literals<readonly ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]>>;
+                readonly start: Schema.String;
+                readonly end: Schema.String;
+                readonly interval: Schema.Int;
+                readonly anchor: Schema.String;
+                readonly classes: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+            }>>;
+            readonly on: Schema.Boolean;
+            readonly closedDates: Schema.$Array<Schema.String>;
+        }>>;
+        readonly account: Schema.String;
+        readonly integration: Schema.String;
+        readonly label: Schema.String;
+        readonly limits: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly limit: Schema.Int;
+            readonly key: Schema.Literals<readonly ["class", "route", "day"]>;
+            readonly name: Schema.NullOr<Schema.String>;
+        }>>>;
+    }>>;
+    readonly format: Schema.Literal<"ownmcp-settings">;
+    readonly version: Schema.Literal<1>;
+}>;
+
+// @public (undocumented)
 export const SettingsImported: Schema.Struct<{
     readonly accounts: Schema.$Array<Schema.Struct<{
         readonly account: Schema.String;

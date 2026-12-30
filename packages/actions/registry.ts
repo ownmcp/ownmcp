@@ -5,7 +5,7 @@ import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ow
 import { DeviceAttemptsShown } from "@ownmcp.dev/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp.dev/contracts/errors";
 import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal, Registration, RegistryShown } from "@ownmcp.dev/contracts/grant";
-import { PortableSettings, SettingsImported } from "@ownmcp.dev/contracts/portable-settings";
+import { SettingsExported, SettingsImported } from "@ownmcp.dev/contracts/portable-settings";
 import { ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Observation } from "@ownmcp.dev/contracts/result";
 import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp.dev/contracts/settings";
@@ -606,7 +606,7 @@ export const settingsExport = action("settings export", {
   audience: "owner",
   mcp: "none",
   payload: Schema.Struct({}),
-  success: PortableSettings,
+  success: SettingsExported,
   error: CatalogError,
 });
 
@@ -634,7 +634,7 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client remove, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim, storage renew with a store, and tailscale route. first sign-in is no call: it says that an assistant on the private network signed in for the first time. registrations holds the name of every such assistant that this device still has, and is absent while OwnMCP has not been able to read them. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client remove, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim, storage renew with a store, and tailscale route. first sign-in is no call: it says that an assistant on the private network signed in for the first time. registrations holds the name of every such assistant that this device still has, and is absent while OwnMCP has not been able to read them. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null. A newer version of OwnMCP can add calls to this list, so an entry with another action has only its id, its time, its caller and that action for sure.",
   effect: "read",
   audience: "owner",
   mcp: "none",

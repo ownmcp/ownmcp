@@ -1,4 +1,5 @@
 import { ProfileId } from "@ownmcp.dev/contracts/profile";
+import { orUnlisted } from "@ownmcp.dev/contracts/unlisted";
 import { Schema } from "effect";
 
 export const systems = ["darwin", "linux", "win32"] as const;
@@ -309,9 +310,11 @@ export const localClients = clients.filter((client): client is LocalDefinition =
 
 const LocalClientId = Schema.Literals(localClients.map(({ id }) => id));
 
+const ClientAnswered = orUnlisted(LocalClientId);
+
 export const Detected = Schema.Union([
-  Schema.Struct({ client: LocalClientId, status: Schema.Literal("found"), signal: Schema.Literals(signalKinds) }),
-  Schema.Struct({ client: LocalClientId, status: Schema.Literals(["not found", "unknown"]) }),
+  Schema.Struct({ client: ClientAnswered, status: Schema.Literal("found"), signal: Schema.Literals(signalKinds) }),
+  Schema.Struct({ client: ClientAnswered, status: Schema.Literals(["not found", "unknown"]) }),
 ]);
 
 export type Detected = typeof Detected.Type;
@@ -485,7 +488,7 @@ export type Registration = typeof Registration.Type;
 export const AccountStore = Schema.Literals(["ready", "locked", "key_missing", "unreadable", "unknown"]);
 
 export const Setup = Schema.Struct({
-  clients: Schema.Array(Schema.Struct({ client: LocalClientId, registration: Registration })),
+  clients: Schema.Array(Schema.Struct({ client: ClientAnswered, registration: Registration })),
   accounts: Schema.optionalKey(
     Schema.Array(Schema.Struct({ account: Schema.String, session: Schema.Literals(["signed_in", "signed_out", "unknown"]), store: AccountStore })),
   ),

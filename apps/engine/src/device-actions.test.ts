@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { Connected, Undone } from "@ownmcp.dev/actions/clients";
-import type { DeviceAttempt } from "@ownmcp.dev/contracts/device-activity";
+import { type DeviceAttempt, isListedAttempt } from "@ownmcp.dev/contracts/device-activity";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Result } from "effect";
@@ -49,7 +49,7 @@ const served = <A, E>(place: ReturnType<typeof installation>, program: (client: 
     ),
   );
 
-const described = (attempts: ReadonlyArray<DeviceAttempt>) => attempts.map(({ id: _id, at: _at, ...attempt }) => attempt);
+const described = (attempts: ReadonlyArray<DeviceAttempt>) => attempts.filter(isListedAttempt).map(({ id: _id, at: _at, ...attempt }) => attempt);
 
 const recordIn = (file: string) => Effect.runPromise(Effect.flatMap(DeviceActivity, ({ attempts }) => attempts).pipe(Effect.provide(layerDeviceActivity(file)))).then(described);
 
@@ -148,7 +148,7 @@ describe("the calls that change this device", () => {
         fs.writeFileSync(data, "");
         yield* Effect.result(client["client group"]({ id: "work", desktopControl: false }));
         yield* Effect.result(client["client grant"]({ grant, expectedRevision: revision, edit: noEdit }));
-        return (yield* client["activity device"]({})).attempts.map(({ action, outcome }) => [action, outcome]);
+        return (yield* client["activity device"]({})).attempts.filter(isListedAttempt).map(({ action, outcome }) => [action, outcome]);
       }),
     );
     expect(outcomes).toEqual([

@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import type { StoreName } from "@ownmcp.dev/contracts/errors";
 import type { CheckedStore } from "@ownmcp.dev/contracts/storage";
-import { DateTime } from "effect";
+import { Unlisted } from "@ownmcp.dev/contracts/unlisted";
+import { DateTime, Schema } from "effect";
 import { explainsList, hiddenOf, momentText, noticeOf, startedOf, usedText } from "./stores.ts";
 
 type Change = Partial<Omit<CheckedStore, "store" | "renewedAt">> & { readonly renewedAt?: number };
 
-const storesWith = (changes: Partial<Record<CheckedStore["store"], Change>>): ReadonlyArray<CheckedStore> =>
+const storesWith = (changes: Partial<Record<StoreName, Change>>): ReadonlyArray<CheckedStore> =>
   (["journal", "settings", "accounts", "account_list", ...(changes.registrations === undefined ? [] : (["registrations"] as const))] as const).map((store) => {
     const { renewedAt, ...change } = changes[store] ?? {};
     return { store, state: "ready", restartFirst: false, canRenew: false, reason: null, renewedAt: renewedAt === undefined ? null : DateTime.makeUnsafe(renewedAt), ...change };
@@ -67,6 +69,15 @@ describe("the one notice", () => {
     const notice = noticeOf(storesWith({ registrations: change }));
     expect({ way: notice?.way, again: notice?.again, lost: notice?.lost.map(({ store }) => store) }).toMatchObject(expected);
     expect(notice?.text).toEndWith(text);
+  });
+
+  test.each<readonly [name: string, Pick<CheckedStore, "state" | "reason">, { readonly text: string; readonly again: boolean }]>([
+    ["asks for a restart", { state: "missing", reason: null }, { text: "OwnMCP cannot use a file with your data right now. Quit OwnMCP and open it again.", again: false }],
+    ["gives the reason the engine gave", { state: "unknown", reason: "storage_full" }, { text: "Your device has no room for the data of OwnMCP. Make space, then try again.", again: true }],
+  ])("for a closed store of a newer version alone %s, and offers no new file", (_, change, expected) => {
+    const newer: CheckedStore = { store: Schema.decodeSync(Unlisted)("drafts"), restartFirst: false, canRenew: true, renewedAt: null, ...change };
+    expect(noticeOf([...storesWith({}), newer])).toMatchObject({ ...expected, way: null, lost: [] });
+    expect(noticeOf([newer, ...storesWith({ journal: missing })])?.lost.map(({ store }) => store)).toEqual(["journal"]);
   });
 
   test("speaks of the accounts first, and leaves their limits shown beside a lost list of assistants", () => {

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { AttemptedBy } from "@ownmcp.dev/contracts/device-activity";
+import { type AttemptedBy, DeviceAttempts, isListedAttempt } from "@ownmcp.dev/contracts/device-activity";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
-import { Clock, Deferred, Effect, Fiber, Layer, Logger, Result } from "effect";
+import { Clock, Deferred, Effect, Fiber, Layer, Logger, Result, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { heldClock } from "../test/connect-engine.ts";
@@ -27,7 +27,7 @@ const opened = <A, E>(file: string, use: (activity: DeviceActivity) => Effect.Ef
 const autostart = (activity: DeviceActivity, by: AttemptedBy, wanted: boolean, change: Effect.Effect<boolean, CatalogError>) =>
   activity.recorded(by, change, observedOrRefused, (outcome) => ({ action: "settings set", target: "autostart", wanted, outcome }));
 
-const shown = (activity: DeviceActivity) => Effect.map(activity.attempts, (attempts) => attempts.map(({ by, outcome, ...rest }) => ({ by, wanted: "wanted" in rest && rest.wanted, outcome })));
+const shown = (activity: DeviceActivity) => Effect.map(activity.attempts, (attempts) => attempts.filter(isListedAttempt).map(({ by, outcome, ...rest }) => ({ by, wanted: "wanted" in rest && rest.wanted, outcome })));
 
 const observed = (value: boolean) => ({ kind: "observed" as const, value });
 
@@ -46,7 +46,7 @@ describe("the record of device changes", () => {
       }),
     );
     const after = await opened(file, (activity) => activity.attempts);
-    expect({ after, order: before.value.map(({ by, outcome }) => [by, outcome]), ids: new Set(before.value.map(({ id }) => id)).size, mode: process.platform === "win32" ? 0o600 : fs.statSync(file).mode & 0o777 }).toEqual({
+    expect({ after, order: before.value.filter(isListedAttempt).map(({ by, outcome }) => [by, outcome]), ids: new Set(before.value.map(({ id }) => id)).size, mode: process.platform === "win32" ? 0o600 : fs.statSync(file).mode & 0o777 }).toEqual({
       after: before,
       order: [
         [assistant("work"), observed(false)],
@@ -84,7 +84,7 @@ describe("the record of device changes", () => {
         return yield* activity.attempts;
       }),
     );
-    const signIns = value.flatMap((attempt) => (attempt.action === "first sign-in" ? [attempt.target.clientId] : []));
+    const signIns = value.filter(isListedAttempt).flatMap((attempt) => (attempt.action === "first sign-in" ? [attempt.target.clientId] : []));
     expect(signIns).toEqual(Array.from({ length: attemptsPerCaller }, (_, at) => clientIdOf(attemptsPerCaller - at)));
   });
 
@@ -144,6 +144,31 @@ describe("the record of device changes", () => {
       Clock.Clock.defaultValue(),
     );
     expect({ value, warned: warnings > 0 }).toEqual({ value: [true, false], warned: true });
+  });
+
+  test("keeps an entry that a newer version wrote whole in the file, and shows what every entry has", async () => {
+    const file = fresh();
+    const at = "2027-02-01T08:00:00.000Z";
+    const renamed = { id: "n-1", at, by: { kind: "owner", face: "interface" }, action: "account rename", target: "alex", wanted: { label: "Work" }, outcome: { kind: "renamed" } };
+    const themed = { id: "n-2", at, by: { kind: "owner", face: null }, action: "settings set", target: "theme", wanted: true, outcome: { kind: "observed", value: true }, before: "light" };
+    fs.writeFileSync(file, JSON.stringify({ attempts: [renamed, themed] }));
+    const { value, warnings } = await opened(file, (activity) => Effect.andThen(autostart(activity, command, true, Effect.succeed(true)), activity.attempts));
+    const read = await opened(file, (activity) => activity.attempts);
+    const answered: unknown = Schema.encodeSync(DeviceAttempts)({ attempts: value.slice(1) });
+    const { target: _target, wanted: _wanted, outcome: _outcome, ...known } = renamed;
+    const { before: _before, ...set } = themed;
+    expect({ answered, warnings, stored: JSON.parse(fs.readFileSync(file, "utf8")).attempts.slice(1), read: read.value }).toEqual({ answered: { attempts: [known, set] }, warnings: 0, stored: [renamed, themed], read: value });
+  });
+
+  test("shows a change from a face it does not know, and leaves out an entry it cannot read, which stays at its place in the file", async () => {
+    const file = fresh();
+    const entry = (id: string, by: object) => ({ id, at: "2027-02-01T08:00:00.000Z", by, action: "settings set", target: "autostart", wanted: true, outcome: { kind: "observed", value: true } });
+    const [extension, unreadable, known] = [entry("n-1", { kind: "owner", face: "extension" }), entry("n-2", { kind: "phone", name: "Pixel" }), entry("n-3", { kind: "owner", face: "command" })];
+    fs.writeFileSync(file, JSON.stringify({ attempts: [extension, unreadable, known] }));
+    const { value, warnings } = await opened(file, (activity) => Effect.andThen(autostart(activity, command, true, Effect.succeed(true)), activity.attempts));
+    const answered: unknown = Schema.encodeSync(DeviceAttempts)({ attempts: value.slice(1) });
+    const read = await opened(file, (activity) => activity.attempts);
+    expect({ answered, warnings, stored: JSON.parse(fs.readFileSync(file, "utf8")).attempts.slice(1), read: read.value }).toEqual({ answered: { attempts: [extension, known] }, warnings: 1, stored: [extension, unreadable, known], read: value });
   });
 
   test("a damaged record starts empty with one warning, and the next attempt is kept", async () => {

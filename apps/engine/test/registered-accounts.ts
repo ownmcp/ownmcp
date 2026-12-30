@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
-import { DeviceAttempts } from "@ownmcp.dev/contracts/device-activity";
+import { ListedAttempt } from "@ownmcp.dev/contracts/device-activity";
 import { AccountList, type Grant, type Level } from "@ownmcp.dev/contracts/grant";
 import { Effect, Layer, Result, Schema, Stream } from "effect";
 import { freshSelector, layerAccountRegistry, layerRegistered, registryFile } from "../src/account-registry.ts";
@@ -15,7 +15,7 @@ import { type actionOver, callAction, enrolled, errorClassOf, fixtureRecipes, in
 
 const decodeList = Schema.decodeUnknownSync(AccountList);
 
-export const decodeAttempts = Schema.decodeUnknownSync(Schema.toType(DeviceAttempts));
+export const decodeAttempts = Schema.decodeUnknownSync(Schema.toType(Schema.Struct({ attempts: Schema.Array(ListedAttempt) })));
 
 export const lostIntegration = "lost-site";
 
