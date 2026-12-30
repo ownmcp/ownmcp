@@ -729,6 +729,17 @@ describe("which change is newer", () => {
     ]);
   });
 
+  test("an event with the content of a newer page leaves its revision, so an older event and an older removal are kept", async () => {
+    const confirmed = [page(100, "five"), says("o5", "five", { at: 90, revision: revised(5) })];
+    const earlier = says("s3", "three", { at: 10, revision: revised(3) }, "second");
+    const older = [says("o4", "four", { at: 110, revision: revised(4) }), says("o4", null, { at: 110, revision: revised(4) })] as const;
+    expect([await after(...confirmed, older[0]), await after(...confirmed, older[1]), await after(earlier, ...confirmed, older[0])]).toMatchObject([
+      { verdicts: ["stored", "applied", "kept"], row: "five at 100" },
+      { verdicts: ["stored", "applied", "kept"], row: "five at 100" },
+      { verdicts: ["applied", "stored", "applied", "kept"], row: "five at 100" },
+    ]);
+  });
+
   test("a page lifts the marker of an occurrence only when its read began after it", async () => {
     const gone = [says("o1", "one", { at: 10 }), says("o2", null, { at: 20 })];
     expect([await after(...gone, page(20, "page")), await after(...gone, page(21, "page"))]).toMatchObject([
