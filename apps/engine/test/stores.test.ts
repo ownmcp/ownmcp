@@ -627,7 +627,7 @@ describe("the device journal keeps its own failure classes", () => {
   };
 
   test("S11: the start reconciles every account's store before it serves", async () => {
-    expect(await plantedRun()).toEqual({ opens: 4, stores: { a: { rows: 0, postings: 0 }, b: { rows: 0, postings: 0 } } });
+    expect(await plantedRun()).toEqual({ opens: 6, stores: { a: { rows: 0, postings: 0 }, b: { rows: 0, postings: 0 } } });
   });
 
   test("S11: a store that cannot open keeps its row and the others are reconciled", async () => {

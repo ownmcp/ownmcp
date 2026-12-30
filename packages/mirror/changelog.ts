@@ -6,7 +6,7 @@ export const makeNumbers = (sql: SqlClient.SqlClient) => {
     row === undefined ? Effect.die(new Error("the store holds no change log")) : Effect.succeed(row.sequence),
   );
 
-  const started = (generation: number) => sql`UPDATE change_log SET generation = ${generation} WHERE generation IS NULL`;
+  const started = (generation: number) => Effect.asVoid(sql`UPDATE change_log SET generation = ${generation} WHERE generation IS NULL`);
 
   return { next, started };
 };

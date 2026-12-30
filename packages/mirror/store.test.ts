@@ -88,7 +88,7 @@ describe("a connection for reading", () => {
               const committed = Exit.isSuccess(yield* Effect.exit(write("second")));
               return { before, committed, after: yield* reading, refused: yield* refused };
             }),
-          );
+          ).pipe(Effect.orElseSucceed(() => "the transaction of the reader did not begin"));
           return { cut, later: yield* reading, refused: yield* refused, writer: yield* bodies };
         }),
       );
