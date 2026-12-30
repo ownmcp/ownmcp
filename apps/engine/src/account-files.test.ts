@@ -279,6 +279,30 @@ describe("the stored choice", () => {
     });
   });
 
+  test("a folder that the person deleted by hand holds the delete over a restart, the answer names it, and keep ends the deletion for good", async () => {
+    const { root, account, folder } = await accountsAt("files-gone-keep", { saved: own, placed: persons });
+    const world = await disconnectedAt(root, account, { retry });
+    rmSync(folder, { recursive: true });
+    const { state, files } = Object(await world.call("account delete", { account, files: "delete" }));
+    await world.close();
+    const next = await worldAt(root, { retry });
+    await Bun.sleep(200);
+    const shown = await next.call("account files", { account });
+    const ends = await next.call("account delete", { account, files: "keep" });
+    await next.close();
+    const last = await worldAt(root, { retry });
+    const deletion = { held: "folder", folder, files: 2, bytes: 17 };
+    expect({ state, files, shown, ends, pending: await last.pending(), after: await last.stateOf(account), left: existsSync(folder) }).toEqual({
+      state: "deleting",
+      files: deletion,
+      shown: { account, folder, files: 2, bytes: 17, others: "unknown", choice: "delete", deletion },
+      ends: { account, state: "erased", classes: erasedClasses(...every, "file"), files: null, kept: false },
+      pending: [],
+      after: "Erased",
+      left: false,
+    });
+  });
+
   test("an open delete stays a delete when account delete-data comes in between", async () => {
     const { root, account, folder, away } = await accountsAt("files-mixed", { saved: own });
     const world = await disconnectedAt(root, account, { retry });
