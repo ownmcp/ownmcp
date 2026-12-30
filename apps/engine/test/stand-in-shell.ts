@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { dumpsOf } from "./dumps.ts";
 
 const bundle = path.dirname(process.execPath);
 const record = (kind: string, pid: number, seen = "") => {
@@ -15,5 +16,5 @@ if (process.env["OWNMCP_STAND_IN_SILENT"] === undefined) {
   record("started", daemon.pid);
   daemon.unref();
 }
-const shell = record("shells", process.pid, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));
+const shell = record("shells", process.pid, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), ...(process.platform === "linux" ? { dumps: dumpsOf("self") } : {}) }));
 for (const deadline = Date.now() + 30_000; fs.existsSync(shell) && Date.now() < deadline; ) Bun.sleepSync(20);
