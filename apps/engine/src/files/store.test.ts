@@ -127,7 +127,7 @@ describe("the engine", () => {
     const after = await using(root, standings);
     expect({ started, during, after }).toEqual({
       started: { state: "Started", current: "Started" },
-      during: { refused: "FileRefused unavailable", asked: [], erased: "ClassHeld", standings: { "photo.png": "unavailable", "second.png": "unavailable" }, states: ["incomplete", "ready"] },
+      during: { refused: "FileRefused unavailable", asked: [], erased: "FilesHeld", standings: { "photo.png": "unavailable", "second.png": "unavailable" }, states: ["incomplete", "ready"] },
       after: { "photo.png": "verified", "second.png": "incomplete" },
     });
   });
@@ -254,7 +254,7 @@ describe("a link in the place of a folder", () => {
     return { ...during, asked: source.asked, kept: listing(target).join() === before.join() };
   };
 
-  const held = { refused: ["FileRefused held", "FileRefused held", "ClassHeld"], held: ["held", "held"], asked: [], kept: true };
+  const held = { refused: ["FileRefused held", "FileRefused held", "FilesHeld"], held: ["held", "held"], asked: [], kept: true };
 
   test("the parts of an account are a link to a foreign folder: every file there stays and the account is held", async () => {
     const { root, part } = await prepared();
@@ -395,7 +395,7 @@ describe("a folder replaced by a link while the store works in it", () => {
         ({ files }) => Effect.result(files.erase("a")),
       ),
     );
-    expect({ outcome: outcomeOf(erased), isUntouched: isUntouched() }).toEqual({ outcome: "ClassHeld", isUntouched: true });
+    expect({ outcome: outcomeOf(erased), isUntouched: isUntouched() }).toEqual({ outcome: "FilesHeld", isUntouched: true });
   });
 
   test("during the cleaning of parts without a record: nothing outside changes", async () => {
@@ -799,7 +799,7 @@ describe("a file that cannot be removed", () => {
     return { root, kept, open: () => chmodSync(path.join(accountFolder(root), "trip"), 0o700) };
   };
 
-  const heldBack = { error: { _tag: "ClassHeld", cause: "fileError", files: [path.join("trip", "kept.png")] }, standings: { "kept.png": "verified" }, names: ["trip"] };
+  const heldBack = { error: { _tag: "FilesHeld", cause: "fileError", open: { _tag: "Files", first: path.join("trip", "kept.png") }, files: 1, bytes: photo.blocks * block }, standings: { "kept.png": "verified" }, names: ["trip"] };
 
   test.skipIf(!hasModes)("stays with its record and is named when the account is deleted, and all others go", async () => {
     const { root, open } = await among({});
@@ -874,7 +874,7 @@ describe.each(mounts)("a disk %s", (_, isLinked) => {
     const isEmpty = !existsSync(accountFolder(root));
     attach();
     expect({ ...during, asked: source.asked, isEmpty, after: await using(root, standings) }).toEqual({
-      refused: ["FileRefused unavailable", "FileRefused unavailable", "ClassHeld"],
+      refused: ["FileRefused unavailable", "FileRefused unavailable", "FilesHeld"],
       standings: { "photo.png": "unavailable", "second.png": "unavailable" },
       asked: [],
       isEmpty: true,
@@ -896,27 +896,26 @@ describe.each(mounts)("a disk %s", (_, isLinked) => {
       }),
     );
     attach();
-    expect(observed).toEqual({ left: { files: 2, folder: accountFolder(root) }, accounts: ["b"], erased: 0 });
+    expect(observed).toEqual({ left: { files: 2, bytes: 2 * photo.blocks * block, folder: accountFolder(root) }, accounts: ["b"], erased: 0 });
     expect({ names: placed(root).names, digest: sha256Of(path.join(accountFolder(root), "photo.png")) }).toEqual({ names: ["photo.png", "second.png"], digest: before });
   });
 });
 
 describe("the records of an account", () => {
-  test("are not given up while its folder is there, and its transfer goes on", async () => {
+  test("are given up while its folder is there, and nothing on the disk changes", async () => {
     const root = scratch();
+    const listing = () => readdirSync(accountFolder(root), { recursive: true }).map(String).toSorted();
     const observed = await using(root, (opened) =>
       Effect.gen(function* () {
         const { files } = opened;
         yield* files.finished(second());
-        const gate = yield* Latch.make(false);
-        const request = wanted(serving(photo, { before: (index) => (index < 2 ? Effect.void : gate.await) }).open);
-        yield* files.start(request);
-        const refused = outcomeOf(yield* inTime(Effect.result(files.abandon("a"))).pipe(Effect.map((result) => (result === "too late" ? Result.succeed(result) : result))));
-        yield* gate.open;
-        return { refused, state: (yield* files.finished(request)).state, standings: yield* standings(opened) };
+        yield* Effect.exit(files.finished(wanted(cut(2))));
+        const before = listing();
+        const left = yield* files.abandon("a");
+        return { left, states: yield* states(opened), isUntouched: listing().join() === before.join() };
       }),
     );
-    expect(observed).toEqual({ refused: "FileRefused present", state: "ready", standings: { "photo.png": "verified", "second.png": "verified" } });
+    expect(observed).toEqual({ left: { files: 2, bytes: (photo.blocks + 2) * block, folder: accountFolder(root) }, states: [], isUntouched: true });
   });
 
   test.skipIf(process.platform === "win32")("are given up with a running transfer, which ends and leaves no record", async () => {
@@ -935,7 +934,73 @@ describe("the records of an account", () => {
         return { left, isEnded, states: yield* states(opened) };
       }),
     );
-    expect({ ...observed, isThere: existsSync(accountFolder(root)) }).toEqual({ left: { files: 1, folder: accountFolder(root) }, isEnded: true, states: [], isThere: false });
+    expect({ ...observed, isThere: existsSync(accountFolder(root)) }).toEqual({ left: { files: 1, bytes: 2 * block, folder: accountFolder(root) }, isEnded: true, states: [], isThere: false });
+  });
+});
+
+describe("a deletion that waits for a disk behind a link", () => {
+  const stored = async () => {
+    const root = scratch();
+    const disk = path.join(root, "disk");
+    mkdirSync(disk);
+    symlinkSync(disk, mirrorLayout(root).media, "junction");
+    await using(root, ({ files }) => Effect.andThen(files.finished(wanted(serving(photo).open)), Effect.exit(files.finished(second(cut(2))))));
+    const away = path.join(root, "away");
+    return { root, disk, away, detach: () => renameSync(disk, away) };
+  };
+
+  const relinked = (root: string, target: string) => {
+    unlinkSync(mirrorLayout(root).media);
+    symlinkSync(target, mirrorLayout(root).media, "junction");
+  };
+
+  const waiting = (root: string) => ({ _tag: "FilesHeld", open: { _tag: "Folder", folder: accountFolder(root) }, files: 2, bytes: (photo.blocks + 2) * block });
+
+  test("says which folder is open, and the next attempt ends it although the disk was missing at the start", async () => {
+    const { root, disk, away, detach } = await stored();
+    detach();
+    const observed = await using(root, (opened) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(opened.files.erase("a"));
+        renameSync(away, disk);
+        return { error, removed: yield* opened.files.erase("a"), states: yield* states(opened) };
+      }),
+    );
+    expect(observed.error).toMatchObject(waiting(root));
+    expect({ removed: observed.removed, states: observed.states, left: existsSync(accountFolder(root)) }).toEqual({ removed: 2, states: [], left: false });
+  });
+
+  test("ends once the disk is back at another place, while lists and transfers keep the place of the start", async () => {
+    const { root, away, detach } = await stored();
+    const source = serving(photo);
+    const observed = await using(root, (opened) =>
+      Effect.gen(function* () {
+        const { files } = opened;
+        detach();
+        const error = yield* Effect.flip(files.erase("a"));
+        relinked(root, away);
+        const others = { standings: yield* standings(opened), started: outcomeOf(yield* Effect.result(files.start(wanted(source.open)))) };
+        return { error, others, removed: yield* files.erase("a"), states: yield* states(opened) };
+      }),
+    );
+    expect(observed.error).toMatchObject(waiting(root));
+    expect({ ...observed, error: undefined, asked: source.asked, left: existsSync(accountFolder(root)) }).toEqual({ error: undefined, others: { standings: { "photo.png": "unavailable", "second.png": "unavailable" }, started: "FileRefused unavailable" }, removed: 2, states: [], asked: [], left: false });
+  });
+
+  test("follows no link in the place of the account at the new place", async () => {
+    const { root, away, detach } = await stored();
+    const outside = path.join(root, "outside");
+    const observed = await using(root, (opened) =>
+      Effect.gen(function* () {
+        detach();
+        renameSync(path.join(away, "a"), outside);
+        symlinkSync(outside, path.join(away, "a"), "junction");
+        relinked(root, away);
+        return { error: yield* Effect.flip(opened.files.erase("a")), states: (yield* states(opened)).toSorted() };
+      }),
+    );
+    expect(observed.error).toMatchObject(waiting(root));
+    expect({ states: observed.states, names: readdirSync(outside).toSorted(), parts: readdirSync(path.join(outside, ".parts")).length }).toEqual({ states: ["incomplete", "ready"], names: [".parts", "photo.png"], parts: 1 });
   });
 });
 
