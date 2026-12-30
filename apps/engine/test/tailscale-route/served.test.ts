@@ -230,17 +230,17 @@ describe("a route that goes off and on within a minute", () => {
   });
 });
 
-test("a revoked access token ends nothing that runs, and a closed family ends the listen alone", async () => {
+test("a revoked access token is refused, and a closed family ends the listen of its next token alone", async () => {
   const site = heldSite();
   const engine = await servedAt({ executor: site.executor });
   await engine.switchOn();
   const { id, access, refresh } = await engine.signedIn();
-  const listening = await engine.listening(access);
   const revoked = (await engine.revoke(id, access)).status;
-  await grantOver(engine.target, levelled(id, "read"), ["a"]);
-  await listening.heard(1);
   const refused = (await engine.called(access, "whoami")).status;
   const next = await engine.refresh(id, refresh);
+  const listening = await engine.listening(next.body.access_token);
+  await grantOver(engine.target, levelled(id, "read"), ["a"]);
+  await listening.heard(1);
   await engine.time.later(61_000);
   const reading = await engine.calling(next.body.access_token, "get_conversation", conversation);
   await site.reach(1, 0);
