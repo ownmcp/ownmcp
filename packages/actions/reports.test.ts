@@ -200,6 +200,24 @@ describe("what the command line says about a deletion", () => {
     );
   });
 
+  test.each([
+    [0, "the folder /data/media/a"],
+    [1, "1 saved file in /data/media/a"],
+    [3, "3 saved files in /data/media/a"],
+  ])("with %i saved files left, names the folder and the app that ends the deletion", (files, left) => {
+    expect(
+      deletionReport({
+        account: "a",
+        state: "disconnected",
+        classes: [
+          { name: "mirror", result: "erased" },
+          { name: "browser", result: "retained" },
+          { name: "file", result: "retained", folder: "/data/media/a", files },
+        ],
+      }),
+    ).toBe(["Deleted: the stored messages.", "Still on this device: the browser folder with its sign-in.", `Still on this device: ${left}. The OwnMCP app ends the deletion: delete the account there, and choose whether its files go or stay.`].join("\n\n"));
+  });
+
   test("says that an account without data is gone, and promises no further try where nothing is held", () => {
     expect([
       deletionReport({ account: "a", state: "erased", classes: [{ name: "browser", result: "erased" }] }),
