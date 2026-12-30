@@ -12,7 +12,7 @@ export interface Judged {
   readonly left: ReadonlyArray<string>;
 }
 
-interface Asked {
+export interface Asked {
   readonly engine: Engine;
   readonly stage: Stage;
   readonly sample: Sample;
@@ -22,7 +22,7 @@ interface Asked {
 
 export interface NamedProbe {
   readonly name: string;
-  readonly needs: "download" | "post";
+  readonly needs: "download" | "post" | "findPost";
   readonly files?: number;
   readonly probe: (asked: Asked) => Effect.Effect<Judged>;
 }
@@ -45,11 +45,11 @@ const wholeBytes = partBytes * known.length;
 
 const file = { id: "file-1", name: "invented.txt", contentType: "text/plain" };
 
-const judged = (problems: ReadonlyArray<string>, left: ReadonlyArray<string> = []): Judged => ({ problems, left });
+export const judged = (problems: ReadonlyArray<string>, left: ReadonlyArray<string> = []): Judged => ({ problems, left });
 
 const withoutVersion = "the bridge gives no version of a file, and OwnMCP then never asks it to go on";
 
-const lateAfter = (longest: Duration.Duration) => `no answer came within ${Duration.toSeconds(longest)} s`;
+export const lateAfter = (longest: Duration.Duration) => `no answer came within ${Duration.toSeconds(longest)} s`;
 
 const held = ({ stage }: Asked, letters: string, more: { readonly version?: string; readonly sends?: number; readonly unstated?: true; readonly stalls?: true } = {}) => stage.play({ _tag: "FileHeld", id: file.id, host: "media-invented-1", content: contentOf(letters), version: "version-1", ...more });
 
@@ -248,7 +248,7 @@ const sending = ({ engine, sample }: Asked, id: string, files: ReadonlyArray<Out
 
 const posted = (asked: Asked, files: ReadonlyArray<OutgoingFile>) => Effect.tap(sending(asked, "write-1", files, asked.longest), Effect.sleep(asked.resendWatch));
 
-const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+export const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const outcomeIn = (answer: Answered) => ("json" in answer && isObject(answer.json) ? answer.json : undefined);
 
@@ -364,7 +364,9 @@ export const fileProbes: ReadonlyArray<NamedProbe> = [
 ];
 
 export const leftOut = (capabilities: Capabilities, route: string, { needs, files = 0 }: NamedProbe): string | undefined => {
-  if (!isOffered(capabilities, route, needs)) return `capabilities.json leaves out ${needs}`;
+  const missing = [needs, ...(needs === "findPost" ? (["post"] as const) : [])].find((operation) => !isOffered(capabilities, route, operation));
+  if (missing !== undefined) return `capabilities.json leaves out ${missing}`;
+  if (needs === "findPost") return undefined;
   if (needs === "post") {
     const allowed = capabilities.descriptor.limits?.filesPerMessage ?? 0;
     return allowed < files ? `capabilities.json allows ${allowed} ${allowed === 1 ? "file" : "files"} in a message` : undefined;

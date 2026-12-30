@@ -17,6 +17,7 @@ import { casesFile, recipeFile } from "../packages/format/directory.ts";
 import { type CompiledRecipe, type Refusals, validateRecipe } from "../packages/format/document.ts";
 import type { Json } from "../packages/format/source.ts";
 import { type NamedProbe, fileProbes, leftOut } from "./bridge-conformance-files.ts";
+import { lookupProbes } from "./bridge-conformance-lookup.ts";
 
 const root = path.resolve(import.meta.dir, "..");
 
@@ -163,7 +164,7 @@ const comparableEvent = (expected: Json, actual: Schema.JsonObject): Schema.Json
 const allowedIn = (info: Json, { descriptor }: Capabilities): Json => {
   if (!isObject(info) || info["thread"] === undefined || info["kind"] === undefined) return info;
   const named = info["capabilities"];
-  const declared = descriptor.capabilities;
+  const declared = descriptor.capabilities.filter((operation) => operation !== "findPost");
   return { ...info, capabilities: Object.fromEntries(declared.map((operation) => [operation, !Array.isArray(named) || named.includes(operation)])) };
 };
 
@@ -568,6 +569,7 @@ const askedOf = (engine: Engine): Readonly<Record<ChatOperation, Effect.Effect<A
     delete: engine.delete({ id, thread, messageId, authorId: null, isSelf: null, scope: "self" }),
     fetchMessage: engine.fetchMessage("chat-1", messageId),
     getThread: engine.getThread("chat-1"),
+    findPost: engine.findPost(id),
     download: engine.download({ source: { thread, messageId }, attachment: { id: "file-1" }, maxBytes: 1 }),
   };
 };
@@ -772,7 +774,7 @@ export const operationProblems = (candidate: Candidate, route: string, options: 
     return problems.flat();
   });
 
-export const probeReport = (candidate: Candidate, route: string, options: Probe = {}, probes: ReadonlyArray<NamedProbe> = fileProbes): Effect.Effect<Report> =>
+export const probeReport = (candidate: Candidate, route: string, options: Probe = {}, probes: ReadonlyArray<NamedProbe> = [...fileProbes, ...lookupProbes]): Effect.Effect<Report> =>
   Effect.gen(function* () {
     const { longest = patience, sample = invented } = options;
     const reports = yield* Effect.forEach(

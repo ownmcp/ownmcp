@@ -9,6 +9,7 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    A row holds no content of another kind. Leave the text of a message out of a thread and out of your own rows.
 4. **Keep the session in `host.store`.** Name every key that a change depends on in `reads`.
 5. **Send once.** Turn off the retries of your library for writes, and answer `Unknown` if you lose the answer.
+   Name `findPost` if your provider can say which message belongs to the id of a write. Leave it out if the provider needs the chat too, and never look for an equal text.
 6. **Move files as streams.** `download` answers with `from: 0` whenever it gives the bytes from the start, also if `resume` asks for the rest. Give a `version` only if the provider has one that changes with the bytes. Pass `from` and `size` to `bounded`. Answer with `from` above 0 only together with the `version` of `resume`.
    For an upload, read `content` of each file to its end before you send the message. Posts can overlap, so name each upload after the id of its post. Name in `limits` how many files a message can have.
 7. **Pass it to `defineBridge`,** which reads the file and refuses a wrong one.
@@ -33,6 +34,8 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    - `count("open downloads")` counts the answers with a file that are not at their end, and nothing else. A long poll does not count here.
    - `count("requests for a range")` counts the requests that ask for a part of a file.
    - `lastWrite` has the `files` of the message as the service holds them, with their size and SHA-256.
+
+   If your file names `findPost`, the service has to keep the id of the write beside each message, also after `NextWrite` with `lost` and for a later connection. After `NextLookup` the next lookup ends as `ends` says: `lost` is an answer that nobody can read, `unavailable` is the status 502, and `cut` is a cut connection.
 
    A bridge for whole files alone passes, and so does one without a version or without files. The report has a line for each probe that this leaves out.
    The check does not compare the range in `coverage`, so check it yourself.
