@@ -843,13 +843,41 @@ test.describe("after the deletion", () => {
     await set(page, { holding: ["account delete-data"] });
     await confirm.click();
     await expect(badge).toHaveText("Deleting");
+    await enroll(page, [alex("deleting"), sam("paused")]);
     await crumb(page).click();
+    await expect(rows).toHaveCount(2);
+    await expect(badge).toHaveText(["Deleting", "Paused"]);
+    await enroll(page, [sam("paused")]);
     const other = page.getByRole("button", { name: "More for sam-lee", exact: true });
     await other.focus();
     await release(page);
     await expect(done).toBeVisible();
     await expect(rows).toHaveCount(1);
+    await settle(page);
     await expect(other).toBeFocused();
+    await done.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(done).toHaveCount(0);
+    await settle(page);
+    await expect(rows).toHaveCount(1);
+  });
+
+  test("a dialog on the list that asks about the account closes when the account is gone", async ({ page }) => {
+    const { confirm, badge, done, dialog, rows } = await ask(page, "active");
+    await set(page, { holding: ["account disconnect"] });
+    await confirm.click();
+    await expect(badge).toHaveText("Removing");
+    await enroll(page, [alex("active"), sam("paused")]);
+    await crumb(page).click();
+    await page.getByRole("button", { name: "More for alex-morgan", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Remove account", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await enroll(page, [alex("disconnected"), sam("paused")]);
+    await set(page, { holding: ["account list"] });
+    await release(page, "account disconnect");
+    await expect(done).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await rows.getByRole("button", { name: "More for sam-lee", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Remove account", exact: true })).toBeVisible();
   });
 
   test("the notice names the account that was deleted last", async ({ page }) => {
