@@ -98,12 +98,14 @@ const sessionsOf = (launched: Launched, order: Order) => {
   const acts: Array<Decision["act"]> = [];
   let last = 0;
   let signedIn = false;
+  let looks = false;
 
   const call = (method: string, params: object = {}, sessionId?: string, within = 15_000) =>
     new Promise<unknown>((resolve, reject) => {
       const id = ++last;
       const end = setTimeout(() => {
         waiting.delete(id);
+        if (looks) errors.add(`${method}: no answer within ${within} ms`);
         reject(new Error(`${method}: no answer`));
       }, within);
       waiting.set(id, ({ result, error }) => {
@@ -193,22 +195,22 @@ const sessionsOf = (launched: Launched, order: Order) => {
     decodeEvaluated(await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId, within)).result.value;
 
   const showing = async () => {
-    const found = await Promise.all([...pages.keys()].map(async (sessionId) => [sessionId, await evaluate(`document.readyState === "complete" ? document.title : ""`, sessionId, 2_000).catch(() => "")] as const));
+    const found = await Promise.all([...pages.keys()].map(async (sessionId) => [sessionId, await evaluate(`document.readyState === "complete" ? document.title : ""`, sessionId, looks ? 10_000 : 2_000).catch(() => "")] as const));
     return found.flatMap(([sessionId, title]) => (typeof title === "string" ? [{ sessionId, title }] : []));
   };
 
   const inside = ({ childFrames = [] }: Tree): ReadonlyArray<string> => childFrames.flatMap((child) => [child.frame.id, ...inside(child)]);
 
   const titleInside = async (frameId: string, sessionId: string) => {
-    const { executionContextId } = decodeWorld(await call("Page.createIsolatedWorld", { frameId, worldName: "probe" }, sessionId, 2_000));
-    return String(decodeEvaluated(await call("Runtime.evaluate", { expression: "document.title", contextId: executionContextId, returnByValue: true }, sessionId, 2_000)).result.value);
+    const { executionContextId } = decodeWorld(await call("Page.createIsolatedWorld", { frameId, worldName: "probe" }, sessionId, 10_000));
+    return String(decodeEvaluated(await call("Runtime.evaluate", { expression: `document.title || "untitled, " + document.readyState + ", " + location.protocol + ", " + document.body?.innerText.length + " characters"`, contextId: executionContextId, returnByValue: true }, sessionId, 10_000)).result.value);
   };
 
   const framed = async () => {
     const found = await Promise.all(
       [...pages.keys()].map(async (sessionId) => {
-        const { frameTree } = decodeTree(await call("Page.getFrameTree", {}, sessionId, 2_000));
-        return Promise.all(inside(frameTree).map((frameId) => titleInside(frameId, sessionId).catch(() => "")));
+        const { frameTree } = decodeTree(await call("Page.getFrameTree", {}, sessionId, 10_000));
+        return Promise.all(inside(frameTree).map((frameId) => titleInside(frameId, sessionId).catch(() => "no answer")));
       }),
     );
     return found.flat();
@@ -273,6 +275,7 @@ const sessionsOf = (launched: Launched, order: Order) => {
       await walk();
     },
     look: async () => {
+      looks = true;
       const shown = [...(await showing()).map(({ title }) => title), ...(await framed().catch(() => []))];
       tell({ tells: "looked", shown, names: [...names], titles: [...titles], errors: [...errors] });
     },

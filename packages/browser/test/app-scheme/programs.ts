@@ -83,7 +83,7 @@ const onMac = async (directory: string, starts: string): Promise<Programs> => {
   for (const scheme of schemes) {
     const app = appOf(scheme);
     const list = path.join(app, "Contents", "Info.plist");
-    await needed(["osacompile", "-o", app, "-e", "on open location address", "-e", `do shell script "printf '%s\\\\n' " & quoted form of address & " >> '${starts}'"`, "-e", "end open location"]);
+    await needed(["osacompile", "-o", app, "-e", "on open location theLink", "-e", `do shell script "printf '%s\\\\n' " & quoted form of theLink & " >> '${starts}'"`, "-e", "end open location"]);
     await needed(["plutil", "-replace", "CFBundleIdentifier", "-string", `page.invented.${scheme}`, list]);
     await needed(["plutil", "-replace", "CFBundleURLTypes", "-json", JSON.stringify([{ CFBundleURLName: scheme, CFBundleURLSchemes: [scheme] }]), list]);
     await needed(["plutil", "-replace", "LSUIElement", "-bool", "YES", list]);

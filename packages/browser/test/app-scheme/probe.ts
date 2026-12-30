@@ -15,7 +15,7 @@ import { type Programs, register, schemes, systemName } from "./programs.ts";
 import type { Asked, Order, Told } from "./run.ts";
 
 const { values: options } = parseArgs({
-  options: { out: { type: "string", default: "app-scheme.json" }, only: { type: "string" }, jobs: { type: "string", default: process.platform === "linux" ? "4" : "2" }, once: { type: "boolean", default: false } },
+  options: { out: { type: "string", default: "app-scheme.json" }, only: { type: "string" }, jobs: { type: "string", default: process.platform === "linux" ? "4" : "2" }, runs: { type: "string" } },
 });
 
 const out = path.resolve(options.out);
@@ -180,7 +180,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
     }
     if (!over()) {
       ask({ asks: "look" });
-      await until(() => tells("looked").length > 0 || over(), 20_000);
+      await until(() => tells("looked").length > 0 || over(), 60_000);
     }
     const secrets = [...pieces(held.address), held.ticket];
     const whileOpen = one.searches === true ? searched(layout.profile, secrets) : undefined;
@@ -336,7 +336,7 @@ const main = async (root: string) => {
     const typed = (way: Way): Way => ({ ...way, types });
     const controls = cases.flatMap((one): ReadonlyArray<Job> => (one.control === undefined ? [] : [{ kind: "control", way: typed(one.control), one, number: 1 }]));
     const faults = cases.flatMap((one) => one.faults.map(({ name, way }): Job => ({ kind: "fault", fault: name, way: typed(way), one, number: 1 })));
-    const guarded = cases.flatMap((one) => Array.from({ length: options.once ? Math.min(1, one.runs) : one.runs }, (_, index): Job => ({ kind: "on", way: typed(wayOne), one, number: index + 1 })));
+    const guarded = cases.flatMap((one) => Array.from({ length: options.runs === undefined || one.runs === 0 ? one.runs : Number(options.runs) }, (_, index): Job => ({ kind: "on", way: typed(wayOne), one, number: index + 1 })));
     asked.push(...controls, ...faults, ...guarded);
     await all(controls);
     await all(faults);
