@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { $ } from "bun";
 import { client, field, type Get, GitHubError, isObject, type Post, readEvent, workflowText } from "./github.ts";
-import { inRepository, isTrain, type Members, readMembers } from "./train-merges.ts";
+import { inRepository, isTrain, type Members, mergedTree, readMembers } from "./train-merges.ts";
 
 export const repository = "ownmcp/ownmcp";
 export const fragmentRoot = "changelog.d";
@@ -402,6 +403,43 @@ export const membersOnTrain = async ({ get, repo, pull, files, members }: { read
   return new Set(heads.filter(({ head }) => held.includes(head)).map(({ number }) => number));
 };
 
+const localTree = async (folder: string, tree: string): Promise<Tree> =>
+  new Map(
+    (await $`git ls-tree -r -z --full-tree ${tree}`.cwd(folder).quiet().text())
+      .split("\0")
+      .filter(Boolean)
+      .map((row) => {
+        const [details = "", file = ""] = row.split("\t");
+        const [mode = "", , sha = ""] = details.split(" ");
+        return [file, { mode, sha }] as const;
+      }),
+  );
+
+const localTexts = async (folder: string, trees: readonly Tree[]): Promise<ReadonlyMap<string, string>> => {
+  const wanted = new Set(trees.flatMap((tree) => [...tree].flatMap(([file, { mode, sha }]) => (hasText(file, mode) ? [sha] : []))));
+  const texts = new Map<string, string>();
+  for (const sha of wanted) texts.set(sha, await $`git cat-file blob ${sha}`.cwd(folder).quiet().text());
+  return texts;
+};
+
+export const localPull = async ({ folder, main, head, number, title, members }: { readonly folder: string; readonly main: string; readonly head: string; readonly number: number; readonly title: string; readonly members: ReadonlySet<number> }): Promise<Pull> => {
+  const merge = await mergedTree(folder, main, head);
+  if (merge === undefined) throw new ChangelogError(`${head} conflicts with ${main}. Merge ${main} into it.`);
+  const before = await localTree(folder, main);
+  const after = await localTree(folder, merge);
+  const texts = await localTexts(folder, [before, after]);
+  const base = snapshotOf(before, texts);
+  return { number, title, files: treeChanges(before, after), base, clearance: base.get(clearanceFile), after: snapshotOf(after, texts), members };
+};
+
+const localCommand = async ([main, head, title, ...numbers]: readonly string[]) => {
+  const [number, ...members] = numbers.map(Number);
+  if (main === undefined || head === undefined || title === undefined || number === undefined || ![number, ...members].every((value) => Number.isSafeInteger(value) && value > 0)) throw new ChangelogError(usage);
+  const { errors, needed } = evaluate(await localPull({ folder: process.cwd(), main, head, number, title, members: new Set(members) }));
+  if (errors.length) throw new ChangelogError(errors.join("\n"));
+  console.log(`changelog ok on the merge of ${head} into ${main}: ${needed.length ? needed.join(", ") : "no fragment needed"}`);
+};
+
 const checkCommand = async () => {
   const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: root = "https://api.github.com", GITHUB_SERVER_URL: server = "https://github.com" } = process.env;
   if (!token || !repo) throw new ChangelogError("Set GH_TOKEN and GITHUB_REPOSITORY, as a pull_request_target run does.");
@@ -418,12 +456,13 @@ const checkCommand = async () => {
   console.log(`changelog ok on the test merge ${loaded.merge} of ${head} into ${loaded.main}: ${needed.length ? needed.join(", ") : "no fragment needed"}`);
 };
 
-const usage = "usage: bun scripts/changelog.ts check | clearance <package>";
+const usage = "usage: bun scripts/changelog.ts check | local <main> <head> <title> <PR number> [<number of a PR on the train>...] | clearance <package>";
 
 if (import.meta.main) {
   const [command, name, ...rest] = process.argv.slice(2);
   try {
     if (command === "check" && name === undefined) await checkCommand();
+    else if (command === "local") await localCommand(process.argv.slice(3));
     else if (command === "clearance" && name !== undefined && isPackageName(name) && rest.length === 0) {
       const { changelog } = packages[name];
       console.log(JSON.stringify(newestClearance(changelog, readFileSync(changelog, "utf8")), null, 2));
