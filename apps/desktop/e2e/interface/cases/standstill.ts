@@ -40,12 +40,25 @@ test("a person whose first Connect meets a disk that stands still for 12 seconds
   await opensTheOnlyChrome(page, engine);
 });
 
-test("a person whose Connect comes while the disk stands still for 15 seconds reads that the sign-in did not finish, and Try again opens the only Chrome", async ({ page, engine }) => {
+test("a person whose Connect comes while the disk stands still for 15 seconds waits, and that one Connect opens the only Chrome", async ({ page, engine }) => {
   const { dialog, press } = dialogOn(page);
   await page.goto("/accounts");
   await page.getByRole("button", { name: "Add account", exact: true }).click();
 
   const disk = await engine.diskStandsStill("now", 15);
+  await press("Connect");
+  await expect(dialog).toHaveAccessibleName(/^Finish signing in to Fixture site$|did not finish$/, { timeout: 90_000 });
+  expect(await page.getByRole("dialog", { name: "did not finish" }).count()).toBe(0);
+  await disk.movesAgain();
+  await opensTheOnlyChrome(page, engine);
+});
+
+test("a person whose Connect comes while the disk stands still for 40 seconds reads that the sign-in did not finish, and Try again opens the only Chrome", async ({ page, engine }) => {
+  const { dialog, press } = dialogOn(page);
+  await page.goto("/accounts");
+  await page.getByRole("button", { name: "Add account", exact: true }).click();
+
+  const disk = await engine.diskStandsStill("now", 40);
   await press("Connect");
   await expect(dialog).toHaveAccessibleName("Sign-in to Fixture site did not finish", { timeout: 60_000 });
   await disk.movesAgain();
