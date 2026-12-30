@@ -56,6 +56,7 @@ describe("the route preface", () => {
     ["after the installation", `mcp work installation=${installation} later=1`, { route: "mcp", profile: "work", installation }],
     ["with a hyphen in its name and signs in its value", "mcp much-later=~!=/+", { route: "mcp", profile: undefined }],
     ["twice", "rpc later=1 later=2", { route: "rpc", profile: undefined }],
+    ["whose name begins like a known one", "mcp installation-source=1", { route: "mcp", profile: undefined }],
     ["that fills the longest line", `rpc later=${"a".repeat(maxPrefaceBytes - "ownmcp rpc later=\n".length)}`, { route: "rpc", profile: undefined }],
   ])("passes over a named word of a later version %s", async (_, words, named) => {
     expect(await routed([encoder.encode(`ownmcp ${words}\n`), frame])).toEqual({ ...named, rest: new TextDecoder().decode(frame) });
