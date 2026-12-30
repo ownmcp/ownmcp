@@ -3791,6 +3791,70 @@ describe("the author chain", () => {
     });
   });
 
+  test("while an action runs, no further call of its session goes out with or without repeatOf, and the same action in a new session does", async () => {
+    const observed = await inChain(({ journal, chain, id }) =>
+      Effect.gen(function* () {
+        const [started, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const runner = makeRunner((sent) => Effect.as(sent === 1 ? Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(release)) : Effect.void, committed(sent)));
+        const running = yield* Effect.forkChild(runner.act(chain, click(id, id)));
+        yield* Deferred.await(started);
+        const [claim] = yield* journal.claims;
+        const attempt = claim?.id ?? "";
+        const inside = [yield* runner.act(chain, { ...click(id, id), repeatOf: attempt }), yield* runner.act(chain, { ...click(id, attempt), repeatOf: attempt }), yield* runner.act(chain, click(id, attempt))];
+        const meanwhile = runner.sends();
+        const other = yield* chain.open("page_click");
+        const outside = yield* runner.act(chain, click(other, other));
+        yield* Deferred.succeed(release, undefined);
+        return { attempt, inside, meanwhile, outside: outside._tag, running: (yield* Fiber.join(running))._tag, sends: runner.sends() };
+      }),
+    );
+    expect(observed).toEqual({
+      attempt: expect.any(String),
+      inside: [{ _tag: "Taken", winner: observed.attempt }, { _tag: "Unusable", reason: "predecessorRunning" }, { _tag: "Unusable", reason: "predecessorRunning" }],
+      meanwhile: 1,
+      outside: "Won",
+      running: "Won",
+      sends: 2,
+    });
+  });
+
+  test.each(["its reply was lost", "its engine ended"])("a repeatOf that names an action whose outcome is unknown because %s is refused as open and records nothing, and the same call without repeatOf goes out", async (cause) => {
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const runner = makeRunner((sent) => (sent === 1 ? Effect.succeed({ outcome: "maybe_committed" }) : Effect.succeed(committed(sent))));
+          const broken = new SqlError.SqlError({ reason: SqlError.classifySqliteError(diskError(10, "disk I/O error"), { message: "disk I/O error", operation: "execute" }) });
+          const id = yield* withStore(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const chain = yield* chainOf(cause === "its engine ended" ? { ...journal, settle: () => Effect.fail(broken) } : journal);
+                const id = yield* chain.open("page_click");
+                yield* Effect.result(runner.act(chain, click(id, id)));
+                return id;
+              }),
+            { generation: "fresh" },
+          );
+          return yield* withStore(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.recover;
+              const chain = yield* chainOf(journal);
+              const before = yield* journal.claims;
+              const attempt = before[0]?.id ?? "";
+              const repeat = { ...click(id, attempt), repeatOf: attempt };
+              const mark = { origin: fixture, capture: "capture-x", invalidates: [], send: () => Effect.die(new Error("sent again")) };
+              const refused = [yield* chain.lookup(repeat), yield* chain.dispatch(repeat, mark)];
+              const unchanged = Bun.deepEquals(yield* journal.claims, before);
+              return { state: before.map(({ outcome }) => outcome), attempt, refused, unchanged, sent: runner.sends(), without: (yield* runner.act(chain, click(id, attempt)))._tag, sends: runner.sends() };
+            }),
+          );
+        }),
+      ),
+    );
+    const open = { _tag: "RepeatOpen", attempt: observed.attempt };
+    expect(observed).toEqual({ state: ["maybe_committed"], attempt: expect.any(String), refused: [open, open], unchanged: true, sent: 1, without: "Won", sends: 2 });
+  });
+
   test("a wait that the site asks for in reply to an action stops an ordinary write to its origin until the wait ends", async () => {
     const until = start + 60_000;
     const observed = await inChain(({ journal, chain, id }) =>
@@ -3904,10 +3968,10 @@ describe("the author chain", () => {
           yield* runner.act(chain, { ...click(other, other), repeatOf: first }),
         ];
         const unknown = receiptIn(yield* act(head));
-        refused.push(yield* act(unknown, { repeatOf: unknown }));
+        const open = yield* act(unknown, { repeatOf: unknown });
         const further = yield* act(unknown, { repeatOf: head });
         const shown = (answer: { readonly _tag: string }) => [answer._tag, receiptIn(answer) === head];
-        return { repeats: [repeat, lostReply, again, without].map(shown), sent, refused, further: further._tag, sends: runner.sends() };
+        return { repeats: [repeat, lostReply, again, without].map(shown), sent, refused, isOpen: Bun.deepEquals(open, { _tag: "RepeatOpen", attempt: unknown }), further: further._tag, sends: runner.sends() };
       }),
     );
     expect(observed).toEqual({
@@ -3918,7 +3982,8 @@ describe("the author chain", () => {
         ["Taken", true],
       ],
       sent: 3,
-      refused: Array.from({ length: 4 }, () => ({ _tag: "Unusable", reason: "invalidRepeat" })),
+      refused: Array.from({ length: 3 }, () => ({ _tag: "Unusable", reason: "invalidRepeat" })),
+      isOpen: true,
       further: "Won",
       sends: 5,
     });

@@ -323,6 +323,7 @@ export type Position =
   | { readonly _tag: "Recorded"; readonly receipt: ActionReceipt }
   | { readonly _tag: "Taken"; readonly winner: string }
   | { readonly _tag: "Free" }
+  | { readonly _tag: "RepeatOpen"; readonly attempt: string }
   | { readonly _tag: "Unusable"; readonly reason: "unknownSession" | "endedSession" | "unknownPredecessor" | "predecessorRunning" | "invalidRepeat" };
 
 export type SessionOwner = { readonly account: string; readonly scope: string };
@@ -923,7 +924,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }
       if (repeatOf === undefined) return { _tag: "Free" };
       const repeated = yield* actionBy("claim.id", repeatOf, session);
-      if (repeated === undefined || repeated.state !== "settled" || repeated.fingerprint !== fingerprint) return { _tag: "Unusable", reason: "invalidRepeat" };
+      if (repeated === undefined || repeated.fingerprint !== fingerprint) return { _tag: "Unusable", reason: "invalidRepeat" };
+      if (repeated.state !== "settled") return { _tag: "RepeatOpen", attempt: repeated.id };
       const repeat = yield* actionBy("claim.repeat_of", repeatOf, session);
       return repeat === undefined ? { _tag: "Free" } : { _tag: "Recorded", receipt: actionReceiptOf(repeat) };
     });

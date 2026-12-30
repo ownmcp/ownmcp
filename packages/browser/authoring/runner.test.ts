@@ -430,6 +430,34 @@ describe("a changing action", () => {
     });
   });
 
+  test("that repeats an action with an unknown outcome is refused before any command, names the attempt, and goes out as its next step says: after a look, behind the same predecessor and without the repeat", async () => {
+    const seen = await run(
+      at({}, ({ act, runner, chain, session: own, browser, opens }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => (method === "Input.dispatchMouseEvent" ? Effect.fail(new Refused({ method, detail: "no" })) : Effect.void);
+          const first = yield* act(changing.click(own));
+          browser.during.before = () => Effect.void;
+          const repeating = (repeatOf: string) => runner({ chain: { ...chain, lookup: (action) => chain.lookup({ ...action, repeatOf }), dispatch: (action, step) => chain.dispatch({ ...action, repeatOf }, step) } });
+          const before = { commands: browser.calls.length, recordings: opens() };
+          const repeat = yield* told(repeating(first.id)(changing.click(first.id)));
+          const invented = yield* told(repeating("invented")(changing.click(first.id)));
+          const after = { commands: browser.calls.length, recordings: opens() };
+          const next = "next" in repeat ? repeat.next : undefined;
+          yield* act(snapshot);
+          return { first, repeat, invented, isUntouched: Bun.deepEquals(after, before), followed: brief(yield* told(act(changing.click(next?.after ?? "")))) };
+        }),
+      ),
+    );
+    const { id } = seen.first;
+    expect(seen).toEqual({
+      first: expect.objectContaining({ dispatch: "unknown", outcome: "OutcomeUnknown" }),
+      repeat: { refused: { _tag: "AttemptOpen", attempt: id }, dispatch: "not-started", next: { kind: "look_then_call_without_repeat", after: id } },
+      invented: { refused: { _tag: "PredecessorUnknown" }, dispatch: "not-started", next: { kind: "correct_input" } },
+      isUntouched: true,
+      followed: ["delivered", "sent", "complete"],
+    });
+  });
+
   test("goes out once when a second call passes the lookup before the first one has its marker", async () => {
     const seen = await run(
       at({}, ({ act, session: own, browser }) =>

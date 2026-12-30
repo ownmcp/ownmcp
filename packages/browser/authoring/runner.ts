@@ -127,6 +127,8 @@ const nextOf = (cause: AuthorCause): AuthorNext => {
       return { kind: "look_first", after: cause.winner };
     case "PredecessorRunning":
       return { kind: "look_then_open_session" };
+    case "AttemptOpen":
+      return { kind: "look_then_call_without_repeat" };
     case "SessionEnded":
       return { kind: "open_session" };
     case "OutcomeUnknown":
@@ -198,6 +200,7 @@ export const endingOf = (receipt: ActionReceipt): Ending => {
 
 const refusalOf = (acted: Acted): AuthorCause => {
   if (acted._tag === "Taken") return { _tag: "PredecessorTaken", winner: acted.winner };
+  if (acted._tag === "RepeatOpen") return { _tag: "AttemptOpen", attempt: acted.attempt };
   if (acted._tag !== "Unusable") return { _tag: "PredecessorTaken", winner: acted.receipt.id };
   if (acted.reason === "predecessorRunning") return { _tag: "PredecessorRunning" };
   return { _tag: acted.reason === "unknownPredecessor" || acted.reason === "invalidRepeat" ? "PredecessorUnknown" : "SessionEnded" };
@@ -328,7 +331,8 @@ export const makeRunner = (options: RunnerOptions) => {
 
       const answered = (acted: Exclude<Effect.Success<ReturnType<typeof chain.lookup>>, { readonly _tag: "Free" }>): Effect.Effect<AuthorReceipt, AuthorFailure> => {
         if (acted._tag === "Recorded") return Effect.succeed(receiptOf(acted.receipt));
-        return refuse(refusalOf(acted));
+        const cause = refusalOf(acted);
+        return cause._tag === "AttemptOpen" ? Effect.fail(refused(cause, "not-started", { ...nextOf(cause), after: input.after })) : refuse(cause);
       };
 
       const position = yield* Effect.mapError(chain.lookup(action), (error) => refused(causeOf(error)));
