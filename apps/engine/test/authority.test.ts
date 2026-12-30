@@ -313,6 +313,15 @@ describe("a write whose first reply was lost without an intent id", () => {
     expect({ sent: errorClassOf(sent), listed }).toEqual({ sent: "OutcomeUnknown", listed: { attempts: [{ attemptId: await claimIdOf(engine), state: "maybe_committed" }] } });
   });
 
+  test("the description of the write names a read that returns that write for the same tool and account", async () => {
+    const { engine, client, listed } = await lostWithoutIntent();
+    const description = (await client.listTools()).tools.find((tool) => tool.name === "send_message")?.description ?? "";
+    const named = /read (\S+) with this tool and account/u.exec(description)?.[1] ?? "no read";
+    const read = (await client.callTool({ name: named, arguments: { tool: "send_message", account: "a" } })).structuredContent;
+    await engine.stop();
+    expect({ read, writes: fieldOf(listed, "attempts", "length") }).toEqual({ read: listed, writes: 1 });
+  });
+
   test("L2: attempt show with the listed attempt id returns the stored state", async () => {
     const { engine, client, listed } = await lostWithoutIntent();
     const read = (await client.callTool({ name: "ownmcp_attempt_show", arguments: { attemptId: String(fieldOf(listed, "attempts", "0", "attemptId")) } })).structuredContent;
