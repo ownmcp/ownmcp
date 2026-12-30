@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type { Page } from "@playwright/test";
 import { type Engine, expect, refusedAs, sizeText, test } from "../fixture.ts";
 
@@ -87,6 +90,33 @@ test("a person whose connection breaks during the removal is asked again before 
   await expect(page.getByRole("group", { name: "Account deleted from this device. Ben on Fixture site", exact: true })).toBeVisible();
   expect(await stateOf(engine, ben)).toBeUndefined();
 });
+
+for (const [keeps, title] of [
+  [true, "a person who keeps the files finds them in their folder, and the notice leads there"],
+  [false, "a person who does not keep the files deletes their folder with the account"],
+] as const) {
+  test(title, async ({ page, engine }) => {
+    const ben = await engine.selectorOf("Ben");
+    const { folder } = await engine.ask("account files", { account: ben });
+    const photo = path.join(folder, "photo.txt");
+    await mkdir(folder, { recursive: true });
+    await writeFile(photo, "a photo");
+    await page.goto(`/accounts/${ben}`);
+    await expect(badge(page)).toHaveText("Connected");
+    const dialog = await ask(page);
+    const keep = dialog.getByRole("checkbox", { name: "Keep the files in this folder", exact: true });
+    await expect(keep).not.toBeChecked();
+    if (keeps) await keep.click();
+    await dialog.getByRole("button", { name: "Remove and delete data" }).click();
+    const still = keeps ? ". The files are still in their folder." : "";
+    const notice = page.getByRole("group", { name: `Account deleted from this device. Ben on Fixture site${still}`, exact: true });
+    await expect(notice).toBeVisible();
+    await expect(notice.getByRole("button", { name: "Open folder", exact: true })).toHaveCount(keeps ? 1 : 0);
+    expect(await stateOf(engine, ben)).toBeUndefined();
+    expect(existsSync(folder)).toBe(keeps);
+    if (keeps) expect(readFileSync(photo, "utf8")).toBe("a photo");
+  });
+}
 
 test.describe("an account that signs in again elsewhere", () => {
   test.use({ accounts: {} });
