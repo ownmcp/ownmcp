@@ -405,7 +405,7 @@ export const cases: readonly Case[] = [
   {
     name: "a Windows engine with another build ID fails",
     staging: () => stage({ markers: { "windows-x86_64": buildMarker("windows-x86_64", "windows-x86_64.1002") } }),
-    expected: () => [`${setup}: ownmcp-engine.exe embeds ${buildMarker("windows-x86_64", "windows-x86_64.1002")}, and the manifest requires ${buildMarker("windows-x86_64", buildIds["windows-x86_64"])}.`],
+    expected: () => [`${setup}: ownmcp-new/ownmcp-engine.exe embeds ${buildMarker("windows-x86_64", "windows-x86_64.1002")}, and the manifest requires ${buildMarker("windows-x86_64", buildIds["windows-x86_64"])}.`],
   },
   {
     name: "an app engine without a build identity fails in both macOS containers",
@@ -421,7 +421,7 @@ export const cases: readonly Case[] = [
       return [
         [dmg, "Contents/Resources/bridge.lock.json"],
         [app, "Contents/Resources/bridge.lock.json"],
-        [setup, "bridge.lock.json"],
+        [setup, "ownmcp-new/bridge.lock.json"],
         [deb, "usr/lib/ownmcp/bridge.lock.json"],
       ].map(([file, member]) => `${file}: ${member} has SHA-256 ${changedLock}, and the binding records ${boundOf(staging, "linux-x86_64").lock.sha256}.`);
     },
@@ -766,12 +766,12 @@ export const cases: readonly Case[] = [
   {
     name: "an x86 engine in the Windows setup fails",
     staging: () => stage({ nsisEngineMachine: peMachine.x86 }),
-    expected: () => [`${setup}: ownmcp-engine.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
+    expected: () => [`${setup}: ownmcp-new/ownmcp-engine.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
   },
   {
     name: "an x86 desktop app in the Windows setup fails",
     staging: () => stage({ nsisShellMachine: peMachine.x86 }),
-    expected: () => [`${setup}: ownmcp-desktop.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
+    expected: () => [`${setup}: ownmcp-new/ownmcp-desktop.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
   },
   {
     name: "an arm64 desktop app in the amd64 DEB fails",
@@ -781,7 +781,7 @@ export const cases: readonly Case[] = [
   {
     name: "an x86 command entry in the Windows setup fails",
     staging: () => stage({ nsisLauncherMachine: peMachine.x86 }),
-    expected: () => [`${setup}: ownmcp.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
+    expected: () => [`${setup}: ownmcp-new/ownmcp.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
   },
   {
     name: "an arm64 command entry in the amd64 DEB fails",
