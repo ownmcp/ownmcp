@@ -244,7 +244,7 @@ describe("a changing action", () => {
     const seen = await run(
       at({}, ({ act, session: own, browser, entries }) =>
         Effect.gen(function* () {
-          const skipped = browser.publish([{ method: "Network.requestWillBeSent", sessionId, skipped: true }]);
+          const skipped = browser.publish([{ method: "Network.webSocketFrameReceived", sessionId, skipped: true }]);
           browser.during.onSend = skipped;
           const clicked = yield* act(changing.click(own));
           const once = Effect.sync(() => {
@@ -348,13 +348,15 @@ describe("a changing action", () => {
     expect(seen).toEqual({ endsAtNext: ["left"], change, settled: true, asksAgain });
   });
 
-  test("ends as closed soon after Chrome has ended, and leaves nobody who waits for that end", async () => {
+  test("ends as closed soon after Chrome has ended, and leaves nobody who waits for that end once its runner has gone", async () => {
     const gone = new PipeEnded({ detail: "end of input" });
     const seen = await run(
-      at({}, ({ act, session: own, browser }) =>
+      at({}, ({ act, runner, session: own, browser }) =>
         Effect.gen(function* () {
           const first = yield* act(changing.click(own));
           const listeners = [browser.listeners()];
+          yield* Effect.scoped(Effect.flatMap(runner(), (other) => other(snapshot)));
+          listeners.push(browser.listeners());
           let since: number | undefined;
           const ends = Effect.gen(function* () {
             since ??= yield* Clock.currentTimeMillis;
@@ -370,7 +372,7 @@ describe("a changing action", () => {
         }),
       ),
     );
-    expect(seen).toEqual({ changes: ["none", "closed"], isSoon: true, listeners: [0, 0] });
+    expect(seen).toEqual({ changes: ["none", "closed"], isSoon: true, listeners: [1, 1, 0] });
   });
 
   test("opens its recording before its first command that can act, and has one recording and one receipt per action", async () => {
@@ -1612,6 +1614,135 @@ describe("a tab between two calls", () => {
       }),
     );
     expect(seen).toEqual([false, true]);
+  });
+
+  const skipped = (method: "Page.frameNavigated" | "Network.requestWillBeSent" | "Network.webSocketFrameReceived", sessionId: string = tab.session): Event => ({ method, sessionId, skipped: true });
+
+  const settledOf = (act: Runner) => Effect.map(act(snapshot), (receipt) => receipt.settled);
+
+  const moved = (browser: Page) => Effect.andThen(Effect.sync(() => void (browser.page.loader = "l2")), browser.publish([navigated("l2")]));
+
+  test.each(["a snapshot", "a wait", "a new document"] as const)("a page event that was skipped between two calls keeps every input back until %s", async (known) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const first = yield* act(changing.click(own));
+          const before = browser.sent();
+          yield* browser.publish([skipped("Page.frameNavigated")]);
+          const once = yield* told(act(changing.click(first.id)));
+          const twice = yield* told(act(changing.click(idOf(once))));
+          const sent = browser.sent() - before;
+          yield* known === "a new document" ? moved(browser) : act(known === "a snapshot" ? snapshot : { action: "wait", upTo: 1 });
+          const next = yield* told(act(changing.click(idOf(twice))));
+          return { refused: [once, twice].map((receipt) => [...brief(receipt), receipt.next.kind]), sent, next: brief(next) };
+        }),
+      ),
+    );
+    const refused = ["notSent", "not-started", "complete", "SessionChanged", "look_first"];
+    expect(seen).toEqual({ refused: [refused, refused], sent: 0, next: ["delivered", "sent", "complete"] });
+  });
+
+  test("an action types nothing after a skipped page event, also when its own document is heard again", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.onSend = browser.publish([skipped("Page.frameNavigated"), navigated(tab.loader)]);
+          const typed = yield* told(act(changing.type(own)));
+          return { typed: brief(typed), sent: browser.calls.filter((method) => acting.has(method)) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ typed: ["OutcomeUnknown", "unknown", "complete"], sent: ["DOM.focus"] });
+  });
+
+  test("a look during which a page event was skipped leaves the page unknown, and the next one knows it", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => (method === "readInPage" ? browser.publish([skipped("Page.frameNavigated")]) : Effect.void);
+          const looked = yield* act(snapshot);
+          browser.during.before = () => Effect.void;
+          const refused = yield* told(act(changing.click(own)));
+          const sent = browser.sent();
+          yield* act(snapshot);
+          return { looked: [looked.change, looked.settled], refused: brief(refused), sent, next: brief(yield* told(act(changing.click(idOf(refused))))) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ looked: ["newDocument", false], refused: ["notSent", "not-started", "complete", "SessionChanged"], sent: 0, next: ["delivered", "sent", "complete"] });
+  });
+
+  test.each([
+    ["request of the page", skipped("Network.requestWillBeSent"), false],
+    ["request of a worker", skipped("Network.requestWillBeSent", "of a worker"), false],
+    ["request of a frame in another process", skipped("Network.requestWillBeSent", "of a frame"), false],
+    ["request of a service worker", skipped("Network.requestWillBeSent", "of a service"), true],
+    ["request of another tab", skipped("Network.requestWillBeSent", "other"), true],
+    ["message of a WebSocket", skipped("Network.webSocketFrameReceived"), true],
+    ["page event of a frame in another process", skipped("Page.frameNavigated", "of a frame"), true],
+  ] as const)("a %s that was skipped between two calls says whether the page is settled until a new document, and the input goes out", async (_, event, isCounted) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          yield* browser.publish([joining("of a worker", "worker"), joining("of a service", "service_worker"), joining("of a frame", "iframe"), event]);
+          const clicked = yield* act(changing.click(own));
+          const looked = yield* settledOf(act);
+          yield* moved(browser);
+          return { clicked: [...brief(clicked), clicked.settled], looked, after: yield* settledOf(act) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ clicked: ["delivered", "sent", "complete", isCounted], looked: isCounted, after: true });
+  });
+
+  test.each(["of a worker", "of a frame"])("an event %s that is skipped during an action leaves the page open and its document known", async (sessionId) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          yield* browser.publish([joining("of a worker", "worker"), joining("of a frame", "iframe")]);
+          browser.during.onSend = browser.publish([skipped("Page.frameNavigated", sessionId)]);
+          const first = yield* act(changing.click(own));
+          browser.during.onSend = Effect.void;
+          return [[first.change, first.settled], brief(yield* told(act(changing.click(first.id))))];
+        }),
+      ),
+    );
+    expect(seen).toEqual([["none", false], ["delivered", "sent", "complete"]]);
+  });
+
+  test("events that are skipped while the listening begins count for the first action", async () => {
+    const seen = await run(
+      Effect.forEach(["Page.frameNavigated", "Network.requestWillBeSent"] as const, (method) =>
+        Effect.gen(function* () {
+          const browser = yield* makePage;
+          browser.replies.set(`Network.enable ${tab.session}`, Effect.as(browser.publish([skipped(method)]), {}));
+          return yield* seated(browser.tab, { root: place() }, ({ runner, session: own }) =>
+            Effect.gen(function* () {
+              const act = yield* runner();
+              browser.replies.delete(`Network.enable ${tab.session}`);
+              const clicked = yield* told(act(changing.click(own)));
+              return [...brief(clicked), Reflect.get(clicked, "settled")];
+            }),
+          );
+        }),
+      ),
+    );
+    expect(seen).toEqual([["notSent", "not-started", "complete", "SessionChanged", undefined], ["delivered", "sent", "complete", false]]);
+  });
+
+  test("a request that a worker begins while the page is asked keeps the page open", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          yield* browser.publish([joining("of a worker", "worker")]);
+          browser.during.onSend = Effect.sync(() => {
+            browser.during.before = (method) => (method === "Runtime.evaluate" ? browser.publish(exchange({ id: "late", until: "sent" }).map((event) => ({ ...event, sessionId: "of a worker" }) as Event)) : Effect.void);
+          });
+          return (yield* act(changing.click(own))).settled;
+        }),
+      ),
+    );
+    expect(seen).toBe(false);
   });
 
   test("ends within 8 s when each answer of the browser takes 5 s", async () => {
