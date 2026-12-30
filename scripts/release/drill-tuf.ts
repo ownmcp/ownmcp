@@ -35,14 +35,15 @@ const writeRoot = (keys: Record<RoleName, Signer>, repository: string) => {
   for (const name of ["1.root.json", "root.json"]) writeFile(path.join(repository, "metadata", name), text);
 };
 
-const writeTargets = (keys: Record<RoleName, Signer>, repository: string, publicKeyFile: string, packageFile: string, version: string) => {
+const writeTargets = (keys: Record<RoleName, Signer>, repository: string, publicKeyFile: string, packageFile: string, version: string, target: string) => {
+  const [system = "", arch = "", kind = ""] = target.split("-");
   const text = Buffer.from(readFileSync(publicKeyFile, "utf8").trim(), "base64").toString();
   const keyId = minisignKeyId(text);
   const updater: Target = { name: "updater/minisign.pub", bytes: Buffer.from(text), custom: { keyId } };
   const release: Target = {
-    name: `releases/stable/darwin/aarch64/app/${version}/${path.basename(packageFile)}`,
+    name: `releases/stable/${system}/${arch}/${kind}/${version}/${path.basename(packageFile)}`,
     bytes: readFileSync(packageFile),
-    custom: { channel: "stable", system: "darwin", arch: "aarch64", kind: "app", version, keyId },
+    custom: { channel: "stable", system, arch, kind, version, keyId },
   };
   const targets = signed(
     { _type: "targets", spec_version: "1.0.0", version: 1, expires: future, targets: Object.fromEntries([updater, release].map((target) => [target.name, descriptor(target)])) },
@@ -62,15 +63,15 @@ const writeTargets = (keys: Record<RoleName, Signer>, repository: string, public
 
 if (import.meta.main) {
   const [command, keys, repository, ...rest] = process.argv.slice(2);
-  const [publicKeyFile, packageFile, version] = rest;
+  const [publicKeyFile, packageFile, version, target] = rest;
   if (command === "root" && keys !== undefined && repository !== undefined) {
     writeRoot(keysIn(keys), repository);
     console.log(`Wrote the drill root to ${path.join(repository, "metadata", "root.json")}`);
-  } else if (command === "targets" && keys !== undefined && repository !== undefined && publicKeyFile !== undefined && packageFile !== undefined && version !== undefined) {
-    console.log(`Signed ${writeTargets(keysIn(keys), repository, publicKeyFile, packageFile, version)} in ${repository}`);
+  } else if (command === "targets" && keys !== undefined && repository !== undefined && publicKeyFile !== undefined && packageFile !== undefined && version !== undefined && target !== undefined) {
+    console.log(`Signed ${writeTargets(keysIn(keys), repository, publicKeyFile, packageFile, version, target)} in ${repository}`);
   } else {
     console.error(
-      "Usage: bun scripts/release/drill-tuf.ts root <key directory> <repository>\n       bun scripts/release/drill-tuf.ts targets <key directory> <repository> <minisign .pub> <package> <version>",
+      "Usage: bun scripts/release/drill-tuf.ts root <key directory> <repository>\n       bun scripts/release/drill-tuf.ts targets <key directory> <repository> <minisign .pub> <package> <version> <system>-<arch>-<kind>",
     );
     process.exitCode = 2;
   }
