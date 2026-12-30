@@ -78,7 +78,7 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
             const known = new Set(reads);
             const unread = [...set.keys(), ...remove].find((key) => !known.has(key));
             if (unread !== undefined) return yield* new KeyUnread({ key: unread });
-            yield* save(set, remove);
+            if (set.size + remove.length > 0) yield* save(set, remove);
             return result;
           }),
         ),
