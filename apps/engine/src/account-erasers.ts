@@ -15,7 +15,7 @@ import { setAsideIn } from "@ownmcp.dev/mirror/store";
 import { Context, Effect, Option, Result } from "effect";
 import type { AccountRegistry } from "./accounts.ts";
 import { sessionEraser } from "./bridge/session-store.ts";
-import { Bridges } from "./bridge/stops.ts";
+import { Bridges, type BridgeVersion } from "./bridge/stops.ts";
 import { removed } from "./browser-folder.ts";
 import type { JournalServices } from "./daemon.ts";
 import type { Files, FilesHeld as HeldInStore, Survey } from "./files/store.ts";
@@ -29,6 +29,10 @@ export const captureClass = "capture";
 export const fileClass = "file";
 
 export const keptClass = "file-kept";
+const sessionClass = "session";
+
+export const bridgeAccounts = ({ known }: Pick<AccountRegistry, "known">, versions: ReadonlyArray<BridgeVersion>) => (account: string) =>
+  versions.length === 0 ? Effect.succeed(false) : Effect.map(known, (rows) => rows.some((row) => row.account === account && versions.some(({ id }) => id === row.integration)));
 
 export const EraserTable = Context.Reference<ProcessTable>("ownmcp/engine/EraserTable", { defaultValue: () => processTable() });
 
@@ -138,17 +142,20 @@ export const deletionsAt = (installation: string) =>
     const { versions } = yield* Bridges;
     return (handles: Handles, fence: Fence, services: Context.Context<JournalServices>, registry: Pick<AccountRegistry, "apply" | "known">, captures: Captures, files: FilesOfAccounts) => {
       const credentials = Context.get(services, Credentials);
-      const isOfBridge = (account: string) =>
-        Effect.match(registry.known, { onFailure: () => true, onSuccess: (rows) => rows.some((row) => row.account === account && versions.some(({ id }) => id === row.integration)) });
-      const signIns = signInEraser(browserEraser(installation, fence, table), sessionEraser({ directoryOf, fileOf }, fence, services), isOfBridge);
+      const ofBridge = bridgeAccounts(registry, versions);
+      const isOfBridge = (account: string) => Effect.orElseSucceed(ofBridge(account), () => true);
+      const session = sessionEraser({ directoryOf, fileOf }, fence, services);
+      const signIns = signInEraser(browserEraser(installation, fence, table), session, isOfBridge);
+      const sessions: ClassEraser = { name: sessionClass, erase: session.erase, present: () => Effect.succeed(false) };
       const removeCredential = (ref: CredentialRef) =>
         Effect.flatMap(credentials.keyring, (keyring) => (keyring._tag === "Ready" ? removedWith(credentials)(ref) : Effect.fail(new StoreLocked({ cause: keyring.cause }))));
       const besides = (account: string) =>
         Effect.match(registry.known, { onFailure: () => () => [], onSuccess: (rows) => (rows.every((row) => row.account === account || row.held?._tag === "Erased") ? setAside : () => []) });
       const eraserOver = (pending: Fence["pending"]) =>
-        makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, besides, classes: [signIns, captureEraser(fence, captures), ...files.classes, ...added] });
+        makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, besides, classes: [signIns, captureEraser(fence, captures), ...files.classes, sessions, ...added] });
       const pendingOf = (account: string) => Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
-      const { erase, left, names } = eraserOver(fence.pending);
+      const { erase, left, names: known } = eraserOver(fence.pending);
+      const names = known.filter((name) => name !== sessionClass);
       const everyClass = (requested: ReadonlyArray<string>) => names.filter((name) => name !== keptClass || !requested.includes(fileClass));
       const placedIn = (account: string, outcome: ClassOutcome) => {
         if (outcome._tag === "Held" || shownAs(outcome.name) !== fileClass) return Effect.succeed(resultOf(outcome));
@@ -165,7 +172,7 @@ export const deletionsAt = (installation: string) =>
           const outcomes = yield* erase(account, takesAll ? [...new Set([...classes, ...everyClass(asked)])] : classes, overruled);
           const wanted = classes.map(shownAs);
           const results = yield* Effect.forEach(outcomes, (outcome) => placedIn(account, outcome));
-          return results.filter((entry) => wanted.includes(entry.name) || entry.result === "held" || (entry.result === "erased" && entry.emptied !== undefined));
+          return results.filter((entry) => entry.name !== sessionClass && (wanted.includes(entry.name) || entry.result === "held" || (entry.result === "erased" && entry.emptied !== undefined)));
         });
       const retainedOf = (account: string, name: string) =>
         name === fileClass ? Effect.map(files.survey(account), ({ folder, files: count, others }): ClassResult => ({ name, result: "retained", folder, files: count, others })) : Effect.succeed<ClassResult>({ name, result: "retained" });
@@ -184,7 +191,23 @@ export const deletionsAt = (installation: string) =>
           return { state: stored ? state : ("deleting" as const), classes, stored };
         });
 
+      const endSession = (account: string) =>
+        Effect.gen(function* () {
+          const outcomes = yield* erase(account, [sessionClass]);
+          if (!outcomes.some(({ name, _tag }) => name === sessionClass && _tag === "Held")) return;
+          const keyring = yield* credentials.keyring;
+          return yield* keyring._tag === "Ready" ? new ClassHeld({ cause: "fileError" }) : new StoreLocked({ cause: keyring.cause });
+        });
+
       return {
+        endSession,
+        endSessions: Effect.gen(function* () {
+          for (const row of yield* registry.known) {
+            const { account } = row;
+            const isLeft = isDisconnected(row) && (yield* ofBridge(account)) && (yield* Effect.orElseSucceed(session.present({ account }), () => true));
+            if (isLeft) yield* Effect.exit(endSession(account));
+          }
+        }),
         erase: (account: string, named: ReadonlyArray<string>, choice?: FilesChoice) => {
           const classes = [...named, ...(choice === undefined ? [] : [choice === "keep" ? keptClass : fileClass])];
           return Effect.matchEffect(erasedFor(account, classes), {
