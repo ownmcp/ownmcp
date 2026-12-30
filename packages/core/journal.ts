@@ -515,6 +515,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         }
         if (target.state !== "settled") return yield* new RepeatOpen({ repeatOf: target.id });
         const [row] = yield* sql<ClaimRow>`SELECT ${columns} FROM claim WHERE repeat_of = ${admission.repeatOf}`;
+        if (row?.outcome === "maybe_committed") return yield* new RepeatOpen({ repeatOf: row.id });
         return row;
       }
       const [row] = yield* sql<ClaimRow>`SELECT ${columns} FROM claim INDEXED BY claim_identity

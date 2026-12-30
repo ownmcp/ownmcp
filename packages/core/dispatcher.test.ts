@@ -2611,7 +2611,7 @@ describe("a repeat of an attempt that is still open", () => {
       {
         type: "text",
         text: [
-          "AttemptOpen (attempt_open): The earlier attempt that repeatOf names is still open.",
+          "AttemptOpen (attempt_open): An earlier attempt at this write is still open.",
           `Engine diagnostic: "Attempt ${attempt} may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with a new intentId and without repeatOf."`,
           "Engine advice: Ask the user. Call again only if they clearly want a new attempt, with a new intent id.",
         ].join("\n"),
@@ -2668,6 +2668,27 @@ describe("a repeat of an attempt that is still open", () => {
     expect(observed.answer).toEqual(stillOpen(observed.attempt));
     expect(observed.after).toEqual(observed.before);
     expect({ first: observed.first, agreed: observed.agreed, mutations: observed.mutations }).toEqual({ first: unknownOutcome, agreed: [sent, { result: { duplicateOf: expect.any(String), outcome: "committed" } }], mutations: 2 });
+  });
+
+  test("is refused when the first attempt arrived and its repeat has a lost reply: names the open repeat, books and sends nothing, and a new intent id sends the content once", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ effect }) => (effect === "write" && origin.mutations() === 2 ? "lost" : undefined)));
+        const dispatcher = yield* dispatcherOf(journal, origin.executor);
+        const call = callOf(dispatcher);
+        yield* call("message_send", hello);
+        const first = yield* idOf(journal);
+        const repeated = yield* call("message_send", { ...hello, repeatOf: first });
+        const open = (yield* Effect.orDie(journal.claims)).find(({ repeatOf }) => repeatOf === first)?.id ?? "";
+        const before = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
+        const answers = [yield* resultOf(dispatcher)({ ...hello, repeatOf: first }), yield* resultOf(dispatcher)({ ...hello, repeatOf: open })];
+        const after = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
+        return { repeated, open, before, answers, after, agreed: yield* call("message_send", { ...hello, intentId: "after-the-yes" }), mutations: origin.mutations() };
+      }),
+    );
+    expect(observed.answers).toEqual([stillOpen(observed.open), stillOpen(observed.open)]);
+    expect(observed.after).toEqual(observed.before);
+    expect({ repeated: observed.repeated, agreed: observed.agreed, mutations: observed.mutations }).toEqual({ repeated: unknownOutcome, agreed: sent, mutations: 3 });
   });
 
   test("is refused after a restart that cut the attempt off on its way, and books and sends nothing", async () => {

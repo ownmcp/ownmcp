@@ -239,7 +239,7 @@ export const catalog = {
   },
   AttemptOpen: {
     code: "attempt_open",
-    summary: "The earlier attempt that repeatOf names is still open.",
+    summary: "An earlier attempt at this write is still open.",
     details: ({ attempt }) => engineText(`Attempt ${attempt} may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with a new intentId and without repeatOf.`),
     next: () => ({ kind: "ask_before_new_attempt" }),
   },

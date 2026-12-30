@@ -69,7 +69,7 @@ describe("a journal or executor refusal as the caller sees it", () => {
   test("a repeat of an open attempt asks before a new attempt", () => {
     expect(observed(catalogErrorOf(new RepeatOpen({ repeatOf: "claim-1" })))).toEqual({
       meta: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt" } },
-      headline: "AttemptOpen (attempt_open): The earlier attempt that repeatOf names is still open.",
+      headline: "AttemptOpen (attempt_open): An earlier attempt at this write is still open.",
     });
   });
 
