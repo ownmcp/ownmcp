@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,27 +7,31 @@ import type { Clock } from "effect";
 import { DateTime, Result, Schema } from "effect";
 import { actionOver, callAction, grantOver, enrolled, entryEngine, fixtureSite, shifted } from "./platform-engine.ts";
 
-const directories: Array<string> = [];
-
-const stops: Array<() => Promise<unknown>> = [];
-
-afterEach(async () => {
-  for (const stop of stops.splice(0)) await stop();
-  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
-});
-
-const made = () => {
-  const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-schedule-show-"));
-  directories.push(directory);
-  return directory;
+const holder = () => {
+  const directories: Array<string> = [];
+  const stops: Array<() => Promise<unknown>> = [];
+  const made = () => {
+    const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-schedule-show-"));
+    directories.push(directory);
+    return directory;
+  };
+  const release = async () => {
+    for (const stop of stops.splice(0)) await stop();
+    for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  };
+  return { made, stops, release };
 };
+
+const heldByTest = holder();
+
+afterEach(heldByTest.release);
 
 const StoredSchedule = Schema.Struct({ on: Schema.Boolean, closedDates: Schema.Array(Schema.String), rules: Schema.Array(Schema.Json) });
 
 const Fixture = Schema.Struct({
   data: Schema.String,
-  windows: Schema.Array(Schema.Struct({ name: Schema.String, schedule: StoredSchedule, classes: Schema.Array(Schema.String), from: Schema.String, until: Schema.String, windows: Schema.Array(Schema.Array(Schema.String)) })),
-  admissions: Schema.Array(Schema.Struct({ name: Schema.String, schedule: StoredSchedule, classes: Schema.Array(Schema.String), at: Schema.String, admission: Schema.Json })),
+  windows: Schema.NonEmptyArray(Schema.Struct({ name: Schema.String, schedule: StoredSchedule, classes: Schema.Array(Schema.String), from: Schema.String, until: Schema.String, windows: Schema.Array(Schema.Array(Schema.String)) })),
+  admissions: Schema.NonEmptyArray(Schema.Struct({ name: Schema.String, schedule: StoredSchedule, classes: Schema.Array(Schema.String), at: Schema.String, admission: Schema.Json })),
 });
 
 const fixture = Schema.decodeUnknownSync(Fixture)(JSON.parse(readFileSync(path.join(import.meta.dir, "..", "..", "..", "packages", "core", "test", "schedule-intervals.json"), "utf8")));
@@ -42,9 +46,9 @@ const isoOf = (value: unknown) => (DateTime.isDateTime(value) ? DateTime.formatI
 
 const granted = (profile: string): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] });
 
-const started = async (clock?: Clock.Clock) => {
-  const engine = await entryEngine(made, [enrolled("a")], fixtureSite(), clock);
-  stops.push(engine.stop);
+const started = async (clock?: Clock.Clock, held = heldByTest) => {
+  const engine = await entryEngine(held.made, [enrolled("a")], fixtureSite(), clock);
+  held.stops.push(engine.stop);
   await grantOver(engine.target, granted("default"), ["a"]);
   await callAction(engine.target, "client group", { id: "default", desktopControl: true });
   const client = await engine.stdio("default");
@@ -81,26 +85,25 @@ const admissionOf = (shown: unknown) => {
 };
 
 describe("the schedule that schedule show returns", () => {
-  test("each windows case of the interval fixture stored through schedule set names the same joint openings on the command line and over MCP", async () => {
-    const engine = await started();
-    const seen: Array<unknown> = [];
-    for (const shown of fixture.windows) {
-      await store(engine, shown.schedule);
-      const input = { account: "a", classes: shown.classes, from: shown.from, until: shown.until };
-      seen.push({ name: shown.name, cli: windowsOf(await viaCli(engine, input)), mcp: windowsOf(await viaMcp(engine, input)) });
-    }
-    expect(seen).toEqual(fixture.windows.map(({ name, windows }) => ({ name, cli: windows, mcp: windows })));
+  const heldByGroup = holder();
+  let engine: Engine;
+
+  beforeAll(async () => {
+    engine = await started(undefined, heldByGroup);
+  }, 60_000);
+
+  afterAll(heldByGroup.release, 60_000);
+
+  test.each(fixture.windows)("stored through schedule set names the same joint openings on the command line and over MCP: $name", async ({ schedule, classes, from, until, windows }) => {
+    await store(engine, schedule);
+    const input = { account: "a", classes, from, until };
+    expect({ cli: windowsOf(await viaCli(engine, input)), mcp: windowsOf(await viaMcp(engine, input)) }).toEqual({ cli: windows, mcp: windows });
   });
 
-  test("each admissions case of the interval fixture stored through schedule set names the same admission at its instant on the command line and over MCP", async () => {
-    const engine = await started();
-    const seen: Array<unknown> = [];
-    for (const decided of fixture.admissions) {
-      await store(engine, decided.schedule);
-      const input = { account: "a", classes: decided.classes, from: decided.at };
-      seen.push({ name: decided.name, cli: admissionOf(await viaCli(engine, input)), mcp: admissionOf(await viaMcp(engine, input)) });
-    }
-    expect(seen).toEqual(fixture.admissions.map(({ name, admission }) => ({ name, cli: admission, mcp: admission })));
+  test.each(fixture.admissions)("stored through schedule set names the same admission at its instant on the command line and over MCP: $name", async ({ schedule, classes, at, admission }) => {
+    await store(engine, schedule);
+    const input = { account: "a", classes, from: at };
+    expect({ cli: admissionOf(await viaCli(engine, input)), mcp: admissionOf(await viaMcp(engine, input)) }).toEqual({ cli: admission, mcp: admission });
   });
 });
 

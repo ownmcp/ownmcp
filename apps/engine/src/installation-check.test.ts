@@ -116,12 +116,9 @@ describe("an assistant entry after a fresh setup of the data directory", () => {
     storeProfiles(data, ["default", "work"]);
     await started(env);
 
-    const refused = {
-      reissuedProfile: errorsIn(await session(old, refusedRequests)),
-      missingProfile: errorsIn(await session(oldGone, refusedRequests)),
-      noInstallation: errorsIn(await session(["--client-profile", "work"], refusedRequests)),
-      noArguments: errorsIn(await session([], refusedRequests)),
-    };
+    const refusedWith = async (args: ReadonlyArray<string>) => errorsIn(await session(args, refusedRequests));
+    const [reissuedProfile, missingProfile, noInstallation, noArguments] = await Promise.all([refusedWith(old), refusedWith(oldGone), refusedWith(["--client-profile", "work"]), refusedWith([])]);
+    const refused = { reissuedProfile, missingProfile, noInstallation, noArguments };
     const usedByRefused = await used();
     const after = statusIn(await session(entryArguments(data, "work"), servedRequests));
 
