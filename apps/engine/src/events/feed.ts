@@ -9,7 +9,7 @@ import { PlatformTools } from "../admission.ts";
 import { Mirror, type OwnInstallation, storeLockedBy } from "../daemon.ts";
 import { AuthorityGate } from "../gate.ts";
 import { GrantAuthority } from "../grant-generation.ts";
-import { Offered } from "../offered.ts";
+import { Offered, recipeOf } from "../offered.ts";
 import { DeviceStores } from "../platform.ts";
 import { type OpenKinds, openKinds, sees } from "../policy.ts";
 import { type ActionCaller, stdio, tailscale } from "../profiles.ts";
@@ -206,10 +206,11 @@ export const makeFeeds = Effect.fnUntraced(function* (ownInstallation: OwnInstal
       if (row === undefined || !sees(current, account)) return yield* refuse(grantDenied);
       if (row.paused) return yield* refuse(paused);
       const { integration } = row;
-      const offer = offers.find((each) => each.integration === integration && Result.isSuccess(each.tools));
-      if (offer === undefined) return yield* refuse(recipes.missing(integration));
+      const offer = offers.find(({ provider, tools: offeredTools }) => provider.id === integration && Result.isSuccess(offeredTools));
+      const recipe = offer === undefined ? undefined : recipeOf(offer.provider);
+      if (recipe === undefined) return yield* refuse(recipes.missing(integration));
       const installation = yield* Effect.mapError(ownInstallation, (error) => new Refused({ error }));
-      return { ...openKinds(current, account, offer.recipe), reader: { ...reader, integration, account }, installation, grant };
+      return { ...openKinds(current, account, recipe), reader: { ...reader, integration, account }, installation, grant };
     });
 
   const answered = <A>(caller: ActionCaller, account: string, work: Work<A>): Effect.Effect<A, CatalogError> =>
