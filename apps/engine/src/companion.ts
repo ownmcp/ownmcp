@@ -138,15 +138,14 @@ const makeLink = (duplex: Duplex, shared: Shared): Effect.Effect<Link> =>
 
     const request = (generation: string) => (call: RequestCall) =>
       Effect.acquireUseRelease(
-        Effect.suspend(() => {
-          if (Deferred.isDoneUnsafe(ended)) return Effect.fail(new PortLost({ handedOver: false }));
+        Effect.gen(function* () {
+          if (Deferred.isDoneUnsafe(ended)) return yield* Effect.fail(new PortLost({ handedOver: false }));
           lastId += 1;
           const id = lastId;
-          return Effect.map(Effect.fromResult(line.put(generation, { ...call, tag: "request", kind: "call", id })), (written) => {
-            const answer = Deferred.makeUnsafe<RequestOutcome>();
-            waiting.set(id, answer);
-            return { id, written, answer };
-          });
+          const written = yield* Effect.fromResult(line.put(generation, { ...call, tag: "request", kind: "call", id }));
+          const answer = Deferred.makeUnsafe<RequestOutcome>();
+          waiting.set(id, answer);
+          return { id, written, answer };
         }),
         ({ written, answer }) => Effect.raceFirst(Deferred.await(answer), Effect.andThen(Deferred.await(ended), Effect.suspend(() => Effect.fail(new PortLost({ handedOver: written.handedOver }))))),
         ({ id, written }) =>
