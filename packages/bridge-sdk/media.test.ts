@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { Effect, Exit, Stream } from "effect";
-import { bounded } from "./media.ts";
+import { inspect } from "node:util";
+import { Cause, Effect, Exit, Logger, Result, Schema, Stream } from "effect";
+import { ChatMessage } from "effect/chat";
+import { BridgeAttachment, bounded, Locator } from "./media.ts";
 
 const bytes = (...sizes: ReadonlyArray<number>) => Stream.fromIterable(sizes.map((size) => new Uint8Array(size)), { chunkSize: 1 });
 
@@ -40,4 +42,27 @@ test("the size that the provider states with the bytes goes before the one in th
 test("two reads of one bounded download count apart", async () => {
   const twice = bounded({ maxBytes: 4, attachment: { id: "file-1" } })(bytes(4));
   expect(await Effect.runPromise(Effect.all([Stream.runCount(twice), Stream.runCount(twice)]))).toEqual([1, 1]);
+});
+
+const codec = Schema.toCodecJson(BridgeAttachment);
+
+const located = { id: "file-1", name: "a.pdf", locator: "invented-key" };
+
+test("the locator of a file stays out of every text that is made of the file", async () => {
+  const file = Schema.decodeUnknownSync(codec)(located);
+  const written: Array<string> = [];
+  const note = Logger.make((entry) => void written.push(inspect(entry.message, { depth: 9 }), JSON.stringify(entry.message), Logger.formatJson.log(entry), Logger.formatLogFmt.log(entry)));
+  await Effect.runPromise(Effect.log("a file", file).pipe(Effect.provide(Logger.layer([note]))));
+  const texts = [...written, JSON.stringify(file), inspect(file, { depth: 9 }), String(file.locator), `${file.locator}`, Cause.pretty(Cause.fail(file))];
+  expect(texts.filter((text) => text.includes(located.locator))).toEqual([]);
+  expect(texts.length).toBe(9);
+  expect(Schema.encodeUnknownSync(Schema.toCodecJson(ChatMessage.Attachment))(file)).toEqual({ id: "file-1", name: "a.pdf" });
+});
+
+test("a locator has up to 2,048 bytes, and a refusal keeps its text", () => {
+  const read = (locator: string) => Result.mapError(Schema.decodeUnknownResult(codec)({ id: "file-1", locator }), String);
+  expect(["", "k", "k".repeat(2048), "é".repeat(1024)].map((locator) => Result.isSuccess(read(locator)))).toEqual([false, true, true, true]);
+  const refused = ["k".repeat(2049), "é".repeat(1025)].map((locator) => Result.getOrElse(Result.flip(read(locator)), () => "accepted"));
+  expect(refused.map((text) => ({ names: text.includes("2048 bytes"), shows: /kk|éé/u.test(text) }))).toEqual([{ names: true, shows: false }, { names: true, shows: false }]);
+  expect(Schema.is(Locator)("invented-key")).toBe(false);
 });

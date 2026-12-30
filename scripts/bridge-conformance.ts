@@ -9,6 +9,7 @@ import { type ChatOperation, ChatOperation as ChatOperations, Capabilities, rowE
 import { HistoryRequest } from "../packages/bridge-sdk/history.ts";
 import { type Bridge, defineBridge } from "../packages/bridge-sdk/index.ts";
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
+import { BridgeAttachment } from "../packages/bridge-sdk/media.ts";
 import { DeleteRequest, WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { ceilings } from "../packages/core/dispatcher.ts";
 import { type ReplayCase, validateCases } from "../packages/format/cases.ts";
@@ -108,6 +109,14 @@ const withShortThreads = (value: Json, engine: Pick<Engine, "address">): Json =>
 };
 
 const without = (value: Schema.JsonObject, key: string): Schema.JsonObject => Object.fromEntries(Object.entries(value).filter(([held]) => held !== key));
+
+const withoutLocators = (value: Json): Json => {
+  if (Array.isArray(value)) return value.map(withoutLocators);
+  if (!isObject(value)) return value;
+  const { attachments: files, ...held } = value;
+  const cleaned = Object.entries(held).map(([key, part]) => [key, key === "row" ? part : withoutLocators(part)] as const);
+  return Object.fromEntries([...cleaned, ...(files === undefined ? [] : [["attachments", Array.isArray(files) ? files.map((file) => (isObject(file) ? without(file, "locator") : file)) : files] as const])]);
+};
 
 const ifNamed = (expected: Json | undefined, actual: Json | undefined, key: string): Json | undefined => (!isObject(actual) || (isObject(expected) && expected[key] !== undefined) ? actual : without(actual, key));
 
@@ -298,6 +307,8 @@ const theEnd = () => "the bridge did not end its connection";
 
 const decodeHistory = Schema.decodeUnknownSync(HistoryRequest);
 
+const decodeAttachment = Schema.decodeUnknownSync(BridgeAttachment);
+
 const decodeDelete = Schema.decodeUnknownSync(DeleteRequest);
 
 const bytesOf = (value: Json) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
@@ -408,7 +419,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     });
 
     const compare = (expected: Json, actual: Json, at: string) => {
-      const found = differences(expected, actual, at);
+      const found = differences(expected, withoutLocators(actual), at);
       return found.length === 0 ? Effect.void : ended(...found);
     };
 
@@ -495,7 +506,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
           const attachment = attachments.get(action.file);
           if (attachment === undefined) return ended(`no message brought the file ${action.file}`);
           const source = { thread: engine.address(action.chat), messageId: MessageId.make(action.message) };
-          return measured("download", engine.download({ source, attachment: { id: action.file, ...attachment }, maxBytes: action.maxBytes }));
+          return measured("download", engine.download({ source, attachment: decodeAttachment({ id: action.file, ...attachment }), maxBytes: action.maxBytes }));
         }
         case "Run":
           return measured(action.operation, engine.run(action.operation, action.input));
@@ -558,7 +569,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     const sent = stage.count("writes");
     yield* within(engine.stop, theEnd);
     const left = [...waiting, ...(yield* Queue.clear(engine.events)), ...(yield* Queue.clear(engine.steps)), ...answers];
-    const problems = [...(sent === writes ? [] : [`the case asked for ${writes} writes, and ${sent} reached the service`]), ...(left.length === 0 ? [] : [`the case expects nothing more, and there was ${left.map((held) => JSON.stringify(held)).join(", ")}`]), ...(yield* stillOpen(stage))];
+    const problems = [...(sent === writes ? [] : [`the case asked for ${writes} writes, and ${sent} reached the service`]), ...(left.length === 0 ? [] : [`the case expects nothing more, and there was ${left.map((held) => shown(withoutLocators(held))).join(", ")}`]), ...(yield* stillOpen(stage))];
     if (problems.length > 0) return yield* ended(...problems);
   }).pipe(Effect.scoped);
 
