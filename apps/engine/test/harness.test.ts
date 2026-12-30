@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
-import { isolatedEnvironment, scratch, startDaemon, stopPid } from "./harness.ts";
+import { isolatedEnvironment, scratch, startDaemon, stopPid, until } from "./harness.ts";
 
 test("removes a directory right after the harness stops a process whose executable lies there, 3 times", async () => {
   const outcomes: string[] = [];
@@ -55,4 +55,10 @@ test("a daemon has started once it says that it listens, also when no doctor get
 test("a daemon that ends by itself hands over its exit code and what it wrote after its start", async () => {
   const daemon = await daemonOf('console.error("listening on a socket"); setTimeout(() => { console.error("broken"); process.exit(3); }, 200);');
   expect(await daemon.ended).toEqual({ exitCode: 3, log: "listening on a socket\nbroken\n" });
+});
+
+test("a wait that runs out names what arrived while it waited", async () => {
+  const lines: string[] = [];
+  const waiting = until(async () => lines.push("a line") > 3, 100, () => `The end after ${lines.length} lines`);
+  await expect(waiting).rejects.toThrow("The end after 2 lines did not happen within 100 ms.");
 });

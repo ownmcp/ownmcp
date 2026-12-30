@@ -57,7 +57,7 @@ const launch = async (target: Target, ...options: readonly string[]): Promise<Sh
       lines.push(...parts);
     }
   })();
-  await until(async () => lines.includes("started"), 120_000, `The started line of the installed shell (stderr ${JSON.stringify(lines)})`);
+  await until(async () => lines.includes("started"), 120_000, () => `The started line of the installed shell (stderr ${JSON.stringify(lines)})`);
   await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 10_000 })).exitCode === 0, 60_000, "The answer of the installed engine");
   const engines = (await processes(path.basename(target.engine))).filter((pid) => !earlier.includes(pid));
   const [engine] = engines;
@@ -173,7 +173,7 @@ const finderTrash = async (bundle: string) => {
 const created: string[] = [];
 
 const firstPage = (shell: Shell) =>
-  until(async () => shell.lines.some((line) => line.startsWith("shown ")), 60_000, `The first shown page of the installed shell (stderr ${JSON.stringify(shell.lines)})`);
+  until(async () => shell.lines.some((line) => line.startsWith("shown ")), 60_000, () => `The first shown page of the installed shell (stderr ${JSON.stringify(shell.lines)})`);
 
 const reopenCase = async (target: Target, on: Screen) => {
   const [bundle = ""] = target.payload;

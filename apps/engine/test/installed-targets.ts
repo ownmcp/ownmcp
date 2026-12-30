@@ -230,7 +230,7 @@ export const launch = async (target: Target): Promise<Shell> => {
       lines.push(...parts);
     }
   })();
-  await until(async () => lines.includes("started"), 120_000, `The started line of the installed shell (stderr ${JSON.stringify(lines)})`);
+  await until(async () => lines.includes("started"), 120_000, () => `The started line of the installed shell (stderr ${JSON.stringify(lines)})`);
   await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 10_000 })).exitCode === 0, 60_000, "The answer of the installed engine");
   return { lines, stop: () => stopPid(child.pid) };
 };

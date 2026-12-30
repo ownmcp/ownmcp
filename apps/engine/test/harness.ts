@@ -143,9 +143,9 @@ export const engineEndpoint = async (env: Environment) => {
 
 export const answering = async (engine: string, env: Environment) => (await run([engine, "doctor"], { env, timeoutMs: 10_000 })).exitCode === 0;
 
-export const until = async (condition: () => Promise<boolean>, ms: number, what: string) => {
+export const until = async (condition: () => Promise<boolean>, ms: number, what: string | (() => string)) => {
   for (const deadline = Date.now() + ms; Date.now() < deadline; await Bun.sleep(50)) if (await condition()) return;
-  throw new Error(`${what} did not happen within ${ms} ms.`);
+  throw new Error(`${typeof what === "string" ? what : what()} did not happen within ${ms} ms.`);
 };
 
 const alive = (pid: number) => {
