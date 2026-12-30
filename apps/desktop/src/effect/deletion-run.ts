@@ -3,13 +3,13 @@ import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { engine } from "$lib/shell.ts";
-import { nextTurn } from "$lib/turn.ts";
+import { nextTurn, Turn } from "$lib/turn.ts";
 
 export const Deletion = Schema.Union([
   Schema.Struct({ step: Schema.Literal("removing"), late: Schema.Boolean }),
   Schema.Struct({ step: Schema.Literal("deleting"), before: Schema.Array(ClassResult), recordings: Schema.Boolean }),
-  Schema.Struct({ step: Schema.Literal("answered"), at: Schema.Number, state: DataDeletion.fields.state, classes: Schema.Array(ClassResult) }),
-  Schema.Struct({ step: Schema.Literal("stopped"), at: Schema.Number, during: Schema.Literals(["removing", "deleting"]), error: CatalogError, over: Schema.Boolean }),
+  Schema.Struct({ step: Schema.Literal("answered"), at: Turn, state: DataDeletion.fields.state, classes: Schema.Array(ClassResult) }),
+  Schema.Struct({ step: Schema.Literal("stopped"), at: Turn, during: Schema.Literals(["removing", "deleting"]), error: CatalogError, over: Schema.Boolean }),
 ]);
 
 export type Deletion = typeof Deletion.Type;
@@ -32,7 +32,7 @@ const keeping = (kept: (deletion: Deletion, account: string) => Deletion | null)
       ),
   );
 
-const settled = (deletion: Deletion, connected: boolean, asked: number): Deletion | null => {
+const settled = (deletion: Deletion, connected: boolean, asked: Turn): Deletion | null => {
   if (deletion.step === "removing" || deletion.step === "deleting" || asked <= deletion.at) return deletion;
   if (deletion.step === "answered") return connected ? null : deletion;
   if (!connected) return deletion.over ? null : deletion;
@@ -41,7 +41,7 @@ const settled = (deletion: Deletion, connected: boolean, asked: number): Deletio
   return explains ? { ...deletion, over: true } : null;
 };
 
-export const settleDeletions = (connected: ReadonlySet<string>, asked: number) => keeping((deletion, account) => settled(deletion, connected.has(account), asked));
+export const settleDeletions = (connected: ReadonlySet<string>, asked: Turn) => keeping((deletion, account) => settled(deletion, connected.has(account), asked));
 
 export const forgetDeletion = (account: string) => keeping((deletion, other) => (other === account && deletion.step !== "deleting" ? null : deletion));
 
