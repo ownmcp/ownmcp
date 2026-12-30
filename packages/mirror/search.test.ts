@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { Clock, Effect, Schema } from "effect";
-import type { SqlClient } from "effect/sql";
+import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { fenceOf, scopeFenceOf } from "../core/mirror-answers.ts";
 import { budgetOf, withJournal, writeOf } from "../core/test/journal-store.ts";
-import { Attribution, type Candidate, type FenceCheck, type Mirror, mirrorMigrations, type MirrorOptions, type Verdict } from "./mirror.ts";
+import { Attribution, type Candidate, type FenceCheck, makeMirror, type Mirror, mirrorMigrations, type MirrorOptions, type Verdict } from "./mirror.ts";
 import { type AccountSearch, type Hit, type Interval, limits, type Progress, type SearchPage, type SearchRequest, search, snippetOf, validQuery } from "./search.ts";
 import corpus from "./test/search-corpus.json";
 import { beforeFirstBody, cache, ledger, mirrorAt, nameOf, observation, runMirror, ticking, unicode, wall } from "./test/mirror-support.ts";
@@ -1187,6 +1187,44 @@ describe("open and closed kinds of entity", () => {
       expect(outcome).toEqual([["p1"], ["p1"]]);
     });
   });
+
+  for (const [label, query] of [
+    ["one or two characters", "ce"],
+    ["three characters or more", "cedar"],
+  ] as const) {
+    test(`a search for ${label} in named kinds reads its rows in the order of a search without them and sorts nothing`, async () => {
+      await scratch(async (directory) => {
+        const [open, named] = await runMirror(
+          Effect.gen(function* () {
+            const { sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+            const sent: Array<{ readonly statement: string; readonly params: ReadonlyArray<unknown> | undefined }> = [];
+            const recorded = new Proxy(sql, {
+              get: (target, key): unknown =>
+                key === "unsafe"
+                  ? (statement: string, params?: ReadonlyArray<unknown>) => {
+                      sent.push({ statement, params });
+                      return target.unsafe(statement, params);
+                    }
+                  : Reflect.get(target, key),
+            });
+            const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, recorded));
+            const planOf = (asked: AccountSearch) =>
+              Effect.gen(function* () {
+                sent.length = 0;
+                yield* search({ query, accounts: [asked] });
+                const reads = sent.filter(({ statement }) => statement.includes("ORDER BY"));
+                const plans = yield* Effect.forEach(reads, ({ statement, params }) => sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${statement}`, params));
+                return plans.map((plan) => plan.map(({ detail }) => detail).filter((detail) => /^(?:SEARCH|SCAN) (?:e|search_a)\b|TEMP B-TREE/u.test(detail)));
+              });
+            return [yield* planOf(account(mirror)), yield* planOf({ ...account(mirror), kinds: ["message", "person"] })];
+          }),
+        );
+        expect(open.map((plan) => plan.length > 0)).toEqual([true]);
+        expect(named).toEqual(open);
+        expect(named.flat().filter((detail) => detail.includes("TEMP B-TREE"))).toEqual([]);
+      });
+    });
+  }
 
   test("over a proven interval an empty list of open kinds gives no hit and no negative, and one open kind without a match gives a negative", async () => {
     await scratch(async (directory) => {

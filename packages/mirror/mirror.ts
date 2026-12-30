@@ -340,7 +340,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const candidates = (generation: Generation, options: { readonly needle: string; readonly scopes: ReadonlyArray<string>; readonly kinds?: ReadonlyArray<string>; readonly after: number; readonly limit: number }) =>
       Effect.gen(function* () {
         const at = yield* now;
-        const visible = `${live} AND e.scope IN (SELECT value FROM json_each(?))${options.kinds === undefined ? "" : " AND e.kind IN (SELECT value FROM json_each(?))"}`;
+        const visible = `${live} AND e.scope IN (SELECT value FROM json_each(?))${options.kinds === undefined ? "" : " AND +e.kind IN (SELECT value FROM json_each(?))"}`;
         const kinds = options.kinds === undefined ? [] : [JSON.stringify(options.kinds)];
         const fields = "e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision, e.fence_epoch AS fenceEpoch, e.class AS retentionClass, e.stamp";
         const table = index(generation.slot);
