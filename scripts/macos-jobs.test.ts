@@ -96,7 +96,8 @@ test("the macOS job asks main to fill each cache that it restores", async () => 
   const restored = steps.filter((step) => String(field(step, "uses")).startsWith("actions/cache/restore@")).map((step) => `steps.${String(field(step, "id"))}.outputs.cache-hit != 'true'`);
   const request = steps.find((step) => field(step, "name") === cacheRequest);
   expect(restored.length).toBeGreaterThan(0);
-  expect(String(field(request, "if")).split(" || ").sort()).toEqual(restored.sort());
+  const [, asked] = /^env\.TAKES_THE_SUITES != 'true' && \((.*)\)$/u.exec(String(field(request, "if"))) ?? [];
+  expect(asked?.split(" || ").sort()).toEqual(restored.sort());
 });
 
 test("a new push replaces the run of a pull request, and no other run replaces the push of a commit", async () => {
