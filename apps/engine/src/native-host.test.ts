@@ -22,7 +22,7 @@ afterEach(async () => {
 
 const within = <A>(promise: Promise<A>, ms: number, what: string): Promise<A> => Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`${what} did not come within ${ms} ms.`)))]);
 
-type Reader = Pick<ReadableStreamDefaultReader<Uint8Array>, "read">;
+type Reader = { readonly read: () => Promise<{ readonly done: boolean; readonly value?: Uint8Array | undefined }> };
 
 type Link = { readonly origin: string; readonly duplex: Duplex; readonly reader: () => Reader };
 
@@ -67,7 +67,7 @@ const bytesOf = async (reader: Reader, count = Number.POSITIVE_INFINITY) => {
   const chunks: Uint8Array[] = [];
   for (let size = 0; size < count; ) {
     const next = await reader.read();
-    if (next.done) break;
+    if (next.value === undefined) break;
     chunks.push(next.value);
     size += next.value.length;
   }
