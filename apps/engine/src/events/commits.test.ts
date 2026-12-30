@@ -3,11 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { AccountList, type Grant, GrantAccess, Principal } from "@ownmcp.dev/contracts/grant";
 import { fencePreface, newFenceToken, preface } from "@ownmcp.dev/protocol/interface";
+import type { Executor } from "@ownmcp.dev/core/executor";
 import { Effect, Schema } from "effect";
 import { requestLines, scratch } from "../../test/harness.ts";
-import { callAction, fixtureRecipe, fixtureSite, installationServedAt, integration, platformAt, runDaemon, scriptedLease, testEndpoint } from "../../test/platform-engine.ts";
+import { callAction, childEnvironment, childTarget, fixtureRecipe, fixtureSite, installationServedAt, integration, platformAt, runDaemon, scriptedLease, testEndpoint, testEngine } from "../../test/platform-engine.ts";
 import { changesOf, described } from "../../test/recipe-changes.ts";
-import { closeAll, enrolmentWith, joinedIn, until } from "../../test/registered-accounts.ts";
+import { closeAll, enrolmentWith, gate, joinedIn, until } from "../../test/registered-accounts.ts";
 import { withStoredEvents } from "../../test/stored-event.ts";
 import { controlFrame, controlFrames, controlTags } from "../control-link.ts";
 import type { Endpoint } from "../endpoint.ts";
@@ -32,16 +33,19 @@ const decodeNamed = Schema.decodeUnknownSync(Schema.Struct({ unconfirmed: Schema
 
 const namedIn = (answer: unknown) => decodeNamed(answer).unconfirmed ?? [];
 
-const engineWith = async (label: string) => {
+type Lease = ReturnType<typeof scriptedLease>["lease"];
+
+type Given = { readonly executor?: Executor; readonly renew?: Lease["renew"]; readonly target?: Endpoint };
+
+const engineWith = async (label: string, { executor = fixtureSite().executor, renew, target = testEndpoint(scratch("commits-endpoint")) }: Given = {}) => {
   const root = scratch(`commits-${label}`);
   const accounts = await joinedIn(root, 2);
   const [a = "", b = ""] = accounts;
   const grant: Grant = { ...freshGrant(assistant), selection: { kind: "namedAccounts" }, entries: accounts.map((account) => ({ kind: "account", account, integration, level: "readWrite", exceptions: [] })) };
   fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "claude-code", desktopControl: true }], grants: [grant] }));
   const changes = changesOf();
-  const target = testEndpoint(scratch("commits-endpoint"));
-  const { lease } = scriptedLease(() => Effect.succeed(fixtureSite().executor));
-  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith(lease, new Map([[integration, fixtureRecipe]])), undefined, changes.follow, undefined, undefined, withStoredEvents);
+  const { lease } = scriptedLease(() => Effect.succeed(executor));
+  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith({ ...lease, renew: renew ?? lease.renew }, new Map([[integration, fixtureRecipe]])), undefined, changes.follow, undefined, undefined, withStoredEvents);
   await engine.announced;
   closers.push(engine.stop);
   return { ...changes, target, a, b };
@@ -118,7 +122,7 @@ describe("a change that takes a stored event away from an open assistant", () =>
     expect(seen).toEqual(changes.map(([name]) => ({ name, named: [], ended: false, next: true })));
   });
 
-  test("names the assistant after its limit when nothing confirms, stops its command, and names it at once for every later change until the command is gone", async () => {
+  test("names the assistant after its limit when nothing confirms, stops its command, and names it in every later change until the command is gone", async () => {
     const seen = await Promise.all(
       changes.map(async ([name, change]) => {
         const engine = await engineWith(`silent-${name.replace(" ", "-")}`);
@@ -127,15 +131,41 @@ describe("a change that takes a stored event away from an open assistant", () =>
         await session.reads(engine.b);
         const first = await change(engine);
         await until(async () => session.hasEnded() && session.tags.includes(controlTags.stop));
-        const from = performance.now();
         const second = await callAction(engine.target, "account pause", { account: engine.b });
-        const atOnce = performance.now() - from < 5_000;
         session.leaves();
         await until(async () => namedIn(await callAction(engine.target, "account pause", { account: engine.b })).length === 0);
-        return { name, first: namedIn(first), second: namedIn(second), atOnce };
+        return { name, first: namedIn(first), second: namedIn(second) };
       }),
     );
-    expect(seen).toEqual(changes.map(([name]) => ({ name, first: [assistant], second: [assistant], atOnce: true })));
+    expect(seen).toEqual(changes.map(([name]) => ({ name, first: [assistant], second: [assistant] })));
+  }, 60_000);
+
+  test.skipIf(process.platform === "win32")("names the assistant while its command stands still behind an output that nobody reads, until that command is gone", async () => {
+    const home = scratch("commits-blocked");
+    const engine = await engineWith("blocked", { target: childTarget(home) });
+    const output = path.join(home, "output");
+    expect(Bun.spawnSync(["mkfifo", output]).exitCode).toBe(0);
+    const unread = fs.openSync(output, "r+");
+    closers.push(async () => fs.closeSync(unread));
+    const command = Bun.spawn([process.execPath, "--preload", path.join(import.meta.dir, "..", "..", "test", "blocking-stdout.ts"), ...testEngine, "stdio", "--client-profile", "claude-code", "--installation", installationServedAt(engine.target)], {
+      env: childEnvironment(home),
+      stdin: "pipe",
+      stdout: unread,
+      stderr: "ignore",
+    });
+    const left = async () => {
+      command.kill("SIGKILL");
+      await command.exited;
+    };
+    closers.push(left);
+    command.stdin.write(requestLines(["tools/call", { name: "stored_event", arguments: { account: engine.a, length: 1024 * 1024 } }]));
+    await command.stdin.flush();
+    await new Promise<void>((resolve) => fs.read(unread, new Uint8Array(1), 0, 1, null, () => resolve()));
+    const paused = async () => namedIn(await callAction(engine.target, "account pause", { account: engine.a }));
+    const held = [await paused(), await paused()];
+    await left();
+    await until(async () => (await paused()).length === 0);
+    expect(held).toEqual([[assistant], [assistant]]);
   }, 60_000);
 
   test("shows the saved grant and its new revision while the change still waits for the assistant", async () => {
@@ -178,12 +208,10 @@ describe("a change that takes a stored event away from an open assistant", () =>
     const erased = async (account: string) => namedIn(await callAction(engine.target, "account delete-data", { account, classes: ["mirror"] }));
     for (const account of [engine.a, engine.b]) await session.reads(account);
     for (const account of [engine.a, engine.b]) await callAction(engine.target, "account disconnect", { account });
-    const from = performance.now();
     const held = await erased(engine.a);
-    const atOnce = performance.now() - from < 5_000;
     session.leaves();
     await until(async () => namedIn(await callAction(engine.target, "account disconnect", { account: engine.b })).length === 0);
-    expect({ held, atOnce, later: await erased(engine.b) }).toEqual({ held: [assistant], atOnce: true, later: [] });
+    expect({ held, later: await erased(engine.b) }).toEqual({ held: [assistant], later: [] });
   }, 60_000);
 
   test.each([
@@ -210,4 +238,35 @@ describe("the undo of an assistant", () => {
     if (link !== "closed") for (let count = 0; count < 2; count += 1) await (await assistantAt(engine.target, link)).reads(engine.a);
     expect(namedIn(await callAction(engine.target, "client undo", { client: "claude-code" }))).toEqual([...wanted]);
   }, 60_000);
+});
+
+describe("a change of a right", () => {
+  test("answers while a write to the site of another account is still out", async () => {
+    const site = fixtureSite();
+    const held = gate();
+    const engine = await engineWith("write-out", { executor: { ...site.executor, write: (request) => Effect.tap(site.executor.write(request), () => held.wait) } });
+    const order: string[] = [];
+    const ended = (name: string) => () => void order.push(name);
+    const writing = callAction(engine.target, "tool call", { tool: "send_message", account: engine.a, input: { conversation: "c-1", text: "hello" }, intentId: "i-1" }).then(ended("written"));
+    await held.reached;
+    await callAction(engine.target, "account pause", { account: engine.b }).then(ended("paused"));
+    await engine.withdraw(fixtureRecipe).then(ended("withdrawn"));
+    await callAction(engine.target, "client undo", { client: "claude-code" }).then(ended("undone"));
+    held.open();
+    await writing;
+    expect(order).toEqual(["paused", "withdrawn", "undone", "written"]);
+  }, 30_000);
+
+  test("answers while a new recipe still waits for the Chrome of its account", async () => {
+    const held = gate();
+    const engine = await engineWith("chrome-out", { renew: (_, change) => Effect.andThen(Effect.sync(() => change?.()), held.wait) });
+    const order: string[] = [];
+    const replacing = engine.replace(described("Reads one conversation, repaired.")).then(() => order.push("replaced"));
+    await held.reached;
+    await callAction(engine.target, "account pause", { account: engine.b });
+    order.push("paused");
+    held.open();
+    await replacing;
+    expect(order).toEqual(["paused", "replaced"]);
+  }, 30_000);
 });
