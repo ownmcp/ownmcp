@@ -14,7 +14,7 @@ import { Carrier } from "../../mirror/carrier.ts";
 import { type CredentialRef, credentialId, Credentials, found, missing, ready, removal, unavailable } from "../../mirror/credential.ts";
 import { openFence } from "../../mirror/test/lifetime-support.ts";
 import { carrier, fixedGrowth } from "../../mirror/test/support.ts";
-import { makeRunner, type OpenRecording, type RunnerOptions, type Standing, type Tab } from "../authoring/runner.ts";
+import { makeRunner, type Opening, type OpenRecording, type RunnerOptions, type Standing, type Tab } from "../authoring/runner.ts";
 import { makeMarks } from "../authoring/recorder.ts";
 
 export const every: ReadonlySet<ChangingAction> = new Set(["navigate", "click", "type", "press"]);
@@ -93,6 +93,7 @@ export interface Post {
   readonly session: string;
   readonly live: { rights: Authorities; standing: Standing };
   readonly opens: () => number;
+  readonly purposes: ReadonlyArray<Opening["purpose"]>;
   readonly thaws: Effect.Effect<void>;
   readonly runner: (options?: Partial<RunnerOptions>) => (input: AuthorInput) => Effect.Effect<AuthorReceipt, AuthorFailure>;
   readonly entries: (capture: string) => Effect.Effect<ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>, unknown>;
@@ -114,7 +115,7 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
         const live: Post["live"] = { rights, standing: "signedIn" };
         const chain = yield* chainOf(journal, { ...session, authorities: fencedBy(Effect.sync(() => live.rights)) });
         const own = chainOfSession ?? (yield* chain.open("page_click"));
-        let opens = 0;
+        const purposes: Array<Opening["purpose"]> = [];
         const base: RunnerOptions = {
           chain,
           session: own,
@@ -124,10 +125,11 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
           invalidates: () => [],
           allows: (action) => Effect.sync(() => action === "snapshot" || action === "wait" || live.rights.tools.some(({ name }) => name === toolOf(action))),
           standing: Effect.sync(() => live.standing),
-          open: Effect.map(captures.open(owner), (recording): OpenRecording => {
-            opens += 1;
-            return recording;
-          }),
+          open: (opening) =>
+            Effect.map(captures.open(owner, opening), (recording): OpenRecording => {
+              purposes.push(opening.purpose);
+              return recording;
+            }),
           required: ["accounts"],
           custodians: Effect.sync(() => [memoryCustodian("accounts", [{ value: secret, identified: true }])]),
           marks: makeMarks("s"),
@@ -140,7 +142,8 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
           captures,
           session: own,
           live,
-          opens: () => opens,
+          opens: () => purposes.length,
+          purposes,
           thaws: Effect.orDie(Effect.asVoid(sql`DELETE FROM cooldown`)),
           runner: (options = {}) => makeRunner({ ...base, ...options }),
           entries: (capture) => Effect.map(captures.read(owner, capture), (kept) => kept ?? []),

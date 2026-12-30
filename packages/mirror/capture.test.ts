@@ -3,7 +3,7 @@ import { existsSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { RedactedJson, RedactedText } from "@ownmcp.dev/core/redact";
 import type { Connection, Statement } from "@ownmcp.dev/sqlcipher";
-import { Effect, Exit, Fiber, Layer, Option, Scope } from "effect";
+import { DateTime, Effect, Exit, Fiber, Layer, Option, Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { captureLimits, type CaptureOptions, type Captures, makeCaptures, type RecordedAction, type RecordedRequest } from "./capture.ts";
@@ -144,6 +144,8 @@ const request = (overrides: Partial<RecordedRequest> = {}): RecordedRequest => (
 
 const body = (bytes: number) => ({ state: "complete", text: redacted("x".repeat(bytes)) }) as const;
 
+const longest = { dispatch: "not-started", outcome: "OutcomeUnknown", cause: { _tag: "CoolingDown", until: DateTime.makeUnsafe(4_000_000_000_000), untilOrigin: "integration" } } as const;
+
 const filesIn = (root: string) => {
   const directory = path.join(root, "capture");
   return existsSync(directory) ? readdirSync(directory, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)) : [];
@@ -189,13 +191,15 @@ describe("a capture larger than its 16 MiB, in a store with room for exactly one
             for (let index = 0; index < bodies; index++) yield* Effect.andThen(recording.request(request({ received: body(bytes) })), sampled);
             const headers = json({ cookie: "h".repeat(header) });
             for (let index = 0; index < (5 * mebibyte) / header; index++) yield* Effect.andThen(recording.request(request({ headers, received: body(10) })), sampled);
+            yield* recording.outcome(longest);
             yield* recording.end;
             yield* sampled;
             const [summary] = yield* place.captures.list(site);
-            const entries = (yield* place.captures.read(site, recording.id)) ?? [];
+            const kept = (yield* place.captures.read(site, recording.id)) ?? [];
+            const entries = kept.slice(0, -1);
             const states = entries.map(({ received }) => received?.state);
             const again = yield* Effect.flip(Effect.scoped(place.captures.open(account)));
-            return { peak: sizes.peak, summary, entries: entries.length, present: states.filter((state) => state === "complete").length, cut: states.filter((state) => state === "cut").length, last: states.at(-1), again: again.cause };
+            return { peak: sizes.peak, summary, entries: entries.length, present: states.filter((state) => state === "complete").length, cut: states.filter((state) => state === "cut").length, last: states.at(-1), ending: kept.at(-1), again: again.cause };
           }).pipe(Effect.scoped),
         { ceiling: captureLimits.capture },
       );
@@ -205,6 +209,7 @@ describe("a capture larger than its 16 MiB, in a store with room for exactly one
       expect(seen.summary?.bytes).toBeGreaterThan(captureLimits.capture - 2048);
       expect(seen.present + seen.cut).toBe(seen.entries);
       expect(seen.last).toBe("cut");
+      expect(seen.ending).toMatchObject({ kind: "outcome", detail: longest });
       expect(seen.peak).toBeLessThan(captureLimits.disk);
       expect(seen.again).toBe("storeFull");
     }, 300_000);
@@ -496,6 +501,74 @@ test("a capture gives back what a recording observed, and each state of a body",
   expect(seen[0]).toMatchObject({ detail: { reference: 7, evidence: "batch", positions: 2, address: null, headers: null }, sent: { state: "cut", text: "half" } });
   expect(seen.slice(1, -1).map(({ received }) => received)).toEqual(withheld.map((state) => ({ state })));
   expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "left" } });
+});
+
+test("a recording names its browser first and how its action ended last, and a detail of neither kind that it does not know is refused", async () => {
+  const seen = await within(({ captures, disk, root }) =>
+    Effect.gen(function* () {
+      yield* captures.open(account);
+      const recording = yield* captures.open(account, { purpose: "externalMutation", source: "ownChrome" });
+      const [opened] = (yield* captures.read(account, recording.id)) ?? [];
+      yield* recording.action({ kind: "click", target: json({ role: "button" }) });
+      yield* recording.outcome(longest);
+      yield* recording.end;
+      const entries = (yield* captures.read(account, recording.id)) ?? [];
+      const rewritten = (kind: string, detail: string) =>
+        Effect.suspend(() => {
+          const connection = disk.connections.findLast(({ file }) => file === mainFile(root))?.connection;
+          if (connection === undefined) return Effect.die("no connection");
+          const statement = carrier.prepare(connection, "UPDATE entry SET detail = ? WHERE kind = ?");
+          carrier.run(statement, [detail, kind]);
+          carrier.finalize(statement);
+          return Effect.exit(captures.read(account, recording.id));
+        });
+      const unknown = [yield* rewritten("source", `{"browser":"another"}`)];
+      yield* rewritten("source", `{"browser":"ownChrome"}`);
+      unknown.push(yield* rewritten("outcome", `{"dispatch":"perhaps"}`));
+      return { opened, entries, unknown: unknown.map(Exit.isFailure) };
+    }).pipe(Effect.scoped),
+  );
+  expect(seen.opened).toMatchObject({ kind: "source", detail: { browser: "ownChrome" } });
+  expect(seen.entries.map(({ kind, detail }) => ({ kind, detail }))).toEqual([
+    { kind: "source", detail: { browser: "ownChrome" } },
+    { kind: "click", detail: { role: "button" } },
+    { kind: "outcome", detail: longest },
+  ]);
+  expect(seen.unknown).toEqual([true, true]);
+});
+
+test("a recording that is full to its last entry still says how its action ended", async () => {
+  const seen = await within(({ captures }) =>
+    Effect.gen(function* () {
+      const recording = yield* captures.open(account);
+      yield* recording.request(request({ headers: json({ cookie: "h".repeat(captureLimits.capture - 4096) }) }));
+      yield* Effect.repeat(recording.action({ kind: "click", target: json({ role: "button" }) }), { times: 63 });
+      yield* recording.outcome(longest);
+      yield* recording.end;
+      const [summary] = yield* captures.list(account);
+      return { uncounted: summary?.uncounted ?? 0, bytes: summary?.bytes ?? 0, last: ((yield* captures.read(account, recording.id)) ?? []).at(-1) };
+    }).pipe(Effect.scoped),
+  );
+  expect(seen.last).toMatchObject({ kind: "outcome", detail: longest });
+  expect(seen.uncounted).toBeGreaterThan(0);
+  expect(seen.bytes).toBeLessThanOrEqual(captureLimits.capture);
+});
+
+test("a recording reserves its space for the purpose that its caller names", async () => {
+  const asked: Array<string> = [];
+  await scratch((root) =>
+    Effect.runPromise(
+      Effect.flatMap(fixedGrowth([root], 1024 * mebibyte), (growth) =>
+        Effect.promise(() =>
+          within(
+            ({ captures }) => Effect.forEach(["externalMutation", "observation"] as const, (purpose) => Effect.scoped(captures.open(site, { purpose, source: "ownChrome" }))),
+            { directory: path.join(root, "capture"), growth: { ...growth, reserve: (request) => Effect.andThen(Effect.sync(() => void asked.push(request.purpose)), growth.reserve(request)) } },
+          ),
+        ),
+      ),
+    ),
+  );
+  expect(asked).toEqual(["externalMutation", "observation"]);
 });
 
 test("a deletion tells the recording that it ends", async () => {
