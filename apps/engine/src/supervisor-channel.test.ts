@@ -125,6 +125,27 @@ describe("a reply of the shell that the end of its output cuts", () => {
   });
 });
 
+describe("the first sign-in of an assistant", () => {
+  const arrival = { assistant: "abcdefghijklmnopqrstuv", link: "ownmcp://assistants/abcdefghijklmnopqrstuv", title: "A new assistant signed in", text: "“Claude” can use all your accounts. Not you? Open this to remove it." };
+
+  test.each([
+    ["an answer", { taken: true }, undefined],
+    ["an answer that the engine cannot read", { taken: "yes" }, { _tag: "OutcomeUnknown" }],
+  ])("goes to the shell in one request, with %s", async (_, result, expected) => {
+    const seen = await Effect.gen(function* () {
+      const side = yield* shellSide;
+      const answers: unknown[] = [];
+      yield* Effect.forkChild(Effect.map(outcome(side.shell.arrived(arrival)), (answer) => void answers.push(answer)));
+      yield* settle;
+      yield* side.send(`${JSON.stringify({ jsonrpc: "2.0", id: side.request()?.id, result })}\n`);
+      yield* TestClock.adjust("1 minute");
+      yield* settle;
+      return { answers, asked: side.lines().filter((line) => line.includes('"assistant.arrived"')).map((line) => (JSON.parse(line) as { readonly params: unknown }).params) };
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
+    expect(seen).toEqual({ asked: [arrival], answers: [expected] });
+  });
+});
+
 describe("the registry of the shell", () => {
   const state = { line: 1, running: true, checkedAt: 1_798_070_400_000, failure: "offline", file: { path: "/data/registry/1/1da3.json", sha256: "1da3", length: 41 } };
 

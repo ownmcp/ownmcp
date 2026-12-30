@@ -34,8 +34,8 @@ use bridge::Bridge;
 #[cfg(target_os = "macos")]
 use center::ask;
 use links::{Delivery, Links, Place};
-use ownmcp_control::generated::{AccountInNeed, RegistryState};
-use ownmcp_control::{Autostart, Needs, Registry};
+use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, RegistryState};
+use ownmcp_control::{Arrivals, Autostart, Needs, Registry};
 use ownmcp_supervisor::{Engine, Phase, RestartRefused, Retirement, Status, Supervisor, Timing};
 use std::collections::HashMap;
 use std::io::Write;
@@ -97,7 +97,18 @@ impl Needs for Shell {
     }
 }
 
+impl Arrivals for Shell {
+    fn arrived(&self, assistant: AssistantArrivedParams) -> bool {
+        take_arrival(&self.app, assistant)
+    }
+}
+
 struct Notices(Sender<need::Change>);
+
+fn take_arrival(app: &AppHandle, assistant: AssistantArrivedParams) -> bool {
+    app.try_state::<Notices>()
+        .is_some_and(|notices| notices.0.send(need::Change::arrival(assistant)).is_ok())
+}
 
 #[cfg(target_os = "linux")]
 fn take_notices_back(app: &AppHandle) {

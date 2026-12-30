@@ -1,14 +1,60 @@
-use ownmcp_control::generated::AccountInNeed;
+use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub const ACCOUNTS: &str = "ownmcp://accounts";
 
+pub struct Notice {
+    pub id: String,
+    pub link: String,
+    pub title: String,
+    pub text: String,
+}
+
+impl From<AccountInNeed> for Notice {
+    fn from(
+        AccountInNeed {
+            account, link, title, text, ..
+        }: AccountInNeed,
+    ) -> Notice {
+        Notice {
+            id: account,
+            link,
+            title,
+            text,
+        }
+    }
+}
+
+impl From<AssistantArrivedParams> for Notice {
+    fn from(AssistantArrivedParams { assistant, link, title, text }: AssistantArrivedParams) -> Notice {
+        Notice {
+            id: assistant,
+            link,
+            title,
+            text,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Change {
-    pub told: Vec<AccountInNeed>,
+    pub told: Vec<Notice>,
     pub fine: Vec<String>,
+    #[cfg(target_os = "macos")]
+    pub asks: bool,
     #[cfg(target_os = "linux")]
     pub done: Option<std::sync::mpsc::Sender<()>>,
+}
+
+impl Change {
+    pub fn arrival(assistant: AssistantArrivedParams) -> Change {
+        Change {
+            told: vec![assistant.into()],
+            #[cfg(target_os = "macos")]
+            asks: true,
+            ..Change::default()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -29,10 +75,16 @@ impl Held {
             .filter(|known| lacks(&accounts, &known.account))
             .map(|known| known.account.clone())
             .collect();
-        let told = accounts.into_iter().filter(|now| !in_front && lacks(&before, &now.account)).collect();
+        let told = accounts
+            .into_iter()
+            .filter(|now| !in_front && lacks(&before, &now.account))
+            .map(Notice::from)
+            .collect();
         Change {
             told,
             fine,
+            #[cfg(target_os = "macos")]
+            asks: false,
             #[cfg(target_os = "linux")]
             done: None,
         }
@@ -118,7 +170,7 @@ mod tests {
 
     fn told(held: &Held, accounts: &[&str], in_front: bool) -> Vec<String> {
         let accounts = accounts.iter().map(|account| needing(account, "You are signed out of LinkedIn")).collect();
-        held.replace(accounts, in_front).told.into_iter().map(|need| need.account).collect()
+        held.replace(accounts, in_front).told.into_iter().map(|notice| notice.id).collect()
     }
 
     #[test]

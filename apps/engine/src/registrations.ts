@@ -2,10 +2,12 @@ import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Grant, GrantAccess, GrantSave, NamedRegistration, Registration } from "@ownmcp.dev/contracts/grant";
 import { Context, Effect, Layer, Option, type Scope, Stream } from "effect";
 import type { Inventory } from "./accounts.ts";
+import { arrivalOf } from "./arrival.ts";
 import { DeviceActivity } from "./device-activity.ts";
 import { AuthorityGate } from "./gate.ts";
 import type { CurrentGrant } from "./grant-generation.ts";
 import { accessOf, closedConnection, closedGrant, type Connection, regrantOf, tailscale, unknownPrincipal } from "./profiles.ts";
+import { ShellControl } from "./supervised.ts";
 import { type Issuer, IssuerStore, type IssuerUnavailable } from "./tailscale-route/issuer/issuer.ts";
 import type { Registered, Rights } from "./tailscale-route/issuer/rows.ts";
 import { during, idleTurn, type Turn } from "./turn.ts";
@@ -109,9 +111,13 @@ export const layerArrivals = Layer.effectDiscard(
   Effect.gen(function* () {
     const issuer = yield* IssuerStore;
     const { noted } = yield* DeviceActivity;
+    const { arrived } = yield* ShellControl;
     const lifetime = yield* Effect.scope;
     yield* issuer.onArrival(({ name, ...registration }) =>
-      Effect.asVoid(Effect.forkIn(noted({ kind: "registration", ...registration }, { action: "first sign-in", target: { clientId: registration.clientId, name }, outcome: { kind: "signed_in" } }), lifetime, { uninterruptible: true })),
+      Effect.gen(function* () {
+        yield* Effect.forkIn(noted({ kind: "registration", ...registration }, { action: "first sign-in", target: { clientId: registration.clientId, name }, outcome: { kind: "signed_in" } }), lifetime, { uninterruptible: true });
+        yield* Effect.forkIn(Effect.ignore(arrived(arrivalOf({ ...registration, name }))), lifetime);
+      }),
     );
   }),
 );
