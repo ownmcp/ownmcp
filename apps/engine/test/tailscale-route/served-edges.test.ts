@@ -17,7 +17,7 @@ describe("a changed owner whose write fails", () => {
     const first = await engine.switchOn();
     const { id, access } = await engine.signedIn();
     const listening = await engine.listening(access);
-    const { waiting, release } = await heldGate(engine);
+    const { waiting, release } = await heldGate(engine, id);
     const writing = await engine.calling(access, "send_message", message);
     await waiting(1);
     state.commit = "before";
@@ -37,8 +37,8 @@ describe("a changed owner whose write fails", () => {
     const { state, fixture } = breakable();
     const engine = await servedAt({ fixture });
     const first = await engine.switchOn();
-    const { access } = await engine.signedIn();
-    const { waiting, release } = await heldGate(engine);
+    const { id, access } = await engine.signedIn();
+    const { waiting, release } = await heldGate(engine, id);
     const writing = await engine.calling(access, "send_message", message);
     await waiting(1);
     state.commit = "before";
