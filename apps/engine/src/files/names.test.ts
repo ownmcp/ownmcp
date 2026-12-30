@@ -25,6 +25,8 @@ describe("a name from a stranger", () => {
   test.each([
     ["../../x", "x.png"],
     ["..\\..\\x", "x.png"],
+    ["trip/beach.jpg", "beach.png"],
+    ["C:\\trip\\beach.jpg", "beach.png"],
     ["CON", "_CON.png"],
     ["con.tar.png", "_con.tar.png"],
     [".profile", "profile.png"],
