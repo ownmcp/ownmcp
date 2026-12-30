@@ -177,14 +177,15 @@ export const mirrorMigrations = {
     `CREATE TABLE change_gap (
       seq INTEGER PRIMARY KEY,
       source TEXT NOT NULL,
+      scope TEXT,
       epoch TEXT NOT NULL,
       start TEXT,
       end TEXT,
       noticed_at INTEGER NOT NULL,
       kinds TEXT NOT NULL
     )`,
-    "CREATE UNIQUE INDEX change_gap_identity ON change_gap (source, epoch, json_array(start, end, CASE WHEN start IS NULL OR end IS NULL THEN noticed_at END))",
-    "CREATE TABLE change_checkpoint (source TEXT PRIMARY KEY, epoch TEXT NOT NULL, token TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX change_gap_identity ON change_gap (source, epoch, json_array(scope, kinds, start, end, CASE WHEN start IS NULL OR end IS NULL THEN noticed_at END))",
+    "CREATE TABLE change_checkpoint (source TEXT NOT NULL, scope TEXT NOT NULL, epoch TEXT NOT NULL, token TEXT NOT NULL, PRIMARY KEY (source, scope))",
   ),
 } satisfies Migrations;
 
