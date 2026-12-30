@@ -223,6 +223,7 @@ const folderCase = async (target: Target, setup: string) => {
     const later = await registered();
     return verdict(installed.exitCode === 0 && removed.exitCode === 0 && isOf(found, path.join(folder, path.basename(target.host))) && later.file === "", `${shown(installed)}, ${JSON.stringify(found)}, ${shown(removed)}, ${JSON.stringify(later)}`);
   });
+  await run([setup, "/S", `/D=${path.dirname(target.shell)}`], { timeoutMs: long });
 };
 
 const heldRemovalCase = async (target: Target) => {
