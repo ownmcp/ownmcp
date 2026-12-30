@@ -187,12 +187,13 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const erasing = (account: string) => Effect.map(pending, (rows) => rows.some((row) => row.account === account));
 
-  const intended = (account: string, generation: string, selection: ReadonlyArray<string>) =>
+  const intended = (account: string, generation: string, selection: ReadonlyArray<string>, without: ReadonlyArray<string> = []) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const known = yield* erasure(account, generation);
-        const wanted = [...new Set([...(known?.removed === null ? known.selection : []), ...selection])];
-        const requested = [...new Set([...(yield* requestsOf(account)).flat(), ...wanted])];
+        const merged = (names: ReadonlyArray<string>) => [...new Set(names)].filter((name) => !without.includes(name));
+        const wanted = merged([...(known?.removed === null ? known.selection : []), ...selection]);
+        const requested = merged([...(yield* requestsOf(account)).flat(), ...wanted]);
         yield* sql`INSERT INTO erasure (account, generation, selection, requested, removed) VALUES (${account}, ${generation}, ${encodeSelection(wanted)}, ${encodeSelection(requested)}, NULL) ON CONFLICT (account, generation) DO UPDATE SET selection = excluded.selection, requested = excluded.requested, removed = NULL`;
         yield* sql`INSERT INTO lifetime (account, generation, epoch, state) VALUES (${account}, ${generation}, 1, 'fenced') ON CONFLICT (account) DO UPDATE SET state = 'fenced'`;
         return { account, generation, selection: wanted, removed: null } satisfies Erasure;
