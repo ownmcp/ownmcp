@@ -124,6 +124,13 @@ export const deleteAccountData = ({ account, classes }: DataDeletionRequest) =>
     }
   });
 
+export const accountWithFiles = (account: string) =>
+  Effect.gen(function* () {
+    if ((yield* Principal)._tag !== "Owner") return yield* Effect.fail(grantDenied);
+    yield* managed(account);
+    return yield* Effect.fail(refusedAt("This version saves no files for an account."));
+  });
+
 const blockedBy = { paused: "account_paused", checkpoint: "account_checkpoint", signedOut: "signed_out", disconnected: "account_disconnected", deleting: "account_deleting", unsupported: "account_unsupported" } as const satisfies { readonly [S in Exclude<AccountState, "active">]: string };
 
 export const accountEffective = (account: string) =>
