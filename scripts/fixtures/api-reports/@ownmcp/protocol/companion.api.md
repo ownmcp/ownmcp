@@ -282,9 +282,14 @@ export type OutcomeOnlyBeforeDocumentPortHasRequest = Extract<RequestOutcome, {
 }>;
 
 // @public (undocumented)
-export const outcomeWhenDocumentPortCloses: (documentPortHasRequest: boolean) => {
-    readonly kind: "documentGone" | "failed";
-};
+export const outcomeWhenDocumentPortCloses: <const Has extends boolean>(documentPortHasRequest: Has) => {
+    readonly true: {
+        readonly kind: "failed";
+    };
+    readonly false: {
+        readonly kind: "documentGone";
+    };
+}[`${Has}`];
 
 // @public (undocumented)
 export const parse: (bytes: Uint8Array) => Result.Result<unknown, ParseFailure>;
