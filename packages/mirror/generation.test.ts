@@ -43,7 +43,8 @@ const populated = (file: string, count: number) =>
 const drift: AtCommitPoint = (point, slot) =>
   point === "before C*" ? Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`INSERT INTO search_${slot} (rowid, text) VALUES (1, 'drift posting')`)).pipe(Effect.asVoid) : Effect.void;
 
-const answer = (mirror: Mirror) => Effect.match(ids(mirror, "harbour"), { onFailure: (error) => (error._tag === "SearchUnavailable" ? error.reason : error._tag), onSuccess: () => "served" });
+const answer = (mirror: Mirror) =>
+  Effect.map(search({ query: "harbour", accounts: [{ account: "a", scopes: ["granted"], mirror }] }), ({ progress: [entry] }) => (entry?.state === "unavailable" ? entry.reason : "served"));
 
 const recorded = (points: CommitPoint[]): AtCommitPoint => (point) => Effect.sync(() => void points.push(point));
 
