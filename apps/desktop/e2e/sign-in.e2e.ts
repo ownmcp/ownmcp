@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { account, enroll, enter, heldReplies, lists, release, reread, set, sites } from "./accounts.ts";
-import { centreOf, expect, holds, resize, running, settle, test } from "./fixture.ts";
+import { centreOf, expect, expectUncovered, holds, lowWindows, placeOf, resize, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "linkedin", state);
@@ -631,6 +631,33 @@ test.describe("the end of a sign-in", () => {
       });
     }
   }
+
+  for (const [name, size] of lowWindows)
+    test(`keeps its buttons in view and in place in a window of ${name}`, async ({ page }) => {
+      const { dialog, press } = await repairing(page);
+      await resize(page, size);
+      await move(page, { state: "opening" });
+      await settle(page);
+      const place = await placeOf(press("Cancel"));
+      const seen = async (...names: ReadonlyArray<string>) => {
+        await expect(press(names[0]!)).toBeVisible();
+        await settle(page);
+        await expect(dialog).toBeInViewport({ ratio: 1 });
+        expect(await placeOf(press(names[0]!))).toEqual(place);
+        for (const name of names) await expectUncovered(press(name));
+      };
+      await seen("Cancel");
+      await move(page, waitingToClose);
+      await expect(press("Show the window")).toBeVisible();
+      await seen("Cancel", "Show the window");
+      await dialog.locator("[data-slot=scroll-area-viewport]").first().evaluate((element) => void (element.scrollTop = 100_000));
+      await seen("Cancel", "Show the window");
+      await move(page, { state: "checking" });
+      await expect(press("Show the window")).toHaveCount(0);
+      await seen("Cancel");
+      await move(page, closedEarly);
+      await seen("Close", "Try again");
+    });
 
   test("by Cancel before the engine has answered cancels the attempt it then names", async ({ page }) => {
     const { step, press, dialog } = await open(page, [alex("signedOut")]);

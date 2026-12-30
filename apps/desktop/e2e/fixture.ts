@@ -47,6 +47,27 @@ export const centreOf = async (place: Locator) => {
   return [box.x + box.width / 2, box.y + box.height / 2] as const;
 };
 
+export const lowWindows = [
+  ["390 by 500", { width: 390, height: 500 }],
+  ["1120 by 720 at 200 %", { width: 560, height: 360 }],
+  ["600 by 480 at 200 %", { width: 300, height: 240 }],
+] as const;
+
+export const placeOf = async (place: Locator) => {
+  const box = await place.boundingBox();
+  return box === null ? null : [Math.round(box.x), Math.round(box.y + box.height)];
+};
+
+export const expectUncovered = (place: Locator) =>
+  expect
+    .poll(() =>
+      place.evaluate((element) => {
+        const { left, top, bottom, width } = element.getBoundingClientRect();
+        return [top + 2, (top + bottom) / 2, bottom - 2].every((y) => element.contains(document.elementFromPoint(left + width / 2, y)));
+      }),
+    )
+    .toBe(true);
+
 export const holds = [
   [
     "the mouse button",
