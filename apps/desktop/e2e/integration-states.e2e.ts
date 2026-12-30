@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { account, enroll, heldReplies, release, reread, set, sites } from "./accounts.ts";
-import { expect, running, settle, test } from "./fixture.ts";
+import { clipboard, copiedTexts, expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 type Registry = NonNullable<MockedShell["registry"]>;
@@ -70,16 +70,6 @@ const answer = async (page: Page, registry: Registry | null, integrations: Mocke
 };
 
 const refreshes = (page: Page) => page.evaluate(() => window.ownmcpShell.requests.filter((tag) => tag === "integration refresh").length);
-
-const clipboard = (page: Page, works: boolean) =>
-  page.evaluate((works) => {
-    const copied: string[] = [];
-    Object.assign(window, { copied });
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: (text: string) => (works ? Promise.resolve(void copied.push(text)) : Promise.reject(new Error("refused"))) } });
-    if (!works) document.execCommand = () => false;
-  }, works);
-
-const copiedTexts = (page: Page) => page.evaluate(() => (window as unknown as { readonly copied: readonly string[] }).copied);
 
 const newest = "Get the newest version at ownmcp.dev, or try again.";
 
