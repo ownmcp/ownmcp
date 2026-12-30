@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { closeSlowly, enter, heldReplies, release } from "./accounts.ts";
 import { added, allowed, assistant, change, type Client, foundHere, inSettings, openAssistants, requests, undoRequests, withoutEntry } from "./assistants.ts";
-import { expect, settle, test } from "./fixture.ts";
+import { expect, pauseClock, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 const destination = "/home/alex/.claude.json";
@@ -107,10 +107,10 @@ test.describe("a disconnect", () => {
   test("says why it takes longer after five seconds, and not before", async ({ page }) => {
     await page.clock.install();
     const { dialog, press } = await ask(page, { holding: ["client undo"] });
+    await pauseClock(page);
     await press("Disconnect").click();
     await expect(press("Disconnecting")).toBeDisabled();
     await page.clock.runFor(4_000);
-    await settle(page);
     await expect(dialog.getByRole("status")).toHaveCount(0);
     await page.clock.runFor(1_500);
     await expect(dialog.getByRole("status")).toHaveText("This can take about a minute. OwnMCP removes its entry and waits for steps that are still running, for example the start of a browser.");
@@ -396,7 +396,7 @@ test.describe("a disconnect that ends the access of another assistant too", () =
     await page.clock.install();
     const { dialog, press } = await ask(page, { undoes: sharedWith("codex-cli") });
     await settle(page);
-    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+    await pauseClock(page);
     const centre = async () => {
       const box = await press("Disconnect").boundingBox();
       if (box === null) throw new Error("The button is not on the screen.");
