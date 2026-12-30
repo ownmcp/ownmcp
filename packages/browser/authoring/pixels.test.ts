@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { Effect, Exit } from "effect";
-import { longestTurn } from "../test/turns.ts";
+import { longestTurn, noticed } from "../test/turns.ts";
 import { maskedPicture } from "./pixels.ts";
 import type { View } from "./view.ts";
 
@@ -93,11 +93,11 @@ describe("a masked picture", () => {
     expect({ failure: Exit.findErrorOption(exit), marker: said.includes("marker") }).toMatchObject({ failure: { value: { _tag: "NoPicture", reason: "failed" } }, marker: false });
   });
 
-  test("leaves the thread free while it is worked on", async () => {
+  test("holds the thread for less than the 100 ms that a person notices", async () => {
     const [width, height] = [1600, 1200];
     const rows = randomBytes(height * (width * 3 + 1));
     for (let row = 0; row < height; row += 1) rows[row * (width * 3 + 1)] = 4;
     const png = fileOf(width, height, 3, rows);
-    expect(await longestTurn(() => run(maskedPicture(png, view(width, height), [])))).toBeLessThan(0.4);
+    expect(await longestTurn(() => run(maskedPicture(png, view(width, height), [])))).toBeLessThan(noticed);
   });
 });

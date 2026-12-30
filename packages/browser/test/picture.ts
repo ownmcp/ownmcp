@@ -19,7 +19,7 @@ import { locate } from "../locator.ts";
 import { legacyLayout } from "../profile.ts";
 import { generation } from "../supervisor.ts";
 import { data, opened, printSamplesAtTheEnd } from "./chrome.ts";
-import { longestTurn } from "./turns.ts";
+import { longestTurn, noticed } from "./turns.ts";
 
 printSamplesAtTheEnd();
 
@@ -375,10 +375,10 @@ describe.each([{ zoom: 1.5 }, ...(isWindows ? [] : [{ scale: 2, zoom: 1.5 }, { s
   });
 });
 
-describe("a page with 20 names around 2,000 words", () => {
+describe("a page with 5,000 lines and 20 names around 2,000 words", () => {
   const onChrome = sharedChrome({});
 
-  test("leaves the thread free for other calls while it is read", async () => {
+  test("is read while other calls are answered, and holds the thread for less than the 100 ms that a person notices", async () => {
     const seen = await onChrome(({ read, show, version }) =>
       Effect.gen(function* () {
         yield* show("large");
@@ -388,7 +388,7 @@ describe("a page with 20 names around 2,000 words", () => {
       }),
     );
     expect(seen.answers).toBeGreaterThan(5);
-    expect(seen.longest).toBeLessThan(0.5);
+    expect(seen.longest).toBeLessThan(noticed);
   });
 });
 
