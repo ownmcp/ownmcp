@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Result } from "effect";
-import { maxPrefaceBytes, preface, readPreface } from "./interface.ts";
+import { companionPreface, maxPrefaceBytes, preface, readPreface } from "./interface.ts";
 
 const encoder = new TextEncoder();
 
@@ -15,8 +15,10 @@ const chunked = (chunks: readonly Uint8Array[]) =>
 const routed = async (chunks: readonly Uint8Array[]) => {
   const outcome = await Effect.runPromise(Effect.result(readPreface(chunked(chunks))));
   if (Result.isFailure(outcome)) return { refused: outcome.failure.reason };
+  const rest = await new Response(outcome.success.readable).text();
+  if (outcome.success.route === "companion") return { route: outcome.success.route, origin: outcome.success.origin, rest };
   const { route, profile, installation } = outcome.success;
-  return { route, profile, ...(installation === undefined ? {} : { installation }), rest: await new Response(outcome.success.readable).text() };
+  return { route, profile, ...(installation === undefined ? {} : { installation }), rest };
 };
 
 const frame = encoder.encode('{"jsonrpc":"2.0","id":1,"method":"server/discover"}\n');
@@ -49,7 +51,21 @@ describe("the route preface", () => {
     expect(await routed([preface("mcp", undefined, "a2345a2345a2345a2345a2345a"), frame])).toEqual({ route: "mcp", profile: undefined, installation: "a2345a2345a2345a2345a2345a", rest: new TextDecoder().decode(frame) });
   });
 
+  test("binds the origin of a browser extension and keeps every byte after it for the route", async () => {
+    const origin = `chrome-extension://${"abcdefghijklmnop".repeat(2)}/`;
+    expect(await routed([new Uint8Array([...companionPreface(origin), 2, 0, 0, 0, 0x7b, 0x7d])])).toEqual({ route: "companion", origin, rest: "\u0002\0\0\0{}" });
+  });
+
   test.each([
+    ["an extension route without an origin", [encoder.encode("ownmcp companion\n")], "the preface names no route"],
+    ["an extension route with two origins", [encoder.encode(`ownmcp companion chrome-extension://${"a".repeat(32)}/ chrome\n`)], "the preface names no route"],
+    ["an extension route with a profile", [encoder.encode("ownmcp companion default\n")], "the preface names no route"],
+    ["an extension route with an installation", [encoder.encode(`ownmcp companion installation=${"a".repeat(26)}\n`)], "the preface names no route"],
+    ["an origin of 31 letters", [companionPreface(`chrome-extension://${"a".repeat(31)}/`)], "the preface names no route"],
+    ["an origin with a letter after p", [companionPreface(`chrome-extension://${"a".repeat(31)}q/`)], "the preface names no route"],
+    ["an origin without its last slash", [companionPreface(`chrome-extension://${"a".repeat(32)}`)], "the preface names no route"],
+    ["the origin of a web page", [companionPreface("https://example.org/")], "the preface names no route"],
+    ["an origin on the RPC route", [encoder.encode(`ownmcp rpc chrome-extension://${"a".repeat(32)}/\n`)], "the preface names no route"],
     ["an installation on the RPC route", [encoder.encode(`ownmcp rpc installation=${"a".repeat(26)}\n`)], "the preface names no route"],
     ["an installation of 25 letters", [encoder.encode(`ownmcp mcp work installation=${"a".repeat(25)}\n`)], "the preface names no route"],
     ["an installation with a digit outside base32", [encoder.encode(`ownmcp mcp work installation=${"a".repeat(25)}1\n`)], "the preface names no route"],

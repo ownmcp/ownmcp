@@ -30,6 +30,7 @@ import { deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { ownTest } from "./clients/programs.ts";
+import { Companions } from "./companion.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
@@ -428,7 +429,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         yield* ended;
       });
 
-    const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Pick<Routed, "profile" | "installation">) =>
+    const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Extract<Routed, { readonly route: "mcp" | "rpc" }>) =>
       Effect.gen(function* () {
         const session = yield* sessions.open(duplex);
         const log = Effect.runForkWith(yield* Effect.context<never>());
@@ -456,9 +457,16 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           if (yield* Deferred.isDone(stopping)) return duplex.destroy();
           const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
           if (Option.isNone(routed)) return duplex.destroy();
-          const { route, readable } = routed.value;
-          if (route === "mcp") return yield* serveMcp({ ...duplex, readable }, routed.value);
-          yield* serveRpcUntilStop({ ...duplex, readable });
+          const { readable } = routed.value;
+          const continued = { ...duplex, readable };
+          switch (routed.value.route) {
+            case "mcp":
+              return yield* serveMcp(continued, routed.value);
+            case "companion":
+              return yield* (yield* Companions).take(continued, routed.value.origin);
+            case "rpc":
+              return yield* serveRpcUntilStop(continued);
+          }
         }),
       );
 

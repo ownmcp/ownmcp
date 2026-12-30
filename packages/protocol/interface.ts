@@ -1,9 +1,11 @@
 import { InstallationId, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Effect, Schema } from "effect";
 
-export const Route = Schema.Literals(["mcp", "rpc"]);
+export const Route = Schema.Literals(["mcp", "rpc", "companion"]);
 
 export type Route = typeof Route.Type;
+
+export const ExtensionOrigin = Schema.String.check(Schema.isPattern(/^chrome-extension:\/\/[a-p]{32}\/$/u));
 
 export const maxPrefaceBytes = 84;
 
@@ -11,8 +13,10 @@ const lineFeed = 0x0a;
 
 const installationMark = "installation=";
 
-export const preface = (route: Route, profile?: string, installation?: string): Uint8Array =>
+export const preface = (route: Exclude<Route, "companion">, profile?: string, installation?: string): Uint8Array =>
   new TextEncoder().encode(`${["ownmcp", route, ...(profile === undefined ? [] : [profile]), ...(installation === undefined ? [] : [`${installationMark}${installation}`])].join(" ")}\n`);
+
+export const companionPreface = (origin: string): Uint8Array => new TextEncoder().encode(`ownmcp companion ${origin}\n`);
 
 export class PrefaceInvalid extends Schema.TaggedError<PrefaceInvalid>()("PrefaceInvalid", { reason: Schema.String }) {}
 
@@ -22,9 +26,19 @@ const isProfile = Schema.is(ProfileId);
 
 const isInstallation = Schema.is(InstallationId);
 
-const routedOf = (line: Uint8Array) => {
+const isExtensionOrigin = Schema.is(ExtensionOrigin);
+
+type Named =
+  | { readonly route: "mcp" | "rpc"; readonly profile: string | undefined; readonly installation: string | undefined }
+  | { readonly route: "companion"; readonly origin: string };
+
+const routedOf = (line: Uint8Array): Named | undefined => {
   const [word, route, ...rest] = new TextDecoder().decode(line).split(" ");
   if (word !== "ownmcp" || !isRoute(route)) return undefined;
+  if (route === "companion") {
+    const [origin, ...others] = rest;
+    return others.length === 0 && isExtensionOrigin(origin) ? { route, origin } : undefined;
+  }
   if (rest.length === 0) return { route, profile: undefined, installation: undefined };
   const last = rest.at(-1) ?? "";
   const installation = last.startsWith(installationMark) ? last.slice(installationMark.length) : undefined;
@@ -42,7 +56,7 @@ const joined = (head: Uint8Array, tail: Uint8Array) => {
   return bytes;
 };
 
-export type Routed = { readonly route: Route; readonly profile: string | undefined; readonly installation: string | undefined; readonly readable: ReadableStream<Uint8Array> };
+export type Routed = Named & { readonly readable: ReadableStream<Uint8Array> };
 
 export const readPreface = (readable: ReadableStream<Uint8Array>): Effect.Effect<Routed, PrefaceInvalid> =>
   Effect.suspend(() => {

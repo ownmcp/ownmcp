@@ -4,8 +4,8 @@ import { type Endpoint, endpoint } from "./endpoint.ts";
 import { DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, InputEnded, OutputUnread } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
 import { type Duplex, endMarker, paced, type Sleep, sleepOn } from "./session.ts";
+import { stdout, type Write } from "./stdout.ts";
 import { dial } from "./transport.ts";
-import { stdoutPipe } from "./windows/pipe.ts";
 
 const stdioWindow = Duration.seconds(25);
 
@@ -38,18 +38,6 @@ export const reach = <E, R>(resolved: Effect.Effect<Endpoint, E, R>, window: Dur
       window,
     ),
   );
-
-type Write = (bytes: Uint8Array) => Promise<void>;
-
-const streamWrite: Write = (bytes) =>
-  new Promise((resolve, reject) => {
-    process.stdout.write(bytes, (error) => (error ? reject(error) : resolve()));
-  });
-
-const stdout = (): Write => {
-  process.stdout.on("error", () => undefined);
-  return (process.platform === "win32" ? stdoutPipe() : undefined) ?? streamWrite;
-};
 
 export const readAhead = (source: AsyncIterable<Uint8Array>) => {
   const held: Uint8Array[] = [];
