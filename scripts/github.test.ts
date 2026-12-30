@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { client, workflowText } from "./github.ts";
+import { client, GitHubError, workflowText } from "./github.ts";
 
 describe("the GitHub client", () => {
   test("keeps a workflow annotation on one line", () => {
@@ -11,6 +11,19 @@ describe("the GitHub client", () => {
     const { origin } = server.url;
     await server.stop(true);
     await expect(client("token", origin).get("repos/ownmcp/ownmcp")).rejects.toThrow("GitHub gave no answer for GET repos/ownmcp/ownmcp");
+  });
+
+  test.each([
+    ["with the limit of the token and its reset", { "x-ratelimit-resource": "core", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1798632664" }, ' The limit "core" has 0 requests left and resets at 2026-12-30T12:11:04.000Z.'],
+    ["alone without these headers", {}, ""],
+  ])("names a 403 %s", async (_, headers, limit) => {
+    const server = Bun.serve({ port: 0, fetch: () => new Response("{}", { status: 403, headers }) });
+    try {
+      const refused = await client("token", server.url.origin).get("repos/ownmcp/ownmcp").catch((error: unknown) => error);
+      expect(refused).toEqual(new GitHubError(`GitHub answered 403 for GET repos/ownmcp/ownmcp.${limit}`));
+    } finally {
+      await server.stop(true);
+    }
   });
 
   test.each([
