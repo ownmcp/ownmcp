@@ -993,7 +993,7 @@ describe("a sign-in that the engine notices", () => {
     });
   };
 
-  test.each(["Log.enable"])("does not open the start page for a read when Chrome refuses %s", async (refused) => {
+  test.each(["Log.enable", "Browser.setDownloadBehavior"])("does not open the start page for a read when Chrome refuses %s", async (refused) => {
     expect(await readRefused(refused)).toEqual({ answer: "SessionUnavailable", asked: 0, next: true });
   }, 120_000);
 
@@ -1002,7 +1002,25 @@ describe("a sign-in that the engine notices", () => {
     expect({ ...seen, again: asked > 1 }).toEqual({ answer: "SessionUnavailable", next: true, again: false });
   }, 120_000);
 
-  test.skipIf(process.platform === "darwin")("leaves the downloads of the person as they are after a check", async () => {
+  test("saves no file from the start page in the tab that reads for the account", async () => {
+    const downloads = scratch("connect-chrome-unasked-downloads");
+    const seen = await behindFront(async (front) => {
+      const world = await worldAt("reads-without-download", frontOrigin, recipes);
+      const { account } = await world.added();
+      killedIn(world);
+      await until(async () => (await holdersIn(world.root, account)) === 0);
+      const preferences = path.join(accountLayout(world.root, account).profile, "Default", "Preferences");
+      const written: unknown = JSON.parse(readFileSync(preferences, "utf8"));
+      writeFileSync(preferences, JSON.stringify(Object.assign({}, written, { download: { default_directory: downloads, prompt_for_download: false, directory_upgrade: true } })));
+      let asked = 0;
+      const file = () => ((asked += 1), new Response("file", { headers: { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="file.txt"' } }));
+      const answer = await front.during({ matches: isStartPage, answer: file }, () => world.call("whoami", account));
+      return { answer, asked: asked > 0, saved: readdirSync(downloads) };
+    });
+    expect(seen).toEqual({ answer: "NetworkUnavailable", asked: true, saved: [] });
+  }, 120_000);
+
+  test("leaves the downloads of the person as they are after a check", async () => {
     const { site, engine, windowOf } = await worldOf("noticed-download", recipes);
     const folder = scratch("connect-chrome-downloads");
     const attempt = await engine.start({ integration });

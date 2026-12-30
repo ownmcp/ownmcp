@@ -490,6 +490,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             if (anonymous) yield* Effect.mapError(Scope.provide(foreignPages(chrome, own, end, beside), scope), () => unavailable);
             yield* Effect.mapError(Scope.provide(lostTab(chrome, tabs, end, beside), scope), () => unavailable);
             if (process.platform === "darwin") yield* loadExtension(chrome, layout, account);
+            yield* Effect.mapError(chrome.call("Browser.setDownloadBehavior", { behavior: "deny" }), () => unavailable);
             for (const { origin, identity, proof, watching } of bindings) {
               const tab = yield* Effect.mapError(tabPlace.open(chrome, origin, unavailable, own), unlessLost(unavailable));
               tabs.add(tab.targetId);

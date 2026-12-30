@@ -504,6 +504,7 @@ describe("the Chrome executor against the fixture site", () => {
       Effect.gen(function* () {
         const { site, browser, page, executor } = yield* signedIn;
         const observer = yield* attach(browser, page.targetId);
+        yield* browser.call("Browser.setDownloadBehavior", { behavior: "deny" });
         yield* browser.call("Page.enable", {}, observer.id);
         yield* named("Page.frameStoppedLoading after the download navigation")(
           after(browser, observer.id, page.evaluate(`globalThis.kept = true; location.href = "/download"`), "Page.frameStoppedLoading", Schema.is(Schema.Struct({ frameId: Schema.Literal(page.targetId) })), Duration.seconds(30)),
