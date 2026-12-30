@@ -54,8 +54,8 @@ const makePage = Effect.gen(function* () {
     () => Effect.sync(() => void (listeners -= 1)),
   );
   const feed = yield* makeFeed(ended);
-  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object> };
-  const during: { before: (method: string, index: number, params: object | undefined) => Effect.Effect<void, BrowserFailure>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
+  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object>, state: "complete" };
+  const during: { before: (method: string, index: number, params: object | undefined, sessionId: string | undefined) => Effect.Effect<void, BrowserFailure>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
   const answered = (value: unknown) => Effect.succeed({ result: { value } });
   const answersTo = (method: string): Effect.Effect<unknown> | undefined => {
@@ -65,7 +65,7 @@ const makePage = Effect.gen(function* () {
       case "Page.createIsolatedWorld":
         return Effect.succeed({ executionContextId: 3 });
       case "Runtime.evaluate":
-        return Effect.succeed({ result: { objectId: "world", value: 0 } });
+        return Effect.succeed({ result: { objectId: "world", value: page.state } });
       case "heldInPage":
         return Effect.succeed({ result: { objectId: "held" } });
       case "findInPage":
@@ -106,7 +106,7 @@ const makePage = Effect.gen(function* () {
       Effect.gen(function* () {
         const method = nameOf(command, params);
         const index = calls.push(method) - 1;
-        yield* during.before(method, index, params);
+        yield* during.before(method, index, params, sessionId);
         const reply = yield* answersTo(method) ?? feed.generation.call(command, params, sessionId, within);
         if (acting.has(method)) yield* during.onSend;
         return reply;
@@ -1594,6 +1594,50 @@ describe("a tab between two calls", () => {
       }),
     );
     expect(steps).toEqual(["starts", "runs", "leaves", "leaves"]);
+  });
+
+  test.each([
+    ["a frame starts", joining("of a frame", "iframe")],
+    ["the page comes back from the history", event("Page.frameNavigated", { type: "BackForwardCacheRestore", frame: { id: tab.frame, loaderId: tab.loader } })],
+  ] as const)("holds no later worker back when %s while its listening ends", async (_, happens) => {
+    const holdsBack = new Map<string, unknown>();
+    await run(
+      Effect.gen(function* () {
+        const browser = yield* makePage;
+        yield* seated(browser.tab, { root: place() }, ({ runner }) =>
+          Effect.andThen(
+            runner(),
+            Effect.sync(() => {
+              browser.replies.set("Target.setAutoAttach s", Effect.as(Effect.andThen(Effect.sync(() => void browser.replies.delete("Target.setAutoAttach s")), browser.publish([happens])), {}));
+              browser.during.before = (method, _index, params, sessionId = "") => (method === "Target.setAutoAttach" ? Effect.sync(() => void holdsBack.set(sessionId, Reflect.get(params ?? {}, "waitForDebuggerOnStart"))) : Effect.void);
+            }),
+          ),
+        );
+      }),
+    );
+    expect(Object.fromEntries(holdsBack)).toEqual(happens.method === "Page.frameNavigated" ? { [tab.session]: false } : { [tab.session]: false, "of a frame": false });
+  });
+
+  test.each([
+    ["no start or stop of its loading was heard", [], "observed"],
+    ["the start of its loading was heard", [event("Page.frameStartedLoading", { frameId: tab.frame })], "elapsed"],
+  ] as const)("a page that says it is loading counts as loading for 10 s when %s", async (_, heard, outcome) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const browser = yield* makePage;
+        browser.page.state = "loading";
+        return yield* seated(browser.tab, { root: place() }, ({ runner }) =>
+          Effect.gen(function* () {
+            const act = yield* runner();
+            yield* browser.publish(heard);
+            const early = yield* act({ action: "wait", upTo: 5000 });
+            const late = yield* act({ action: "wait", upTo: 20_000 });
+            return [early, late].map((receipt) => [receipt.outcome, receipt.settled]);
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual([["elapsed", false], [outcome, outcome === "observed"]]);
   });
 
   test("begins without the state of a page that does not tell it, and stays open until the page has loaded", async () => {
