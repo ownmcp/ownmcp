@@ -7,7 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { AuthorInput, AuthorReceipt } from "@ownmcp.dev/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
-import { Clock, DateTime, Deferred, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, References, Result, Schema, type Scope } from "effect";
+import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, PubSub, References, Result, Schema, Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, fixture, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
@@ -1584,6 +1584,37 @@ describe("a tab between two calls", () => {
       }),
     );
     expect(seen).toEqual([["elapsed", false], [outcome, outcome === "observed"]]);
+  });
+
+  test.each(["snapshot", "click"] as const)("a %s that comes while its listening ends or after it is refused, and its recording ends", async (name) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const browser = yield* makePage;
+        const [ends, goesOn] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        return yield* seated(browser.tab, { root: place() }, ({ runner, session: own, captures }) =>
+          Effect.gen(function* () {
+            const scope = yield* Scope.make();
+            const act = yield* Scope.provide(runner(), scope);
+            browser.replies.set(
+              `Target.setAutoAttach ${tab.session}`,
+              Effect.suspend(() => {
+                browser.replies.delete(`Target.setAutoAttach ${tab.session}`);
+                return Effect.as(Effect.andThen(Deferred.succeed(ends, undefined), Deferred.await(goesOn)), {});
+              }),
+            );
+            const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
+            yield* Deferred.await(ends);
+            const answers = Effect.map(Effect.timeoutOption(told(act(name === "snapshot" ? snapshot : changing.click(own))), Duration.seconds(10)), (answer) => Option.getOrUndefined(Option.map(answer, brief)));
+            const during = yield* answers;
+            yield* Deferred.succeed(goesOn, undefined);
+            yield* Fiber.join(closing);
+            return { during, after: yield* answers, sent: browser.sent(), ended: (yield* captures.list(owner)).map(({ ended }) => ended !== null) };
+          }),
+        );
+      }),
+    );
+    const refused = ["SessionUnavailable", "not-started"];
+    expect(seen).toEqual({ during: refused, after: refused, sent: 0, ended: [true, true] });
   });
 
   test("begins without the state of a page that does not tell it, and stays open until the page has loaded", async () => {

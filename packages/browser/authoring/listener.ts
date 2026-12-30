@@ -1,7 +1,7 @@
 import type { AuthorCause, PageChange } from "@ownmcp.dev/contracts/authoring";
 import { asksToWait, cooldownUntil } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
-import { Clock, DateTime, Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Schema, type Scope, Semaphore } from "effect";
+import { Clock, DateTime, Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Schema, Scope, Semaphore } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { type Bound, type Lost, originOf, type Tab } from "./binding.ts";
@@ -351,11 +351,16 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
 
 export const makeListener = <E>(tab: Tab, cools: (cooldown: Cooldown) => Effect.Effect<void, E>): Effect.Effect<Listener<E>, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const scope = yield* Effect.scope;
+    const scope = yield* Scope.make();
     let unkept: Cooldown | undefined;
     let held: Deferred.Deferred<Listening, Lost> | undefined;
     let isClosed = false;
-    yield* Effect.addFinalizer(() => Effect.sync(() => void (isClosed = true)));
+    yield* Effect.addFinalizer((exit) =>
+      Effect.suspend(() => {
+        isClosed = true;
+        return Scope.close(scope, exit);
+      }),
+    );
 
     const kept: Effect.Effect<void, E> = Effect.suspend(() => {
       const wait = unkept;
