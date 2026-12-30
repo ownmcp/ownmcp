@@ -568,6 +568,115 @@
           }
         ]
       }
+    },
+    "AssistantArrivedParams": {
+      "type": "object",
+      "properties": {
+        "assistant": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "assistant",
+        "link",
+        "title",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "AssistantArrivedResult": {
+      "type": "object",
+      "properties": {
+        "taken": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "taken"
+      ],
+      "additionalProperties": false
+    },
+    "AssistantArrivedCause": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Fail"
+                ]
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "not": {}
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "error"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Die"
+                ]
+              },
+              "defect": {}
+            },
+            "required": [
+              "_tag",
+              "defect"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Interrupt"
+                ]
+              },
+              "fiberId": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "fiberId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
     }
   }
 }
