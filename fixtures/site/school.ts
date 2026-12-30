@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
-import { probeScheme } from "./programs.ts";
+
+export const probeScheme = "ownmcpprobe";
 
 export type Asked = { readonly method: string; readonly path: string; readonly served: string; readonly query: URLSearchParams; readonly body: string };
 

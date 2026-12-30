@@ -1,7 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-
-export const probeScheme = "ownmcpprobe";
+import { probeScheme } from "../../../fixtures/site/school.ts";
 
 export type Program = {
   readonly environment: Readonly<Record<string, string>>;

@@ -3,7 +3,7 @@ import path from "node:path";
 import { Deferred, Duration, Effect, PubSub, type Redacted, type Scope } from "effect";
 import { browserOf } from "./cdp.ts";
 import { SetupFailed } from "./errors.ts";
-import { Paused, patternsOf, type SignInPage, Unread } from "./paused.ts";
+import { opensAtSite, Paused, patternsOf, type SignInPage, Unread } from "./paused.ts";
 import { type Layout, type ProcessTable, reasonOf, removed, signInLayout, signInLayouts } from "./profile.ts";
 import { processTable } from "./processes.ts";
 import { type Answer, SignInEnded, signInRules } from "./sign-in-rules.ts";
@@ -15,6 +15,7 @@ export { SignInEnded };
 
 export type SignInOptions<E> = Pick<Options<E>, "executable" | "admission" | "firstAnswer" | "steps"> & {
   readonly page: SignInPage;
+  readonly opened?: (raise: Effect.Effect<void>) => Effect.Effect<void>;
   readonly instrument?: (chrome: Generation) => Effect.Effect<Generation, never, Scope.Scope>;
 };
 
@@ -42,7 +43,23 @@ const prepared = (layout: Layout) =>
     catch: (cause) => new SetupFailed({ setup: "the folder of the sign-in window", detail: reasonOf(cause) }),
   });
 
-const addressFrom = (chrome: Generation, page: SignInPage) =>
+const allowedToFront = ({ pid }: Generation) => (process.platform === "win32" ? Effect.promise(async () => (await import("./windows.ts")).allowForeground(pid)) : Effect.void);
+
+const raised = (chrome: Generation, opened: string) => {
+  const browser = browserOf(chrome);
+  return Effect.ignore(
+    Effect.gen(function* () {
+      const { targetInfos } = yield* browser("Target.getTargets", {});
+      const pages = targetInfos.filter(({ type }) => type === "page");
+      const front = pages.find(({ targetId }) => targetId === opened) ?? pages[0];
+      if (front === undefined) return;
+      yield* allowedToFront(chrome);
+      yield* browser("Target.activateTarget", { targetId: front.targetId });
+    }),
+  );
+};
+
+const addressFrom = (chrome: Generation, { page, opened = () => Effect.void }: Pick<SignInOptions<never>, "page" | "opened">) =>
   Effect.gen(function* () {
     const browser = browserOf(chrome);
     const events = yield* chrome.events;
@@ -89,7 +106,8 @@ const addressFrom = (chrome: Generation, page: SignInPage) =>
     const ended = Effect.andThen(chrome.ended, new SignInEnded({ reason: "chromeEnded" }));
 
     yield* browser("Fetch.enable", { patterns: patternsOf(page) });
-    yield* browser("Target.createTarget", { url: page.address, newWindow: true });
+    const { targetId } = yield* browser("Target.createTarget", { url: page.address, newWindow: true });
+    yield* Effect.forkScoped(opened(raised(chrome, targetId)));
     return yield* Effect.raceAllFirst([deciding, silent, closed, ended]);
   });
 
@@ -119,14 +137,15 @@ export const signInWindows = (data: string, table: ProcessTable = processTable()
     (layout) => Effect.andThen(removal(layout), Effect.sync(() => open.delete(layout.root))),
   );
 
-  const signIn = <E>({ page, instrument = Effect.succeed, ...options }: SignInOptions<E>) =>
+  const signIn = <E>({ page, opened, instrument = Effect.succeed, ...options }: SignInOptions<E>) =>
     Effect.scoped(
       Effect.gen(function* () {
+        if (!opensAtSite(page)) return yield* new SetupFailed({ setup: "the sign-in window", detail: "its address is not at the site" });
         yield* clear;
         const layout = yield* folder;
         yield* prepared(layout);
         const chrome = yield* generation({ ...options, layout, table, signIn: page });
-        return yield* addressFrom(yield* instrument(chrome), page);
+        return yield* addressFrom(yield* instrument(chrome), { page, ...(opened === undefined ? {} : { opened }) });
       }),
     );
 

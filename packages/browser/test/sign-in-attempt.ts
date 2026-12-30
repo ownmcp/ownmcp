@@ -2,12 +2,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from "node:path";
 import { inspect } from "node:util";
 import { Cause, Effect, Exit, Logger, Option, PubSub, Redacted, Semaphore } from "effect";
+import { type Asked, type Plan, probeScheme, type Reply, type School, withSchool } from "../../../fixtures/site/school.ts";
 import { locate } from "../locator.ts";
 import { type Layout, legacyLayout, signInLayouts } from "../profile.ts";
 import { type SignInPage, signInWindows } from "../sign-in-window.ts";
 import { generation, type Generation } from "../supervisor.ts";
-import { type Program, probeScheme } from "./programs.ts";
-import { type Asked, type Plan, type Reply, type School, withSchool } from "./school.ts";
+import type { Program } from "./programs.ts";
 import { personAt, type Person } from "./sign-in-person.ts";
 import { run, withData } from "./support.ts";
 
@@ -25,6 +25,7 @@ export type Case = {
   readonly unsaved?: true;
   readonly alone?: true;
   readonly secrets?: (school: School) => ReadonlyArray<string>;
+  readonly opened?: (raise: () => Promise<void>) => Promise<unknown>;
   readonly instrument?: (chrome: Generation, school: School) => Generation;
 };
 
@@ -79,7 +80,7 @@ export const attemptIn = async (data: string, one: Case, school: School, program
   });
   const page = { site: school.site, address: school.launch, scheme: "site", ...one.page?.(school) };
   const logger = Logger.make(({ message, cause }) => void said.push(`${inspect(message)} ${Cause.pretty(cause)}`));
-  const signIn = Effect.flatMap(executable, (chrome) => signInWindows(data).signIn({ executable: chrome, admission, page, instrument }));
+  const signIn = Effect.flatMap(executable, (chrome) => signInWindows(data).signIn({ executable: chrome, admission, page, instrument, opened: (raise) => Effect.asVoid(Effect.promise(async () => one.opened?.(() => Effect.runPromise(raise)))) }));
   const exit = await run(Effect.provide(Effect.exit(signIn), Logger.layer([logger])));
   open = false;
   said.push(inspect(exit, { depth: 9 }), JSON.stringify(exit));
