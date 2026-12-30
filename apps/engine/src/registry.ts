@@ -8,6 +8,7 @@ import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { type Registry, type RegistryEntry, registryLine, type SavedSignIn, validateRegistry, withdrawnBy } from "@ownmcp.dev/format/registry";
 import { Clock, Context, Duration, Effect, Fiber, FiberMap, Layer, Option, Queue, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
 import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.ts";
+import { Bridges, type BridgeStops, type BridgeVersion } from "./bridge/stops.ts";
 import { sharesChrome } from "./chrome-parts.ts";
 import { DeviceStores, FenceStore } from "./platform.ts";
 import type { RecipeFollower } from "./recipe-changes.ts";
@@ -30,6 +31,7 @@ type Held = {
   readonly asks: Queue.Queue<void>;
   readonly round: SubscriptionRef.SubscriptionRef<RegistryRound>;
   readonly compiled: (entry: RegistryEntry) => Result.Result<Integration, string>;
+  readonly bridges: BridgeStops;
   copy: RecipeCopy;
   started: number;
   wanted: number;
@@ -77,6 +79,11 @@ const siteOf = (copy: RecipeCopy, integration: string) => copy.sites.find(({ id 
 
 const withSite = (copy: RecipeCopy, line: number, site: Site): RecipeCopy => ({ ...copy, line: Math.max(copy.line, line), sites: [...copy.sites.filter(({ id }) => id !== site.id), site] });
 
+const withRanges = (copy: RecipeCopy, { withdrawn }: Registry): RecipeCopy => {
+  const ranges = withdrawn.map(({ id, from, through }) => ({ id, from, through }));
+  return Bun.deepEquals(copy.withdrawn ?? [], ranges) ? copy : { ...copy, withdrawn: ranges };
+};
+
 const isOn = (copy: RecipeCopy, line: number, { held }: Site) => !held.withdrawn && held.line >= Math.max(copy.line, line);
 
 export const RegistryLine = Context.Reference<number>("ownmcp/engine/RegistryLine", { defaultValue: () => registryLine });
@@ -119,6 +126,8 @@ export const layerRegistryRecipes = (installation: string) =>
       const copy = yield* readCopy(installation);
       const compiled = makeCompiled();
       const line = yield* RegistryLine;
+      const bridges = yield* Bridges;
+      bridges.set(bridges.versions.filter((bridge) => withdrawnBy({ withdrawn: copy.withdrawn ?? [] }, bridge) !== undefined).map(({ id }) => id));
       const needsNewer = (integration: string) => {
         const site = siteOf(held.copy, integration);
         return site !== undefined && isOn(held.copy, line, site) && Result.isFailure(compiled(site.held.entry));
@@ -139,7 +148,7 @@ export const layerRegistryRecipes = (installation: string) =>
       }
       const asks = yield* Queue.sliding<void>(1);
       const round = yield* SubscriptionRef.make<RegistryRound>({ count: 0, sites: sitesIn(copy, recipes, compiled), stopped: new Map() });
-      const held: Held = { installation, line, asks, round, compiled, copy, started: 0, wanted: 1, endedAt: 0 };
+      const held: Held = { installation, line, asks, round, compiled, bridges, copy, started: 0, wanted: 1, endedAt: 0 };
       const { present } = yield* ShellControl;
       const roundAt = (wanted: number) =>
         Effect.flatMap(Stream.runHead(Stream.filter(SubscriptionRef.changes(round), ({ count }) => count >= wanted)), Option.match({ onNone: () => Effect.interrupt, onSome: Effect.succeed }));
@@ -182,7 +191,7 @@ export const followRegistry: RecipeFollower = (changes) =>
     const registry = yield* AccountRegistry;
     const fence = yield* FenceStore;
     const stores = yield* DeviceStores;
-    const { installation, line, asks, round, compiled } = held;
+    const { installation, line, asks, round, compiled, bridges } = held;
     const storing = yield* Semaphore.make(1);
     const settling = yield* FiberMap.make<string>();
     const ran = new Map<CompiledRecipe, RegistryEntry>();
@@ -198,7 +207,7 @@ export const followRegistry: RecipeFollower = (changes) =>
       if (Result.isSuccess(integration) && Option.contains(recipes.of(site.id), integration.success.recipe)) ran.set(integration.success.recipe, site.held.entry);
     }
 
-    const isOff = (entry: RegistryEntry) => current !== undefined && withdrawnBy(current, entry) !== undefined;
+    const isOff = (entry: BridgeVersion) => current !== undefined && withdrawnBy(current, entry) !== undefined;
 
     const once = (text: string) => Effect.suspend(() => (reported.has(text) ? Effect.void : Effect.andThen(Effect.sync(() => reported.add(text)), Effect.logWarning(text))));
 
@@ -282,8 +291,13 @@ export const followRegistry: RecipeFollower = (changes) =>
       });
 
     const off = Effect.suspend(() => {
+      if (current === undefined) return Effect.void;
       const withdrawn = [...ran].flatMap(([recipe, entry]) => (isOff(entry) && !recipes.isWithdrawn(recipe) ? [recipe] : []));
-      return withdrawn.length === 0 ? Effect.void : changes.withdraw(withdrawn);
+      const stops = bridges.versions.filter(isOff).map(({ id }) => id);
+      const stopped = stops.filter((id) => !bridges.isStopped(id));
+      const isBack = bridges.versions.some(({ id }) => bridges.isStopped(id) && !stops.includes(id));
+      bridges.set(stops);
+      return Effect.andThen(stopped.length + withdrawn.length > 0 ? changes.withdraw(withdrawn, stopped) : Effect.void, isBack ? recipes.announced : Effect.void);
     });
 
     const settled = (integration: string) => {
@@ -313,7 +327,8 @@ export const followRegistry: RecipeFollower = (changes) =>
       Effect.gen(function* () {
         const flagged = (copy: RecipeCopy): RecipeCopy => {
           const sites = copy.sites.map((site) => (site.held.withdrawn || withdrawnBy(next, site.held.entry) === undefined ? site : { ...site, held: { ...site.held, withdrawn: true } }));
-          return copy.line >= line && sites.every((site, at) => site === copy.sites[at]) ? copy : { ...copy, line: Math.max(copy.line, line), sites };
+          const kept = copy.line >= line && sites.every((site, at) => site === copy.sites[at]) ? copy : { ...copy, line: Math.max(copy.line, line), sites };
+          return withRanges(kept, next);
         };
         const storage = yield* FiberMap.run(settling, "", untilStored("", stored(flagged)));
         yield* off;

@@ -30,7 +30,10 @@ export const RegistryEntry = Schema.Struct({
 });
 export type RegistryEntry = typeof RegistryEntry.Type;
 
-const Withdrawal = Schema.Struct({ id: RecipeId, from: RecipeVersion, through: RecipeVersion, reason: Schema.NonEmptyString });
+export const WithdrawnRange = Schema.Struct({ id: RecipeId, from: RecipeVersion, through: RecipeVersion });
+export type WithdrawnRange = typeof WithdrawnRange.Type;
+
+const Withdrawal = Schema.Struct({ ...WithdrawnRange.fields, reason: Schema.NonEmptyString });
 export type Withdrawal = typeof Withdrawal.Type;
 
 export const Registry = Schema.Struct({
@@ -65,7 +68,7 @@ export const validateRegistry = (bytes: Uint8Array): Result.Result<Registry, Ref
   return refusals.length === 0 ? decoded : failed(refusals);
 };
 
-export const withdrawnBy = ({ withdrawn }: Pick<Registry, "withdrawn">, { id, version }: Pick<RegistryEntry, "id" | "version">): Withdrawal | undefined =>
+export const withdrawnBy = <Range extends WithdrawnRange>({ withdrawn }: { readonly withdrawn: ReadonlyArray<Range> }, { id, version }: Pick<RegistryEntry, "id" | "version">): Range | undefined =>
   withdrawn.find((withdrawal) => withdrawal.id === id && compareVersions(withdrawal.from, version) <= 0 && compareVersions(version, withdrawal.through) <= 0);
 
 const digestOf = (value: Json) => createHash("sha256").update(canonicalJson(value)).digest("hex");
