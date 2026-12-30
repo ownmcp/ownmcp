@@ -243,6 +243,15 @@ const hiddenTexts = new Set([
 ]);
 
 const refusals = {
+  tightFont: "place",
+  tightFontBefore: "place",
+  tightFontInLine: "place",
+  tightFontDrawn: "place",
+  tightLetters: "place",
+  tightWords: "place",
+  tightFontAroundSlot: "place",
+  emphasis: "place",
+  emphasisInLine: "place",
   columns: "place",
   columnsScrolled: "place",
   columnsBefore: "place",

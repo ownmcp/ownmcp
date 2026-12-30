@@ -4,6 +4,7 @@ import { documentsOf, type Drawn, type Laid } from "./drawn.ts";
 import { type Field, fieldsIn, isSecretField } from "./fields.ts";
 import { changedIn, type Compared, makeMatching, type Matching, mostCompared } from "./matching.ts";
 import { joinedTexts, textsUnread } from "./joined.ts";
+import { type Lettered, overhang } from "./letters.ts";
 import { namedIn } from "./named.ts";
 import { failed, NoPicture } from "./no-picture.ts";
 import type { Page } from "./page.ts";
@@ -160,6 +161,11 @@ const elementsAt = (drawn: Drawn, text: number): ReadonlyArray<number> => {
   return [element, ...slots].map(drawn.identity);
 };
 
+const letteredIn = (drawn: Drawn, { laid: { node }, shown }: Piece): Lettered => {
+  const [own, above] = [drawn.name(node), drawn.name(drawn.parent(node))];
+  return { elements: elementsAt(drawn, node), pseudo: [own, above].find((name) => name.startsWith("::")) ?? "", text: shown };
+};
+
 const skippedIn = (drawn: Drawn) => {
   const boxes = new Map(
     drawn.laid.flatMap(({ node, box, style }) => {
@@ -173,8 +179,6 @@ const skippedIn = (drawn: Drawn) => {
 const rounding = 2;
 
 const isEmpty = ({ width, height }: Box) => width <= 0 || height <= 0;
-
-const overhang = 0.1;
 
 const withOverhang = ({ x, y, width, height }: Box): Box => {
   const more = overhang * Math.min(width, height);
@@ -294,6 +298,7 @@ const readShown = (shown: Shown, index: number, around: Around) =>
     const holders = drawn.laid.filter(({ node }) => frames.has(drawn.name(node)));
     const elementsOf = (nodes: ReadonlyArray<number>) => [...new Set(nodes.flatMap((node) => elementsAt(drawn, node)))];
     yield* page.withoutPseudo(elementsOf(matched.map(({ laid }) => laid.node)), elementsOf([...covered, ...holders].map(({ node }) => node)));
+    yield* page.withinLines(matched.map((piece) => letteredIn(drawn, piece)));
     const { placesOf, ofElement, ofText } = placesIn(shown, around);
     const textNode = ({ laid: { node } }: Piece) => (drawn.name(node) === "::first-letter" ? (pieces[pieces.findIndex(({ laid }) => laid.node === node) + 1]?.laid.node ?? node) : node);
     const placeOf = yield* placesOf(matched.map(textNode));
