@@ -88,13 +88,14 @@ describe("the deletion of the data of an account", () => {
     const engine = await started(root, { table: Effect.as(listing.wait, []) });
     const [a, b] = [await connect(root, engine, "alice"), await connect(root, engine, "bob")];
     await engine.disconnect(a);
+    await engine.disconnect(b);
     const before = await shownIn(engine);
     const deleting = engine.erase(a, both);
     await listing.reached;
     const during = await shownIn(engine);
     listing.open();
     const { _tag } = await deleting;
-    expect({ before, during, _tag, after: await shownIn(engine) }).toEqual({ before: { [a]: "disconnected", [b]: "active" }, during: { [a]: "deleting", [b]: "active" }, _tag: "Done", after: { [a]: "erased", [b]: "active" } });
+    expect({ before, during, _tag, after: await shownIn(engine) }).toEqual({ before: { [a]: "disconnected", [b]: "disconnected" }, during: { [a]: "deleting", [b]: "disconnected" }, _tag: "Done", after: { [a]: "erased", [b]: "disconnected" } });
   });
 
   test("shows the account as disconnected while only one part of its data goes", async () => {
