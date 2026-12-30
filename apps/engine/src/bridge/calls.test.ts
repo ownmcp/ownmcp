@@ -46,6 +46,7 @@ const ownRead = ({ operations }: BridgeCalls, name: string, input: Parameters<Ex
 };
 const post = ({ post: send }: BridgeCalls, text: string, files?: Parameters<NonNullable<Connection["post"]>>[0]["content"]["files"]) =>
   send === undefined ? Effect.die(new Error("no post")) : send({ id: WriteRequestId.make(text), thread, content: { text, ...(files === undefined ? {} : { files }) } });
+const download = ({ download: open }: BridgeCalls, maxBytes: number) => open?.({ source: { thread, messageId: MessageId.make("m") }, attachment: { id: "f", name: "f" }, maxBytes }) ?? Effect.die(new Error("no download"));
 const reasonOf = (call: Effect.Effect<unknown, { readonly _tag: string }>) => Effect.match(call, { onSuccess: () => "answered", onFailure: (failure) => ("reason" in failure && typeof failure.reason === "object" && failure.reason !== null && "_tag" in failure.reason ? failure.reason._tag : failure._tag) });
 
 describe("the calls of a worker", () => {
@@ -72,10 +73,9 @@ describe("the calls of a worker", () => {
   test("bring a download whole, and end it when nobody reads on", async () => {
     const { worker: { connection }, notes } = await probe();
     const size = 6 * 1024 * 1024;
-    const download = (bytes: number) => connection.download?.({ source: { thread, messageId: MessageId.make("m") }, attachment: { id: "f", name: "f" }, maxBytes: bytes }) ?? Effect.die(new Error("no download"));
-    const read = await Effect.runPromise(Effect.scoped(Effect.flatMap(download(size), ({ content, size: stated }) => Effect.map(Stream.runFold(content, () => 0, (sum, part) => sum + part.length), (sum) => ({ sum, stated })))));
+    const read = await Effect.runPromise(Effect.scoped(Effect.flatMap(download(connection, size), ({ content, size: stated }) => Effect.map(Stream.runFold(content, () => 0, (sum, part) => sum + part.length), (sum) => ({ sum, stated })))));
     expect(read).toEqual({ sum: size, stated: size });
-    const left = await Effect.runPromise(Effect.scoped(Effect.flatMap(download(1024 ** 3), ({ content }) => Stream.runHead(content))));
+    const left = await Effect.runPromise(Effect.scoped(Effect.flatMap(download(connection, 1024 ** 3), ({ content }) => Stream.runHead(content))));
     const after = await Effect.runPromise(ownRead(connection, "echo", "after"));
     await settled(() => notes().length === 2);
     expect({ left: left._tag, after, notes: notes() }).toEqual({ left: "Some", after: "after", notes: ["download over", "download over"] });
@@ -119,6 +119,15 @@ describe("a worker that ends during its calls", () => {
     expect(await Effect.runPromise(program)).toEqual({ during: { isFull: true, read: "Transport", write: "Rejected" }, isFull: false, after: 2 });
   });
 
+  test("is full while as many downloads are open, and answers again once they end", async () => {
+    const { worker: { connection, isFull } } = await probe();
+    const program = Effect.gen(function* () {
+      const during = yield* Effect.scoped(Effect.andThen(Effect.forEach(Array.from({ length: 32 }), () => download(connection, 1024 ** 3), { concurrency: "unbounded" }), Effect.map(reasonOf(Effect.scoped(download(connection, 1))), (one) => ({ isFull: isFull(), one }))));
+      return { during, isFull: isFull(), after: yield* ownRead(connection, "echo", 2) };
+    });
+    expect(await Effect.runPromise(program)).toEqual({ during: { isFull: true, one: "Transport" }, isFull: false, after: 2 });
+  });
+
   test("is full at its limit of bytes", async () => {
     const { worker: { connection, isFull } } = await probe();
     const program = Effect.gen(function* () {
@@ -144,6 +153,19 @@ describe("the events of a worker", () => {
     const { worker: { connection } } = await probe({}, (event) => Effect.sync(() => void sizes.push(JSON.stringify(event).length)));
     expect(await Effect.runPromise(ownRead(connection, "flood", { events: 3, bytes: 5 * 1024 * 1024 }))).toBe(3);
     expect({ sizes: sizes.map((size) => size > 5 * 1024 * 1024), after: await Effect.runPromise(ownRead(connection, "echo", 1)) }).toEqual({ sizes: [true, true, true], after: 1 });
+  });
+
+  test("arrive with the answer behind them while two downloads wait for a reader", async () => {
+    let taken = 0;
+    const { worker: { connection } } = await probe({}, () => Effect.sync(() => void (taken += 1)));
+    const program = Effect.scoped(
+      Effect.gen(function* () {
+        yield* Effect.all([download(connection, 1024 ** 3), download(connection, 1024 ** 3)]);
+        yield* Effect.sleep("300 millis");
+        return { answer: yield* Effect.timeoutOrElse(ownRead(connection, "flood", { events: 1, bytes: 10 }), { duration: "5 seconds", orElse: () => Effect.succeed("late") }), taken };
+      }),
+    );
+    expect(await Effect.runPromise(program)).toEqual({ answer: 1, taken: 1 });
   });
 
   test("wait in the worker while the engine takes none, and all arrive afterwards", async () => {
