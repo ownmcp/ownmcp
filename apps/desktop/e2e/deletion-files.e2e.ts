@@ -157,6 +157,20 @@ test.describe("the dialog before the press", () => {
     expect(await sent(page)).toEqual([request("keep")]);
   });
 
+  test("keeps the tick while OwnMCP cannot see the files for a moment", async ({ page }) => {
+    const { body, keep, confirm, done } = await ask(page, "disconnected", many);
+    await keep.click();
+    await set(page, { filesFailing: lost });
+    await reread(page);
+    await expect(body).toContainText("OwnMCP cannot see if this folder has files.");
+    await set(page, { filesFailing: null });
+    await reread(page);
+    await expect(keep).toBeChecked();
+    await confirm.click();
+    await expect(done).toBeVisible();
+    expect(await sent(page)).toEqual([request("keep")]);
+  });
+
   test("takes the tick away together with the box, and names later files without it", async ({ page }) => {
     const { keep, confirm, done } = await ask(page, "disconnected", many);
     await keep.click();

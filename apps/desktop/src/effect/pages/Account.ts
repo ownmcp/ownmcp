@@ -312,7 +312,7 @@ export const AccountNoDeps = Html.component({
       ReadFiles: ({ files: read, focused }) => {
         if (read === null && $.model.files.step !== "reading") return $;
         const files = read ?? { step: "unknown" as const };
-        const keeps = $.model.keeps && namesFiles(files);
+        const keeps = $.model.keeps && (files.step === "unknown" || namesFiles(files));
         const armed = choiceFor(files, keeps) === "keep" || ($.model.armed && !turnsToDelete($.model, { files, keeps }));
         return refocused(focused, { files, keeps, armed, unchecked: $.model.unchecked && files.step !== "read", shows: $.model.shows && heldBy({ ...$.model, files }) !== null });
       },
