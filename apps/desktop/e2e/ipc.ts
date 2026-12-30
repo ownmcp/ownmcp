@@ -1,5 +1,6 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Connected, ConnectRequest, Detected, Disconnected, Setup, UndoRequest } from "@ownmcp.dev/actions/clients";
+import type { ClientRegistration, RegistrationsUnread } from "@ownmcp.dev/actions/registry";
 import type { DataDeletion, DataDeletionRequest } from "@ownmcp.dev/contracts/account-data";
 import type { ListedWrite } from "@ownmcp.dev/contracts/attempt";
 import type { CaptureOwner } from "@ownmcp.dev/contracts/capture";
@@ -87,6 +88,9 @@ export type MockedShell = {
   holding: readonly string[];
   links: readonly Link[];
   profiles: ReadonlyArray<{ readonly id: string; readonly label?: string; readonly usedAt?: string; readonly answeredAt?: string; readonly programs?: readonly string[]; readonly desktopControl: boolean; readonly disconnected?: true }>;
+  registrations: ReadonlyArray<typeof ClientRegistration.Encoded>;
+  registrationsUnread: RegistrationsUnread | null;
+  keptRegistrations: Readonly<Record<string, CatalogError>>;
   found: readonly Detected[];
   setup: Setup["clients"];
   connects: Connected | Refused;
@@ -133,6 +137,7 @@ export type MockedShell = {
   readonly saves: unknown[];
   readonly connectRequests: (typeof ConnectRequest.Type)[];
   readonly undoRequests: (typeof UndoRequest.Type)[];
+  readonly removals: string[];
   opensClaude: boolean;
   readonly bundleCalls: string[];
   readonly resumes: string[];
@@ -193,6 +198,12 @@ const closed = (principal: Principal): Grant => ({ principal, selection: { kind:
 const rowOf = (access: Access, principal: unknown): Row | undefined => {
   if (typeof principal !== "object" || principal === null || !("entry" in principal)) return undefined;
   if (principal.entry === "desktop") return access.desktop ?? { grant: closed({ entry: "desktop" }), revision: "r0" };
+  if ("clientId" in principal && typeof principal.clientId === "string") {
+    const { clientId } = principal;
+    const held = window.ownmcpShell.registrations.find((other) => other.clientId === clientId && other.disconnected !== true);
+    const { grants } = window.ownmcpShell;
+    return held === undefined ? undefined : { grant: grants[clientId] ?? { ...closed({ entry: "tailscale", issuer: held.issuer, clientId }), selection: { kind: "allAccounts", defaultLevel: "readWrite" } }, revision: "r0" };
+  }
   if (!("profile" in principal) || typeof principal.profile !== "string") return undefined;
   const { profile } = principal;
   const { grants, profiles, unreadableGrants } = window.ownmcpShell;
@@ -377,6 +388,24 @@ const undoneNow = (payload: unknown): unknown => {
   return window.ownmcpShell.undoes;
 };
 
+const listedClients = (payload: unknown): unknown => {
+  const { profiles, registrations, registrationsUnread } = window.ownmcpShell;
+  if (channelOf(payload, "profilesOnly") === true) return { profiles };
+  return { profiles, ...(registrationsUnread === null ? { registrations } : { registrationsUnread }) };
+};
+
+const removedNow = (payload: unknown): unknown => {
+  const clientId = String(channelOf(payload, "registration"));
+  const { registrations, keptRegistrations, removals } = window.ownmcpShell;
+  removals.push(clientId);
+  const held = registrations.find((other) => other.clientId === clientId);
+  const refused = keptRegistrations[clientId];
+  if (refused !== undefined) return { refused };
+  if (held === undefined) return { refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "OwnMCP holds no access for this assistant." }], paths: ["/registration"] } };
+  window.ownmcpShell.registrations = registrations.filter((other) => other !== held);
+  return held;
+};
+
 const isDeletion = (payload: unknown): payload is DataDeletionRequest => typeof payload === "object" && payload !== null && "account" in payload && "classes" in payload;
 
 const deletedData = (payload: unknown): unknown => {
@@ -535,7 +564,9 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "storage reclaim":
       return reclaimed(payload);
     case "client list":
-      return { profiles: window.ownmcpShell.profiles, registrations: [] };
+      return listedClients(payload);
+    case "client remove":
+      return removedNow(payload);
     case "client detect":
       return { clients: window.ownmcpShell.found };
     case "client setup":
@@ -622,7 +653,8 @@ const answerOf = (tag: string, payload: unknown): unknown => {
           window.ownmcpShell.access = { ...access, desktop: saved };
           return saved;
         case "tailscale":
-          return { refused: unknownProfile };
+          window.ownmcpShell.grants = { ...window.ownmcpShell.grants, [principal.clientId]: payload.grant };
+          return saved;
         default:
           return principal satisfies never;
       }
@@ -631,6 +663,8 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return answers[tag];
   }
 };
+
+const wholeList = "whole client list";
 
 const phases = new Map<number, Listener>();
 let subscribed = 0;
@@ -673,7 +707,8 @@ const reply = (body: unknown, connection: number) => {
       value.later(send);
       continue;
     }
-    if (window.ownmcpShell.holding.includes(tag)) held = [...held, { tag, send }];
+    const read = tag === "client list" && channelOf("payload" in request ? request.payload : undefined, "profilesOnly") !== true ? wholeList : tag;
+    if (window.ownmcpShell.holding.includes(read)) held = [...held, { tag: read, send }];
     else send();
   }
 };
@@ -733,6 +768,9 @@ window.ownmcpShell = {
     send_message: { id: "c-1-m2" },
   },
   profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }],
+  registrations: [],
+  registrationsUnread: null,
+  keptRegistrations: {},
   found: [],
   setup: [],
   connects: { refused: { _tag: "NameInUse" } },
@@ -794,6 +832,7 @@ window.ownmcpShell = {
   saves: [],
   connectRequests: [],
   undoRequests: [],
+  removals: [],
   opensClaude: true,
   bundleCalls: [],
   resumes: [],
