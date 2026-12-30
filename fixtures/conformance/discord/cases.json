@@ -1,0 +1,126 @@
+{
+  "format": "ownmcp.bridge-cases",
+  "version": 1,
+  "platform": "Discord",
+  "sources": { "Discord Developer Documentation": "read on 2026-12-29" },
+  "sample": {
+    "self": "100000000000000001",
+    "person": "100000000000000002",
+    "other": "100000000000000003",
+    "chat": "400000000000000001",
+    "one": { "id": "600000000000000101", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "600000000000000106", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "600000000000000111", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "600000000000000116", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "600000000000000121", "at": "2026-12-01T10:20:00.000Z" }
+  },
+  "cases": [
+    {
+      "id": "thread-in-a-channel-of-a-server",
+      "rule": "A row holds no content of another kind.",
+      "differs": "A server has channels, and a channel has threads.",
+      "self": "100000000000000001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated", "ThreadUpdated"],
+      "steps": [
+        { "service": { "_tag": "ChatSeen", "chat": "400000000000000001", "kind": "channel", "name": "garden", "topic": "Plants and seeds", "under": { "kind": "space", "id": "300000000000000001" } } },
+        { "change": { "_tag": "ThreadUpdated", "info": { "thread": "400000000000000001", "kind": "channel", "name": "garden", "topic": "Plants and seeds", "parent": { "kind": "space", "id": "300000000000000001" } } }, "source": "live" },
+        { "service": { "_tag": "ChatSeen", "chat": "500000000000000001", "kind": "thread", "name": "Tomatoes", "under": { "kind": "thread", "id": "400000000000000001" } } },
+        { "change": { "_tag": "ThreadUpdated", "info": { "thread": "500000000000000001", "kind": "thread", "name": "Tomatoes", "parent": { "kind": "thread", "id": "400000000000000001" } } }, "source": "live" },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "500000000000000001", "id": "600000000000000001", "at": "2026-12-01T10:00:00.000Z", "from": "100000000000000002", "mine": false, "text": "Who waters the tomatoes?" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "600000000000000001", "thread": "500000000000000001", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "100000000000000002", "isSelf": false }, "text": "Who waters the tomatoes?", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        }
+      ]
+    },
+    {
+      "id": "channel-for-reading-only",
+      "rule": "`capabilities` in `ThreadInfo` names the operations that this thread allows.",
+      "differs": "A person can use a channel for reading only.",
+      "self": "100000000000000001",
+      "starts": "linked",
+      "changeKinds": ["ThreadUpdated"],
+      "steps": [
+        { "service": { "_tag": "ChatSeen", "chat": "400000000000000001", "kind": "channel", "name": "news", "under": { "kind": "space", "id": "300000000000000001" }, "readOnly": true } },
+        { "change": { "_tag": "ThreadUpdated", "info": { "thread": "400000000000000001", "kind": "channel", "name": "news", "parent": { "kind": "space", "id": "300000000000000001" }, "capabilities": ["history", "fetchMessage", "download", "getThread"] } }, "source": "live" },
+        { "service": { "_tag": "ChatSeen", "chat": "400000000000000002", "kind": "channel", "name": "talk", "under": { "kind": "space", "id": "300000000000000001" } } },
+        { "change": { "_tag": "ThreadUpdated", "info": { "thread": "400000000000000002", "kind": "channel", "name": "talk", "parent": { "kind": "space", "id": "300000000000000001" } } }, "source": "live" }
+      ]
+    },
+    {
+      "id": "address-for-a-new-connection",
+      "rule": "`https://*.cdn.example.com` is every server under that name, for hosts that a server names later.",
+      "differs": "The server names the address for a new connection.",
+      "self": "100000000000000001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "AddressNamed", "host": "node-7" } },
+        { "engine": { "_tag": "Count", "of": "connections to a named address" } },
+        { "answer": 0 },
+        { "service": { "_tag": "ConnectionLost" } },
+        { "event": { "_tag": "Health", "state": "disconnected" } },
+        { "service": { "_tag": "ConnectionBack" } },
+        { "event": { "_tag": "Health", "state": "ready" } },
+        { "engine": { "_tag": "Count", "of": "connections to a named address" } },
+        { "answer": 1 },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "500000000000000001", "id": "600000000000000001", "at": "2026-12-01T10:00:00.000Z", "from": "100000000000000002", "mine": false, "text": "Who waters the tomatoes?" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "600000000000000001", "thread": "500000000000000001", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "100000000000000002", "isSelf": false }, "text": "Who waters the tomatoes?", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        }
+      ]
+    },
+    {
+      "id": "one-message-by-its-id",
+      "rule": "The kinds of the chat operations are fixed: `history` and `fetchMessage` return `message`, and `getThread` returns `thread`.",
+      "self": "100000000000000001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "message": { "chat": "400000000000000001", "id": "600000000000000001", "at": "2026-12-01T10:00:00.000Z", "from": "100000000000000002", "mine": false, "text": "Who waters the tomatoes?" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "600000000000000001", "thread": "400000000000000001", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "100000000000000002", "isSelf": false }, "text": "Who waters the tomatoes?", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        },
+        { "engine": { "_tag": "FetchMessage", "chat": "400000000000000001", "message": "600000000000000001" } },
+        { "answer": { "id": "600000000000000001", "thread": "400000000000000001", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "100000000000000002", "isSelf": false }, "text": "Who waters the tomatoes?", "mentions": [], "attachments": [] } }
+      ]
+    },
+    {
+      "id": "one-channel-by-its-id",
+      "rule": "The kinds of the chat operations are fixed: `history` and `fetchMessage` return `message`, and `getThread` returns `thread`.",
+      "self": "100000000000000001",
+      "starts": "linked",
+      "changeKinds": ["ThreadUpdated"],
+      "steps": [
+        { "service": { "_tag": "ChatSeen", "chat": "400000000000000001", "kind": "channel", "name": "garden", "under": { "kind": "space", "id": "300000000000000001" } } },
+        { "change": { "_tag": "ThreadUpdated", "info": { "thread": "400000000000000001", "kind": "channel", "name": "garden", "parent": { "kind": "space", "id": "300000000000000001" } } }, "source": "live" },
+        { "engine": { "_tag": "GetThread", "chat": "400000000000000001" } },
+        { "answer": { "thread": "400000000000000001", "kind": "channel", "name": "garden", "parent": { "kind": "space", "id": "300000000000000001" } } }
+      ]
+    },
+    {
+      "id": "channels-of-a-server",
+      "rule": "Every read `Operation` has `entities`, a list of kinds such as `course`.",
+      "self": "100000000000000001",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "AnswerHeld", "operation": "list_rooms", "answer": { "rooms": [{ "id": "400000000000000001", "name": "garden" }, { "id": "400000000000000002", "name": "kitchen" }] } } },
+        { "engine": { "_tag": "Run", "operation": "list_rooms", "input": {} } },
+        { "answer": { "rooms": [{ "id": "400000000000000001", "name": "garden" }, { "id": "400000000000000002", "name": "kitchen" }] } }
+      ]
+    }
+  ]
+}

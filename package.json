@@ -6,6 +6,7 @@
   "workspaces": [
     "apps/*",
     "packages/*",
+    "fixtures/chat",
     "fixtures/site"
   ],
   "scripts": {
@@ -22,6 +23,7 @@
     "check:endpoint": "bun packages/views/generate-endpoint.ts --check",
     "check:style-keys": "bun packages/views/generate-style-keys.ts --check",
     "check:view-tokens": "bun scripts/generate-view-tokens.ts --check",
+    "e2e:bridge": "bun apps/engine/test/bridge/packed.ts",
     "e2e:browser": "bun test --timeout 300000 ./packages/browser/test/installed.ts",
     "e2e:agent-setup": "bun apps/engine/test/agent-setup.ts",
     "e2e:command": "bun apps/engine/test/installed-command.ts",
@@ -43,6 +45,7 @@
     "live:reads": "bun apps/engine/test/live-reads.ts",
     "release:verify": "bun release/verify.ts",
     "test": "bun scripts/test.ts",
+    "test:bridge-conformance": "bun scripts/bridge-conformance.ts",
     "test:kernel-combinations": "bun scripts/kernel-combinations.ts",
     "test:recipe": "bun apps/engine/test/recipe-cases.ts",
     "typecheck": "effect-tsgo tsc@7.0.2 --noEmit && effect-tsgo tsc@7.0.2 --noEmit -p packages/views/tsconfig.endpoint.json && effect-tsgo tsc@7.0.2 --noEmit -p apps/desktop/e2e/interface"

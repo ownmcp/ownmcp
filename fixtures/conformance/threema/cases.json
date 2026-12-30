@@ -1,0 +1,81 @@
+{
+  "format": "ownmcp.bridge-cases",
+  "version": 1,
+  "platform": "Threema",
+  "sources": { "Threema Cryptography Whitepaper": "June 26, 2026", "Three Lessons From Threema": "USENIX Security 2023", "Threema FAQ": "read on 2026-12-29" },
+  "sample": {
+    "self": "INVENTD1",
+    "person": "INVENTD2",
+    "other": "INVENTD3",
+    "chat": "INVENTD2",
+    "one": { "id": "9007199254740993", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "9007199254741003", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "9007199254741013", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "9007199254741023", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "9007199254741033", "at": "2026-12-01T10:20:00.000Z" }
+  },
+  "cases": [
+    {
+      "id": "symbols-on-both-devices",
+      "rule": "`Display` has a code to scan or a text to type.",
+      "differs": "The person compares symbols on both devices.",
+      "self": "INVENTD1",
+      "starts": "signed out",
+      "changeKinds": [],
+      "steps": [
+        { "engine": { "_tag": "SignIn" } },
+        { "service": { "_tag": "CodeShown", "scan": "invented-rendezvous-1" } },
+        { "step": { "_tag": "Display", "code": { "qr": "invented-rendezvous-1" } } },
+        { "service": { "_tag": "CodeShown", "type": "🌻 🐝 🍅" } },
+        { "step": { "_tag": "Display", "code": { "text": "🌻 🐝 🍅" } } },
+        { "service": { "_tag": "SignedIn", "space": "threema", "who": "INVENTD1", "token": "token-1" } },
+        { "answer": { "authority": "threema", "subject": "INVENTD1" } }
+      ]
+    },
+    {
+      "id": "ids-with-64-bits",
+      "rule": "The engine and the worker exchange JSON.",
+      "differs": "Ids have 64 bits.",
+      "self": "INVENTD1",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated", "ReactionAdded"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "message": { "chat": "INVENTD2", "id": "9007199254740993", "at": "2026-12-01T10:00:00.000Z", "from": "INVENTD2", "mine": false, "text": "The first of two numbers" } } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "9007199254740993", "thread": "INVENTD2", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "INVENTD2", "isSelf": false }, "text": "The first of two numbers", "mentions": [], "attachments": [] } },
+          "source": "live"
+        },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "INVENTD2", "id": "9007199254740992", "at": "2026-12-01T10:01:00.000Z", "from": "INVENTD2", "mine": false, "text": "The second of two numbers" } } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "9007199254740992", "thread": "INVENTD2", "timestamp": "2026-12-01T10:01:00.000Z", "contentState": "normal", "author": { "id": "INVENTD2", "isSelf": false }, "text": "The second of two numbers", "mentions": [], "attachments": [] } },
+          "source": "live"
+        },
+        { "service": { "_tag": "Reacted", "chat": "INVENTD2", "id": "9007199254740993", "who": "INVENTD2", "sign": "🍅" } },
+        { "change": { "_tag": "ReactionAdded", "thread": "INVENTD2", "messageId": "9007199254740993", "userId": "INVENTD2", "emoji": "🍅" }, "source": "live" },
+        { "engine": { "_tag": "Messages" } },
+        { "answer": [["9007199254740993"], ["9007199254740992"]] }
+      ]
+    },
+    {
+      "id": "history-starts-with-the-link",
+      "rule": "`coverage` says which range is complete.",
+      "differs": "The history starts with the link.",
+      "self": "INVENTD1",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "HistoryHeld", "chat": "INVENTD2", "messages": [{ "chat": "INVENTD2", "id": "9007199254741001", "at": "2026-12-02T09:00:00.000Z", "from": "INVENTD2", "mine": false, "text": "Written after the link" }], "starts": "the link" } },
+        { "engine": { "_tag": "History", "id": "history-1", "chat": "INVENTD2", "limit": 50 } },
+        {
+          "answer": {
+            "_tag": "Page",
+            "rows": [{ "id": "9007199254741001", "thread": "INVENTD2", "timestamp": "2026-12-02T09:00:00.000Z", "contentState": "normal", "author": { "id": "INVENTD2", "isSelf": false }, "text": "Written after the link", "mentions": [], "attachments": [] }],
+            "reached": true,
+            "more": "no",
+            "coverage": true
+          }
+        }
+      ]
+    }
+  ]
+}

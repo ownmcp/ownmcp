@@ -889,6 +889,25 @@ jobs:
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24 -noreset" cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test sessions mutter -- --nocapture
       - *record
 
+  bridge_conformance:
+    name: test:bridge-conformance
+    if: *own-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *verify
+      - *pin
+      - *setup-bun
+      - *compare-bun
+      - *restore-bun
+      - *install
+      - name: Run the conformance cases of the chat bridges
+        run: bun run test:bridge-conformance
+      - name: Run a bridge with the packed SDK outside of the repository
+        run: bun run e2e:bridge
+      - *record
+
   workflow_lint:
     name: workflow lint
     if: *own-checks

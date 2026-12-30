@@ -1,0 +1,21 @@
+{
+  "name": "@ownmcp/fixture-chat",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "bun test --timeout 60000"
+  },
+  "exports": {
+    ".": "./bridge.ts",
+    "./candidate": "./candidate.ts",
+    "./case": "./case.ts",
+    "./happening": "./happening.ts",
+    "./service": "./service.ts"
+  },
+  "dependencies": {
+    "@ownmcp/bridge-sdk": "workspace:*",
+    "effect": "4.2.0"
+  }
+}

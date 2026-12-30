@@ -1,0 +1,95 @@
+{
+  "format": "ownmcp.evidence",
+  "version": 1,
+  "entries": [
+    {
+      "id": "e-mail-mailbox-renumbered",
+      "suite": "cases.json",
+      "case": "mailbox-renumbered",
+      "caseSha256": "76058d43cb9503a27888558c342ea3da3e51c9221bcb5fa84197af333de20e48",
+      "expectation": {
+        "basis": "`after` is the checkpoint before it, or null at the start of an epoch.",
+        "sha256": "0851793fcd739e3dc980903be451ebb5b33494ba964a87d1242a241dc073127b"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://www.rfc-editor.org/rfc/rfc9051.html"
+      },
+      "assertions": [
+        {
+          "provider": "RFC 9051",
+          "surface": "https://www.rfc-editor.org/rfc/rfc9051.html",
+          "sourceRevision": "August 2021",
+          "field": "section 2.3.1.1: UIDVALIDITY",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "e-mail-one-recipient-refused",
+      "suite": "cases.json",
+      "case": "one-recipient-refused",
+      "caseSha256": "5fd94f2c64e27a9ad12974bf6e6a27769628b651ddeb3d0204ca2ec6ffd07342",
+      "expectation": {
+        "basis": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
+        "sha256": "390b0ebd089fe1c78d604af7deaf7286a2bce5c903153f2222ed656ce04cd1d3"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://www.rfc-editor.org/rfc/rfc5321.html"
+      },
+      "assertions": [
+        {
+          "provider": "RFC 5321",
+          "surface": "https://www.rfc-editor.org/rfc/rfc5321.html",
+          "sourceRevision": "October 2008",
+          "field": "section 3.3: one reply for each RCPT",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "e-mail-accepted-and-not-delivered",
+      "suite": "cases.json",
+      "case": "accepted-and-not-delivered",
+      "caseSha256": "e19bd5ce4a36549710559d3bbc9afcda241fca36ca850ee5aa0abb01918380f8",
+      "expectation": {
+        "basis": "`Submitted` says that the provider took the write. Later facts are events",
+        "sha256": "088ecbcb02390672f053b91bf88cb1ed9e53115c5d94b35537ef1a5bc7b6a6c3"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://www.rfc-editor.org/rfc/rfc5321.html, https://www.rfc-editor.org/rfc/rfc3464.html"
+      },
+      "assertions": [
+        {
+          "provider": "RFC 5321",
+          "surface": "https://www.rfc-editor.org/rfc/rfc5321.html",
+          "sourceRevision": "October 2008",
+          "field": "section 3.6.3: a notice after the server took the mail",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        },
+        {
+          "provider": "RFC 3464",
+          "surface": "https://www.rfc-editor.org/rfc/rfc3464.html",
+          "sourceRevision": "January 2003",
+          "field": "section 2.3.3: Action for each recipient",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

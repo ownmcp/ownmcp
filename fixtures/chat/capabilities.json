@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "interfaceMajors": [1],
+  "descriptor": {
+    "platform": "invented",
+    "capabilities": ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"],
+    "limits": { "messageLength": 4096, "textUnit": "utf16", "filesPerMessage": 0, "uploadBytes": 0, "minWriteInterval": 0 }
+  },
+  "messageIds": "account",
+  "operations": [{ "name": "list_rooms", "effect": "read", "input": { "type": "object" }, "output": { "type": "object" }, "entities": ["room"] }],
+  "messaging": [
+    { "capability": "messaging.read", "route": "linked", "self": "account_id" },
+    { "capability": "messaging.send", "route": "linked", "self": "account_id" }
+  ],
+  "runtime": "library",
+  "routes": [{ "id": "linked", "targets": ["darwin-arm64", "linux-x64", "win32-x64"] }],
+  "accounts": "several",
+  "site": "fixed",
+  "authentication": ["linked_device", "password"],
+  "signIn": { "pages": [], "schemes": [] },
+  "requests": [
+    { "purpose": "messages", "method": "GET", "destination": "wss://chat.invented.example" },
+    { "purpose": "messages at a named server", "method": "GET", "destination": "wss://*.chat.invented.example" },
+    { "purpose": "reads", "method": "GET", "destination": "https://chat.invented.example" },
+    { "purpose": "writes", "method": "POST", "destination": "https://chat.invented.example" },
+    { "purpose": "files", "method": "GET", "destination": "https://*.files.invented.example" }
+  ],
+  "reads": [
+    {
+      "collection": "messages",
+      "scope": "thread",
+      "filter": [],
+      "order": "timestamp",
+      "identity": "id",
+      "covered": ["text"],
+      "proof": { "membership": "proven", "ordering": "proven", "removal": "unchecked", "replay": "proven" }
+    }
+  ],
+  "deliveries": [
+    {
+      "scope": "account",
+      "changeKinds": ["MessageCreated", "MessageEdited", "MessageDeleted", "ReactionAdded", "ReactionRemoved", "ThreadUpdated", "ThreadCleared", "ThreadDeleted", "PersonUpdated", "RowObserved", "RowRemoved"],
+      "delivery": "checkpointed"
+    },
+    {
+      "scope": "thread",
+      "changeKinds": ["MessageCreated", "MessageEdited", "MessageDeleted", "ReactionAdded", "ReactionRemoved", "ThreadUpdated", "ThreadCleared", "ThreadDeleted", "PersonUpdated", "RowObserved", "RowRemoved"],
+      "delivery": "acknowledged_early"
+    }
+  ],
+  "state": { "reads": [1], "writes": 1, "migrations": [] },
+  "install": "shipped"
+}

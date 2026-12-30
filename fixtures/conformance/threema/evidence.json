@@ -1,0 +1,87 @@
+{
+  "format": "ownmcp.evidence",
+  "version": 1,
+  "entries": [
+    {
+      "id": "threema-symbols-on-both-devices",
+      "suite": "cases.json",
+      "case": "symbols-on-both-devices",
+      "caseSha256": "5d89c7db271eb577977be30cd51ebdcab335d7df1c689e24fdfbb701e901028b",
+      "expectation": {
+        "basis": "`Display` has a code to scan or a text to type.",
+        "sha256": "b05e381e74d77b557d0424a6ba82fcd6a560c672deaf9d83ee909b9564ad8809"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://threema.com/assets/documents/cryptography_whitepaper.pdf"
+      },
+      "assertions": [
+        {
+          "provider": "Threema Cryptography Whitepaper",
+          "surface": "https://threema.com/assets/documents/cryptography_whitepaper.pdf",
+          "sourceRevision": "June 26, 2026",
+          "field": "Rendezvous Path Hash",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "threema-ids-with-64-bits",
+      "suite": "cases.json",
+      "case": "ids-with-64-bits",
+      "caseSha256": "99364068d6fc8168b2bec1ec3d53f119e41af35e4f391c9ccd0d7d817432615f",
+      "expectation": {
+        "basis": "The engine and the worker exchange JSON.",
+        "sha256": "121c109d903e05de7fb5a52a61e91fc629dd92053166b4c7925868915064020a"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://www.usenix.org/system/files/usenixsecurity23-paterson.pdf"
+      },
+      "assertions": [
+        {
+          "provider": "Three Lessons From Threema",
+          "surface": "https://www.usenix.org/system/files/usenixsecurity23-paterson.pdf",
+          "sourceRevision": "USENIX Security 2023",
+          "field": "section 2.3: msg-id",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "threema-history-starts-with-the-link",
+      "suite": "cases.json",
+      "case": "history-starts-with-the-link",
+      "caseSha256": "c4b25da550a7a766aaed6fcd551b87b6072e29de76b1d0371219dd49d7a8bad5",
+      "expectation": {
+        "basis": "`coverage` says which range is complete.",
+        "sha256": "832a45be34f9c3610c335353715e54a092b6b7601a5647c4300f157a1e7a5369"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://threema.com/en/faq/md-limit"
+      },
+      "assertions": [
+        {
+          "provider": "Threema FAQ",
+          "surface": "https://threema.com/en/faq/md-limit",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "messages from before the link",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

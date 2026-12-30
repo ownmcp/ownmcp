@@ -29,7 +29,8 @@ const started = async (file: string, event: string, pull?: Pull, needed = change
   return jobs.filter(([key]) => on.has(key)).map(([, job]) => String(field(job, "name")));
 };
 const here = "ownmcp/ownmcp";
-const [everyJob] = ci.shapes;
+const held = (await jobsOf("ci.yml")).length;
+const everyJob = ci.shapes.find(({ length }) => length === held) ?? ci.shapes[0];
 const withoutMac = everyJob.filter((name) => !name.includes("macos"));
 
 test.each([
