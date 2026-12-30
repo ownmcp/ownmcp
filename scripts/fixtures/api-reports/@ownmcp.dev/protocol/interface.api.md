@@ -9,10 +9,16 @@ import { Schema } from 'effect';
 import { YieldableError } from 'effect/Cause';
 
 // @public (undocumented)
-export const maxPrefaceBytes = 84;
+export const fencePreface: (token: string) => Uint8Array;
 
 // @public (undocumented)
-export const preface: (route: Route, profile?: string, installation?: string) => Uint8Array;
+export const maxPrefaceBytes = 123;
+
+// @public (undocumented)
+export const newFenceToken: () => string;
+
+// @public (undocumented)
+export const preface: (route: Exclude<Route, "fence">, profile?: string, installation?: string, fence?: string) => Uint8Array;
 
 // @public (undocumented)
 export class PrefaceInvalid extends PrefaceInvalid_base {
@@ -22,7 +28,7 @@ export class PrefaceInvalid extends PrefaceInvalid_base {
 export const readPreface: (readable: ReadableStream<Uint8Array>) => Effect.Effect<Routed, PrefaceInvalid>;
 
 // @public (undocumented)
-export const Route: Schema.Literals<readonly ["mcp", "rpc"]>;
+export const Route: Schema.Literals<readonly ["mcp", "rpc", "fence"]>;
 
 // @public (undocumented)
 export type Route = typeof Route.Type;

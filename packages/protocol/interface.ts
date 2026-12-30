@@ -1,18 +1,28 @@
 import { InstallationId, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Effect, Schema } from "effect";
 
-export const Route = Schema.Literals(["mcp", "rpc"]);
+export const Route = Schema.Literals(["mcp", "rpc", "fence"]);
 
 export type Route = typeof Route.Type;
 
-export const maxPrefaceBytes = 84;
+export const maxPrefaceBytes = 123;
 
 const lineFeed = 0x0a;
 
 const installationMark = "installation=";
 
-export const preface = (route: Route, profile?: string, installation?: string): Uint8Array =>
-  new TextEncoder().encode(`${["ownmcp", route, ...(profile === undefined ? [] : [profile]), ...(installation === undefined ? [] : [`${installationMark}${installation}`])].join(" ")}\n`);
+const fenceMark = "fence=";
+
+const isFenceToken = Schema.is(Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/u)));
+
+const lineOf = (words: ReadonlyArray<string>) => new TextEncoder().encode(`${["ownmcp", ...words].join(" ")}\n`);
+
+export const newFenceToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+export const preface = (route: Exclude<Route, "fence">, profile?: string, installation?: string, fence?: string): Uint8Array =>
+  lineOf([route, ...(profile === undefined ? [] : [profile]), ...(installation === undefined ? [] : [`${installationMark}${installation}`]), ...(fence === undefined ? [] : [`${fenceMark}${fence}`])]);
+
+export const fencePreface = (token: string): Uint8Array => lineOf(["fence", token]);
 
 export class PrefaceInvalid extends Schema.TaggedError<PrefaceInvalid>()("PrefaceInvalid", { reason: Schema.String }) {}
 
@@ -22,17 +32,27 @@ const isProfile = Schema.is(ProfileId);
 
 const isInstallation = Schema.is(InstallationId);
 
-const routedOf = (line: Uint8Array) => {
+const marked = (words: ReadonlyArray<string>, mark: string): readonly [string | undefined, ReadonlyArray<string>] => {
+  const last = words.at(-1);
+  return last?.startsWith(mark) === true ? [last.slice(mark.length), words.slice(0, -1)] : [undefined, words];
+};
+
+const routedOf = (line: Uint8Array): Named | undefined => {
   const [word, route, ...rest] = new TextDecoder().decode(line).split(" ");
   if (word !== "ownmcp" || !isRoute(route)) return undefined;
-  if (rest.length === 0) return { route, profile: undefined, installation: undefined };
-  const last = rest.at(-1) ?? "";
-  const installation = last.startsWith(installationMark) ? last.slice(installationMark.length) : undefined;
-  const [profile, ...others] = installation === undefined ? rest : rest.slice(0, -1);
+  if (route === "fence") {
+    const [token, ...others] = rest;
+    return others.length === 0 && token !== undefined && isFenceToken(token) ? { route, profile: undefined, installation: undefined, fence: token } : undefined;
+  }
+  if (rest.length === 0) return { route, profile: undefined, installation: undefined, fence: undefined };
+  const [fence, unfenced] = marked(rest, fenceMark);
+  const [installation, named] = marked(unfenced, installationMark);
+  const [profile, ...others] = named;
   if (route !== "mcp" || others.length > 0) return undefined;
   if (profile !== undefined && !isProfile(profile)) return undefined;
   if (installation !== undefined && !isInstallation(installation)) return undefined;
-  return { route, profile, installation };
+  if (fence !== undefined && !isFenceToken(fence)) return undefined;
+  return { route, profile, installation, fence };
 };
 
 const joined = (head: Uint8Array, tail: Uint8Array) => {
@@ -42,7 +62,11 @@ const joined = (head: Uint8Array, tail: Uint8Array) => {
   return bytes;
 };
 
-export type Routed = { readonly route: Route; readonly profile: string | undefined; readonly installation: string | undefined; readonly readable: ReadableStream<Uint8Array> };
+type Named =
+  | { readonly route: Exclude<Route, "fence">; readonly profile: string | undefined; readonly installation: string | undefined; readonly fence: string | undefined }
+  | { readonly route: "fence"; readonly profile: undefined; readonly installation: undefined; readonly fence: string };
+
+export type Routed = Named & { readonly readable: ReadableStream<Uint8Array> };
 
 export const readPreface = (readable: ReadableStream<Uint8Array>): Effect.Effect<Routed, PrefaceInvalid> =>
   Effect.suspend(() => {
