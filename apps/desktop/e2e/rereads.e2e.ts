@@ -10,7 +10,7 @@ test("a page starts no read when the focus follows a pause of the engine, wherev
   await page.goto(path);
   await running(page);
   await expect(heading(page)).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests.length)).toBeGreaterThan(5);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests.length)).toBeGreaterThan(6);
   await settle(page);
   const stalls = await page.evaluate(async () => {
     const shell = window.ownmcpShell;
@@ -32,7 +32,7 @@ test("a page starts no read when the focus follows a pause of the engine, wherev
       const sent = shell.requests.length;
       shell.answering = true;
       enter("running");
-      while (shell.requests.length < sent + 7) await frame();
+      while (shell.requests.length < sent + 8) await frame();
     }
     return reading;
   });
@@ -48,9 +48,9 @@ test("a page reads once when the focus follows the start of the engine", async (
     window.dispatchEvent(new Event("focus"));
   });
   await expect(heading(page)).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests.length)).toBeGreaterThan(6);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests.length)).toBeGreaterThan(7);
   await settle(page);
-  expect(await page.evaluate(() => [...window.ownmcpShell.requests].sort())).toEqual(["account list", "account list", "client access", "client list", "integration actions", "integration list", "status show"]);
+  expect(await page.evaluate(() => [...window.ownmcpShell.requests].sort())).toEqual(["account list", "account list", "client access", "client list", "client list", "integration actions", "integration list", "status show"]);
 });
 
 test("a page shows no old failure when the engine starts and runs in the same moment", async ({ page }) => {

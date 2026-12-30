@@ -12,11 +12,12 @@ export type Names = {
   readonly site: (integration: string | null) => string | null;
   readonly siteOf: (account: string) => string | null;
   readonly assistant: (profile: string) => string;
+  readonly registration: (clientId: string) => string | null;
   readonly program: (client: string) => string;
   readonly limit: (change: { readonly account: string; readonly key: LimitRow["key"]; readonly name: string | null }) => LimitWords | null;
 };
 
-export type Told = { readonly sentence: string; readonly word: string | null; readonly result: string | null };
+export type Told = { readonly sentence: string; readonly named: string | null; readonly word: string | null; readonly result: string | null };
 
 export const activityCopy = {
   you: "You",
@@ -58,7 +59,12 @@ export const activityCopy = {
   },
 } as const;
 
-const quoted = (words: string) => `“${words}”`;
+export const quoted = (words: string) => `“${words}”`;
+
+export const aroundName = (text: string, named: string | null) => {
+  const at = named === null ? -1 : text.lastIndexOf(quoted(named));
+  return named === null || at < 0 ? null : { before: text.slice(0, at + 1), named, after: text.slice(at + 1 + named.length) };
+};
 
 const onSite = (site: string | null) => (site === null ? "" : ` on ${site}`);
 
@@ -86,6 +92,7 @@ export const writeTold = ({ tool, integration, state }: Pick<ListedWrite, "tool"
   const site = names.site(integration);
   return {
     sentence: tool === null ? `Changed something${onSite(site)}` : `${verbs[state]} ${quoted(actionTitle(tool))}${onSite(site)}`,
+    named: null,
     word: words[state],
     result: resultOf(state, site ?? "the site"),
   };
@@ -108,16 +115,19 @@ export const changeTold = (change: ActivityChange, names: Names): Told => {
   const site = names.siteOf(change.account);
   return {
     sentence: change.setting === "limit" ? limitSentence(change, names) : `${timesVerbs[change.action]} active times${site === null ? "" : ` of ${site}`}`,
+    named: null,
     word: null,
     result: change.history === "retained" ? null : activityCopy.noValues,
   };
 };
 
-type Deed = { readonly done: string; readonly plain: string };
+type Deed = { readonly done: string; readonly plain: string; readonly named: string | null };
 
-const deed = (done: string, plain: string, rest: string): Deed => ({ done: `${done} ${rest}`, plain: `${plain} ${rest}` });
+type Holder = { readonly words: string; readonly named: string | null };
 
-const switched = (on: boolean, label: string) => (on ? deed("Turned on", "turn on", label) : deed("Turned off", "turn off", label));
+const deed = (done: string, plain: string, rest: string, named: string | null = null): Deed => ({ done: `${done} ${rest}`, plain: `${plain} ${rest}`, named });
+
+const switched = (on: boolean, label: string, named: string | null = null) => (on ? deed("Turned on", "turn on", label, named) : deed("Turned off", "turn off", label, named));
 
 const renewals: { readonly [S in StoreName]: string } = {
   journal: "a new record of sent messages and used limits",
@@ -137,14 +147,18 @@ const signIn = ({ target, outcome }: Extract<DeviceAttempt, { readonly action: "
   return deed("Started", "start", `a sign-in${to}`);
 };
 
-const holderOf = (principal: Principal, names: Names): string => {
+const own = (words: string): Holder => ({ words, named: null });
+
+const foreign = (named: string | null): Holder => (named === null ? own(activityCopy.unnamedAssistant.inSentence) : { words: quoted(named), named });
+
+const holderOf = (principal: Principal, names: Names): Holder => {
   switch (principal.entry) {
     case "stdio":
-      return names.assistant(principal.profile);
+      return own(names.assistant(principal.profile));
     case "desktop":
-      return "this app";
+      return own("this app");
     case "tailscale":
-      return activityCopy.unnamedAssistant.inSentence;
+      return foreign(names.registration(principal.clientId));
   }
 };
 
@@ -152,12 +166,18 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
   switch (attempt.action) {
     case "settings set":
       return switched(attempt.wanted, quoted("Open at login"));
-    case "client group":
-      return switched(attempt.wanted, `${quoted("Change OwnMCP settings")} for ${attempt.registration === true ? activityCopy.unnamedAssistant.inSentence : names.assistant(attempt.target)}`);
-    case "client grant":
-      return deed("Changed", "change", `what ${holderOf(attempt.target, names)} can use`);
-    case "client remove":
-      return deed("Removed", "remove", activityCopy.unnamedAssistant.inSentence);
+    case "client group": {
+      const { words, named } = attempt.registration === true ? foreign(names.registration(attempt.target)) : own(names.assistant(attempt.target));
+      return switched(attempt.wanted, `${quoted("Change OwnMCP settings")} for ${words}`, named);
+    }
+    case "client grant": {
+      const { words, named } = holderOf(attempt.target, names);
+      return deed("Changed", "change", `what ${words} can use`, named);
+    }
+    case "client remove": {
+      const { words, named } = foreign(attempt.target.name ?? null);
+      return deed("Removed", "remove", words, named);
+    }
     case "client connect":
       return byHand(attempt) ? deed("Showed", "show", `how to connect ${names.program(attempt.target)}`) : deed("Connected", "connect", names.program(attempt.target));
     case "client undo":
@@ -196,7 +216,7 @@ const endOf = (attempt: DeviceAttempt): string | null => {
 };
 
 export const deviceTold = (attempt: DeviceAttempt, names: Names): Told => {
-  const { done, plain } = deedOf(attempt, names);
+  const { done, plain, named } = deedOf(attempt, names);
   const word = endOf(attempt);
-  return { sentence: word === null ? done : `Tried to ${plain}`, word, result: word ?? activityCopy.done };
+  return { sentence: word === null ? done : `Tried to ${plain}`, named, word, result: word ?? activityCopy.done };
 };

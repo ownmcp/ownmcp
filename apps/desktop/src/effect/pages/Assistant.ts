@@ -10,16 +10,16 @@ import { engine } from "$lib/shell.ts";
 import { Holder, integrationHref } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
-import { accessReads, accountRows, accountsOf, Changed, changedLine, DraftModel, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
+import { accessReads, accountRows, accountsOf, allowsEverything, Changed, changedLine, DraftModel, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { StateBadge } from "../account-state.ts";
 import { nameOf } from "../assistant-programs.ts";
 import { clientOf, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine } from "../assistant-state.ts";
 import { failureText, type Place, places } from "../catalog.ts";
 import { Logo, ProgramLogo } from "../logo.ts";
-import { readRegistration, RegistrationRead } from "../registration-reads.ts";
+import { openRegistration, RegistrationRead } from "../registration-reads.ts";
 import { RemoveQuestion } from "../registration-remove.ts";
 import { pageLine, principalOf } from "../registration-state.ts";
-import { About, LoadingLine, NeutralLogo, StateNotice, UnreadNotice } from "../registration-view.ts";
+import { About, LoadingLine, NeutralLogo, NewBadge, NewNotice, StateNotice, UnreadNotice } from "../registration-view.ts";
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
 import { Icon } from "../ui/icon.ts";
@@ -38,7 +38,7 @@ const leavesOf = ({ profile, client }: Shown) => (client === null || profile.id 
 
 const AssistantMessage = UiSchema.TaggedEnum({
   Read: { shown: Shown, at: Schema.Number },
-  ReadRegistration: { read: RegistrationRead, at: Schema.Number },
+  ReadRegistration: { read: RegistrationRead, isNew: Schema.Boolean, at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   Toggled: { desktopControl: Schema.Boolean },
   Grouped: { profile: Schema.NullOr(ClientProfile), failure: Schema.NullOr(Schema.String), at: Schema.Number },
@@ -134,6 +134,7 @@ export const AssistantNoDeps = Html.component({
   model: Schema.Struct({
     shown: Schema.NullOr(Shown),
     registration: Schema.NullOr(ClientRegistration),
+    isNew: Schema.Boolean,
     listUnread: Schema.NullOr(RegistrationsUnread),
     failure: Schema.NullOr(Schema.String),
     unread: Schema.NullOr(Schema.String),
@@ -148,14 +149,14 @@ export const AssistantNoDeps = Html.component({
   message: AssistantMessage,
   events: AssistantEvents,
 }).make({
-  init: () => ({ shown: null, registration: null, listUnread: null, failure: null, unread: null, pending: false, now: 0, access: null, accessFailure: null, accessUnread: null, saving: false, menuOpen: false }),
+  init: () => ({ shown: null, registration: null, isNew: false, listUnread: null, failure: null, unread: null, pending: false, now: 0, access: null, accessFailure: null, accessUnread: null, saving: false, menuOpen: false }),
   update: ($, message) => {
     const { access, shown: held, registration } = $.model;
     return AssistantMessage.match(message, {
       Read: ({ shown, at }) => $.evolve({ shown, failure: null, unread: null, now: at }).emit(AssistantEvents.Named(namedIn(shown))),
-      ReadRegistration: ({ read, at }) => {
+      ReadRegistration: ({ read, isNew, at }) => {
         const next = "unread" in read ? registration : read.registration;
-        return $.evolve({ registration: next, listUnread: "unread" in read ? read.unread : null, unread: null, now: at }).emit(AssistantEvents.Named(namedIn(null, next)));
+        return $.evolve({ registration: next, isNew: $.model.isNew || isNew, listUnread: "unread" in read ? read.unread : null, unread: null, now: at }).emit(AssistantEvents.Named(namedIn(null, next)));
       },
       Failed: ({ failure, at }) => $.evolve({ unread: failure, now: at }).emit(AssistantEvents.Named(namedIn(held, registration))),
       Toggled: ({ desktopControl }) => {
@@ -208,7 +209,7 @@ export const AssistantNoDeps = Html.component({
         ? [
             Subscription.make(
               `registration ${id}`,
-              rereadingAside(readRegistration(id), place).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.ReadRegistration({ read: read.answer, at: read.at })))),
+              rereadingAside(openRegistration(id), place).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.ReadRegistration({ ...read.answer, at: read.at })))),
             ),
           ]
         : []),
@@ -224,7 +225,7 @@ export const AssistantNoDeps = Html.component({
   },
   view: (h, model) => {
     const { waiting, connecting, asksToRemove } = h.props;
-    const { shown, registration, listUnread, now } = model;
+    const { shown, registration, isNew, listUnread, now } = model;
     const profile = shown?.profile ?? null;
     const held = kindOf(h.props.holder);
     const principal = held.kind === "registration" ? registration && principalOf(registration) : held.principal;
@@ -264,7 +265,7 @@ export const AssistantNoDeps = Html.component({
               ? h.div.class("flex items-center gap-3").children(
                   NeutralLogo(h),
                   h.div.class("flex min-w-0 grow flex-col").children(
-                    h.p.class("truncate text-sm leading-5 font-medium").children(h.bdi.children(registration.name)),
+                    h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(h.bdi.children(registration.name)), isNew ? NewBadge(h) : null),
                     h.p.class("text-muted-foreground text-sm leading-5 text-pretty").children(pageLine(registration, now)),
                   ),
                   actions,
@@ -283,6 +284,7 @@ export const AssistantNoDeps = Html.component({
                   ),
             notice,
             registration === null ? null : StateNotice(h, registration, now),
+            registration === null || !isNew || (access === null && model.accessUnread === null) ? null : NewNotice(h, registration, { now, everything: access !== null && allowsEverything(access.draft, access.accounts, access.offered) }),
             access === null || principal === null
               ? null
               : h.section.key("accounts").class("flex flex-col gap-2").attr("aria-labelledby", "accounts-heading").children(
