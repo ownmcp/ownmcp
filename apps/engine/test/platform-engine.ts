@@ -9,6 +9,7 @@ import { firstConnection } from "@ownmcp/core/account";
 import { ceilings } from "@ownmcp/core/dispatcher";
 import { type Executor, type ExecutorLease, type SessionReply, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import { type Journal, makeJournal } from "@ownmcp/core/journal";
+import { compileRecipe } from "@ownmcp/core/recipe";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Carrier } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/credential";
@@ -26,8 +27,11 @@ import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
+import { bindAppChrome } from "../../../packages/browser/executor.ts";
+import type { PageRequest } from "../../../packages/browser/page.ts";
 import type { ProcessTable } from "../../../packages/browser/profile.ts";
-import { type Generation, stopSteps } from "../../../packages/browser/supervisor.ts";
+import { type Event, type Generation, stopSteps } from "../../../packages/browser/supervisor.ts";
+import { isPageOf, pageDouble } from "../../../packages/browser/test/page-double.ts";
 import { FenceStore, journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
 import type { RecipeFollower } from "../src/recipe-changes.ts";
 import { makeRecipes } from "../src/recipes.ts";
@@ -311,17 +315,54 @@ const conversationOf = (id: string, account: string) => ({
 
 const segmentOf = (url: string) => new URL(url).pathname.split("/")[3] ?? "";
 
+const isOpen = (operation: string) => operation in openRecipe.document.operations;
+
+const probeOf = (request: SessionRequest) => {
+  const { origin } = new URL(request.url);
+  const open = isOpen(request.operation);
+  const { probes } = Result.getOrThrow(compileRecipe(open ? openRecipe : fixtureRecipe, { account: request.account, device: "", generation: 0, subject: open ? undefined : request.account }));
+  const probe = probes[origin];
+  if (probe === undefined) throw new Error(`The fixture recipes declare no probe for ${origin}.`);
+  return { origin, proof: probe, identity: open ? ({ _tag: "Anonymous" } as const) : ({ _tag: "Subject", subject: request.account } as const) };
+};
+
+const executorOver = (answer: (request: SessionRequest, isProof: boolean) => SessionReply): Executor => {
+  const bound = (request: SessionRequest) =>
+    Effect.gen(function* () {
+      const { origin, proof, identity } = probeOf(request);
+      const evaluated = (asked: PageRequest) =>
+        Effect.sync(() => {
+          if (!asked.send) return { result: { value: { kind: "ready" } } };
+          const isOwn = isPageOf(request, asked);
+          const { status, headers, body } = answer(isOwn ? request : proof.request(), !isOwn);
+          return { result: { value: { kind: "reply", status, headers, body } } };
+        });
+      const generation = pageDouble({ origin, events: yield* PubSub.unbounded<Event>(), evaluated });
+      return yield* bindAppChrome({ generation, current: Effect.succeedSome(generation), target: "t", targetType: "page", account: request.account, identity, origin, proof });
+    });
+  return {
+    prepare: (request) => Effect.flatMap(bound(request), (chrome) => chrome.prepare(request)),
+    read: (request) => Effect.flatMap(bound(request), (chrome) => chrome.read(request)),
+    write: (request) => Effect.flatMap(bound(request), (chrome) => chrome.write(request)),
+  };
+};
+
 export const fixtureSite = (special: Special = () => undefined) => {
   const sent: Array<SessionRequest> = [];
   let mutations = 0;
   const answer = (request: SessionRequest): SessionReply => {
     sent.push(request);
     if (request.operation === "sendMessage") mutations += 1;
+    return reply(request);
+  };
+  const reply = (request: SessionRequest): SessionReply => {
     const given = special(request);
     if (given !== undefined) return given;
     switch (request.operation) {
       case "session":
         return json(200, { account: { id: request.account, name: request.account } });
+      case "status":
+        return json(200, { status: "open" });
       case "getConversation":
       case "liveConversation":
         return json(200, { account: request.account, conversation: conversationOf(segmentOf(request.url), request.account) });
@@ -333,8 +374,7 @@ export const fixtureSite = (special: Special = () => undefined) => {
         return json(404, { error: "not-found" });
     }
   };
-  const exchanged = (request: SessionRequest) => Effect.tap(Effect.sync(() => answer(request)), (reply) => request.heard?.(reply) ?? Effect.void);
-  const executor: Executor = { prepare: () => Effect.void, read: exchanged, write: exchanged };
+  const executor = executorOver((request, isProof) => (isProof ? reply(request) : answer(request)));
   return { executor, requests: () => sent.map(({ operation }) => operation), mutations: () => mutations };
 };
 

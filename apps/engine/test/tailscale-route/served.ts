@@ -140,8 +140,8 @@ export const heldSite = (operation = "getConversation") => {
   const counted = (kind: keyof typeof started) => Effect.sync(() => void (started[kind] += 1));
   const executor = (site: Executor): Executor => ({
     ...site,
-    read: (request) => (request.operation === operation ? Effect.andThen(Effect.andThen(counted("reads"), read.wait), site.read(request)) : site.read(request)),
-    write: (request) => Effect.andThen(Effect.andThen(counted("writes"), write.wait), site.write(request)),
+    read: (request) => (request.operation === operation ? Effect.tap(site.read(request), () => Effect.andThen(counted("reads"), read.wait)) : site.read(request)),
+    write: (request) => Effect.tap(site.write(request), () => Effect.andThen(counted("writes"), write.wait)),
   });
   return { read, write, executor, reach: (reads: number, writes: number) => until(() => started.reads >= reads && started.writes >= writes, 20_000) };
 };

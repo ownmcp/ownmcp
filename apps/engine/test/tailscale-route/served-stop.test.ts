@@ -23,7 +23,7 @@ describe("the stop of the engine", () => {
   test("ends the listens at once, gives a read its two seconds, and answers the calls that never end, also with a client that reads nothing", async () => {
     const [never, soon] = [heldSite(), heldSite("session")];
     const silent = silentClient();
-    const engine = await servedAt({ toolbox: silent.toolbox, executor: (site) => never.executor(soon.executor(site)) });
+    const engine = await servedAt({ toolbox: silent.toolbox, executor: (site) => soon.executor(never.executor(site)) });
     await engine.switchOn();
     const { access } = await engine.signedIn();
     const listens = [await engine.listening(access), await engine.listening(access)];

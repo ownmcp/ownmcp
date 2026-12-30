@@ -13,11 +13,12 @@ import { TestClock } from "effect/testing";
 import { layerZones } from "../core/schedule.ts";
 import { always, limitsOf, session } from "../core/test/dispatch.ts";
 import { runAt, start, withJournal } from "../core/test/journal-store.ts";
-import { NoAnswer } from "./errors.ts";
+import { type BrowserFailure, NoAnswer } from "./errors.ts";
 import { bindAppChrome } from "./executor.ts";
-import { inPage, type PageOutcome, type PageRequest } from "./page.ts";
+import type { PageOutcome, PageRequest } from "./page.ts";
 import type { Event, Generation } from "./supervisor.ts";
 import { account, probeAt, type Recipe } from "./test/chrome.ts";
+import { pageDouble } from "./test/page-double.ts";
 
 const origin = "http://127.0.0.1:8787";
 
@@ -40,9 +41,7 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
     let fetches = 0;
     let observing = 0;
     let loaderId = "l";
-    const evaluated = (expression: string) => {
-      if (!expression.includes(inPage.toString())) return Effect.succeed({ result: { value: true } });
-      const [, request]: [string, PageRequest] = JSON.parse(`[${expression.slice(expression.lastIndexOf(")(") + 2, -1)}]`);
+    const evaluated = (request: PageRequest): Effect.Effect<unknown, BrowserFailure> => {
       sent.push(request);
       const next = queue.shift();
       if (typeof next === "object" && "replaced" in next) loaderId = "m";
@@ -61,37 +60,7 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
       if (fetched.has(answer.kind)) fetches += 1;
       return Effect.succeed({ result: { value: answer } });
     };
-    const generation: Generation = {
-      pid: 1,
-      directory: "double",
-      crashDumps: "double",
-      version: { product: "Chrome/0", revision: "0", protocolVersion: "1.3" },
-      ended: Effect.never,
-      stopped: Effect.never,
-      events: PubSub.subscribe(events),
-      call: (method, params) =>
-        Effect.suspend(() => {
-          switch (method) {
-            case "Target.attachToTarget":
-              return Effect.succeed({ sessionId: "s" });
-            case "Target.getTargetInfo":
-              return Effect.succeed({ targetInfo: { targetId: "t", type: "page" } });
-            case "Page.getFrameTree":
-              return Effect.succeed({ frameTree: { frame: { id: "f", loaderId, url: `${origin}/` } } });
-            case "Page.createIsolatedWorld":
-              return Effect.succeed({ executionContextId: 1 });
-            case "Runtime.evaluate":
-              return evaluated(String(Reflect.get(params ?? {}, "expression")));
-            case "Network.getCookies":
-              return Effect.succeed({ cookies: [] });
-            case "Network.enable":
-              observing += 1;
-              return Effect.succeed({});
-            default:
-              return Effect.succeed({});
-          }
-        }),
-    };
+    const generation = pageDouble({ origin, events, evaluated, loaderId: () => loaderId, observed: () => void (observing += 1) });
     return { generation, sent, fetches: () => fetches, observing: () => observing, stalled: Deferred.await(stalled) };
   });
 

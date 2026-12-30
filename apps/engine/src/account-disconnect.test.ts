@@ -88,7 +88,7 @@ describe("the disconnect of an account", () => {
     const executor: Executor = {
       ...site.executor,
       read: (request) => Effect.andThen(request.operation === "session" ? atRead.wait : Effect.void, site.executor.read(request)),
-      write: (request) => Effect.andThen(atWrite.wait, site.executor.write(request)),
+      write: (request) => Effect.tap(site.executor.write(request), () => atWrite.wait),
     };
     grantedIn(root, { [account]: "readWrite" });
     const { target, stateOf } = await startedAt(root, () => Effect.suspend(() => (busy ? Effect.as(atLease.wait, executor) : Effect.succeed(executor))));
