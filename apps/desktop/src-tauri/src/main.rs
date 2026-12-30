@@ -1345,7 +1345,7 @@ fn main() {
         .manage(Links::default())
         .manage(need::Held::default())
         .manage(need::Question::default())
-        .manage(folder::Folders::start())
+        .manage(folder::Folders::default())
         .manage(Shown::default())
         .manage(Bridge::default())
         .manage(Front(Box::new(may_come_to_front)))

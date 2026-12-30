@@ -1,46 +1,36 @@
 use ownmcp_control::generated::FolderOpenResultResult as Outcome;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 const WITHIN: Duration = Duration::from_secs(10);
 
-struct Press {
-    folder: PathBuf,
-    until: Instant,
-    outcome: oneshot::Sender<Outcome>,
-}
+type Opener = dyn Fn(&Path, Instant) -> bool + Send + Sync;
 
 pub struct Folders {
-    presses: Sender<Press>,
+    open: Arc<Opener>,
     within: Duration,
 }
 
-impl Folders {
-    pub fn start() -> Folders {
+impl Default for Folders {
+    fn default() -> Folders {
         Folders::through(WITHIN, system::open)
     }
+}
 
-    fn through(within: Duration, open: impl Fn(&Path, Instant) -> bool + Send + 'static) -> Folders {
-        let (presses, pressed) = channel::<Press>();
-        std::thread::spawn(move || {
-            for Press { folder, until, outcome } in pressed {
-                if Instant::now() < until {
-                    let _ = outcome.send(shown(&folder, |folder| open(folder, until)));
-                }
-            }
-        });
-        Folders { presses, within }
+impl Folders {
+    fn through(within: Duration, open: impl Fn(&Path, Instant) -> bool + Send + Sync + 'static) -> Folders {
+        Folders { open: Arc::new(open), within }
     }
 
     pub fn open(&self, folder: PathBuf, answer: impl FnOnce(Outcome) + Send + 'static) {
         let (outcome, shown) = oneshot::channel();
-        let within = self.within;
-        let _ = self.presses.send(Press {
-            folder,
-            until: Instant::now() + within,
-            outcome,
+        let (open, within) = (self.open.clone(), self.within);
+        let until = Instant::now() + within;
+        let _ = std::thread::Builder::new().spawn(move || {
+            let read = |folder: &Path| std::fs::read_dir(folder).is_ok();
+            let _ = outcome.send(show(&folder, until, read, |folder| open(folder, until)));
         });
         tauri::async_runtime::spawn(async move {
             let shown = tokio::time::timeout(within, shown).await;
@@ -49,14 +39,14 @@ impl Folders {
     }
 }
 
-fn shown(folder: &Path, open: impl FnOnce(&Path) -> bool) -> Outcome {
+fn show(folder: &Path, until: Instant, read: impl FnOnce(&Path) -> bool, open: impl FnOnce(&Path) -> bool) -> Outcome {
     if !folder.is_absolute() {
         return Outcome::Failed;
     }
     match std::fs::metadata(folder) {
         Ok(found) if !found.is_dir() => Outcome::Failed,
-        Ok(_) if std::fs::read_dir(folder).is_ok() => {
-            if open(folder) {
+        Ok(_) if read(folder) => {
+            if Instant::now() < until && open(folder) {
                 Outcome::Opened
             } else {
                 Outcome::Failed
@@ -121,6 +111,9 @@ mod system {
     }
 
     pub fn ran(command: &mut Command, until: Instant) -> bool {
+        if Instant::now() >= until {
+            return false;
+        }
         let Ok(mut child) = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
             return false;
         };
@@ -179,13 +172,16 @@ mod system {
         Ok(item)
     }
 
-    pub fn open(folder: &Path, _: Instant) -> bool {
-        show(folder).is_ok()
+    pub fn open(folder: &Path, until: Instant) -> bool {
+        show(folder, until).unwrap_or(false)
     }
 
-    fn show(folder: &Path) -> Result<()> {
+    fn show(folder: &Path, until: Instant) -> Result<bool> {
         let _apartment = Apartment::enter()?;
         let item = item(folder)?;
+        if Instant::now() >= until {
+            return Ok(false);
+        }
         let mut asked = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_IDLIST | SEE_MASK_CLASSNAME,
@@ -195,15 +191,16 @@ mod system {
             nShow: SW_SHOWNORMAL,
             ..Default::default()
         };
-        unsafe { ShellExecuteExW(&mut asked) }
+        unsafe { ShellExecuteExW(&mut asked)? };
+        Ok(true)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Folders, Outcome, system};
+    use super::{Folders, Outcome, show, system};
     use std::path::{Path, PathBuf};
-    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
@@ -288,28 +285,52 @@ mod tests {
     }
 
     #[test]
-    fn a_file_manager_that_hangs_holds_up_nobody_and_gets_no_folder_whose_time_is_over() {
+    fn a_folder_opens_while_the_file_manager_hangs_on_another_one_that_fails_at_its_limit() {
         const LIMIT: Duration = Duration::from_secs(2);
-        let (_root, folder) = made("Files");
+        let ((_slow, slow), (_quick, quick)) = (made("Slow"), made("Quick"));
         let (entered, enters) = channel();
         let (release, released) = channel::<()>();
-        let folders = Folders::through(LIMIT, move |_, _| {
-            let _ = entered.send(());
-            released.recv_timeout(SOON).is_ok()
+        let (hangs, released) = (slow.clone(), Mutex::new(released));
+        let folders = Folders::through(LIMIT, move |folder, _| {
+            if folder == hangs {
+                let _ = entered.send(());
+                let _ = released.lock().unwrap_or_else(PoisonError::into_inner).recv_timeout(SOON);
+            }
+            true
         });
         let started = Instant::now();
-        let first = pressed(&folders, &folder);
+        let first = pressed(&folders, &slow);
         enters.recv_timeout(SOON).expect("the file manager gets the first folder");
-        let second = pressed(&folders, &folder);
-        assert!(started.elapsed() < SOON / 2, "the press waited for the file manager");
-        let answers = [first, second].map(|outcome| outcome.recv_timeout(SOON).ok());
-        assert_eq!(answers, [Some(Outcome::Failed), Some(Outcome::Failed)]);
+        assert_eq!(outcome(&folders, &quick), Outcome::Opened);
+        assert_eq!(first.recv_timeout(SOON), Ok(Outcome::Failed));
         assert!(started.elapsed() >= LIMIT);
+        drop(release);
+    }
 
-        release.send(()).expect("the file manager goes on");
-        release.send(()).expect("the file manager goes on");
-        assert_eq!(outcome(&folders, &folder), Outcome::Opened);
-        assert_eq!(enters.try_iter().count(), 1, "a folder was opened after its answer");
+    #[test]
+    fn a_press_whose_time_is_over_never_reaches_the_file_manager() {
+        let (_root, folder) = made("Files");
+        let (hand, handed) = channel();
+        let folders = Folders::through(Duration::ZERO, move |folder, _| hand.send(folder.to_owned()).is_ok());
+        assert_eq!(outcome(&folders, &folder), Outcome::Failed);
+        drop(folders);
+        assert_eq!(handed.recv_timeout(SOON), Err(RecvTimeoutError::Disconnected));
+    }
+
+    #[test]
+    fn a_folder_that_answers_after_the_limit_never_reaches_the_file_manager() {
+        let (_root, folder) = made("Files");
+        let until = Instant::now() + Duration::from_secs(1);
+        let mut handed = false;
+        let answers_late = |_: &Path| {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+            true
+        };
+        let answer = show(&folder, until, answers_late, |_| {
+            handed = true;
+            true
+        });
+        assert_eq!((answer, handed), (Outcome::Failed, false));
     }
 
     #[cfg(target_os = "linux")]
@@ -402,7 +423,7 @@ mod tests {
                 assert!(system::is_package(&folder), "{name}");
                 let link = root.path().join("Files");
                 std::os::unix::fs::symlink(&folder, &link).expect("a link");
-                let folders = Folders::start();
+                let folders = Folders::default();
                 assert_eq!([outcome(&folders, &folder), outcome(&folders, &link)], [Outcome::Failed; 2], "{name}");
             }
         }
@@ -422,6 +443,10 @@ mod tests {
             assert!(started.elapsed() < SOON / 2);
             assert!(!system::ran(&mut Command::new("/usr/bin/false"), Instant::now() + SOON));
             assert!(system::ran(&mut Command::new("/usr/bin/true"), Instant::now() + SOON));
+            let (_root, folder) = made("Files");
+            let late = folder.join("late");
+            assert!(!system::ran(Command::new("/bin/mkdir").arg(&late), Instant::now()));
+            assert!(!late.exists());
         }
     }
 
@@ -473,7 +498,8 @@ mod tests {
             }
             let (_root, folder) = made("Files, 100% new & a");
             let folder = shell_path(&folder);
-            assert_eq!(outcome(&Folders::start(), &folder), Outcome::Opened);
+            assert!(!system::open(&folder, Instant::now()));
+            assert_eq!(outcome(&Folders::default(), &folder), Outcome::Opened);
             let deadline = Instant::now() + SOON;
             let script = "$found = @((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $env:OWNMCP_TEST_FOLDER }); $found | ForEach-Object { $_.Quit() }; $found.Count";
             while powershell(script, &folder) != "1" {
