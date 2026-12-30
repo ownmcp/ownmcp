@@ -92,7 +92,7 @@ export const installVendor = (where: Root, id: VendorClient, { fault = "none", b
   placeProgram(folder, program, [process.execPath, path.join(import.meta.dir, "vendor-program.ts"), order]);
 };
 
-export type Options = { readonly qualified?: boolean; readonly unsupported?: Settings["unsupported"]; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly contents?: Settings["contents"]; readonly on?: System; readonly answers?: Settings["answers"]; readonly vendorWait?: number };
+export type Options = { readonly qualified?: boolean; readonly unsupported?: Settings["unsupported"]; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly contents?: Settings["contents"]; readonly on?: System; readonly answers?: Settings["answers"]; readonly vendorWait?: number; readonly formerWait?: number };
 
 export const environmentOf = ({ surroundings: { roots, loginPath, variables } }: Root) => {
   const { CODEX_HOME: _, CLAUDE_CONFIG_DIR: __, ...inherited } = process.env;
@@ -117,6 +117,7 @@ export const configuratorIn = (where: Root, options: Options = {}) =>
       answers: options.answers ?? (() => Effect.succeed(true)),
       bundle: bundleIn(where.data),
       ...(options.vendorWait === undefined ? {} : { vendorWait: options.vendorWait }),
+      ...(options.formerWait === undefined ? {} : { formerWait: options.formerWait }),
       ...(options.reached === undefined ? {} : { reached: options.reached }),
       ...(options.contents === undefined ? {} : { contents: options.contents }),
     });
