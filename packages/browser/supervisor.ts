@@ -1,11 +1,11 @@
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Clock, Deferred, Duration, Effect, Exit, Option, PubSub, Schedule, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 import { AnswerTooLarge, type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, QueueOverflow, Refused, SetupFailed } from "./errors.ts";
 import { frameBudget, nulFrame, nulFrames, type Skipped, type SkippedEvent } from "./framing.ts";
 import { launch, type Launched, type Place } from "./launch.ts";
-import { clearLeftovers, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
+import { clearLeftovers, fileTimeOf, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
 import { processTable, type Row } from "./processes.ts";
 
 export type { Place };
@@ -158,6 +158,15 @@ const removeSessions = (layout: Layout) =>
     }).pipe(Effect.retry({ while: () => Effect.map(Clock.currentTimeMillis, (now) => now < deadline), schedule: Schedule.spaced(Duration.millis(50)) }));
   });
 
+const skipBlankPasswordSignIn = (layout: Layout) =>
+  Effect.gen(function* () {
+    const checked = String(fileTimeOf(yield* Clock.currentTimeMillis) / 10n);
+    yield* Effect.try(() => {
+      if (process.platform !== "win32" || readdirSync(layout.profile).length > 0) return;
+      writeFileSync(path.join(layout.profile, "Local State"), JSON.stringify({ password_manager: { os_password_blank: false, os_password_last_changed: checked } }));
+    });
+  }).pipe(Effect.ignore);
+
 const chromeArguments = (layout: Layout, keepsSignIn: boolean) => [
   `--user-data-dir=${layout.profile}`,
   "--profile-directory=Default",
@@ -191,6 +200,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       }),
       () => removeIfFree(directory),
     );
+    yield* skipBlankPasswordSignIn(layout);
     const keepsSignIn = options.keepsSignIn ?? false;
     if (keepsSignIn) yield* removeSessions(layout);
     const launched = yield* launch(options.executable, layout, chromeArguments(layout, keepsSignIn), { BREAKPAD_DUMP_LOCATION: crashDumps }, options.place ?? "userDesktop");

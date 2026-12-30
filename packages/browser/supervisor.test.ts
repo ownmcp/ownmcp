@@ -556,3 +556,32 @@ describe("the start of a browser that keeps a sign-in", () => {
     });
   }, 40_000);
 });
+
+describe("the first start of a browser", () => {
+  const localStateOf = (layout: Layout) => path.join(layout.profile, "Local State");
+  const beforeLaunch = (data: string, layout: Layout) => run(Effect.scoped(Effect.exit(generation({ executable: path.join(data, "no-browser"), layout, admission: Effect.void }))));
+
+  test("only Windows gets a local state that spares the Windows account a sign-in with a blank password", async () => {
+    await withData(async (data, layout) => {
+      const from = Date.now();
+      const exit = await beforeLaunch(data, layout);
+      const saved = existsSync(localStateOf(layout)) ? JSON.parse(readFileSync(localStateOf(layout), "utf8")) : undefined;
+      const checked = Number(saved?.password_manager.os_password_last_changed) / 1000 + Date.UTC(1601, 0);
+      expect({ started: Exit.isSuccess(exit), saved, now: checked >= from - 1 && checked <= Date.now() + 1 }).toEqual(
+        process.platform === "win32"
+          ? { started: false, saved: { password_manager: { os_password_blank: false, os_password_last_changed: expect.stringMatching(/^\d{17}$/) } }, now: true }
+          : { started: false, saved: undefined, now: false },
+      );
+    });
+  });
+
+  test.each(["Local State", "Local State0f8fad5b-d9cb-469f-a165-70867728950e.tmp"])("a profile that holds only %s stays as it is", async (name) => {
+    await withData(async (data, layout) => {
+      const own = '{ "os_crypt": { "encrypted_key": "a2V5" } }\n';
+      mkdirSync(layout.profile, { recursive: true });
+      writeFileSync(path.join(layout.profile, name), own);
+      await beforeLaunch(data, layout);
+      expect({ files: readdirSync(layout.profile), kept: readFileSync(path.join(layout.profile, name), "utf8") }).toEqual({ files: [name], kept: own });
+    });
+  });
+});
