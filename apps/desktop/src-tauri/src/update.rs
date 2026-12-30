@@ -906,7 +906,7 @@ pub mod tests {
     #[derive(Default)]
     pub struct Native {
         pub fail: bool,
-        applies: AtomicU32,
+        pub applies: AtomicU32,
     }
 
     impl Apply for Native {
