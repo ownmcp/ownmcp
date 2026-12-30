@@ -408,6 +408,8 @@ const removalOfTheOld = (step: CaseStep, first: Arrived, next: Arrived | undefin
   return isOld ? occurrence : undefined;
 };
 
+const isAlias = (arrived: Arrived) => "event" in arrived && isObject(arrived.event) && arrived.event["_tag"] === "AliasFound";
+
 const hasOneReaction = (suites: ReadonlyArray<Suite>) => suites.length > 0 && suites.every(({ cases: { reactionsPerPerson } }) => reactionsPerPerson === "one");
 
 const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: BridgeCase, route: string, { within }: Waits, isOneReaction: boolean, at: (place: string) => void) =>
@@ -453,8 +455,14 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
       const failed = yield* within(engine.connect, () => "connect did not end");
       if (failed !== undefined) return yield* ended(`connect ended with ${JSON.stringify(failed)}`);
       const ready = { event: { _tag: "Health", state: "ready" } };
-      const arrived = yield* nextEvent;
+      const aliases: Array<Arrived> = [];
+      let arrived = yield* nextEvent;
+      while (arrived !== undefined && isAlias(arrived)) {
+        aliases.push(arrived);
+        arrived = yield* nextEvent;
+      }
       if (arrived !== undefined) yield* compare(...comparableArrival(ready, arrived, capabilities), "after connect");
+      waiting.unshift(...aliases);
     });
 
     const measured = (operation: string, asking: Effect.Effect<Answered>) =>

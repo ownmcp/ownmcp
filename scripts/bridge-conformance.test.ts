@@ -588,6 +588,27 @@ describe.concurrent("the removal of an old reaction", () => {
   });
 });
 
+describe.concurrent("an alias before the first ready", () => {
+  const aliasOf = (from: string): BridgeEvent => ({ _tag: "AliasFound", alias: { kind: "person", from: PersonId.make(from), to: PersonId.make("person-1"), evidence: "session" } });
+  const starting = (...first: ReadonlyArray<BridgeEvent>) => connectedAs(({ events }) => ({ events: Stream.concat(Stream.fromIterable(first), events) }));
+  const expected = invented([{ event: { _tag: "AliasFound", alias: { kind: "person", from: "hidden-1", to: "person-1", evidence: "session" } } }]);
+
+  test("is held against the first step of the case", async () => {
+    expect(await problemsWith(starting(aliasOf("hidden-1")), expected)).toEqual([]);
+    expect(await problemsWith(starting(aliasOf("hidden-2")), expected)).toEqual(['step 1: arrived.event.alias.from: expected "hidden-1", got "hidden-2"']);
+  });
+
+  test("counts as an event too many if the case names none", async () => {
+    expect(await problemsWith(starting(aliasOf("hidden-1")), invented([{ engine: { _tag: "People" } }, { answer: [] }]))).not.toEqual([]);
+  });
+
+  test("lets no other event through", async () => {
+    const batch: BridgeEvent = { _tag: "Batch", source: "live", changes: [{ _tag: "PersonUpdated", person: { id: PersonId.make("person-2"), isSelf: false } }] };
+    const early = await problemsWith(starting(aliasOf("hidden-1"), batch), { ...expected, changeKinds: ["PersonUpdated"] });
+    expect(early.join("\n")).toContain("after connect");
+  });
+});
+
 describe.concurrent("a right bridge passes", () => {
   test("on the ids of every platform", async () => {
     const cases = suites.flatMap((suite) => (suite.cases.sample === undefined ? [] : generalCases(suite.cases.sample).map((bridgeCase) => ({ platform: suite.platform, bridgeCase }))));
