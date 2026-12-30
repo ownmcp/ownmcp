@@ -287,20 +287,20 @@ export const darwinTree = (options: Payloads = {}): Tree => {
 
 export const windowsTree = (options: Payloads = {}): Tree =>
   new Map([
-    ["ownmcp-desktop.exe", file(pe(options.nsisShellMachine ?? peMachine.x86_64, "shell"))],
-    ["ownmcp.exe", file(pe(options.nsisLauncherMachine ?? peMachine.x86_64, "command"))],
-    ["ownmcp-stdio.exe", file(pe(peMachine.x86_64, "stdio"))],
-    ["ownmcp-engine.exe", file(pe(options.nsisEngineMachine ?? peMachine.x86_64, engine(markerOf(options, "windows-x86_64"))))],
-    ["ownmcp-sqlcipher.node", file(synthetic("windows sqlcipher addon"))],
-    ["ownmcp-icu.dll", file(synthetic("windows icu library"))],
-    ["icudt79l.dat", file(synthetic("windows icu data"))],
-    ["repair.txt", file(synthetic("windows repair text"))],
-    ["guides/local.txt", file(synthetic("windows setup guide"))],
-    ["guides/leave-client.txt", file(synthetic("windows leave guide"))],
-    ["guides/start-fresh.txt", file(synthetic("windows fresh start guide"))],
-    ["guides/signed-out.txt", file(synthetic("windows signed-out guide"))],
-    ["bridge.lock.json", file(options.lock ?? lockFixture)],
-    ["mappings/whatsapp.mjs", file(mappingFixture)],
+    ["ownmcp-new/ownmcp-desktop.exe", file(pe(options.nsisShellMachine ?? peMachine.x86_64, "shell"))],
+    ["ownmcp-new/ownmcp.exe", file(pe(options.nsisLauncherMachine ?? peMachine.x86_64, "command"))],
+    ["ownmcp-new/ownmcp-stdio.exe", file(pe(peMachine.x86_64, "stdio"))],
+    ["ownmcp-new/ownmcp-engine.exe", file(pe(options.nsisEngineMachine ?? peMachine.x86_64, engine(markerOf(options, "windows-x86_64"))))],
+    ["ownmcp-new/ownmcp-sqlcipher.node", file(synthetic("windows sqlcipher addon"))],
+    ["ownmcp-new/ownmcp-icu.dll", file(synthetic("windows icu library"))],
+    ["ownmcp-new/icudt79l.dat", file(synthetic("windows icu data"))],
+    ["ownmcp-new/repair.txt", file(synthetic("windows repair text"))],
+    ["ownmcp-new/guides/local.txt", file(synthetic("windows setup guide"))],
+    ["ownmcp-new/guides/leave-client.txt", file(synthetic("windows leave guide"))],
+    ["ownmcp-new/guides/start-fresh.txt", file(synthetic("windows fresh start guide"))],
+    ["ownmcp-new/guides/signed-out.txt", file(synthetic("windows signed-out guide"))],
+    ["ownmcp-new/bridge.lock.json", file(options.lock ?? lockFixture)],
+    ["ownmcp-new/mappings/whatsapp.mjs", file(mappingFixture)],
   ]);
 
 export const linuxTree = (options: Payloads = {}): Tree =>
@@ -580,7 +580,7 @@ export const stage = (options: Options = {}): Staging => {
         identity: "OwnMCP",
         inventory: inventory(windowsTree(), false),
         bridges: ["whatsapp"],
-        binding: bound(""),
+        binding: bound("ownmcp-new/"),
         artifacts: [artifact("nsis", `OwnMCP_${version}_x64-setup.exe`, setup)],
       },
       {

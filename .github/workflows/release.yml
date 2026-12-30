@@ -202,10 +202,10 @@ jobs:
               icu_data=Contents/Resources/icudt79l.dat
               overlay='{"bundle":{"macOS":{"files":{"Frameworks/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","Frameworks/libownmcp-icu.dylib":"native/libownmcp-icu.dylib","Resources/icudt79l.dat":"native/icudt79l.dat","MacOS/ownmcp":"native/ownmcp","MacOS/ownmcp-stdio":"native/ownmcp-stdio"}}}}' ;;
             Windows)
-              member=ownmcp-sqlcipher.node
+              member=ownmcp-new/ownmcp-sqlcipher.node
               library=ownmcp-icu.dll
-              icu_library=ownmcp-icu.dll
-              icu_data=icudt79l.dat
+              icu_library=ownmcp-new/ownmcp-icu.dll
+              icu_data=ownmcp-new/icudt79l.dat
               overlay='{"bundle":{"resources":{"native/ownmcp-sqlcipher.node":"ownmcp-sqlcipher.node","native/ownmcp-icu.dll":"ownmcp-icu.dll","native/icudt79l.dat":"icudt79l.dat","native/ownmcp.exe":"ownmcp.exe","native/ownmcp-stdio.exe":"ownmcp-stdio.exe"}}}' ;;
             Linux)
               member=usr/lib/ownmcp/ownmcp-sqlcipher.node
@@ -296,8 +296,8 @@ jobs:
               hdiutil detach "$mount" > /dev/null
               expected=('./OwnMCP.app/Contents/MacOS/ownmcp-desktop' './OwnMCP.app/Contents/MacOS/ownmcp-engine' './OwnMCP.app/Contents/MacOS/ownmcp' './OwnMCP.app/Contents/MacOS/ownmcp-stdio') ;;
             Windows)
-              listing=$(7z l -slt nsis/*-setup.exe | tr -d '\r' | sed -n 's/^Path = //p')
-              expected=('ownmcp-desktop.exe' 'ownmcp-engine.exe' 'ownmcp.exe' 'ownmcp-stdio.exe') ;;
+              listing=$(7z l -slt nsis/*-setup.exe | tr -d '\r' | tr '\\' '/' | sed -n 's/^Path = //p')
+              expected=('ownmcp-new/ownmcp-desktop.exe' 'ownmcp-new/ownmcp-engine.exe' 'ownmcp-new/ownmcp.exe' 'ownmcp-new/ownmcp-stdio.exe') ;;
             Linux)
               listing=$(dpkg-deb --fsys-tarfile deb/*.deb | tar -t | sed 's|^\./||')
               expected=('usr/bin/ownmcp-desktop' 'usr/bin/ownmcp-engine' 'usr/bin/ownmcp' 'usr/bin/ownmcp-stdio') ;;
@@ -335,7 +335,7 @@ jobs:
                 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$1"/dmg/*.dmg > /dev/null
                 (cd "$mount" && find . -type f | sed 's|^\./OwnMCP\.app/||')
                 hdiutil detach "$mount" > /dev/null ;;
-              Windows) 7z l -slt "$1"/nsis/*-setup.exe | tr -d '\r' | sed -n 's/^Path = //p' ;;
+              Windows) 7z l -slt "$1"/nsis/*-setup.exe | tr -d '\r' | tr '\\' '/' | sed -n 's/^Path = //p' ;;
               Linux) dpkg-deb --fsys-tarfile "$1"/deb/*.deb | tar -t | sed 's|^\./||' ;;
             esac
           }
