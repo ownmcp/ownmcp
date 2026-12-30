@@ -590,7 +590,7 @@ export const stage = (options: Options = {}): Staging => {
         inventory: inventory(linuxTree(), true, new Set([gstPlugin.member])),
         bridges: ["whatsapp"],
         binding: bound("usr/lib/ownmcp/"),
-        artifacts: [artifact("deb", `OwnMCP_${version}_amd64.deb`, deb)],
+        artifacts: [artifact("deb", `ownmcp_${version}_amd64.deb`, deb)],
       },
     ],
   };

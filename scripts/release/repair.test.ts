@@ -3,9 +3,15 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildMarker, type Target, targets, version } from "../../apps/engine/src/version.ts";
-import { writeRepair } from "./repair.ts";
+import { repairText, writeRepair } from "./repair.ts";
 
 const main = path.join(import.meta.dir, "..", "..", "apps", "engine", "src", "main.ts");
+
+const packageName = (target: Target) => {
+  const config = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dir, "..", "..", "apps", "desktop", "src-tauri", name), "utf8")) as { readonly productName?: string };
+  const own = target === "linux-x86_64" ? config("tauri.linux.conf.json") : {};
+  return own.productName ?? config("tauri.conf.json").productName;
+};
 
 const help = async (target: Target) => {
   const child = Bun.spawn([process.execPath, "--define", `OWNMCP_BUILD=${JSON.stringify(buildMarker({ target, id: "r1" }))}`, main, "doctor", "--help"], {
@@ -36,6 +42,14 @@ describe("repair.txt", () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+
+  test.each([
+    ["darwin-aarch64", "_1.2.3_aarch64.dmg"],
+    ["windows-x86_64", "_1.2.3_x64-setup.exe"],
+    ["linux-x86_64", "_1.2.3_amd64.deb"],
+  ] as const)("for %s names the package as Tauri writes it", (target, end) => {
+    expect(new Set(repairText(target, "1.2.3").match(/\w+_1\.2\.3_[\w.-]+\w/gu))).toEqual(new Set([`${packageName(target)}${end}`]));
   });
 
   test("refuses a target outside the release", () => {

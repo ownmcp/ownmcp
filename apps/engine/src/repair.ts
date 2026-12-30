@@ -29,7 +29,7 @@ const layouts: { readonly [T in Target | "development"]: Layout } = {
     guides: "/usr/lib/ownmcp/guides",
     reinstall: (release) => [
       "Finish any interrupted package setup in a terminal: sudo dpkg --configure -a",
-      `In the folder that holds your saved and verified OwnMCP_${release}_amd64.deb, run: sudo apt-get install ./OwnMCP_${release}_amd64.deb`,
+      `In the folder that holds your saved and verified ownmcp_${release}_amd64.deb, run: sudo apt-get install ./ownmcp_${release}_amd64.deb`,
     ],
     data: "~/.local/share/dev.ownmcp.desktop",
   },
