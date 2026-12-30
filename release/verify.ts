@@ -48,7 +48,9 @@ const markerPattern = /ownmcp-build:(?:darwin-aarch64|windows-x86_64|linux-x86_6
 type Mapping = Omit<BridgeLock["mappings"][number], "placements">;
 const mappingList = (mappings: readonly Mapping[]) => JSON.stringify(mappings.map(({ id, version, repository, commit, member, sha256: digest }) => [id, version, repository, commit, member, digest]).sort());
 
-const bridgeFile = /(?:^|\/)(?:bridge\.lock\.json$|mappings\/)/iu;
+const bridgeFile = /(?:^|\/)(?:bridge\.lock\.json|mappings)(?:\/|$)/iu;
+const lockName = /(?:^|\/)bridge\.lock\.json$/u;
+const mappingName = /(?:^|\/)mappings\/[^/]+$/u;
 
 type Layout = { readonly executables: readonly string[]; readonly engine: string; readonly machine: string };
 
@@ -101,6 +103,8 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build, release
   }
   if (build.binding._tag === "Bound") {
     const { lock, mappings } = build.binding;
+    if (!lockName.test(lock.member)) problems.push(`${lock.member} is the bridge lock of the binding, and its name has to be bridge.lock.json.`);
+    for (const { member } of mappings) if (!mappingName.test(member)) problems.push(`${member} is a mapping of the binding, and it has to stand in the folder mappings.`);
     for (const pinned of [lock, ...mappings]) {
       const entry = fileOf(payload, pinned.member);
       const digest = entry === undefined ? undefined : sha256(entry.bytes);

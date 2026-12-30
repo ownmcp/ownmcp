@@ -163,11 +163,12 @@ const refusedLock = (what: string, edit: (lock: LockDraft) => void, reason: RegE
 
 const linuxMapping = "usr/lib/ownmcp/mappings/whatsapp.mjs";
 
-const withoutBinding = (left: readonly string[], bridges: string[], reason: string) => {
+const withoutBinding = (left: readonly string[], bridges: string[], reason: string, change: (tree: Tree) => void = () => undefined) => {
   const dropped = [linuxLock, linuxMapping].filter((member) => !left.includes(member));
   const staging = stage({
     linux: (tree) => {
       for (const member of dropped) tree.delete(member);
+      change(tree);
     },
   });
   const build = buildOf(staging, "linux-x86_64");
@@ -200,6 +201,35 @@ const bridgeCases: readonly Case[] = [
     name: "an app that carries a lock and a mapping and names no bridge fails",
     staging: () => withoutBinding([linuxLock, linuxMapping], [], "This app ships no bridge."),
     expected: () => [strayLine(linuxLock), strayLine(linuxMapping)],
+  },
+  {
+    name: "an app that names no bridge and carries a link in place of the mappings fails",
+    staging: () => withoutBinding([], [], "This app ships no bridge.", (tree) => tree.set("usr/lib/ownmcp/mappings", link("guides"))),
+    expected: () => [strayLine("usr/lib/ownmcp/mappings")],
+  },
+  {
+    name: "a binding with other names for its lock and its mapping fails",
+    staging: () => {
+      const names = new Map([
+        [linuxLock, "usr/lib/ownmcp/bridges.json"],
+        [linuxMapping, "usr/lib/ownmcp/whatsapp.mjs"],
+      ]);
+      const lock = Buffer.from(fileIn(linuxTree(), linuxLock).bytes).toString("utf8").replace("mappings/whatsapp.mjs", "whatsapp.mjs");
+      const staging = stage({
+        linux: (tree) => {
+          const mapping = fileIn(tree, linuxMapping);
+          for (const member of names.keys()) tree.delete(member);
+          tree.set("usr/lib/ownmcp/bridges.json", file(text(lock)));
+          tree.set("usr/lib/ownmcp/whatsapp.mjs", mapping);
+        },
+      });
+      const bound = boundOf(staging, "linux-x86_64");
+      bound.lock = { member: "usr/lib/ownmcp/bridges.json", sha256: sha256(text(lock)) };
+      bound.mappings[0].member = "usr/lib/ownmcp/whatsapp.mjs";
+      for (const item of inventoryOf(staging, "linux-x86_64")) item.member = names.get(item.member) ?? item.member;
+      return staging;
+    },
+    expected: () => [`${deb}: usr/lib/ownmcp/bridges.json is the bridge lock of the binding, and its name has to be bridge.lock.json.`, `${deb}: usr/lib/ownmcp/whatsapp.mjs is a mapping of the binding, and it has to stand in the folder mappings.`],
   },
   {
     name: "a manifest that names a bridge without a mapping fails",
