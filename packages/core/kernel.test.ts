@@ -607,6 +607,23 @@ describe("on the host alone", () => {
     expect<unknown>(observed).toEqual([[steps.lookup, account], [operation, account], [steps.lookup, account], [operation, account]]);
   });
 
+  const sized = (bytes: number) => JSON.stringify({ text: "x".repeat(bytes - JSON.stringify({ text: "" }).length) });
+  const { bodyBytes } = ceilings;
+
+  test("a read answers with a value at the ceiling and refuses one byte more", async () => {
+    const read = readOf(() => Effect.map(reading(steps.poll), (value) => ({ value })), [roleOf("poll", steps.poll, "call")], { requests: 0, calls: 1, operations: { [steps.poll]: 1 } });
+    const observed = await onJournal((journal, site) =>
+      Effect.gen(function* () {
+        const call = yield* sessionOf(journal, site.executor, () => read);
+        const asked = (bytes: number) => Effect.andThen(Effect.sync(() => site.answer({ [steps.poll]: { reply: Effect.succeed(sized(bytes)) } })), Effect.map(call({}, "conversation_read"), (answer) => ("value" in answer ? JSON.stringify(answer.value).length : answer)));
+        return [yield* asked(bodyBytes), yield* asked(bodyBytes + 1)];
+      }),
+    );
+    expect<unknown>(observed).toEqual([bodyBytes, { error: "ResultTooLarge" }]);
+  });
+
+  test("a write whose answer is one byte over the ceiling stays unknown", () => unknownOnce({ write: () => provider(), answers: () => ({ [operation]: { reply: Effect.succeed(sized(bodyBytes + 1)) } }) }));
+
   test("a write without room for a call is refused before its claim", async () => {
     const observed = await onJournal((journal, site) =>
       Effect.gen(function* () {
