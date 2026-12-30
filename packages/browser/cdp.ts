@@ -15,6 +15,12 @@ const commands = {
   }),
   "Network.getCookies": Schema.Struct({ cookies: Schema.Array(Schema.Struct({ name: Schema.String, httpOnly: Schema.Boolean })) }),
   "Target.getTargetInfo": Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, subtype: Schema.optionalKey(Schema.String) }) }),
+  "Target.createTarget": Schema.Struct({ targetId: Schema.String }),
+  "Target.getTargets": Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ type: Schema.String })) }),
+  "Fetch.enable": Schema.Struct({}),
+  "Fetch.continueResponse": Schema.Struct({}),
+  "Fetch.fulfillRequest": Schema.Struct({}),
+  "Fetch.failRequest": Schema.Struct({}),
 } as const;
 
 type Params = {
@@ -25,6 +31,12 @@ type Params = {
   readonly "Runtime.evaluate": { readonly expression: string; readonly contextId: number; readonly awaitPromise: true; readonly returnByValue: true };
   readonly "Network.getCookies": { readonly urls: ReadonlyArray<string> };
   readonly "Target.getTargetInfo": { readonly targetId: string };
+  readonly "Target.createTarget": { readonly url: string; readonly newWindow: true };
+  readonly "Target.getTargets": Record<string, never>;
+  readonly "Fetch.enable": { readonly patterns: ReadonlyArray<{ readonly urlPattern: string; readonly requestStage: "Response" }> };
+  readonly "Fetch.continueResponse": { readonly requestId: string };
+  readonly "Fetch.fulfillRequest": { readonly requestId: string; readonly responseCode: number; readonly responseHeaders?: ReadonlyArray<{ readonly name: string; readonly value: string }>; readonly body?: string };
+  readonly "Fetch.failRequest": { readonly requestId: string; readonly errorReason: "BlockedByClient" };
 };
 
 export type Method = keyof typeof commands;

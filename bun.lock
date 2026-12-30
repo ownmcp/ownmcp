@@ -107,6 +107,7 @@
       "name": "@ownmcp.dev/browser",
       "version": "0.0.0",
       "dependencies": {
+        "@ownmcp.dev/bridge-sdk": "workspace:*",
         "@ownmcp.dev/contracts": "workspace:*",
         "@ownmcp.dev/core": "workspace:*",
         "effect": "4.2.0",

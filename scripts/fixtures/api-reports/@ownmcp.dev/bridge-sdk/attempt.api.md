@@ -63,7 +63,7 @@ export const LoginAttempt: Schema.Struct<{
                 readonly outcome: Schema.String;
             }>;
             readonly address: Schema.String;
-            readonly scheme: Schema.String;
+            readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
         }>;
         readonly OAuth: Schema.TaggedStruct<"OAuth", {
             readonly place: Schema.Struct<{
@@ -148,7 +148,7 @@ export const LoginStep: Schema.TaggedUnion<{
             readonly outcome: Schema.String;
         }>;
         readonly address: Schema.String;
-        readonly scheme: Schema.String;
+        readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
     }>;
     readonly OAuth: Schema.TaggedStruct<"OAuth", {
         readonly place: Schema.Struct<{
@@ -225,7 +225,7 @@ export const OfferedStep: Schema.TaggedUnion<{
             readonly outcome: Schema.String;
         }>;
         readonly address: Schema.String;
-        readonly scheme: Schema.String;
+        readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
     }>;
     readonly OAuth: Schema.TaggedStruct<"OAuth", {
         readonly place: Schema.Struct<{
