@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 
@@ -38,6 +38,31 @@ export const settle = async (page: Page) => {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await page.waitForFunction(() => document.getAnimations().length === 0);
 };
+
+export const centreOf = async (place: Locator) => {
+  const box = await place.boundingBox();
+  if (box === null) throw new Error("The button is not on the screen.");
+  return [box.x + box.width / 2, box.y + box.height / 2] as const;
+};
+
+export const holds = [
+  [
+    "the mouse button",
+    async (page: Page, button: Locator) => {
+      await page.mouse.move(...(await centreOf(button)));
+      await page.mouse.down();
+      return () => page.mouse.up();
+    },
+  ],
+  [
+    "Space",
+    async (page: Page, button: Locator) => {
+      await button.focus();
+      await page.keyboard.down("Space");
+      return () => page.keyboard.up("Space");
+    },
+  ],
+] as const;
 
 export const resize = async (page: Page, size: { width: number; height: number }) => {
   await page.setViewportSize(size);

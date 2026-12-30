@@ -2,7 +2,7 @@ import type { ClosedProfile } from "@ownmcp.dev/contracts/profile";
 import type { Locator, Page } from "@playwright/test";
 import { enter, heldReplies, release, reread } from "./accounts.ts";
 import { added, allowed, assistant, change, type Client, closeSlowly, elsewhere, foundHere, inSettings, openAssistants, openDialog, requests } from "./assistants.ts";
-import { expect, running, settle, test } from "./fixture.ts";
+import { centreOf, expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -31,12 +31,6 @@ const runUntil = (page: Page, shown: Locator) =>
     .toBe(true);
 
 const pauseClock = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
-
-const centreOf = async (place: Locator) => {
-  const box = await place.boundingBox();
-  if (box === null) throw new Error("The button is not on the screen.");
-  return [box.x + box.width / 2, box.y + box.height / 2] as const;
-};
 
 const connected = (...ids: ReadonlyArray<Client>) => ({ profiles: ids.map((id) => assistant(id)), setup: ids.map((id) => inSettings(id)) });
 

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { account, enroll, enter, heldReplies, lists, release, reread, set, sites } from "./accounts.ts";
-import { expect, resize, running, settle, test } from "./fixture.ts";
+import { centreOf, expect, holds, resize, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "linkedin", state);
@@ -585,6 +585,50 @@ test.describe("the end of a sign-in", () => {
     await expect(dialog).toHaveCount(0);
     expect((await calls(page)).cancels).toHaveLength(2);
   });
+
+  for (const [key, hold] of holds) {
+    for (const [change, before, after, shown] of [
+      ["appears", { state: "opening" }, waitingToClose, 1],
+      ["goes", waitingToClose, { state: "checking" }, 0],
+    ] as const) {
+      test(`comes by Cancel when a person holds ${key} on it while Show the window ${change}`, async ({ page }) => {
+        const { dialog, press } = await repairing(page);
+        await move(page, before);
+        await expect(press("Show the window")).toHaveCount(1 - shown);
+        await settle(page);
+        const letGo = await hold(page, press("Cancel"));
+        await move(page, after);
+        await expect(press("Show the window")).toHaveCount(shown);
+        await settle(page);
+        await letGo();
+        await expect.poll(async () => ({ open: await dialog.count(), cancels: (await calls(page)).cancels.length, presents: (await calls(page)).presents.length })).toEqual({ open: 0, cancels: 1, presents: 0 });
+      });
+    }
+  }
+
+  for (const [during, before, title] of [
+    ["opens its window", { state: "opening" }, "Opening LinkedIn"],
+    ["waits for the person", waitingToClose, "Finish signing in to LinkedIn"],
+    ["is checked", { state: "checking" }, "Checking your sign-in"],
+  ] as const) {
+    for (const [end, after] of [
+      ["the person closes the window", closedEarly],
+      ["it fails", { refused: { _tag: "RequestDenied" } }],
+    ] as const) {
+      test(`closes with a click where Cancel was, and starts nothing, when ${end} while it ${during}`, async ({ page }) => {
+        const { dialog, press } = await repairing(page);
+        await move(page, before);
+        await expect(dialog).toHaveAccessibleName(title);
+        await settle(page);
+        const place = await centreOf(press("Cancel"));
+        await move(page, after);
+        await expect(press("Close")).toBeVisible();
+        await settle(page);
+        await page.mouse.click(...place);
+        await expect.poll(async () => ({ open: await dialog.count(), starts: (await calls(page)).starts.length })).toEqual({ open: 0, starts: 1 });
+      });
+    }
+  }
 
   test("by Cancel before the engine has answered cancels the attempt it then names", async ({ page }) => {
     const { step, press, dialog } = await open(page, [alex("signedOut")]);
