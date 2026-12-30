@@ -7,7 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { AuthorInput, AuthorReceipt } from "@ownmcp.dev/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
-import { Clock, DateTime, Deferred, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, References, Result, Schema } from "effect";
+import { Clock, DateTime, Deferred, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, References, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, fixture, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
@@ -16,9 +16,9 @@ import { AnswerTooLarge, type BrowserFailure, PipeEnded, Refused } from "../erro
 import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
 import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
-import { looks as settling } from "./actions.ts";
+import { looks as settling } from "./listener.ts";
 import { reconcile } from "./reconciliation.ts";
-import type { Tab } from "./runner.ts";
+import type { Runner, Tab } from "./runner.ts";
 
 let base = "";
 
@@ -118,10 +118,14 @@ const makePage = Effect.gen(function* () {
 
 type Page = Effect.Success<typeof makePage>;
 
-type Scene = Post & { readonly browser: Page; readonly act: ReturnType<Post["runner"]> };
+const ready = <R>(browser: Page, begins: Effect.Effect<Runner, never, R>) => Effect.tap(begins, () => Effect.sync(() => void browser.calls.splice(0)));
 
-const at = <A, E>(desk: Partial<Desk>, use: (scene: Scene) => Effect.Effect<A, E>) =>
-  Effect.flatMap(makePage, (browser) => seated(browser.tab, { root: place(), ...desk }, (post) => use({ ...post, browser, act: post.runner() })));
+const isLastCheck = (browser: Page, method: string) => method === "Page.getFrameTree" && browser.calls.filter((name) => name === method).length === 4;
+
+type Scene = Post & { readonly browser: Page; readonly act: Runner };
+
+const at = <A, E>(desk: Partial<Desk>, use: (scene: Scene) => Effect.Effect<A, E, Scope.Scope>) =>
+  Effect.flatMap(makePage, (browser) => seated(browser.tab, { root: place(), ...desk }, (post) => Effect.flatMap(ready(browser, post.runner()), (act) => use({ ...post, browser, act }))));
 
 const withoutIdling = (live: Clock.Clock, ahead: number): Clock.Clock => {
   const millis = () => live.currentTimeMillisUnsafe() + ahead;
@@ -189,7 +193,7 @@ describe("a changing action", () => {
           Effect.gen(function* () {
             const browser = yield* makePage;
             const own = yield* chain.open("page_click");
-            const act = runner({ tab: browser.tab, session: own });
+            const act = yield* ready(browser, runner({ tab: browser.tab, session: own }));
             browser.page.top = 2000;
             browser.page.isVisible = state === "visible";
             browser.during.before = (method, index) => (index === failing ? Effect.fail(new Refused({ method, detail: "no" })) : Effect.void);
@@ -287,7 +291,7 @@ describe("a changing action", () => {
             browser.page.top = 2000;
             browser.page.isVisible = state === "visible";
             browser.during.before = (_, index) => (index === skippedAt ? browser.publish([{ method: "Page.windowOpen", sessionId: tab.session, skipped: true }]) : Effect.void);
-            const { dispatch, outcome, cause } = (yield* told(runner({ tab: browser.tab, session: own })(changing[name](own)))) as { readonly dispatch: string; readonly outcome?: string; readonly cause?: { readonly _tag: string } };
+            const { dispatch, outcome, cause } = (yield* told(Effect.flatMap(runner({ tab: browser.tab, session: own }), (act) => act(changing[name](own))))) as { readonly dispatch: string; readonly outcome?: string; readonly cause?: { readonly _tag: string } };
             return { commands: [...browser.calls], dispatch, outcome, cause: cause?._tag };
           });
         return Effect.gen(function* () {
@@ -419,10 +423,9 @@ describe("a changing action", () => {
       at({}, ({ act, runner, session: own, browser }) =>
         Effect.gen(function* () {
           const first = yield* act(changing.click(own));
-          const before = browser.calls.length;
-          const none = runner({ offered: new Set() });
+          const none = yield* ready(browser, runner({ offered: new Set() }));
           const refused = yield* Effect.forEach([own, first.id], (after) => Effect.forEach(Object.values(changing), (input) => told(none(input(after)))));
-          const commands = browser.calls.length - before;
+          const commands = browser.calls.length;
           const next = yield* told(act(changing.press(first.id)));
           return { refused: refused.flat().map(brief), commands, next: brief(next) };
         }),
@@ -451,7 +454,7 @@ describe("a changing action", () => {
     const before = await files();
     const refused = await run(
       Effect.flatMap(makePage, (browser) =>
-        seated(browser.tab, { root, keys, ...limits }, ({ runner }) => Effect.map(Effect.forEach([changing.click(own), snapshot], (input) => told(runner()(input))), (answered) => ({ answered, calls: browser.calls })), own),
+        seated(browser.tab, { root, keys, ...limits }, ({ runner }) => Effect.flatMap(ready(browser, runner()), (act) => Effect.map(Effect.forEach([changing.click(own), snapshot], (input) => told(act(input))), (answered) => ({ answered, calls: [...browser.calls] }))), own),
       ),
     );
     expect(refused.answered.map(brief)).toEqual([["CaptureUnavailable", cause, "not-started"], ["CaptureUnavailable", cause, "not-started"]]);
@@ -460,7 +463,7 @@ describe("a changing action", () => {
     expect([await files(), keys.state.creates]).toEqual([before, creates]);
     keys.state.service = "open";
     for (const [name, key] of kept) keys.keys.set(name, key);
-    const after = await run(Effect.flatMap(makePage, (browser) => seated(browser.tab, { root, keys }, ({ runner }) => told(runner()(changing.click(own))), own)));
+    const after = await run(Effect.flatMap(makePage, (browser) => seated(browser.tab, { root, keys }, ({ runner }) => Effect.flatMap(runner(), (act) => told(act(changing.click(own)))), own)));
     expect(brief(after)).toEqual(["delivered", "sent", "complete"]);
   });
 
@@ -482,7 +485,7 @@ describe("a changing action", () => {
           Effect.gen(function* () {
             browser.during.before = (method) =>
               Effect.sync(() => {
-                if (method === "Network.enable" && browser.calls.filter((name) => name === method).length === 2) isArmed = true;
+                if (isLastCheck(browser, method)) isArmed = true;
               });
             const first = yield* told(act(changing.click(own)));
             const sent = browser.sent();
@@ -529,10 +532,10 @@ describe("a changing action", () => {
           { root, keys },
           ({ runner, reconciled, entries }) =>
             Effect.gen(function* () {
-              const receipt = yield* runner()(changing.click(lost.own));
+              const receipt = yield* (yield* ready(browser, runner()))(changing.click(lost.own));
               keys.state.service = "open";
               const settled = yield* reconciled;
-              return { receipt, calls: browser.calls, settled, last: (yield* entries(receipt.capture.id)).at(-1) };
+              return { receipt, calls: [...browser.calls], settled, last: (yield* entries(receipt.capture.id)).at(-1) };
             }),
           lost.own,
         ),
@@ -694,10 +697,11 @@ describe("a changing action", () => {
           { root, keys },
           ({ runner, journal }) =>
             Effect.gen(function* () {
-              const again = yield* runner()(changing.click(cut.own));
+              const act = yield* ready(browser, runner());
+              const again = yield* act(changing.click(cut.own));
               const calls = [...browser.calls];
               const attempt = yield* journal.receiptOf(cut.own, again.id);
-              return { id: again.id, step: again.next, again: brief(again), attempt: attempt?.attempt, calls, next: brief(yield* told(runner()(changing.press(again.id)))) };
+              return { id: again.id, step: again.next, again: brief(again), attempt: attempt?.attempt, calls, next: brief(yield* told(act(changing.press(again.id)))) };
             }),
           cut.own,
         ),
@@ -795,9 +799,9 @@ describe("a changing action", () => {
       at({}, ({ act, runner, chain, session: own, browser }) =>
         Effect.gen(function* () {
           const unknown = yield* told(act(changing.click("nothing")));
-          const foreign = yield* told(runner({ session: "elsewhere" })(changing.click("elsewhere")));
+          const foreign = yield* told((yield* ready(browser, runner({ session: "elsewhere" })))(changing.click("elsewhere")));
           yield* chain.end("page_click", own);
-          return { answers: [unknown, foreign, yield* told(act(changing.click(own)))].map(brief), calls: browser.calls };
+          return { answers: [unknown, foreign, yield* told(act(changing.click(own)))].map(brief), calls: [...browser.calls] };
         }),
       ),
     );
@@ -806,7 +810,7 @@ describe("a changing action", () => {
 });
 
 describe("the recordings that a stop left open", () => {
-  const restarted = <A, E>(desk: Desk, own: string, use: (post: Post) => Effect.Effect<A, E>, ahead = 0) => run(Effect.flatMap(makePage, (browser) => seated(browser.tab, desk, use, own)), ahead);
+  const restarted = <A, E>(desk: Desk, own: string, use: (post: Post) => Effect.Effect<A, E, Scope.Scope>, ahead = 0) => run(Effect.flatMap(makePage, (browser) => seated(browser.tab, desk, use, own)), ahead);
 
   const kindsOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>) => entries.map(({ kind, detail }) => (kind === "outcome" ? detail : kind));
 
@@ -842,7 +846,7 @@ describe("the recordings that a stop left open", () => {
         const [cut] = yield* post.captures.list(owner);
         const id = cut?.id ?? "";
         const before = kindsOf(yield* post.entries(id));
-        const receipt = yield* post.runner()(changing.click(own));
+        const receipt = yield* (yield* post.runner())(changing.click(own));
         const waiting = yield* dispositionOf(post, own, receipt.id);
         const reconciled = yield* post.reconciled;
         return { ended: cut?.ended, before, waiting, isSame: reconciled[0]?.id === id, reconciled: reconciled.map(({ id: _, ...rest }) => rest), after: kindsOf(yield* post.entries(id)), kept: yield* dispositionOf(post, own, receipt.id), again: yield* post.reconciled };
@@ -903,7 +907,7 @@ describe("the recordings that a stop left open", () => {
           const { runner, chain, session: own, browser, reconciled, captures, entries } = post;
           const { holds, reached, releases } = yield* latch;
           if (when === "during its send") browser.during.onSend = holds;
-          const act = runner({
+          const act = yield* runner({
             chain: {
               ...chain,
               dispatch: (action, mark) => Effect.tap(chain.dispatch(action, mark), () => (when === "after its outcome" ? holds : Effect.void)),
@@ -930,7 +934,7 @@ describe("the recordings that a stop left open", () => {
           const { runner, chain, session: own, browser, journal, stored } = post;
           const [sending, noting] = [yield* latch, yield* latch];
           browser.during.onSend = sending.holds;
-          const act = runner({ chain: { ...chain, captureEnded: (id, disposition) => Effect.andThen(noting.holds, chain.captureEnded(id, disposition)) } });
+          const act = yield* runner({ chain: { ...chain, captureEnded: (id, disposition) => Effect.andThen(noting.holds, chain.captureEnded(id, disposition)) } });
           const acting = yield* Effect.forkChild(act(changing.click(own)));
           yield* sending.reached;
           yield* reconcile(journal, { ...stored, settled: (...asked) => Effect.tap(stored.settled(...asked), () => Effect.andThen(sending.releases, noting.reached)) });
@@ -1017,7 +1021,7 @@ describe("the binding of an action", () => {
     const seen = await run(
       at({}, ({ runner, chain, session: own, browser }) =>
         Effect.gen(function* () {
-          const late = runner({ chain: { ...chain, dispatch: (action, mark) => chain.dispatch(action, { ...mark, send: () => mark.send(0) }) } });
+          const late = yield* runner({ chain: { ...chain, dispatch: (action, mark) => chain.dispatch(action, { ...mark, send: () => mark.send(0) }) } });
           return { answers: (yield* Effect.map(late(changing.click(own)), brief)), sent: browser.sent() };
         }),
       ),
@@ -1177,7 +1181,7 @@ describe("the binding of an action", () => {
       at({}, ({ act, session: own, browser }) =>
         Effect.map(
           Effect.forEach(["https://other.example/", `${fixture}:444/`, "http://fixture.test/", "javascript:alert(1)", "about:blank", "next"], (address) => told(act({ action: "navigate", after: own, address }))),
-          (answers) => ({ answers: answers.map(brief), calls: browser.calls }),
+          (answers) => ({ answers: answers.map(brief), calls: [...browser.calls] }),
         ),
       ),
     );
@@ -1210,7 +1214,7 @@ describe("the binding of an action", () => {
       at({}, ({ runner, browser, captures, entries }) =>
         Effect.gen(function* () {
           browser.during.before = (method) => Effect.sync(() => void (method === "readInPage" ? (isAllowed = false) : undefined));
-          const looked = brief(yield* told(runner({ allows: () => Effect.sync(() => isAllowed) })({ action: "snapshot" })));
+          const looked = brief(yield* told((yield* runner({ allows: () => Effect.sync(() => isAllowed) }))({ action: "snapshot" })));
           const kept = yield* Effect.forEach(yield* captures.list(owner), ({ id }) => entries(id));
           return { looked, ends: kept.map((list) => list.at(-1)?.detail) };
         }),
@@ -1245,7 +1249,7 @@ describe("the binding of an action", () => {
         return yield* at({}, ({ act, session: own, browser, captures }) =>
           Effect.gen(function* () {
             deletes = captures.erase(owner);
-            browser.during.before = (method) => (method === "Network.enable" && browser.calls.filter((name) => name === method).length === 2 ? Effect.asVoid(Effect.orDie(deletes)) : Effect.void);
+            browser.during.before = (method) => (isLastCheck(browser, method) ? Effect.asVoid(Effect.orDie(deletes)) : Effect.void);
             const first = yield* told(act(changing.click(own)));
             return { first: brief(first), sent: browser.sent() };
           }),
@@ -1255,6 +1259,8 @@ describe("the binding of an action", () => {
     expect(seen).toEqual({ first: ["notSent", "not-started", "lost", "CaptureUnavailable"], sent: 0 });
   });
 });
+
+const joining = (sessionId: string, type: string, targetId = sessionId, within: string = tab.session): Event => ({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { type, targetId, url: "" } }, sessionId: within });
 
 const answeredWith = (status: number, headers: object, url = `${fixture}/api`): Event => event("Network.responseReceived", { requestId: "r", response: { status, headers, url } });
 
@@ -1312,6 +1318,7 @@ describe("a website that asks for a wait", () => {
         let fault: Error | undefined;
         return at({ intercept: (text) => (fault !== undefined && text.trim().startsWith("INSERT INTO cooldown") ? { when: "before", error: fault } : undefined) }, ({ act, session: own, browser, journal }) =>
           Effect.gen(function* () {
+            yield* browser.publish([joining("of a worker", "worker")]);
             browser.during.before = (method) => (method === "findInPage" || method === "readInPage" ? browser.publish([{ ...answeredWith(429, { "retry-after": "120" }), sessionId }]) : Effect.void);
             fault = noRoom();
             const refused = brief(yield* told(act(input)));
@@ -1366,7 +1373,7 @@ describe("a website that asks for a wait", () => {
     const seen = await run(
       at({ intercept: (text) => (!isKept && text.trim().startsWith("INSERT INTO cooldown") ? { when: "before", error: noRoom() } : undefined) }, ({ runner, chain, session: own, browser, journal }) =>
         Effect.gen(function* () {
-          const late = runner({ chain: { ...chain, dispatch: (action, mark) => Effect.tap(chain.dispatch(action, mark), () => browser.publish([answeredWith(429, { "retry-after": "120" })])) } });
+          const late = yield* runner({ chain: { ...chain, dispatch: (action, mark) => Effect.tap(chain.dispatch(action, mark), () => browser.publish([answeredWith(429, { "retry-after": "120" })])) } });
           const first = yield* late(changing.press(own));
           return { first: brief(first), next: first.next.kind, cools: (yield* Effect.result(journal.cooled(session.account, fixture)))._tag };
         }),
@@ -1464,14 +1471,14 @@ describe("a look at the page", () => {
         let fault: Error | undefined;
         return yield* at({ intercept: (text) => (fault !== undefined && text.trim().startsWith("SELECT id FROM author_session") ? { when: "before", error: fault } : undefined) }, ({ act, runner, chain, session: own, browser, opens }) =>
           Effect.gen(function* () {
-            const denied = runner({ allows: () => Effect.succeed(false) });
-            const never = runner({ session: "never" });
+            const denied = yield* runner({ allows: () => Effect.succeed(false) });
+            const never = yield* ready(browser, runner({ session: "never" }));
             fault = noRoom();
             const failed = yield* Effect.forEach([snapshot, waiting], (input) => told(act(input)));
             fault = undefined;
             yield* chain.end("page_click", own);
             const refused = yield* Effect.forEach([act(snapshot), act(waiting), never(snapshot), denied(snapshot), denied(waiting)], told);
-            return { failed: failed.map(brief), refused: refused.map(brief), next: refused[0]?.next, opens: opens(), calls: browser.calls };
+            return { failed: failed.map(brief), refused: refused.map(brief), next: refused[0]?.next, opens: opens(), calls: [...browser.calls] };
           }),
         );
       }),
@@ -1486,7 +1493,7 @@ describe("a look at the page", () => {
         at({}, ({ act, browser, captures }) =>
           Effect.gen(function* () {
             const looks = ["readInPage", "findInPage"];
-            browser.during.before = (method) => (method === "Network.enable" && browser.calls.filter((name) => name === method).length === 2 ? Effect.asVoid(Effect.orDie(captures.erase(owner))) : Effect.void);
+            browser.during.before = (method) => (isLastCheck(browser, method) ? Effect.asVoid(Effect.orDie(captures.erase(owner))) : Effect.void);
             const deleted = brief(yield* told(act(input)));
             const read = browser.calls.filter((method) => looks.includes(method)).length;
             browser.during.before = (method) => Effect.sync(() => void (looks.includes(method) ? (browser.page.origin = "https://other.example") : undefined));
@@ -1537,7 +1544,7 @@ describe("a look at the page", () => {
                 if (sizes.length === 8) page.page.matches = 1;
                 yield* page.publish(flood);
               });
-        const looked = yield* seated({ ...page.tab, generation }, { root: place() }, ({ runner }) => runner()({ action: "wait", upTo: 30_000, target: { selector: "#late" } }));
+        const looked = yield* seated({ ...page.tab, generation }, { root: place() }, ({ runner }) => Effect.flatMap(runner(), (act) => act({ action: "wait", upTo: 30_000, target: { selector: "#late" } })));
         return { looked: brief(looked), looks: sizes.length, most: Math.max(...sizes) };
       }),
     );
