@@ -5,6 +5,7 @@ import { scratch } from "../harness.ts";
 import { grantOver } from "../platform-engine.ts";
 import { joinedIn, until } from "../registered-accounts.ts";
 import { withStoredEvents } from "../stored-event.ts";
+import { countingDirectWrites } from "./direct-writes.ts";
 import { closeRoutes, raw } from "./harness.ts";
 import { levelled, otherOwner, servedAt } from "./served.ts";
 import { owner } from "./sign-in.ts";
@@ -60,6 +61,7 @@ describe("a stored answer whose client does not read", () => {
     ["the registration is removed", async ({ engine, id }: Unread) => expect(await engine.action("client remove", { registration: id })).not.toHaveProperty("unconfirmed")],
     ["the owner of the private network changes", async ({ engine }: Unread) => void (await engine.rebind(otherOwner))],
     ["the account is paused", async ({ engine, account }: Unread) => expect(await engine.action("account pause", { account })).toEqual({ account, state: "paused" })],
+    ["it loses its right to the account", async ({ engine, id, account }: Unread) => expect(await grantOver(engine.target, levelled(id, "none"), [account])).not.toHaveProperty("unconfirmed")],
     ["its access token is revoked", async ({ engine, id, access }: Unread) => expect((await engine.revoke(id, access)).status).toBe(200)],
     ["its refresh token is revoked, which ends the whole sign-in", async ({ engine, id, refresh }: Unread) => expect((await engine.revoke(id, refresh)).status).toBe(200)],
   ])("is cut when %s", async (_, change) => {
@@ -69,6 +71,24 @@ describe("a stored answer whose client does not read", () => {
     client.socket.resume();
     await client.until(({ closed }) => closed);
     expect({ status: await client.status(), whole: client.state.text.length > length }).toEqual({ status: 200, whole: false });
+  }, 60_000);
+
+  test.each([
+    ["its access token", ({ access }: Unread) => access],
+    ["its refresh token", ({ refresh }: Unread) => refresh],
+  ])("leaves with no further byte once the revocation of %s has answered", async (_, tokenOf) => {
+    const { waits, mark, restore } = countingDirectWrites();
+    try {
+      const asked = await unread();
+      await until(async () => waits());
+      const status = (await asked.engine.revoke(asked.id, tokenOf(asked))).status;
+      const leftSince = mark();
+      asked.client.socket.resume();
+      await asked.client.until(({ closed }) => closed);
+      expect({ status, left: leftSince() }).toEqual({ status: 200, left: 0 });
+    } finally {
+      restore();
+    }
   }, 60_000);
 
   test("goes on when the older access token of the same sign-in is revoked", async () => {
