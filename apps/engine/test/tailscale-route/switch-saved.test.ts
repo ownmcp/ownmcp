@@ -79,7 +79,7 @@ describe.skipIf(!sealable)("a switch-off that cannot be saved", () => {
     unsealed();
     await run(["mkfifo", staged]);
     if (saveEvery === "1 second") await Bun.sleep(1_500);
-    const inTime = await endsInTime(engine.stop);
+    const inTime = await endsInTime(engine.stopAlone);
     const saved = savedOn(root);
     const written: unknown = JSON.parse(await readFile(staged, "utf8"));
     expect({ state, inTime, saved, written }).toEqual({ state: "off_unsaved", inTime: true, saved: true, written: expect.objectContaining({ on: false }) });
