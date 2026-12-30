@@ -144,6 +144,42 @@ describe("what a bridge writes", () => {
     expect(sent).toBe(1);
   });
 
+  const cutOff = () => {
+    let isFirst = true;
+    const body = new ReadableStream<Uint8Array>({ pull: (controller) => (isFirst ? ((isFirst = false), controller.enqueue(new TextEncoder().encode('{"id":'))) : controller.error(new Error("The connection was cut."))) });
+    return new Response(body, { status: 200 });
+  };
+  const brokenAnswers = [
+    ["500", () => new Response("", { status: 500 })],
+    ["502", () => new Response("", { status: 502 })],
+    ["503", () => new Response("", { status: 503 })],
+    ["half an answer", cutOff],
+  ] as const;
+
+  test.each(brokenAnswers)("stays without a known end when the service answers with %s", async (_, answered) => {
+    let sent = 0;
+    const breaking: Parameters<typeof chatPort>[1] = (inner) => ({ ...inner, fetch: (input, init) => (String(input).endsWith("/send") ? ((sent += 1), Promise.resolve(answered())) : inner.fetch(input, init)) });
+    const answer = await overChat((host) => writing(host, "post", post), breaking);
+    expect({ failure: Result.isFailure(answer) && answer.failure._tag, sent }).toEqual({ failure: "ReplyLost", sent: 1 });
+  });
+
+  test.each(brokenAnswers)("stays without a known end when the service answers with %s and the bridge reports it as a refusal, like a failed read", async (_, answered) => {
+    let sent = 0;
+    const away = new ChatError.PlatformUnavailable({ retry: "retry" });
+    const careless = ({ id }: { readonly id: WriteRequestId }) =>
+      Effect.tryPromise(async () => {
+        sent += 1;
+        const response = answered();
+        if (!response.ok) throw new Error(String(response.status));
+        await response.json();
+      }).pipe(
+        Effect.as<WriteOutcome>({ _tag: "Submitted", request: id }),
+        Effect.catch(() => Effect.succeed<WriteOutcome>({ _tag: "Rejected", request: id, reason: away })),
+      );
+    const answer = await over({ post: careless }, (host) => writing(host, "post", post));
+    expect({ failure: Result.isFailure(answer) && answer.failure._tag, sent }).toEqual({ failure: "ReplyLost", sent: 1 });
+  });
+
   test.each([
     ["answers nothing", () => undefined as never],
     ["throws", () => { throw new Error("broken"); }],
