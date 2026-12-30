@@ -12,6 +12,7 @@ import { volumeGrowth } from "./storage-authority.ts";
 import { type Migrations, migrationsTable, open, opened } from "./store.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, type Provided, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { baseSet, chainSet, directSet, foldedHits, history, idsOf, nextSet } from "./test/migration-sets.ts";
+import { logOf } from "./test/mirror-support.ts";
 import { fillingGrowth, fixedGrowth, limitedVolumes, onVolume, scratch } from "./test/support.ts";
 
 const refs = [
@@ -102,6 +103,17 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
       }
       expect(results).toEqual({ next: { marker: true, history: idsOf(nextSet) }, chain: { marker: true, history: idsOf(chainSet()) }, direct: { marker: true, history: idsOf(directSet) } });
       expect(await digested(copies["chain"] ?? "", chainSet())).toBe(await digested(copies["direct"] ?? "", directSet));
+    });
+  });
+
+  test("a migration keeps the generation of the log, its number and the number of each row", async () => {
+    await scratch(async (root) => {
+      await seed(root);
+      const numbers = (handles: Handles) => handles.borrow("a", ({ read }) => Effect.all({ log: logOf(read), rows: read`SELECT id, seq FROM entity ORDER BY id` }));
+      const before = await migrating(root, baseSet, (handles) => Effect.andThen(handles.borrow("a", ({ mirror }) => mirror.put(observation("later", "a second change"))), numbers(handles)));
+      const after = await migrating(root, chainSet(), (handles, migrator) => Effect.andThen(migrator.migrate("a", "g1"), numbers(handles)));
+      const kept = { log: { generation: 1, sequence: 2 }, rows: [{ id: "later", seq: 2 }, { id: "marker-a-g1", seq: 1 }] };
+      expect({ before, after }).toEqual({ before: kept, after: kept });
     });
   });
 
