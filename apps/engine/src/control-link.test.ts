@@ -168,6 +168,17 @@ describe("the shim's side of the control link", () => {
     expect({ stopped, taken: client.taken, windows: windows.length }).toEqual({ stopped: reason, taken: [4_096], windows: 0 });
   });
 
+  test("leaves the control link open after a stop, so that only the end of its process closes it", async () => {
+    const { control } = shimOver(heldClient());
+    await control.say(controlTags.stop);
+    await settled();
+    const next = control.say(controlTags.marker, 1).then(
+      () => "open",
+      () => "closed",
+    );
+    expect(await next).toBe("open");
+  });
+
   test("tells the native writer of a stop while a piece is under way", async () => {
     let seen: AbortSignal | undefined;
     const output = fencedOutput((_, stopped) => {
