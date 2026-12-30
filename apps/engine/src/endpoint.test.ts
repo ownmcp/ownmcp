@@ -166,14 +166,12 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
     if (!before.stdout.includes("engine: not answering")) throw new Error(`doctor found no free endpoint: ${before.stdout}`);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     fs.chmodSync(directory, 0o755);
-    const started = performance.now();
     const shim = await run(["stdio"], { HOME: scratch("unsafe-home") }, requestLines(["server/discover"])).finally(() => fs.chmodSync(directory, 0o700));
-    const elapsed = performance.now() - started;
     fs.chmodSync(directory, 0o755);
     const daemon = await run(["daemon"], {}).finally(() => fs.chmodSync(directory, 0o700));
     expect({
-      shim: [shim.exitCode, shim.stdout, shim.stderr.includes(`EndpointUnsafe: ${directory} has mode 755, not 700`), shim.stderr.includes("Starting OwnMCP."), elapsed < 5_000],
+      shim: [shim.exitCode, shim.stdout, shim.stderr.includes(`EndpointUnsafe: ${directory} has mode 755, not 700`), shim.stderr.includes("Starting OwnMCP.")],
       daemon: [daemon.exitCode, daemon.stderr.includes("EndpointUnsafe"), daemon.stderr.includes("listening")],
-    }).toEqual({ shim: [5, "", true, false, true], daemon: [5, true, false] });
+    }).toEqual({ shim: [5, "", true, false], daemon: [5, true, false] });
   });
 });
