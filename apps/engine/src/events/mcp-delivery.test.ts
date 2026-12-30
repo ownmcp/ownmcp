@@ -229,6 +229,24 @@ describe("the updates of a listen", () => {
     expect(seen).toEqual({ early: false, leaves: true, taken: false, done: true, names: [] });
   });
 
+  test("on two accounts leave each by itself, so a pause of the second waits for its own alone", async () => {
+    const seen = await following(({ listen, change, handed }) =>
+      Effect.gen(function* () {
+        const { take } = yield* listen("1", [uri, otherUri]);
+        const pause = yield* change(paused("b"));
+        const early = pause.isDone();
+        const second = take(otherUri, 900);
+        handed(900);
+        yield* settled;
+        const isDone = pause.isDone();
+        const first = take(uri, 1_800);
+        if (!isDone) yield* TestClock.adjust(confirmWithin);
+        return { early, second, isDone, names: yield* pause.names, first };
+      }),
+    );
+    expect(seen).toEqual({ early: false, second: true, isDone: true, names: [], first: true });
+  });
+
   test("are not sent when the right ends between the check of the listen and the publication", async () => {
     const seen = await following(({ listen, change, duringCheck, close, published }) =>
       Effect.gen(function* () {
