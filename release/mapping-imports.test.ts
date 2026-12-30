@@ -18,6 +18,7 @@ const unknown = has("bridge.mjs", computed, "1:31");
 
 const forms = {
   "import() of a computed name": ["await import(name);", "2:7"],
+  "require() of a computed name": ["require(name);", "2:1"],
   "import of a package that Bun replaces": ['import "undici";', "2:1"],
   Worker: ["new Worker(name);", "2:5"],
   eval: ["eval(name);", "2:1"],
