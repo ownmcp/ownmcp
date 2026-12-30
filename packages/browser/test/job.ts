@@ -1,5 +1,24 @@
+import { dlopen, FFIType as T, ptr } from "bun:ffi";
 import { tmpdir } from "node:os";
 import path from "node:path";
+
+const kernel = dlopen("kernel32.dll", {
+  CloseHandle: { args: [T.u64], returns: T.i32 },
+  CreatePipe: { args: [T.ptr, T.ptr, T.ptr, T.u32], returns: T.i32 },
+  PeekNamedPipe: { args: [T.u64, T.ptr, T.u32, T.ptr, T.ptr, T.ptr], returns: T.i32 },
+}).symbols;
+
+export const inheritablePipe = () => {
+  const ends = new BigUint64Array(2);
+  const security = BigUint64Array.of(24n, 0n, 1n);
+  if (!kernel.CreatePipe(ptr(ends), ptr(ends, 8), ptr(security), 0)) throw new Error("CreatePipe failed");
+  const [reader = 0n, writer = 0n] = ends;
+  return {
+    hasWriter: () => kernel.PeekNamedPipe(reader, null, 0, null, null, null) !== 0,
+    closeWriter: () => kernel.CloseHandle(writer),
+    closeReader: () => kernel.CloseHandle(reader),
+  };
+};
 
 export const owned = async (args: ReadonlyArray<string>, directory = tmpdir()) => {
   const { launchInJob } = await import("../job.ts");
