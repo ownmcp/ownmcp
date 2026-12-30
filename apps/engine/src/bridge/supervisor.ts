@@ -72,6 +72,8 @@ const endOf = (worker: WorkerProcess, ready: Deferred.Deferred<void, WorkerFaile
     }
   });
 
+const exitOf = ({ exited, kill }: WorkerProcess): Effect.Effect<WorkerEnd> => exited.pipe(Effect.andThen(kill), Effect.andThen(Effect.sleep(Duration.millis(standard.drainMillis))), Effect.as("exited"));
+
 const started = (options: WorkerOptions) =>
   Effect.gen(function* () {
     const limits: WorkerLimits = { ...standard, ...options.limits };
@@ -82,14 +84,13 @@ const started = (options: WorkerOptions) =>
     const ended = yield* Deferred.make<WorkerEnd>();
     yield* Effect.forkScoped(
       Effect.gen(function* () {
-        const end = yield* endOf(worker, ready);
+        const end = yield* Effect.raceFirst(endOf(worker, ready), exitOf(worker));
         yield* worker.kill;
         yield* worker.exited;
         yield* Deferred.fail(ready, failed(end));
         yield* Deferred.succeed(ended, end);
       }),
     );
-    yield* Effect.forkScoped(Effect.andThen(worker.exited, worker.kill));
     yield* Effect.forkScoped(Effect.ignore(Effect.forEach(startFrames(options, library, limits), worker.write, { discard: true })));
     yield* Effect.timeoutOrElse(Deferred.await(ready), { duration: Duration.millis(limits.readyMillis), orElse: () => Effect.fail(failed("too late")) });
     yield* Effect.addFinalizer(() =>
