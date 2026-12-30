@@ -237,7 +237,7 @@ describe("an operation that the bridge cannot run", () => {
   test.each(cases)("%s, so it ends as refused and reaches nothing", async (_, declared, read, asked, write, written) => {
     let reached = 0;
     const run = () => Effect.sync(() => ((reached += 1), undefined as never));
-    const connection: Partial<Connection> = { history: run, post: run, download: () => Stream.fromEffect(run()), operations: { list_rooms: { effect: "read", run }, list_people: { effect: "read", run }, leave_room: { effect: "write", run } } };
+    const connection: Partial<Connection> = { history: run, post: run, download: run, operations: { list_rooms: { effect: "read", run }, list_people: { effect: "read", run }, leave_room: { effect: "write", run } } };
     const [reads, writes] = await over(connection, (host) => Effect.all([reading(host, read, asked), writing(host, write, written)]), declared);
     expect(Result.isFailure(reads) && reads.failure).toMatchObject({ _tag: "ProofFailed", failure: { _tag: "Rejected", error: "RequestDenied" } });
     expect(Result.isFailure(writes) && writes.failure).toMatchObject({ _tag: "Rejected", error: "RequestDenied" });
