@@ -827,6 +827,11 @@ describe("which change is newer", () => {
     expect(outcome).toEqual(cases.map(([name, , verdict, row]) => [name, verdict, row]));
   });
 
+  test("a contradiction of the present revision keeps its body in the log after the entity came back", async () => {
+    const writes = [says("e1", "one", { at: 1, revision: revised(1) }), says("e2", null, { at: 2, revision: revised(2) }), says("e3", '{"a":3}', { at: 3, revision: revised(3) }), says("e4", '{"a":4}', { at: 4, revision: revised(3) })];
+    expect(await after(...writes)).toEqual({ verdicts: ["applied", "applied", "applied", "kept"], row: '{"a":3} at 3 in conflict', last: '4 stream/e4 kept m1 {"a":4}' });
+  });
+
   test("a page lifts the marker of an occurrence only when its read began after it", async () => {
     const gone = [says("o1", "one", { at: 10 }), says("o2", null, { at: 20 })];
     expect([await after(...gone, page(20, "page")), await after(...gone, page(21, "page"))]).toMatchObject([

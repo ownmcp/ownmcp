@@ -235,7 +235,7 @@ export const makeCommit = <Row extends Known>(sql: SqlClient.SqlClient, numbers:
       } else if (outcome === "same" && known?.sourceRevision === null && revision !== undefined) yield* traced(source, change, revision, known.revision);
       if (outcome === "contradicted" && row !== undefined) yield* rows.contradicted(row);
       if (occurrence !== undefined) {
-        const gone = change.removed || (projection === "kept" && known !== undefined && known.clearedAt !== null);
+        const gone = change.removed || (projection === "kept" && outcome !== "contradicted" && known !== undefined && known.clearedAt !== null);
         yield* sql`INSERT INTO change_occurrence (seq, source, occurrence, arrived_at, kind, id, removed, body, digest, projection)
           VALUES (${taken}, ${source}, ${occurrence}, ${change.arrivedAt}, ${kind}, ${id}, ${change.removed ? 1 : 0}, ${gone ? null : change.body}, ${gone ? null : (change.digest ?? null)}, ${projection})`;
       }
