@@ -1,0 +1,11 @@
+{
+  "format": "ownmcp.bridge-cases",
+  "version": 1,
+  "platform": "LinkedIn",
+  "sources": {},
+  "cases": [],
+  "existing": [
+    { "differs": "It runs in the browser of the person, as a recipe.", "recipe": "fixtures/site/recipe", "case": "whoami/signed-in" },
+    { "differs": "It has pages and no live events.", "recipe": "fixtures/site/recipe", "case": "list_conversations/full-sequence" }
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "format": "ownmcp.bridge-cases",
+  "version": 1,
+  "platform": "X",
+  "sources": { "X Developer Platform": "read on 2026-12-29" },
+  "sample": {
+    "self": "1700000000000000001",
+    "person": "1700000000000000002",
+    "other": "1700000000000000003",
+    "chat": "1700000000000000001:1700000000000000002",
+    "one": { "id": "1800000000000000101", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "1800000000000000106", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "1800000000000000111", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "1800000000000000116", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "1800000000000000121", "at": "2026-12-01T10:20:00.000Z" }
+  },
+  "cases": [
+    {
+      "id": "pin-unlocks-the-session",
+      "rule": "If a session needs a new sign-in or a PIN, the bridge reports `signed_out` or `locked`, and the engine asks the person.",
+      "differs": "An encrypted chat needs a PIN on this device.",
+      "self": "1700000000000000001",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "SessionEnded", "why": "locked" } },
+        { "event": { "_tag": "Health", "state": "locked" } },
+        { "engine": { "_tag": "SignIn" } },
+        { "service": { "_tag": "SecretAsked", "secret": "PIN", "accepts": "4711", "unlocks": true } },
+        { "step": { "_tag": "Unlock", "fields": [{ "name": "PIN", "secret": true }] } },
+        { "engine": { "_tag": "Answer", "fields": { "PIN": "0000" } } },
+        { "step": { "_tag": "Unlock", "fields": [{ "name": "PIN", "secret": true }], "refused": true } },
+        { "engine": { "_tag": "Answer", "fields": { "PIN": "4711" } } },
+        { "service": { "_tag": "SignedIn", "space": "x", "who": "1700000000000000001", "token": "token-1" } },
+        { "answer": { "authority": "x", "subject": "1700000000000000001" } },
+        { "engine": { "_tag": "Connect" } }
+      ]
+    },
+    {
+      "id": "keys-only-with-the-pin",
+      "rule": "A message that expires, that a person can open once, or that the bridge cannot show has its id, its thread and its time, and no text, preview or file.",
+      "differs": "Its keys come back only with that PIN.",
+      "self": "1700000000000000001",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        {
+          "service": {
+            "_tag": "HistoryHeld",
+            "chat": "1700000000000000001:1700000000000000002",
+            "messages": [
+              { "chat": "1700000000000000001:1700000000000000002", "id": "1800000000000000002", "at": "2026-12-01T10:05:00.000Z", "from": "1700000000000000001", "mine": true, "text": "The key is under the pot", "hides": "pin" },
+              { "chat": "1700000000000000001:1700000000000000002", "id": "1800000000000000001", "at": "2026-12-01T10:00:00.000Z", "from": "1700000000000000002", "mine": false, "text": "Where is the garden key?", "hides": "pin" }
+            ]
+          }
+        },
+        { "engine": { "_tag": "History", "id": "history-1", "chat": "1700000000000000001:1700000000000000002", "limit": 50 } },
+        {
+          "answer": {
+            "_tag": "Page",
+            "rows": [
+              { "id": "1800000000000000002", "thread": "1700000000000000001:1700000000000000002", "timestamp": "2026-12-01T10:05:00.000Z", "contentState": "withheld" },
+              { "id": "1800000000000000001", "thread": "1700000000000000001:1700000000000000002", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "withheld" }
+            ],
+            "reached": true,
+            "more": "no"
+          }
+        },
+        { "service": { "_tag": "SessionEnded", "why": "locked" } },
+        { "event": { "_tag": "Health", "state": "locked" } },
+        { "engine": { "_tag": "SignIn" } },
+        { "service": { "_tag": "SecretAsked", "secret": "PIN", "accepts": "4711", "unlocks": true } },
+        { "step": { "_tag": "Unlock", "fields": [{ "name": "PIN", "secret": true }] } },
+        { "engine": { "_tag": "Answer", "fields": { "PIN": "4711" } } },
+        { "service": { "_tag": "SignedIn", "space": "x", "who": "1700000000000000001", "token": "token-1" } },
+        { "answer": { "authority": "x", "subject": "1700000000000000001" } },
+        { "engine": { "_tag": "Connect" } },
+        { "engine": { "_tag": "History", "id": "history-2", "chat": "1700000000000000001:1700000000000000002", "limit": 50 } },
+        {
+          "answer": {
+            "_tag": "Page",
+            "rows": [
+              { "id": "1800000000000000002", "thread": "1700000000000000001:1700000000000000002", "timestamp": "2026-12-01T10:05:00.000Z", "contentState": "normal", "author": { "id": "1700000000000000001", "isSelf": true }, "text": "The key is under the pot", "mentions": [], "attachments": [] },
+              { "id": "1800000000000000001", "thread": "1700000000000000001:1700000000000000002", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "1700000000000000002", "isSelf": false }, "text": "Where is the garden key?", "mentions": [], "attachments": [] }
+            ],
+            "reached": true,
+            "more": "no"
+          }
+        }
+      ]
+    }
+  ]
+}

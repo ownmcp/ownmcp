@@ -1,0 +1,162 @@
+{
+  "format": "ownmcp.bridge-cases",
+  "version": 1,
+  "platform": "LINE",
+  "sources": { "@evex-dev/linejs": "3.6.12", "LINE Help Center": "read on 2026-12-29", "LINE Developers": "read on 2026-12-30", "beeper-line": "8391c3b9485200676f18091bc370bac4eaf01185" },
+  "sample": {
+    "self": "u00000000000000000000000000000001",
+    "person": "u00000000000000000000000000000002",
+    "other": "u00000000000000000000000000000003",
+    "chat": "c00000000000000000000000000000001",
+    "one": { "id": "500000000000000101", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "500000000000000106", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "500000000000000111", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "500000000000000116", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "500000000000000121", "at": "2026-12-01T10:20:00.000Z" }
+  },
+  "cases": [
+    {
+      "id": "code-then-pin",
+      "rule": "`Display` has a code to scan or a text to type.",
+      "differs": "After the code, the person types a PIN on the phone.",
+      "self": "u00000000000000000000000000000001",
+      "starts": "signed out",
+      "changeKinds": [],
+      "steps": [
+        { "engine": { "_tag": "SignIn" } },
+        { "service": { "_tag": "CodeShown", "scan": "https://line.invented.example/link/1" } },
+        { "step": { "_tag": "Display", "code": { "qr": "https://line.invented.example/link/1" } } },
+        { "service": { "_tag": "CodeShown", "type": "482913" } },
+        { "step": { "_tag": "Display", "code": { "text": "482913" } } },
+        { "service": { "_tag": "SignedIn", "space": "line", "who": "u00000000000000000000000000000001", "name": "Ada Example", "token": "token-1" } },
+        { "answer": { "authority": "line", "subject": "u00000000000000000000000000000001", "displayName": "Ada Example" } }
+      ]
+    },
+    {
+      "id": "second-session-replaces",
+      "rule": "Another device has taken the place of this one.",
+      "differs": "A second desktop session can end this one.",
+      "self": "u00000000000000000000000000000001",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [{ "service": { "_tag": "SessionEnded", "why": "replaced" } }, { "event": { "_tag": "Health", "state": "replaced" } }]
+    },
+    {
+      "id": "token-renewed",
+      "rule": "A bridge that renews a token saves a mark before the request, and the new token together with the removed mark after it.",
+      "differs": "The access token changes.",
+      "self": "u00000000000000000000000000000001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "given" } },
+        { "engine": { "_tag": "Restart" } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "c00000000000000000000000000000001", "id": "500000000000000001", "at": "2026-12-01T10:00:00.000Z", "from": "u00000000000000000000000000000002", "mine": false, "text": "Read with the new token" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "500000000000000001", "thread": "c00000000000000000000000000000001", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "u00000000000000000000000000000002", "isSelf": false }, "text": "Read with the new token", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        },
+        { "engine": { "_tag": "Count", "of": "renewals" } },
+        { "answer": 1 }
+      ]
+    },
+    {
+      "id": "token-renewal-without-an-answer",
+      "rule": "If it finds a mark at its start, it checks the saved session first and does not repeat the renewal.",
+      "differs": "The access token changes.",
+      "self": "u00000000000000000000000000000001",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [{ "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "lost" } }, { "engine": { "_tag": "Restart" } }, { "engine": { "_tag": "Count", "of": "renewals" } }, { "answer": 1 }]
+    },
+    {
+      "id": "no-key-for-old-messages",
+      "rule": "A message that expires, that a person can open once, or that the bridge cannot show has its id, its thread and its time, and no text, preview or file.",
+      "differs": "A new device has no key for some old messages.",
+      "self": "u00000000000000000000000000000001",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        {
+          "service": {
+            "_tag": "HistoryHeld",
+            "chat": "u00000000000000000000000000000002",
+            "messages": [
+              { "chat": "u00000000000000000000000000000002", "id": "500000000000000013", "at": "2026-11-03T08:00:00.000Z", "from": "u00000000000000000000000000000002", "mine": false, "text": "This one has its key" },
+              { "chat": "u00000000000000000000000000000002", "id": "500000000000000012", "at": "2026-11-02T08:00:00.000Z", "from": "u00000000000000000000000000000001", "mine": true, "hides": "key" },
+              { "chat": "u00000000000000000000000000000002", "id": "500000000000000011", "at": "2026-11-01T08:00:00.000Z", "from": "u00000000000000000000000000000002", "mine": false, "hides": "key" }
+            ]
+          }
+        },
+        { "engine": { "_tag": "History", "id": "history-1", "chat": "u00000000000000000000000000000002", "limit": 50 } },
+        {
+          "answer": {
+            "_tag": "Page",
+            "rows": [
+              { "id": "500000000000000013", "thread": "u00000000000000000000000000000002", "timestamp": "2026-11-03T08:00:00.000Z", "contentState": "normal", "author": { "id": "u00000000000000000000000000000002", "isSelf": false }, "text": "This one has its key", "mentions": [], "attachments": [] },
+              { "id": "500000000000000012", "thread": "u00000000000000000000000000000002", "timestamp": "2026-11-02T08:00:00.000Z", "contentState": "withheld" },
+              { "id": "500000000000000011", "thread": "u00000000000000000000000000000002", "timestamp": "2026-11-01T08:00:00.000Z", "contentState": "withheld" }
+            ],
+            "reached": true,
+            "more": "no"
+          }
+        }
+      ]
+    },
+    {
+      "id": "receipt-for-all-before",
+      "rule": "With `upTo` the state holds for all earlier messages of the thread too.",
+      "differs": "A receipt holds for all earlier messages.",
+      "self": "u00000000000000000000000000000001",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "Receipt", "chat": "u00000000000000000000000000000002", "id": "500000000000000031", "who": "u00000000000000000000000000000002", "state": "read", "at": "2026-12-01T10:00:00.000Z", "andBefore": true } },
+        { "event": { "_tag": "PostUpdated", "update": { "thread": "u00000000000000000000000000000002", "messageId": "500000000000000031", "upTo": true, "state": "read", "recipient": "u00000000000000000000000000000002", "timestamp": "2026-12-01T10:00:00.000Z" } } }
+      ]
+    },
+    {
+      "id": "repeated-after-an-absence",
+      "rule": "`checkpoint` names a place from which the provider can repeat everything after it.",
+      "self": "u00000000000000000000000000000001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "place": "1001", "message": { "chat": "c00000000000000000000000000000001", "id": "500000000000000061", "at": "2026-12-01T10:00:00.000Z", "from": "u00000000000000000000000000000002", "mine": false, "text": "Before the connection ended" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": {
+              "id": "500000000000000061",
+              "thread": "c00000000000000000000000000000001",
+              "timestamp": "2026-12-01T10:00:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "u00000000000000000000000000000002", "isSelf": false },
+              "text": "Before the connection ended",
+              "mentions": [],
+              "attachments": []
+            }
+          },
+          "source": "live",
+          "repeatable": true
+        },
+        { "service": { "_tag": "ConnectionLost" } },
+        { "event": { "_tag": "Health", "state": "disconnected" } },
+        { "service": { "_tag": "MessageSent", "place": "1002", "message": { "chat": "c00000000000000000000000000000001", "id": "500000000000000062", "at": "2026-12-01T10:05:00.000Z", "from": "u00000000000000000000000000000002", "mine": false, "text": "Sent during the absence" } } },
+        { "service": { "_tag": "ConnectionBack" } },
+        { "event": { "_tag": "Health", "state": "ready" } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "500000000000000062", "thread": "c00000000000000000000000000000001", "timestamp": "2026-12-01T10:05:00.000Z", "contentState": "normal", "author": { "id": "u00000000000000000000000000000002", "isSelf": false }, "text": "Sent during the absence", "mentions": [], "attachments": [] }
+          },
+          "source": "repair",
+          "repeatable": true
+        }
+      ]
+    }
+  ]
+}

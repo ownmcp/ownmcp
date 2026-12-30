@@ -10,7 +10,7 @@ import { Result } from 'effect';
 import { Schema } from 'effect';
 
 // @public (undocumented)
-export const checkClaims: (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>, input: Claims, now: number) => Effect.Effect<{
+export const checkClaims: (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>, claims: Claims, now: number) => Effect.Effect<{
     entries: ClaimVerdict[];
     uncovered: string[];
 }, never, never>;
@@ -58,6 +58,16 @@ export const Claims: Schema.Struct<{
 export type Claims = typeof Claims.Type;
 
 // @public (undocumented)
+export interface ClaimScope {
+    // (undocumented)
+    readonly command: string;
+    // (undocumented)
+    readonly owner: string;
+    // (undocumented)
+    readonly revisions?: ReadonlyMap<string, string>;
+}
+
+// @public (undocumented)
 export const claimsFormat = "ownmcp.evidence";
 
 // @public (undocumented)
@@ -76,6 +86,25 @@ export interface ClaimVerdict {
     // (undocumented)
     readonly state: "current" | "expired" | "failed";
 }
+
+// @public (undocumented)
+export interface HeldCase {
+    // (undocumented)
+    readonly expectation: Json;
+    // (undocumented)
+    readonly passed: boolean;
+    // (undocumented)
+    readonly value: Json;
+}
+
+// @public (undocumented)
+export const heldCases: (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>) => Effect.Effect<ReadonlyMap<string, HeldCase>>;
+
+// @public (undocumented)
+export const judgeClaims: (cases: ReadonlyMap<string, HeldCase>, input: Claims, now: number, input2: ClaimScope) => Effect.Effect<{
+    entries: ClaimVerdict[];
+    uncovered: string[];
+}, never, never>;
 
 // @public (undocumented)
 export const validateClaims: (bytes: Uint8Array) => Result.Result<Claims, Refusals>;

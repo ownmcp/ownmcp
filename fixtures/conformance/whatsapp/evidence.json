@@ -1,0 +1,465 @@
+{
+  "format": "ownmcp.evidence",
+  "version": 1,
+  "entries": [
+    {
+      "id": "whatsapp-code-replaced-twice",
+      "suite": "cases.json",
+      "case": "code-replaced-twice",
+      "caseSha256": "59241577df6fd52737db77c775e13bf095e94542fce093eb0a89381621e3ddf9",
+      "expectation": {
+        "basis": "A new offer replaces the one before it, and that one ends with `replaced`.",
+        "sha256": "55e66e5f750979784a89113945f8aac942d9f5e49f48d1944c2392e5cf663ee3"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "the event qr and PairingQrCode: code, timeout",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-history-in-pushed-parts",
+      "suite": "cases.json",
+      "case": "history-in-pushed-parts",
+      "caseSha256": "d4221e70370913f96a8d0a6e68177469370f00ce6c42d99dab72d43e9eebc1c1",
+      "expectation": {
+        "basis": "Messages that a provider sends after a new link have no request.",
+        "sha256": "43bc06808dbb35377dad4820f7b026378f2c418bf55fc541b4bd07965aca98d2"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "the event history_sync: chunkOrder, progress",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-older-messages-on-request",
+      "suite": "cases.json",
+      "case": "older-messages-on-request",
+      "caseSha256": "d99cf40bf51dc3618f959485de20c61a87c394767e12bc6ed07f39fc515d867f",
+      "expectation": {
+        "basis": "`history` answers with a `Page`, or with `Pending` if the rows come later as events.",
+        "sha256": "03131ea5728d39919e8d64be61d72de7181c98680787190af950cf8715bf7871"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "fetchMessageHistory, and peerDataRequestSessionId of the event history_sync",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-phone-id-and-hidden-id",
+      "suite": "cases.json",
+      "case": "phone-id-and-hidden-id",
+      "caseSha256": "847b5ada54d2a0a085b51cdac50cd3e2293a4e007741694d560b5371904feffd",
+      "expectation": {
+        "basis": "`AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.",
+        "sha256": "9587d4db9a034830edf6dc7e0396842b75aa60d266e8cda295476244c5430890"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "LidPnMappingEntry: lid, phone_number, and MessageSource: sender_alt",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-own-chat-under-both-ids",
+      "suite": "cases.json",
+      "case": "own-chat-under-both-ids",
+      "caseSha256": "d9768107c6ad59d687d37fa482c3a68e083e5f207b4bb9f37593d2ed1e6b9a83",
+      "expectation": {
+        "basis": "`AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.",
+        "sha256": "eb9b519aa87c109774075e7ee5ce9b30c77c1ac36bea9b89242f082f85f8a482"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "the event pair_success: id, lid",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-confirmed-before-saved",
+      "suite": "cases.json",
+      "case": "confirmed-before-saved",
+      "caseSha256": "b564aa563025980ec30e05235d5edbc553304bdb80db4ad37799a3dcdfe0f1f4",
+      "expectation": {
+        "basis": "A bridge without such a place declares `acknowledged_early` and sends no checkpoint.",
+        "sha256": "964f1444c762cf0b0836ef15484081c24f19dce08d458bd2bc879bdb8cb991ea"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "baileys@6.7.24/lib/Socket/messages-recv.js"
+      },
+      "assertions": [
+        {
+          "provider": "baileys",
+          "surface": "lib/Socket/messages-recv.js",
+          "sourceRevision": "6.7.24",
+          "field": "handleMessage: sendReceipt before upsertMessage",
+          "readAt": "2026-12-30T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-file-from-a-named-host",
+      "suite": "cases.json",
+      "case": "file-from-a-named-host",
+      "caseSha256": "159bc734e2a0e91f2177907dff3e8afa0c1ffa22dea332fa37dcd1b266833553",
+      "expectation": {
+        "basis": "`https://*.cdn.example.com` is every server under that name, for hosts that a server names later.",
+        "sha256": "e6cae0cfba7846c60ae737835f0ee280b4ee359dadcb9e8610304c2e7203aa51"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "MediaConnResult: hosts, and MediaHost: hostname",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-file-host-outside-the-family",
+      "suite": "cases.json",
+      "case": "file-host-outside-the-family",
+      "caseSha256": "c15804376f9be97c1b6d3d8226cade36ebeaee3cfd45a2f3582273c1c2715c4e",
+      "expectation": {
+        "basis": "`fetch` rejects a refused address with `RequestRefused`, and `webSocket` throws it.",
+        "sha256": "419c59f932ebccfbb3c599b93d1683a6c205f74b1e8572c3661ed2ee2398250a"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "MediaConnResult: hosts, and MediaHost: hostname",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-chat-emptied",
+      "suite": "cases.json",
+      "case": "chat-emptied",
+      "caseSha256": "ce0898751c134918eb01e3d83de9304c593d026c1efb6f273c803fb161b3c364",
+      "expectation": {
+        "basis": "`ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it.",
+        "sha256": "6fae3110c770a5817ac06d5e4f9eb838f3f7e4e4a39ad83bb61dec489d33565a"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "ClearChatUpdate: jid, delete_starred, action.messageRange.lastMessageTimestamp",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-chat-deleted",
+      "suite": "cases.json",
+      "case": "chat-deleted",
+      "caseSha256": "c203392a36b166c8db6174d9b12378529a669fa9b21426dc52b69a21410cbb15",
+      "expectation": {
+        "basis": "Both hold for the messages up to `lastMessageAt`, or for all that arrived before if it is missing.",
+        "sha256": "e0703450ab1056e95c06af55366bf128f831027d77f98af3dc2a66e77a1d2c3c"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "DeleteChatUpdate: jid, action.messageRange.lastMessageTimestamp",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-hidden-content-keeps-its-thread",
+      "suite": "cases.json",
+      "case": "hidden-content-keeps-its-thread",
+      "caseSha256": "663b91bbcc42ca21f2ef4e5f0fed9bea74802ca8f4d3ee4096b68e4555d66678",
+      "expectation": {
+        "basis": "Every message has its `thread`, in every state.",
+        "sha256": "63268eb905b7d49b10ba8b29234f0e68a31d4088d9e873559d881327c5d39376"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "UnavailableType view_once, the event undecryptable_message, ephemeral_expiration",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-receipts-per-recipient",
+      "suite": "cases.json",
+      "case": "receipts-per-recipient",
+      "caseSha256": "52dd64b249ef378e2900f4657b0626086c863b1cfef41e2280a5fac0b2a7f796",
+      "expectation": {
+        "basis": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
+        "sha256": "039ff3701edc9651d69abd10e5c7a65e40829de5ba101543e7b3325c6d82e051"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "Receipt: source.sender, message_ids, type",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-reaction-taken-back-and-repeated",
+      "suite": "cases.json",
+      "case": "reaction-taken-back-and-repeated",
+      "caseSha256": "a6b60951a1e9b1a19ebf1ed60ff61bde6fb04f5fa6533792859bc6b183e0ca11",
+      "expectation": {
+        "basis": "Two equal reactions with a removal between them are three events.",
+        "sha256": "5e1fbd5ab28b1fdfd6259e4e2a71887a6b7e325bd8e5fb014c204436455c1767"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/proto-types.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/proto-types.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "IReactionMessage: key, text, senderTimestampMs",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-library-too-old",
+      "suite": "cases.json",
+      "case": "library-too-old",
+      "caseSha256": "58b3086cfc2de3fc290f62575648c6c4161532ee18b078b3602136e6c5703b45",
+      "expectation": {
+        "basis": "The provider asks for a newer version of the library.",
+        "sha256": "91de47aac204b2e56fb27be9928373666a25ce7c7f435202bcae27cb79ca9062"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "the event client_outdated",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-device-removed-on-the-phone",
+      "suite": "cases.json",
+      "case": "device-removed-on-the-phone",
+      "caseSha256": "d2d330f3b21f069692625cd506c46a0e20d2737c25f423d3f2490ee10969fd58",
+      "expectation": {
+        "basis": "If a session needs a new sign-in or a PIN, the bridge reports `signed_out` or `locked`, and the engine asks the person.",
+        "sha256": "c05fb2f6d2d01aa2eed099126f56debaa819223158b135839d18cc83a3a83c48"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "the event logged_out",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-passkey-asked",
+      "suite": "cases.json",
+      "case": "passkey-asked",
+      "caseSha256": "7822c431a8bcc083df64e7ed968cccc74a8060724d282e9fa2c79bb3bbc134d4",
+      "expectation": {
+        "basis": "No step has it yet: the sign-in fails with `Unauthenticated` and the detail `passkey`.",
+        "sha256": "3594bbabe434759dee0c783cdbe3f137532474799d842f3ca2b186f8a8fff3fe"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "the event pair_passkey_request",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-group-inside-a-community",
+      "suite": "cases.json",
+      "case": "group-inside-a-community",
+      "caseSha256": "92b21f10ecf607370002c71e66f63a7b50b93fe1238941bc21549c190f93767f",
+      "expectation": {
+        "basis": "A row holds no content of another kind.",
+        "sha256": "dd3308f3b213db2528cb0f06abc0808a4762de443371fc76e7f4ed3ff5bfda90"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/whatsapp_rust_bridge.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/whatsapp_rust_bridge.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "GroupHierarchyResult: type subgroup, parent",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

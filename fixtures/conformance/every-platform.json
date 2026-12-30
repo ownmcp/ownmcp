@@ -1,0 +1,250 @@
+{
+  "format": "ownmcp.general-bridge-cases",
+  "version": 1,
+  "cases": [
+    {
+      "id": "goes-on-after-a-restart",
+      "rule": "`connect` also gets the last checkpoint that the engine saved for each scope, and goes on from there.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "needs": { "checkpoint": true },
+      "steps": [
+        { "service": { "_tag": "MessageSent", "place": "101", "message": { "chat": "$chat", "id": "$one", "at": "$one.at", "from": "$person", "mine": false, "text": "The seeds have arrived" } } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "$one", "thread": "$chat", "timestamp": "$one.at", "contentState": "normal", "author": { "id": "$person", "isSelf": false }, "text": "The seeds have arrived", "mentions": [], "attachments": [] } },
+          "source": "live",
+          "repeatable": true
+        },
+        { "engine": { "_tag": "Stop" } },
+        { "service": { "_tag": "MessageSent", "place": "102", "message": { "chat": "$chat", "id": "$two", "at": "$two.at", "from": "$person", "mine": false, "text": "The beans came one hour later" } } },
+        { "engine": { "_tag": "Connect" } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "$two", "thread": "$chat", "timestamp": "$two.at", "contentState": "normal", "author": { "id": "$person", "isSelf": false }, "text": "The beans came one hour later", "mentions": [], "attachments": [] } },
+          "source": "repair",
+          "repeatable": true
+        },
+        { "engine": { "_tag": "Messages" } },
+        { "answer": [["$one"], ["$two"]] }
+      ]
+    },
+    {
+      "id": "connection-lost-and-back",
+      "rule": "It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "needs": { "has": ["connection"] },
+      "steps": [
+        { "service": { "_tag": "ConnectionLost" } },
+        { "event": { "_tag": "Health", "state": "disconnected" } },
+        { "service": { "_tag": "ConnectionBack" } },
+        { "event": { "_tag": "Health", "state": "ready" } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "$chat", "id": "$one", "at": "$one.at", "from": "$person", "mine": false, "text": "The seeds have arrived" } } },
+        { "change": { "_tag": "MessageCreated", "message": { "id": "$one", "thread": "$chat", "timestamp": "$one.at", "contentState": "normal", "author": { "id": "$person", "isSelf": false }, "text": "The seeds have arrived", "mentions": [], "attachments": [] } }, "source": "live" }
+      ]
+    },
+    {
+      "id": "worker-stopped-during-a-renewal",
+      "rule": "If the provider accepts that session, the bridge removes the mark, and a later renewal is a new one.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "needs": { "has": ["renewal"] },
+      "steps": [
+        { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "held" } },
+        { "engine": { "_tag": "Restart" } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "$chat", "id": "$one", "at": "$one.at", "from": "$person", "mine": false, "text": "Read after the restart" } } },
+        { "change": { "_tag": "MessageCreated", "message": { "id": "$one", "thread": "$chat", "timestamp": "$one.at", "contentState": "normal", "author": { "id": "$person", "isSelf": false }, "text": "Read after the restart", "mentions": [], "attachments": [] } }, "source": "live" },
+        { "engine": { "_tag": "Count", "of": "renewals" } },
+        { "answer": 1 },
+        { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "given" } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "$chat", "id": "$two", "at": "$two.at", "from": "$person", "mine": false, "text": "Read with the new token" } } },
+        { "change": { "_tag": "MessageCreated", "message": { "id": "$two", "thread": "$chat", "timestamp": "$two.at", "contentState": "normal", "author": { "id": "$person", "isSelf": false }, "text": "Read with the new token", "mentions": [], "attachments": [] } }, "source": "live" },
+        { "engine": { "_tag": "Count", "of": "renewals" } },
+        { "answer": 2 }
+      ]
+    },
+    {
+      "id": "answer-of-a-renewal-lost",
+      "rule": "In a running connection it asks for no renewal either while the mark is there.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": [],
+      "needs": { "has": ["renewal"] },
+      "steps": [
+        { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "kept" } },
+        { "service": { "_tag": "TokenEnds", "next": "token-3", "answer": "given" } },
+        { "engine": { "_tag": "Count", "of": "renewals" } },
+        { "answer": 1 }
+      ]
+    },
+    {
+      "id": "message-linked-by-its-id",
+      "rule": "A bridge links a message to a write by an id, never by equal text, author or time.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "$mine", "at": "$mine.at" } },
+        { "engine": { "_tag": "Post", "id": "write-1", "chat": "$chat", "text": "The key is under the pot" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1" } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "$mine", "thread": "$chat", "timestamp": "$mine.at" } } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "$chat", "id": "$later", "at": "$later.at", "from": "$self", "mine": true, "text": "The key is under the pot" } } },
+        { "change": { "_tag": "MessageCreated", "message": { "id": "$later", "thread": "$chat", "timestamp": "$later.at", "contentState": "normal", "author": { "id": "$self", "isSelf": true }, "text": "The key is under the pot", "mentions": [], "attachments": [] } }, "source": "live" }
+      ]
+    },
+    {
+      "id": "message-that-the-bridge-cannot-show",
+      "rule": "Every message has its `thread`, in every state.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "needs": { "has": ["withheld messages"] },
+      "steps": [
+        { "service": { "_tag": "MessageSent", "message": { "chat": "$chat", "id": "$one", "at": "$one.at", "from": "$person", "mine": false, "text": "The seeds have arrived" } } },
+        { "change": { "_tag": "MessageCreated", "message": { "id": "$one", "thread": "$chat", "timestamp": "$one.at", "contentState": "normal", "author": { "id": "$person", "isSelf": false }, "text": "The seeds have arrived", "mentions": [], "attachments": [] } }, "source": "live" },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "$chat", "id": "$two", "at": "$two.at", "from": "$person", "mine": false, "hides": "key" } } },
+        { "change": { "_tag": "MessageCreated", "message": { "id": "$two", "thread": "$chat", "timestamp": "$two.at", "contentState": "withheld" } }, "source": "live" }
+      ]
+    },
+    {
+      "id": "message-edited",
+      "rule": "A `MessageEdited` has the new content. Its `timestamp` is the time of the edit.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageEdited"],
+      "steps": [
+        { "service": { "_tag": "MessageChanged", "chat": "$chat", "id": "$one", "at": "$two.at", "text": "The corrected invented text" } },
+        { "change": { "_tag": "MessageEdited", "timestamp": "$two.at", "thread": "$chat", "messageId": "$one", "content": { "text": "The corrected invented text", "mentions": [] } }, "source": "live" }
+      ]
+    },
+    {
+      "id": "message-deleted",
+      "rule": "A `MessageDeleted` names its thread.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageDeleted"],
+      "steps": [{ "service": { "_tag": "MessageGone", "chat": "$chat", "id": "$one" } }, { "change": { "_tag": "MessageDeleted", "thread": "$chat", "messageId": "$one" }, "source": "live" }]
+    },
+    {
+      "id": "reaction-taken-back-and-repeated",
+      "rule": "Two equal reactions with a removal between them are three events.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["ReactionAdded", "ReactionRemoved"],
+      "steps": [
+        { "service": { "_tag": "Reacted", "chat": "$chat", "id": "$mine", "who": "$person", "sign": "👍" } },
+        { "change": { "_tag": "ReactionAdded", "thread": "$chat", "messageId": "$mine", "userId": "$person", "emoji": "👍" }, "source": "live" },
+        { "service": { "_tag": "Reacted", "chat": "$chat", "id": "$mine", "who": "$person", "sign": null } },
+        { "change": { "_tag": "ReactionRemoved", "thread": "$chat", "messageId": "$mine", "userId": "$person" }, "source": "live" },
+        { "service": { "_tag": "Reacted", "chat": "$chat", "id": "$mine", "who": "$person", "sign": "👍" } },
+        { "change": { "_tag": "ReactionAdded", "thread": "$chat", "messageId": "$mine", "userId": "$person", "emoji": "👍" }, "source": "live" }
+      ]
+    },
+    {
+      "id": "older-messages-in-pages",
+      "rule": "`from` is excluded. It is the place that an earlier page reached, or a message that OwnMCP already has.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": [],
+      "needs": { "has": ["history pages"] },
+      "steps": [
+        {
+          "service": {
+            "_tag": "HistoryHeld",
+            "chat": "$chat",
+            "messages": [
+              { "chat": "$chat", "id": "$three", "at": "$three.at", "from": "$person", "mine": false, "text": "The third invented message" },
+              { "chat": "$chat", "id": "$two", "at": "$two.at", "from": "$person", "mine": false, "text": "The second invented message" },
+              { "chat": "$chat", "id": "$one", "at": "$one.at", "from": "$person", "mine": false, "text": "The first invented message" }
+            ]
+          }
+        },
+        { "engine": { "_tag": "History", "id": "history-1", "chat": "$chat", "from": { "id": "$three", "at": "$three.at", "mine": false }, "limit": 1 } },
+        { "answer": { "_tag": "Page", "rows": [{ "id": "$two", "thread": "$chat", "timestamp": "$two.at", "contentState": "normal", "author": { "id": "$person", "isSelf": false }, "text": "The second invented message", "mentions": [], "attachments": [] }], "reached": true } },
+        { "engine": { "_tag": "History", "id": "history-2", "chat": "$chat", "from": "reached", "limit": 1 } },
+        { "answer": { "_tag": "Page", "rows": [{ "id": "$one", "thread": "$chat", "timestamp": "$one.at", "contentState": "normal", "author": { "id": "$person", "isSelf": false }, "text": "The first invented message", "mentions": [], "attachments": [] }], "reached": true } }
+      ]
+    },
+    {
+      "id": "older-messages-as-later-events",
+      "rule": "`history` answers with a `Page`, or with `Pending` if the rows come later as events.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "needs": { "has": ["pushed history"] },
+      "steps": [
+        { "service": { "_tag": "HistoryHeld", "chat": "$chat", "messages": [], "later": true } },
+        { "engine": { "_tag": "History", "id": "history-1", "chat": "$chat", "from": { "id": "$two", "at": "$two.at", "mine": false }, "limit": 50 } },
+        { "answer": { "_tag": "Pending", "request": "history-1" } },
+        { "service": { "_tag": "HistoryPushed", "request": "history-1", "messages": [{ "chat": "$chat", "id": "$one", "at": "$one.at", "from": "$person", "mine": false, "text": "An older invented message" }] } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "$one", "thread": "$chat", "timestamp": "$one.at", "contentState": "normal", "author": { "id": "$person", "isSelf": false }, "text": "An older invented message", "mentions": [], "attachments": [] } },
+          "source": "history",
+          "request": "history-1"
+        },
+        { "service": { "_tag": "HistoryEnded", "request": "history-1", "more": "yes" } },
+        { "event": { "_tag": "HistoryDone", "request": "history-1", "more": "yes" } }
+      ]
+    },
+    {
+      "id": "mentions-in-utf16-units",
+      "rule": "Mentions count in UTF-16 units of the text as it arrived.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "needs": { "has": ["mentions"] },
+      "steps": [
+        { "service": { "_tag": "MessageSent", "message": { "chat": "$chat", "id": "$one", "at": "$one.at", "from": "$person", "mine": false, "text": "🚀 @Ada, café with @Bo at noon", "marks": [{ "who": "$self", "start": 3, "end": 7 }, { "who": "$person", "start": 20, "end": 23 }] } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": {
+              "id": "$one",
+              "thread": "$chat",
+              "timestamp": "$one.at",
+              "contentState": "normal",
+              "author": { "id": "$person", "isSelf": false },
+              "text": "🚀 @Ada, café with @Bo at noon",
+              "mentions": [{ "kind": "user", "id": "$self", "start": 3, "end": 7, "isSelf": true }, { "kind": "user", "id": "$person", "start": 20, "end": 23, "isSelf": false }],
+              "attachments": []
+            }
+          },
+          "source": "live"
+        }
+      ]
+    },
+    {
+      "id": "broken-mentions-left-out",
+      "rule": "`validMentions` leaves out each range that cuts a character, is empty, is outside the text or overlaps another one.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "needs": { "has": ["mentions"] },
+      "steps": [
+        {
+          "service": {
+            "_tag": "MessageSent",
+            "message": {
+              "chat": "$chat",
+              "id": "$one",
+              "at": "$one.at",
+              "from": "$person",
+              "mine": false,
+              "text": "🚀 @Ada and @Bo and @Cy",
+              "marks": [{ "who": "$other", "start": 1, "end": 2 }, { "who": "$self", "start": 3, "end": 7 }, { "who": "$person", "start": 12, "end": 15 }, { "who": "$other", "start": 13, "end": 16 }, { "who": "$other", "start": 20, "end": 20 }, { "who": "$other", "start": 20, "end": 24 }]
+            }
+          }
+        },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "$one", "thread": "$chat", "timestamp": "$one.at", "contentState": "normal", "author": { "id": "$person", "isSelf": false }, "text": "🚀 @Ada and @Bo and @Cy", "mentions": [{ "kind": "user", "id": "$self", "start": 3, "end": 7, "isSelf": true }], "attachments": [] }
+          },
+          "source": "live"
+        }
+      ]
+    }
+  ]
+}

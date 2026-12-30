@@ -1,0 +1,157 @@
+{
+  "format": "ownmcp.evidence",
+  "version": 1,
+  "entries": [
+    {
+      "id": "telegram-code-then-password",
+      "suite": "cases.json",
+      "case": "code-then-password",
+      "caseSha256": "325d7e8b2228501a706d725ac81888391beda77a53fc66e87af0e05067dde53d",
+      "expectation": {
+        "basis": "`Input` asks for something new. `Unlock` asks for the secret of a session that is already there.",
+        "sha256": "b26fa2fc3f55d45c26a08d8a780b9c69edd0ac69bcae8e689d65c607d0539ee2"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://core.telegram.org/api/qr-login, https://core.telegram.org/api/auth, https://core.telegram.org/api/srp"
+      },
+      "assertions": [
+        {
+          "provider": "Telegram API",
+          "surface": "https://core.telegram.org/api/qr-login",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "auth.loginToken: token, expires",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        },
+        {
+          "provider": "Telegram API",
+          "surface": "https://core.telegram.org/api/auth",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "SESSION_PASSWORD_NEEDED",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        },
+        {
+          "provider": "Telegram API",
+          "surface": "https://core.telegram.org/api/srp",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "auth.checkPassword: PASSWORD_HASH_INVALID",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "telegram-deletion-without-a-chat",
+      "suite": "cases.json",
+      "case": "deletion-without-a-chat",
+      "caseSha256": "c58a27785917e5f7d99c79356bfaebd5783605f39650e0b9811b3bdf9db0be38",
+      "expectation": {
+        "basis": "A bridge can leave the thread out only if `messageIds` in `capabilities.json` is `account`",
+        "sha256": "ea9750bb30019c24ea1e3233ffac5ca73953a2969cdcb4c4c3e6496bff25dff0"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://core.telegram.org/constructor/updateDeleteMessages"
+      },
+      "assertions": [
+        {
+          "provider": "Telegram API",
+          "surface": "https://core.telegram.org/constructor/updateDeleteMessages",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "messages, pts, pts_count, and no peer",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "telegram-deletion-in-a-channel",
+      "suite": "cases.json",
+      "case": "deletion-in-a-channel",
+      "caseSha256": "8465d2bb25bb55c918abb11748da6d63780dbf1c52239f76972bd7f131d2b5ba",
+      "expectation": {
+        "basis": "The bridge writes the channel into the id of a channel message, such as `channel:9/5`, so that `5` means one message alone.",
+        "sha256": "388cfd1de5c228f12d74bb8fd144deb1472ceb112ea2fcbb9de4beb2029f5397"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://core.telegram.org/constructor/updateDeleteChannelMessages"
+      },
+      "assertions": [
+        {
+          "provider": "Telegram API",
+          "surface": "https://core.telegram.org/constructor/updateDeleteChannelMessages",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "channel_id, messages, pts",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "telegram-repaired-after-an-absence",
+      "suite": "cases.json",
+      "case": "repaired-after-an-absence",
+      "caseSha256": "3279336d12e829c12ba94aaefb331e01c56336b5af7e5a56faa09b76d2155c4a",
+      "expectation": {
+        "basis": "`checkpoint` names a place from which the provider can repeat everything after it.",
+        "sha256": "62c628367ef89081348e1aa91be853e743fbc5a78457c3d71d4e18d653cb4e18"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://core.telegram.org/api/updates"
+      },
+      "assertions": [
+        {
+          "provider": "Telegram API",
+          "surface": "https://core.telegram.org/api/updates",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "updates.getDifference",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "telegram-gap-after-a-long-absence",
+      "suite": "cases.json",
+      "case": "gap-after-a-long-absence",
+      "caseSha256": "4d31e8bd9119c2a12d57b46ea9bf21ede981286f1fc201d3e7e3bea83ee81051",
+      "expectation": {
+        "basis": "`SyncGap` says that changes can be missing. It has a range only if both ends are known.",
+        "sha256": "c6d42a0089ba16c56b8c787a6cac5fa7f6ed728f229cf500b9bc80531772ba88"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://core.telegram.org/api/updates"
+      },
+      "assertions": [
+        {
+          "provider": "Telegram API",
+          "surface": "https://core.telegram.org/api/updates",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "updates.differenceTooLong",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

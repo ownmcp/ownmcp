@@ -1,0 +1,176 @@
+{
+  "format": "ownmcp.evidence",
+  "version": 1,
+  "entries": [
+    {
+      "id": "discord-thread-in-a-channel-of-a-server",
+      "suite": "cases.json",
+      "case": "thread-in-a-channel-of-a-server",
+      "caseSha256": "758aa46becdc2c8d298439e3156a761fe8cdd6a21d51458a2f7133b03ec2f3aa",
+      "expectation": {
+        "basis": "A row holds no content of another kind.",
+        "sha256": "f4634e58ef8a91195492097b24f15d3aa40420276d42fcb8eedef20df38baff8"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.discord.com/developers/topics/threads"
+      },
+      "assertions": [
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/topics/threads",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "guild_id, parent_id",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "discord-channel-for-reading-only",
+      "suite": "cases.json",
+      "case": "channel-for-reading-only",
+      "caseSha256": "4dfadd2ffce88353322a905bccb5d4559eef6b19d691de57edb5dd7b41b4ae6e",
+      "expectation": {
+        "basis": "`capabilities` in `ThreadInfo` names the operations that this thread allows.",
+        "sha256": "099c5dfc7cae58811e9a1898a4184196becb34cd229bb5908dfaebe67d04c493"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.discord.com/developers/topics/permissions, https://docs.discord.com/developers/topics/threads"
+      },
+      "assertions": [
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/topics/permissions",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "VIEW_CHANNEL, SEND_MESSAGES",
+          "readAt": "2026-12-30T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        },
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/topics/threads",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "SEND_MESSAGES_IN_THREADS",
+          "readAt": "2026-12-30T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "discord-address-for-a-new-connection",
+      "suite": "cases.json",
+      "case": "address-for-a-new-connection",
+      "caseSha256": "29d2829b86ddd0d4e124ef4495bc5f5306cb40df29a77aed159b60e27f79a21f",
+      "expectation": {
+        "basis": "`https://*.cdn.example.com` is every server under that name, for hosts that a server names later.",
+        "sha256": "7ed21b42b997495bcfaf91b5a4fecc5221c9f5f56279949d28b78a11f679eb6e"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.discord.com/developers/events/gateway"
+      },
+      "assertions": [
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/events/gateway",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "resume_gateway_url",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "discord-one-message-by-its-id",
+      "suite": "cases.json",
+      "case": "one-message-by-its-id",
+      "caseSha256": "5541cef96fbd5b031d73c0c47bd30f41f59ccc8cc1b79cbffbee23ad5ed6a546",
+      "expectation": {
+        "basis": "The kinds of the chat operations are fixed: `history` and `fetchMessage` return `message`, and `getThread` returns `thread`.",
+        "sha256": "caae3b7330e40ced02e066b89884c03099332d4d3d23ee923ab3dc7c711ce377"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.discord.com/developers/resources/message"
+      },
+      "assertions": [
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/resources/message",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "Get Channel Message",
+          "readAt": "2026-12-30T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "discord-one-channel-by-its-id",
+      "suite": "cases.json",
+      "case": "one-channel-by-its-id",
+      "caseSha256": "631fb0ae38bb95bff3d38a9cb85681a8fc7760eba70e92a3b43390c88bd70f4b",
+      "expectation": {
+        "basis": "The kinds of the chat operations are fixed: `history` and `fetchMessage` return `message`, and `getThread` returns `thread`.",
+        "sha256": "069e9fc57d0f56d581a79c14186027ca4cdaafaed105b7acd0a914f01548ac65"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.discord.com/developers/resources/channel"
+      },
+      "assertions": [
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/resources/channel",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "Get Channel",
+          "readAt": "2026-12-30T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "discord-channels-of-a-server",
+      "suite": "cases.json",
+      "case": "channels-of-a-server",
+      "caseSha256": "1e4ee0c07ce7637375178901f24d58ab7f8a513b718515583cb8d7732e306943",
+      "expectation": {
+        "basis": "Every read `Operation` has `entities`, a list of kinds such as `course`.",
+        "sha256": "15e81766a80708852ed19bff4e57169d03a86f0be21fe51fd7c1fd1e20f453d7"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.discord.com/developers/resources/guild"
+      },
+      "assertions": [
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/resources/guild",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "Get Guild Channels",
+          "readAt": "2026-12-30T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

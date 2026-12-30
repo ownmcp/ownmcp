@@ -1,0 +1,42 @@
+{
+  "format": "ownmcp.evidence",
+  "version": 1,
+  "entries": [
+    {
+      "id": "linkedin-whoami-signed-in",
+      "suite": "cases.json",
+      "case": "whoami/signed-in",
+      "caseSha256": "22794bac62bf7d2d64f757e6ddde9e58ff2b254a3b19df3f216e165f80088632",
+      "expectation": {
+        "basis": "It runs in the browser of the person, as a recipe.",
+        "sha256": "0440c3e87e79e9c63193bd683f6e6ddf9aa28919996df7a3077d50577f49d305"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "hand-authored",
+        "reference": "fixtures/site"
+      },
+      "assertions": []
+    },
+    {
+      "id": "linkedin-list_conversations-full-sequence",
+      "suite": "cases.json",
+      "case": "list_conversations/full-sequence",
+      "caseSha256": "f9a3748757a89b0f3cbea8820f0d6d2e954f30abcd06a11ba9293f182fdd54a2",
+      "expectation": {
+        "basis": "It has pages and no live events.",
+        "sha256": "698ee139a5c8a8635cf2f830a3b1e6c54f975541535470c1e2471f94cc923ccb"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "hand-authored",
+        "reference": "fixtures/site"
+      },
+      "assertions": []
+    }
+  ]
+}

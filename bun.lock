@@ -60,6 +60,15 @@
       "devDependencies": {
         "@modelcontextprotocol/client": "2.4.0",
         "@modelcontextprotocol/ext-apps": "2.1.0",
+        "@ownmcp/bridge-sdk": "workspace:*",
+      },
+    },
+    "fixtures/chat": {
+      "name": "@ownmcp/fixture-chat",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ownmcp/bridge-sdk": "workspace:*",
+        "effect": "4.2.0",
       },
     },
     "fixtures/site": {
@@ -75,6 +84,13 @@
       "version": "0.0.0",
       "dependencies": {
         "@ownmcp/contracts": "workspace:*",
+        "effect": "4.2.0",
+      },
+    },
+    "packages/bridge-sdk": {
+      "name": "@ownmcp/bridge-sdk",
+      "version": "0.0.0",
+      "dependencies": {
         "effect": "4.2.0",
       },
     },
@@ -299,6 +315,8 @@
 
     "@ownmcp/actions": ["@ownmcp/actions@workspace:packages/actions"],
 
+    "@ownmcp/bridge-sdk": ["@ownmcp/bridge-sdk@workspace:packages/bridge-sdk"],
+
     "@ownmcp/browser": ["@ownmcp/browser@workspace:packages/browser"],
 
     "@ownmcp/contracts": ["@ownmcp/contracts@workspace:packages/contracts"],
@@ -308,6 +326,8 @@
     "@ownmcp/desktop": ["@ownmcp/desktop@workspace:apps/desktop"],
 
     "@ownmcp/engine": ["@ownmcp/engine@workspace:apps/engine"],
+
+    "@ownmcp/fixture-chat": ["@ownmcp/fixture-chat@workspace:fixtures/chat"],
 
     "@ownmcp/fixture-site": ["@ownmcp/fixture-site@workspace:fixtures/site"],
 

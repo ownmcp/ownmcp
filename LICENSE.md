@@ -11,6 +11,7 @@ Each directory below holds its own `LICENSE` file with the stock text of its lic
 | `docs/` | Apache-2.0 |
 | `fixtures/` | Apache-2.0 |
 | `packages/actions/` | Elastic-2.0 |
+| `packages/bridge-sdk/` | Apache-2.0 |
 | `packages/browser/` | Elastic-2.0 |
 | `packages/contracts/` | Apache-2.0 |
 | `packages/core/` | Elastic-2.0 |
@@ -25,5 +26,7 @@ Each directory below holds its own `LICENSE` file with the stock text of its lic
 | `scripts/` | Apache-2.0 |
 
 The desktop app, the engine and the project's own integrations are under the Elastic License 2.0 (`Elastic-2.0`). Protocols, SDKs, file formats and templates are under the Apache License 2.0 (`Apache-2.0`). The files at the root of the repository are under Apache-2.0, with the text in `scripts/LICENSE`.
+
+The lists of public members in `fixtures/conformance/whatsapp/` hold signatures from two npm packages under the MIT licence. `fixtures/conformance/whatsapp/NOTICE.md` names each list with its package and has the licence text.
 
 The directories that authors build against (`packages/format`, `packages/contracts`, `packages/protocol`, `packages/bridge-sdk`, `packages/app-format`, `fixtures/` and `skills/`) import no directory that executes (`apps/*`, `packages/core`, `packages/actions`, `packages/front`, `packages/mirror`, `packages/browser` and `packages/views`). `bun run check:boundaries` fails when this rule breaks, when an author-facing package does not install on its own once packed, and when a directory, its `LICENSE` file, its manifest and this table disagree. In author-facing source, a file loads code through `import` with a literal path or through `require` with one string literal. No binding or property access there is named `require`, and no file there loads `node:module`.

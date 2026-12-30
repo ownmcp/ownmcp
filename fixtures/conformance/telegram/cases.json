@@ -1,0 +1,132 @@
+{
+  "format": "ownmcp.bridge-cases",
+  "version": 1,
+  "platform": "Telegram",
+  "sources": { "Telegram API": "read on 2026-12-29" },
+  "sample": {
+    "self": "1001",
+    "person": "2002",
+    "other": "3003",
+    "chat": "2002",
+    "one": { "id": "101", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "106", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "111", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "116", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "121", "at": "2026-12-01T10:20:00.000Z" }
+  },
+  "cases": [
+    {
+      "id": "code-then-password",
+      "rule": "`Input` asks for something new. `Unlock` asks for the secret of a session that is already there.",
+      "differs": "A code can be followed by a password.",
+      "self": "1001",
+      "starts": "signed out",
+      "changeKinds": [],
+      "steps": [
+        { "engine": { "_tag": "SignIn" } },
+        { "service": { "_tag": "CodeShown", "scan": "tg://login?token=invented-1", "until": "2026-12-01T10:01:30.000Z" } },
+        { "step": { "_tag": "Display", "code": { "qr": "tg://login?token=invented-1" }, "expiresAt": "2026-12-01T10:01:30.000Z" } },
+        { "service": { "_tag": "CodeShown", "scan": "tg://login?token=invented-2", "until": "2026-12-01T10:02:30.000Z" } },
+        { "step": { "_tag": "Display", "code": { "qr": "tg://login?token=invented-2" }, "expiresAt": "2026-12-01T10:02:30.000Z" } },
+        { "service": { "_tag": "SecretAsked", "secret": "password", "accepts": "an invented password" } },
+        { "step": { "_tag": "Input", "fields": [{ "name": "password", "secret": true }] } },
+        { "engine": { "_tag": "Answer", "fields": { "password": "a wrong one" } } },
+        { "step": { "_tag": "Input", "fields": [{ "name": "password", "secret": true }], "refused": true } },
+        { "engine": { "_tag": "Answer", "fields": { "password": "an invented password" } } },
+        { "service": { "_tag": "SignedIn", "space": "telegram", "who": "1001", "name": "Ada Example", "token": "token-1" } },
+        { "answer": { "authority": "telegram", "subject": "1001", "displayName": "Ada Example" } }
+      ]
+    },
+    {
+      "id": "deletion-without-a-chat",
+      "rule": "A bridge can leave the thread out only if `messageIds` in `capabilities.json` is `account`",
+      "differs": "A deletion in a private chat names the message and no chat.",
+      "self": "1001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated", "MessageDeleted"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "place": "101", "message": { "chat": "2002", "id": "5", "at": "2026-12-01T10:00:00.000Z", "from": "2002", "mine": false, "text": "The seeds have arrived" } } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "5", "thread": "2002", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "2002", "isSelf": false }, "text": "The seeds have arrived", "mentions": [], "attachments": [] } },
+          "source": "live",
+          "repeatable": true
+        },
+        { "service": { "_tag": "MessageGone", "place": "102", "id": "5" } },
+        { "change": { "_tag": "MessageDeleted", "messageId": "5" }, "source": "live", "repeatable": true }
+      ]
+    },
+    {
+      "id": "deletion-in-a-channel",
+      "rule": "The bridge writes the channel into the id of a channel message, such as `channel:9/5`, so that `5` means one message alone.",
+      "self": "1001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated", "MessageDeleted"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "place": "101", "message": { "chat": "2002", "id": "5", "at": "2026-12-01T10:00:00.000Z", "from": "2002", "mine": false, "text": "The seeds have arrived" } } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "5", "thread": "2002", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "2002", "isSelf": false }, "text": "The seeds have arrived", "mentions": [], "attachments": [] } },
+          "source": "live",
+          "repeatable": true
+        },
+        { "service": { "_tag": "MessageSent", "place": "102", "message": { "chat": "channel:9", "id": "channel:9/5", "at": "2026-12-01T10:01:00.000Z", "from": "channel:9", "mine": false, "text": "The garden opens on Sunday" } } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "channel:9/5", "thread": "channel:9", "timestamp": "2026-12-01T10:01:00.000Z", "contentState": "normal", "author": { "id": "channel:9", "isSelf": false }, "text": "The garden opens on Sunday", "mentions": [], "attachments": [] } },
+          "source": "live",
+          "repeatable": true
+        },
+        { "service": { "_tag": "MessageGone", "place": "103", "chat": "channel:9", "id": "channel:9/5" } },
+        { "change": { "_tag": "MessageDeleted", "thread": "channel:9", "messageId": "channel:9/5" }, "source": "live", "repeatable": true },
+        { "engine": { "_tag": "Messages" } },
+        { "answer": [["5"], ["channel:9/5"]] }
+      ]
+    },
+    {
+      "id": "repaired-after-an-absence",
+      "rule": "`checkpoint` names a place from which the provider can repeat everything after it.",
+      "differs": "A long absence needs a repair, or leaves a gap.",
+      "self": "1001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "place": "101", "message": { "chat": "2002", "id": "5", "at": "2026-12-01T10:00:00.000Z", "from": "2002", "mine": false, "text": "The seeds have arrived" } } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "5", "thread": "2002", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "2002", "isSelf": false }, "text": "The seeds have arrived", "mentions": [], "attachments": [] } },
+          "source": "live",
+          "repeatable": true
+        },
+        { "service": { "_tag": "ConnectionLost" } },
+        { "event": { "_tag": "Health", "state": "disconnected" } },
+        { "service": { "_tag": "MessageSent", "place": "102", "message": { "chat": "2002", "id": "6", "at": "2026-12-01T12:00:00.000Z", "from": "2002", "mine": false, "text": "The beans came one hour later" } } },
+        { "service": { "_tag": "ConnectionBack" } },
+        { "event": { "_tag": "Health", "state": "ready" } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "6", "thread": "2002", "timestamp": "2026-12-01T12:00:00.000Z", "contentState": "normal", "author": { "id": "2002", "isSelf": false }, "text": "The beans came one hour later", "mentions": [], "attachments": [] } },
+          "source": "repair",
+          "repeatable": true
+        }
+      ]
+    },
+    {
+      "id": "gap-after-a-long-absence",
+      "rule": "`SyncGap` says that changes can be missing. It has a range only if both ends are known.",
+      "differs": "A long absence needs a repair, or leaves a gap.",
+      "self": "1001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "place": "101", "message": { "chat": "2002", "id": "5", "at": "2026-12-01T10:00:00.000Z", "from": "2002", "mine": false, "text": "The seeds have arrived" } } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "5", "thread": "2002", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "2002", "isSelf": false }, "text": "The seeds have arrived", "mentions": [], "attachments": [] } },
+          "source": "live",
+          "repeatable": true
+        },
+        { "service": { "_tag": "ConnectionLost" } },
+        { "event": { "_tag": "Health", "state": "disconnected" } },
+        { "service": { "_tag": "EventsMissed" } },
+        { "service": { "_tag": "ConnectionBack" } },
+        { "event": { "_tag": "Health", "state": "ready" } },
+        { "event": { "_tag": "SyncGap", "source": "repair", "changeKinds": ["MessageCreated"] } }
+      ]
+    }
+  ]
+}

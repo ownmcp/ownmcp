@@ -1,0 +1,222 @@
+{
+  "format": "ownmcp.bridge-cases",
+  "version": 1,
+  "platform": "Signal",
+  "sources": { "signal-cli": "41123fcce38d533dafe17c104818c8a7aebb03b5", "Signal Blog": "read on 2026-12-29" },
+  "sample": {
+    "self": "00000000-0000-4000-8000-00000000000a",
+    "person": "00000000-0000-4000-8000-00000000000b",
+    "other": "00000000-0000-4000-8000-00000000000c",
+    "chat": "group:aW52ZW50ZWQ=",
+    "one": { "id": "00000000-0000-4000-8000-00000000000b/1796119200000", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "00000000-0000-4000-8000-00000000000b/1796119500000", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "00000000-0000-4000-8000-00000000000b/1796119800000", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "00000000-0000-4000-8000-00000000000a/1796120100000", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "00000000-0000-4000-8000-00000000000a/1796120400000", "at": "2026-12-01T10:20:00.000Z" }
+  },
+  "cases": [
+    {
+      "id": "program-of-its-own",
+      "rule": "E-mail over IMAP, Signal with its own program and iMessage with its local files need one more port.",
+      "differs": "It is a program of its own.",
+      "self": "00000000-0000-4000-8000-00000000000a",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "needs": { "runtime": "process" },
+      "steps": [
+        { "service": { "_tag": "MessageSent", "message": { "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000b/1796119200000", "at": "2026-12-01T10:00:00.000Z", "from": "00000000-0000-4000-8000-00000000000b", "mine": false, "text": "The seeds are here now" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": {
+              "id": "00000000-0000-4000-8000-00000000000b/1796119200000",
+              "thread": "group:aW52ZW50ZWQ=",
+              "timestamp": "2026-12-01T10:00:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "00000000-0000-4000-8000-00000000000b", "isSelf": false },
+              "text": "The seeds are here now",
+              "mentions": [],
+              "attachments": []
+            }
+          },
+          "source": "live"
+        }
+      ]
+    },
+    {
+      "id": "message-known-by-author-and-time",
+      "rule": "A bridge links a message to a write by an id, never by equal text, author or time.",
+      "differs": "A message is known by its author and its time.",
+      "self": "00000000-0000-4000-8000-00000000000a",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "at": "2026-12-01T10:00:00.000Z" } },
+        { "engine": { "_tag": "Post", "id": "write-1", "chat": "group:aW52ZW50ZWQ=", "text": "The seeds are here now" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1" } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "thread": "group:aW52ZW50ZWQ=", "timestamp": "2026-12-01T10:00:00.000Z" } } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000b/1796119200000", "at": "2026-12-01T10:00:00.000Z", "from": "00000000-0000-4000-8000-00000000000b", "mine": false, "text": "The seeds are here now" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": {
+              "id": "00000000-0000-4000-8000-00000000000b/1796119200000",
+              "thread": "group:aW52ZW50ZWQ=",
+              "timestamp": "2026-12-01T10:00:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "00000000-0000-4000-8000-00000000000b", "isSelf": false },
+              "text": "The seeds are here now",
+              "mentions": [],
+              "attachments": []
+            }
+          },
+          "source": "live"
+        },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000c/1796119200000", "at": "2026-12-01T10:00:00.000Z", "from": "00000000-0000-4000-8000-00000000000c", "mine": false, "text": "The seeds are here now" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": {
+              "id": "00000000-0000-4000-8000-00000000000c/1796119200000",
+              "thread": "group:aW52ZW50ZWQ=",
+              "timestamp": "2026-12-01T10:00:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "00000000-0000-4000-8000-00000000000c", "isSelf": false },
+              "text": "The seeds are here now",
+              "mentions": [],
+              "attachments": []
+            }
+          },
+          "source": "live"
+        },
+        { "engine": { "_tag": "Messages" } },
+        { "answer": [["00000000-0000-4000-8000-00000000000b/1796119200000"], ["00000000-0000-4000-8000-00000000000c/1796119200000"]] }
+      ]
+    },
+    {
+      "id": "state-for-each-recipient",
+      "rule": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
+      "differs": "Each recipient has a state.",
+      "self": "00000000-0000-4000-8000-00000000000a",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "at": "2026-12-01T10:00:00.000Z" } },
+        { "engine": { "_tag": "Post", "id": "write-1", "chat": "group:aW52ZW50ZWQ=", "text": "The seeds are here now" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1" } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "thread": "group:aW52ZW50ZWQ=", "timestamp": "2026-12-01T10:00:00.000Z" } } },
+        { "service": { "_tag": "Receipt", "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "who": "00000000-0000-4000-8000-00000000000b", "state": "delivered", "at": "2026-12-01T10:00:01.000Z" } },
+        { "event": { "_tag": "PostUpdated", "update": { "thread": "group:aW52ZW50ZWQ=", "messageId": "00000000-0000-4000-8000-00000000000a/1796119200000", "state": "delivered", "recipient": "00000000-0000-4000-8000-00000000000b", "timestamp": "2026-12-01T10:00:01.000Z" } } },
+        { "service": { "_tag": "Receipt", "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "who": "00000000-0000-4000-8000-00000000000c", "state": "delivered", "at": "2026-12-01T10:00:09.000Z" } },
+        { "event": { "_tag": "PostUpdated", "update": { "thread": "group:aW52ZW50ZWQ=", "messageId": "00000000-0000-4000-8000-00000000000a/1796119200000", "state": "delivered", "recipient": "00000000-0000-4000-8000-00000000000c", "timestamp": "2026-12-01T10:00:09.000Z" } } },
+        { "service": { "_tag": "Receipt", "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "who": "00000000-0000-4000-8000-00000000000b", "state": "read", "at": "2026-12-01T10:02:00.000Z" } },
+        { "event": { "_tag": "PostUpdated", "update": { "thread": "group:aW52ZW50ZWQ=", "messageId": "00000000-0000-4000-8000-00000000000a/1796119200000", "state": "read", "recipient": "00000000-0000-4000-8000-00000000000b", "timestamp": "2026-12-01T10:02:00.000Z" } } }
+      ]
+    },
+    {
+      "id": "history-starts-with-the-link",
+      "rule": "`coverage` says which range is complete.",
+      "differs": "The history starts with the link, unless the person brings the chats along.",
+      "self": "00000000-0000-4000-8000-00000000000a",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        {
+          "service": {
+            "_tag": "HistoryHeld",
+            "chat": "group:aW52ZW50ZWQ=",
+            "messages": [
+              { "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000b/1796202000000", "at": "2026-12-02T09:00:00.000Z", "from": "00000000-0000-4000-8000-00000000000b", "mine": false, "text": "Written after the link" },
+              { "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000c/1796198400000", "at": "2026-12-02T08:00:00.000Z", "from": "00000000-0000-4000-8000-00000000000c", "mine": false, "text": "The first one after the link" }
+            ],
+            "starts": "the link"
+          }
+        },
+        { "engine": { "_tag": "History", "id": "history-1", "chat": "group:aW52ZW50ZWQ=", "limit": 50 } },
+        {
+          "answer": {
+            "_tag": "Page",
+            "rows": [
+              {
+                "id": "00000000-0000-4000-8000-00000000000b/1796202000000",
+                "thread": "group:aW52ZW50ZWQ=",
+                "timestamp": "2026-12-02T09:00:00.000Z",
+                "contentState": "normal",
+                "author": { "id": "00000000-0000-4000-8000-00000000000b", "isSelf": false },
+                "text": "Written after the link",
+                "mentions": [],
+                "attachments": []
+              },
+              {
+                "id": "00000000-0000-4000-8000-00000000000c/1796198400000",
+                "thread": "group:aW52ZW50ZWQ=",
+                "timestamp": "2026-12-02T08:00:00.000Z",
+                "contentState": "normal",
+                "author": { "id": "00000000-0000-4000-8000-00000000000c", "isSelf": false },
+                "text": "The first one after the link",
+                "mentions": [],
+                "attachments": []
+              }
+            ],
+            "reached": true,
+            "more": "no",
+            "coverage": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "chats-brought-along",
+      "rule": "Messages that a provider sends after a new link have no request.",
+      "differs": "The history starts with the link, unless the person brings the chats along.",
+      "self": "00000000-0000-4000-8000-00000000000a",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        {
+          "service": {
+            "_tag": "HistoryPushed",
+            "messages": [
+              { "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000b/1795168800000", "at": "2026-11-20T10:00:00.000Z", "from": "00000000-0000-4000-8000-00000000000b", "mine": false, "text": "Written before the link" },
+              { "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000c/1795255200000", "at": "2026-11-21T10:00:00.000Z", "from": "00000000-0000-4000-8000-00000000000c", "mine": false, "text": "This one is older too" }
+            ]
+          }
+        },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": {
+              "id": "00000000-0000-4000-8000-00000000000b/1795168800000",
+              "thread": "group:aW52ZW50ZWQ=",
+              "timestamp": "2026-11-20T10:00:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "00000000-0000-4000-8000-00000000000b", "isSelf": false },
+              "text": "Written before the link",
+              "mentions": [],
+              "attachments": []
+            }
+          },
+          "source": "history"
+        },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": {
+              "id": "00000000-0000-4000-8000-00000000000c/1795255200000",
+              "thread": "group:aW52ZW50ZWQ=",
+              "timestamp": "2026-11-21T10:00:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "00000000-0000-4000-8000-00000000000c", "isSelf": false },
+              "text": "This one is older too",
+              "mentions": [],
+              "attachments": []
+            }
+          },
+          "source": "history"
+        },
+        { "service": { "_tag": "HistoryEnded", "more": "no" } },
+        { "event": { "_tag": "HistoryDone", "more": "no" } }
+      ]
+    }
+  ]
+}

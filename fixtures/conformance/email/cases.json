@@ -1,0 +1,91 @@
+{
+  "format": "ownmcp.bridge-cases",
+  "version": 1,
+  "platform": "E-mail",
+  "sources": { "RFC 9051": "August 2021", "RFC 5321": "October 2008", "RFC 3464": "January 2003" },
+  "sample": {
+    "self": "ada@example.com",
+    "person": "bo@example.com",
+    "other": "cy@example.com",
+    "chat": "<plan@garden.example>",
+    "one": { "id": "<general-one@garden.example>", "at": "2026-12-01T10:00:00.000Z" },
+    "two": { "id": "<general-two@garden.example>", "at": "2026-12-01T10:05:00.000Z" },
+    "three": { "id": "<three@garden.example>", "at": "2026-12-01T10:10:00.000Z" },
+    "mine": { "id": "<mine@garden.example>", "at": "2026-12-01T10:15:00.000Z" },
+    "later": { "id": "<later@garden.example>", "at": "2026-12-01T10:20:00.000Z" }
+  },
+  "cases": [
+    {
+      "id": "mailbox-renumbered",
+      "rule": "`after` is the checkpoint before it, or null at the start of an epoch.",
+      "differs": "A server can renumber a mailbox.",
+      "self": "ada@example.com",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "place": "4392", "message": { "chat": "<plan@garden.example>", "id": "<one@garden.example>", "at": "2026-12-01T10:00:00.000Z", "from": "bo@example.com", "mine": false, "text": "The plan for the garden" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "<one@garden.example>", "thread": "<plan@garden.example>", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "bo@example.com", "isSelf": false }, "text": "The plan for the garden", "mentions": [], "attachments": [] }
+          },
+          "source": "live",
+          "repeatable": true
+        },
+        { "service": { "_tag": "ConnectionLost" } },
+        { "event": { "_tag": "Health", "state": "disconnected" } },
+        { "service": { "_tag": "Renumbered", "numbering": "3857529045" } },
+        { "service": { "_tag": "ConnectionBack" } },
+        { "event": { "_tag": "Health", "state": "ready" } },
+        { "event": { "_tag": "SyncGap", "source": "repair", "changeKinds": ["MessageCreated"] } },
+        { "service": { "_tag": "MessageSent", "place": "2", "message": { "chat": "<plan@garden.example>", "id": "<two@garden.example>", "at": "2026-12-02T10:00:00.000Z", "from": "bo@example.com", "mine": false, "text": "The plan after the move" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "<two@garden.example>", "thread": "<plan@garden.example>", "timestamp": "2026-12-02T10:00:00.000Z", "contentState": "normal", "author": { "id": "bo@example.com", "isSelf": false }, "text": "The plan after the move", "mentions": [], "attachments": [] }
+          },
+          "source": "live",
+          "repeatable": true
+        },
+        { "engine": { "_tag": "Count", "of": "epochs" } },
+        { "answer": 2 }
+      ]
+    },
+    {
+      "id": "one-recipient-refused",
+      "rule": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
+      "differs": "It can take a mail for one recipient and refuse another.",
+      "self": "ada@example.com",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "<reply@garden.example>", "at": "2026-12-01T11:00:00.000Z", "reference": "250 2.0.0 queued as 4F1" } },
+        { "engine": { "_tag": "Post", "id": "write-1", "chat": "<plan@garden.example>", "text": "I bring the watering can" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1", "reference": "250 2.0.0 queued as 4F1" } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "<reply@garden.example>", "thread": "<plan@garden.example>", "timestamp": "2026-12-01T11:00:00.000Z" } } },
+        { "service": { "_tag": "Receipt", "chat": "<plan@garden.example>", "id": "<reply@garden.example>", "who": "bo@example.com", "state": "accepted", "at": "2026-12-01T11:00:00.000Z" } },
+        { "event": { "_tag": "PostUpdated", "update": { "thread": "<plan@garden.example>", "messageId": "<reply@garden.example>", "state": "accepted", "recipient": "bo@example.com", "timestamp": "2026-12-01T11:00:00.000Z" } } },
+        { "service": { "_tag": "Receipt", "chat": "<plan@garden.example>", "id": "<reply@garden.example>", "who": "cy@example.com", "state": "refused", "at": "2026-12-01T11:00:00.000Z" } },
+        { "event": { "_tag": "PostUpdated", "update": { "thread": "<plan@garden.example>", "messageId": "<reply@garden.example>", "state": "refused", "recipient": "cy@example.com", "timestamp": "2026-12-01T11:00:00.000Z" } } }
+      ]
+    },
+    {
+      "id": "accepted-and-not-delivered",
+      "rule": "`Submitted` says that the provider took the write. Later facts are events",
+      "differs": "An accepted mail is not a delivered one.",
+      "self": "ada@example.com",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "<reply@garden.example>", "at": "2026-12-01T11:00:00.000Z", "reference": "250 2.0.0 queued as 4F1" } },
+        { "engine": { "_tag": "Post", "id": "write-1", "chat": "<plan@garden.example>", "text": "I bring the watering can" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1", "reference": "250 2.0.0 queued as 4F1" } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "<reply@garden.example>", "thread": "<plan@garden.example>", "timestamp": "2026-12-01T11:00:00.000Z" } } },
+        { "service": { "_tag": "Receipt", "chat": "<plan@garden.example>", "id": "<reply@garden.example>", "who": "bo@example.com", "state": "accepted", "at": "2026-12-01T11:00:00.000Z" } },
+        { "event": { "_tag": "PostUpdated", "update": { "thread": "<plan@garden.example>", "messageId": "<reply@garden.example>", "state": "accepted", "recipient": "bo@example.com", "timestamp": "2026-12-01T11:00:00.000Z" } } },
+        { "service": { "_tag": "Receipt", "chat": "<plan@garden.example>", "id": "<reply@garden.example>", "who": "bo@example.com", "state": "refused", "at": "2026-12-01T11:05:00.000Z" } },
+        { "event": { "_tag": "PostUpdated", "update": { "thread": "<plan@garden.example>", "messageId": "<reply@garden.example>", "state": "refused", "recipient": "bo@example.com", "timestamp": "2026-12-01T11:05:00.000Z" } } }
+      ]
+    }
+  ]
+}
