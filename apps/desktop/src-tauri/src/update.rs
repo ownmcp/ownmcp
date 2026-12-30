@@ -1404,10 +1404,10 @@ pub mod tests {
     }
 
     #[test]
-    fn a_failed_click_holds_the_next_start_back_for_a_day() {
+    fn clicks_hold_the_next_start_back_for_a_day_and_use_up_none_of_its_attempts() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            assert_eq!(rig.apply().await, Applied::HandedOff);
+            assert_eq!([rig.apply().await, rig.apply().await], [Applied::HandedOff; 2]);
             let at_once = rig.updates.starts_by_itself();
             rig.hours.fetch_add(24, Ordering::SeqCst);
             assert_eq!((at_once, rig.updates.starts_by_itself()), (false, true));
