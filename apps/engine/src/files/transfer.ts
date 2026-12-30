@@ -196,10 +196,11 @@ export const transferred = (options: TransferOptions, request: FileRequest, want
       Effect.uninterruptible(
         Effect.gen(function* () {
           yield* grew(chunk.length);
-          yield* io(() => written(handle, chunk, position));
           hash.update(chunk);
+          if (position === 0) row = yield* saved(fence, { ...row, sha256: digestOf(hash) });
+          yield* io(() => written(handle, chunk, position));
           position += chunk.length;
-          if ((row.committed === 0 || position - row.committed >= step) && position < row.size) yield* checkpoint;
+          if (position - row.committed >= step && position < row.size) yield* checkpoint;
         }),
       );
 

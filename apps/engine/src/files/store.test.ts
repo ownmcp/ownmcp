@@ -852,6 +852,36 @@ const mounts = [
   ["mounted on the folder itself", false],
 ] as const;
 
+const unconfirmed = {
+  "in its first step": (root: string) => using(root, ({ files }) => Effect.exit(files.finished(wanted(cut(2)))), { step: photo.blocks * block }),
+  "with its only block written and its message read again": async (root: string) => {
+    const reading = Latch.makeUnsafe(false);
+    let reads = 0;
+    const stateOf = () => Effect.suspend(() => (reads++ === 0 ? Effect.succeed("normal" as const) : Effect.andThen(reading.open, Effect.never)));
+    await using(root, ({ files }) => Effect.andThen(files.start(wanted(serving({ ...photo, blocks: 1 }).open)), reading.await), { stateOf });
+  },
+  "within its first block, on a full volume": async (root: string) => {
+    const open = fs.open;
+    const spy = spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args);
+      const write = handle.write.bind(handle);
+      let isFull = false;
+      return Object.assign(handle, {
+        write: async (bytes: Uint8Array, from: number, _length: number, position: number) => {
+          if (isFull) throw Object.assign(new Error("ENOSPC: write"), { code: "ENOSPC" });
+          isFull = true;
+          return await write(bytes, from, block / 2, position);
+        },
+      });
+    });
+    try {
+      expect(outcomeOf(await using(root, ({ files }) => Effect.result(files.finished(wanted(serving(photo).open)))))).toBe("StorageFull");
+    } finally {
+      spy.mockRestore();
+    }
+  },
+};
+
 describe.each(mounts)("a disk %s", (_, isLinked) => {
   test("that is missing keeps every record, the deletion stays open, and its files are back with it", async () => {
     const root = scratch();
@@ -882,10 +912,10 @@ describe.each(mounts)("a disk %s", (_, isLinked) => {
     });
   });
 
-  test("that is missing after a transfer that stopped in its first step keeps the record, and the deletion ends with the disk", async () => {
+  test.each(Object.entries(unconfirmed))("that is missing after a transfer that stopped %s keeps the record, and the deletion ends with the disk", async (_way, stop) => {
     const root = scratch();
     const { detach, attach } = detached(root, isLinked);
-    await using(root, ({ files }) => Effect.exit(files.finished(wanted(cut(2)))), { step: photo.blocks * block });
+    await stop(root);
     detach();
     const error = await using(root, ({ files }) => Effect.flip(files.erase("a")));
     attach();
