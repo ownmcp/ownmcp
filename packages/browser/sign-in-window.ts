@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Deferred, Duration, Effect, PubSub, type Redacted, type Scope } from "effect";
+import { Deferred, Duration, Effect, PubSub, type Scope } from "effect";
 import { browserOf } from "./cdp.ts";
 import { SetupFailed } from "./errors.ts";
 import { opensAtSite, Paused, patternsOf, type SignInPage, Unread } from "./paused.ts";
