@@ -1,10 +1,14 @@
 !define AT_EACH_LOGON "Software\Microsoft\Windows\CurrentVersion\Run"
 !define ONCE_AT_LOGON "Software\Microsoft\Windows\CurrentVersion\RunOnce"
 !define LONGEST_COMMAND_AT_LOGON 260
+!define NATIVE_HOST "Software\Google\Chrome\NativeMessagingHosts\dev.ownmcp.companion"
+!define NATIVE_HOST_FILE "dev.ownmcp.companion.json"
 
 Var AsideNumber
+Var EarlierFolder
 Var PutBackCommand
 Var StillAside
+Var WasRegistered
 
 !macro EACH_PROGRAM_FILE_APP_LAST action
   !insertmacro ${action} "ownmcp-sqlcipher.node"
@@ -12,6 +16,7 @@ Var StillAside
   !insertmacro ${action} "icudt79l.dat"
   !insertmacro ${action} "ownmcp.exe"
   !insertmacro ${action} "ownmcp-stdio.exe"
+  !insertmacro ${action} "ownmcp-native-host.exe"
   !insertmacro ${action} "ownmcp-engine.exe"
   !insertmacro ${action} "ownmcp-desktop.exe"
 !macroend
@@ -20,6 +25,7 @@ Var StillAside
   !insertmacro ${action} "ownmcp-desktop.exe"
   !insertmacro ${action} "ownmcp-engine.exe"
   !insertmacro ${action} "ownmcp-stdio.exe"
+  !insertmacro ${action} "ownmcp-native-host.exe"
   !insertmacro ${action} "ownmcp.exe"
   !insertmacro ${action} "icudt79l.dat"
   !insertmacro ${action} "ownmcp-icu.dll"
@@ -293,6 +299,7 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  ReadRegStr $EarlierFolder SHCTX "${MANUPRODUCTKEY}" ""
   !insertmacro PUT_BACK_UNFINISHED
   !insertmacro REMOVE_PUT_BACKS
   RMDir /r "$INSTDIR\ownmcp-new"
@@ -338,26 +345,49 @@ FunctionEnd
   !insertmacro EACH_PROGRAM_FILE_APP_LAST REMOVE_OLD_FILES_AT_LOGON_OF
 !macroend
 
+!macro NSIS_HOOK_POSTINSTALL
+  ${If} ${FileExists} "$INSTDIR\${NATIVE_HOST_FILE}"
+    ReadRegStr $R9 HKCU "${NATIVE_HOST}" ""
+    ${If} $R9 == "$EarlierFolder\${NATIVE_HOST_FILE}"
+    ${OrIfNot} ${FileExists} "$R9"
+      WriteRegStr HKCU "${NATIVE_HOST}" "" "$INSTDIR\${NATIVE_HOST_FILE}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro DELETE_ONCE_FREE file
+  StrCpy $R7 0
+  ${Do}
+    Delete "$INSTDIR\${file}"
+    IntOp $R7 $R7 + 1
+    ${IfNot} ${FileExists} "$INSTDIR\${file}"
+    ${OrIf} $R7 >= 100
+      ${Break}
+    ${EndIf}
+    Sleep 100
+  ${Loop}
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
-    !insertmacro END_PROGRAMS "ownmcp-desktop|ownmcp-engine|ownmcp-stdio|ownmcp"
+    ReadRegStr $R9 HKCU "${NATIVE_HOST}" ""
+    ${If} $R9 == "$INSTDIR\${NATIVE_HOST_FILE}"
+      StrCpy $WasRegistered 1
+      DeleteRegKey HKCU "${NATIVE_HOST}"
+    ${EndIf}
+    !insertmacro END_PROGRAMS "ownmcp-desktop|ownmcp-engine|ownmcp-stdio|ownmcp-native-host|ownmcp"
     !insertmacro REMOVE_OLD_FILES
     RMDir /r "$INSTDIR\ownmcp-new"
     !insertmacro REMOVE_PUT_BACKS
     Delete "$INSTDIR\ownmcp-engine.exe"
     ${If} ${FileExists} "$INSTDIR\ownmcp-engine.exe"
+      ${If} $WasRegistered == 1
+        WriteRegStr HKCU "${NATIVE_HOST}" "" "$INSTDIR\${NATIVE_HOST_FILE}"
+      ${EndIf}
       Abort "OwnMCP could not remove $INSTDIR\ownmcp-engine.exe because a process still uses it."
     ${EndIf}
-    StrCpy $R7 0
-    ${Do}
-      Delete "$INSTDIR\${MAINBINARYNAME}.exe"
-      IntOp $R7 $R7 + 1
-      ${IfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-      ${OrIf} $R7 >= 100
-        ${Break}
-      ${EndIf}
-      Sleep 100
-    ${Loop}
+    !insertmacro DELETE_ONCE_FREE "ownmcp-native-host.exe"
+    !insertmacro DELETE_ONCE_FREE "${MAINBINARYNAME}.exe"
   ${EndIf}
 !macroend
