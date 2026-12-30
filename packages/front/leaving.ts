@@ -1,0 +1,104 @@
+import { Context, Option, Schema } from "effect";
+import { McpSchema } from "effect/ai";
+
+export type Leaving = { readonly lives: () => boolean; readonly taken: (lastByte: number) => void; readonly end: () => void };
+
+export type Call = { readonly hold: (leaving: Leaving) => void };
+
+export const heldBy = (leavings: Array<Leaving>) => {
+  let over = false;
+  return {
+    call: {
+      hold: (leaving) => {
+        if (over) leaving.end();
+        else leavings.push(leaving);
+      },
+    } satisfies Call,
+    close: () => {
+      over = true;
+    },
+  };
+};
+
+export const CurrentCall = Context.Reference<Call>("ownmcp/front/CurrentCall", { defaultValue: () => ({ hold: ({ end }) => end() }) });
+
+export const openEndedMethods: ReadonlySet<string> = new Set(["subscriptions/listen"]);
+
+const Fields = Schema.Record(Schema.String, Schema.Json);
+
+const ToolCall = Schema.fromJsonString(
+  Schema.StructWithRest(Schema.Struct({ method: Schema.Literal("tools/call"), params: Schema.StructWithRest(Schema.Struct({ _meta: Schema.optionalKey(Fields) }), [Fields]) }), [Fields]),
+);
+
+const readCall = Schema.decodeUnknownOption(ToolCall);
+
+type Asked = { readonly leavings: Array<Leaving>; readonly call: Call; readonly close: () => void };
+
+export type Asking = { readonly line: string; readonly cancelled: () => void; readonly answered: () => void };
+
+export const callsOf = () => {
+  const label = `ownmcp/${crypto.randomUUID()}`;
+  const labelled = new RegExp(`(,?)"${label}":(\\d+)(,?)`, "u");
+  const asked = new Map<number, Asked>();
+  let last = 0;
+  let written = 0;
+
+  const ended = (number: number, { leavings, close }: Asked) => {
+    close();
+    for (const { end } of leavings) end();
+    asked.delete(number);
+  };
+
+  const ask = (line: string): Asking | undefined => {
+    const read = readCall(line);
+    if (Option.isNone(read)) return undefined;
+    const number = (last += 1);
+    const leavings: Array<Leaving> = [];
+    const held: Asked = { leavings, ...heldBy(leavings) };
+    asked.set(number, held);
+    const { params, ...request } = read.value;
+    return {
+      line: `${JSON.stringify({ ...request, params: { ...params, _meta: { ...params._meta, [label]: number } } })}\n`,
+      cancelled: () => ended(number, held),
+      answered: () => {
+        held.close();
+        asked.delete(number);
+      },
+    };
+  };
+
+  const callIn = (metadata: Readonly<Record<string, unknown>> | undefined) => {
+    const number = metadata?.[label];
+    const found = typeof number === "number" ? asked.get(number) : undefined;
+    if (typeof number !== "number" || found === undefined) return undefined;
+    return {
+      call: found.call,
+      answered: (result: McpSchema.CallToolResult) => {
+        found.close();
+        return found.leavings.length === 0 ? result : new McpSchema.CallToolResult({ ...result, _meta: { ...result._meta, [label]: number } });
+      },
+      left: () => ended(number, found),
+    };
+  };
+
+  const leaves = (number: number) => {
+    const held = asked.get(number);
+    if (held?.leavings.every(({ lives }) => lives()) === true) return held.leavings;
+    if (held !== undefined) ended(number, held);
+    return undefined;
+  };
+
+  const taken = (message: string): string | undefined => {
+    const found = message.includes(label) ? labelled.exec(message) : null;
+    const leavings = found === null ? [] : leaves(Number(found[2]));
+    if (leavings === undefined) return undefined;
+    const text = found === null ? message : `${message.slice(0, found.index)}${found[1] === "" || found[3] === "" ? "" : ","}${message.slice(found.index + found[0].length)}`;
+    written += Buffer.byteLength(text);
+    for (const leaving of leavings) leaving.taken(written);
+    return text;
+  };
+
+  return { ask, callIn, taken };
+};
+
+export type Calls = ReturnType<typeof callsOf>;
