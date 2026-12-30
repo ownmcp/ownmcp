@@ -198,7 +198,7 @@ describe("an author action in Chrome", () => {
       }),
     );
     const isWhole = name === "a post of 8 MiB";
-    expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", name !== "a data: address of 17 MiB"]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
+    expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
   });
 
   test.each(largePageNames)("counts %s as a document that it does not know, and another tab goes on", async (name) => {
