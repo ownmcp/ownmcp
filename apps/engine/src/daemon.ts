@@ -32,7 +32,7 @@ import { Accounts, PlatformTools } from "./admission.ts";
 import { ownTest } from "./clients/programs.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { installationGrowth } from "./files/store.ts";
+import { holdsFiles, installationGrowth } from "./files/store.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { grantOf, hasDesktopControl } from "./policy.ts";
@@ -173,7 +173,7 @@ const hasFence = (installation: string) => Effect.sync(() => lstatSync(mirrorLay
 
 const hasRecordedFiles = (installation: string) => Effect.sync(() => {
   const { captures, media } = mirrorLayout(installation);
-  return [captures, media].some((folder) => existsSync(folder) && readdirSync(folder, { recursive: true, withFileTypes: true }).some((entry) => entry.isFile()));
+  return holdsFiles(media) || (existsSync(captures) && readdirSync(captures, { recursive: true, withFileTypes: true }).some((entry) => entry.isFile()));
 });
 
 export const hasAccounts = ({ known }: Pick<AccountRegistry, "known">, installation: string) =>
