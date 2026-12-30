@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Grant } from "@ownmcp/contracts/grant";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
 import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope, SubscriptionRef } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
@@ -16,7 +16,7 @@ import { frontWindow, leavesScreen, onScreen } from "../../../packages/browser/t
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
 import { AccountRegistry, type Enrolled, unreadRegistry } from "../src/accounts.ts";
-import { SessionUnavailable } from "@ownmcp/core/executor";
+import { SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { AccountLease, noPause, SignInPaused } from "../src/dispatch.ts";
 import { type Endpoint } from "../src/endpoint.ts";
 import { EngineFenced } from "../src/errors.ts";

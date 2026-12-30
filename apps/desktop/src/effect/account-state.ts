@@ -1,4 +1,4 @@
-import type { AccountState } from "@ownmcp/contracts/grant";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import type { Html } from "effect/ui/html";
 import { accountCopy } from "./account-copy.ts";
 import type { Lack } from "./integration-state.ts";

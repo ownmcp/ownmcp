@@ -1,5 +1,5 @@
-import type { CancelledBy, ConnectFinish } from "@ownmcp/contracts/connect";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CancelledBy, ConnectFinish } from "@ownmcp.dev/contracts/connect";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Cooldown } from "./executor.ts";
 
 export type Evidence = { readonly person: unknown; readonly other: unknown; readonly window: unknown };

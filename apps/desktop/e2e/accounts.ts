@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import type { AccountState } from "@ownmcp/contracts/grant";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import type { MockedShell } from "./ipc.ts";
 
 const logo = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>';

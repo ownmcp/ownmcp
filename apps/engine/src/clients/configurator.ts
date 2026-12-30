@@ -1,8 +1,8 @@
 import path from "node:path";
-import { alias, type Connected, type Launch, launchOf, type LeftReason, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Operation as ClientOperation, type Place, type Registration, type Step, type System, type UncertainReason, type Undone } from "@ownmcp/actions/clients";
-import type { ClientProfile } from "@ownmcp/actions/registry";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
+import { alias, type Connected, type Launch, launchOf, type LeftReason, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Operation as ClientOperation, type Place, type Registration, type Step, type System, type UncertainReason, type Undone } from "@ownmcp.dev/actions/clients";
+import type { ClientProfile } from "@ownmcp.dev/actions/registry";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Context, Duration, Effect, Option, Result, Schema } from "effect";
 import { bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
 import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";

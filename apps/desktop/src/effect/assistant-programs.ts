@@ -1,7 +1,7 @@
-import { editorRefusal, isOffered, localClients, type System } from "@ownmcp/actions/clients";
-import { qualifiedOperations } from "@ownmcp/actions/qualified";
-import type { ClientProfile } from "@ownmcp/actions/registry";
-import { defaultProfile } from "@ownmcp/contracts/profile";
+import { editorRefusal, isOffered, localClients, type System } from "@ownmcp.dev/actions/clients";
+import { qualifiedOperations } from "@ownmcp.dev/actions/qualified";
+import type { ClientProfile } from "@ownmcp.dev/actions/registry";
+import { defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { mac } from "$lib/platform.ts";
 
 export type LocalClientId = (typeof localClients)[number]["id"];

@@ -1,5 +1,5 @@
-import { type Entry, Grant, type GrantSave, type Level } from "@ownmcp/contracts/grant";
-import { checkGrant, type CurrentTool, grants, type Resource } from "@ownmcp/core/grant";
+import { type Entry, Grant, type GrantSave, type Level } from "@ownmcp.dev/contracts/grant";
+import { checkGrant, type CurrentTool, grants, type Resource } from "@ownmcp.dev/core/grant";
 import { Result, Schema } from "effect";
 
 export type Account = Extract<Resource, { readonly kind: "account" }>;

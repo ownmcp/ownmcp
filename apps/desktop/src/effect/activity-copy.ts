@@ -1,8 +1,8 @@
-import type { ListedWrite } from "@ownmcp/contracts/attempt";
-import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
-import type { StoreName } from "@ownmcp/contracts/errors";
-import type { Principal } from "@ownmcp/contracts/grant";
-import type { ActivityChange, LimitRow } from "@ownmcp/contracts/settings";
+import type { ListedWrite } from "@ownmcp.dev/contracts/attempt";
+import type { DeviceAttempt } from "@ownmcp.dev/contracts/device-activity";
+import type { StoreName } from "@ownmcp.dev/contracts/errors";
+import type { Principal } from "@ownmcp.dev/contracts/grant";
+import type { ActivityChange, LimitRow } from "@ownmcp.dev/contracts/settings";
 import { actionTitle } from "./access/actions.ts";
 import { amountText } from "./limits.ts";
 

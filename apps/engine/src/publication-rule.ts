@@ -1,4 +1,4 @@
-import type { CandidateRow, Fence } from "@ownmcp/mirror/fence";
+import type { CandidateRow, Fence } from "@ownmcp.dev/mirror/fence";
 import { Effect, Option } from "effect";
 import type { AccountRegistry, Registered } from "./accounts.ts";
 

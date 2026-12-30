@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { AccountList, type Entry, type Grant, GrantAccess } from "@ownmcp/contracts/grant";
-import { Rule } from "@ownmcp/contracts/schedule";
-import { type Executor, ReplyLost } from "@ownmcp/core/executor";
+import { AccountList, type Entry, type Grant, GrantAccess } from "@ownmcp.dev/contracts/grant";
+import { Rule } from "@ownmcp.dev/contracts/schedule";
+import { type Executor, ReplyLost } from "@ownmcp.dev/core/executor";
 import { Effect, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureSite, integration } from "../test/platform-engine.ts";

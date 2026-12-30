@@ -1,4 +1,4 @@
-import type { SettingsRead } from "@ownmcp/contracts/errors";
+import type { SettingsRead } from "@ownmcp.dev/contracts/errors";
 import { Schema } from "effect";
 
 export type Meta = { readonly [key: string]: Schema.Json };

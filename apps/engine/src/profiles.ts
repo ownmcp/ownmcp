@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/registry";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
-import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal, type Registration } from "@ownmcp/contracts/grant";
-import { type CurrentTool, grantDenied, idOf, type Resource, resourceLevel } from "@ownmcp/core/grant";
-import { fullOf } from "@ownmcp/mirror/storage-authority";
+import { type ClientProfile as Profile, ClientProfile } from "@ownmcp.dev/actions/registry";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
+import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal, type Registration } from "@ownmcp.dev/contracts/grant";
+import { type CurrentTool, grantDenied, idOf, type Resource, resourceLevel } from "@ownmcp.dev/core/grant";
+import { fullOf } from "@ownmcp.dev/mirror/storage-authority";
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Inventory } from "./accounts.ts";
 import { Accounts } from "./admission.ts";

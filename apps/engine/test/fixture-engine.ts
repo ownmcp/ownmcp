@@ -2,8 +2,8 @@ import { Effect, Schema } from "effect";
 import { runEngine } from "../src/engine.ts";
 import { statusTool } from "../src/actions.ts";
 import { engineTool, makeToolbox, type Toolbox } from "../src/tools.ts";
-import { viewRead } from "@ownmcp/views/view";
-import type { View } from "@ownmcp/core/tool";
+import { viewRead } from "@ownmcp.dev/views/view";
+import type { View } from "@ownmcp.dev/core/tool";
 import { fixtureGrace } from "./grace.ts";
 
 const view: View = { name: "view", read: viewRead("ui://fixture/view", "<p>Fixture</p>"), meta: (output) => ({ "fixture/card": output }), refusal: (sentence) => ({ "fixture/sentence": sentence }) };

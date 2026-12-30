@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { AccountNeeds, RegistryState } from "@ownmcp/actions/control";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { AccountNeeds, RegistryState } from "@ownmcp.dev/actions/control";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect } from "effect";
 import type { ShellControl } from "../src/supervised.ts";
 import { siteTextWith } from "./edited-recipe.ts";

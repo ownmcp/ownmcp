@@ -1,4 +1,4 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect, Semaphore, Stream } from "effect";
 import { minute, rereadsEvery, waitingText } from "$lib/current.ts";
 import { failureText, type Place } from "../catalog.ts";

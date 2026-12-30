@@ -1,6 +1,6 @@
-import type { AuthorCause, AuthorKey, AuthorOutcome, AuthorTarget, PageChange } from "@ownmcp/contracts/authoring";
-import { asksToWait, cooldownUntil } from "@ownmcp/core/dispatcher";
-import type { Cooldown } from "@ownmcp/core/executor";
+import type { AuthorCause, AuthorKey, AuthorOutcome, AuthorTarget, PageChange } from "@ownmcp.dev/contracts/authoring";
+import { asksToWait, cooldownUntil } from "@ownmcp.dev/core/dispatcher";
+import type { Cooldown } from "@ownmcp.dev/core/executor";
 import { Clock, Duration, Effect, Option, PubSub, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Event } from "../supervisor.ts";

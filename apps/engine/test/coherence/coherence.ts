@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Refused } from "@ownmcp/browser/errors";
+import { Refused } from "@ownmcp.dev/browser/errors";
 import { Effect, Schema } from "effect";
 import { type Browser, compare, differing, leaksIn, redactRows, type Row, type Rule, type Signal, store } from "./compare.ts";
 import { asListed, deviations, knownInReadTab, type Known, notShown } from "./known.ts";

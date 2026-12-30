@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
+import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
 import { Clock, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, type Schema, Scope, SubscriptionRef } from "effect";
 import { recipeSource } from "../../../../fixtures/site/ports.ts";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";

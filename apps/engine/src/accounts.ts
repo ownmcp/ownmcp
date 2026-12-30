@@ -1,8 +1,8 @@
-import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
-import type { AccountState } from "@ownmcp/contracts/grant";
-import { type Account, type AccountEvent, markOf, type Step } from "@ownmcp/core/account";
-import { type CurrentTool, idOf, type Resource } from "@ownmcp/core/grant";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import type { CatalogError, ToolResultError } from "@ownmcp.dev/contracts/errors";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
+import { type Account, type AccountEvent, markOf, type Step } from "@ownmcp.dev/core/account";
+import { type CurrentTool, idOf, type Resource } from "@ownmcp.dev/core/grant";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { makeOffered, Offered } from "./offered.ts";

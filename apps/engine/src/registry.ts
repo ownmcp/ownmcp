@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
-import type { RegistryState } from "@ownmcp/actions/control";
-import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
-import type { CurrentTool } from "@ownmcp/core/grant";
-import { checkRecipe } from "@ownmcp/core/recipe-check";
-import type { CompiledRecipe } from "@ownmcp/format/document";
-import { type Registry, type RegistryEntry, registryLine, type SavedSignIn, validateRegistry, withdrawnBy } from "@ownmcp/format/registry";
+import type { RegistryState } from "@ownmcp.dev/actions/control";
+import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp.dev/contracts/errors";
+import type { CurrentTool } from "@ownmcp.dev/core/grant";
+import { checkRecipe } from "@ownmcp.dev/core/recipe-check";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
+import { type Registry, type RegistryEntry, registryLine, type SavedSignIn, validateRegistry, withdrawnBy } from "@ownmcp.dev/format/registry";
 import { Clock, Context, Duration, Effect, Fiber, FiberMap, Layer, Option, Queue, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
 import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";

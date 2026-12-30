@@ -1,5 +1,5 @@
-import { Detected, Setup } from "@ownmcp/actions/clients";
-import type { ClosedProfile } from "@ownmcp/contracts/profile";
+import { Detected, Setup } from "@ownmcp.dev/actions/clients";
+import type { ClosedProfile } from "@ownmcp.dev/contracts/profile";
 import { Schema } from "effect";
 import { type LocalClientId, programOf, type ShownProgram, shownPrograms } from "./assistant-programs.ts";
 import { ListedProfile } from "./assistant-state.ts";

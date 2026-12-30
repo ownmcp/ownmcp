@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { Grant, type Registration } from "@ownmcp/contracts/grant";
-import { StoreRefused } from "@ownmcp/mirror/store";
+import { Grant, type Registration } from "@ownmcp.dev/contracts/grant";
+import { StoreRefused } from "@ownmcp.dev/mirror/store";
 import { Duration, Effect, Option, Schema } from "effect";
 import type { SqlClient } from "effect/sql";
 import { freshGrant, tailscale } from "../../profiles.ts";

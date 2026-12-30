@@ -1,4 +1,4 @@
-import type { Resource } from "@ownmcp/core/grant";
+import type { Resource } from "@ownmcp.dev/core/grant";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 import { Accounts, PlatformTools, WriteJournal } from "../src/admission.ts";
 import { Mirror, type StartedMirror } from "../src/daemon.ts";

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { preface } from "@ownmcp/protocol/interface";
+import { preface } from "@ownmcp.dev/protocol/interface";
 import { Clock, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";

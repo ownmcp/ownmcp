@@ -1,5 +1,5 @@
-import type { Attribution } from "@ownmcp/contracts/result";
-import type { Page } from "@ownmcp/format/evidence";
+import type { Attribution } from "@ownmcp.dev/contracts/result";
+import type { Page } from "@ownmcp.dev/format/evidence";
 import { Context, type Effect, type Schema } from "effect";
 
 export type StoredRow = { readonly key: string; readonly body: Schema.Json; readonly text: string; readonly attribution: Attribution };

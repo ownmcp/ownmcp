@@ -1,6 +1,6 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { AccountList } from "@ownmcp/contracts/grant";
-import { Receipt } from "@ownmcp/core/tool";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { AccountList } from "@ownmcp.dev/contracts/grant";
+import { Receipt } from "@ownmcp.dev/core/tool";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";

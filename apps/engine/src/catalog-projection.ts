@@ -1,8 +1,8 @@
-import type { Input } from "@ownmcp/actions/registry";
-import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
-import type { Dispatched } from "@ownmcp/core/dispatcher";
-import { type Authorities, listed } from "@ownmcp/core/grant";
-import { isJournaled, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
+import type { Input } from "@ownmcp.dev/actions/registry";
+import { type CatalogError, invalidInput } from "@ownmcp.dev/contracts/errors";
+import type { Dispatched } from "@ownmcp.dev/core/dispatcher";
+import { type Authorities, listed } from "@ownmcp.dev/core/grant";
+import { isJournaled, outputOf, type ToolDefinition } from "@ownmcp.dev/core/tool";
 import { Effect, Option, Schema } from "effect";
 import { accountsRead } from "./accounts.ts";
 import { PlatformDispatcher } from "./dispatch.ts";

@@ -1,7 +1,7 @@
-import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
-import { processTable } from "@ownmcp/browser/processes";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Fence, Person, Removal } from "@ownmcp/mirror/fence";
+import { accountLayout, type ProcessTable } from "@ownmcp.dev/browser/profile";
+import { processTable } from "@ownmcp.dev/browser/processes";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Fence, Person, Removal } from "@ownmcp.dev/mirror/fence";
 import { Cause, Context, Effect, Exit, Layer } from "effect";
 import { freshSelector } from "./account-registry.ts";
 import { AccountTurns } from "./account-turns.ts";

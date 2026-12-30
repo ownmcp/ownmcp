@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import { unavailable } from "@ownmcp/mirror/credential";
+import { unavailable } from "@ownmcp.dev/mirror/credential";
 import { Deferred, Effect, Exit } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { registrationsFile, registrationsMarker } from "../../src/mirror-layout.ts";

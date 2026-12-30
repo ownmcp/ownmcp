@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { AuthorInput, AuthorTarget } from "@ownmcp/contracts/authoring";
-import { makeDispatcher, settingsOf } from "@ownmcp/core/dispatcher";
-import { ExecutorLease, fixedLease } from "@ownmcp/core/executor";
-import { FixtureSite } from "@ownmcp/fixture-site";
+import type { AuthorInput, AuthorTarget } from "@ownmcp.dev/contracts/authoring";
+import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
+import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
+import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import { Deferred, Effect, Fiber, Layer, Option, Result } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";

@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { Base, LocalClient, Place, System, Variable } from "@ownmcp/actions/clients";
+import type { Base, LocalClient, Place, System, Variable } from "@ownmcp.dev/actions/clients";
 
 export type Environment = { readonly [name: string]: string | undefined };
 

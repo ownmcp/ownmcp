@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Grant } from "@ownmcp/contracts/grant";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
 import type { Clock } from "effect";
 import { DateTime, Result, Schema } from "effect";
 import { actionOver, callAction, grantOver, enrolled, entryEngine, fixtureSite, shifted } from "./platform-engine.ts";

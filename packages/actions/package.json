@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/actions",
+  "name": "@ownmcp.dev/actions",
   "version": "0.0.0",
   "private": true,
   "license": "Elastic-2.0",
@@ -18,7 +18,7 @@
     "./cli": "./cli.ts"
   },
   "dependencies": {
-    "@ownmcp/contracts": "workspace:*",
+    "@ownmcp.dev/contracts": "workspace:*",
     "effect": "4.2.0"
   }
 }

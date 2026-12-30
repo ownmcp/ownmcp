@@ -1,8 +1,8 @@
-import { type CatalogError, type Detail, invalidInput } from "@ownmcp/contracts/errors";
-import { type ImportedAccount, type ImportItem, type ImportOutcome, type ImportSkip, type PortableAccount, portableFormat, type PortableLimit, PortableSettings, portableVersion, type SettingsImported } from "@ownmcp/contracts/portable-settings";
-import { Rule, type Schedule } from "@ownmcp/contracts/schedule";
-import type { LimitChange, ScheduleChange } from "@ownmcp/contracts/settings";
-import { grantDenied } from "@ownmcp/core/grant";
+import { type CatalogError, type Detail, invalidInput } from "@ownmcp.dev/contracts/errors";
+import { type ImportedAccount, type ImportItem, type ImportOutcome, type ImportSkip, type PortableAccount, portableFormat, type PortableLimit, PortableSettings, portableVersion, type SettingsImported } from "@ownmcp.dev/contracts/portable-settings";
+import { Rule, type Schedule } from "@ownmcp.dev/contracts/schedule";
+import type { LimitChange, ScheduleChange } from "@ownmcp.dev/contracts/settings";
+import { grantDenied } from "@ownmcp.dev/core/grant";
 import { Effect, Option, Schema } from "effect";
 import { Accounts } from "./admission.ts";
 import { listAccounts } from "./catalog-actions.ts";

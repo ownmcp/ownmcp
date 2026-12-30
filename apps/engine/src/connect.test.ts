@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
-import { accountLayout } from "@ownmcp/browser/profile";
-import { accountConnect, accountList } from "@ownmcp/actions/registry";
-import type { AccountConnectRequest, ConnectPhase } from "@ownmcp/contracts/connect";
-import { LimitShown } from "@ownmcp/contracts/settings";
-import type { CompiledRecipe } from "@ownmcp/format/document";
-import { ready, unavailable } from "@ownmcp/mirror/credential";
+import { accountLayout } from "@ownmcp.dev/browser/profile";
+import { accountConnect, accountList } from "@ownmcp.dev/actions/registry";
+import type { AccountConnectRequest, ConnectPhase } from "@ownmcp.dev/contracts/connect";
+import { LimitShown } from "@ownmcp.dev/contracts/settings";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
+import { ready, unavailable } from "@ownmcp.dev/mirror/credential";
 import { Context, Effect, Exit, Layer, Logger, Result, Schema, Scope } from "effect";
 import { connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";

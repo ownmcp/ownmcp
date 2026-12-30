@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { invalidInput } from "@ownmcp/contracts/errors";
+import { invalidInput } from "@ownmcp.dev/contracts/errors";
 import { DateTime, Effect, Layer, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { admission, admit, layerZones, type Rule, Schedule } from "./schedule.ts";

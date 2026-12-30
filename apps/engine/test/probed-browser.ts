@@ -1,8 +1,8 @@
-import { type AppChromeTab, bindAppChromeTab } from "@ownmcp/browser/executor";
-import type { Event, Generation } from "@ownmcp/browser/supervisor";
-import { type Executor, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
-import { compileRecipe } from "@ownmcp/core/recipe";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import { type AppChromeTab, bindAppChromeTab } from "@ownmcp.dev/browser/executor";
+import type { Event, Generation } from "@ownmcp.dev/browser/supervisor";
+import { type Executor, type SessionRequest, SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { compileRecipe } from "@ownmcp.dev/core/recipe";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Effect, Layer, Option, PubSub, Result } from "effect";
 import { inPage, type PageOutcome, type PageRequest } from "../../../packages/browser/page.ts";
 import { AccountRegistry, AccountSource, Recipes } from "../src/accounts.ts";

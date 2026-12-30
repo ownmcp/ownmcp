@@ -1,7 +1,7 @@
-import { splitControls } from "@ownmcp/contracts/controls";
-import { CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
-import type { Attribution, Observation, RowAttribution } from "@ownmcp/contracts/result";
-import type { Period } from "@ownmcp/contracts/settings";
+import { splitControls } from "@ownmcp.dev/contracts/controls";
+import { CatalogError, isToolResultError, type ToolResultError } from "@ownmcp.dev/contracts/errors";
+import type { Attribution, Observation, RowAttribution } from "@ownmcp.dev/contracts/result";
+import type { Period } from "@ownmcp.dev/contracts/settings";
 import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Layer, Option, Result, Schedule as Pace, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { SqlError } from "effect/sql";

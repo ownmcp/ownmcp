@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Grant } from "@ownmcp/contracts/grant";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { Effect, Exit } from "effect";
 import { grantOver, integration, mcpAt, seedAccounts, servesFrom, testEndpoint } from "../test/platform-engine.ts";
 import { invalidParameter } from "../test/pipe-failure.ts";

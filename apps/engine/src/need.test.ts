@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect, Latch, Layer, Option, PubSub, Stream } from "effect";
 import { scratch } from "../test/harness.ts";
 import { standInRegistry } from "../test/stand-in-registry.ts";

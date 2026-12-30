@@ -1,5 +1,5 @@
-import type { CompiledRecipe } from "@ownmcp/format/document";
-import { compareVersions, nameCheck, type Registry, type RegistryEntry, type SavedSignIn, signInCheck, withdrawnBy } from "@ownmcp/format/registry";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
+import { compareVersions, nameCheck, type Registry, type RegistryEntry, type SavedSignIn, signInCheck, withdrawnBy } from "@ownmcp.dev/format/registry";
 import type { Held } from "./recipe-file.ts";
 
 export type Offered = { readonly entry: RegistryEntry; readonly recipe: CompiledRecipe | undefined };

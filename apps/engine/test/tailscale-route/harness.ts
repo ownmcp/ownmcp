@@ -1,8 +1,8 @@
 import net from "node:net";
-import type { Registration } from "@ownmcp/contracts/grant";
-import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
-import type { ToolDefinition } from "@ownmcp/core/tool";
-import type { Front, Registry } from "@ownmcp/front/server";
+import type { Registration } from "@ownmcp.dev/contracts/grant";
+import { type Catalog, makeCatalog } from "@ownmcp.dev/core/catalog";
+import type { ToolDefinition } from "@ownmcp.dev/core/tool";
+import type { Front, Registry } from "@ownmcp.dev/front/server";
 import { Clock, Context, Deferred, type Duration, Effect, Exit, Logger, Option, Schema, Scope, Stream } from "effect";
 import { McpSchema, McpServer } from "effect/ai";
 import { HttpServerRequest } from "effect/http";

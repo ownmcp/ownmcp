@@ -1,4 +1,4 @@
-import type { CookieHeader } from "@ownmcp/core/executor";
+import type { CookieHeader } from "@ownmcp.dev/core/executor";
 
 declare const location: { readonly origin: string; readonly href: string };
 declare const document: { readonly cookie: string };

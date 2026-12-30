@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { alias } from "@ownmcp/actions/clients";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import { alias } from "@ownmcp.dev/actions/clients";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Database } from "bun:sqlite";
 import { Effect, Layer, Logger, Option, Result } from "effect";
 import { connected } from "../../test/actions-client.ts";

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { invalidInputFor } from "@ownmcp/contracts/errors";
-import { validateRecipe } from "@ownmcp/format/document";
+import { invalidInputFor } from "@ownmcp.dev/contracts/errors";
+import { validateRecipe } from "@ownmcp.dev/format/document";
 import { Clock, Duration, Effect, Result, Schema } from "effect";
 import { actionTools } from "../src/actions.ts";
 import type { Endpoint } from "../src/endpoint.ts";

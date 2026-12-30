@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { type Launch, type LocalClient, protocolRevision } from "@ownmcp/actions/clients";
+import { type Launch, type LocalClient, protocolRevision } from "@ownmcp.dev/actions/clients";
 import { Effect, Option, Schema } from "effect";
 import { system } from "../system.ts";
 import { version } from "../version.ts";

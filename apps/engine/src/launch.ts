@@ -17,7 +17,7 @@ export class DesktopApp extends Context.Service<DesktopApp, { readonly start: (w
       const args = system === "win32" ? ["--background", "--through-explorer"] : ["--background"];
       const started: Effect.Effect<unknown, unknown, Scope.Scope> =
         system === "win32"
-          ? Effect.tryPromise(async () => (await import("@ownmcp/browser/windows")).startWithoutHandles(shell, args, homedir()))
+          ? Effect.tryPromise(async () => (await import("@ownmcp.dev/browser/windows")).startWithoutHandles(shell, args, homedir()))
           : Effect.flatMap(spawner.spawn(ChildProcess.make(shell, args, { cwd: homedir(), detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" })), (handle) => handle.unref);
       return {
         start: (window) =>

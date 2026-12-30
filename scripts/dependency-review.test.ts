@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type Advisory, audit, changedEntries, readAdvisories, readQueryBatch, type Lock, type Package, packageId, type Published, readBunLock, readCargoLock, releaseAgeMs, review, type Sources } from "./dependency-review.ts";
 
-const workspaces = { "": { name: "ownmcp" }, "packages/actions": { name: "@ownmcp/actions" } };
+const workspaces = { "": { name: "ownmcp" }, "packages/actions": { name: "@ownmcp.dev/actions" } };
 
 const bunLock = (packages: Record<string, readonly unknown[]>) =>
   `{\n  "lockfileVersion": 2,\n  "configVersion": 1,\n  "workspaces": ${JSON.stringify(workspaces)},\n  "packages": ${JSON.stringify(packages, null, 2).replace(/\n}$/, ",\n}")},\n}\n`;
@@ -38,7 +38,7 @@ describe("reading the locks", () => {
   test("tells external, workspace and unread entries of bun.lock apart", () => {
     const lock = bun({
       eslint,
-      "@ownmcp/actions": ["@ownmcp/actions@workspace:packages/actions"],
+      "@ownmcp.dev/actions": ["@ownmcp.dev/actions@workspace:packages/actions"],
       fork: ["fork@github:someone/fork#0a1b2c3", {}, "someone-fork-0a1b2c3"],
       mirrored: ["mirrored@1.0.0", "https://npm.example.com/", {}, "sha512-AA"],
       bare: ["bare@1.0.0", "", {}],
@@ -46,12 +46,12 @@ describe("reading the locks", () => {
       upper: ["Upper@1.0.0", "", {}, "sha512-AA"],
       "@scope/ok": ["@scope/ok@1.0.0", "", {}, "sha512-AA"],
       targetless: ["targetless@workspace:"],
-      elsewhere: ["@ownmcp/other@workspace:packages/actions"],
-      undeclared: ["@ownmcp/core@workspace:packages/core"],
+      elsewhere: ["@ownmcp.dev/other@workspace:packages/actions"],
+      undeclared: ["@ownmcp.dev/core@workspace:packages/core"],
     });
     expect(resolutions(lock)).toEqual({
       eslint: { kind: "external", package: { ecosystem: "npm", name: "eslint", version: "10.16.0" }, integrity: "sha512-Xu3P" },
-      "@ownmcp/actions": { kind: "workspace" },
+      "@ownmcp.dev/actions": { kind: "workspace" },
       fork: { kind: "unread", source: "fork@github:someone/fork#0a1b2c3" },
       mirrored: { kind: "unread", source: "mirrored@1.0.0" },
       bare: { kind: "unread", source: "bare@1.0.0" },
@@ -59,8 +59,8 @@ describe("reading the locks", () => {
       upper: { kind: "unread", source: "Upper@1.0.0" },
       "@scope/ok": { kind: "external", package: { ecosystem: "npm", name: "@scope/ok", version: "1.0.0" }, integrity: "sha512-AA" },
       targetless: { kind: "unread", source: "targetless@workspace:" },
-      elsewhere: { kind: "unread", source: "@ownmcp/other@workspace:packages/actions" },
-      undeclared: { kind: "unread", source: "@ownmcp/core@workspace:packages/core" },
+      elsewhere: { kind: "unread", source: "@ownmcp.dev/other@workspace:packages/actions" },
+      undeclared: { kind: "unread", source: "@ownmcp.dev/core@workspace:packages/core" },
     });
     expect(() => readBunLock('{ "lockfileVersion": 2, "packages": {} }')).toThrow("bun.lock has a format this review cannot read.");
   });

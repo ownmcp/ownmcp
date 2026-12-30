@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { installedAddon } from "@ownmcp/mirror/carrier";
+import { installedAddon } from "@ownmcp.dev/mirror/carrier";
 import { Schema } from "effect";
 import { addonFile } from "../../../../packages/sqlcipher/build.ts";
 import { build, engineEntry } from "../../build.ts";

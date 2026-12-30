@@ -1,8 +1,8 @@
 import { Clock, Context, Effect, Latch, Option, Schema } from "effect";
 import { SqlClient, type SqlError } from "effect/sql";
-import { AttemptRecord } from "@ownmcp/contracts/attempt";
-import type { Origin } from "@ownmcp/contracts/errors";
-import { LimitKey } from "@ownmcp/contracts/settings";
+import { AttemptRecord } from "@ownmcp.dev/contracts/attempt";
+import type { Origin } from "@ownmcp.dev/contracts/errors";
+import { LimitKey } from "@ownmcp.dev/contracts/settings";
 import type { CursorExpired } from "./activity.ts";
 import { Cooldown } from "./executor.ts";
 import { scopedFences } from "./mirror-answers.ts";

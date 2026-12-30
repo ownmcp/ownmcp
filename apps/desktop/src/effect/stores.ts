@@ -1,6 +1,6 @@
-import { StoreName } from "@ownmcp/contracts/errors";
-import type { LimitRow } from "@ownmcp/contracts/settings";
-import { type CheckedStore, StoreState, type UsedLimit } from "@ownmcp/contracts/storage";
+import { StoreName } from "@ownmcp.dev/contracts/errors";
+import type { LimitRow } from "@ownmcp.dev/contracts/settings";
+import { type CheckedStore, StoreState, type UsedLimit } from "@ownmcp.dev/contracts/storage";
 import { DateTime, Schema } from "effect";
 import { YourKeyStore, yourKeyStore } from "$lib/platform.ts";
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { ListedWrite } from "@ownmcp/contracts/attempt";
-import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
-import type { ActivityChange } from "@ownmcp/contracts/settings";
+import type { ListedWrite } from "@ownmcp.dev/contracts/attempt";
+import type { DeviceAttempt } from "@ownmcp.dev/contracts/device-activity";
+import type { ActivityChange } from "@ownmcp.dev/contracts/settings";
 import { DateTime } from "effect";
 import { changeTold, deviceTold, type Names, writeTold } from "./activity-copy.ts";
 

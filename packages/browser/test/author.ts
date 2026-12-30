@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import type { AuthorFailure, AuthorInput, AuthorReceipt, ChangingAction } from "@ownmcp/contracts/authoring";
-import type { AuthorChain } from "@ownmcp/core/dispatcher";
-import { memoryCustodian } from "@ownmcp/core/redact";
+import type { AuthorFailure, AuthorInput, AuthorReceipt, ChangingAction } from "@ownmcp.dev/contracts/authoring";
+import type { AuthorChain } from "@ownmcp.dev/core/dispatcher";
+import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { Effect, Result } from "effect";
 import { Reactivity } from "effect/reactivity";
 import type { Authorities } from "../../core/grant.ts";

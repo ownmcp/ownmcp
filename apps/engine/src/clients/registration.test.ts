@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { launchOf, type LocalClient, localClients } from "@ownmcp/actions/clients";
+import { launchOf, type LocalClient, localClients } from "@ownmcp.dev/actions/clients";
 import { Effect, Option, type Schema } from "effect";
 import { connectIn, definition, destinationIn, type Options, outcomeOf, prepareDirectory, type Root, rootIn, undoIn, using } from "../../test/configurator-fixture.ts";
 import { argumentsText, entryText } from "./document.ts";

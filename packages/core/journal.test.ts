@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { AttemptRecord } from "@ownmcp/contracts/attempt";
+import { AttemptRecord } from "@ownmcp.dev/contracts/attempt";
 import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import type { Cooldown } from "./executor.ts";

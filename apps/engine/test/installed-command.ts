@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { localClients } from "@ownmcp/actions/clients";
-import { RegistryShown } from "@ownmcp/contracts/grant";
+import { localClients } from "@ownmcp.dev/actions/clients";
+import { RegistryShown } from "@ownmcp.dev/contracts/grant";
 import { Option, Schema } from "effect";
 import { build, buildDevelopment, executable } from "../build.ts";
 import { accountZone } from "../src/settings.ts";

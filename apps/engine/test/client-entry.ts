@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { alias } from "@ownmcp/actions/clients";
+import { alias } from "@ownmcp.dev/actions/clients";
 import { system } from "../src/system.ts";
 
 type Fields = { readonly [name: string]: unknown };

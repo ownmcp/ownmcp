@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import type { Rule } from "@ownmcp/contracts/schedule";
-import { localOwner } from "@ownmcp/core/schedule-store";
+import type { Rule } from "@ownmcp.dev/contracts/schedule";
+import { localOwner } from "@ownmcp.dev/core/schedule-store";
 import { Effect, Layer, Option, type Schema } from "effect";
 import { accountsOf } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";

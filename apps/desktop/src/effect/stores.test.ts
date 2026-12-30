@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { CheckedStore } from "@ownmcp/contracts/storage";
+import type { CheckedStore } from "@ownmcp.dev/contracts/storage";
 import { DateTime } from "effect";
 import { explainsList, hiddenOf, momentText, noticeOf, startedOf, usedText } from "./stores.ts";
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { type Front, maxOpenRequests, serveConnection } from "@ownmcp/front/server";
+import { type Front, maxOpenRequests, serveConnection } from "@ownmcp.dev/front/server";
 import { Effect, Fiber } from "effect";
 import { actingAs, Principal } from "./profiles.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";

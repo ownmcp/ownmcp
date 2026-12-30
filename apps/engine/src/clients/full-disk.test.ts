@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { alias, launchOf } from "@ownmcp/actions/clients";
+import { alias, launchOf } from "@ownmcp.dev/actions/clients";
 import { Context, Effect, Layer, References, Result } from "effect";
 import { claudeOn, configuratorIn, definition, destinationIn, installationOf, installExtension, prepareDirectory, privateOnWindows, type Root, rootAt } from "../../test/configurator-fixture.ts";
 import { type Disk, onDisk, onVolume } from "../../test/full-disk.ts";

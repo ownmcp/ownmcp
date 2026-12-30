@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { isOffered, localClients, systems } from "@ownmcp/actions/clients";
-import { qualifiedOperations } from "@ownmcp/actions/qualified";
-import { credentialId } from "@ownmcp/mirror/credential";
+import { isOffered, localClients, systems } from "@ownmcp.dev/actions/clients";
+import { qualifiedOperations } from "@ownmcp.dev/actions/qualified";
+import { credentialId } from "@ownmcp.dev/mirror/credential";
 import { Effect, Schema } from "effect";
 import { enrolmentWith, scriptedBrowser, stableChrome } from "../test/connect-engine.ts";
 import { commandsIn, connectsAccount, guides, preparationIn } from "../test/guides.ts";

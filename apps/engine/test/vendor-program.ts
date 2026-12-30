@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { alias } from "@ownmcp/actions/clients";
+import { alias } from "@ownmcp.dev/actions/clients";
 import { Schema } from "effect";
 
 const Order = Schema.fromJsonString(Schema.Struct({ program: Schema.Literals(["claude", "codex"]), build: Schema.String, fault: Schema.String, calls: Schema.String }));

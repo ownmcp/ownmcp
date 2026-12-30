@@ -1,7 +1,7 @@
-import type { Grant } from "@ownmcp/contracts/grant";
-import type { LookupFailure } from "@ownmcp/core/attempt";
-import { region } from "@ownmcp/core/dispatcher";
-import { type Authorities, type CurrentTool, type Fenced, grantDenied, type GrantDenied, idOf, managesAccount, owner, type Principal, profileOf, registrationOf, scopeOf } from "@ownmcp/core/grant";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
+import type { LookupFailure } from "@ownmcp.dev/core/attempt";
+import { region } from "@ownmcp.dev/core/dispatcher";
+import { type Authorities, type CurrentTool, type Fenced, grantDenied, type GrantDenied, idOf, managesAccount, owner, type Principal, profileOf, registrationOf, scopeOf } from "@ownmcp.dev/core/grant";
 import { Effect, Option, Result } from "effect";
 import { inventory } from "./accounts.ts";
 import { Accounts, PlatformTools, type Written, WrittenTools } from "./admission.ts";

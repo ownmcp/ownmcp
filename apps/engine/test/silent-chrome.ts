@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type Candidate, candidatesFor } from "@ownmcp/browser/locator";
+import { type Candidate, candidatesFor } from "@ownmcp.dev/browser/locator";
 import { alive } from "../../../packages/browser/test/support.ts";
 
 export type Launch = { readonly pid: number; readonly at: number; readonly silent: boolean; readonly beside: number };

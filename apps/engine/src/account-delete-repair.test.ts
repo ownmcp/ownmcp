@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { InstalledChromes } from "@ownmcp/browser/locator";
-import { accountLayout } from "@ownmcp/browser/profile";
-import type { DataClass } from "@ownmcp/contracts/account-data";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { grantDenied } from "@ownmcp/core/grant";
+import { InstalledChromes } from "@ownmcp.dev/browser/locator";
+import { accountLayout } from "@ownmcp.dev/browser/profile";
+import type { DataClass } from "@ownmcp.dev/contracts/account-data";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { grantDenied } from "@ownmcp.dev/core/grant";
 import { Context, Duration, Effect, Exit, Layer, Logger, Result, Scope } from "effect";
 import { connectedAs, connectEngineAt, enrolmentWith, scriptedBrowser, stableChrome } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";

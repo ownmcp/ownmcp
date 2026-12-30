@@ -1,9 +1,9 @@
-import { type Journal, NotDispatchable } from "@ownmcp/core/journal";
-import { type Answer, fenceOf, type Held, keyedOf, MirrorAnswers, scopeFenceOf } from "@ownmcp/core/mirror-answers";
-import type { MirrorPages, PageFill } from "@ownmcp/core/mirror-pages";
-import { advance, type Sequence } from "@ownmcp/format/evidence";
-import type { Handles } from "@ownmcp/mirror/lifetime";
-import type { Mirror } from "@ownmcp/mirror/mirror";
+import { type Journal, NotDispatchable } from "@ownmcp.dev/core/journal";
+import { type Answer, fenceOf, type Held, keyedOf, MirrorAnswers, scopeFenceOf } from "@ownmcp.dev/core/mirror-answers";
+import type { MirrorPages, PageFill } from "@ownmcp.dev/core/mirror-pages";
+import { advance, type Sequence } from "@ownmcp.dev/format/evidence";
+import type { Handles } from "@ownmcp.dev/mirror/lifetime";
+import type { Mirror } from "@ownmcp.dev/mirror/mirror";
 import { Effect, Exit, Option, Schema, Scope, Semaphore } from "effect";
 import { SqlError } from "effect/sql";
 import type { DeviceJournal } from "./platform.ts";

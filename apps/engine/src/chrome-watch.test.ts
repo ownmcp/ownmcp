@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type BrowserFailure, NoAnswer, PipeEnded, Refused } from "@ownmcp/browser/errors";
-import type { Generation, Stopped } from "@ownmcp/browser/supervisor";
+import { type BrowserFailure, NoAnswer, PipeEnded, Refused } from "@ownmcp.dev/browser/errors";
+import type { Generation, Stopped } from "@ownmcp.dev/browser/supervisor";
 import { Clock, Deferred, Duration, Effect, Exit, Fiber, Logger, PubSub, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { askEvery, type ChromeWatch, chromeWatch } from "./chrome-watch.ts";

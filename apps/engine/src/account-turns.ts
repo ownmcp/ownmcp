@@ -1,7 +1,7 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Step } from "@ownmcp/core/account";
-import type { WhileOpen } from "@ownmcp/core/dispatcher";
-import { AccountPaused, type ConnectionReplaced } from "@ownmcp/core/executor";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Step } from "@ownmcp.dev/core/account";
+import type { WhileOpen } from "@ownmcp.dev/core/dispatcher";
+import { AccountPaused, type ConnectionReplaced } from "@ownmcp.dev/core/executor";
 import { Context, Duration, Effect, Exit, Fiber, Result, Semaphore } from "effect";
 import { type Absent, AccountRegistry, unreadRegistry } from "./accounts.ts";
 import { during, idleTurn, quietWithin, type Turn } from "./turn.ts";

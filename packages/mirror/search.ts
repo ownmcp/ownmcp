@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Range } from "@ownmcp/icu";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Range } from "@ownmcp.dev/icu";
 import { Clock, Effect, Schema } from "effect";
 import type { SqlError } from "effect/sql";
 import type { SearchUnavailable } from "./generation.ts";

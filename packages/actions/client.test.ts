@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CatalogError } from "@ownmcp/contracts/errors";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Cause, Effect, Exit, Fiber, Logger, Queue, Schema, type Scope, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { Socket } from "effect/socket";

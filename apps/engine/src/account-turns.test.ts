@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { firstConnection, type Step } from "@ownmcp/core/account";
-import { AccountPaused, ConnectionReplaced } from "@ownmcp/core/executor";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { firstConnection, type Step } from "@ownmcp.dev/core/account";
+import { AccountPaused, ConnectionReplaced } from "@ownmcp.dev/core/executor";
 import { Context, Deferred, Duration, Effect, Fiber, Layer, Result, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { scriptedLease } from "../test/platform-engine.ts";

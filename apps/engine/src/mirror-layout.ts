@@ -1,5 +1,5 @@
 import path from "node:path";
-import { storeName } from "@ownmcp/mirror/storage-doctor";
+import { storeName } from "@ownmcp.dev/mirror/storage-doctor";
 
 export const registryFile = (installation: string) => path.join(installation, "accounts.sqlite");
 

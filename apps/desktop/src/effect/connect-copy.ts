@@ -1,4 +1,4 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { DateTime } from "effect";
 import { mac } from "$lib/platform.ts";
 import type { NextStep } from "./account-state.ts";

@@ -1,7 +1,7 @@
 import path from "node:path";
-import type { Face } from "@ownmcp/contracts/device-activity";
-import { RouteShown, type RouteState } from "@ownmcp/contracts/tailscale";
-import type { Executor } from "@ownmcp/core/executor";
+import type { Face } from "@ownmcp.dev/contracts/device-activity";
+import { RouteShown, type RouteState } from "@ownmcp.dev/contracts/tailscale";
+import type { Executor } from "@ownmcp.dev/core/executor";
 import { Effect, Layer, Option, Schema } from "effect";
 import type { OpenRoute } from "../../src/daemon.ts";
 import { ShellControl } from "../../src/supervised.ts";

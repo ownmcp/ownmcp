@@ -1,5 +1,5 @@
-import { action, group } from "@ownmcp/actions/registry";
-import { CatalogError } from "@ownmcp/contracts/errors";
+import { action, group } from "@ownmcp.dev/actions/registry";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Schema } from "effect";
 
 const shape = { mcp: "none", payload: Schema.Struct({ held: Schema.Boolean }), success: Schema.Struct({ held: Schema.Boolean }), error: CatalogError } as const;

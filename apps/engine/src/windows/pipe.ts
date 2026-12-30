@@ -1,4 +1,4 @@
-import { said } from "@ownmcp/core/log";
+import { said } from "@ownmcp.dev/core/log";
 import { Effect } from "effect";
 import type { PipeEndpoint } from "../endpoint.ts";
 import { patient } from "../dial.ts";

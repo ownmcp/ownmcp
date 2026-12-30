@@ -1,7 +1,7 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Context, DateTime, Effect, Layer, Option, Result, Schema } from "effect";
 import { type Interval, intersectAll, union } from "./interval.ts";
-import { CalendarDate as WireDate, Rule as WireRule, Weekday, weekdayNames } from "@ownmcp/contracts/schedule";
+import { CalendarDate as WireDate, Rule as WireRule, Weekday, weekdayNames } from "@ownmcp.dev/contracts/schedule";
 import { dataVersion, offsetAt, offsetChanges, type readerOf, supportedRange, TimeOutOfRange, type TimeZone } from "./time.ts";
 
 export { Weekday };

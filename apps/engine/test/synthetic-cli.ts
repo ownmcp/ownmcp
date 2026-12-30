@@ -1,9 +1,9 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
-import { actionCommands } from "@ownmcp/actions/cli";
-import { action, group, toolCall } from "@ownmcp/actions/registry";
-import { AttemptRequest } from "@ownmcp/contracts/attempt";
-import type { Controls } from "@ownmcp/contracts/controls";
-import { CatalogError } from "@ownmcp/contracts/errors";
+import { actionCommands } from "@ownmcp.dev/actions/cli";
+import { action, group, toolCall } from "@ownmcp.dev/actions/registry";
+import { AttemptRequest } from "@ownmcp.dev/contracts/attempt";
+import type { Controls } from "@ownmcp.dev/contracts/controls";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Console, DateTime, Effect, Runtime, Schema } from "effect";
 import { Command } from "effect/cli";
 

@@ -1,4 +1,4 @@
-import type { ExecutorFailure, Proof, Rejected, SessionUnavailable } from "@ownmcp/core/executor";
+import type { ExecutorFailure, Proof, Rejected, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { Effect } from "effect";
 import type { SignInReport } from "./dispatch.ts";
 

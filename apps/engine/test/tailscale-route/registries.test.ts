@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { errorMeta } from "@ownmcp/contracts/errors";
-import { maxOpenRequests } from "@ownmcp/front/server";
+import { errorMeta } from "@ownmcp.dev/contracts/errors";
+import { maxOpenRequests } from "@ownmcp.dev/front/server";
 import { Deferred, Effect, Exit, Schema } from "effect";
 import { maxOpenListens } from "../../src/tailscale-route/registries.ts";
 import { call, change, closeRoutes, listed, listen, type Name, openRoute, raw, type Route, rpc, silentListen, tokenOf, toolOf, until } from "./harness.ts";

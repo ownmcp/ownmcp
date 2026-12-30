@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { type CredentialRef, Credentials, found, type Keyring, type Lookup, ready, unavailable } from "@ownmcp/mirror/credential";
+import { type CredentialRef, Credentials, found, type Keyring, type Lookup, ready, unavailable } from "@ownmcp.dev/mirror/credential";
 import { DateTime, Effect, Option, Result } from "effect";
 import { connectedAs, type ConnectOptions, connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { type Disk, onDisk } from "../test/full-disk.ts";

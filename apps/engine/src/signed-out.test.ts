@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import type { Grant } from "@ownmcp/contracts/grant";
-import { LimitShown } from "@ownmcp/contracts/settings";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import { errorMeta, toToolResult } from "@ownmcp.dev/contracts/errors";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
+import { LimitShown } from "@ownmcp.dev/contracts/settings";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Effect, Result, Schema } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";

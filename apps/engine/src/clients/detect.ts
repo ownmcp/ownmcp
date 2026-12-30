@@ -1,7 +1,7 @@
 import path from "node:path";
 import * as BunServices from "@effect/platform-bun/BunServices";
-import { type LocalClient, localClients, type Signal, type SignalKind, signalText, type System } from "@ownmcp/actions/clients";
-import { checkedSignals } from "@ownmcp/actions/signals";
+import { type LocalClient, localClients, type Signal, type SignalKind, signalText, type System } from "@ownmcp.dev/actions/clients";
+import { checkedSignals } from "@ownmcp.dev/actions/signals";
 import { Effect, FileSystem, Option } from "effect";
 import { system } from "../system.ts";
 import { type Surroundings, surroundingsOf } from "./places.ts";

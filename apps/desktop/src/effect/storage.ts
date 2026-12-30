@@ -1,5 +1,5 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Bytes, ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Bytes, ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp.dev/contracts/storage";
 import { Result } from "effect";
 import { failureText, places } from "./catalog.ts";
 

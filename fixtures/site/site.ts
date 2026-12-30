@@ -82,7 +82,7 @@ export class FixtureSite extends Context.Service<
     readonly start: Effect.Effect<void>;
     readonly messages: (account: AccountId, conversationId: string) => Effect.Effect<readonly Message[]>;
   }
->()("@ownmcp/fixture-site/FixtureSite") {}
+>()("@ownmcp.dev/fixture-site/FixtureSite") {}
 
 const hostname = "127.0.0.1";
 const quiet = { disableLogger: true, disableListenLog: true } as const;

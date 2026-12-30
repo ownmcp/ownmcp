@@ -1,5 +1,5 @@
-import { mcpPath, withoutStore } from "@ownmcp/front/server";
-import { classOf } from "@ownmcp/core/log";
+import { mcpPath, withoutStore } from "@ownmcp.dev/front/server";
+import { classOf } from "@ownmcp.dev/core/log";
 import { ByteSize, Cause, Duration, Effect, Option } from "effect";
 import { HttpIncomingMessage, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ToolResultError } from "@ownmcp/contracts/errors";
+import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { DateTime } from "effect";
 import { viewSentence } from "./sentence.ts";
 

@@ -1,5 +1,5 @@
-import { type Face, faceHeader } from "@ownmcp/contracts/device-activity";
-import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
+import { type Face, faceHeader } from "@ownmcp.dev/contracts/device-activity";
+import { type CatalogError, invalidInput } from "@ownmcp.dev/contracts/errors";
 import { Context, Effect, Layer, Option, Predicate, Result, Schedule, Schema, Scope } from "effect";
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, type RpcMessage, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";

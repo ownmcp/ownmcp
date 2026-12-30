@@ -1,4 +1,4 @@
-import type { RouteState } from "@ownmcp/contracts/tailscale";
+import type { RouteState } from "@ownmcp.dev/contracts/tailscale";
 import { Data, Effect, Fiber, Option, Schema, type Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ServeHost } from "./host.ts";

@@ -1,6 +1,6 @@
-import { ConnectRequest, Disconnected } from "@ownmcp/actions/clients";
-import { accessEnded, affected, strayEnded } from "@ownmcp/actions/reports";
-import { defaultProfile } from "@ownmcp/contracts/profile";
+import { ConnectRequest, Disconnected } from "@ownmcp.dev/actions/clients";
+import { accessEnded, affected, strayEnded } from "@ownmcp.dev/actions/reports";
+import { defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";

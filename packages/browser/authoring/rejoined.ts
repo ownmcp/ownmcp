@@ -1,4 +1,4 @@
-import { parsed } from "@ownmcp/core/json-text";
+import { parsed } from "@ownmcp.dev/core/json-text";
 
 const pieces = [/(\.enqueue\(\s*)("[^"\\]*(?:\\[\s\S][^"\\]*)*")/gu, /(__next_f\.push\(\s*\[\s*1\s*,\s*)("[^"\\]*(?:\\[\s\S][^"\\]*)*")/gu];
 
