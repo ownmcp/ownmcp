@@ -237,7 +237,7 @@ describe("one action on every face", () => {
     const described = JSON.parse((await cli(shell.env, ["schema", "--action", "settings set", "--json"])).stdout);
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => [tool.name, tool.annotations]);
     expect({ names, described: [described.name, described.effect, described.input.required, described.input.additionalProperties], listed }).toEqual({
-      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client remove", "client detect", "client setup", "client connect", "client undo", "account list", "account pause", "account resume", "account disconnect", "account connect", "account delete-data", "capture delete", "integration list", "integration refresh", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "settings export", "settings import", "activity list", "activity device", "activity writes", "storage show", "storage check", "storage reclaim", "storage renew", "tailscale show", "tailscale route"] },
+      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client remove", "client detect", "client setup", "client connect", "client undo", "account list", "account pause", "account resume", "account disconnect", "account connect", "account delete-data", "account files", "account open-folder", "account delete", "capture delete", "integration list", "integration refresh", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "settings export", "settings import", "activity list", "activity device", "activity writes", "storage show", "storage check", "storage reclaim", "storage renew", "tailscale show", "tailscale route"] },
       described: ["settings set", "write", ["autostart"], false],
       listed: [
         ["ownmcp_schema", reads],
@@ -335,6 +335,15 @@ describe("the command line beside a running engine", () => {
       [2, ""],
       [2, ""],
     ]);
+  });
+
+  test("has no command for the saved files of an account, and an assistant gets no tool for them", async () => {
+    const shell = await desktop();
+    const names = ["files", "open-folder", "delete"];
+    const outputs = await Promise.all(names.map((name) => cli(shell.env, ["account", name, "--account", "a1", "--json"])));
+    const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => tool.name);
+    expect(outputs.map(({ exitCode, stdout }) => [exitCode, stdout])).toEqual(names.map(() => [2, ""]));
+    expect(listed.filter((name) => /^ownmcp_account_(?:files|open_folder|delete)/u.test(name))).toEqual([]);
   });
 });
 
