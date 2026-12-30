@@ -11,7 +11,8 @@ import { known as knowns, note, now, readAccounts, readAgain } from "../accounts
 import { failureText, places, resuming } from "../catalog.ts";
 import { connectCopy, rowText, stepWord } from "../connect-copy.ts";
 import { accountLack, canTryAgain, holderOf, isRunning, Known, type SignIn, signInFor, Target, targetOf } from "../connecting.ts";
-import { Deleted, deletedLast, forgetDeleted } from "../deletion-run.ts";
+import { FolderButton, keptText } from "../deletion-files.ts";
+import { Deleted, deletedLast, FolderNote, forgetDeleted, OpenFolder } from "../deletion-run.ts";
 import { AtSignIcon } from "../icons.ts";
 import { type Lack, onlySite, siteIn } from "../integration-state.ts";
 import { DoneNotice } from "../locked.ts";
@@ -53,6 +54,8 @@ const AccountsMessage = UiSchema.TaggedEnum({
   SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)) },
   SawDeleted: { deleted: Schema.NullOr(Deleted) },
   ClosedDeleted: {},
+  ClickedOpenFolder: { account: Schema.String },
+  OpenedFolder: { account: Schema.String, result: OpenFolder.success },
 });
 
 const Model = Schema.Struct({
@@ -64,6 +67,7 @@ const Model = Schema.Struct({
   removing: Schema.Array(Schema.String),
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
   deleted: Schema.NullOr(Deleted),
+  folder: FolderNote,
 });
 
 type Model = typeof Model.Type;
@@ -189,7 +193,7 @@ export const AccountsNoDeps = Html.component({
   model: Model,
   message: AccountsMessage,
 }).make({
-  init: () => ({ known: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [], stores: null, deleted: null }),
+  init: () => ({ known: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [], stores: null, deleted: null, folder: null }),
   update: ($, message) => {
     const { refusal, pending, asked, step, removing } = $.model;
     const listed = (known: Known, focused: Focused, change: Partial<Model>) => {
@@ -228,8 +232,10 @@ export const AccountsNoDeps = Html.component({
         }),
       FocusedRow: () => $,
       SawStores: ({ stores }) => $.evolve({ stores }),
-      SawDeleted: ({ deleted }) => $.evolve({ deleted }),
+      SawDeleted: ({ deleted }) => $.evolve({ deleted, folder: null }),
       ClosedDeleted: () => $.evolve({}).run(CloseDeleted.make().pipe(Command.asNoop)),
+      ClickedOpenFolder: ({ account }) => ($.model.folder === "opening" ? $ : $.evolve({ folder: "opening" }).run(OpenFolder.make({ account }).pipe(Command.map((result) => AccountsMessage.OpenedFolder({ account, result }))))),
+      OpenedFolder: ({ account, result }) => ($.model.deleted?.account === account ? $.evolve({ folder: result }) : $),
     });
   },
   subscriptions: () => [
@@ -238,7 +244,7 @@ export const AccountsNoDeps = Html.component({
     Subscription.make("deleted", Stream.ensuring(Stream.map(deletedLast, (deleted) => AccountsMessage.SawDeleted({ deleted })), forgetDeleted)),
     Subscription.make("again", Stream.drain(Stream.mapEffect(deletedLast, () => readAgain))),
   ],
-  view: (h, { known: read, refusal, pending, asked, step, removing, stores, deleted }) => {
+  view: (h, { known: read, refusal, pending, asked, step, removing, stores, deleted, folder }) => {
     const { waiting } = h.props;
     const known = withoutDeleted(read, deleted);
     const accounts = known?.accounts ?? null;
@@ -344,11 +350,17 @@ export const AccountsNoDeps = Html.component({
       },
     });
     const which = deleted === null ? "" : deleted.site === null ? deleted.label : accountCopy.removeWhich(deleted.label, deleted.site);
+    const kept = deleted?.kept === true ? keptText(folder) : null;
+    const told = kept === null ? which : `${which}. ${kept.note ?? kept.text}`;
+    const text = kept === null ? which : h.span.children(`${which}. `, kept.text, h.span.attr("role", "status").children(kept.note));
     const done =
       deleted === null
         ? null
-        : h.div.key(`deleted ${deleted.account}`).onMount(FocusDeleted()).attrs({ role: "group", "aria-label": `${accountCopy.deleted}. ${which}`, tabindex: "-1" }).class("outline-none").children(
-            DoneNotice(h, { title: accountCopy.deleted, text: which })(Button(h, { variant: "ghost", size: "icon-sm", onPress: AccountsMessage.ClosedDeleted() }).attr("aria-label", accountCopy.close).children(Icon(h, XIcon))),
+        : h.div.key(`deleted ${deleted.account}`).onMount(FocusDeleted()).attrs({ role: "group", "aria-label": `${accountCopy.deleted}. ${told}`, tabindex: "-1" }).class("outline-none").children(
+            DoneNotice(h, { title: accountCopy.deleted, text })(
+              kept === null ? null : FolderButton(h, folder, AccountsMessage.ClickedOpenFolder({ account: deleted.account })),
+              Button(h, { variant: "ghost", size: "icon-sm", onPress: AccountsMessage.ClosedDeleted() }).attr("aria-label", accountCopy.close).children(Icon(h, XIcon)),
+            ),
           );
     const connected = (accounts ?? []).filter(({ state }) => removable(state)).map(({ selector }) => selector);
     const sites = (known?.sites ?? []).filter(({ integration }) => accounts?.some((held) => held.integration === integration) === true).map(({ label }) => label);
@@ -356,4 +368,4 @@ export const AccountsNoDeps = Html.component({
   },
 });
 
-export const Accounts = AccountsNoDeps.pipe(Component.provide([CloseDeleted.layer, ResumeAccount.layer, RemoveAccount.layer]));
+export const Accounts = AccountsNoDeps.pipe(Component.provide([CloseDeleted.layer, OpenFolder.layer, ResumeAccount.layer, RemoveAccount.layer]));
