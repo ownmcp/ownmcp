@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Effect } from "effect";
+import { Effect, type Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { addonFile } from "@ownmcp.dev/sqlcipher/build";
@@ -62,7 +62,7 @@ export const tempStore = Effect.gen(function* () {
   return rows[0]?.temp_store;
 });
 
-export const withStore = <A, E>(options: StoreOptions, use: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+export const withStore = <A, E>(options: StoreOptions, use: Effect.Effect<A, E, SqlClient.SqlClient | Carrier | Reactivity.Reactivity | Scope.Scope>) =>
   Effect.runPromise(
     Effect.flatMap(open(options), (client) => Effect.provideService(use, SqlClient.SqlClient, client)).pipe(Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)),
   );

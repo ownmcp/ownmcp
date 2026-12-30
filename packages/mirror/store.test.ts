@@ -7,7 +7,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlClient, SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Carrier } from "./carrier.ts";
-import { create, isDamage, open, type StoreOptions, StoreRefused } from "./store.ts";
+import { create, isDamage, open, readOpened, type StoreOptions, StoreRefused } from "./store.ts";
 import { bodies, carrier, hashes, hits, keyOf, migrations, optionsOf, refusalOf, scratch, tempStore, withStore, write } from "./test/support.ts";
 
 const writer = path.join(import.meta.dir, "test", "writer.ts");
@@ -67,6 +67,44 @@ describe("mirror files", () => {
       expect(carrier.stats()).toEqual(baseline);
       expect(await hashes(directory)).toEqual(closed);
       expect(await withStore(optionsOf(file), Effect.all([bodies, hits("plaintext"), hits("aintex")]))).toEqual([[marker], [1], [1]]);
+    });
+  });
+});
+
+describe("a connection for reading", () => {
+  test("a reader keeps its cut while a writer commits, sees the write after it, and writes nothing itself, inside and outside of a transaction", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      const seen = await withStore(
+        optionsOf(file, { generation: "fresh" }),
+        Effect.gen(function* () {
+          yield* write("first");
+          const reader = yield* readOpened(optionsOf(file));
+          const reading = Effect.provideService(bodies, SqlClient.SqlClient, reader);
+          const refused = Effect.map(Effect.exit(Effect.provideService(write("refused"), SqlClient.SqlClient, reader)), Exit.isFailure);
+          const cut = yield* reader.withTransaction(
+            Effect.gen(function* () {
+              const before = yield* reading;
+              const committed = Exit.isSuccess(yield* Effect.exit(write("second")));
+              return { before, committed, after: yield* reading, refused: yield* refused };
+            }),
+          ).pipe(Effect.orElseSucceed(() => "the transaction of the reader did not begin"));
+          return { cut, later: yield* reading, refused: yield* refused, writer: yield* bodies };
+        }),
+      );
+      expect(seen).toEqual({ cut: { before: ["first"], committed: true, after: ["first"], refused: true }, later: ["first", "second"], refused: true, writer: ["first", "second"] });
+    });
+  });
+
+  test("a store that waits for a migration opens for reading as it is, and a missing one or one of another account stays closed", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      const reading = (options: StoreOptions) =>
+        Effect.runPromise(Effect.match(Effect.flatMap(readOpened(options), (sql) => Effect.provideService(bodies, SqlClient.SqlClient, sql)), { onFailure: (error) => (error instanceof StoreRefused ? error.reason : error._tag), onSuccess: (rows) => rows }).pipe(Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)));
+      const missing = await reading(optionsOf(file));
+      await withStore(optionsOf(file, { generation: "fresh" }), write("first"));
+      const later = { ...migrations, "2_later": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`DELETE FROM messages`) };
+      expect({ missing, other: await reading(optionsOf(file, { identity: "account-b" })), waiting: await reading(optionsOf(file, { migrations: later })) }).toEqual({ missing: "StoreMissing", other: "IdentityMismatch", waiting: ["first"] });
     });
   });
 });

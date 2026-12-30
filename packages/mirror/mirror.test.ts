@@ -8,9 +8,9 @@ import { budgetOf, withJournal, writeOf } from "../core/test/journal-store.ts";
 import { versionsOf } from "./generation.ts";
 import { expiredEntries, type Mirror, mirrorMigrations } from "./mirror.ts";
 import { search } from "./search.ts";
-import { migrationsTable, opened } from "./store.ts";
-import { cache, ledger, mirrorAt, observation, runMirror, unicode } from "./test/mirror-support.ts";
-import { after, alreadyApplied, following, idsOf } from "./test/migration-sets.ts";
+import { migrationsTable, open, opened } from "./store.ts";
+import { cache, ledger, logOf, mirrorAt, observation, runMirror, unicode } from "./test/mirror-support.ts";
+import { after, alreadyApplied, before, following, idsOf } from "./test/migration-sets.ts";
 import { fixedGrowth, keyOf, scratch } from "./test/support.ts";
 
 const found = (mirror: Mirror, query: string) =>
@@ -356,6 +356,31 @@ describe("the mirror store", () => {
     });
   });
 
+  test("a removed message leaves its body, its search text and its digest in no column of any table", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          const holding = Effect.gen(function* () {
+            const tables = yield* sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`;
+            const found = yield* Effect.forEach(tables, ({ name }) =>
+              Effect.map(sql<Record<string, unknown>>`SELECT * FROM ${sql(name)}`, (rows) =>
+                rows.flatMap((row) => Object.entries(row).flatMap(([column, value]) => ((value instanceof Uint8Array ? Buffer.from(value) : Buffer.from(String(value))).includes(Buffer.from(privateToken)) ? [`${name}.${column}`] : []))),
+              ),
+            );
+            return [...new Set(found.flat())];
+          });
+          yield* mirror.put(observation("m1", `body ${privateToken}`, { text: `text ${privateToken}`, digest: `digest ${privateToken}` }));
+          const before = yield* holding;
+          yield* mirror.remove("message", "m1", "granted", 2);
+          return { before, after: yield* holding, marker: yield* sql`SELECT class, max_age_ms, body, body_bytes, text, digest, revision FROM entity` };
+        }),
+      );
+      expect(outcome.before).toEqual(expect.arrayContaining(["entity.body", "entity.digest", "entity.text", "search_a_data.block", "search_text_a.text"]));
+      expect(outcome).toMatchObject({ after: [], marker: [{ class: "log", max_age_ms: null, body: "", body_bytes: 0, text: null, digest: null, revision: 2 }] });
+    });
+  });
+
   test("a term deleted before secure deletion was enabled leaves the active blocks once the store opens again", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
@@ -466,6 +491,36 @@ describe("a store from before the digest", () => {
       );
       expect({ hits: outcome.before.hits, covers: outcome.before.covers, rows: outcome.before.rows.length }).toEqual({ hits: ["listed", "answered"], covers: true, rows: 3 });
       expect(outcome).toEqual({ before: outcome.before, after: outcome.before, digests: [{ digest: null }] });
+    });
+  });
+});
+
+describe("a store from before the change log", () => {
+  test("keeps every row as it was with the number 0, and the first change after it has the number 1", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "a.db");
+      const rows = (sql: SqlClient.SqlClient) => sql`SELECT entry, kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, digest, text, stamp FROM entity ORDER BY entry`;
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const earlier = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const sql = yield* open({ path: file, key: keyOf(5), identity: "account", generation: "fresh", migrations: before(mirrorMigrations, "0008_change_log") });
+              yield* sql`INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, digest, text, stamp) VALUES
+                ('message', 'listed', 'granted', 'log', NULL, 10, '{"author":null}', 'listed body', 11, 10, NULL, 1, 0, 'one', 'listed text', 7),
+                ('message', 'answered', 'granted', 'cache', 60000, 20, '{"author":null}', 'answered body', 13, 20, NULL, 0, 0, NULL, NULL, 8),
+                ('message', 'gone', 'granted', 'log', NULL, 30, '{"author":null}', '', 0, 30, 30, 0, NULL, NULL, NULL, NULL)`;
+              return yield* rows(sql);
+            }),
+          );
+          const { mirror, sql } = yield* mirrorAt(file, "retained");
+          const later = yield* rows(sql);
+          const numbers = { rows: yield* sql`SELECT DISTINCT seq FROM entity`, log: yield* logOf(sql) };
+          yield* mirror.put(observation("listed", "new body", { readAt: 40, revision: 40 }));
+          return { earlier, later, numbers, changed: yield* sql`SELECT id, seq FROM entity WHERE seq > 0`, log: yield* logOf(sql) };
+        }),
+      );
+      expect(outcome.earlier).toHaveLength(3);
+      expect(outcome).toEqual({ earlier: outcome.earlier, later: outcome.earlier, numbers: { rows: [{ seq: 0 }], log: { generation: null, sequence: 0 } }, changed: [{ id: "listed", seq: 1 }], log: { generation: null, sequence: 1 } });
     });
   });
 });
