@@ -97,7 +97,7 @@ const AppMessage = UiSchema.TaggedEnum({
   AskedRemove: {},
   DismissedRemove: {},
   EndedRemove: {},
-  DeletedAccount: { account: Schema.String },
+  SawDeleted: { account: Schema.NullOr(Schema.String) },
   ChangedDisconnections: { disconnections: Schema.Array(Running) },
 });
 
@@ -339,6 +339,7 @@ export const App = Html.component({
     asksToRemove: Schema.Boolean,
     toList: Schema.Boolean,
     disconnections: Schema.Array(Running),
+    tellsDeleted: Schema.Boolean,
   }),
   message: AppMessage,
 }).make({
@@ -369,6 +370,7 @@ export const App = Html.component({
       asksToRemove: false,
       toList: false,
       disconnections: [],
+      tellsDeleted: false,
     };
     const opened = $.set(model);
     return strays(model.route, model.location) ? opened.run(goHome()) : opened;
@@ -431,7 +433,10 @@ export const App = Html.component({
       AskedRemove: () => $.evolve({ asksToRemove: true }),
       DismissedRemove: () => $.evolve({ asksToRemove: false }),
       EndedRemove: () => $.evolve({ asksToRemove: false }).run(Navigate.make({ href: AppRoute.Assistants.href(), replace: true }).pipe(Command.asNoop)),
-      DeletedAccount: ({ account }) => $.evolve({}).run(LeaveDeletedAccount.make({ selector: account }).pipe(Command.asNoop)),
+      SawDeleted: ({ account }) => {
+        const seen = $.evolve({ tellsDeleted: account !== null });
+        return account === null ? seen : seen.run(LeaveDeletedAccount.make({ selector: account }).pipe(Command.asNoop));
+      },
       ChangedDisconnections: ({ disconnections }) => $.evolve({ disconnections }),
     });
   },
@@ -440,7 +445,7 @@ export const App = Html.component({
     Subscription.make("device", Stream.fromEffect(Effect.map(Effect.promise(() => deviceName().catch(() => "")), (name) => AppMessage.NamedDevice({ name })))),
     Subscription.make("engine", Stream.map(enginePhases, (phase) => AppMessage.ChangedEngine({ phase }))),
     Subscription.make("connecting", Stream.map(connectionChanges, (connection) => AppMessage.ChangedConnection({ connecting: connection?.step === "connecting" }))),
-    Subscription.make("deleted", Stream.flatMap(deletedLast, (deleted) => (deleted === null ? Stream.empty : Stream.succeed(AppMessage.DeletedAccount({ account: deleted.account }))))),
+    Subscription.make("deleted", Stream.map(deletedLast, (deleted) => AppMessage.SawDeleted({ account: deleted?.account ?? null }))),
     Subscription.make("disconnections", Stream.map(disconnections, (disconnections) => AppMessage.ChangedDisconnections({ disconnections }))),
   ],
   head: ({ model }) => [Head.titleTemplate((title) => `${title} - OwnMCP`), Head.title(titleOf(model.route, model.location, model.assistant)), HtmlHead.lang("en")],
@@ -543,7 +548,7 @@ export const App = Html.component({
                       Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-3.5 shrink-0" }),
                     )
                   : null,
-                h.h1.key("heading").ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parent !== null ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(model.route._tag === "Registration" ? h.bdi.children(title) : title),
+                h.h1.key("heading").ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parent !== null ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 && !(model.route._tag === "Accounts" && model.tellsDeleted) ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(model.route._tag === "Registration" ? h.bdi.children(title) : title),
                 model.offers.length > 0
                   ? h.div.attr("data-part", "more").class("ml-auto shrink-0").children(
                       AccountPageMenu(h, {
