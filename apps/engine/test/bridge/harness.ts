@@ -289,7 +289,7 @@ export interface Engine {
   readonly binding: Binding;
   readonly known: Known;
   readonly traffic: Traffic;
-  readonly session: ReadonlyMap<string, Uint8Array>;
+  readonly session: Session;
   readonly steps: Queue.Dequeue<Observed>;
   readonly events: Queue.Dequeue<Observed>;
   readonly stepIds: ReadonlyArray<string>;
@@ -299,6 +299,7 @@ export interface Engine {
   readonly answer: (fields: Readonly<Record<string, Redacted.Redacted<string>>>) => Effect.Effect<boolean>;
   readonly connect: Effect.Effect<Answered | undefined>;
   readonly lacking: () => ReadonlyArray<string>;
+  readonly stop: Effect.Effect<void>;
   readonly disconnect: Effect.Effect<void>;
   readonly address: (thread: string) => ThreadAddress;
   readonly history: (request: HistoryRequest) => Effect.Effect<Answered>;
@@ -330,6 +331,7 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
     const stepIds: Array<string> = [];
     const epochs = new Set<string>();
     let open: { readonly connection: Connection; readonly scope: Scope.Closeable } | undefined;
+    let latest: Connection | undefined;
 
     const hostNow = (): Host => {
       const { generation } = binding;
@@ -390,15 +392,20 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
         known.take(binding, event);
       });
 
-    const disconnect = Effect.suspend(() => {
+    const closed = Effect.suspend(() => {
       const held = open;
       open = undefined;
-      binding = { ...binding, generation: binding.generation + 1 };
       return held === undefined ? Effect.void : Scope.close(held.scope, Exit.void);
     });
 
+    const retired = Effect.sync(() => void (binding = { ...binding, generation: binding.generation + 1 }));
+
+    const stop = Effect.ensuring(closed, retired);
+
+    const disconnect = Effect.andThen(retired, closed);
+
     const connect = Effect.gen(function* () {
-      yield* disconnect;
+      yield* stop;
       const scope = yield* Scope.fork(whole);
       const connected = yield* Effect.exit(bridge.connect(hostNow(), checkpoints).pipe(Effect.provideService(Scope.Scope, scope), Effect.onInterrupt(() => Scope.close(scope, Exit.void))));
       if (Exit.isFailure(connected)) {
@@ -406,6 +413,7 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
         return refusalOf(Option.getOrUndefined(Exit.findErrorOption(connected)) ?? connected.cause);
       }
       open = { connection: connected.value, scope };
+      latest = connected.value;
       yield* connected.value.events.pipe(
         Stream.runForEach(arrived),
         Effect.catch((error) => Queue.offer(events, { malformed: `the events ended with ${JSON.stringify(refusalOf(error))}`, of: "events" })),
@@ -426,7 +434,7 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
     const answered = <A, B>(op: string, isDeclared: boolean, use: (connection: Connection) => Effect.Effect<A, unknown> | undefined, judge: (value: A) => B): Effect.Effect<B | Refused> =>
       Effect.suspend((): Effect.Effect<A, unknown> => {
         if (!isDeclared) return Effect.fail(unsupported(platform, op));
-        const asking = open === undefined ? undefined : use(open.connection);
+        const asking = latest === undefined ? undefined : use(latest);
         return asking ?? Effect.fail(`capabilities.json names ${op}, and the connection has no function for it`);
       }).pipe(
         Effect.match({ onSuccess: judge, onFailure: refusalOf }),
@@ -464,6 +472,7 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
       answer: (fields) => Effect.suspend(() => (offered === undefined ? Effect.succeed(false) : Deferred.succeed(offered.answer, fields))),
       connect,
       lacking,
+      stop,
       disconnect,
       address,
       history: (request) => asked("history", declares("history"), (connection) => connection.history?.(request), HistoryAnswer),

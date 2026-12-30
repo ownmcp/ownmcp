@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Deferred, Duration, Effect, Fiber, Option, Queue, Schedule, type Schema, Stream } from "effect";
 import { type Answered, digestOf, type Downloaded, type Engine, type HeldPart, isOffered, type Refused } from "../apps/engine/test/bridge/harness.ts";
 import type { Sample, SentFile, Stage, Write } from "../fixtures/chat/case.ts";
-import type { Capabilities } from "../packages/bridge-sdk/capabilities.ts";
+import type { Capabilities, ChatOperation } from "../packages/bridge-sdk/capabilities.ts";
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
 import { FileStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
@@ -18,11 +18,12 @@ export interface Asked {
   readonly sample: Sample;
   readonly longest: Duration.Duration;
   readonly resendWatch: Duration.Duration;
+  readonly offers: (held: Pick<NamedProbe, "needs" | "files">) => boolean;
 }
 
 export interface NamedProbe {
   readonly name: string;
-  readonly needs: "download" | "post" | "findPost";
+  readonly needs?: ChatOperation;
   readonly files?: number;
   readonly probe: (asked: Asked) => Effect.Effect<Judged>;
 }
@@ -35,7 +36,7 @@ const partsOf = (letters: string) => [...letters].map((letter) => encoder.encode
 
 const contentOf = (letters: string) => Buffer.concat(partsOf(letters)).toString("utf8");
 
-const known = "abc";
+export const known = "abc";
 
 const changed = "defg";
 
@@ -51,9 +52,9 @@ const withoutVersion = "the bridge gives no version of a file, and OwnMCP then n
 
 export const lateAfter = (longest: Duration.Duration) => `no answer came within ${Duration.toSeconds(longest)} s`;
 
-const held = ({ stage }: Asked, letters: string, more: { readonly version?: string; readonly sends?: number; readonly unstated?: true; readonly stalls?: true } = {}) => stage.play({ _tag: "FileHeld", id: file.id, host: "media-invented-1", content: contentOf(letters), version: "version-1", ...more });
+export const held = ({ stage }: Asked, letters: string, more: { readonly version?: string; readonly sends?: number; readonly unstated?: true; readonly stalls?: true } = {}) => stage.play({ _tag: "FileHeld", id: file.id, host: "media-invented-1", content: contentOf(letters), version: "version-1", ...more });
 
-const shared = ({ engine, stage, sample, longest }: Asked) =>
+export const shared = ({ engine, stage, sample, longest }: Asked) =>
   Effect.gen(function* () {
     const { chat, person, one } = sample;
     yield* stage.play({ _tag: "MessageSent", message: { chat, id: one.id, at: one.at, from: person, mine: false, text: "The invented file", files: [{ ...file }] } });
@@ -61,12 +62,12 @@ const shared = ({ engine, stage, sample, longest }: Asked) =>
     return Option.isSome(arrived) ? [] : [`the message with the file: ${lateAfter(longest)}`];
   });
 
-const fetched = ({ engine, sample, longest }: Asked, part?: HeldPart, { size, maxBytes = partBytes * changed.length }: { readonly size?: number; readonly maxBytes?: number } = {}): Effect.Effect<Downloaded> => {
+export const fetched = ({ engine, sample, longest }: Asked, part?: HeldPart, { size, maxBytes = partBytes * changed.length }: { readonly size?: number; readonly maxBytes?: number } = {}): Effect.Effect<Downloaded> => {
   const source = { thread: engine.address(sample.chat), messageId: MessageId.make(sample.one.id) };
   return engine.fetchFile({ source, attachment: { ...file, ...(size === undefined ? {} : { size }) }, maxBytes }, part).pipe(Effect.timeoutOption(longest), Effect.map(Option.getOrElse((): Downloaded => ({ refused: lateAfter(longest) }))));
 };
 
-const said = (seen: Exclude<Downloaded, { readonly arrival: unknown }>) => ("malformed" in seen ? seen.malformed : [seen.refused, seen.detail].filter((part) => part !== undefined).join(" "));
+export const said = (seen: Exclude<Downloaded, { readonly arrival: unknown }>) => ("malformed" in seen ? seen.malformed : [seen.refused, seen.detail].filter((part) => part !== undefined).join(" "));
 
 const wrongIn = (seen: Downloaded, letters: string, when: string): ReadonlyArray<string> => {
   if (!("arrival" in seen)) return [`${when}: ${said(seen)}`];
@@ -213,32 +214,41 @@ const poll = Duration.millis(10);
 
 const steadyPolls = 50;
 
-const isSoon = (isSo: () => boolean, limit: Duration.Duration) => Effect.sync(isSo).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced(poll) }), Effect.timeoutOption(limit), Effect.map(Option.isSome));
+export const isSoon = (isSo: () => boolean, limit: Duration.Duration) => Effect.sync(isSo).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced(poll) }), Effect.timeoutOption(limit), Effect.map(Option.isSome));
+
+export const withoutStalls = "the stage counts no open download after FileHeld with stalls";
+
+export const apart = <A>(running: Effect.Effect<A>) => Effect.acquireRelease(Effect.forkDetach(running, { startImmediately: true }), (fiber) => Effect.sync(() => fiber.interruptUnsafe()));
+
+export const isDownloading = ({ stage, longest }: Asked, before: number) =>
+  Effect.suspend(() => {
+    let steady = 0;
+    return isSoon(() => (steady = stage.count("open downloads") > before ? steady + 1 : 0) === steadyPolls, longest);
+  });
 
 const letsGo = (asked: Asked) =>
   Effect.gen(function* () {
     const { problems } = yield* begun(asked);
     if (problems.length > 0) return judged(problems);
-    const { stage, longest, resendWatch } = asked;
+    const { stage, resendWatch } = asked;
     yield* held(asked, known, { stalls: true });
     const open = () => stage.count("open downloads");
     const before = open();
     const reading = yield* Effect.forkDetach(fetched(asked));
-    let steady = 0;
-    const isOpen = yield* isSoon(() => (steady = open() > before ? steady + 1 : 0) === steadyPolls, longest);
+    const isOpen = yield* isDownloading(asked, before);
     reading.interruptUnsafe();
-    if (!isOpen) return judged([], ["the stage counts no open download after FileHeld with stalls"]);
+    if (!isOpen) return judged([], [withoutStalls]);
     const isClosed = yield* isSoon(() => open() <= before, resendWatch);
     return judged(isClosed ? [] : [`a download that ends in its middle: ${open() - before} requests are open ${Duration.toSeconds(resendWatch)} s after its end, and only 0 is right`]);
   });
 
 const text = "An invented text with a file";
 
-const streamOf = (letters: string) => Stream.fromIterable(partsOf(letters), { chunkSize: 1 });
+export const streamOf = (letters: string) => Stream.fromIterable(partsOf(letters), { chunkSize: 1 });
 
 const stoppedAfter = (chunks: number) => Stream.concat(Stream.take(streamOf(known), chunks), Stream.fail(new FileStopped()));
 
-const outgoing = (content: OutgoingFile["content"] = streamOf(known), letters = known, name = file.name): OutgoingFile => ({ name, contentType: file.contentType, size: partBytes * letters.length, sha256: digestOf(encoder.encode(contentOf(letters))), content });
+export const outgoing = (content: OutgoingFile["content"] = streamOf(known), letters = known, name = file.name): OutgoingFile => ({ name, contentType: file.contentType, size: partBytes * letters.length, sha256: digestOf(encoder.encode(contentOf(letters))), content });
 
 const sending = ({ engine, sample }: Asked, id: string, files: ReadonlyArray<OutgoingFile>, limit: Duration.Duration, own = text): Effect.Effect<Answered> =>
   engine.post({ id: WriteRequestId.make(id), thread: engine.address(sample.chat), content: { text: own, files } }).pipe(
@@ -254,9 +264,9 @@ const outcomeIn = (answer: Answered) => ("json" in answer && isObject(answer.jso
 
 const isAnswered = (answer: Answered, outcome: string) => outcomeIn(answer)?.["_tag"] === outcome;
 
-const wrongOutcome = (answer: Answered, when: string, ...outcomes: ReadonlyArray<string>) => (outcomes.some((outcome) => isAnswered(answer, outcome)) ? [] : [`${when}: post answered ${JSON.stringify("json" in answer ? answer.json : answer)}, and only ${outcomes.join(" or ")} is right`]);
+export const wrongOutcome = (answer: Answered, when: string, ...outcomes: ReadonlyArray<string>) => (outcomes.some((outcome) => isAnswered(answer, outcome)) ? [] : [`${when}: post answered ${JSON.stringify("json" in answer ? answer.json : answer)}, and only ${outcomes.join(" or ")} is right`]);
 
-const wrongCount = ({ stage }: Asked, wanted: number, when: string) => (stage.count("writes") === wanted ? [] : [`${when}: the service has ${stage.count("writes")} messages, and only ${wanted} is right`]);
+export const wrongCount = ({ stage }: Asked, wanted: number, when: string) => (stage.count("writes") === wanted ? [] : [`${when}: the service has ${stage.count("writes")} messages, and only ${wanted} is right`]);
 
 const messageOf = ({ sample }: Asked, files: ReadonlyArray<SentFile>, own = text): Write => ({ operation: "post", chat: sample.chat, text: own, files: files.map(({ name, contentType, size, sha256 }) => ({ name, contentType, size, sha256 })) });
 
@@ -265,7 +275,7 @@ const wrongMessage = ({ stage }: Asked, right: ReadonlyArray<Write>, when: strin
   return right.some((message) => isDeepStrictEqual(seen, message)) ? [] : [`${when}: the service holds ${JSON.stringify(seen)}, and only ${right.map((message) => JSON.stringify(message)).join(" or ")} is right`];
 };
 
-const wrongReason = (answer: Answered, when: string) => {
+export const wrongReason = (answer: Answered, when: string) => {
   const reason = outcomeIn(answer)?.["reason"];
   const isRepeatable = isObject(reason) && reason["_tag"] === "Transport" && reason["retry"] === "retry";
   return isAnswered(answer, "Rejected") && !isRepeatable ? [`${when}: the reason is ${JSON.stringify(reason)}, and only Transport with retry is right`] : [];
@@ -363,13 +373,11 @@ export const fileProbes: ReadonlyArray<NamedProbe> = [
   { name: "upload-during-another-one", needs: "post", files: 1, probe: sendsAnotherDuring },
 ];
 
-export const leftOut = (capabilities: Capabilities, route: string, { needs, files = 0 }: NamedProbe): string | undefined => {
+export const leftOut = (capabilities: Capabilities, route: string, { needs, files = 0 }: Pick<NamedProbe, "needs" | "files">): string | undefined => {
+  if (needs === undefined) return undefined;
   const missing = [needs, ...(needs === "findPost" ? (["post"] as const) : [])].find((operation) => !isOffered(capabilities, route, operation));
   if (missing !== undefined) return `capabilities.json leaves out ${missing}`;
-  if (needs === "findPost") return undefined;
-  if (needs === "post") {
-    const allowed = capabilities.descriptor.limits?.filesPerMessage ?? 0;
-    return allowed < files ? `capabilities.json allows ${allowed} ${allowed === 1 ? "file" : "files"} in a message` : undefined;
-  }
-  return capabilities.deliveries.some(({ changeKinds }) => changeKinds.includes("MessageCreated")) ? undefined : "capabilities.json leaves out MessageCreated, which brings the file";
+  const allowed = capabilities.descriptor.limits?.filesPerMessage ?? 0;
+  if (allowed < files) return `capabilities.json allows ${allowed} ${allowed === 1 ? "file" : "files"} in a message`;
+  return needs !== "download" || capabilities.deliveries.some(({ changeKinds }) => changeKinds.includes("MessageCreated")) ? undefined : "capabilities.json leaves out MessageCreated, which brings the file";
 };

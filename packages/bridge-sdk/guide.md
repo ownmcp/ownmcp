@@ -8,8 +8,10 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
 3. **Write `connect`.** Return `events` and one function for each operation in the file. Put each open socket and timer into the scope, so that it closes with the account. Start from the checkpoints in `saved`.
    A row holds no content of another kind. Leave the text of a message out of a thread and out of your own rows.
 4. **Keep the session in `host.store`.** Name every key that a change depends on in `reads`. Keep in `host.directory` only what you can make again from the session.
+   If your provider renews tokens, run the renewal in a fiber of its own that all calls join, and let a finalizer of the connection wait at most 3 seconds for its answer. `fixtures/chat/bridge.ts` is the example.
    If a newer version of your bridge changes what it saves, raise `writes`, name the step in `migrations`, and pass `state` with `migrate` and `opens`.
 5. **Send once.** Turn off the retries of your library for writes, and answer `Unknown` if you lose the answer.
+   Send each write with `redirect: "manual"` and answer `Unknown` to a redirect. After a 401, send the write once more only if your provider checks the token before it takes the write, or drops a repeated id. If it only drops a repeated id, a 401 proves nothing: answer `Unknown`, unless the second send is accepted.
    Name `findPost` if your provider can say which message belongs to the id of a write. Leave it out if the provider needs the chat too, and never look for an equal text.
 6. **Move files as streams.** `download` answers with `from: 0` whenever it gives the bytes from the start, also if `resume` asks for the rest. Give a `version` only if the provider has one that changes with the bytes. Pass `from` and `size` to `bounded`. Answer with `from` above 0 only together with the `version` of `resume`.
    For an upload, read `content` of each file to its end before you send the message. Posts can overlap, so name each upload after the id of its post. Name in `limits` how many files a message can have.
@@ -37,6 +39,17 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    - `lastWrite` has the `files` of the message as the service holds them, with their size and SHA-256.
 
    If your file names `findPost`, the service has to keep the id of the write beside each message, also after `NextWrite` with `lost` and for a later connection. After `NextLookup` the next lookup ends as `ends` says: `lost` is an answer that nobody can read, `unavailable` is the status 502, and `cut` is a cut connection.
+
+   If your platform renews tokens, the check also ends the session. Your `stage` then has to do this after `TokenEnds`:
+   - `given` answers the renewal with the token in `next`. `late` changes the token as well and holds its answer until `RenewalAnswered`. `play` returns once the bridge has asked for the renewal, so before the answer. The check then ends the connection, and only after that it plays `RenewalAnswered`.
+   - `kept` changes the token too, and the answer gets lost. From then on the service refuses each call with the old token.
+   - `lost` and `held` leave the old token valid. `lost` is an answer that nobody can read, and `held` is none at all.
+   - `unsaid` tells the bridge nothing. The service refuses every call with the old token from then on, only the renewal still takes it, and `play` returns at once.
+
+   The check then runs these calls with the refused session, if your file names them, and your bridge has to report `signed_out`: `history`, `fetchMessage`, `getThread`, `download`, `findPost`, `post` with and without a file, `edit` and `delete`. It does not run the ones under `operations`, so check these yourself. A bridge whose calls need no token of their own passes.
+   With `unsaid` the check also asks two calls at once, and it interrupts the only call during a renewal. If the bridge asks for no renewal, the report has a `not declared` line.
+
+   The check also ends the connection during an upload, a write and a download, and it calls the functions of the connection again after the end. The end may take 10 seconds in this check, and from its beginning the bridge sends no new request. The engine is stricter: it ends the worker 5 seconds after the end began. A save that still runs then is lost, and the mark stays. The check allows more time than the engine because some machines are slow. After `NextWrite` with `held` the service takes the write and gives no answer.
 
    A bridge for whole files alone passes, and so does one without a version or without files. The report has a line for each probe that this leaves out.
    The check does not compare the range in `coverage`, so check it yourself.
