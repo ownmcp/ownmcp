@@ -1,6 +1,19 @@
-import { describe, expect, test } from "bun:test";
-import { endMarker } from "./session.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import { readPreface } from "@ownmcp.dev/protocol/interface";
+import { Effect, Exit, Scope } from "effect";
+import { scratch } from "../test/harness.ts";
+import { installation } from "../test/own-installation.ts";
+import { childEnvironment, childTarget, testEngine } from "../test/platform-engine.ts";
+import { controlFrame, controlTags } from "./control-link.ts";
+import { type Duplex, endMarker } from "./session.ts";
 import { forwardOutput, readAhead } from "./shim.ts";
+import { Transport } from "./transport.ts";
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
 
 const json = new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id: 2, result: {} })}\n`);
 
@@ -61,4 +74,40 @@ describe("the input of the stdio shim", () => {
     await assistant.close();
     expect({ before, after: await input.ended.then(() => "ended") }).toEqual({ before: "open", after: "ended" });
   });
+});
+
+describe("the stdio command and its two links", () => {
+  const linked = async () => {
+    const home = scratch("two-links");
+    const scope = Scope.makeUnsafe();
+    const [data, control] = [Promise.withResolvers<{ readonly fence: string | undefined; readonly duplex: Duplex }>(), Promise.withResolvers<{ readonly fence: string | undefined; readonly duplex: Duplex }>()];
+    const accept = (duplex: Duplex) =>
+      void Effect.runPromise(readPreface(duplex.readable)).then(({ route, fence, readable }) => (route === "fence" ? control : data).resolve({ fence, duplex: { ...duplex, readable } }), data.reject);
+    await Effect.runPromise(Transport.use((transport) => transport.listen(childTarget(home), accept, data.reject)).pipe(Effect.provide(Transport.layer), Scope.provide(scope)));
+    cleanups.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
+    const shim = Bun.spawn([process.execPath, ...testEngine, "stdio", "--installation", installation], { env: childEnvironment(home), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    cleanups.push(async () => {
+      shim.kill("SIGKILL");
+      await shim.exited;
+    });
+    return { shim, data: await data.promise, control: await control.promise };
+  };
+
+  test("names one token on both links, writes what arrives and ends as before at the end marker", async () => {
+    const { shim, data, control } = await linked();
+    await data.duplex.write(Uint8Array.of(...json, endMarker));
+    const [stdout, exitCode] = await Promise.all([new Response(shim.stdout).text(), shim.exited]);
+    expect({ token: data.fence, stdout, exitCode }).toEqual({ token: expect.stringMatching(/^[0-9a-f]{32}$/u), stdout: new TextDecoder().decode(json), exitCode: 0 });
+    expect(control.fence).toBe(data.fence);
+  }, 60_000);
+
+  test.each([
+    ["a stop", (control: Duplex) => control.write(controlFrame(controlTags.stop)), "OutputUnread"],
+    ["the end of the control link", async (control: Duplex) => control.destroy(), "EndpointUnavailable"],
+  ] as const)("ends with an error on %s while its data link and its input are open", async (_, cut, error) => {
+    const { shim, control } = await linked();
+    await cut(control.duplex);
+    const [stderr, exitCode] = await Promise.all([new Response(shim.stderr).text(), shim.exited]);
+    expect({ error: stderr.includes(error), failed: exitCode !== 0, stderr }).toEqual({ error: true, failed: true, stderr });
+  }, 60_000);
 });
