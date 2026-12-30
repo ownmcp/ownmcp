@@ -1716,6 +1716,29 @@ describe("a tab between two calls", () => {
     expect(seen).toEqual({ clicked: ["delivered", "sent", "complete", isCounted], looked: isCounted, after: true });
   });
 
+  const large = (sessionId?: string): Event => ({ method: "Network.requestWillBeSent", sessionId: sessionId ?? tab.session, skipped: true, requestId: "large" });
+
+  test.each([
+    ["finished", [large(), event("Network.loadingFinished", { requestId: "large" })], true],
+    ["failed", [large(), event("Network.loadingFailed", { requestId: "large" })], true],
+    ["is open", [large()], false],
+    ["finished, and another one is open", [large(), ...exchange({ id: "open", until: "sent" }), event("Network.loadingFinished", { requestId: "large" })], false],
+    ["cannot be named, and one finished", [skipped("Network.requestWillBeSent"), event("Network.loadingFinished", { requestId: "large" })], false],
+    ["went with its worker", [joining("of a worker", "worker"), large("of a worker"), event("Target.detachedFromTarget", { sessionId: "of a worker" })], true],
+  ] as const)("after a skipped request that %s, the next click says whether the page is settled", async (_, events, settled) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          yield* browser.publish(events);
+          const clicked = yield* act(changing.click(own));
+          yield* moved(browser);
+          return { clicked: [...brief(clicked), clicked.settled], after: yield* settledOf(act) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ clicked: ["delivered", "sent", "complete", settled], after: true });
+  });
+
   test.each(["of a worker", "of a frame"])("an event %s that is skipped during an action leaves the page open and its document known", async (sessionId) => {
     const seen = await run(
       at({}, ({ act, session: own, browser }) =>
