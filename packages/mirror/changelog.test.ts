@@ -544,14 +544,18 @@ describe("a batch of occurrences", () => {
     });
   });
 
-  test("a commit gives its hint while another one waits for its turn, and each of them gives its own", async () => {
-    const outcome = await onLog(({ mirror, hints }) =>
+  test("a commit gives its hint when the hint of the one before it comes after its first number", async () => {
+    const hints = await onLog(({ mirror, sql, hints }) =>
       Effect.gen(function* () {
-        yield* Effect.all(Array.from({ length: 20 }, (_, index) => mirror.commit(batch([event(`o${index}`, "body", { id: `a${index}` }), event(`p${index}`, "body", { id: `b${index}` })]))), { concurrency: "unbounded" });
-        return { count: hints.length, last: hints.at(-1) };
+        const [saved, numbered] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const held = sql.afterCommit(Effect.andThen(Deferred.succeed(saved, undefined), Deferred.await(numbered)));
+        const first = yield* Effect.forkChild(sql.withTransaction(Effect.andThen(held, mirror.commit(batch([event("o1", "one", { id: "a" })])))));
+        yield* Deferred.await(saved);
+        yield* sql.withTransaction(mirror.commit(batch([event("o2", "two", { id: "b" })])).pipe(Effect.andThen(Deferred.succeed(numbered, undefined)), Effect.andThen(Fiber.join(first))));
+        return hints;
       }),
     );
-    expect(outcome).toEqual({ count: 20, last: 40 });
+    expect(hints).toEqual([1, 2]);
   });
 });
 
