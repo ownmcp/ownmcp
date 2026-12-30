@@ -25,4 +25,8 @@ group("the generated tool description", () => {
       read,
     }).toEqual({ declared: true, retry: true, repeat: true, joint: true, unjournaled: "Replaces the settings.", read: "Lists the conversations." });
   });
+
+  test("a journaled write tells the agent to ask the person before it repeats an open attempt that the site does not show", () => {
+    expect(describe(send)).toMatch(/maybe_committed[^.]*do not find it there, ask the person before you send it again/u);
+  });
 });
