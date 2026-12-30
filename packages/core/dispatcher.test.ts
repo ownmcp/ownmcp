@@ -1494,8 +1494,8 @@ describe("the dispatcher over the journal and the session executor", () => {
         ),
       );
     expect(await Promise.all([run("message.send"), run("conversation.live")])).toEqual([
-      { resumed: { tool: "message_send", attempt: { state: "pending" }, settledAt: null }, recovered: { tool: "message_send", attempt: { state: "maybe_committed", retry: "check_first" }, settledAt: start + 2000 } },
-      { resumed: { tool: "message_send", attempt: { state: "pending" }, settledAt: null }, recovered: { tool: "message_send", attempt: { state: "not_sent", retry: "as_is" }, settledAt: start + 2000 } },
+      { resumed: { id: expect.any(String), tool: "message_send", attempt: { state: "pending" }, settledAt: null }, recovered: { id: expect.any(String), tool: "message_send", attempt: { state: "maybe_committed", retry: "check_first" }, settledAt: start + 2000 } },
+      { resumed: { id: expect.any(String), tool: "message_send", attempt: { state: "pending" }, settledAt: null }, recovered: { id: expect.any(String), tool: "message_send", attempt: { state: "not_sent", retry: "as_is" }, settledAt: start + 2000 } },
     ]);
   });
 
