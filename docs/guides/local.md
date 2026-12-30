@@ -86,4 +86,4 @@ If the assistant has no tools from OwnMCP, open OwnMCP. Then quit the assistant 
 
 ## Help and removal
 
-If something does not work, read repair.txt. It has the first repair for OwnMCP on this system. In the installed copy it is one folder above this guide. If an account is signed out, read signed-out.txt next to this guide. To disconnect an assistant, read leave-client.txt next to this guide.
+If something does not work, read repair.txt. It has the first repair for OwnMCP on this system. In the installed copy it is one folder above this guide. If an account is signed out, read signed-out.txt next to this guide. To disconnect an assistant, read leave-client.txt next to this guide. To use OwnMCP from another computer of yours, read tailscale.txt next to this guide.

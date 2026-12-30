@@ -13,7 +13,9 @@
       "../../../docs/guides/leave-client.md": "guides/leave-client.txt",
       "../../../docs/guides/start-fresh.md": "guides/start-fresh.txt",
       "../../../docs/guides/signed-out.md": "guides/signed-out.txt",
-      "../../../docs/guides/events.md": "guides/events.txt"
+      "../../../docs/guides/events.md": "guides/events.txt",
+      "../../../docs/guides/tailscale.md": "guides/tailscale.txt",
+      "../../../docs/guides/leave-remote.md": "guides/leave-remote.txt"
     },
     "macOS": { "minimumSystemVersion": "15.2", "signingIdentity": "-", "hardenedRuntime": false },
     "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "postRemoveScript": "linux/postrm", "depends": ["libc6 (>= 2.41)", "libayatana-appindicator3-1", "xvfb", "xauth", "openbox"] } },

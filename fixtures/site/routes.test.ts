@@ -56,7 +56,9 @@ const sectionIn = async (page: Response, id: string) => {
 describe("fixture site routes", () => {
   test.each([
     ["/en/docs", "local", "local.md"],
+    ["/en/docs", "tailscale", "tailscale.md"],
     ["/en/docs/leave", "client", "leave-client.md"],
+    ["/en/docs/leave", "remote", "leave-remote.md"],
   ])("serves %s with the section %s that holds the title and every command of docs/guides/%s", async (path, section, file) => {
     const guide = readFileSync(new URL(`../../docs/guides/${file}`, import.meta.url), "utf8");
     const page = await fetch(`${fixture.site.origin}${path}`);
