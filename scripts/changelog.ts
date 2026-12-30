@@ -39,6 +39,7 @@ export type Fragment = { readonly number: number; readonly type: FragmentType; r
 export class ChangelogError extends Error {}
 
 const fragmentName = new RegExp(`^([1-9][0-9]*)\\.(${fragmentTypes.join("|")})\\.md$`, "u");
+const performanceEntries = new Map([209, 210, 470, 664].map((number) => [`${fragmentRoot}/desktop/${number}.perf.md`, `${fragmentRoot}/desktop/${number}.fix.md`]));
 const titleShape = /^([a-z]+)(?:\(([^()\s]+)\))?(!)?: \S/u;
 const prLink = /(?<![\w&])#\d+\b|\/pull\/\d/u;
 const releaseHeading = /^## \[(\d+)\.(\d+)\.(\d+)\] - \d{4}-\d{2}-\d{2}$/mu;
@@ -283,8 +284,13 @@ export type Pull = { readonly number: number; readonly title: string; readonly f
 
 export const evaluate = ({ number, title, files, base, after, members = new Set() }: Pull): { readonly errors: readonly string[]; readonly needed: readonly string[] } => {
   const bumped = bumps(base, after);
+  const renamed = [...performanceEntries].filter(([from, to]) => {
+    const [old, now] = [base.get(from), after.get(to)];
+    return old !== undefined && now !== undefined && !after.has(from) && !base.has(to) && old.mode === now.mode && old.text === now.text;
+  });
+  const exempt = new Set(renamed.flat());
   const errors = [
-    ...check({ number, title, files, head: after, bumped: new Set(bumped.keys()), members }),
+    ...check({ number, title, files: files.filter((file) => !exempt.has(file.path)), head: after, bumped: new Set(bumped.keys()), members }),
     ...[...bumped].flatMap(([name, version]) =>
       foldErrors({ name, version, inventory: inventoryOf(base, name), pending: fragmentFiles(after, name).map((file) => path.posix.basename(file)), changelog: after.get(packages[name].changelog)?.text ?? "" }),
     ),

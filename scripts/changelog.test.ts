@@ -272,6 +272,29 @@ describe("the evaluation of a pull request", () => {
     expect(pull("fix(engine): Keep the lock", [engine, { ...own, mode: "100755" }]).errors.join("\n")).toContain("make the fragment a regular file");
   });
 
+  const slow = "Sending a change stays fast when your history of calls is long.\n";
+  const rename = (from: string, to: string, text = slow, base: Readonly<Record<string, string>> = {}) =>
+    pull("chore(changelog): Fold performance entries as fixes", [{ path: from }, { path: to, text }], { [from]: slow, ...base }).errors;
+
+  test("passes the rename of a performance entry to a fix", () => {
+    expect([209, 210, 470, 664].flatMap((number) => rename(`changelog.d/desktop/${number}.perf.md`, `changelog.d/desktop/${number}.fix.md`))).toEqual([]);
+  });
+
+  test.each([
+    ["another entry", "changelog.d/desktop/79.perf.md", "changelog.d/desktop/79.fix.md", slow, {}],
+    ["another type", "changelog.d/desktop/470.perf.md", "changelog.d/desktop/470.feat.md", slow, {}],
+    ["another text", "changelog.d/desktop/470.perf.md", "changelog.d/desktop/470.fix.md", "Sending is fast.\n", {}],
+    ["another number", "changelog.d/desktop/470.perf.md", "changelog.d/desktop/471.fix.md", slow, {}],
+    ["a taken name", "changelog.d/desktop/470.perf.md", "changelog.d/desktop/470.fix.md", slow, { "changelog.d/desktop/470.fix.md": slow }],
+  ])("refuses the rename of a performance entry to %s", (_, from, to, text, base) => {
+    expect(rename(from, to, text, base).join("\n")).toContain(`${from}: keep the fragment until the version bump`);
+  });
+
+  test("refuses a performance entry that stays beside its fix", () => {
+    const copy = "changelog.d/desktop/470.fix.md";
+    expect(pull("chore(changelog): Fold performance entries as fixes", [{ path: copy, text: slow }], { "changelog.d/desktop/470.perf.md": slow }).errors).toEqual([`${copy}: name the fragment for this pull request, 80.`]);
+  });
+
   const pending = { "changelog.d/desktop/79.fix.md": "The engine keeps its lock.\n" };
   const folded = `${header}\n## [0.1.0] - 2026-12-05\n\n### Fixed\n\n- The engine keeps its lock. ([#79](https://github.com/ownmcp/ownmcp/pull/79) by @stickerdaniel)\n\n[0.1.0]: https://github.com/ownmcp/ownmcp/releases/tag/v0.1.0\n`;
   const fold79 = { path: "changelog.d/desktop/79.fix.md" };
