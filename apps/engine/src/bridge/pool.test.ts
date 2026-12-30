@@ -254,7 +254,7 @@ describe("the end of the worker of an account", () => {
   }, 30_000);
 
   test("during the start saves a renewed token after the limit of the start", async () => {
-    const { pool, use, plant, notes, logs, sessionOf } = await pooled({ limits: { readyMillis: 3_900 } });
+    const { pool, use, plant, notes, logs, sessionOf } = await pooled({ limits: { readyMillis: 3_900, cleanEndMillis: 20_000 } });
     for (const name of ["renews", "slow-renewal"]) plant("a", name);
     const call = Effect.runFork(Effect.exit(use("a", read("echo"))));
     await settled(() => notes().includes("renewal sent"));
