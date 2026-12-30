@@ -68,6 +68,7 @@ export type Browser = {
     readonly onUpdated: Listened<(tab: number, change: object, now: Tab) => void>;
     readonly onActivated: Listened<(active: { readonly tabId: number }) => void>;
     readonly onRemoved: Listened<(tab: number) => void>;
+    readonly onReplaced: Listened<(added: number, removed: number) => void>;
   };
   readonly scripting: { readonly executeScript: (injection: Injection) => Promise<ReadonlyArray<{ readonly documentId: string }>> };
   readonly debugger: {

@@ -238,7 +238,7 @@ describe("the reconnect loop", () => {
         }),
     ));
 
-  test("counts anew after a port that was ready for 25 s", () =>
+  test.each([["until its end", () => undefined], ["and then lost its engine", (desktop: ReturnType<typeof latest>) => desktop.status("unavailable")]] as const)("counts anew after a port that was ready for 25 s %s", (_, before) =>
     withWorld(
       (made) =>
         Effect.gen(function* () {
@@ -249,6 +249,8 @@ describe("the reconnect loop", () => {
           yield* pass("4 seconds");
           const desktop = yield* ready(made);
           yield* pass("25 seconds");
+          before(desktop);
+          yield* flush;
           desktop.native.drop();
           yield* pass("1 second");
           expect(made.natives).toHaveLength(5);
@@ -264,7 +266,7 @@ describe("the reconnect loop", () => {
 });
 
 describe("an update of the extension", () => {
-  test("serves on and reloads in the first free moment", () =>
+  test("serves on and reloads 5 s after the last answer", () =>
     withWorld(
       (made) =>
         Effect.gen(function* () {
@@ -286,16 +288,25 @@ describe("an update of the extension", () => {
           made.documents[1]?.receive({ kind: "redirected" });
           yield* flush;
           expect(desktop.outcome(2)).toEqual({ kind: "redirected" });
+          yield* pass("4 seconds");
+          desktop.request(3, { send: false });
+          yield* flush;
+          yield* pass("4 seconds");
+          expect(made.world.reloads).toBe(0);
+          made.documents[2]?.receive({ kind: "ready" });
+          yield* pass("4 seconds");
+          expect(made.world.reloads).toBe(0);
+          yield* pass("1 second");
           expect(made.world.reloads).toBe(1);
         }),
       (made) => made.patterns.add(`${site}/*`),
     ));
 
-  test("reloads at once when nothing runs", () =>
+  test("reloads after 5 s when nothing runs", () =>
     withWorld((made) =>
       Effect.gen(function* () {
         made.updateArrives();
-        yield* flush;
+        yield* pass("5 seconds");
         expect(made.world.reloads).toBe(1);
       }),
     ));

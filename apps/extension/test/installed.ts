@@ -271,6 +271,36 @@ test("closes its tab when the start page leads to another origin", withChrome(as
   expect(await first.run(first.site.secondOriginRequests)).toBe(landed);
 }));
 
+test("replaces its tab when Chrome discarded it or it shows an error", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  await page.goTo("about:blank").catch(() => undefined);
+  const atSite = async (use: string) => chrome.inWorker(`chrome.tabs.query({}).then((all) => all.filter((tab) => tab.url?.startsWith("${first.origin}"))).then(${use})`);
+  for (const spoil of ["([tab]) => chrome.tabs.discard(tab.id).then(() => true)", `([tab]) => chrome.tabs.update(tab.id, { url: "${first.origin}/reset" }).then(() => true)`]) {
+    expect(await connection.request(first.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
+    expect(await atSite(spoil)).toBe(true);
+    await Bun.sleep(1_000);
+    expect(await connection.request(first.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
+    await until("one tab at the site", async () => ((await atSite("(all) => all.length")) === 1 ? true : undefined));
+  }
+}));
+
+test("serves a request from its own tab while a question is open in the tab of the person", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  await page.call("Page.enable");
+  await page.evaluate(`void setTimeout(() => alert("question"), 0)`);
+  await Bun.sleep(500);
+  expect(await connection.request(first.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
+  await page.call("Page.handleJavaScriptDialog", { accept: true });
+  await Bun.sleep(1_000);
+  expect(await requestsAt(first, "conversations")).toBe(1);
+}));
+
 test("ends a request in time in a frozen tab and behind an open question, and serves another site meanwhile", withChrome(async (world) => {
   const { chrome, first, second } = world;
   const [page, other] = [await signedIn(world, first.origin), await signedIn(world, second.origin)];
@@ -378,6 +408,35 @@ test("checks the current document, the address and the time in the page itself",
   const hold = await second.run(second.site.hold("held", "before"));
   expect(await ask({ ...asked, origin: second.origin, url: "/api/held", deadline: Date.now() + 1_000 })).toEqual({ kind: "timeout" });
   await second.run(hold.release);
+}));
+
+test("aborts its request when the port closes, and hands over a cookie without its quotes and the cache unused", withChrome(async (world) => {
+  const { second } = world;
+  const page = await signedIn(world, second.origin);
+  const inPage = await page.isolated();
+  const watched = (asked: object, use: string) =>
+    inPage(`new Promise((resolve) => {
+      const site = globalThis.fetch;
+      let disconnect;
+      globalThis.chrome = { runtime: { connect: () => ({ onDisconnect: { addListener: (told) => (disconnect = told) }, onMessage: { addListener: (take) => setTimeout(take, 0, ${JSON.stringify(asked)}) }, postMessage: () => undefined }) } };
+      const end = () => disconnect();
+      globalThis.fetch = (target, init) => {
+        globalThis.fetch = site;
+        const pending = site(target, init);
+        (${use})(pending, init, end, resolve);
+        return pending;
+      };
+      (${endpoint.toString()})("token");
+    })`);
+  const asked = { origin: second.origin, method: "GET", headers: {}, cookieHeaders: {}, ceiling: 100_000, send: true, deadline: Date.now() + 60_000 };
+
+  const hold = await second.run(second.site.hold("held", "before"));
+  expect(await watched({ ...asked, url: "/api/held" }, "(pending, init, end, resolve) => { pending.catch(({ name }) => resolve(name)); setTimeout(end, 300); }")).toBe("AbortError");
+  await second.run(hold.release);
+
+  await page.evaluate(`void (document.cookie = "token-old=wrong; path=/", document.cookie = 'token="right"; path=/')`);
+  const cookieHeaders = { "x-token": { cookie: "token", transform: "unquote" }, "x-raw": { cookie: "token", transform: "raw" } };
+  expect(await watched({ ...asked, url: "/api/conversations", cookieHeaders }, `(pending, init, end, resolve) => resolve([init.headers.get("x-token"), init.headers.get("x-raw"), init.cache])`)).toEqual(["right", '"right"', "no-store"]);
 }));
 
 const recording = async (world: World) => {

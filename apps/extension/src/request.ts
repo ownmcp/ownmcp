@@ -1,5 +1,5 @@
 import { maxBodyBytes, type OutcomeOnlyBeforeDocumentPortHasRequest, outcomeWhenDocumentPortCloses, RequestOutcome, type ToExtension } from "@ownmcp.dev/protocol/companion";
-import { Clock, Deferred, Effect, Result, Schema, type Scope, Semaphore } from "effect";
+import { Clock, Deferred, Duration, Effect, Exit, Option, Result, Schema, Scope, Semaphore } from "effect";
 import { type Access, originOf } from "./access.ts";
 import { type Browser, isPosted, type Port, type Tab } from "./browser.ts";
 import { type Asked, endpoint } from "./endpoint.ts";
@@ -13,6 +13,10 @@ export const maxRunning = 8;
 export const maxWaiting = 64;
 
 export const maxOutstanding = maxRunning + maxWaiting;
+
+export const openTabLimit = Duration.seconds(2);
+
+export const ownTabLimit = Duration.seconds(10);
 
 const longestLimit = 2 ** 31 - 1;
 
@@ -79,6 +83,8 @@ const settled = (answer: unknown, document: string): RequestOutcome => {
 const isUsable = (origin: string, isClosed: OwnTabs["isClosed"]) => (tab: Tab): tab is Tab & { readonly id: number } =>
   tab.id !== undefined && originOf(tab.url) === origin && tab.status === "complete" && !tab.discarded && !tab.frozen && !isClosed(tab.id);
 
+const isAsleep = (tab: Tab): tab is Tab & { readonly id: number } => tab.id !== undefined && (tab.discarded || tab.frozen || tab.status === "unloaded");
+
 export type Serve = (request: Request, arrived: number) => Effect.Effect<RequestOutcome>;
 
 export const openServing = (browser: Browser, access: Access, ports: DocumentPorts, tabs: OwnTabs, seats: Seats): Serve => {
@@ -122,16 +128,28 @@ export const openServing = (browser: Browser, access: Access, ports: DocumentPor
       return (yield* reach(origin, tab, document)) ?? (yield* goneFrom(origin, tab));
     });
 
+  const attempt = (origin: string, tab: number, limit: Duration.Duration) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const found = Option.getOrUndefined(yield* Effect.timeoutOption(Scope.provide(reach(origin, tab, undefined), scope), limit));
+      if (found !== undefined) return found;
+      yield* Scope.close(scope, Exit.void);
+      yield* tabs.drop(tab);
+      return undefined;
+    });
+
   const inAnyDocument = (origin: string) =>
     Effect.gen(function* () {
       const noDocument: OutcomeOnlyBeforeDocumentPortHasRequest = { kind: "noDocument" };
-      const usable = (yield* Effect.promise(() => browser.tabs.query({}))).filter(isUsable(origin, tabs.isClosed)).sort((one, other) => other.lastAccessed - one.lastAccessed);
+      const open = yield* Effect.promise(() => browser.tabs.query({}));
+      yield* Effect.forEach(open.filter(isAsleep), ({ id }) => tabs.drop(id), { discard: true });
+      const usable = open.filter(isUsable(origin, tabs.isClosed)).sort((one, other) => other.lastAccessed - one.lastAccessed);
       for (const { id } of usable) {
-        const found = yield* reach(origin, id, undefined);
+        const found = yield* attempt(origin, id, openTabLimit);
         if (found !== undefined) return found;
       }
       const own = yield* tabs.at(origin);
-      return own === undefined ? noDocument : ((yield* reach(origin, own, undefined)) ?? noDocument);
+      return own === undefined ? noDocument : ((yield* attempt(origin, own, ownTabLimit)) ?? noDocument);
     });
 
   return (request, arrived) => {

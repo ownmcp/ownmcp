@@ -71,6 +71,7 @@ export const makeWorld = () => {
   const popups: Link[] = [];
   const created: number[] = [];
   const [added, removed] = [emitter<[changed: { origins?: string[] }]>(), emitter<[changed: { origins?: string[] }]>()];
+  const replaced = emitter<[added: number, removed: number]>();
   const [updated, activated, closed] = [emitter<[tab: number, change: object, now: Tab]>(), emitter<[active: { tabId: number }]>(), emitter<[tab: number]>()];
   const [connected, installed, launched, updateAvailable] = [emitter<[port: Port]>(), emitter<[]>(), emitter<[]>(), emitter<[]>()];
   const world = {
@@ -84,6 +85,7 @@ export const makeWorld = () => {
     onInjected: (): void | Promise<void> => undefined,
     onRead: (): void => undefined,
     onCreated: (tab: number): void => load(tab),
+    onRemove: (): void | Promise<void> => undefined,
     answer: (_asked: Asked, _link: Link): Answered | undefined | Promise<Answered | undefined> => ({ kind: "reply", status: 200, headers: {}, body: "" }),
     senderOf: (page: Page): Port["sender"] => ({ id: extensionId, origin: new URL(page.url ?? "about:blank").origin, url: page.url, tab: { id: page.id }, frameId: 0, documentId: page.document, documentLifecycle: "active" }),
     injectionError: undefined as Error | undefined,
@@ -190,10 +192,14 @@ export const makeWorld = () => {
         queueMicrotask(() => world.onCreated(id));
         return seen(found(id));
       },
-      remove: async (id) => closeTab(found(id).id),
+      remove: async (id) => {
+        await world.onRemove();
+        closeTab(found(id).id);
+      },
       onUpdated: updated.event,
       onActivated: activated.event,
       onRemoved: closed.event,
+      onReplaced: replaced.event,
     },
     scripting: {
       executeScript: async ({ target, args: [token] }) => {
@@ -262,6 +268,14 @@ export const makeWorld = () => {
       const page = pages.get(tabId);
       if (page !== undefined) pages.set(tabId, { ...page, active: true });
       activated.emit({ tabId });
+    },
+    discard: (id: number) => {
+      const [page, next] = [found(id), nextId()];
+      for (const document of documents) if (document.tab === id) document.drop();
+      pages.delete(id);
+      pages.set(next, { ...page, id: next, status: "unloaded", discarded: true });
+      replaced.emit(next, id);
+      return next;
     },
     navigate: (id: number, url: string) => {
       for (const document of documents) if (document.tab === id) document.drop();

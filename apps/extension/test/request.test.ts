@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type RequestOutcome, departureOf, newGeneration } from "@ownmcp.dev/protocol/companion";
+import { maxBodyBytes, type RequestOutcome, departureOf, newGeneration } from "@ownmcp.dev/protocol/companion";
 import { Effect, type Scope } from "effect";
 import { extensionId, flush, latest, pass, popupUrl, ready, site, type World, withWorld } from "./stand-in.ts";
 
@@ -193,6 +193,26 @@ describe("the document of a request", () => {
       }),
     ));
 
+  test("is the one of the extension's own tab when the open tab takes no request within 2 s", () =>
+    served((made, desktop) =>
+      Effect.gen(function* () {
+        const stuck = made.addTab(`${site}/question`);
+        const answered = Promise.withResolvers<void>();
+        made.world.onInjected = () => (made.created.length === 0 ? answered.promise : undefined);
+        desktop.request(1);
+        yield* pass("1999 millis");
+        expect(made.created).toEqual([]);
+        yield* pass("1 millis");
+        expect(desktop.outcome(1)).toMatchObject({ kind: "reply", document: made.pages.get(made.created[0] ?? 0)?.document });
+        answered.resolve();
+        yield* flush;
+        expect(made.documents.find(({ tab }) => tab === stuck)).toMatchObject({ asked: [] });
+        expect(made.documents.find(({ tab }) => tab === stuck)?.isOpen()).toBe(false);
+        expect(made.pages.has(stuck)).toBe(true);
+        expect(made.sentToSite()).toBe(1);
+      }),
+    ));
+
   test("is gone when another page of its origin answers for it from the same tab", () =>
     served((made, desktop) =>
       Effect.gen(function* () {
@@ -338,6 +358,16 @@ describe("the deadline of a request", () => {
         expect(desktop.outcome(1)).toEqual({ kind: "timeout" });
         expect(made.documents[0]?.isOpen()).toBe(false);
         expect(made.documents[0]?.asked[0]?.deadline).toBe(2_000);
+      }),
+    ));
+
+  test("comes with a ceiling of at most what one answer can carry", () =>
+    served((made, desktop) =>
+      Effect.gen(function* () {
+        made.addTab(`${site}/`);
+        desktop.request(1, { ceiling: maxBodyBytes + 1 });
+        yield* flush;
+        expect(made.documents[0]?.asked[0]?.ceiling).toBe(maxBodyBytes);
       }),
     ));
 
@@ -510,9 +540,147 @@ describe("the tab that the extension opens", () => {
         desktop.request(1);
         yield* flush;
         made.updateArrives();
-        yield* flush;
+        yield* pass("5 seconds");
         expect(made.pages.size).toBe(0);
         expect(made.world.reloads).toBe(1);
       }),
     ));
+
+  test("serves a request that comes while it closes for an update, from another one", () =>
+    served((made, desktop) =>
+      Effect.gen(function* () {
+        desktop.request(1);
+        yield* flush;
+        made.updateArrives();
+        const gate = Promise.withResolvers<void>();
+        made.world.onRemove = () => gate.promise;
+        yield* pass("5 seconds");
+        made.world.answer = () => undefined;
+        desktop.request(2, { timeLimit: 600_000 });
+        yield* flush;
+        gate.resolve();
+        yield* pass("1 minute");
+        expect(made.documents.map(({ tab }) => tab)).toEqual(made.created);
+        expect(made.created).toHaveLength(2);
+        expect(made.world.reloads).toBe(0);
+        made.documents[1]?.receive({ kind: "redirected" });
+        yield* pass("5 seconds");
+        expect(desktop.outcome(2)).toEqual({ kind: "redirected" });
+        expect(made.world.reloads).toBe(1);
+      }),
+    ));
+
+  const own = (made: World) => made.created[0] ?? 0;
+
+  test.each([
+    ["was closed by the person", (made: World) => made.closeTab(own(made))],
+    ["was discarded", (made: World) => void made.discard(own(made))],
+    ["is frozen", (made: World) => made.change(own(made), { frozen: true })],
+  ])("is replaced when it %s", (_, happens) =>
+    served((made, desktop) =>
+      Effect.gen(function* () {
+        desktop.request(1);
+        yield* flush;
+        happens(made);
+        desktop.request(2);
+        yield* flush;
+        expect(desktop.outcome(2)).toMatchObject({ kind: "reply" });
+        expect([...made.pages.keys()]).toEqual(made.created.slice(1));
+        expect(made.created).toHaveLength(2);
+      }),
+    ),
+  );
+
+  test("closes after 5 minutes also when Chrome discarded it under another id", () =>
+    served((made, desktop) =>
+      Effect.gen(function* () {
+        desktop.request(1);
+        yield* flush;
+        made.discard(own(made));
+        yield* pass("5 minutes");
+        expect(made.pages.size).toBe(0);
+      }),
+    ));
+
+  test("closes when Chrome refuses it, and the next request gets another one", () =>
+    served((made, desktop) =>
+      Effect.gen(function* () {
+        made.world.injectionError = new Error("Frame with ID 0 is showing error page");
+        desktop.request(1);
+        yield* flush;
+        expect(desktop.outcome(1)).toEqual({ kind: "noDocument" });
+        expect(made.pages.size).toBe(0);
+        made.world.injectionError = undefined;
+        desktop.request(2);
+        yield* flush;
+        expect(desktop.outcome(2)).toMatchObject({ kind: "reply" });
+      }),
+    ));
+
+  test("closes when it is still loading after 30 s", () =>
+    served((made, desktop) =>
+      Effect.gen(function* () {
+        made.world.onCreated = () => undefined;
+        desktop.request(1, { timeLimit: 60_000 });
+        yield* pass("29 seconds");
+        expect(desktop.outcome(1)).toBeUndefined();
+        yield* pass("1 second");
+        expect(desktop.outcome(1)).toEqual({ kind: "noDocument" });
+        expect(made.pages.size).toBe(0);
+      }),
+    ));
+
+  test("closes when it takes no request within 10 s", () =>
+    served((made, desktop) =>
+      Effect.gen(function* () {
+        made.world.onInjected = () => new Promise(() => undefined);
+        desktop.request(1);
+        yield* pass("9 seconds");
+        expect(desktop.outcome(1)).toBeUndefined();
+        yield* pass("1 second");
+        expect(desktop.outcome(1)).toEqual({ kind: "noDocument" });
+        expect(made.pages.size).toBe(0);
+      }),
+    ));
+
+  describe("once replaced", () => {
+    const replaced = (made: World, desktop: ReturnType<typeof latest>) =>
+      Effect.gen(function* () {
+        made.world.answer = () => undefined;
+        desktop.request(1);
+        yield* flush;
+        made.world.onInjected = () => (made.created.length === 1 ? new Promise(() => undefined) : undefined);
+        desktop.request(2);
+        yield* pass("2 seconds");
+        expect(made.sentToSite()).toBe(2);
+        expect([...made.pages.keys()]).toEqual(made.created);
+        expect(made.created).toHaveLength(2);
+      });
+
+    test("stays until its last request ends", () =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          yield* replaced(made, desktop);
+          made.change(own(made), { lastAccessed: 99 });
+          desktop.request(3);
+          yield* flush;
+          expect(made.documents.map(({ tab }) => tab)).toEqual([0, 1, 1].map((place) => made.created[place] ?? 0));
+          made.documents[0]?.receive({ kind: "redirected" });
+          yield* flush;
+          expect(desktop.outcome(1)).toEqual({ kind: "redirected" });
+          expect([...made.pages.keys()]).toEqual(made.created.slice(1));
+        }),
+      ));
+
+    test("belongs to the person once they activated it", () =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          yield* replaced(made, desktop);
+          made.activate(own(made));
+          made.documents[0]?.receive({ kind: "redirected" });
+          yield* pass("4 minutes");
+          expect([...made.pages.keys()]).toEqual(made.created);
+        }),
+      ));
+  });
 });

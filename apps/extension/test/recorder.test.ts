@@ -491,6 +491,19 @@ describe("the end of a recording", () => {
       released,
     ));
 
+  test("gives the tab back to the requests", () =>
+    recorded(({ made, tab, desktop, stop, answer }) =>
+      Effect.gen(function* () {
+        yield* stop;
+        yield* answer("recordStop", { kind: "saved" });
+        desktop.request(1);
+        yield* flush;
+        expect(desktop.outcome(1)).toMatchObject({ kind: "reply" });
+        expect(made.documents.map((document) => document.tab)).toEqual([tab]);
+      }),
+      released,
+    ));
+
   test("comes before a waiting update of the extension", () =>
     recorded(({ made, stop, answer }) =>
       Effect.gen(function* () {
@@ -499,6 +512,7 @@ describe("the end of a recording", () => {
         yield* stop;
         expect(made.world.reloads).toBe(0);
         yield* answer("recordStop", { kind: "saved" });
+        yield* pass("5 seconds");
         expect(made.world.reloads).toBe(1);
       }),
     ));
