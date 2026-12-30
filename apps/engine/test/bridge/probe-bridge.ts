@@ -57,6 +57,7 @@ export const probeBridge = (mark: string): Bridge => {
             }),
           operations: {
             echo: { effect: "read", run: Effect.succeed },
+            slow: { effect: "read", run: (input) => Effect.delay(Effect.succeed(input), "1500 millis") },
             hang: { effect: "read", run: () => Effect.never },
             exit: { effect: "read", run: () => Effect.sync(() => process.exit(3)) },
             loop: { effect: "read", run: () => Effect.sync(() => { for (;;); }) },

@@ -87,18 +87,15 @@ describe("the end of the worker of an account", () => {
   test("by a renewal lets the running call answer, saves until the end, and the next call starts anew", async () => {
     const { pool, use, starts, notes, sessionOf } = await pooled();
     const program = Effect.gen(function* () {
-      const flooding = yield* Effect.forkChild(use("a", ({ operations }) => {
-        const own = operations?.["flood"];
-        return own?.effect === "read" ? own.run({ events: 1, bytes: 1 }) : Effect.die(new Error("no flood"));
-      }));
-      yield* Effect.promise(() => settled(() => starts("a") === 1));
-      yield* Effect.sleep(Duration.millis(200));
+      yield* use("a", read("echo"));
+      const slow = yield* Effect.forkChild(use("a", read("slow", 5)), { startImmediately: true });
+      yield* Effect.sleep(Duration.millis(100));
       yield* pool.renew(["a"]);
-      return yield* Fiber.join(flooding);
+      return yield* Fiber.join(slow);
     });
     const answer = await Effect.runPromise(program);
     const ended = notes().filter((note) => note.startsWith("end"));
-    expect({ answer, ended, kept: [...sessionOf("a").keys()], next: await Effect.runPromise(use("a", read("echo", 1))), starts: starts("a") }).toEqual({ answer: 1, ended: ["end Success"], kept: ["end"], next: 1, starts: 2 });
+    expect({ answer, ended, kept: [...sessionOf("a").keys()], next: await Effect.runPromise(use("a", read("echo", 1))), starts: starts("a") }).toEqual({ answer: 5, ended: ["end Success"], kept: ["end"], next: 1, starts: 2 });
   }, 30_000);
 
   test("by a renewal waits no longer than its limit for a call", async () => {
