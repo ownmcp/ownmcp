@@ -87,7 +87,7 @@ const assistantAt = async (target: Endpoint, link: "confirms" | "silent" | "none
       if (link === "confirms") control?.destroy();
     });
   void (async () => {
-    if (control !== undefined) for await (const { tag } of controlFrames(control.readable)) tags.push(tag);
+    if (control !== undefined) for await (const { tag } of controlFrames(control.readable)) if (tag !== controlTags.paired) tags.push(tag);
   })().catch(() => undefined);
   let id = 0;
   const reads = async (account: string) => {
