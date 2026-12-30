@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { compiled, developmentInputs, engineEntry, executable, hostBuild } from "./build.ts";
 import { productToolNames } from "./src/product.ts";
-import { isolatedEnvironment, run } from "./test/harness.ts";
+import { inherited, isolatedEnvironment, run } from "./test/harness.ts";
 import metafiles from "./test/metafiles.json";
 
 const root = path.join(import.meta.dir, "..", "..");
@@ -46,4 +46,23 @@ describe("the compiled engine", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+});
+
+describe("the launchers", () => {
+  test("are built in their own folder when the developer has CARGO_TARGET_DIR set", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "ownmcp-launchers-"));
+    const elsewhere = path.join(directory, "elsewhere");
+    try {
+      const script = `await (await import(${JSON.stringify(path.join(import.meta.dir, "build.ts"))})).buildLaunchers(${JSON.stringify(path.join(directory, "dist"))})`;
+      const built = await run([process.execPath, "-e", script], { env: { ...inherited(), CARGO_TARGET_DIR: elsewhere }, timeoutMs: 120_000 });
+      expect({ exit: built.exitCode, stderr: built.stderr, files: built.exitCode === 0 ? readdirSync(path.join(directory, "dist")).toSorted() : [], isElsewhereUsed: existsSync(elsewhere) }).toEqual({
+        exit: 0,
+        stderr: "",
+        files: [executable("ownmcp"), executable("ownmcp-stdio")].toSorted(),
+        isElsewhereUsed: false,
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 130_000);
 });
