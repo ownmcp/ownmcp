@@ -14,6 +14,7 @@ export interface Release {
   readonly name: string;
   readonly version: string;
   readonly sha512: string;
+  readonly inventorySha256: string;
   readonly client: string;
   readonly events: string;
 }
@@ -35,10 +36,10 @@ const whatsapp = { name: "@oxidezap/whatsapp-rust-bridge", client: "WasmWhatsApp
 const baileys = { name: "baileys", client: "makeWASocket", events: "BaileysEventMap" };
 
 export const releases: ReadonlyArray<Release> = [
-  { ...whatsapp, version: "0.26.9", sha512: "7OfFvpAOHI1Zcjeq60oF8Fv4F2wSlxruL42tyjCXfrpZxY94Qe1ZFzTujsequLcbjjWlt0wBcklE68zj4TxOdQ==" },
-  { ...whatsapp, version: "0.28.3", sha512: "T6JmMilevw5LQFGCh8usZBfJNYsknAXlC8S+0QmhSdYjGkF6Y1EWBC5Q8jiu5d5XM1SvmqJpzBl2tyRRb/AuyQ==" },
-  { ...baileys, version: "6.7.24", sha512: "cJzG7Iff21kCCCBinCqJbWqpt3cinolYeVjyQmhOl1f21M7pz0OPee+R6eC/CM3I8I3zHVlLCxb7qsZHFEbmwA==" },
-  { ...baileys, version: "7.0.0-rc14", sha512: "pewtrljhWx5JTUBvvkXZz1fL3JPiwzjBsnhx/DWf2LWBx1cZNH7J/sF22xDehba5mySWUQU4a1Pwt7lWARUxaA==" },
+  { ...whatsapp, version: "0.26.9", sha512: "7OfFvpAOHI1Zcjeq60oF8Fv4F2wSlxruL42tyjCXfrpZxY94Qe1ZFzTujsequLcbjjWlt0wBcklE68zj4TxOdQ==", inventorySha256: "71e51eeb7eacadfcc5668efc4fa5bc9959dcae783ba8b79a0a7a76a23ffbedbb" },
+  { ...whatsapp, version: "0.28.3", sha512: "T6JmMilevw5LQFGCh8usZBfJNYsknAXlC8S+0QmhSdYjGkF6Y1EWBC5Q8jiu5d5XM1SvmqJpzBl2tyRRb/AuyQ==", inventorySha256: "72263f4c7f15cfe84e6df128e3c5e98909e8c663cf46afa8f07568c1fef34d4a" },
+  { ...baileys, version: "6.7.24", sha512: "cJzG7Iff21kCCCBinCqJbWqpt3cinolYeVjyQmhOl1f21M7pz0OPee+R6eC/CM3I8I3zHVlLCxb7qsZHFEbmwA==", inventorySha256: "b5a3f0cc5b1e2d2df495b14db10f9edc27188dadb9dbb9c6f34186ac01e8da43" },
+  { ...baileys, version: "7.0.0-rc14", sha512: "pewtrljhWx5JTUBvvkXZz1fL3JPiwzjBsnhx/DWf2LWBx1cZNH7J/sF22xDehba5mySWUQU4a1Pwt7lWARUxaA==", inventorySha256: "d539f10ad1498f13f81106bcf3a7ab863d856a6a58f40766b5a5d2e434bfd9c5" },
 ];
 
 const bareName = (name: string) => name.slice(name.indexOf("/") + 1);
@@ -158,12 +159,14 @@ const readMembers = (files: ReadonlyMap<string, string>, { client, events }: Pic
   };
 };
 
-export const inventoryOf = async (release: Release, archive: Uint8Array): Promise<Inventory> => {
+export const inventoryOf = async (release: Omit<Release, "inventorySha256">, archive: Uint8Array): Promise<Inventory> => {
   const { name, version, sha512 } = release;
   const actual = createHash("sha512").update(archive).digest("base64");
   if (actual !== sha512) throw new Error(`The archive of ${name} ${version} has the SHA-512 ${actual}, and the list names ${sha512}.`);
   return { name, version, address: addressOf(release), sha512, ...readMembers(await filesOf(archive), release) };
 };
+
+export const digestOf = (text: string) => createHash("sha256").update(text).digest("hex");
 
 export const textOf = (inventory: Inventory) => `${JSON.stringify(inventory, null, 2)}\n`;
 
@@ -187,6 +190,10 @@ if (import.meta.main) {
     const file = fileOf(release);
     if (values.write) writeFileSync(file, text);
     const isSame = values.write || readFileSync(file, "utf8") === text;
+    if (digestOf(text) !== release.inventorySha256) {
+      console.log(`${release.name} ${release.version}: the inventory has the SHA-256 ${digestOf(text)}, and the list names ${release.inventorySha256}`);
+      process.exitCode = 1;
+    }
     console.log(`${release.name} ${release.version}: ${values.write ? "written" : isSame ? "the inventory is the one of the archive" : `the archive has another inventory, run bun scripts/bridge-inventory.ts --write`}`);
     if (!isSame) process.exitCode = 1;
   }

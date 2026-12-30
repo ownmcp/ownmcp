@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { addedBy, fileOf, type Inventory, inventoryOf, releases, textOf } from "./bridge-inventory.ts";
+import { addedBy, digestOf, fileOf, type Inventory, inventoryOf, releases, textOf } from "./bridge-inventory.ts";
 
 const files = {
   "package/package.json": JSON.stringify({ name: "invented", version: "1.0.0", types: "lib/index.d.ts" }),
@@ -67,6 +67,13 @@ describe("the committed inventories", () => {
   test.each(releases)("$name $version names the archive of the list", (release) => {
     const { name, version, sha512 } = committed(release.name, release.version);
     expect({ name, version, sha512 }).toEqual({ name: release.name, version: release.version, sha512: release.sha512 });
+  });
+
+  test.each(releases)("$name $version has the SHA-256 of the list, and a missing line changes it", (release) => {
+    const text = readFileSync(fileOf(release), "utf8");
+    const lines = text.split("\n");
+    expect(digestOf(text)).toBe(release.inventorySha256);
+    expect(digestOf(lines.toSpliced(Math.floor(lines.length / 2), 1).join("\n"))).not.toBe(release.inventorySha256);
   });
 
   test("have 134 calls and 29 events for Baileys 6.7.24, 153 and 34 for 7.0.0-rc14, and 133 and 28 in common", () => {
