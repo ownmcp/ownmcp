@@ -243,6 +243,47 @@ describe("the end of the worker of an account", () => {
     expect(kept).toBe("new");
   }, 30_000);
 
+  test("during the start saves a renewed token after the limit of the start", async () => {
+    const { pool, use, plant, notes, logs, sessionOf } = await pooled({ limits: { readyMillis: 3_900 } });
+    for (const name of ["renews", "slow-renewal"]) plant("a", name);
+    const call = Effect.runFork(Effect.exit(use("a", read("echo"))));
+    await settled(() => notes().includes("renewal sent"));
+    await Effect.runPromise(pool.renew(["a"]));
+    const kept = new TextDecoder().decode(sessionOf("a").get("token"));
+    await Effect.runPromise(Fiber.interrupt(call));
+    expect({ kept, log: logs.slice(0, 2) }).toEqual({ kept: "new", log: ["bridge worker of account a started", "bridge worker of account a ended: ended"] });
+  }, 30_000);
+
+  test("by a renewal during the start answers both calls that wait", async () => {
+    const { pool, use, plant, starts } = await pooled();
+    plant("a", "slow-start");
+    const calls = [1, 2].map((input) => Effect.runPromise(use("a", read("echo", input))));
+    await settled(() => starts("a") === 1);
+    await Effect.runPromise(pool.renew(["a"]));
+    expect({ answers: await Promise.all(calls), starts: starts("a") }).toEqual({ answers: [1, 2], starts: 2 });
+  }, 30_000);
+
+  test("by a disconnect is soon while its private folder is held", async () => {
+    const { pool, use, directoryOf, logs } = await pooled();
+    const ms = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* fileFence(path.join(directoryOf("a"), "writer.lock"));
+          return yield* Effect.promise(async () => {
+            const call = failureOf(use("a", read("echo")));
+            await settled(() => logs.length === 1);
+            await Bun.sleep(1_500);
+            const from = performance.now();
+            await Effect.runPromise(pool.retire("a"));
+            await call;
+            return performance.now() - from;
+          });
+        }),
+      ),
+    );
+    expect(ms).toBeLessThan(3_000);
+  }, 30_000);
+
   test("answers a call that waits for the start when the engine ends", async () => {
     const { use, close, plant, starts } = await pooled();
     plant("a", "slow-start");
@@ -287,6 +328,61 @@ describe("the end of the worker of an account", () => {
     expect({ call: await call, starts: starts("a") }).toEqual({ call: "SessionUnavailable", starts: 1 });
   }, 30_000);
 
+  test("by a crash takes its events and saves before the next worker starts", async () => {
+    const taken: number[] = [];
+    let saves = 0;
+    const { use, starts, pids, sessionOf } = await pooled({ takes: ({ generation }) => Effect.andThen(Effect.sleep("100 millis"), Effect.sync(() => void taken.push(generation))) }, (account) => ({
+      ...account,
+      keeper: { ...account.keeper, save: (change, isCurrent) => Effect.andThen(Effect.sleep((saves += 1) === 1 ? "1500 millis" : "0 millis"), account.keeper.save(change, isCurrent)) },
+    }));
+    await Effect.runPromise(use("a", read("echo")));
+    const calls = [read("add", { key: "token", add: "old" }), read("flood", { events: 20, bytes: 1 })].map((call) => Effect.runFork(Effect.exit(use("a", call))));
+    await settled(() => saves === 1 && taken.length > 0);
+    for (const pid of pids()) process.kill(pid, "SIGKILL");
+    await settled(() => starts("a") === 2);
+    const before = taken.length;
+    await Effect.runPromise(use("a", read("add", { key: "token", add: "-new" })));
+    await Bun.sleep(1_800);
+    for (const call of calls) await Effect.runPromise(Fiber.await(call));
+    expect({ token: new TextDecoder().decode(sessionOf("a").get("token")), late: taken.length - before }).toEqual({ token: "old-new", late: 0 });
+  }, 30_000);
+
+  test.each(["retire", "forget"] as const)("by %s right after a crash saves and takes nothing more", async (how) => {
+    let taken = 0;
+    let saves = 0;
+    const { pool, use, pids, healthOf, sessionOf } = await pooled({ restartMillis: 60_000, takes: () => Effect.andThen(Effect.sleep("100 millis"), Effect.sync(() => (taken += 1))) }, (account) => ({
+      ...account,
+      keeper: { ...account.keeper, save: (change, isCurrent) => Effect.andThen(Effect.andThen(Effect.sync(() => (saves += 1)), Effect.sleep("1 second")), account.keeper.save(change, isCurrent)) },
+    }));
+    await Effect.runPromise(use("a", read("echo")));
+    const calls = [read("add", { key: "token", add: "old" }), read("flood", { events: 40, bytes: 1 })].map((call) => Effect.runFork(Effect.exit(use("a", call))));
+    await settled(() => saves === 1 && taken > 0);
+    for (const pid of pids()) process.kill(pid, "SIGKILL");
+    for (const call of calls) await Effect.runPromise(Fiber.await(call));
+    const { state } = await healthOf("a");
+    const next = await failureOf(use("a", read("echo")));
+    await Effect.runPromise(pool[how]("a"));
+    const before = taken;
+    await Bun.sleep(1_500);
+    expect({ state, next, isCut: before < 40, kept: sessionOf("a").size, late: taken - before }).toEqual({ state: "disconnected", next: "SessionUnavailable", isCut: true, kept: 0, late: 0 });
+  }, 30_000);
+
+  test("answers every caller while the engine ends, and sends nothing more", async () => {
+    const accounts = ["a", "b", "c"];
+    const { pool, use, close, plant, notes, pids } = await pooled();
+    for (const account of accounts) plant(account, "slow-end");
+    await Effect.runPromise(Effect.forEach(accounts, (account) => use(account, read("echo")), { concurrency: "unbounded" }));
+    const closing = close();
+    await Bun.sleep(200);
+    const during = await failureOf(use("a", post("late")));
+    await Effect.runPromise(Effect.all([pool.retire("a"), pool.renew(["b"]), pool.rest("c")], { concurrency: "unbounded" }));
+    const alive = pids().filter(isAlive);
+    const after = await Promise.all(accounts.map((account) => failureOf(use(account, read("echo")))));
+    await Effect.runPromise(Effect.forEach(accounts, pool.retire, { concurrency: "unbounded" }));
+    await closing;
+    expect({ during, alive, after, sent: notes().filter((note) => note.startsWith("sent")) }).toEqual({ during: "SessionUnavailable", alive: [], after: ["SessionUnavailable", "SessionUnavailable", "SessionUnavailable"], sent: [] });
+  }, 30_000);
+
   test("by a renewal waits no longer than its limit for a call", async () => {
     const { pool, use, healthOf } = await pooled();
     await Effect.runPromise(use("a", read("echo")));
@@ -322,14 +418,24 @@ describe("the end of the worker of an account", () => {
     expect(await Effect.runPromise(program)).toEqual({ during: 1, after: 0 });
   }, 30_000);
 
-  test("ends a new start that is due", async () => {
+  test("by a pause leaves a start alone that a call waits for", async () => {
+    const { pool, use, plant, starts } = await pooled();
+    plant("a", "slow-start");
+    const call = Effect.runPromise(use("a", read("echo", 1)));
+    await settled(() => starts("a") === 1);
+    await Effect.runPromise(pool.rest("a"));
+    expect({ answer: await call, starts: starts("a") }).toEqual({ answer: 1, starts: 1 });
+  }, 30_000);
+
+  test.each(["retire", "rest"] as const)("by %s ends a new start that is due", async (how) => {
     const { pool, use, plant, starts, healthOf, directoryOf } = await pooled({ restartMillis: 400 });
     plant("a", "crash");
     await failureOf(use("a", read("echo")));
-    await Effect.runPromise(pool.retire("a"));
+    await Effect.runPromise(pool[how]("a"));
+    const health = await healthOf("a");
     rmSync(path.join(directoryOf("a"), "crash"));
-    await Bun.sleep(900);
-    expect({ starts: starts("a"), health: await healthOf("a") }).toEqual({ starts: 1, health: { state: "disconnected", isDue: false } });
+    await Bun.sleep(1_500);
+    expect({ starts: starts("a"), health }).toEqual({ starts: 1, health: { state: "disconnected", isDue: false } });
   }, 30_000);
 
   test("by a removal takes the private folder with it", async () => {

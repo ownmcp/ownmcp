@@ -30,7 +30,7 @@ export const probeBridge = (mark: string): Bridge => {
         if (existsSync(path.join(directory, "renews"))) {
           const renewed = Effect.gen(function* () {
             noted("renewal sent");
-            yield* Effect.sleep("500 millis");
+            yield* Effect.sleep(existsSync(path.join(directory, "slow-renewal")) ? "4 seconds" : "500 millis");
             yield* store.transact(["token"], () => ({ set: new Map([["token", new TextEncoder().encode("new")]]), result: null }));
           });
           yield* Effect.uninterruptible(Effect.orDie(renewed));

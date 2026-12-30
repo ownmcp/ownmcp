@@ -44,7 +44,8 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
     let lastCall = 0;
     let bytes = 0;
     let isOver = false;
-    let isRetired = false;
+    const retired = Deferred.makeUnsafe<void>();
+    const isRetired = () => Deferred.isDoneUnsafe(retired);
     const send = (message: FromEngine) => post(() => engineFrame(message));
     const flow = makeFlow(send);
 
@@ -166,7 +167,7 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
         case "List":
           return Effect.map(keeper.names(question.prefix), (names): FromEngine => ({ _tag: "Names", ask, names }));
         case "Save":
-          return Effect.map(keeper.save({ set: unpacked(question), remove: question.remove }, () => !isRetired), (): FromEngine => ({ _tag: "Saved", ask }));
+          return Effect.map(keeper.save({ set: unpacked(question), remove: question.remove }, () => !isRetired()), (): FromEngine => ({ _tag: "Saved", ask }));
       }
     };
 
@@ -174,7 +175,7 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
       for (;;) {
         const question = yield* Queue.take(questions);
         const { ask } = question;
-        const reply = isRetired ? Effect.fail(new WriterRetired()) : answerOf(question);
+        const reply = isRetired() ? Effect.fail(new WriterRetired()) : answerOf(question);
         const frame = engineFrame(yield* Effect.catch(reply, (failure) => Effect.succeed<FromEngine>({ _tag: "Refused", ask, failure })));
         post(() => frame);
       }
@@ -211,14 +212,11 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
           }
         }),
       drained: Effect.suspend(() => {
-        if (isRetired) return Effect.void;
         const done = Deferred.makeUnsafe<void>();
         Queue.offerUnsafe(replies, { _tag: "Drained", done });
-        return Deferred.await(done);
+        return Effect.raceFirst(Deferred.await(retired), Deferred.await(done));
       }),
-      retire: Effect.sync(() => {
-        isRetired = true;
-      }),
+      retire: Effect.asVoid(Deferred.succeed(retired, undefined)),
       lose: Effect.sync(() => {
         isOver = true;
         flow.lose(lost("download"));
