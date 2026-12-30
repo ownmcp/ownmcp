@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Effect, Exit, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
+import { lines, readyEndpoint } from "../test/engine-lines.ts";
 import { childTarget, testEngine } from "../test/platform-engine.ts";
 import { forget, hear, heard, within } from "../test/process-errors.ts";
 import { stdioIn } from "../test/stdio-arguments.ts";
@@ -17,25 +18,6 @@ import { version } from "./version.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 
 type Request = { readonly method: string; readonly id?: unknown; readonly params?: unknown };
-
-const lines = (stream: ReadableStream<Uint8Array>) => {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buffered = "";
-  return async () => {
-    for (;;) {
-      const end = buffered.indexOf("\n");
-      if (end !== -1) {
-        const line = buffered.slice(0, end);
-        buffered = buffered.slice(end + 1);
-        return line;
-      }
-      const { value, done } = await reader.read();
-      if (done) return undefined;
-      buffered += decoder.decode(value, { stream: true });
-    }
-  };
-};
 
 const endpointAt = (where: string): Endpoint => (process.platform === "win32" ? { kind: "pipe", path: where, owner: currentUserSid() } : socketIn(path.dirname(where)));
 
@@ -66,8 +48,7 @@ const desktop = async (mode: Mode = "apply") => {
     for (let line = await nextLog(); line !== undefined; line = await nextLog()) if (line.includes("stopping on ")) return;
   })();
   const next = lines(child.stdout);
-  const ready = await within(next());
-  if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.\n${await heard()}`);
+  const where = await readyEndpoint(next);
   let enabled = false;
   const writes: unknown[] = [];
   const held: Request[] = [];
@@ -99,7 +80,7 @@ const desktop = async (mode: Mode = "apply") => {
   const connected = async (face?: Face) => {
     const scope = await Effect.runPromise(Scope.make());
     scopes.push(scope);
-    return within(Effect.runPromise(connectRpc(endpointAt(ready.slice("ready ".length)), face).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
+    return within(Effect.runPromise(connectRpc(endpointAt(where), face).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
   };
   const client = await connected();
   const writing = async () => {

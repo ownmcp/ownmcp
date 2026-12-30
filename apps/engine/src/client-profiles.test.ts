@@ -15,6 +15,7 @@ import type { Executor } from "@ownmcp/core/executor";
 import { preface } from "@ownmcp/protocol/interface";
 import { Cause, Console, DateTime, Effect, Exit, Result, Schema, SubscriptionRef } from "effect";
 import { type Environment, isolatedEnvironment, requestLines, run, scratch } from "../test/harness.ts";
+import { lines, readyEndpoint } from "../test/engine-lines.ts";
 import { forget, hear, heard, heardSoFar, within } from "../test/process-errors.ts";
 import { installationAt, stdioIn } from "../test/stdio-arguments.ts";
 import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, integration, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, testEngine } from "../test/platform-engine.ts";
@@ -55,23 +56,8 @@ const daemon = async (env: Environment) => {
   const child = Bun.spawn([process.execPath, ...testEngine, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
   void hear("engine", child.stderr);
-  const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
-  let held = "";
-  const next = async () => {
-    for (;;) {
-      const end = held.indexOf("\n");
-      if (end !== -1) {
-        const line = held.slice(0, end);
-        held = held.slice(end + 1);
-        return line;
-      }
-      const { value, done } = await reader.read();
-      if (done) return undefined;
-      held += value;
-    }
-  };
-  const ready = await within(next());
-  if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.\n${await heard()}`);
+  const next = lines(child.stdout);
+  const where = await readyEndpoint(next);
   const writes: unknown[] = [];
   const reply = async (frame: object) => {
     void child.stdin.write(`${JSON.stringify(frame)}\n`);
@@ -89,7 +75,6 @@ const daemon = async (env: Environment) => {
       }
     }
   })();
-  const where = ready.slice("ready ".length);
   return {
     writes,
     store: path.join(dataOf[system](env, where), "profiles.json"),

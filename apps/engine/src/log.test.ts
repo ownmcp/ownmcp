@@ -8,8 +8,10 @@ import { traceOf } from "@ownmcp/core/log";
 import { preface } from "@ownmcp/protocol/interface";
 import { Clock, Deferred, Effect, Fiber, Logger } from "effect";
 import { TestClock } from "effect/testing";
+import { lines, readyEndpoint } from "../test/engine-lines.ts";
 import { secrets } from "../test/log-engine.ts";
 import { servicesAt } from "../test/mirror-start.ts";
+import { forget, hear } from "../test/process-errors.ts";
 import { actionOver, callAction, childEnvironment, childTarget, cliChild, grantOver, installationServedAt, integration, mcpAt, seedAccounts, servesFrom, testEndpoint } from "../test/platform-engine.ts";
 import { stores } from "./daemon.ts";
 import type { Endpoint } from "./endpoint.ts";
@@ -29,6 +31,7 @@ afterEach(async () => {
     await child.exited;
   }
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  forget();
 });
 
 const directory = () => {
@@ -45,12 +48,12 @@ const spawned = async (options: { readonly end?: string; readonly prepare?: (roo
   servesFrom(target, root);
   const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "test", "log-engine.ts"), root, JSON.stringify(target), options.end ?? ""], { env: { ...process.env, ...(options.home === undefined ? {} : { HOME: options.home, USERPROFILE: options.home }) }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
-  return { child, target, log: new Response(child.stderr).text() };
+  return { child, target, log: hear("engine", child.stderr) };
 };
 
 const engine = async (options: Parameters<typeof spawned>[0] = {}) => {
   const { child, target, log } = await spawned(options);
-  await child.stdout.getReader().read();
+  await readyEndpoint(lines(child.stdout));
   const stop = async () => {
     await child.stdin.end();
     return (await log).split("\n").filter((line) => line !== "");

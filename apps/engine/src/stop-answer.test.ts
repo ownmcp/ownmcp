@@ -7,8 +7,10 @@ import { actions } from "@ownmcp/actions/registry";
 import type { Executor } from "@ownmcp/core/executor";
 import { Clock, Duration, Effect, Result } from "effect";
 import { type Environment, isolatedEnvironment, scratch, until } from "../test/harness.ts";
+import { lines, readyEndpoint } from "../test/engine-lines.ts";
 import { held } from "../test/held.ts";
 import { callAction, childTarget, enrolled, enrolmentOf, errorClassOf, fixtureSite, grantOver, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, testEngineOf } from "../test/platform-engine.ts";
+import { forget, hear } from "../test/process-errors.ts";
 import { gate } from "../test/registered-accounts.ts";
 import { stdioIn } from "../test/stdio-arguments.ts";
 import type { Endpoint } from "./endpoint.ts";
@@ -26,6 +28,7 @@ afterEach(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await child.exited;
   }
+  forget();
 });
 
 const kept = <C extends Bun.Subprocess>(child: C) => {
@@ -39,9 +42,9 @@ const engine = async () => {
   const log = path.join(scratch("stop-answer"), "held.log");
   fs.writeFileSync(log, "");
   const env: Environment = { ...isolatedEnvironment(), OWNMCP_HELD_LOG: log };
-  const child = kept(Bun.spawn([process.execPath, ...fixture, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" }));
-  const { value } = await child.stdout.getReader().read();
-  if (!new TextDecoder().decode(value).startsWith("ready ")) throw new Error("The engine is not ready.");
+  const child = kept(Bun.spawn([process.execPath, ...fixture, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" }));
+  void hear("engine", child.stderr);
+  await readyEndpoint(lines(child.stdout));
   const target = childTarget(env["HOME"] ?? "");
   const opened = (count: number) => until(async () => fs.readFileSync(log, "utf8").split("\n").length > count, 20_000, `Call ${count}`);
   const stop = async () => {

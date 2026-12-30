@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { Effect, Exit } from "effect";
+import { lines, readyEndpoint } from "../test/engine-lines.ts";
 import { grantOver, integration, mcpAt, seedAccounts, servesFrom, testEndpoint } from "../test/platform-engine.ts";
 import { invalidParameter } from "../test/pipe-failure.ts";
+import { forget, hear } from "../test/process-errors.ts";
 import type { Break, Setup } from "../test/uncaught-engine.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { stopWithin } from "./engine.ts";
@@ -20,6 +22,7 @@ afterEach(async () => {
     await child.exited;
   }
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  forget();
 });
 
 const directory = () => {
@@ -38,7 +41,7 @@ const installed = async () => {
 const started = ({ root, target }: { readonly root: string; readonly target: Endpoint }, setup: Setup = {}) => {
   const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "test", "uncaught-engine.ts"), root, JSON.stringify(target), JSON.stringify(setup)], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
-  const log = new Response(child.stderr).text();
+  const log = hear("engine", child.stderr);
   const ended = async () => {
     const code = await child.exited;
     return { code, at: performance.now(), lines: (await log).split("\n") };
@@ -46,17 +49,14 @@ const started = ({ root, target }: { readonly root: string; readonly target: End
   return { child, ended };
 };
 
-const ready = async (child: Bun.Subprocess<"pipe", "pipe", "pipe">) => {
-  const { value } = await child.stdout.getReader().read();
-  return new TextDecoder().decode(value).startsWith("ready ");
-};
+const ready = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) => readyEndpoint(lines(child.stdout));
 
 const grant: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "a", integration, level: "readWrite", exceptions: [] }] };
 
 const serving = async (setup: Setup) => {
   const place = await installed();
   const engine = started(place, setup);
-  if (!(await ready(engine.child))) throw new Error("The engine is not ready.");
+  await ready(engine.child);
   await grantOver(place.target, grant);
   const client = await mcpAt(place.target, "default");
   const broken = async (how: typeof Break.Type.how, after: readonly number[]) => {
@@ -83,12 +83,12 @@ const answered = async (target: Endpoint) => {
 
 const attemptAfter = async (place: { readonly root: string; readonly target: Endpoint }) => {
   const next = started(place);
-  const again = await ready(next.child);
+  await ready(next.child);
   const client = await mcpAt(place.target, "default");
   const attempt = (await client.called("ownmcp_attempt_show", { tool: "send_message", account: "a", intentId: "i-1" })).result?.["structuredContent"];
   client.close();
   await next.child.stdin.end();
-  return { again, attempt, code: (await next.ended()).code };
+  return { attempt, code: (await next.ended()).code };
 };
 
 const linesWith = (lines: readonly string[], text: string) => lines.filter((line) => line.includes(text)).length;
@@ -111,7 +111,7 @@ test.each([
     logged: 1,
     stopped: 1,
   });
-  expect(await attemptAfter(place)).toEqual({ again: true, attempt: expect.objectContaining({ state: "committed" }), code: 0 });
+  expect(await attemptAfter(place)).toEqual({ attempt: expect.objectContaining({ state: "committed" }), code: 0 });
 });
 
 test.each([
@@ -123,7 +123,7 @@ test.each([
   const at = await broken("exception", [100]);
   const { code, at: end } = await engine.ended();
   expect({ code, waited: end - at >= cutAfter, inTime: end - at < cutAfter + 2_500 }).toEqual({ code: 1, waited: true, inTime: true });
-  expect(await attemptAfter(place)).toEqual({ again: true, attempt: expect.objectContaining({ state: "maybe_committed" }), code: 0 });
+  expect(await attemptAfter(place)).toEqual({ attempt: expect.objectContaining({ state: "maybe_committed" }), code: 0 });
 });
 
 test("a stop that hangs ends at its limit after the first error, and a second error neither extends it nor starts it again", async () => {
@@ -143,11 +143,11 @@ test("a stop that hangs ends at its limit after the first error, and a second er
 test("an error that nothing caught during the start ends the engine with exit code 1 before it is ready, and the next one starts", async () => {
   const place = await installed();
   const { child, ended } = started(place, { breaksAtStart: true });
-  const announced = await ready(child);
+  await expect(ready(child)).rejects.toThrow("The engine ended before it was ready.");
   const { code, lines } = await ended();
-  expect({ announced, code, limit: linesWith(lines, "did not stop within"), reached: await reached(place.target) }).toEqual({ announced: false, code: 1, limit: 0, reached: false });
+  expect({ code, limit: linesWith(lines, "did not stop within"), reached: await reached(place.target) }).toEqual({ code: 1, limit: 0, reached: false });
   const next = started(place);
-  expect(await ready(next.child)).toBe(true);
+  await ready(next.child);
 });
 
 test.skipIf(process.platform === "win32")("an error of the listening socket after the start is logged, and the engine takes the next connection and stops normally", async () => {
@@ -180,7 +180,7 @@ describe.skipIf(process.platform !== "win32")("a failure to make the pipe for th
       logged: 1,
       stopped: 1,
     });
-    expect(await attemptAfter(place)).toEqual({ again: true, attempt: expect.objectContaining({ state: "committed" }), code: 0 });
+    expect(await attemptAfter(place)).toEqual({ attempt: expect.objectContaining({ state: "committed" }), code: 0 });
   });
 
   test("leaves a normal stop that comes right after it at exit code 0, without an error that nothing caught", async () => {
