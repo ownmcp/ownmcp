@@ -193,6 +193,7 @@ describe("tool call", () => {
         Effect.provideService(PlatformDispatcher, {
           definitionOf: () => Effect.succeedSome(definition),
           refusalOf: () => Effect.succeed({ _tag: "GrantDenied" }),
+          check: () => Effect.void,
           call: () => Effect.succeed({ value: { message: "m-1" }, ...(attemptId === undefined ? {} : { attemptId }) }),
         }),
       ),
