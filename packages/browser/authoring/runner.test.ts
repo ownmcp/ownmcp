@@ -320,18 +320,19 @@ describe("a changing action", () => {
       at({}, ({ act, session: own, browser }) =>
         Effect.gen(function* () {
           const [asked, ends]: [Array<number>, Array<string>] = [[], []];
+          let endsAtNext: ReadonlyArray<string> | undefined;
           const busy = Effect.andThen(Effect.sleep(Duration.seconds(3)), Effect.sync(() => void ends.push("answered"))).pipe(Effect.onInterrupt(() => Effect.sync(() => void ends.push("left"))));
           browser.during.onSend = Effect.sync(() => {
             browser.during.before = (method) =>
-              method !== "Runtime.evaluate" ? Effect.void : Effect.flatMap(Clock.currentTimeMillis, (now) => (asked.push(now) > 1 ? Effect.void : Effect.andThen(browser.publish([happens]), busy)));
+              method !== "Runtime.evaluate" ? Effect.void : Effect.flatMap(Clock.currentTimeMillis, (now) => (asked.push(now) > 1 ? Effect.sync(() => void (endsAtNext ??= [...ends])) : Effect.andThen(browser.publish([happens]), busy)));
           });
           const receipt = yield* act(changing.click(own));
           const [first = 0, second = 0] = asked;
-          return { ends, change: receipt.change, settled: receipt.settled, asksAgain: second - first >= settling.quiet };
+          return { endsAtNext, change: receipt.change, settled: receipt.settled, asksAgain: second - first >= settling.quiet };
         }),
       ),
     );
-    expect(seen).toEqual({ ends: ["left"], change, settled: true, asksAgain });
+    expect(seen).toEqual({ endsAtNext: ["left"], change, settled: true, asksAgain });
   });
 
   test("opens its recording before its first command that can act, and has one recording and one receipt per action", async () => {
