@@ -340,6 +340,19 @@ describe("a written lock", () => {
     ]);
   });
 
+  test("is not written for a library with a place that the release refuses, unless the input names it as known", async () => {
+    const text = 'Function("return this");';
+    const bytes = packed(packageTar("risky", "1.0.0", { "a.js": text }));
+    const fetchArchive = async () => bytes;
+    await folderWith("risky", { "": { dependencies: { risky: "1.0.0" } }, "node_modules/risky": { version: "1.0.0", resolved: address("risky", "1.0.0"), integrity: integrityOf(bytes) } });
+    const input = path.join(work, "risky.json");
+    await writeFile(input, JSON.stringify([{ ...mapping, packages: "risky" }]));
+    await expect(lockOf(input, fetchArchive)).rejects.toThrow("The library of line is refused:\nnode_modules/risky/a.js:1 has Function.");
+    const known = [{ file: "node_modules/risky/a.js", sha256: new Bun.CryptoHasher("sha256").update(text).digest("hex"), kind: "Function", places: 1 }];
+    await writeFile(input, JSON.stringify([{ ...mapping, packages: "risky", known }]));
+    expect(Result.getOrThrow(decodeLock(await lockOf(input, fetchArchive))).mappings[0]?.placements.map(({ path: place }) => place)).toEqual(["node_modules/risky"]);
+  });
+
   test("is not written while a selected optional archive is missing", async () => {
     missing.add(address("for-glibc", "1.0.0"));
     const text = await lockOf(bridges, archivesFrom(registry.url.origin)).then(
