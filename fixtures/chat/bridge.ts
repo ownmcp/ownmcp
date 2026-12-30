@@ -1,15 +1,15 @@
-import { type Bridge, ChatError, defineBridge, type Host } from "@ownmcp.dev/bridge-sdk";
+import { type Bridge, ChatError, defineBridge, type Host, RequestRefused } from "@ownmcp.dev/bridge-sdk";
 import type { InputField, SignIn, StepPlace, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { BridgeEvent, BridgeFailure, Change, Checkpoint, Connection, ThreadInfo } from "@ownmcp.dev/bridge-sdk/connect";
 import { HistoryRequestId, type HistoryAnswer, type HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
 import { type Alias, MessageId, OccurrenceId, PersonId, Position, type ProvenIdentity, type ThreadAddress, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
-import { bounded, type DownloadRequest, type DownloadStopped } from "@ownmcp.dev/bridge-sdk/media";
+import { bounded, type Download, type DownloadRequest, DownloadStopped, type OutgoingFile } from "@ownmcp.dev/bridge-sdk/media";
 import { type Message, validMentions } from "@ownmcp.dev/bridge-sdk/message";
-import type { WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
+import type { PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { Cause, DateTime, Deferred, Duration, Effect, Option, Queue, type Redacted, Redacted as Secret, Schema, type Scope, Stream } from "effect";
 import capabilities from "./capabilities.json";
 import { type Happening, type Mark, Sent } from "./happening.ts";
-import { callOrigin, clientHeader, type Hello, namedAddress, Pushed, socketOrigin, Welcome } from "./service.ts";
+import { callOrigin, clientHeader, digestHeader, type Hello, namedAddress, Pushed, sizeHeader, socketOrigin, Welcome } from "./service.ts";
 
 const platform = capabilities.descriptor.platform;
 
@@ -218,6 +218,13 @@ const reasonOf = (response: Response): ChatError.ChatErrorReason => {
   return new ChatError.InvalidResponse({});
 };
 
+const refusalOf = (response: Response) => {
+  const reason = reasonOf(response);
+  return reason._tag === "InvalidResponse" ? new ChatError.PlatformUnavailable({ retry: "retry" }) : reason;
+};
+
+const notSent = () => new ChatError.Transport({ retry: "retry" });
+
 const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Effect<Connection, BridgeFailure, Scope.Scope> =>
   Effect.gen(function* () {
     const session = Option.getOrUndefined(yield* saved(host));
@@ -321,23 +328,60 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         return { _tag: "Submitted", request: id, ...(accepted.reference === undefined ? {} : { reference: accepted.reference }) } as const;
       }).pipe(Effect.catchCause(() => Effect.succeed({ _tag: "Unknown", request: id } as const)));
 
-    const download = ({ attachment, maxBytes }: DownloadRequest): Stream.Stream<Uint8Array, BridgeFailure | DownloadStopped> =>
-      Stream.unwrap(
+    const uploaded = (upload: string, { content }: OutgoingFile) => {
+      let from = 0;
+      return Stream.runForEach(content, (part) =>
         Effect.gen(function* () {
-          const address = yield* read("download", Schema.String, `/file?id=${encodeURIComponent(attachment.id)}`);
-          const response = yield* Effect.tryPromise({ try: (signal) => host.fetch(address, { signal }), catch: () => failure("download", new ChatError.Forbidden({})) });
-          if (!response.ok || response.body === null) return yield* failure("download", reasonOf(response));
-          const { body } = response;
-          return Stream.fromReadableStream({ evaluate: () => body, onError: () => away("download") });
+          const query = new URLSearchParams({ upload, from: String(from) });
+          const response = yield* Effect.tryPromise({ try: (signal) => host.fetch(`${callOrigin}/part?${query}`, { signal, method: "POST", headers: { authorization: token }, body: part.slice() }), catch: notSent });
+          if (!response.ok) return yield* Effect.fail(refusalOf(response));
+          from += part.byteLength;
         }),
-      ).pipe(bounded({ maxBytes, attachment }));
+      );
+    };
+
+    const withFiles = new Map<WriteRequestId, WriteOutcome>();
+
+    const sendWithFiles = ({ id, thread, content: { text } }: PostRequest, files: ReadonlyArray<OutgoingFile>): Effect.Effect<WriteOutcome> =>
+      Effect.forEach(files, (file, index) => Effect.as(uploaded(`${id}-${index}`, file), { upload: `${id}-${index}`, name: file.name, contentType: file.contentType })).pipe(
+        Effect.catchTag("FileStopped", () => Effect.fail(notSent())),
+        Effect.flatMap((named) => write("/send", id, thread, { text, files: named })),
+        Effect.catch((reason) => Effect.succeed({ _tag: "Rejected", request: id, reason } as const)),
+      );
+
+    const post = (request: PostRequest): Effect.Effect<WriteOutcome> =>
+      Effect.suspend(() => {
+        const { id, thread, content: { text, files = [] } } = request;
+        if (files.length === 0) return write("/send", id, thread, { text });
+        const earlier = withFiles.get(id);
+        if (earlier !== undefined) return Effect.succeed(earlier);
+        withFiles.set(id, { _tag: "Unknown", request: id });
+        return Effect.tap(sendWithFiles(request, files), (outcome) => Effect.sync(() => void (outcome._tag === "Rejected" ? withFiles.delete(id) : withFiles.set(id, outcome))));
+      });
+
+    const download = ({ attachment, maxBytes, resume }: DownloadRequest): Effect.Effect<Download, BridgeFailure | DownloadStopped, Scope.Scope> =>
+      Effect.gen(function* () {
+        const address = yield* read("download", Schema.String, `/file?id=${encodeURIComponent(attachment.id)}`);
+        const { signal } = yield* Effect.acquireRelease(Effect.sync(() => new AbortController()), (held) => Effect.sync(() => held.abort()));
+        const asked = (headers: Readonly<Record<string, string>>) => Effect.tryPromise({ try: () => host.fetch(address, { signal, headers }), catch: (error) => (error instanceof RequestRefused ? failure("download", new ChatError.Forbidden({})) : away("download")) });
+        const first = yield* asked(resume === undefined ? {} : { range: `bytes=${resume.from}-`, "if-range": resume.version });
+        const response = first.status === 416 ? yield* asked({}) : first;
+        const { body, headers, ok, status } = response;
+        if (status === 404 || status === 410) return yield* new DownloadStopped({ reason: "expired" });
+        if (!ok || body === null) return yield* failure("download", reasonOf(response));
+        const [version, bytes, sha256] = [headers.get("etag"), headers.get(sizeHeader), headers.get(digestHeader)];
+        const stated = bytes === null ? {} : { size: Number(bytes) };
+        const from = status === 206 && resume !== undefined ? resume.from : 0;
+        const content = Stream.fromReadableStream({ evaluate: () => body, onError: () => away("download") }).pipe(bounded({ maxBytes, attachment, from, ...stated }));
+        return { from, content, ...stated, ...(version === null ? {} : { version }), ...(sha256 === null ? {} : { sha256 }) };
+      });
 
     const ChatSeen = Schema.Struct({ chat: Schema.String, kind: Schema.Literals(["channel", "thread", "direct"]), name: Schema.optionalKey(Schema.String), topic: Schema.optionalKey(Schema.String), under: Schema.optionalKey(Schema.Struct({ kind: Schema.Literals(["space", "thread"]), id: Schema.String })), readOnly: Schema.optionalKey(Schema.Literal(true)) });
 
     return {
       events: Stream.fromQueue(events),
       history,
-      post: ({ id, thread, content }) => write("/send", id, thread, { text: content.text }),
+      post,
       edit: ({ id, thread, messageId, content }) => write("/edit", id, thread, { id: messageId, text: content.text }),
       delete: ({ id, thread, messageId, scope }) => write("/delete", id, thread, { id: messageId, scope }),
       fetchMessage: (_, messageId) => Effect.map(read("fetchMessage", Sent, `/message?id=${encodeURIComponent(messageId)}`), (sent) => messageOf(known, sent)),

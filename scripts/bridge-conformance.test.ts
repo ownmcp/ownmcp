@@ -13,6 +13,7 @@ import { type Bridge, ChatError } from "../packages/bridge-sdk/index.ts";
 import { MessageId, Position, RouteId } from "../packages/bridge-sdk/identity.ts";
 import { type DeleteRequest, type WriteOutcome, WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { ceilings } from "../packages/core/dispatcher.ts";
+import { fileProbes } from "./bridge-conformance-files.ts";
 import { casesFolder, conformance, contractFile, coverageProblems, generalCases, operationProblems, readContract, readSuites, resendWatch, runCase, sampleOf, type Suite, suiteReport } from "./bridge-conformance.ts";
 
 const contract = readContract(readFileSync(contractFile, "utf8"));
@@ -541,6 +542,7 @@ describe.concurrent("a right bridge passes", () => {
         "not declared: Signal, route web, case message-known-by-author-and-time: capabilities.json leaves out post",
         "not declared: Signal, route web, case state-for-each-recipient: capabilities.json leaves out post",
         "not declared: Every platform, route web, case message-linked-by-its-id: capabilities.json leaves out post",
+        ...fileProbes.filter(({ needs }) => needs === "post").map(({ name }) => `not declared: Every platform, route web, probe ${name}: capabilities.json leaves out post`),
       ],
     });
   });

@@ -4,11 +4,11 @@
 
 ```ts
 
-import { ChatAdapter } from 'effect/chat';
 import { ChatError } from 'effect/chat';
 import { ChatMessage } from 'effect/chat';
 import { Effect } from 'effect';
 import { Schema } from 'effect';
+import { Scope } from 'effect';
 import { Stream } from 'effect';
 import { YieldableError } from 'effect/Cause';
 
@@ -513,7 +513,7 @@ export interface Connection {
     // (undocumented)
     readonly delete?: (request: DeleteRequest) => Effect.Effect<WriteOutcome>;
     // (undocumented)
-    readonly download?: (request: DownloadRequest) => Stream.Stream<Uint8Array, BridgeFailure | DownloadStopped>;
+    readonly download?: (request: DownloadRequest) => Effect.Effect<Download, BridgeFailure | DownloadStopped, Scope.Scope>;
     // (undocumented)
     readonly edit?: (request: EditRequest) => Effect.Effect<WriteOutcome>;
     // (undocumented)

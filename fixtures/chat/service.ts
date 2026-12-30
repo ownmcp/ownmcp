@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { Duration, Effect, Schema, type Scope } from "effect";
 import type { Write } from "./case.ts";
@@ -13,6 +14,10 @@ export const fileHosts = "https://*.files.invented.example";
 
 export const clientHeader = "x-invented-client";
 
+export const sizeHeader = "x-invented-size";
+
+export const digestHeader = "x-invented-sha256";
+
 export const Pushed = Schema.Struct({ number: Schema.Int, happening: Happening, again: Schema.optionalKey(Schema.Literal(true)) });
 
 export const Welcome = Schema.Struct({ welcome: Schema.Literal(true), numbering: Schema.String });
@@ -23,7 +28,7 @@ const FromClient = Schema.Union([Hello, Schema.Struct({ took: Schema.Int }), Sch
 
 const decodeClient = Schema.decodeUnknownSync(FromClient);
 
-const decodeWrite = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String, chat: Schema.String, id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String), scope: Schema.optionalKey(Schema.Literals(["self", "everyone"])) }));
+const decodeWrite = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String, chat: Schema.String, id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String), scope: Schema.optionalKey(Schema.Literals(["self", "everyone"])), files: Schema.optionalKey(Schema.Array(Schema.Struct({ upload: Schema.String, name: Schema.String, contentType: Schema.String }))) }));
 
 const renewalTime = Duration.seconds(6);
 
@@ -46,10 +51,34 @@ export interface Service {
   readonly calls: () => number;
   readonly lastWrite: () => Write | undefined;
   readonly atNamedAddress: () => number;
+  readonly forARange: () => number;
+  readonly openDownloads: () => number;
   readonly open: () => number;
 }
 
 const unreadable = () => new Response('{"id":', { headers: { "content-type": "application/json" } });
+
+const digestOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+const addressOf = (file: Case<"FileHeld"> | undefined) => (file === undefined ? undefined : `https://${file.host}.${file.outside === true ? "elsewhere" : "files.invented"}.example/${file.id}`);
+
+const withoutLength = (part: Uint8Array) =>
+  new ReadableStream<Uint8Array>({
+    start: (controller) => {
+      controller.enqueue(part);
+      controller.close();
+    },
+  });
+
+const fileAnswer = ({ content, version, sends, unstated, stalls }: Case<"FileHeld">, headers: Headers, stalling: (part: Uint8Array) => ReadableStream<Uint8Array>) => {
+  const bytes = new TextEncoder().encode(content);
+  const sent = sends === undefined ? bytes : Buffer.alloc(sends, bytes);
+  const stated = { ...(unstated === true ? {} : { [sizeHeader]: String(bytes.byteLength) }), [digestHeader]: digestOf(bytes), ...(version === undefined ? {} : { etag: version }) };
+  const from = version !== undefined && headers.get("if-range") === version ? Number(/^bytes=(\d+)-$/u.exec(headers.get("range") ?? "")?.[1] ?? 0) : 0;
+  const body = (part: Uint8Array) => (unstated === true ? withoutLength(part) : part);
+  if (from === 0) return new Response(stalls === true ? stalling(bytes.subarray(0, bytes.byteLength / 2)) : body(sent), { headers: stated });
+  return from < bytes.byteLength ? new Response(body(sent.subarray(from)), { status: 206, headers: stated }) : new Response("", { status: 416 });
+};
 
 const placeOf = (happening: Happening) => ("place" in happening ? happening.place : undefined);
 
@@ -64,7 +93,9 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     let numbering = "e1";
     let isUnlocked = false;
     let atNamedAddress = 0;
+    let forARange = 0;
     let requests = 0;
+    let stalled = 0;
     const sockets = new Set<Bun.ServerWebSocket<undefined>>();
     let number = 0;
     let socket: Bun.ServerWebSocket<undefined> | undefined;
@@ -82,7 +113,8 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     const chats = new Map<string, Case<"ChatSeen">>();
     const messages = new Map<string, Sent>();
     const held = new Map<string, Case<"HistoryHeld">>();
-    const files = new Map<string, { readonly address: string; readonly content: string }>();
+    const files = new Map<string, Case<"FileHeld">>();
+    const uploads = new Map<string, Uint8Array>();
     const answers = new Map<string, Schema.Json>();
 
     const push = (happening: Happening, again = false) => {
@@ -101,9 +133,24 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       for (const happening of missed.splice(0)) void push(happening);
     };
 
+    const uploaded = (upload: string) => uploads.get(upload) ?? new Uint8Array();
+
+    const sentFile = ({ upload, name, contentType }: { readonly upload: string; readonly name: string; readonly contentType: string }) => {
+      const bytes = uploaded(upload);
+      return { name, contentType, size: bytes.byteLength, sha256: digestOf(bytes) };
+    };
+
+    const takePart = (query: URLSearchParams, part: Uint8Array) => {
+      const [upload, from] = [query.get("upload") ?? "", Number(query.get("from"))];
+      const before = uploaded(upload).subarray(0, from);
+      if (before.byteLength !== from) return new Response("", { status: 409 });
+      uploads.set(upload, Buffer.concat([before, part]));
+      return Response.json({});
+    };
+
     const write = (body: unknown, operation: Write["operation"]) => {
-      const { chat, id: message, text, scope } = decodeWrite(body);
-      lastWrite = { operation, chat, ...(message === undefined ? {} : { message }), ...(text === undefined ? {} : { text }), ...(scope === undefined ? {} : { scope }) };
+      const { chat, id: message, text, scope, files: named } = decodeWrite(body);
+      lastWrite = { operation, chat, ...(message === undefined ? {} : { message }), ...(text === undefined ? {} : { text }), ...(scope === undefined ? {} : { scope }), ...(named === undefined ? {} : { files: named.map(sentFile) }) };
       const { ends, id, at, reference } = nextWrite;
       nextWrite = { _tag: "NextWrite", ends: "accepted" };
       if (ends === "refused") return new Response("", { status: 403 });
@@ -144,12 +191,22 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       return Response.json({ token: next });
     };
 
+    const stalling = (part: Uint8Array) =>
+      new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          stalled += 1;
+          controller.enqueue(part);
+        },
+        cancel: () => void (stalled -= 1),
+      });
+
     const found = (value: Schema.Json | undefined) => (value === undefined ? new Response("", { status: 404 }) : Response.json(value));
 
     const answer = async (request: Request, url: URL): Promise<Response> => {
       if (url.hostname !== new URL(callOrigin).hostname) {
-        const file = [...files.values()].find(({ address }) => address === `https://${url.host}${url.pathname}`);
-        return file === undefined ? new Response("", { status: 404 }) : new Response(file.content);
+        const file = [...files.values()].find((held) => addressOf(held) === `https://${url.host}${url.pathname}`);
+        if (request.headers.has("range")) forARange += 1;
+        return file === undefined ? new Response("", { status: 404 }) : fileAnswer(file, request.headers, stalling);
       }
       if (request.headers.get("authorization") !== token) return new Response("", { status: 401 });
       switch (url.pathname) {
@@ -157,12 +214,14 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
         case "/edit":
         case "/delete":
           return write(await request.json(), operations[url.pathname]);
+        case "/part":
+          return takePart(url.searchParams, await request.bytes());
         case "/older":
           return older(request);
         case "/renew":
           return renew(request);
         case "/file":
-          return found(files.get(url.searchParams.get("id") ?? "")?.address);
+          return found(addressOf(files.get(url.searchParams.get("id") ?? "")));
         case "/message":
           return found(messages.get(url.searchParams.get("id") ?? ""));
         case "/chat":
@@ -273,7 +332,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
         case "NextWrite":
           return void (nextWrite = happening);
         case "FileHeld":
-          return void files.set(happening.id, { address: `https://${happening.host}.${happening.outside === true ? "elsewhere" : "files.invented"}.example/${happening.id}`, content: happening.content });
+          return void files.set(happening.id, happening);
         case "AnswerHeld":
           return void answers.set(happening.operation, happening.answer);
         case "Renumbered":
@@ -314,6 +373,8 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       calls: () => [...counts.values()].reduce((sum, count) => sum + count, 0),
       lastWrite: () => lastWrite,
       atNamedAddress: () => atNamedAddress,
-      open: () => sockets.size + requests,
+      forARange: () => forARange,
+      openDownloads: () => stalled,
+      open: () => sockets.size + requests + stalled,
     };
   });
