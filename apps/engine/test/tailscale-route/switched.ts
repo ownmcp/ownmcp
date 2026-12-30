@@ -31,8 +31,11 @@ export type SwitchedOptions = {
 
 type Held = { readonly open?: (open: OpenRoute) => OpenRoute; readonly driven?: (driven: Driven) => Driven };
 
-const driverHeldBy = ({ open: openedBy = (open) => open, driven: drivenBy = (driven) => driven }: Held) => (open: OpenRoute) =>
-  Effect.flatMap(Effect.serviceOption(RouteDriven), (driven) => Effect.provideService(serveDriver(openedBy(open)), RouteDriven, drivenBy(Option.getOrThrow(driven))));
+const driverHeldBy = ({ open: openedBy = (open) => open, driven: drivenBy = (driven) => driven }: Held, ended: () => void) => (open: OpenRoute) =>
+  Effect.andThen(
+    Effect.addFinalizer(() => Effect.sync(ended)),
+    Effect.flatMap(Effect.serviceOption(RouteDriven), (driven) => Effect.provideService(serveDriver(openedBy(open)), RouteDriven, drivenBy(Option.getOrThrow(driven)))),
+  );
 
 const longest = 10_000;
 
@@ -58,10 +61,15 @@ export const switchedAt = async ({ root = scratch("switched"), tailscale = stand
   const { lease } = scriptedLease(() => Effect.succeed(executor(fixtureSite().executor)));
   const target = testEndpoint(scratch("switched-endpoint"));
   const enrolment = Layer.merge(enrolmentOf(sourceWith(accounts.map((account) => enrolled(account))), lease), Layer.succeed(ServeHost)(standInHost(tailscale.folder, host)));
-  const daemon = runDaemon(platformAt(root, fixture).place, target, undefined, enrolment, time.clock, undefined, hasApp ? undefined : ShellControl.defaultValue(), driverHeldBy(held));
+  const driver = Promise.withResolvers<void>();
+  const daemon = runDaemon(platformAt(root, fixture).place, target, undefined, enrolment, time.clock, undefined, hasApp ? undefined : ShellControl.defaultValue(), driverHeldBy(held, driver.resolve));
   let stopping: ReturnType<typeof daemon.stop> | undefined;
-  const stop = () => (stopping ??= daemon.stop());
-  onEnd(async () => void (await stop()));
+  const stopAlone = () => (stopping ??= daemon.stop());
+  const stop = async () => {
+    await stopAlone();
+    await driver.promise;
+  };
+  onEnd(async () => void (await stopAlone()));
   await daemon.announced;
   const show = async () => shownIn(await callAction(target, "tailscale show", {}));
   const turn = async (on: boolean, face?: Face) => shownIn(await callAction(target, "tailscale route", { on }, face));
@@ -86,5 +94,5 @@ export const switchedAt = async ({ root = scratch("switched"), tailscale = stand
     const shown = await reaches("ready");
     return { shown, ...(await live()) };
   };
-  return { root, target, tailscale, time, logs: daemon.logs, stop, show, turn, attempts, reaches, live, ready, action: <Name extends Parameters<typeof callAction>[1]>(name: Name, input: Parameters<typeof callAction<Name>>[2]) => callAction(target, name, input), ...signInOver(() => port) };
+  return { root, target, tailscale, time, logs: daemon.logs, stop, stopAlone, show, turn, attempts, reaches, live, ready, action: <Name extends Parameters<typeof callAction>[1]>(name: Name, input: Parameters<typeof callAction<Name>>[2]) => callAction(target, name, input), ...signInOver(() => port) };
 };
