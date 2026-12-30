@@ -7,6 +7,7 @@ import type { Carrier, EventAuthority } from "./authority.ts";
 export const stdioCarrier = (authority: EventAuthority, principal: Principal, paired: Paired, { forceEnd }: Pick<SessionHandle, "forceEnd">): Effect.Effect<Carrier, never, Scope.Scope> =>
   Effect.gen(function* () {
     const lost = Deferred.makeUnsafe<void>();
+    let isAwaited = false;
     const carrier: Carrier = {
       principal,
       lost,
@@ -22,6 +23,7 @@ export const stdioCarrier = (authority: EventAuthority, principal: Principal, pa
             const byte = yield* Deferred.await(lastByte);
             return paired.current()?.mark(byte);
           }
+          isAwaited = true;
           const link = paired.current() ?? (yield* paired.link);
           if (link === undefined) Deferred.doneUnsafe(lost, Exit.void);
         }),
@@ -30,6 +32,11 @@ export const stdioCarrier = (authority: EventAuthority, principal: Principal, pa
     const over = Effect.sync(() => authority.over(carrier));
     authority.register(carrier);
     yield* Effect.forkDetach(Effect.flatMap(paired.link, (link) => (link === undefined ? Effect.void : Effect.andThen(link.ended, over))));
-    yield* Effect.addFinalizer(() => Effect.suspend(() => (paired.current() === undefined ? over : Effect.void)));
+    const unlinked = Effect.suspend(() => {
+      if (!isAwaited) return over;
+      Deferred.doneUnsafe(lost, Exit.void);
+      return Effect.asVoid(Effect.forkDetach(Effect.andThen(paired.link, over)));
+    });
+    yield* Effect.addFinalizer(() => Effect.suspend(() => (paired.current() === undefined ? unlinked : Effect.void)));
     return carrier;
   });

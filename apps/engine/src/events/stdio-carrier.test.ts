@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { newFenceToken } from "@ownmcp.dev/protocol/interface";
-import { Effect } from "effect";
+import { Effect, Exit, Fiber, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { makePairs } from "../control-link.ts";
+import { makePairs, pairingWindow } from "../control-link.ts";
 import { stdio } from "../profiles.ts";
 import { confirmed, confirmWithin, makeAuthority } from "./authority.ts";
 import { stdioCarrier } from "./stdio-carrier.ts";
@@ -48,4 +48,31 @@ describe("a pause that still waits for a stored answer when the engine ends the 
         expect({ early, outcome: pausing.pollUnsafe() }).toMatchObject({ early: false, outcome: { _tag: "Success", value: { unconfirmed: [...wanted] } } });
       }).pipe(Effect.provide(TestClock.layer())),
     ));
+});
+
+const undo = (authority: ReturnType<typeof makeAuthority>) => confirmed(authority.change<void, never>("every", () => [{ _tag: "AssistantEnded", principal: codex, connections: true }])(Effect.void));
+
+describe("the end of an open connection whose control link has not come yet", () => {
+  test.each([
+    ["names the assistant at once while the undo waits for it, and in each later undo until the link can no longer come", true, { first: [codex], second: [codex], later: [] }],
+    ["names nobody when no undo waited for it", false, { first: [], second: [], later: [] }],
+  ])("%s", (_, isOpenAtUndo, wanted) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const authority = makeAuthority(() => false);
+        const connected = yield* Scope.make();
+        const paired = yield* Scope.provide(makePairs().data(newFenceToken()), connected);
+        yield* Scope.provide(stdioCarrier(authority, codex, paired, { forceEnd: Effect.void }), connected);
+        if (!isOpenAtUndo) yield* Scope.close(connected, Exit.void);
+        const undoing = yield* Effect.forkDetach(undo(authority));
+        yield* settled;
+        yield* Scope.close(connected, Exit.void);
+        const first = (yield* Fiber.join(undoing)).unconfirmed;
+        const second = (yield* undo(authority)).unconfirmed;
+        yield* TestClock.adjust(pairingWindow);
+        yield* settled;
+        return { first, second, later: (yield* undo(authority)).unconfirmed };
+      }).pipe(Effect.provide(TestClock.layer())),
+    ).then((seen) => expect(seen).toEqual(wanted)),
+  );
 });
