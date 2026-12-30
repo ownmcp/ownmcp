@@ -889,6 +889,18 @@ describe("two answers at one revision", () => {
     });
   }
 
+  test("a nested value counts by its content, in any order of its fields", async () => {
+    const outcome = await onLog(({ mirror }) =>
+      Effect.gen(function* () {
+        const bodies = [{ from: { name: "Ada", roles: ["guide"] } }, { from: { roles: ["guide"], name: "Ada" }, city: "Rome" }, { from: { name: "Ada", roles: ["host"] }, city: "Rome" }];
+        const written = yield* Effect.forEach(bodies, (body, index) => Effect.map(mirror.commit(batch([event(`o${index}`, JSON.stringify(body), { at: index, revision })])), verdictsOf));
+        const row = yield* mirror.get("message", "m1");
+        return { written: written.flat(), body: row?.body, conflict: row?.conflict, second: JSON.stringify(bodies[1]) };
+      }),
+    );
+    expect(outcome).toMatchObject({ written: ["applied", "applied", "kept"], body: outcome.second, conflict: true });
+  });
+
   test("a fill leaves the conflict of the row as it is", async () => {
     const outcome = await onLog(({ mirror }) =>
       Effect.gen(function* () {
