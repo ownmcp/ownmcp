@@ -236,7 +236,7 @@ export const AccountsNoDeps = Html.component({
     Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => AccountsMessage.SawStores({ stores }))),
     Subscription.make("known", Stream.map(knowns, (known) => AccountsMessage.Changed({ known, focused: focusedPart() }))),
     Subscription.make("deleted", Stream.ensuring(Stream.map(deletedLast, (deleted) => AccountsMessage.SawDeleted({ deleted })), forgetDeleted)),
-    Subscription.make("again", Stream.drain(Stream.fromEffect(readAgain))),
+    Subscription.make("again", Stream.drain(Stream.mapEffect(deletedLast, () => readAgain))),
   ],
   view: (h, { known: read, refusal, pending, asked, step, removing, stores, deleted }) => {
     const { waiting } = h.props;
