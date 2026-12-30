@@ -7,10 +7,11 @@ import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
 import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal, type Registration } from "@ownmcp/contracts/grant";
 import { type CurrentTool, grantDenied, idOf, type Resource, resourceLevel } from "@ownmcp/core/grant";
 import { fullOf } from "@ownmcp/mirror/storage-authority";
-import { Context, Data, DateTime, Effect, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Clock, Context, Data, DateTime, Effect, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Inventory } from "./accounts.ts";
 import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
+import { type CurrentGrant, GrantGeneration } from "./grant-generation.ts";
 import { copyOf, isAbsent, keepCopy, replaceFile } from "./staged-file.ts";
 import { during, idleTurn, quietWithin, type Turn } from "./turn.ts";
 
@@ -44,6 +45,7 @@ export type Profiles = {
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
   readonly answered: (id: string) => Effect.Effect<void>;
+  readonly current: (principal: GrantPrincipal) => Effect.Effect<CurrentGrant>;
   readonly grant: (principal: GrantPrincipal) => Effect.Effect<Grant>;
   readonly grants: (principal: GrantPrincipal) => Stream.Stream<Grant>;
   readonly access: (principal: GrantPrincipal) => Effect.Effect<GrantAccess, CatalogError>;
@@ -57,6 +59,10 @@ type Held = {
   readonly chosen?: { readonly [program: string]: string };
   readonly connected?: { readonly [program: string]: ReadonlyArray<string> };
 };
+
+type Numbers = { readonly grantCounter: GrantGeneration; readonly grantGenerations: { readonly [principal: string]: GrantGeneration } };
+
+type Numbered = Held & Numbers;
 
 export const stdio = (profile: string): GrantPrincipal => ({ entry: "stdio", profile });
 
@@ -176,6 +182,52 @@ const returnedTo = (before: Held, state: Held, id: string, program: string): Hel
   };
 };
 
+const grantOf = (state: Held, principal: GrantPrincipal) => state.grants.find((grant) => holds(grant, principal));
+
+const effective = (state: Held, principal: GrantPrincipal, closed: Grant) => {
+  switch (principal.entry) {
+    case "stdio":
+      return isDisconnected(state, principal.profile) ? closed : grantOf(state, principal);
+    case "desktop":
+      return grantOf(state, principal);
+    case "tailscale":
+      return closed;
+    default:
+      return principal satisfies never;
+  }
+};
+
+const inForce = (state: Held): ReadonlyMap<string, Grant> => {
+  const principals: ReadonlyArray<GrantPrincipal> = [{ entry: "desktop" }, ...state.profiles.map(({ id }) => stdio(id))];
+  return new Map(
+    principals.flatMap((principal) => {
+      const grant = effective(state, principal, closedGrant(principal));
+      return grant === undefined ? [] : [[keyOf(principal), grant] as const];
+    }),
+  );
+};
+
+const isUnchanged = (before: Grant | undefined, after: Grant | undefined) => before === after || (before !== undefined && after !== undefined && revisionOf(before) === revisionOf(after));
+
+const numbered = ({ grantCounter, grantGenerations, ...state }: Held & Partial<Numbers>, now: number): Numbered => {
+  const principals = [...inForce(state).keys()];
+  const kept = grantCounter === undefined ? {} : (grantGenerations ?? {});
+  const isComplete = principals.every((principal) => kept[principal] !== undefined);
+  const start = grantCounter === undefined ? GrantGeneration.make(now) : isComplete ? grantCounter : GrantGeneration.make(grantCounter + 1);
+  return { ...state, grantCounter: start, grantGenerations: Object.fromEntries(principals.map((principal) => [principal, kept[principal] ?? start])) };
+};
+
+const renumbered = (before: Numbered, next: Held): Numbered => {
+  const [held, given] = [inForce(before), inForce(next)];
+  const changed = [...new Set([...held.keys(), ...given.keys()])].filter((principal) => !isUnchanged(held.get(principal), given.get(principal)));
+  const grantGenerations = { ...before.grantGenerations, ...Object.fromEntries(changed.map((principal, index) => [principal, GrantGeneration.make(before.grantCounter + index + 1)])) };
+  return {
+    ...next,
+    grantCounter: GrantGeneration.make(before.grantCounter + changed.length),
+    grantGenerations: Object.fromEntries(Object.entries(grantGenerations).filter(([principal]) => given.has(principal))),
+  };
+};
+
 const Legacy = Schema.Struct({
   principal: Grant.fields.principal,
   selection: Grant.fields.selection,
@@ -185,7 +237,7 @@ const Legacy = Schema.Struct({
 
 type Legacy = typeof Legacy.Type;
 
-const storedOf = <S extends Schema.Top>(grant: S) => Schema.fromJsonString(Schema.Struct({ profiles: Schema.Array(ClientProfile), grants: Schema.optionalKey(Schema.Array(grant)), lost: Schema.optionalKey(Schema.Literal(true)), chosen: Schema.optionalKey(Schema.Record(Schema.String, ProfileId)), connected: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(ProfileId))) }));
+const storedOf = <S extends Schema.Top>(grant: S) => Schema.fromJsonString(Schema.Struct({ profiles: Schema.Array(ClientProfile), grants: Schema.optionalKey(Schema.Array(grant)), lost: Schema.optionalKey(Schema.Literal(true)), chosen: Schema.optionalKey(Schema.Record(Schema.String, ProfileId)), connected: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(ProfileId))), grantCounter: Schema.optionalKey(GrantGeneration), grantGenerations: Schema.optionalKey(Schema.Record(Schema.String, GrantGeneration)) }));
 
 const decodeStored = Schema.decodeUnknownEffect(storedOf(Schema.Union([Grant, Legacy])));
 
@@ -373,20 +425,11 @@ const isActionCaller = (caller: Caller): caller is ActionCaller => caller._tag =
 
 export const actionCaller = Principal.use((caller: Caller) => (isActionCaller(caller) ? Effect.succeed(caller) : Effect.fail(grantDenied)));
 
-const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) => Effect.Effect<void, CatalogError>, gate: AuthorityGate): Profiles => {
+const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Numbered) => Effect.Effect<void, CatalogError>, gate: AuthorityGate): Profiles => {
   const find = (id: string) => Effect.map(SubscriptionRef.get(held), ({ profiles }) => Option.fromNullishOr(profiles.find((profile) => profile.id === id)));
-  const grantOf = (state: Held, principal: GrantPrincipal) => state.grants.find((grant) => holds(grant, principal));
-  const effective = (state: Held, principal: GrantPrincipal, closed: Grant) => {
-    switch (principal.entry) {
-      case "stdio":
-        return isDisconnected(state, principal.profile) ? closed : grantOf(state, principal);
-      case "desktop":
-        return grantOf(state, principal);
-      case "tailscale":
-        return closed;
-      default:
-        return principal satisfies never;
-    }
+  const current = (principal: GrantPrincipal) => {
+    const closed = closedGrant(principal);
+    return Effect.map(SubscriptionRef.get(held), (state): CurrentGrant => ({ grant: effective(state, principal, closed) ?? closed, generation: state.grantGenerations[keyOf(principal)] }));
   };
   const admits = (state: Held, principal: GrantPrincipal): boolean => {
     switch (principal.entry) {
@@ -431,10 +474,15 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
       for (const program of programs) leaving.set(program, [...(leaving.get(program) ?? []).filter(({ running }) => running > 0), ...ended]);
     });
   const quietOf = (program: string) => Effect.suspend(() => Effect.forEach(leaving.get(program) ?? [], ({ quiet }) => quiet.await, { discard: true }));
+  const stored = (state: Numbered) => renumbered(state, { ...state, profiles: closedIn(state.profiles, (each) => onTrial.has(each)) });
   const commit = <A, E = never>(update: (state: Held) => Effect.Effect<readonly [A, Held], CatalogError | E>) =>
     Effect.uninterruptible(
       SubscriptionRef.modifyEffect(held, (state) =>
-        Effect.tap(update(state), ([, next]) => (next === state ? Effect.void : save({ ...next, profiles: closedIn(next.profiles, (each) => onTrial.has(each)) }))),
+        Effect.flatMap(update(state), ([answer, next]) => {
+          if (next === state) return Effect.succeed([answer, state] as const);
+          const changed = renumbered(state, next);
+          return Effect.as(save(stored(changed)), [answer, changed] as const);
+        }),
       ),
     );
   const change = (id: string, update: (profile: Profile) => Profile) =>
@@ -517,7 +565,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
                   const returned = (state: Held) => returnedTo(before, state, id, program);
                   const wayBack = Effect.flatMap(SubscriptionRef.get(held), (opened) =>
                     commit((state) => Effect.succeed([undefined, returned(state)] as const)).pipe(
-                      Effect.catch(() => SubscriptionRef.update(held, returned)),
+                      Effect.catch(() => SubscriptionRef.update(held, (state) => renumbered(state, returned(state)))),
                       Effect.andThen(closed ? dropped(unionOf([program], holdersOf(opened, [id])), [id]) : Effect.void),
                     ),
                   );
@@ -532,10 +580,8 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
     answered: (id) => Effect.flatMap(DateTime.now, (answeredAt) => Effect.ignore(change(id, (profile) => ({ ...profile, answeredAt })))),
-    grant: (principal) => {
-      const closed = closedGrant(principal);
-      return Effect.map(SubscriptionRef.get(held), (state) => effective(state, principal, closed) ?? closed);
-    },
+    current,
+    grant: (principal) => Effect.map(current(principal), ({ grant }) => grant),
     grants: (principal) => {
       const closed = closedGrant(principal);
       return SubscriptionRef.changes(held).pipe(
@@ -558,7 +604,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
 };
 
 export const Profiles = Context.Reference<Profiles>("ownmcp/engine/Profiles", {
-  defaultValue: () => make(Effect.runSync(SubscriptionRef.make(initial)), () => Effect.void, Context.get(Context.empty(), AuthorityGate)),
+  defaultValue: () => make(Effect.runSync(Effect.flatMap(Clock.currentTimeMillis, (now) => SubscriptionRef.make(numbered(initial, now)))), () => Effect.void, Context.get(Context.empty(), AuthorityGate)),
 });
 
 class StoreUnread extends Data.TaggedError("StoreUnread")<{ readonly absent: boolean; readonly bytes?: Uint8Array }> {}
@@ -587,7 +633,7 @@ const loaded = (file: string, inventory: Effect.Effect<ReadonlyArray<Resource>>)
 
 const saving = (file: string, unread: boolean) => {
   let uncopied = unread;
-  return (state: Held) =>
+  return (state: Numbered) =>
     Effect.gen(function* () {
       const text = yield* Effect.mapError(encodeStored(state), () => unsaved);
       const copying = uncopied ? keepCopy(file) : Effect.void;
@@ -599,7 +645,8 @@ const saving = (file: string, unread: boolean) => {
 export const layerProfiles = (file: string) =>
   Layer.effectContext(
     Effect.gen(function* () {
-      const { held, migrated, unread } = yield* loaded(file, (yield* Accounts).current);
+      const { held: read, migrated, unread } = yield* loaded(file, (yield* Accounts).current);
+      const held = numbered(read, yield* Clock.currentTimeMillis);
       const save = saving(file, unread);
       if (migrated) yield* Effect.catch(save(held), () => Effect.logWarning(`The migrated client grants in ${file} cannot be saved, so the next start migrates them again.`));
       const gate = makeGate();

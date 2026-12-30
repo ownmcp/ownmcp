@@ -1,6 +1,6 @@
 import { renewalTable } from "@ownmcp/core/journal";
 import type { Migrations } from "@ownmcp/mirror/store";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { SqlClient } from "effect/sql";
 
 export const issuerMigrations = {
@@ -55,4 +55,11 @@ export const issuerMigrations = {
     )`;
   }),
   "2_renewal": renewalTable,
+  "3_grant_generation": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE grant_counter (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL)`;
+    yield* sql`INSERT INTO grant_counter (id, value) VALUES (1, ${yield* Clock.currentTimeMillis})`;
+    yield* sql`ALTER TABLE registration_grant ADD COLUMN grant_generation INTEGER NOT NULL DEFAULT 0`;
+    yield* sql`UPDATE registration_grant SET grant_generation = (SELECT value FROM grant_counter)`;
+  }),
 } satisfies Migrations;

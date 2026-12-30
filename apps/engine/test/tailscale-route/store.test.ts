@@ -2,14 +2,17 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { Grant, Registration } from "@ownmcp/contracts/grant";
 import { Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
-import { unavailable as noKey } from "@ownmcp/mirror/credential";
-import { StoreRefused } from "@ownmcp/mirror/store";
+import { keyFor, unavailable as noKey } from "@ownmcp/mirror/credential";
+import { create, StoreRefused } from "@ownmcp/mirror/store";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope } from "effect";
 import { stores } from "../../src/daemon.ts";
 import { registrationsFile, registrationsMarker } from "../../src/mirror-layout.ts";
+import { freshGrant, tailscale } from "../../src/profiles.ts";
 import { unauthorized, unavailable } from "../../src/tailscale-route/checks.ts";
 import { type AccessEnd, IssuerUnavailable, makeIssuer, type RegistrationsFull } from "../../src/tailscale-route/issuer/issuer.ts";
+import { issuerMigrations } from "../../src/tailscale-route/issuer/migrations.ts";
 import { scratch } from "../harness.ts";
 import { fileCredentials, keyFile, servicesAt } from "../mirror-start.ts";
 import { type CommitFailure, enrolled, enrolmentOf, fixtureRecipes, fixtureSite, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../platform-engine.ts";
@@ -591,4 +594,177 @@ test("a removal leaves no row of its registration and keeps those of another one
   await stop();
   const [, ...rows] = await run(storedIn(root));
   expect(rows.map((table) => [...new Set(table.map(({ client }) => client))])).toEqual(rows.map(() => [registrations.B.clientId]));
+});
+
+describe("the number of a grant", () => {
+  const off = (saved: Grant): Grant => ({ ...saved, newTools: "off" });
+  const on = (saved: Grant): Grant => ({ ...saved, newTools: "level" });
+  const numberedAt = async (root: string, ...given: Parameters<typeof issuerAt> extends readonly [string, ...infer Rest] ? Rest : never) => {
+    const engine = await issuerAt(root, ...given);
+    const { issuer, run, entry, clock } = engine;
+    const numberOf = async (registration: Registration = registrations.A): Promise<number | undefined> => (await entry(registration))?.grantGeneration;
+    const regranted = async (change: (saved: Grant) => Grant, registration: Registration = registrations.A) => {
+      await run(issuer.regrant(registration, (saved) => Effect.succeed(change(saved))));
+      return numberOf(registration);
+    };
+    return { ...engine, numberOf, regranted, now: () => clock.currentTimeMillisUnsafe() };
+  };
+
+  test("rises with each change there, back and there again, also over a restart, and with a clock that is set back", async () => {
+    const [root, time] = [rootOf(), moving()];
+    const first = await numberedAt(root, {}, time);
+    const start = first.now();
+    await first.open("A");
+    const before = [await first.numberOf(), await first.regranted(off), await first.regranted(on)];
+    first.later(-hour);
+    before.push(await first.regranted(off));
+    await first.stop();
+    const next = await numberedAt(root, {}, time);
+    next.later(-hour);
+    expect([...before, await next.numberOf(), await next.regranted(on)]).toEqual([start + 1, start + 2, start + 3, start + 4, start + 4, start + 5]);
+  });
+
+  test("stays through a use, an answer, desktop control, recording and a rotation, and through the change of another registration", async () => {
+    const { issuer, run, open, now, entry, numberOf, regranted, rotated } = await numberedAt(rootOf());
+    const start = now();
+    await open("A", "B");
+    const before = await entry(registrations.A);
+    const steps = [issuer.note(registrations.A, "used"), issuer.note(registrations.A, "answered"), issuer.turn(registrations.A, { desktopControl: false }), issuer.turn(registrations.A, { recording: true }), issuer.turn(registrations.A, { recording: false })];
+    const numbers = [];
+    for (const step of steps) {
+      await run(step);
+      numbers.push(await numberOf());
+    }
+    await rotated("A");
+    expect({ numbers, other: await regranted(off, registrations.B), after: await entry(registrations.A) }).toEqual({ numbers: steps.map(() => start + 1), other: start + 3, after: before === undefined ? undefined : { ...before, usedAt: now(), answeredAt: now() } });
+  });
+
+  const stops = [["1 before", { newTools: "level", number: 1 }], ["1 after", { newTools: "off", number: 2 }], ["2 before", { newTools: "off", number: 2 }]] as const;
+
+  const kept = async (root: string, start: number) => {
+    const { entry } = await issuerAt(root);
+    const held = await entry(registrations.A);
+    return { newTools: held?.rights?.grant.newTools, number: (held?.grantGeneration ?? 0) - start };
+  };
+
+  test.each(stops)("belongs to the saved grant after an error at commit %s and a restart", async (stop, expected) => {
+    const root = rootOf();
+    let commits: number | undefined;
+    const commit = (): CommitFailure | undefined => {
+      if (commits === undefined) return undefined;
+      commits += 1;
+      return stop === `${commits} before` ? "before" : stop === `${commits} after` ? "after" : undefined;
+    };
+    const { issuer, run, open, now, stop: stopped } = await numberedAt(root, { commit });
+    await open("A");
+    commits = 0;
+    const answer = Result.match(await run(Effect.result(issuer.regrant(registrations.A, (saved) => Effect.succeed(off(saved))))), { onFailure: ({ refusal }) => refusal._tag, onSuccess: () => "answered" });
+    commits = undefined;
+    await stopped();
+    expect({ answer, kept: await kept(root, now()) }).toEqual({ answer: stop === "2 before" ? "answered" : "OutcomeUnknown", kept: expected });
+  });
+
+  test.each(stops)("belongs to the saved grant after the end of the process at commit %s", async (stop, expected) => {
+    const root = rootOf();
+    const { open, now, stop: stopped } = await numberedAt(root);
+    await open("A");
+    await stopped();
+    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "grant-cut.ts"), root, stop], { stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    expect({ stdout: stdout.trim(), stderr, kept: await kept(root, now()) }).toEqual({ stdout: stop === "2 before" ? "changed to off" : `killed at commit ${stop}`, stderr: "", kept: expected });
+  });
+
+  test("of a registration that was removed with the highest one stays below the one that it gets when it comes again", async () => {
+    const { issuer, run, open, now, signIn, numberOf } = await numberedAt(rootOf());
+    const start = now();
+    await open("A", "B");
+    const before = await numberOf(registrations.B);
+    await run(issuer.remove(registrations.B));
+    const removed = await numberOf(registrations.B);
+    await signIn("B", { code: "secret-code-again" });
+    expect({ before, removed, again: await numberOf(registrations.B) }).toEqual({ before: start + 2, removed: undefined, again: start + 4 });
+  });
+
+  test("rises with each end of a sign-in, whose exceptions stay, and stays when the registration signs in after it", async () => {
+    const { issuer, run, open, now, entry, exchange, regranted } = await numberedAt(rootOf());
+    const start = now();
+    await open("A");
+    const excepted = (saved: Grant): Grant => ({ ...saved, entries: [{ kind: "account", account: "a", integration: "site", level: "read", exceptions: ["site_send"] }] });
+    const granted = excepted(freshGrant(tailscale(registrations.A)));
+    await regranted(excepted);
+    const seen = async (): Promise<ReadonlyArray<unknown>> => {
+      const held = await entry(registrations.A);
+      return [held?.rights?.grant, held?.grantGeneration];
+    };
+    const signedIn = async (turn: number, generation: number) => issuedBy(await run(issuer.start(exchange("A", { ...secrets("A", turn), generation, family: (await entry(registrations.A))?.family, code: `secret-code-${turn}` }))));
+    const numbers = [await seen()];
+    await run(issuer.close(registrations.A));
+    numbers.push(await seen());
+    await signedIn(1, 2);
+    numbers.push(await seen());
+    await signedIn(2, 2);
+    numbers.push(await seen());
+    await run(issuer.revoke(registrations.A, refreshOf("A", 2)));
+    numbers.push(await seen());
+    expect(numbers).toEqual([start + 2, start + 3, start + 3, start + 4, start + 5].map((number) => [granted, number]));
+  });
+
+  test("rises for each of three signed-in registrations when the owner changes", async () => {
+    const { issuer, run, open, bind, now, exchange, numberOf } = await numberedAt(rootOf());
+    const start = now();
+    await open("A", "B");
+    const third = await run(issuer.register({ clientId: "secret-client-CCCCCCCC", name: "secret-name-C", redirects: [] }));
+    issuedBy(await run(issuer.start(exchange("A", { registration: third, access: "secret-token-C", refresh: "secret-refresh-C", code: "secret-code-C" }))));
+    const numbers = () => Promise.all([registrations.A, registrations.B, third].map(numberOf));
+    const before = await numbers();
+    await bind({ ...binding, node: "secret-other-node" });
+    expect({ before, after: (await numbers()).toSorted(), fenced: (await run(issuer.registered)).map(({ fenced }) => fenced) }).toEqual({ before: [start + 1, start + 2, start + 3], after: [start + 4, start + 5, start + 6], fenced: [true, true, true] });
+  });
+
+  test("starts at the present time in a store of the former version, whose grants stay, and goes on by one", async () => {
+    const root = rootOf();
+    const { "1_issuer": tables, "2_renewal": renewal } = issuerMigrations;
+    const grants = { A: { ...freshGrant(tailscale(registrations.A)), newTools: "off" as const, known: ["site_send"] }, B: freshGrant(tailscale(registrations.B)) };
+    const former = Effect.gen(function* () {
+      const key = yield* keyFor({ purpose: "issuer", account: "registrations", generation: "0" }, "fresh");
+      yield* create({
+        path: registrationsFile(root),
+        key,
+        identity: "registrations",
+        migrations: { "1_issuer": tables, "2_renewal": renewal },
+        prepared: (sql) =>
+          Effect.gen(function* () {
+            const { device, node, user, login, issuer, resource } = binding;
+            yield* sql`INSERT INTO owner_binding (id, device, node, user, login, issuer, resource) VALUES (1, ${device}, ${node}, ${user}, ${login}, ${issuer}, ${resource})`;
+            for (const name of ["A", "B"] as const) {
+              yield* sql`INSERT INTO registration (client, issuer, name, redirects, generation, family, signed_in_at, fenced, registered_at) VALUES (${registrations[name].clientId}, ${issuer}, ${nameOf(name)}, '[]', 1, ${`family-${name}`}, 1, 0, 1)`;
+              yield* sql`INSERT INTO registration_grant (client, value, desktop_control, recording) VALUES (${registrations[name].clientId}, ${JSON.stringify(grants[name])}, 0, 1)`;
+            }
+          }),
+      });
+    });
+    await Effect.runPromise(former.pipe(Effect.scoped, Effect.provide(servicesAt(root))));
+    fs.writeFileSync(registrationsMarker(root), "");
+    const { issuer, run, now, regranted, logs } = await numberedAt(root);
+    const held = Result.match(await run(Effect.result(issuer.registered)), { onFailure: ({ refusal }): unknown => refusal._tag, onSuccess: (entries): unknown => entries.map(({ rights, grantGeneration }) => [rights, grantGeneration]) });
+    expect({ held, logs }).toEqual({ held: [[{ grant: grants.A, desktopControl: false, recording: true }, now()], [{ grant: grants.B, desktopControl: false, recording: true }, now()]], logs: [] });
+    expect(await regranted(on)).toBe(now() + 1);
+  });
+
+  test("starts above every earlier one in the store that a renewal makes", async () => {
+    const [root, time] = [rootOf(), moving()];
+    const first = await numberedAt(root, {}, time);
+    await first.open("A");
+    for (let turn = 0; turn < 20; turn += 1) await first.regranted(turn % 2 === 0 ? off : on);
+    const highest = (await first.numberOf()) ?? Infinity;
+    await first.stop();
+    fs.rmSync(keyOf(root));
+    time.later(minute);
+    const next = await numberedAt(root, {}, time);
+    await next.run(next.issuer.stored.renew);
+    await next.bind();
+    await next.signIn("B");
+    const number = (await next.numberOf(registrations.B)) ?? 0;
+    expect({ number, isAbove: number > highest }).toEqual({ number: next.now() + 1, isAbove: true });
+  });
 });
