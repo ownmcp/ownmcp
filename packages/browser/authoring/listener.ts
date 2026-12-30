@@ -11,6 +11,8 @@ export const looks = { quiet: 500, longest: 5000, every: Duration.millis(50) } a
 
 const answeredWithin = Duration.seconds(1);
 
+const releasedWithin = Duration.seconds(5);
+
 const loadsWithin = 10_000;
 
 const heardOnly = { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 } as const;
@@ -272,13 +274,12 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
       Effect.uninterruptible(Effect.suspend(() => (isOver ? Effect.void : Effect.flatMap(PubSub.takeUpTo(events, everything), Effect.forEach(see, { discard: true }))))),
     );
 
-    const releases = Effect.gen(function* () {
+    const releases = Effect.suspend(() => {
       joining = joinsRunning;
-      if (!joined.has(page)) return;
+      if (!joined.has(page)) return Effect.void;
       const steps = [...[...joined.keys()].map((of) => generation.call("Target.setAutoAttach", joining, of)), generation.call("Runtime.evaluate", { expression: "0" }, page)];
-      yield* Effect.forEach(steps, briefly, { concurrency: steps.length, discard: true });
-      yield* caughtUp;
-      yield* briefly(FiberSet.awaitEmpty(work));
+      const released = Effect.andThen(Effect.forEach(steps, (step) => Effect.ignore(step), { concurrency: steps.length, discard: true }), Effect.andThen(caughtUp, briefly(FiberSet.awaitEmpty(work))));
+      return Effect.ignore(Effect.timeout(released, releasedWithin));
     });
 
     yield* generation.call("Target.setDiscoverTargets", { discover: true, filter: [{ type: "shared_worker" }] }, watcher);
@@ -292,9 +293,9 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     });
     yield* Effect.forkScoped(asksItsState, { startImmediately: true });
     yield* generation.call("Network.enable", heardOnly, page);
+    yield* Effect.forkScoped(Effect.forever(Effect.andThen(PubSub.takeBetween(arrivals, 1, everything), caughtUp)));
     yield* Effect.addFinalizer(() => releases);
     yield* generation.call("Target.setAutoAttach", joinsAll, page);
-    yield* Effect.forkScoped(Effect.forever(Effect.andThen(PubSub.takeBetween(arrivals, 1, everything), caughtUp)));
     yield* Effect.forkScoped(Effect.andThen(generation.ended, Effect.andThen(Effect.sync(closes), Deferred.succeed(over, undefined))));
     yield* caughtUp;
     yield* Effect.timeoutOption(FiberSet.awaitEmpty(work), answeredWithin);

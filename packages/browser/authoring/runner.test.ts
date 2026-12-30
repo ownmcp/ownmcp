@@ -1542,17 +1542,43 @@ describe("a tab between two calls", () => {
     expect(steps).toEqual(["starts", "runs", "leaves", "leaves"]);
   });
 
+  test("lets a worker run that starts while a busy page has not answered the end of its listening, however long that takes", async () => {
+    const steps: Array<string> = [];
+    await run(
+      Effect.gen(function* () {
+        const browser = yield* makePage;
+        const runs = yield* Deferred.make<void>();
+        const notes = (step: string) => Effect.sync(() => void steps.push(step));
+        yield* seated(browser.tab, { root: place() }, ({ runner }) =>
+          Effect.andThen(
+            runner(),
+            Effect.sync(() => {
+              const answers = Effect.andThen(Effect.andThen(browser.publish([joining("early", "worker")]), Deferred.await(runs)), Effect.andThen(Effect.sleep(Duration.millis(1500)), browser.publish([joining("late", "worker")])));
+              browser.replies.set("Target.setAutoAttach s", Effect.as(Effect.andThen(notes("the page is asked"), answers), {}));
+              for (const name of ["early", "late"]) browser.replies.set(`Runtime.runIfWaitingForDebugger ${name}`, Effect.as(Effect.andThen(notes(`${name} runs`), Deferred.succeed(runs, undefined)), {}));
+              browser.during.before = (method) => (method === "Target.detachFromTarget" ? notes("leaves") : Effect.void);
+            }),
+          ),
+        );
+      }),
+    );
+    expect(steps).toEqual(["the page is asked", "early runs", "late runs", "leaves", "leaves"]);
+  });
+
   test.each([
-    ["a frame starts", joining("of a frame", "iframe")],
-    ["the page comes back from the history", event("Page.frameNavigated", { type: "BackForwardCacheRestore", frame: { id: tab.frame, loaderId: tab.loader } })],
-  ] as const)("holds no later worker back when %s while its listening ends", async (_, happens) => {
+    ["a frame starts", joining("of a frame", "iframe"), ["of a frame"]],
+    ["a worker of a worker starts", joining("of the inner worker", "worker", "inner", "of a worker"), ["of the inner worker"]],
+    ["the page comes back from the history", event("Page.frameNavigated", { type: "BackForwardCacheRestore", frame: { id: tab.frame, loaderId: tab.loader } }), []],
+  ] as const)("holds no later worker back when %s while its listening ends", async (_, happens, joined) => {
     const holdsBack = new Map<string, unknown>();
     await run(
       Effect.gen(function* () {
         const browser = yield* makePage;
+        const runs = yield* Deferred.make<void>();
+        browser.replies.set("Runtime.runIfWaitingForDebugger of a worker", Effect.as(Deferred.succeed(runs, undefined), {}));
         yield* seated(browser.tab, { root: place() }, ({ runner }) =>
           Effect.andThen(
-            runner(),
+            Effect.andThen(runner(), Effect.andThen(browser.publish([joining("of a worker", "worker")]), Deferred.await(runs))),
             Effect.sync(() => {
               browser.replies.set("Target.setAutoAttach s", Effect.as(Effect.andThen(Effect.sync(() => void browser.replies.delete("Target.setAutoAttach s")), browser.publish([happens])), {}));
               browser.during.before = (method, _index, params, sessionId = "") => (method === "Target.setAutoAttach" ? Effect.sync(() => void holdsBack.set(sessionId, Reflect.get(params ?? {}, "waitForDebuggerOnStart"))) : Effect.void);
@@ -1561,7 +1587,7 @@ describe("a tab between two calls", () => {
         );
       }),
     );
-    expect(Object.fromEntries(holdsBack)).toEqual(happens.method === "Page.frameNavigated" ? { [tab.session]: false } : { [tab.session]: false, "of a frame": false });
+    expect(Object.fromEntries(holdsBack)).toEqual(Object.fromEntries([tab.session, "of a worker", ...joined].map((of) => [of, false])));
   });
 
   test.each([
