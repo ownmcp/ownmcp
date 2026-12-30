@@ -99,11 +99,14 @@ const picture = {
   imageInFrame: `<iframe srcdoc="<img src=&quot;${large}&quot; alt=''>"></iframe>`,
 };
 
+const highlighted = (name: string) => `<script>{ const range = new Range(); range.selectNodeContents(document.querySelector("#chosen")); CSS.highlights.set("${name}", new Highlight(range)) }</script>`;
+
 const kept = {
   icon: `<img src="${small}" alt="" width="24" height="24">`,
   iconSvg: `<svg width="24" height="24"><rect width="24" height="24" fill="blue"/></svg>`,
   iconBackground: `<input style="width:300px;height:50px;background:url('${small}') no-repeat 4px 4px/16px 16px">`,
   pageBackground: `<style>body { background: url("${drawing(300, 50, "blue")}") }</style><p>words</p>`,
+  clippedChart: `<svg width="300" height="100"><clipPath id="area"><rect width="300" height="100"/></clipPath><text class="r" fill="red" y="60" clip-path="url(#area)">${pictureSecret}</text></svg><p class="kept">words</p>`,
   chart: `<svg width="200" height="100"><rect width="200" height="60" fill="blue"/><text y="90">Monday</text></svg>`,
   hiddenField: `<form><input type="hidden" name="csrf_token" value="${pictureSecret}"><p class="kept">words</p></form>`,
   hiddenText: `<p class="r" style="display:none;filter:blur(1px)">${pictureSecret}</p><p class="kept">words</p>`,
@@ -112,10 +115,9 @@ const kept = {
   unnamedField: `<input class="kept" value="Blue horse, 9 stairs" name="topic">`,
   smallMarker: `<ul class="kept" style="list-style-image:url('${small}')"><li>one<li>two</ul>`,
   selectionColour: `<style>::selection { background: lightyellow }</style><p class="r">${pictureSecret}</p><p class="kept">words</p><script>getSelection().selectAllChildren(document.body)</script>`,
+  highlightColour: `<style>::highlight(a\\.b) { background: lightyellow }</style><p class="r">${pictureSecret}</p><p class="kept" id="chosen">words</p>${highlighted("a.b")}`,
   checkbox: `<div style="filter:grayscale(0)"><input type="checkbox" value="${pictureSecret}"></div><p class="kept">words</p>`,
 };
-
-const highlighted = (name: string) => `<script>{ const range = new Range(); range.selectNodeContents(document.querySelector("#chosen")); CSS.highlights.set("${name}", new Highlight(range)) }</script>`;
 
 const refused = {
   shadow: `<div style="text-shadow:0 60px 0 red">${secret}</div>`,
@@ -140,17 +142,17 @@ const refused = {
   filterFromAbove: `<div style="position:absolute;top:-60px;filter:drop-shadow(0 160px 0 red)">${secret}</div>`,
   useFromAbove: `<svg width="600" height="100" style="position:absolute;top:-200px"><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></svg><svg width="600" height="100"><use href="#copied"/></svg>`,
   useOfSymbol: `<svg width="600" height="100"><symbol id="copied"><text x="5" y="40" fill="red">${pictureSecret}</text></symbol><use href="#copied"/></svg>`,
-  useOfHidden: `<svg style="display:none"><symbol id="copied"><text x="5" y="40" fill="red">${pictureSecret}</text></symbol></svg><svg width="600" height="100"><use href="#copied"/></svg>`,
+  useOfHidden: `<svg style="display:none"><symbol id="copied"><text x="5" y="40" fill="red">${pictureSecret}</text></symbol></svg><svg width="600" height="100"><use href="#copied"/><text y="90">words</text></svg>`,
   useOfName: `<svg width="600" height="100"><defs><a id="copied" href="/next"><text y="40" fill="red"><tspan x="5">4f9a2b</tspan><tspan>7c1e8d</tspan></text></a></defs><use href="#copied"/></svg>`,
   patternOfText: `<svg width="600" height="100"><defs><pattern id="drawn" width="600" height="60" patternUnits="userSpaceOnUse"><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></pattern></defs></svg><svg width="600" height="100"><rect width="600" height="60" fill="url(#drawn)"/><text y="90">words</text></svg>`,
   clipOfText: `<svg width="600" height="100"><defs><clipPath id="drawn"><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></clipPath></defs></svg><svg width="600" height="100"><rect width="600" height="60" fill="red" clip-path="url(#drawn)"/><text y="90">words</text></svg>`,
   maskOfText: `<svg width="600" height="100"><defs><mask id="drawn"><text id="copied" x="5" y="40" fill="white">${pictureSecret}</text></mask></defs></svg><svg width="600" height="100"><rect width="600" height="60" fill="red" mask="url(#drawn)"/><text y="90">words</text></svg>`,
   markerOfText: `<svg width="600" height="100"><defs><marker id="drawn" markerWidth="600" markerHeight="60" markerUnits="userSpaceOnUse"><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></marker></defs></svg><svg width="600" height="100"><path d="M0 0H10" marker-start="url(#drawn)"/><text y="90">words</text></svg>`,
-  useWithPrefix: `<svg width="600" height="100"><defs><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></defs></svg><svg id="copies" width="600" height="100"></svg><script>{ const use = document.createElementNS("http://www.w3.org/2000/svg", "s:use"); use.setAttribute("href", "#copied"); document.querySelector("#copies").append(use) }</script>`,
-  useOfTitled: `<svg style="display:none"><symbol id="copied"><text x="5" y="40" fill="red"><tspan>${half}</tspan><title>words</title><tspan>${rest}</tspan></text></symbol></svg><svg width="600" height="100"><use href="#copied"/></svg>`,
+  useWithPrefix: `<svg width="600" height="100"><defs><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></defs></svg><svg id="copies" width="600" height="100"><text y="90">words</text></svg><script>{ const use = document.createElementNS("http://www.w3.org/2000/svg", "s:use"); use.setAttribute("href", "#copied"); document.querySelector("#copies").append(use) }</script>`,
+  useOfTitled: `<svg style="display:none"><symbol id="copied"><text x="5" y="40" fill="red">${quarters.map((part) => `<tspan>${part}</tspan>`).join("<title>- -</title>")}</text></symbol></svg><svg width="600" height="100"><use href="#copied"/><text y="90">words</text></svg>`,
   useOfLink: `<svg width="600" height="100"><a id="copied" href="/next"><text x="5" y="40" fill="red">Bearer</text><text x="100" y="40" fill="red">correcthorse</text></a></svg><svg width="600" height="100"><use href="#copied"/><text y="90">words</text></svg>`,
   useOfDefinition: `<svg width="600" height="100"><defs><text id="copied" x="5" y="40" fill="red"><tspan>${half}</tspan><tspan>${rest}</tspan></text></defs><use href="#copied"/></svg>`,
-  use: `<svg width="600" height="100"><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></svg><svg width="600" height="100"><use href="#copied"/></svg>`,
+  use: `<svg width="600" height="100"><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></svg><svg width="600" height="100"><use href="#copied"/><text y="90">words</text></svg>`,
 };
 
 const moving = `<style>::highlight(late) { text-shadow: 0 60px 0 red }</style><p id="value" class="r">${pictureSecret}</p><p id="other">words</p><p id="clock">10:00</p><div id="slide" style="position:absolute;left:10px;top:200px"><img src="${large}" alt="" width="60" height="40"></div><div id="late"></div><script>

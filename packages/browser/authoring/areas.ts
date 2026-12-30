@@ -126,13 +126,21 @@ const matchedIn = (drawn: Drawn, pieces: ReadonlyArray<Piece>, isShown: (piece: 
     return { known, matched: pieces.filter((piece, index) => found.has(index) && shownPieces.has(index) && (piece.field !== undefined || piece.shown.trim() !== "")) };
   });
 
-const copying = new Set(["clippath", "feimage", "marker", "mask", "pattern", "use"]);
+const copying = new Set(["feimage", "use"]);
+
+const defining = new Set(["clippath", "marker", "mask", "pattern"]);
 
 const undrawn = new Set(["desc", "metadata", "script", "style", "title"]);
 
-const isCopied = ({ drawn, svgs }: Shown, { isMatch, inNeighbours }: Matching) =>
+const copiedIn = ({ drawn, svgs }: Shown) => {
+  const hasCopies = drawn.names.some((name) => copying.has(name));
+  const defined = downwards(drawn, false, (above, node) => above || defining.has(drawn.name(node)));
+  return (node: number) => svgs[node] !== undefined && (hasCopies || defined[node] === true);
+};
+
+const holdsCopied = ({ drawn, svgs }: Shown, isCopied: (node: number) => boolean, { isMatch, inNeighbours }: Matching) =>
   Effect.gen(function* () {
-    const written = drawn.names.flatMap((name, node) => (name === "#text" && svgs[node] !== undefined && !undrawn.has(drawn.name(drawn.parent(node))) ? [{ svg: svgs[node], text: drawn.written(node) }] : []));
+    const written = drawn.names.flatMap((name, node) => (name === "#text" && isCopied(node) && !undrawn.has(drawn.name(drawn.parent(node))) ? [{ svg: svgs[node], text: drawn.written(node) }] : []));
     if ((yield* inNeighbours(written.map(({ text }) => text))).size > 0) return true;
     const whole = [...Map.groupBy(written, ({ svg }) => svg).values()].flatMap((texts) => ["", " "].map((between) => texts.map(({ text }) => text).join(between)));
     for (const text of [...written.map(({ text }) => text), ...whole]) if (yield* isMatch(text)) return true;
@@ -167,16 +175,16 @@ const readShown = (shown: Shown, index: number, { view, documents, matching, pau
     const pieces = piecesOf(drawn);
     yield* pause;
     const laidOf = new Map(drawn.laid.map((laid) => [laid.node, laid]));
-    const hasCopies = drawn.names.some((name) => copying.has(name));
-    const isDrawnElsewhere = (node: number) => (effects[node]?.size ?? 0) > 0 || (hasCopies && svgs[node] !== undefined);
+    const isCopied = copiedIn(shown);
+    const isDrawnElsewhere = (node: number) => (effects[node]?.size ?? 0) > 0 || isCopied(node);
     const isShown = ({ laid, field }: Piece) => isDrawnElsewhere(laid.node) || isVisible(field === undefined && laid.lines.length > 0 ? laid.lines : [laid.box]);
-    if (hasCopies && (yield* isCopied(shown, matching))) return yield* new NoPicture({ reason: "use" });
+    if (yield* holdsCopied(shown, isCopied, matching)) return yield* new NoPicture({ reason: "use" });
     const { known, matched } = yield* matchedIn(drawn, pieces, isShown, matching);
     if (frame === undefined) for (const { laid } of [...known, ...matched]) elements.push(...elementsAt(drawn, laid.node));
     for (const { laid, shown: text, field } of matched) {
       yield* drawnInPlace(laid.node);
       const [svg, boxes] = [svgs[laid.node], field === undefined ? laid.lines : [laid.box]];
-      if (hasCopies && svg !== undefined) return yield* new NoPicture({ reason: "use" });
+      if (isCopied(laid.node)) return yield* new NoPicture({ reason: "use" });
       if (boxes.length === 0) return yield* new NoPicture({ reason: "unplaced" });
       matches.push(JSON.stringify([index, text, boxes, frame?.box]));
       yield* cover(laid.node, boxes, field === undefined ? "text" : "field");

@@ -1,20 +1,26 @@
-const turnsOf = async (work: () => Promise<unknown>) => {
-  const started = performance.now();
-  let [last, longest, isWorking] = [started, 0, true];
-  const tick = () => {
+const shortest = 4;
+
+const shareOf = async (work: () => Promise<unknown>) => {
+  const blocks: Array<number> = [];
+  let [last, isWorking] = [performance.now(), true];
+  const ends = () => {
     const now = performance.now();
-    [last, longest] = [now, Math.max(longest, now - last)];
+    if (now - last >= shortest) blocks.push(now - last);
+    last = now;
+  };
+  const tick = () => {
+    ends();
     if (isWorking) setImmediate(tick);
   };
   setImmediate(tick);
   await work();
   isWorking = false;
-  const ended = performance.now();
-  return Math.max(longest, ended - last) / (ended - started);
+  ends();
+  return Math.max(0, ...blocks) / blocks.reduce((sum, block) => sum + block, 1);
 };
 
 export const longestTurn = async (work: () => Promise<unknown>, enough: number, attempts = 5) => {
   let least = 1;
-  for (let attempt = 0; attempt < attempts && least >= enough; attempt += 1) least = Math.min(least, await turnsOf(work));
+  for (let attempt = 0; attempt < attempts && least >= enough; attempt += 1) least = Math.min(least, await shareOf(work));
   return least;
 };
