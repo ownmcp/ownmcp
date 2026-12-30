@@ -18,6 +18,11 @@ export type ByteStreams = {
 
 export type Identity = { readonly name: string; readonly version: string; readonly instructions?: string };
 
+export type Added = {
+  readonly register: Effect.Effect<void, never, McpServer.McpServer | Scope.Scope>;
+  readonly visible: (method: string, target: string) => Effect.Effect<boolean>;
+};
+
 export type Front = {
   readonly identity: Identity;
   readonly catalog: Catalog;
@@ -25,6 +30,7 @@ export type Front = {
   readonly onError?: (error: Error) => void;
   readonly onClient?: (name: Option.Option<string>) => Effect.Effect<void>;
   readonly visible?: (name: string) => Effect.Effect<boolean>;
+  readonly added?: Added;
 };
 
 export type Registry = McpServer.McpServer["Service"];
@@ -185,11 +191,13 @@ const follower = (front: Front, id: string, report: Report) =>
       const linked = () => [...registered].flatMap(([name, { view }]) => (view === undefined || retired.has(name) ? [] : [{ name, uri: uriOf(view) }]));
       const shown = (method: string, target: string) => {
         if (method.startsWith("tools/")) return retired.has(target) ? Effect.succeed(false) : visible(target);
-        if (method.startsWith("resources/")) return Effect.map(Effect.findFirst(linked().filter(({ uri }) => uri === target), ({ name }) => visible(name)), Option.isSome);
-        return Effect.succeed(true);
+        if (!method.startsWith("resources/")) return Effect.succeed(true);
+        const links = linked().filter(({ uri }) => uri === target);
+        return links.length === 0 && front.added !== undefined ? front.added.visible(method, target) : Effect.map(Effect.findFirst(links, ({ name }) => visible(name)), Option.isSome);
       };
       yield* Layer.build(McpServer.visibility(({ method, target }) => shown(method, target), { global: true }));
       yield* McpServer.registerResource({ uri: alwaysHidden, name: "hidden", content: Effect.succeed("") });
+      if (front.added !== undefined) yield* front.added.register;
 
       const offer = (view: View) =>
         Effect.suspend(() => {
