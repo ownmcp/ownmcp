@@ -133,10 +133,8 @@ const pixelsOf = ({ png, width, height }: MaskedPicture) => {
 };
 
 interface Seen {
-  readonly name: string;
   readonly verdict: string;
   readonly hides: boolean;
-  readonly open: number;
 }
 
 const seenOf = ({ show, hidden, read, shoot }: Looking, name: string) =>
@@ -148,16 +146,10 @@ const seenOf = ({ show, hidden, read, shoot }: Looking, name: string) =>
       const shot = yield* shoot(reading.view);
       const [before, after] = [pixelsOf(yield* maskedPicture(shot, reading.view, [])), pixelsOf(yield* maskedPicture(shot, reading.view, reading.areas))];
       const drawn = Math.max(before.red, before.blue);
-      const verdict = drawn === 0 ? "nothing was drawn" : after.green === 0 ? "the control is hidden" : after.red > 0 ? `${after.red} of ${before.red} pixels open` : after.blue > 0 ? "kept" : "masked";
-      return { name, verdict, hides, open: after.red } satisfies Seen;
-    }).pipe(Effect.catchTag("NoPicture", ({ reason }) => Effect.succeed<Seen>({ name, verdict: `no picture: ${reason}`, hides, open: 0 })));
+      const verdict = drawn === 0 ? "nothing was drawn" : after.green === 0 ? "the control is hidden" : after.red > 0 ? `${after.red} of ${before.red} pixels open${hides ? " of a text that the structure hides" : ""}` : after.blue > 0 ? "kept" : "masked";
+      return { verdict, hides } satisfies Seen;
+    }).pipe(Effect.catchTag("NoPicture", ({ reason }) => Effect.succeed<Seen>({ verdict: `no picture: ${reason}`, hides })));
   });
-
-const verdictsOf = (seen: ReadonlyArray<Seen>) => Object.fromEntries(seen.map(({ name, verdict }) => [name, verdict]));
-
-const summed = (seen: ReadonlyArray<Seen>) => ({ verdicts: verdictsOf(seen), open: seen.filter(({ hides, open }) => hides && open > 0).map(({ name }) => name) });
-
-const each = (names: object, verdict: string) => Object.fromEntries(Object.keys(names).map((name) => [name, verdict]));
 
 const boxOn = ({ page }: Looking, selector: string) =>
   Effect.flatMap(
@@ -189,7 +181,7 @@ const placed = (looked: Looking, name: string, prepare: Effect.Effect<unknown, u
 
 const covered = { isInside: true, isDrawn: true, colours: [plain], open: 0 };
 
-const hiddenTexts: ReadonlyArray<keyof typeof pictureBodies.text> = [
+const hiddenTexts = new Set([
   "plain",
   "upperCase",
   "halfAbove",
@@ -211,13 +203,34 @@ const hiddenTexts: ReadonlyArray<keyof typeof pictureBodies.text> = [
   "firstLetter",
   "before",
   "svgText",
-];
+]);
+
+const refusals = {
+  shadow: "shadow",
+  stroke: "stroke",
+  filter: "filter",
+  reflection: "reflection",
+  filterInShadow: "filter",
+  filterAroundFrame: "filter",
+  filteredField: "filter",
+  reflectedPicture: "reflection",
+  backdrop: "backdrop",
+  initialLetter: "initial-letter",
+  shadowFromAbove: "shadow",
+  filterFromAbove: "filter",
+  useFromAbove: "use",
+  useOfSymbol: "use",
+  useOfHidden: "use",
+  useOfName: "use",
+  useOfDefinition: "use",
+  use: "use",
+} satisfies Record<keyof typeof pictureBodies.refused, string>;
 
 for (const screen of screens)
   describe(`a picture on a screen of ${screen.scale ?? "its own scale"}`, () => {
     const onChrome = sharedChrome(screen);
 
-    const seenIn = (names: object) => onChrome((looked) => Effect.forEach(Object.keys(names), (name) => seenOf(looked, name)));
+    const seenAs = (name: string) => onChrome((looked) => seenOf(looked, name));
 
     test("shows the control and one plain colour in place of the credential, with 2 pixels around it", async () => {
       const seen = await onChrome((looked) =>
@@ -236,49 +249,20 @@ for (const screen of screens)
       expect(await onChrome((looked) => placed(looked, "scrolled", looked.page.evaluate("scrollTo(40, 150)")))).toEqual(covered);
     });
 
-    test("masks each text", async () => {
-      const seen = await seenIn(pictureBodies.text);
-      expect({ ...summed(seen), hidden: seen.filter(({ hides }) => hides).map(({ name }) => name) }).toEqual({ verdicts: each(pictureBodies.text, "masked"), open: [], hidden: [...hiddenTexts] });
+    test.each(Object.keys(pictureBodies.text))("masks the text %s", async (name) => {
+      expect(await seenAs(name)).toEqual({ verdict: "masked", hides: hiddenTexts.has(name) });
     });
 
-    test("masks each field that holds a secret", async () => {
-      const seen = await seenIn(pictureBodies.field);
-      expect(summed(seen)).toEqual({ verdicts: each(pictureBodies.field, "masked"), open: [] });
+    test.each(Object.keys({ ...pictureBodies.field, ...pictureBodies.picture }))("masks the field or picture %s", async (name) => {
+      expect(await seenAs(name)).toMatchObject({ verdict: "masked" });
     });
 
-    test("masks each picture", async () => {
-      expect(verdictsOf(await seenIn(pictureBodies.picture))).toEqual(each(pictureBodies.picture, "masked"));
+    test.each(Object.keys(pictureBodies.kept))("leaves %s as it is", async (name) => {
+      expect(await seenAs(name)).toMatchObject({ verdict: "kept" });
     });
 
-    test("leaves icons, charts and what is not drawn as they are", async () => {
-      const seen = await seenIn(pictureBodies.kept);
-      expect(summed(seen)).toEqual({ verdicts: each(pictureBodies.kept, "kept"), open: [] });
-    });
-
-    test("is missing where a credential is drawn a second time", async () => {
-      expect(summed(await seenIn(pictureBodies.refused))).toEqual({
-        verdicts: {
-          shadow: "no picture: shadow",
-          stroke: "no picture: stroke",
-          filter: "no picture: filter",
-          reflection: "no picture: reflection",
-          filterInShadow: "no picture: filter",
-          filterAroundFrame: "no picture: filter",
-          filteredField: "no picture: filter",
-          reflectedPicture: "no picture: reflection",
-          backdrop: "no picture: backdrop",
-          initialLetter: "no picture: initial-letter",
-          shadowFromAbove: "no picture: shadow",
-          filterFromAbove: "no picture: filter",
-          useFromAbove: "no picture: use",
-          useOfSymbol: "no picture: use",
-          useOfHidden: "no picture: use",
-          useOfName: "no picture: use",
-          useOfDefinition: "no picture: use",
-          use: "no picture: use",
-        },
-        open: [],
-      });
+    test.each(Object.entries(refusals))("is missing for %s, because of its %s", async (name, reason) => {
+      expect(await seenAs(name)).toMatchObject({ verdict: `no picture: ${reason}` });
     });
 
     test("covers the credential after a pinch", async () => {
