@@ -183,7 +183,7 @@ describe("an author action in Chrome", () => {
     ]);
   });
 
-  test("clicks once when the recording is lost after the click and the reply is dropped, also with the store offline, after later actions and after a restart", async () => {
+  test("clicks once when a full disk cuts the recording after the click and the reply is dropped, also with the store offline, after later actions and after a restart", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const { desk, effects, tab, browser } = yield* at();
@@ -213,8 +213,8 @@ describe("an author action in Chrome", () => {
         return { ...before, ids: new Set([...before.ids, restarted.id]).size, restarted: brief(restarted), count: yield* effects };
       }),
     );
-    const lost = ["delivered", "sent", "lost"];
-    expect([seen.told, seen.restarted, seen.ids, seen.count]).toEqual([[lost, ["CaptureUnavailable", "not-started"], lost, works, lost], lost, 1, 1]);
+    const cut = ["delivered", "sent", "pending"];
+    expect([seen.told, seen.restarted, seen.ids, seen.count]).toEqual([[cut, ["CaptureUnavailable", "not-started"], cut, works, cut], cut, 1, 1]);
   });
 
   test("clicks once for two calls at once with one predecessor, equal and different, while the first is held", async () => {

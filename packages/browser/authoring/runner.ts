@@ -267,7 +267,7 @@ export const makeRunner = (options: RunnerOptions) => {
             Effect.andThen(held),
             Effect.tap(() => opened.end),
             Effect.match({
-              onFailure: ({ cause }): Kept => ({ disposition: cause === "unreadable" ? "pending" : "lost" }),
+              onFailure: ({ cause }): Kept => ({ disposition: cause === "unreadable" || cause === "diskFull" ? "pending" : "lost" }),
               onSuccess: (holds): Kept => ({ disposition: "complete", ...(holds === undefined ? {} : { holds }) }),
             }),
           );

@@ -339,7 +339,7 @@ describe("a changing action", () => {
     ]);
   });
 
-  test("keeps its result when its recording is lost after the send, and its repeat gets the same receipt with the store offline, after later actions and after a restart", async () => {
+  test("keeps its result when a full disk cuts its recording after the send, its repeat gets the same receipt with the store offline, after later actions and after a restart, and the next start adds the outcome", async () => {
     const root = place();
     const keys = makeKeys();
     let fault: Error | undefined;
@@ -359,10 +359,26 @@ describe("a changing action", () => {
         }),
       ),
     );
-    expect([brief(lost.first), lost.fresh, lost.next, lost.touched]).toEqual([["delivered", "sent", "lost"], ["CaptureUnavailable", "diskFull", "not-started"], ["delivered", "sent", "complete"], [0, 0]]);
+    expect([brief(lost.first), lost.fresh, lost.next, lost.touched]).toEqual([["delivered", "sent", "pending"], ["CaptureUnavailable", "diskFull", "not-started"], ["delivered", "sent", "complete"], [0, 0]]);
     expect([idOf(lost.again), brief(lost.again)]).toEqual([lost.first.id, brief(lost.first)]);
-    const restarted = await run(Effect.flatMap(makePage, (browser) => seated(browser.tab, { root, keys }, ({ runner }) => Effect.map(runner()(changing.click(lost.own)), (receipt) => ({ receipt, calls: browser.calls })), lost.own)));
+    const restarted = await run(
+      Effect.flatMap(makePage, (browser) =>
+        seated(
+          browser.tab,
+          { root, keys },
+          ({ runner, reconciled, entries }) =>
+            Effect.gen(function* () {
+              const receipt = yield* runner()(changing.click(lost.own));
+              keys.state.service = "open";
+              const settled = yield* reconciled;
+              return { receipt, calls: browser.calls, settled, last: (yield* entries(receipt.capture.id)).at(-1) };
+            }),
+          lost.own,
+        ),
+      ),
+    );
     expect([restarted.receipt.id, brief(restarted.receipt), restarted.calls]).toEqual([lost.first.id, brief(lost.first), []]);
+    expect([restarted.settled, restarted.last]).toMatchObject([[{ id: lost.first.capture.id, disposition: "lost" }], { kind: "outcome", detail: { dispatch: "sent", outcome: "delivered" } }]);
   });
 
   test("says pending when the store cannot tell whether the recording is whole, and when the journal cannot keep its end", async () => {
