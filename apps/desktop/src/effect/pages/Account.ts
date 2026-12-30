@@ -15,7 +15,7 @@ import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
 import { accountLack, canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
 import { CopyButton, CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, seenIn, stepIn, stoppedLine, tells, withActivity } from "../deletion.ts";
-import { choiceFor, heldIn, HeldContent, namesFiles, storedChoice, turnsToDelete, uncheckedText } from "../deletion-files.ts";
+import { choiceFor, heldIn, HeldContent, isUndecided, namesFiles, storedChoice, turnsToDelete, uncheckedText } from "../deletion-files.ts";
 import { DeleteData, Deletion, deletionOf, filesOf, FilesRead, FolderNote, hasRecordings, OpenFolder, readFiles, storedBytes } from "../deletion-run.ts";
 import { Hint } from "../hint.ts";
 import { AtSignIcon } from "../icons.ts";
@@ -196,9 +196,11 @@ const standing = (refusal: Model["refusal"], { account }: Found) => (refusal !==
 
 const targetOf = ({ selector, integration }: NonNullable<Found["account"]>): Target => ({ integration, account: selector });
 
-const offersOf = (model: Pick<Model, "found" | "pending" | "deletion" | "stores">) => entriesFor(seenBy(model).state).filter((entry) => entry === "remove" || areOpen(model.stores, "accounts"));
+const asksForFiles = (model: Pick<Model, "found" | "pending" | "deletion" | "files">) => engineDeletes(seenBy(model)) && isUndecided(model.files);
 
-const named = (model: Pick<Model, "found" | "known" | "pending" | "deletion" | "stores">) => {
+const offersOf = (model: Pick<Model, "found" | "pending" | "deletion" | "files" | "stores">) => entriesFor(asksForFiles(model) ? "disconnected" : seenBy(model).state).filter((entry) => entry === "remove" || areOpen(model.stores, "accounts"));
+
+const named = (model: Pick<Model, "found" | "known" | "pending" | "deletion" | "files" | "stores">) => {
   const { account, state } = seenBy(model);
   const target = account === null || state !== "active" || lackIn(model) !== null || !accountsOpen(model.stores) ? null : targetOf(account);
   const renews = target !== null && model.known !== null && signInFor(model.known, target) === null ? target : null;
@@ -283,6 +285,7 @@ export const AccountNoDeps = Html.component({
     const triesAgain = () => {
       const choice = storedChoice($.model.files);
       const cleared = { refusal: null, folder: null, unchecked: false };
+      if (asksForFiles($.model)) return $.evolve(cleared).emit(AccountEvents.Asked({ entry: "delete" }));
       if (!engineDeletes(seenBy($.model))) return $.evolve({ unchecked: false }).run(ReadForAgain.make({ selector: $.props.selector }));
       return choice === null ? $.evolve({ ...cleared, files: { step: "reading" } }).run(ReadForAgain.make({ selector: $.props.selector })) : $.evolve(cleared).run(deletes(false, choice));
     };
@@ -310,6 +313,7 @@ export const AccountNoDeps = Html.component({
       OpenedFolder: ({ result }) => ($.model.folder === "opening" ? $.evolve({ folder: result }) : $),
       ReadFiles: ({ files: read, focused }) => {
         if (read === null && $.model.files.step !== "reading") return $;
+        if (read?.step === "reading" && asksForFiles($.model)) return $;
         const files = read ?? { step: "unknown" as const };
         const keeps = $.model.keeps && (files.step === "unknown" || namesFiles(files));
         const armed = choiceFor(files, keeps) === "keep" || ($.model.armed && !turnsToDelete($.model, { files, keeps }));
@@ -318,10 +322,11 @@ export const AccountNoDeps = Html.component({
       Armed: () => $.evolve({ armed: true }),
       ClickedAgain: triesAgain,
       ReadForAgain: ({ found, files, known, focused }) => {
-        const next = { ...$.model, found: found ?? before };
+        const read = files.step === "reading" ? { step: "unknown" as const } : files;
+        const next = { ...$.model, found: found ?? before, files: read };
         const choice = storedChoice(files);
-        const goesOn = engineDeletes(seenBy(next));
-        const change = { files: files.step === "reading" ? { step: "unknown" as const } : files, unchecked: goesOn && choice === null };
+        const goesOn = engineDeletes(seenBy(next)) && !asksForFiles(next);
+        const change = { files: read, unchecked: goesOn && choice === null };
         const shown = found === null ? $.evolve(change) : show(found, focused, { ...change, known, unread: null });
         if (goesOn) return choice === null ? shown : shown.run(deletes(false, choice));
         const entry = offersOf(next).find((offered) => offered !== "remove");
