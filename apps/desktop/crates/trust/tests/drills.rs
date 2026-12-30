@@ -1,5 +1,5 @@
 use futures_util::stream::{self, StreamExt};
-use ownmcp_trust::{Error, Repository, Request, StagedTarget, Store, UpdaterKey, key, select};
+use ownmcp_trust::{Download, Error, Repository, Request, StagedTarget, Store, UpdaterKey, key, select};
 use semver::Version;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,7 +58,8 @@ fn run_with(store: &Store, scenario: &str, transport: impl Transport + Clone + '
     let repository = repository(scenario);
     block_on(async {
         let key = key(store, &shipped, transport.clone(), &repository).await?;
-        let target = select(store, &shipped, transport, &repository, request, &key).await?;
+        let selected = select(store, &shipped, transport, &repository, request, &key, Download::Always).await?;
+        let target = selected.staged.expect("the package was downloaded");
         Ok(Selected { key, target })
     })
 }
@@ -119,6 +120,36 @@ fn the_current_release_yields_the_authorized_key_and_the_staged_target() {
         b"synthetic OwnMCP 0.2.0 amd64 package\n"
     );
     assert_eq!(store.root_version().expect("the store reads"), Some(1));
+}
+
+#[derive(Debug, Clone, Copy)]
+struct WithoutPackages;
+
+#[async_trait]
+impl Transport for WithoutPackages {
+    async fn fetch(&self, url: Url) -> Result<TransportStream, TransportError> {
+        if url.path().contains("/releases/") {
+            return Err(TransportError::new(TransportErrorKind::Other, url.as_str()));
+        }
+        FilesystemTransport.fetch(url).await
+    }
+}
+
+#[test]
+fn a_package_that_is_already_here_or_not_wanted_is_named_without_a_download() {
+    let (directory, store) = store();
+    let (shipped, repository) = (shipped(), repository("current"));
+    let authorized = block_on(key(&store, &shipped, FilesystemTransport, &repository)).expect("the current release verifies");
+    let named = |version: &str, download: Download<'_>| {
+        block_on(select(&store, &shipped, WithoutPackages, &repository, &request(version), &authorized, download))
+            .map(|selected| (selected.sha256, selected.staged))
+    };
+    let (known, nothing) = named("0.2.0", Download::Never).expect("the signed list names the package");
+    assert_eq!(nothing, None);
+    assert_eq!(named("0.2.0", Download::Unless(&known)).expect("the same package"), (known, None));
+    assert!(matches!(named("0.2.0", Download::Unless("another")), Err(Error::Tough(_))));
+    assert!(matches!(named("0.3.0", Download::Never), Err(Error::Binding { field: "arch", .. })));
+    assert!(fs::read_dir(directory.path().join("trust/staged")).map_or(true, |mut entries| entries.next().is_none()));
 }
 
 #[test]
@@ -209,7 +240,18 @@ fn a_key_other_than_the_authorized_one_stages_nothing() {
             ..authorized
         },
     ];
-    let errors = others.map(|other| block_on(select(&store, &shipped, FilesystemTransport, &repository, &request("0.2.0"), &other)).map(|_| ()));
+    let errors = others.map(|other| {
+        block_on(select(
+            &store,
+            &shipped,
+            FilesystemTransport,
+            &repository,
+            &request("0.2.0"),
+            &other,
+            Download::Always,
+        ))
+        .map(|_| ())
+    });
     assert!(errors.iter().all(|error| matches!(error, Err(Error::KeyChanged { .. }))), "{errors:?}");
     assert!(fs::read_dir(directory.path().join("trust/staged")).map_or(true, |mut entries| entries.next().is_none()));
 }
