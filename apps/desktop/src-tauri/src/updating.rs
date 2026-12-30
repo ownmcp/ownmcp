@@ -159,7 +159,7 @@ impl Keeper {
             Row::Ready { version, .. } if waited(version) => (
                 version,
                 format!("OwnMCP {version} is ready"),
-                "Restart OwnMCP in Settings to update it.".to_owned(),
+                "Restart OwnMCP in Settings to install it.".to_owned(),
             ),
             Row::NotInstalled { version } if waited(version) => (
                 version,
