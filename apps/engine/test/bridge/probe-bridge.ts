@@ -1,4 +1,5 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
+import path from "node:path";
 import type { Bridge } from "@ownmcp.dev/bridge-sdk";
 import type { BridgeEvent, BridgeFailure } from "@ownmcp.dev/bridge-sdk/connect";
 import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
@@ -19,8 +20,11 @@ export const probeBridge = (mark: string): Bridge => {
   };
   return {
     ...chatBridge,
-    connect: ({ binding, store }) =>
+    connect: ({ binding, store, directory }) =>
       Effect.gen(function* () {
+        noted(`start ${binding.account}`);
+        if (existsSync(path.join(directory, "crash"))) process.exit(4);
+        if (existsSync(path.join(directory, "signed-out"))) return yield* new ChatError.ChatError({ platform: "probe", op: "connect", reason: new ChatError.Unauthenticated({}) });
         const events = yield* Queue.unbounded<BridgeEvent, BridgeFailure | Cause.Done>();
         const batch = (number: number, bytes: number): BridgeEvent => ({
           _tag: "Batch",
@@ -35,13 +39,13 @@ export const probeBridge = (mark: string): Bridge => {
           });
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
-            yield* Effect.sleep("200 millis");
+            yield* Effect.sleep(existsSync(path.join(directory, "slow-end")) ? "3 seconds" : "200 millis");
             const saved = yield* Effect.result(added("end", "saved", 0));
             noted(`end ${saved._tag}`);
           }),
         );
         return {
-          events: Stream.fromQueue(events),
+          events: Stream.fromEffectRepeat(Queue.take(events)),
           download: ({ maxBytes }) => Effect.succeed({ from: 0, size: maxBytes, content: Stream.map(Stream.range(1, Math.ceil(maxBytes / 65_536)), () => new Uint8Array(65_536).fill(7)) }),
           post: ({ id, content }) =>
             Effect.gen(function* () {
@@ -63,7 +67,7 @@ export const probeBridge = (mark: string): Bridge => {
                 Effect.suspend(() => {
                   const { events: count, bytes, limited = false } = Flood(input);
                   for (let number = 1; number <= count; number += 1) Queue.offerUnsafe(events, batch(number, bytes));
-                  if (!limited) return Effect.succeed(count);
+                  if (!limited) return Effect.as(Effect.andThen(Effect.sleep("100 millis"), Effect.sync(() => noted(`left ${Queue.sizeUnsafe(events)}`))), count);
                   Queue.offerUnsafe(events, { _tag: "Health", state: "rate_limited", until: at });
                   return Effect.fail(lost);
                 }),
