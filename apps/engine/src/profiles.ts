@@ -513,12 +513,13 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
     disconnect: (ending, leaving) =>
       Effect.gen(function* () {
         const { program, withOthers } = ending;
-        const lost = (exit: Exit.Exit<{ readonly given: ReadonlyArray<string> }, unknown>): ReadonlyArray<Affected> => {
+        type Settled = { readonly ended: Ended; readonly given: ReadonlyArray<string>; readonly holders: ReadonlyArray<string> };
+        const lost = (exit: Exit.Exit<Settled, CatalogError | ProfileShared>): ReadonlyArray<Affected> => {
           const state = SubscriptionRef.getUnsafe(held);
           const ids = Exit.isSuccess(exit) ? unionOf(exit.value.given, [chosenIn(state, program)]) : [];
           return ids.flatMap((id) => (isDisconnected(state, id) ? [{ _tag: "AssistantEnded", principal: stdio(id), connections: true } as const] : []));
         };
-        const settling = authority.change("every", lost)(commit<{ readonly ended: Ended; readonly given: ReadonlyArray<string>; readonly holders: ReadonlyArray<string> }, ProfileShared>((state) => {
+        const settling = authority.change("every", lost)(commit<Settled, ProfileShared>((state) => {
           const ended = endingIn(state, ending);
           if (ended.others.length > 0 && !withOthers) return Effect.fail(new ProfileShared({ others: ended.others }));
           const given = unionOf(ended.profiles, connectedTo(state, program), ending.entries[program] ?? []);

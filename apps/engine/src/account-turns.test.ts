@@ -93,7 +93,7 @@ describe("the turn of an account", () => {
 
   test.each([
     ["stored", Effect.succeed(moved), true],
-    ["perhaps stored", Effect.fail({ _tag: "OutcomeUnknown" }), true],
+    ["perhaps stored", Effect.fail({ _tag: "OutcomeUnknown" as const }), true],
     ["not stored", Effect.fail(lost), false],
     ["refused", Effect.succeed(disconnected), false],
   ] as const)("a pause that is %s waits for a stored answer on its way to an assistant only when the account may be closed", async (_, answer, waits) => {
