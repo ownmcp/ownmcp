@@ -113,7 +113,11 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
             const at = yield* Clock.currentTimeMillis;
             if (change === "closed") return now(true);
             if (isBusy || asked.size > 0 || isLoading) quietSince = at;
-            if (!hasMissed && at - quietSince >= looks.quiet) return now(true);
+            if (!hasMissed && at - quietSince >= looks.quiet) {
+              const hasAnswered = yield* Effect.isSuccess(bound.call("Runtime.evaluate", { expression: "0" }, Duration.millis(Math.max(looks.quiet, longest - (at - begun)))));
+              if (yield* caughtUp) quietSince = yield* Clock.currentTimeMillis;
+              else if (hasAnswered) return now(true);
+            }
             if (at - begun >= longest) return now(false);
             yield* Effect.sleep(looks.every);
           }

@@ -29,7 +29,7 @@ describe("a recording that missed an event", () => {
     ["the page", tab.session, "lost"],
     ["a worker of the page", "w", "lost"],
     ["another tab", "other", "ended"],
-  ])("of %s says so, and holds text only when it missed nothing", async (_, session, closed) => {
+  ] as const)("of %s says so, and holds text only when it missed nothing", async (_, session, closed) => {
     const { requests, receipt, observed } = await recorded({}, [worker("w"), { id: "before", body: "{}" }, skipped(session), { id: "after", body: "{}" }]);
     const text = closed === "ended" ? "complete" : "unavailable";
     expect([receipt.closed, observed?.closed, requests.map(({ received: { state } }) => state)]).toEqual([closed, closed, [text, text]]);

@@ -81,7 +81,7 @@ export const shown = (targetId: string, url: string): Event => listed("targetInf
 
 export const gone = (targetId: string): Event => ({ method: "Target.targetDestroyed", params: { targetId }, sessionId: watcher });
 
-export const windowOpened: Event = { method: "Page.windowOpen", params: { url: site }, sessionId: tab.session };
+export const windowOpened = { method: "Page.windowOpen", params: { url: site }, sessionId: tab.session } as const satisfies Event;
 
 export const requested = (disposition: string, url: string = site, sessionId: string = tab.session): Event => ({ method: "Page.frameRequestedNavigation", params: { frameId: tab.frame, reason: "anchorClick", url, disposition }, sessionId });
 

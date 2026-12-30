@@ -235,12 +235,31 @@ describe("a changing action", () => {
           browser.during.onSend = skipped;
           const clicked = yield* act(changing.click(own));
           browser.during.before = (method) => (method === "Runtime.evaluate" ? skipped : Effect.void);
-          const receipts = [clicked, yield* act(snapshot), yield* act({ action: "wait", upTo: 2000 })];
-          return yield* Effect.forEach(receipts, (receipt) => Effect.map(entries(receipt.capture.id), (kept) => [receipt.outcome, receipt.settled, Reflect.get(Object(kept.at(-1)?.detail), "closed")]));
+          const looked = yield* act(snapshot);
+          const since = yield* Clock.currentTimeMillis;
+          const waited = yield* act({ action: "wait", upTo: 20_000 });
+          const isWhole = (yield* Clock.currentTimeMillis) - since >= 20_000;
+          const receipts = yield* Effect.forEach([clicked, looked, waited], (receipt) => Effect.map(entries(receipt.capture.id), (kept) => [receipt.outcome, receipt.settled, Reflect.get(Object(kept.at(-1)?.detail), "closed")]));
+          return { receipts, isWhole };
         }),
       ),
     );
-    expect(seen).toEqual([["delivered", settled, closed], ["observed", settled, closed], [settled ? "observed" : "elapsed", settled, closed]]);
+    expect(seen).toEqual({ receipts: [["delivered", settled, closed], ["observed", settled, closed], [settled ? "observed" : "elapsed", settled, closed]], isWhole: !settled });
+  });
+
+  test("asks the page before it calls it settled, so a skipped event on its way counts", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.onSend = Effect.sync(() => {
+            browser.during.before = (method) => (method === "Runtime.evaluate" ? browser.publish([{ method: "Network.requestWillBeSent", sessionId: tab.session, skipped: true }]) : Effect.void);
+          });
+          const { outcome, settled } = yield* act(changing.click(own));
+          return [outcome, settled];
+        }),
+      ),
+    );
+    expect(seen).toEqual(["delivered", false]);
   });
 
   test("opens its recording before its first command that can act, and has one recording and one receipt per action", async () => {
