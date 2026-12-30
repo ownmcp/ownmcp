@@ -50,6 +50,16 @@ describe("the worker of an account", () => {
     expect({ sent: sent._tag, answer, notes: notes().filter((note) => note.startsWith("sent")) }).toEqual({ sent: "Unknown", answer: 1, notes: ["sent exit"] });
   }, 30_000);
 
+  test("hands over what its bridge reports before anyone calls it", async () => {
+    const taken: string[] = [];
+    const { use, plant, healthOf } = await pooled({ takes: ({ account }, { _tag }) => Effect.sync(() => void taken.push(`${account} ${_tag}`)) });
+    plant("a", "speaks-first");
+    await Effect.runPromise(use("a", () => Effect.void));
+    await settled(() => taken.length > 0);
+    await Bun.sleep(100);
+    expect({ taken, health: await healthOf("a") }).toEqual({ taken: ["a Batch"], health: { state: "rate_limited", isDue: true } });
+  });
+
   test("that is signed out starts no more by itself", async () => {
     const { use, plant, starts, healthOf } = await pooled();
     plant("a", "signed-out");
