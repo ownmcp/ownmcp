@@ -12,7 +12,7 @@ import { YieldableError } from 'effect/Cause';
 export const fencePreface: (token: string) => Uint8Array;
 
 // @public (undocumented)
-export const maxPrefaceBytes = 123;
+export const maxPrefaceBytes = 512;
 
 // @public (undocumented)
 export const newFenceToken: () => string;
