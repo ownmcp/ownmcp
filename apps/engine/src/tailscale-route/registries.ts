@@ -237,7 +237,7 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
       cutStored: (registration) =>
         Effect.suspend(() =>
           Effect.forEach(
-            heldOf(registration).flatMap(({ requests }) => [...requests].flatMap(({ bearer, leaving }) => (leaving?.isHeld() === true && standingOf(bearer) !== "current" ? [leaving.carrier] : []))),
+            heldOf(registration).flatMap(({ requests }) => [...requests].flatMap(({ bearer, leaving, listenEnd }) => (leaving !== undefined && (listenEnd !== undefined || leaving.isHeld()) && standingOf(bearer) !== "current" ? [leaving.carrier] : []))),
             ({ cut }) => cut,
             { discard: true },
           ),

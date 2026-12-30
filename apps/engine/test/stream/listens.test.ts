@@ -211,7 +211,7 @@ describe("a listen of an assistant on the feed of an account", () => {
     expect({ status, goesOn, isEnded, later: listening.registration.updates().length }).toEqual({ status: 200, goesOn: true, isEnded: true, later: before.registration });
   }, 60_000);
 
-  test("gets no further byte when its access token was revoked while it had nothing to hear, and ends with the next change", async () => {
+  test("gets no further byte and is over once its access token is revoked, although it had read everything", async () => {
     const { engine, id, access, assistants, listenRemotely } = await seededEngine();
     const listening = await listenRemotely("a");
     await until(() => listening.updates().length > 0);
@@ -219,10 +219,8 @@ describe("a listen of an assistant on the feed of an account", () => {
     await readOf(assistants.registration, (await snapshotOf(assistants.registration)).position, _meta);
     const { status } = await engine.revoke(id, access);
     const length = listening.length();
-    const isIdle = listening.isOpen();
-    await called(assistants.profile, "list_messages", { account: "a", conversation: "c-2" });
     const isEnded = await reached(() => !listening.isOpen());
-    expect({ status, isIdle, isEnded, further: listening.length() - length }).toEqual({ status: 200, isIdle: true, isEnded: true, further: 0 });
+    expect({ status, isEnded, further: listening.length() - length }).toEqual({ status: 200, isEnded: true, further: 0 });
   }, 60_000);
 
   test("hears of the tools and of the feed in one listen", async () => {
