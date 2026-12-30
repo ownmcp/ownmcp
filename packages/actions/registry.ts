@@ -449,7 +449,7 @@ export const accountFiles = action("account files", {
 });
 
 export const accountOpenFolder = action("account open-folder", {
-  description: "Opens the folder with the saved files of one account in the file manager of the device, and returns whether it opened. The caller names the account alone, and OwnMCP finds the folder.",
+  description: "Opens the folder with the saved files of one account in the file manager of the device, and returns whether it opened. The caller names the account alone, and OwnMCP finds the folder, also after the account was erased with its files kept.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -461,7 +461,7 @@ export const accountOpenFolder = action("account open-folder", {
 
 export const accountDelete = action("account delete", {
   description:
-    "Deletes everything that OwnMCP saved for one disconnected account. files decides about its saved files, and without it the call is refused. With delete, the folder of the account goes with every file in it, and while the folder or a file cannot be deleted, files in the answer names what is left. With keep, OwnMCP forgets its files, every file stays where it is, and the deletion does not wait for the folder. While a deletion waits for its files, a second call with keep ends the wait. After keep, a call with delete is refused.",
+    "Deletes everything that OwnMCP saved for one disconnected account. files decides about its saved files, and without it the call is refused. With delete, the folder of the account goes with every file in it, and while the folder or a file cannot be deleted, files in the answer names what is left. With keep, OwnMCP forgets its files, every file stays where it is, and the deletion does not wait for the folder. While a deletion waits for its files, a second call with keep ends the wait. After keep, a call with delete is refused. kept is true once the account is erased and its folder still holds a file. A call for an erased account deletes nothing and returns the same answer.",
   effect: "write",
   audience: "owner",
   mcp: "none",
