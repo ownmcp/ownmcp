@@ -42,6 +42,7 @@
     "live:reads": "bun apps/engine/test/live-reads.ts",
     "release:verify": "bun release/verify.ts",
     "test": "bun scripts/test.ts",
+    "test:kernel-combinations": "bun scripts/kernel-combinations.ts",
     "test:recipe": "bun apps/engine/test/recipe-cases.ts",
     "typecheck": "effect-tsgo tsc@7.0.2 --noEmit && effect-tsgo tsc@7.0.2 --noEmit -p packages/views/tsconfig.endpoint.json && effect-tsgo tsc@7.0.2 --noEmit -p apps/desktop/e2e/interface"
   },
