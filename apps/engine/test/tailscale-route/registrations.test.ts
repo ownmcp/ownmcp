@@ -2,12 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
-import type { Grant, GrantSave, Level, Registration } from "@ownmcp.dev/contracts/grant";
+import type { Grant, GrantSave, Level, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import { authorize, type CurrentTool, type Resource } from "@ownmcp.dev/core/grant";
-import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope } from "effect";
+import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope, Stream } from "effect";
 import { type Client, connected } from "../actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../admission-seams.ts";
-import { noEdit } from "../grants.ts";
+import { noEdit, regranted } from "../grants.ts";
 import { type CommitFailure, enrolmentOf, type FixtureOptions, fixtureRecipe, scriptedLease, sourceWith } from "../platform-engine.ts";
 import { scratch } from "../harness.ts";
 import { absentShell, standInRegistry } from "../stand-in-registry.ts";
@@ -19,12 +19,12 @@ import { platformOf } from "../../src/engine.ts";
 import { Accounts, PlatformTools } from "../../src/admission.ts";
 import { DeviceActivity } from "../../src/device-activity.ts";
 import { fencedFor } from "../../src/policy.ts";
-import { type ActionCaller, actingAs, type Caller, closedGrant, freshGrant, owner, Principal, stdio, tailscale } from "../../src/profiles.ts";
+import { type ActionCaller, actingAs, type Caller, closedGrant, desktop, freshGrant, owner, Principal, Profiles, stdio, tailscale } from "../../src/profiles.ts";
 import { type RegistrationEntry, Registrations } from "../../src/registrations.ts";
 import { authorizedAmong } from "../../src/settings-actions.ts";
 import { ShellControl } from "../../src/supervised.ts";
 import { IssuerStore } from "../../src/tailscale-route/issuer/issuer.ts";
-import { closeRoutes, onEnd, registrations, within } from "./harness.ts";
+import { closeRoutes, onEnd, registrations, until, within } from "./harness.ts";
 import { accessOf, binding, issuedBy, issuerAt, moving, nameOf, refreshOf, secrets } from "./issuer.ts";
 import { breakable } from "./served.ts";
 
@@ -131,6 +131,64 @@ describe("a change of the rights beside a call that is handed off", () => {
   });
 });
 
+describe("the grant save of one assistant beside the others", () => {
+  const named: Registration = { issuer: registrations.A.issuer, clientId: "abcdefghijklmnopqrstuv" };
+  const assistants = {
+    "the desktop": { principal: { entry: "desktop" }, caller: desktop },
+    "a profile": { principal: stdio("default"), caller: actingAs("default") },
+    "the profile with the name of a registration": { principal: stdio(named.clientId), caller: actingAs(named.clientId) },
+    "a registration": { principal: tailscale(registrations.A), caller: callerOf("A") },
+    "the registration with the name of a profile": { principal: tailscale(named), caller: { _tag: "Registration", ...named } },
+  } as const satisfies Readonly<Record<string, { readonly principal: GrantPrincipal; readonly caller: Caller }>>;
+  type Name = keyof typeof assistants;
+  const names = Object.keys(assistants) as ReadonlyArray<Name>;
+
+  const allAt = async () => {
+    const engine = await engineAt();
+    const { context, held, issuer, run, exchange, saveOf } = engine;
+    const profiles = Context.get(context, Profiles);
+    const regrant = (grant: Grant): Effect.Effect<unknown, CatalogError> => {
+      const { principal } = grant;
+      if (principal.entry !== "tailscale") return Effect.provideService(regranted(grant), Profiles, profiles);
+      const registration = { issuer: principal.issuer, clientId: principal.clientId };
+      return Effect.flatMap(held.access(registration), ({ revision }) => held.save(registration, saveOf(grant, revision), inventory));
+    };
+    await run(profiles.open(named.clientId, "codex-cli"));
+    await run(regrant(freshGrant({ entry: "desktop" })));
+    await run(issuer.register({ clientId: named.clientId, name: "Claude", redirects: ["http://127.0.0.1/callback"] }));
+    issuedBy(await run(issuer.start(exchange("B", { registration: named }))));
+    const rightsOf = (name: Name) => {
+      const { principal } = assistants[name];
+      return run(principal.entry === "tailscale" ? Effect.all([held.current(principal), held.access(principal)]) : Effect.all([profiles.current(principal), profiles.access(principal)]));
+    };
+    return { ...engine, saved: (name: Name) => run(regrant({ ...freshGrant(assistants[name].principal), selection: { kind: "allAccounts", defaultLevel: "read" } })), rightsOf };
+  };
+
+  test.each(names)("changes the rights of %s alone", async (name) => {
+    const { saved, rightsOf } = await allAt();
+    const read = async () => new Map(await Promise.all(names.map(async (each) => [each, await rightsOf(each)] as const)));
+    const before = await read();
+    await saved(name);
+    const after = await read();
+    expect(names.filter((each) => !Bun.deepEquals(after.get(each), before.get(each)))).toEqual([name]);
+  });
+
+  test.each(names)("waits for a running write of %s alone, and no other save and no other call waits for either", async (name) => {
+    const { saved, handoff, writes } = await allAt();
+    const { answer, release } = await handoff(assistants[name].caller);
+    let own = "waits";
+    const saving = saved(name).then(() => void (own = "saved"));
+    const answered = (other: Name, step: Promise<unknown>) => within(step, 20_000).then(() => [other, "answered"], () => [other, "still waits"]);
+    const others = names.filter((each) => each !== name);
+    const [calls, saves] = await Promise.all([Promise.all(others.map((other) => answered(other, writes(assistants[other].caller)))), Promise.all(others.map((other) => answered(other, saved(other))))]);
+    const during = own;
+    release();
+    await saving;
+    const all = others.map((other) => [other, "answered"]);
+    expect({ calls, saves, during, own, write: await answer }).toEqual({ calls: all, saves: all, during: "waits", own: "saved", write: "allowed" });
+  });
+});
+
 test("while a change of one registration is read back, the bearer of another is current and its grant is open", async () => {
   let look = () => {};
   const { issuer, held, run, signIn, passes } = await engineAt({ executed: (_, statement) => void (statement.includes("FROM registration LEFT JOIN") && look()) });
@@ -198,6 +256,44 @@ describe("the rights of a registration", () => {
     expect(await seen()).toEqual({ grant, recording: true, desktopControl: false, signedInAt: undefined });
     const again = await signIn(3);
     expect(await seen()).toEqual({ grant, recording: false, desktopControl: false, signedInAt: again });
+  });
+
+  test("the stream of a grant stays silent through an equal save, the end of the sign-in and the next one, and gives the next change", async () => {
+    const { held, run, issuer, levelled, save, exchange } = await engineAt();
+    const [fresh, narrowed] = [freshGrant(tailscale(registrations.A)), levelled("read")];
+    const heard: Array<Grant> = [];
+    const numbers = [(await run(held.current(registrations.A))).generation];
+    const listening = Effect.runFork(Stream.runForEach(held.grants(registrations.A), (grant) => Effect.sync(() => void heard.push(grant))));
+    await until(() => heard.length === 1);
+    await save(fresh);
+    numbers.push((await run(held.current(registrations.A))).generation);
+    await run(issuer.close(registrations.A));
+    issuedBy(await run(issuer.start(exchange("A", { ...secrets("A", 1), generation: 2, code: "secret-code-again" }))));
+    numbers.push((await run(held.current(registrations.A))).generation);
+    await run(issuer.regrant(registrations.A, () => Effect.succeed(narrowed)));
+    await until(() => Bun.deepEquals(heard.at(-1), narrowed), 20_000);
+    await Effect.runPromise(Fiber.interrupt(listening));
+    expect({ heard, numbers: new Set(numbers).size }).toEqual({ heard: [fresh, narrowed], numbers: 3 });
+  });
+
+  test("a changed owner that cannot be saved closes the grant and ends the access, and the first owner gets the grant back under its number", async () => {
+    let lose: CommitFailure | undefined;
+    const { held, run, issuer, ends } = await engineAt({ commit: () => lose });
+    const heard = await ends();
+    const current = () => run(held.current(registrations.A));
+    const before = await current();
+    lose = "before";
+    const isSaved = Exit.isSuccess(await run(Effect.exit(issuer.bind({ ...binding, node: "secret-other-node" }))));
+    const during = await current();
+    lose = undefined;
+    await run(issuer.bind(binding));
+    expect({ isSaved, heard, isNumbered: before.generation !== undefined, during, after: await current() }).toEqual({
+      isSaved: false,
+      heard: [{ registration: registrations.A, ended: "registration" }],
+      isNumbered: true,
+      during: { grant: closedGrant(tailscale(registrations.A)), generation: undefined },
+      after: before,
+    });
   });
 
   test("a registration of a former owner has a closed grant and takes no change", async () => {
