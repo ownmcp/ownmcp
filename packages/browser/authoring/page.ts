@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { type Bare, type Bound, worldOf } from "./binding.ts";
+import { type Lettered, withinLines } from "./letters.ts";
 import { failed, NoPicture } from "./no-picture.ts";
 import { withoutPseudo } from "./pseudo.ts";
 import type { Box } from "./view.ts";
@@ -19,6 +20,7 @@ export interface Page {
   readonly textsOf: (names: ReadonlyArray<number>) => Effect.Effect<ReadonlyArray<ReadonlyArray<PageText>>, NoPicture>;
   readonly placesOf: (nodes: ReadonlyArray<Asked>) => Effect.Effect<ReadonlyArray<ReadonlyArray<Box>>, NoPicture>;
   readonly withoutPseudo: (texts: ReadonlyArray<number>, others: ReadonlyArray<number>) => Effect.Effect<void, NoPicture>;
+  readonly withinLines: (texts: ReadonlyArray<Lettered>) => Effect.Effect<void, NoPicture>;
 }
 
 const mostNamed = 1_048_576;
@@ -166,5 +168,6 @@ export const pageOf = (bound: Bound): Effect.Effect<Page, NoPicture> =>
           }),
         ),
       withoutPseudo: (texts, others) => withoutPseudo(world, texts, others),
+      withinLines: (texts) => withinLines(world, texts),
     };
   });

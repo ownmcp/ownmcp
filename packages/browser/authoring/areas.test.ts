@@ -42,7 +42,7 @@ const agreeing = ({ metrics, snapshot }: Answers, textsAt: Given["textsAt"] = (l
   Effect.gen(function* () {
     const [drawn] = yield* documentsOf(snapshot, yield* viewOf(metrics));
     const places = new Map(drawn?.laid.map(({ node, box, text, lines }) => [drawn.identity(node), text === undefined ? [box] : textsAt(lines)]));
-    return { names: Effect.succeed({ names: [], isBehind: false }), textsOf: () => Effect.succeed([]), placesOf: (nodes) => Effect.succeed(nodes.map(({ node }) => places.get(node) ?? [])), withoutPseudo: () => Effect.void };
+    return { names: Effect.succeed({ names: [], isBehind: false }), textsOf: () => Effect.succeed([]), placesOf: (nodes) => Effect.succeed(nodes.map(({ node }) => places.get(node) ?? [])), withoutPseudo: () => Effect.void, withinLines: () => Effect.void };
   });
 
 const read = (answers: Answers, { comparison, given = custodian, page: other, textsAt }: Given = {}) =>
