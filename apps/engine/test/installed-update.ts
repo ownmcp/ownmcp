@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { onFinish, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict } from "./harness.ts";
 import { type Target, targets } from "./installed-targets.ts";
+import { unlockedKeyring } from "./login-keyring.ts";
 
 const port = Number(process.env["DRILL_PORT"] ?? "47811");
 const installed = process.env["DRILL_FROM"] ?? "0.1.0";
@@ -351,6 +352,7 @@ if (import.meta.main)
     });
     const feed = serve(packageFile, trusted, foreign, repository);
     if (process.platform === "linux") {
+      await unlockedKeyring(process.env as Record<string, string>, path.join(drill, "keyring"));
       await byHand(target, await read(newer), feed);
       return nothingOfThePerson(feed);
     }
