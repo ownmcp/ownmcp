@@ -840,6 +840,15 @@ describe.concurrent("the times of a bridge", () => {
     expect(await problemsWith(claiming, invented([held, asked("history-1", 2), page([second, first])]))).toEqual([]);
     expect(await problemsWith(claiming, invented([held, asked("history-1", 1), page([second])]))).toEqual([`step 2: coverage names the time from ${first.at} to ${second.at}, and message-1 of that time did not arrive`]);
   });
+
+  test("fail in a coverage that starts at the time of the oldest message on the page if another message has that time", async () => {
+    const third = { ...second, id: "message-3", at: "2026-12-01T12:00:00.000Z", text: "The third one" };
+    const history: CaseStep = { service: { _tag: "HistoryHeld", chat: "chat-1", messages: [third, second, { ...first, at: second.at }], starts: "the link" } };
+    const asking = invented([history, asked("history-1", 2), { answer: { _tag: "Page", rows: [rowOf(third), rowOf(second)], reached: second.id, more: "yes" } }]);
+    const since = (time: string) => connectedAs(({ history: read }) => ({ ...(read === undefined ? {} : { history: (request) => Effect.map(read(request), (answer) => (answer._tag === "Page" ? { ...answer, coverage: { from: Position.make("1"), to: Position.make("9"), since: DateTime.makeUnsafe(time), until: DateTime.makeUnsafe(third.at), covered } } : answer)) }) }));
+    expect(await problemsWith(since(third.at), asking)).toEqual([]);
+    expect(await problemsWith(since(second.at), asking)).toEqual([`step 2: coverage names the time from ${second.at} to ${third.at}, and message-1 of that time did not arrive`]);
+  });
 });
 
 describe.concurrent("a row", () => {

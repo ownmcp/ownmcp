@@ -122,6 +122,7 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - `reached` is the place up to which the bridge looked, also on an empty page.
 - `more` says whether another page exists. `coverage` says which range is complete. A last page alone proves no complete range.
 - `coverage` can also name a time, from `since` to `until`. Both ends belong to it, and neither comes without the other. A bridge names the two only if its provider delivered every message of that time. A place in a history is opaque, so only a time lets the engine prove that there is no message.
+- If older messages remain, `since` is later than the time of the oldest message on the page, because the provider can have another message of that time. If all messages of the page have the same time, the bridge leaves out both times.
 - A batch and `HistoryDone` name a history request only if the provider names it too. Messages that a provider sends after a new link have no request.
 
 ## Writes
