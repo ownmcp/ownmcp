@@ -49,8 +49,14 @@ describe("the imports of a library", () => {
     ["node:child_process through require", 'import { createRequire } from "node:module"; createRequire(import.meta.url)("child_process");', has("node:child_process", "2:77")],
     ["node:child_process of the process", 'process.getBuiltinModule("child_process");', has("node:child_process", "2:26")],
     ["node:cluster", 'import cluster from "node:cluster";', has("node:cluster", "2:21")],
+    ["node:cluster through require", 'const cluster = require("cluster");', has("node:cluster", "2:25")],
+    ["node:cluster through a made require", 'import { createRequire } from "node:module"; createRequire(import.meta.url)("cluster");', has("node:cluster", "2:77")],
+    ["node:cluster of the module", 'module.require("cluster");', has("node:cluster", "2:16")],
+    ["node:cluster of the process", 'process.getBuiltinModule("cluster");', has("node:cluster", "2:26")],
     ["a native file", 'process.dlopen({ exports: {} }, "/native.node");', has("dlopen", "2:9")],
     ["a native file under another name", "const { dlopen: load } = process;", has("dlopen", "2:9")],
+    ["an extension of a database", 'db.loadExtension("/vec0.so");', has("loadExtension", "2:1")],
+    ["a program in place of the worker", 'process.execve("/bin/sh", ["sh"]);', has("execve", "2:9")],
     ["bun:ffi", 'import { linkSymbols } from "bun:ffi";', has("bun:ffi", "2:29")],
     ["bun:ffi of Bun", "Bun.FFI.linkSymbols({});", has("bun:ffi", "2:1")],
     ["a program of Bun", 'Bun.spawn(["a"]);', has("Bun", "2:1")],
@@ -62,6 +68,17 @@ describe("the imports of a library", () => {
     ["Bun under another name", "let other; other = Bun;", has("Bun", "2:20")],
     ["Bun as an argument", "start(Bun);", has("Bun", "2:7")],
     ["a copy of Bun", "const other = { ...Bun };", has("Bun", "2:20")],
+    ["Bun or another value", "const b = globalThis.Bun || {};", has("Bun", "2:11")],
+    ["Bun or another value in place of nothing", "if (globalThis.Bun ?? other) go();", has("Bun", "2:5")],
+    ["Bun assigned in a condition", "if (b = globalThis.Bun) go();", has("Bun", "2:9")],
+    ["Bun behind a comma in a condition", "if ((go(), globalThis.Bun)) go();", has("Bun", "2:12")],
+    ["Bun compared in a condition", "if (x === globalThis.Bun) go();", has("Bun", "2:11")],
+    ["Bun as a branch", "const b = c ? globalThis.Bun : 0;", has("Bun", "2:15")],
+    ["Bun as the other branch", "const b = c ? 0 : globalThis.Bun;", has("Bun", "2:19")],
+    ["Bun as an argument in a condition", "if (f(globalThis.Bun)) go();", has("Bun", "2:7")],
+    ["Bun at the start of a loop", "for (b = 0, Bun; c; ) go();", has("Bun", "2:13")],
+    ["Bun after each round of a loop", "for (; c; Bun) go();", has("Bun", "2:11")],
+    ["Bun with another sign", "const b = +Bun;", has("Bun", "2:12")],
     ["the module bun", 'import { $ } from "bun";', has("Bun", "2:19")],
     ["the module bun that is exported again", 'export { spawn } from "bun";', has("Bun", "2:23")],
     ["the module bun in a call", 'await import("bun");', has("Bun", "2:14")],
@@ -95,13 +112,26 @@ describe("the imports of a library", () => {
       'const held = { eval: 1, isFunction: (value) => value instanceof Function, name: Function.prototype.name, kind: this?.constructor };',
       "const made = (constructor) => constructor(1);",
       'const words = "import(stray) eval() new Worker() new Function()";',
-      'const isBun = typeof Bun === "object" || typeof globalThis.Bun === "object" || "Bun" in globalThis || words === "bun" || Bun.version === "" || Bun["revision"] === "";',
+      'const isBun = typeof Bun === "object" || typeof globalThis.Bun === "object" || "Bun" in globalThis || words === "bun" || words.includes("bun") || words.indexOf("cluster") > 0 || words === "cluster" || pick(words, "bun") || Bun.version === "" || Bun["revision"] === "";',
       "const written = { spawn: 1, Bun: 1, fork: (writer) => writer.uint32(10).fork() };",
+      "const loadExtension = (file) => file; loadExtension(held.name);",
       "const found = /a/u.exec(held.name);",
       "/** @type {import('stray').Stray} */",
       "export const all = [a, fs, data, held, made, words, isBun, written, found, import.meta.url];",
     ].join("\n");
     expect(await importStops([tree({ "index.mjs": text, "data.json": "{}", "other.js": "export const b = 2;" })], [])).toEqual([]);
+  });
+
+  test.each([
+    ["a negation", "const isThere = !globalThis.Bun;"],
+    ["a chain that ends in a negation", "const isThere = !(a && (globalThis.Bun || b));"],
+    ["an if", "if (globalThis.Deno || globalThis.Bun || a) go();"],
+    ["a while", "while (globalThis.Bun && a) go();"],
+    ["a do", "do go(); while (Bun);"],
+    ["a for", "for (; globalThis.Bun; ) go();"],
+    ["a choice", "const kind = globalThis.Bun ? 1 : 2;"],
+  ])("may ask in %s whether Bun is there", async (_, text) => {
+    expect(await stopsOf(text)).toEqual([]);
   });
 
   test("may stand beside octal numbers and escapes of CommonJS", async () => {

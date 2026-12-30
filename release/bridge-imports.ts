@@ -7,7 +7,7 @@ import { Schema } from "effect";
 import ts from "typescript";
 import { replacedByBun } from "../apps/engine/src/bridge/replaced.ts";
 
-export const knownKinds = ["import() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "node:child_process", "node:cluster", "bun:ffi", "dlopen", "Bun", "BUN_BE_BUN", "BUN_OPTIONS", "a syntax error"] as const;
+export const knownKinds = ["import() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "node:child_process", "node:cluster", "bun:ffi", "dlopen", "loadExtension", "execve", "Bun", "BUN_BE_BUN", "BUN_OPTIONS", "a syntax error"] as const;
 type KnownKind = (typeof knownKinds)[number];
 
 export const KnownPlace = Schema.Struct({ file: Schema.NonEmptyString, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), kind: Schema.Literals(knownKinds), places: Schema.Int.check(Schema.isGreaterThan(0)) });
@@ -43,23 +43,40 @@ const nameIn = (node: ts.Node): string | undefined => {
   return isKey(node) || (node.text === "Function" && isTypeCheck(node)) ? undefined : node.text;
 };
 
-const dangerous = ["Worker", "eval", "Function", "_compile", "dlopen"] as const;
+const dangerous = ["Worker", "eval", "Function", "_compile", "dlopen", "execve"] as const;
 const modules = ["node:vm", "node:child_process", "node:cluster", "bun:ffi"] as const;
 const variables = ["BUN_BE_BUN", "BUN_OPTIONS"] as const;
 const starting = ["spawn", "spawnSync", "$"];
 
 const isBun = (node: ts.Node) => (ts.isIdentifier(node) ? node.text === "Bun" && !isKey(node) : memberOf(node) === "Bun");
 
+const readsTruth = (node: ts.Node): boolean => {
+  const { parent } = node;
+  if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
+  if (ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) return true;
+  if (ts.isForStatement(parent) || ts.isConditionalExpression(parent)) return parent.condition === node;
+  const isPassed = ts.isParenthesizedExpression(parent) || (ts.isBinaryExpression(parent) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken].includes(parent.operatorToken.kind));
+  return isPassed && readsTruth(parent);
+};
+
 const dangerOfBun = (node: ts.Node): KnownKind | undefined => {
   if (ts.isIdentifier(node) && node.text !== "Bun") return variables.find((name) => name === node.text);
-  if (!isBun(node) || ts.isTypeOfExpression(node.parent)) return undefined;
+  if (!isBun(node) || ts.isTypeOfExpression(node.parent) || readsTruth(node)) return undefined;
   const member = memberOf(node.parent);
   if (member === "FFI") return "bun:ffi";
   return member === undefined || starting.includes(member) ? "Bun" : undefined;
 };
 
+const isImportCall = (callee: ts.Expression) => {
+  const member = memberOf(callee);
+  return member === undefined || member === "require" || member === "getBuiltinModule";
+};
+
+const isImported = (node: ts.StringLiteralLike) => ts.isImportDeclaration(node.parent) || ts.isExportDeclaration(node.parent) || (ts.isCallExpression(node.parent) && node.parent.arguments[0] === node && isImportCall(node.parent.expression));
+
 const dangerOfText = (node: ts.StringLiteralLike): KnownKind | undefined => {
-  if (node.text === "bun") return ts.isImportDeclaration(node.parent) || ts.isExportDeclaration(node.parent) || ts.isCallExpression(node.parent) ? "Bun" : undefined;
+  if (node.text === "bun") return isImported(node) ? "Bun" : undefined;
+  if (node.text === "cluster") return isImported(node) ? "node:cluster" : undefined;
   return modules.find((name) => name === node.text || name === `node:${node.text}`) ?? variables.find((name) => name === node.text);
 };
 
@@ -67,6 +84,7 @@ const dangerIn = (node: ts.Node): KnownKind | undefined => {
   if (ts.isStringLiteralLike(node)) return dangerOfText(node);
   const ofBun = dangerOfBun(node);
   if (ofBun !== undefined) return ofBun;
+  if (memberOf(node) === "loadExtension") return "loadExtension";
   if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && memberOf(node.expression) === "constructor") return "Function";
   const name = nameIn(node);
   return dangerous.find((word) => word === name);
