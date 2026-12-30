@@ -111,6 +111,12 @@ export const line: Line = {
       types: { "@types/ws": "8.18.2", "@types/node": "26.6.11", "undici-types": "8.9.0" },
       build: {},
     },
+    "apps/extension": {
+      ...none,
+      imports: { ...workspace("protocol"), ...effect("") },
+      builtins: ["node:fs/promises", "node:path"],
+      types: { "@types/chrome": "0.3.10", "@types/har-format": "1.2.16" },
+    },
     "packages/actions": { ...none, imports: { ...workspace("contracts"), ...effect("", "cli", "rpc", "socket") } },
     "packages/bridge-sdk": { ...none, imports: effect("", "chat") },
     "packages/browser": {

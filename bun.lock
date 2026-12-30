@@ -63,6 +63,15 @@
         "@ownmcp.dev/bridge-sdk": "workspace:*",
       },
     },
+    "apps/extension": {
+      "name": "@ownmcp.dev/extension",
+      "version": "0.1.0",
+      "dependencies": {
+        "@ownmcp.dev/protocol": "workspace:*",
+        "@types/chrome": "0.3.10",
+        "effect": "4.2.0",
+      },
+    },
     "fixtures/chat": {
       "name": "@ownmcp.dev/fixture-chat",
       "version": "0.0.0",
@@ -327,6 +336,8 @@
 
     "@ownmcp.dev/engine": ["@ownmcp.dev/engine@workspace:apps/engine"],
 
+    "@ownmcp.dev/extension": ["@ownmcp.dev/extension@workspace:apps/extension"],
+
     "@ownmcp.dev/fixture-chat": ["@ownmcp.dev/fixture-chat@workspace:fixtures/chat"],
 
     "@ownmcp.dev/fixture-site": ["@ownmcp.dev/fixture-site@workspace:fixtures/site"],
@@ -469,9 +480,13 @@
 
     "@types/argparse": ["@types/argparse@1.0.38", "", {}, "sha512-ebDJ9b0e702Yr7pWgB0jzm+CX4Srzz8RcXtLJDJB+BSccqMa36uyH/zUsSYao5+BD1ytv3k3rPYCq4mAE1hsXA=="],
 
+    "@types/chrome": ["@types/chrome@0.3.10", "", { "dependencies": { "@types/har-format": "*" } }, "sha512-hDbSZEGS5M89m2NiUliZNYjaLE9f2cKuJnjlk3gVMwtvTNvPA3xm3K8t0Pa6V5X9xsrvqJz3A5lGqUdaccoslw=="],
+
     "@types/esrecurse": ["@types/esrecurse@4.3.1", "", {}, "sha512-xJBAbDifo5hpffDBuHl0Y8ywswbiAp/Wi7Y/GtAgSlZyIABppyurxVueOPE8LUQOxdlgi6Zqce7uoEpqNTeiUw=="],
 
     "@types/estree": ["@types/estree@1.0.11", "", {}, "sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg=="],
+
+    "@types/har-format": ["@types/har-format@1.2.16", "", {}, "sha512-fluxdy7ryD3MV6h8pTfTYpy/xQzCFC7m89nOH9y94cNqJ1mDIDPut7MnRHI3F6qRmh/cT2fUjG1MLdCNb4hE9A=="],
 
     "@types/json-schema": ["@types/json-schema@7.0.15", "", {}, "sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA=="],
 

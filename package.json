@@ -17,6 +17,7 @@
     "bench:attribution": "bun scripts/bench-attribution.ts",
     "build:engine": "bun apps/engine/build.ts",
     "build:engine:development": "bun apps/engine/build.ts development",
+    "build:extension": "bun apps/extension/build.ts",
     "build:views": "bun packages/views/build.ts",
     "check:api": "bun scripts/check-boundaries-api.ts && bun run check:style-keys && bun run check:view-tokens && bun run check:endpoint",
     "check:boundaries": "bun scripts/check-boundaries.ts",
@@ -30,6 +31,7 @@
     "e2e:connect-client": "bun test --timeout 120000 ./apps/engine/test/connect-client.ts",
     "e2e:development": "bun apps/engine/test/development.ts",
     "e2e:executor": "bun test --timeout 120000 ./packages/browser/test/executor.ts ./packages/browser/test/dispatch.ts ./packages/browser/test/recorder.ts ./packages/browser/test/runner.ts",
+    "e2e:extension": "bun test --timeout 120000 ./apps/extension/test/installed.ts",
     "e2e:fixture": "bun apps/engine/test/fixture-run.ts",
     "e2e:front": "bun apps/engine/test/front.ts",
     "e2e:interface": "effect-tsgo tsc@7.0.2 --noEmit -p apps/desktop/e2e/interface && bun run --cwd apps/desktop playwright test --config e2e/interface/playwright.config.ts",
@@ -48,7 +50,7 @@
     "test:bridge-conformance": "bun scripts/bridge-conformance.ts",
     "test:kernel-combinations": "bun scripts/kernel-combinations.ts",
     "test:recipe": "bun apps/engine/test/recipe-cases.ts",
-    "typecheck": "effect-tsgo tsc@7.0.2 --noEmit && effect-tsgo tsc@7.0.2 --noEmit -p packages/views/tsconfig.endpoint.json && effect-tsgo tsc@7.0.2 --noEmit -p apps/desktop/e2e/interface"
+    "typecheck": "effect-tsgo tsc@7.0.2 --noEmit && effect-tsgo tsc@7.0.2 --noEmit -p packages/views/tsconfig.endpoint.json && effect-tsgo tsc@7.0.2 --noEmit -p apps/desktop/e2e/interface && effect-tsgo tsc@7.0.2 --noEmit -p apps/extension"
   },
   "devDependencies": {
     "@effect/tsgo": "0.74.1",

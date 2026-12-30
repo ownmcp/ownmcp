@@ -1,0 +1,376 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { departureOf } from "@ownmcp.dev/protocol/companion";
+import { startSite } from "../../../fixtures/site/harness.ts";
+import { buildExtension } from "../build.ts";
+import { endpoint } from "../src/endpoint.ts";
+import { extensionIdOf, launchChrome } from "./chrome.ts";
+import { openDesktop } from "./desktop.ts";
+import { until } from "./until.ts";
+
+type Started = Awaited<ReturnType<typeof startSite>>;
+
+const secureAt = ({ site }: Started, hostname: string) => {
+  if (site.secure === undefined) throw new Error("The fixture serves no https origin.");
+  const url = new URL(site.secure.origin);
+  url.hostname = hostname;
+  return url.origin;
+};
+
+const pinAt = ({ site }: Started) => site.secure?.pin ?? "";
+
+const started = async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), "ownmcp-extension-"));
+  const [built, profile] = [path.join(folder, "extension"), path.join(folder, "profile")];
+  mkdirSync(profile);
+  const [first, second] = await Promise.all([startSite({ https: true, csrf: { rotating: true } }), startSite({ https: true, csrf: { httpOnly: true } }), buildExtension(built)]);
+  const desktop = await openDesktop(folder, profile, extensionIdOf(built));
+  const chrome = await launchChrome(profile, built, [pinAt(first), pinAt(second)]);
+  return {
+    chrome,
+    desktop,
+    first: { ...first, origin: secureAt(first, "127.0.0.1") },
+    second: { ...second, origin: secureAt(second, "localhost") },
+    close: async () => {
+      await chrome.close();
+      await desktop.close();
+      await Promise.all([first.close(), second.close()]);
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+    },
+  };
+};
+
+type World = Awaited<ReturnType<typeof started>>;
+
+const withChrome = (use: (world: World) => Promise<void>) => async () => {
+  const world = await started();
+  try {
+    expect(world.chrome.extension).toBe(extensionIdOf(world.chrome.folder));
+    await use(world);
+  } finally {
+    await world.close();
+  }
+};
+
+const connected = async ({ desktop }: World) => {
+  const connection = await desktop.connection();
+  connection.status("ready");
+  return connection;
+};
+
+const signedIn = async ({ chrome }: World, origin: string, extra: string = "") => {
+  const page = await chrome.open(`${origin}/home`);
+  await page.evaluate(`fetch("/session", { method: "POST", body: JSON.stringify({ account: "a" }) }).then((response) => response.status)${extra}`);
+  return page;
+};
+
+const requestsAt = async ({ site, run }: Started, operation: Parameters<Started["site"]["count"]>[0]) => (await run(site.count(operation))).requests;
+
+const large = 50_000;
+
+test("shows the desktop app as away until the engine is ready, and sends nothing meanwhile", withChrome(async (world) => {
+  const { chrome, first, desktop } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  await until("a note about the release", () => connection.notes()[0]);
+  const popup = await chrome.popup(page);
+  expect(await popup.line()).toBe(`Desktop app connected. ${first.origin} is released.`);
+
+  connection.status("unavailable");
+  await until("the line of a cut engine", async () => ((await popup.line()).startsWith("Desktop app connection unavailable.") ? true : undefined));
+  connection.ask(first.origin, "/api/conversations");
+  connection.close();
+  const next = await desktop.connection(1);
+  next.ask(first.origin, "/api/conversations");
+  await Bun.sleep(1_000);
+  expect(next.messages.map(({ tag }) => tag)).toEqual(["status"]);
+  expect((await popup.line()).startsWith("Desktop app connection unavailable.")).toBe(true);
+  expect(await requestsAt(first, "conversations")).toBe(0);
+
+  next.status("ready");
+  expect(await next.request(first.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
+  expect(next.notes()).toEqual([{ origin: first.origin, granted: true }]);
+  expect(await requestsAt(first, "conversations")).toBe(1);
+}));
+
+test("denies an origin that nobody released, and another port of a released one", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const elsewhere = `https://site.test:${new URL(first.origin).port}`;
+  await signedIn(world, first.origin);
+  await chrome.open(`${elsewhere}/home`);
+  const connection = await connected(world);
+  const before = await requestsAt(first, "page");
+  expect(await connection.request(first.origin, "/api/conversations")).toEqual({ kind: "originDenied" });
+
+  await chrome.release(await chrome.open("https://site.test/"), "https://site.test");
+  expect(await chrome.inWorker(`chrome.permissions.contains({ origins: ["${elsewhere}/*"] })`)).toBe(true);
+  expect(await connection.request(elsewhere, "/home")).toEqual({ kind: "originDenied" });
+  expect(await requestsAt(first, "page")).toBe(before);
+  expect(await requestsAt(first, "conversations")).toBe(0);
+}));
+
+test("ends a request whose access is taken back during the wait", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  const hold = await first.run(first.site.hold("held", "before"));
+  const pending = connection.request(first.origin, "/api/held");
+  await first.run(hold.reached);
+  await chrome.inWorker(`chrome.permissions.remove({ origins: ["${first.origin}/*"] })`);
+
+  expect(await pending).toEqual({ kind: "failed" });
+  expect(await connection.request(first.origin, "/api/held")).toEqual({ kind: "originDenied" });
+  await first.run(hold.release);
+  expect(await requestsAt(first, "held")).toBe(1);
+  await until("a note about the lost release", () => connection.notes()[1]);
+  expect(connection.notes()).toEqual([{ origin: first.origin, granted: true }, { origin: first.origin, granted: false }]);
+}));
+
+test("keeps a request to its document over a navigation, a reload and the page cache", withChrome(async (world) => {
+  const { chrome, first, second } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  const documentOf = async () => {
+    const answer = await connection.request(first.origin, "/api/conversations", { send: false });
+    if (answer.kind !== "ready") throw new Error(`The probe ended as ${answer.kind}.`);
+    return answer.document;
+  };
+
+  const cached = await documentOf();
+  await page.goTo(`${first.origin}/next`);
+  expect(await connection.request(first.origin, "/api/conversations", { document: cached })).toEqual({ kind: "documentGone" });
+
+  const reloaded = await documentOf();
+  await page.reload();
+  expect(await connection.request(first.origin, "/api/conversations", { document: reloaded })).toEqual({ kind: "documentGone" });
+
+  const left = await documentOf();
+  await page.goTo(`${second.origin}/home`);
+  for (const url of ["/api/conversations", `${first.origin}/api/conversations`]) expect(await connection.request(first.origin, url, { document: left })).toEqual({ kind: "originDenied" });
+  expect([await requestsAt(first, "conversations"), await requestsAt(second, "conversations")]).toEqual([0, 0]);
+}));
+
+test("opens its own tab when the only tab at the origin shows an error or a sandboxed page", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  for (const [address, tabs] of [["/sandboxed", 2], ["/reset", 2]] as const) {
+    await page.call("Page.navigate", { url: `${first.origin}${address}` });
+    await until(`settled page at ${address}`, async () => ((await chrome.inWorker(`chrome.tabs.query({ active: true }).then(([tab]) => tab.status === "complete" && tab.url.endsWith("${address}"))`)) === true ? true : undefined));
+    expect(await connection.request(first.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
+    expect(await chrome.inWorker(`chrome.tabs.query({}).then((all) => all.filter((tab) => tab.url?.startsWith("${first.origin}")).length)`)).toBe(tabs);
+  }
+  expect(await requestsAt(first, "conversations")).toBe(2);
+}));
+
+const write = async (connection: Awaited<ReturnType<typeof connected>>, origin: string) => {
+  const composed = await connection.request(origin, "/api/compose?conversation=c-1");
+  if (composed.kind !== "reply") throw new Error(`The compose page ended as ${composed.kind}.`);
+  const { token } = JSON.parse(new TextDecoder().decode(Uint8Array.fromBase64(composed.body))) as { readonly token: string };
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "raw" } },
+    body: new TextEncoder().encode(JSON.stringify({ text: "hello", token })).toBase64(),
+  } as const;
+};
+
+const sendPath = "/api/conversations/c-1/messages";
+
+test("calls a write failed when its page is loaded again after the write reached the site", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  const hold = await first.run(first.site.hold("send", "after"));
+  const pending = connection.request(first.origin, sendPath, await write(connection, first.origin));
+  await first.run(hold.reached);
+  await page.reload();
+  const outcome = await pending;
+  await first.run(hold.release);
+
+  expect(outcome).toEqual({ kind: "failed" });
+  expect(departureOf(outcome)).toBe("mayHaveLeft");
+  expect(await first.run(first.site.count("send"))).toMatchObject({ requests: 1, effects: 1 });
+}));
+
+test("sends the value of a rotating cookie three times and lets none of them out of the page", withChrome(async (world) => {
+  const { chrome, first, second } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  const values = new Set<string>();
+  const keep = async () => values.add(String(await page.evaluate(`document.cookie.match(/csrf=([^;]*)/)[1]`)));
+  await page.evaluate(`void document.body.insertAdjacentHTML("beforeend", '<img name="cookie" alt="">')`);
+  for (let round = 0; round < 3; round += 1) {
+    await page.evaluate(`void document.querySelector("img[name=cookie]")?.remove()`);
+    await keep();
+    await page.evaluate(`void document.body.insertAdjacentHTML("beforeend", '<img name="cookie" alt="">')`);
+    expect(await connection.request(first.origin, sendPath, await write(connection, first.origin))).toMatchObject({ kind: "reply", status: 201 });
+  }
+  expect(values.size).toBe(3);
+  expect(await first.run(first.site.count("send"))).toMatchObject({ requests: 3, effects: 3 });
+  for (const value of values) expect(connection.wire()).not.toContain(value);
+
+  const hidden = await signedIn(world, second.origin);
+  await chrome.release(hidden, second.origin);
+  expect(await connection.request(second.origin, sendPath, await write(connection, second.origin))).toEqual({ kind: "cookieMissing", cookie: "csrf", header: "x-csrf-token" });
+  expect(await requestsAt(second, "send")).toBe(0);
+}));
+
+test("follows no redirect and counts the unpacked bytes of a body", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+
+  for (const address of ["/redirect/302", "/redirect/307"]) expect(await connection.request(first.origin, address)).toEqual({ kind: "redirected" });
+  expect(await first.run(first.site.secondOriginRequests)).toBe(0);
+
+  for (const kind of ["large", "packed"]) {
+    expect(await connection.request(first.origin, `/${kind}/${large}`, { ceiling: large })).toMatchObject({ kind: "reply", body: new Uint8Array(large).fill(1).toBase64() });
+    expect(await connection.request(first.origin, `/${kind}/${large + 1}`, { ceiling: large })).toEqual({ kind: "bodyTooLarge" });
+  }
+}));
+
+test("opens one inactive tab for two requests at once, and none stays on another origin", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  await page.goTo("about:blank").catch(() => undefined);
+  const tabs = async () => (await chrome.targets()).filter(({ type }) => type === "page").length;
+  const before = await tabs();
+
+  const both = await Promise.all([connection.request(first.origin, "/api/conversations"), connection.request(first.origin, "/api/conversations")]);
+  expect(both).toMatchObject([{ kind: "reply", status: 200 }, { kind: "reply", status: 200 }]);
+  expect(await tabs()).toBe(before + 1);
+  expect(await chrome.inWorker("chrome.tabs.query({}).then((all) => all.filter((tab) => tab.url?.startsWith('https:')).map((tab) => tab.active))")).toEqual([false]);
+}));
+
+test("closes its tab when the start page leads to another origin", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await chrome.open(`${first.origin}/home`);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  await page.goTo(`${world.second.origin}/home`);
+  await first.run(first.site.sendSignedOutAway);
+  const before = (await chrome.targets()).filter(({ type }) => type === "page").length;
+
+  expect(await connection.request(first.origin, "/home")).toEqual({ kind: "noDocument" });
+  await until("the closed tab", async () => ((await chrome.targets()).filter(({ type }) => type === "page").length === before ? true : undefined));
+  const landed = await first.run(first.site.secondOriginRequests);
+  expect(await connection.request(first.origin, "/home")).toEqual({ kind: "noDocument" });
+  expect(await first.run(first.site.secondOriginRequests)).toBe(landed);
+}));
+
+test("ends a request in time in a frozen tab and behind an open question, and serves another site meanwhile", withChrome(async (world) => {
+  const { chrome, first, second } = world;
+  const [page, other] = [await signedIn(world, first.origin), await signedIn(world, second.origin)];
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  await chrome.release(other, second.origin);
+  const probed = await connection.request(first.origin, "/api/conversations", { send: false });
+  if (probed.kind !== "ready") throw new Error(`The probe ended as ${probed.kind}.`);
+
+  const stuck = async (expected: ReadonlyArray<string>) => {
+    const began = performance.now();
+    const pending = connection.request(first.origin, "/api/conversations", { document: probed.document, timeLimit: 2_000 });
+    expect(await connection.request(second.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
+    expect(performance.now() - began).toBeLessThan(2_000);
+    expect(expected).toContain((await pending).kind);
+    expect(performance.now() - began).toBeLessThan(4_000);
+  };
+  await page.call("Page.setWebLifecycleState", { state: "frozen" });
+  await stuck(["expired", "timeout"]);
+  await page.call("Page.setWebLifecycleState", { state: "active" });
+  await Bun.sleep(1_000);
+  expect(await requestsAt(first, "conversations")).toBe(0);
+
+  await page.call("Page.enable");
+  await page.evaluate(`void setTimeout(() => alert("question"), 0)`);
+  await Bun.sleep(500);
+  await stuck(["expired", "timeout"]);
+  await page.call("Page.handleJavaScriptDialog", { accept: true });
+  await Bun.sleep(1_000);
+  expect(await requestsAt(first, "conversations")).toBe(0);
+}));
+
+test("releases nothing by a grant for all sites, and tells each release once when Chrome's switch goes off and on", withChrome(async (world) => {
+  const { chrome, first, second } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+
+  const settings = await chrome.open(`chrome://extensions/?id=${chrome.extension}`);
+  const access = (state: string) => settings.evaluate(`chrome.developerPrivate.updateExtensionConfiguration({ extensionId: "${chrome.extension}", hostAccess: "${state}" })`, { userGesture: true });
+  await access("ON_SPECIFIC_SITES");
+  await until("the note of the switch", () => connection.notes()[1]);
+  await access("ON_ALL_SITES");
+  await until("the note of the switch back", () => connection.notes()[2]);
+  await Bun.sleep(500);
+  expect(connection.notes()).toEqual([true, false, true].map((granted) => ({ origin: first.origin, granted })));
+
+  const other = await signedIn(world, second.origin);
+  const popup = await chrome.popup(other);
+  await chrome.accepted("https://*/*", () => popup.evaluate(`void chrome.permissions.request({ origins: ["https://*/*"] })`, { userGesture: true }));
+  expect(await connection.request(second.origin, "/api/conversations")).toEqual({ kind: "originDenied" });
+  expect(await requestsAt(second, "conversations")).toBe(0);
+  await popup.close();
+
+  const wide = await chrome.popup(other);
+  expect(await wide.line()).toEndWith(`Chrome allows all sites, and ${second.origin} still has to be released here.`);
+  await wide.evaluate(`document.querySelector("#grant").click()`, { userGesture: true });
+  await until("the release without a question", async () => ((await wide.line()).endsWith(`${second.origin} is released.`) ? true : undefined));
+  expect(await connection.request(second.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
+}));
+
+test("answers with the other outcomes of the page", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  const ask = (url: string, extra: Parameters<typeof connection.request>[2] = {}) => connection.request(first.origin, url, extra);
+
+  expect(await ask("/bytes")).toMatchObject({ kind: "reply", body: Uint8Array.from({ length: 256 }, (_, byte) => byte).toBase64() });
+  const sent = await requestsAt(first, "conversations");
+  expect(await ask("/api/conversations", { send: false })).toMatchObject({ kind: "ready" });
+  expect(await ask("/api/conversations", { headers: { host: "other.test" } })).toEqual({ kind: "headerRefused", header: "host" });
+  expect(await ask("/api/conversations", { headers: { "x-lines": "one\ntwo" } })).toEqual({ kind: "headerRefused", header: "x-lines" });
+  expect(await ask("/api/conversations", { cookieHeaders: { "x-csrf-token": { cookie: "absent", transform: "raw" } } })).toEqual({ kind: "cookieMissing", cookie: "absent", header: "x-csrf-token" });
+  expect(await ask("/api/conversations", { notAfter: Date.now() - 1 })).toEqual({ kind: "expired" });
+  expect(await ask("https://127.0.0.1/api/conversations")).toEqual({ kind: "originDenied" });
+  expect(await requestsAt(first, "conversations")).toBe(sent);
+
+  const hold = await first.run(first.site.hold("held", "before"));
+  expect(await ask("/api/held", { timeLimit: 1_500 })).toEqual({ kind: "timeout" });
+  await first.run(hold.release);
+
+  await page.goTo(`${first.origin}/strict`);
+  expect(await ask("/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
+  expect(await page.evaluate("typeof globalThis.chrome?.runtime?.connect")).toBe("undefined");
+}));
+
+test("checks the current document and the address in the page itself", withChrome(async ({ chrome, first, second }) => {
+  const page = await chrome.open(`${second.origin}/home`);
+  const inPage = await page.isolated();
+  const ask = (asked: object) =>
+    inPage(`new Promise((resolve) => {
+      const listened = { addListener: () => undefined };
+      globalThis.chrome = { runtime: { connect: () => ({ onDisconnect: listened, onMessage: { addListener: (take) => setTimeout(take, 0, ${JSON.stringify(asked)}) }, postMessage: resolve }) } };
+      (${endpoint.toString()})("token");
+    })`);
+  const asked = { method: "GET", headers: {}, cookieHeaders: {}, ceiling: 100_000, send: true, deadline: Date.now() + 60_000 };
+
+  for (const url of ["/api/conversations", `${first.origin}/api/conversations`, `${second.origin}/api/conversations`]) expect(await ask({ ...asked, origin: first.origin, url })).toEqual({ kind: "originDenied" });
+  expect(await ask({ ...asked, origin: second.origin, url: `${first.origin}/api/conversations` })).toEqual({ kind: "originDenied" });
+  expect(await ask({ ...asked, origin: second.origin, url: "/api/conversations", deadline: Date.now() - 1 })).toEqual({ kind: "expired" });
+  expect([await requestsAt(first, "conversations"), await requestsAt(second, "conversations")]).toEqual([0, 0]);
+  expect(await ask({ ...asked, origin: second.origin, url: "/api/conversations" })).toMatchObject({ kind: "reply", status: 401 });
+}));

@@ -6,6 +6,7 @@ import { text } from "node:stream/consumers";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import { Clock, Context, Data, Duration, Effect, Exit, FiberSet, Layer, Option, Schema, Scope, Stream } from "effect";
 import { Cookies, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { selfSigned } from "./certificate.ts";
 import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
 import type { Ports } from "./ports.ts";
@@ -63,6 +64,12 @@ export interface CsrfOptions {
 export interface SiteOptions {
   readonly ports?: Ports;
   readonly csrf?: CsrfOptions;
+  readonly https?: boolean;
+}
+
+export interface Secure {
+  readonly origin: string;
+  readonly pin: string;
 }
 
 export class PortHeld extends Data.TaggedError("PortHeld")<{ readonly port: number }> {}
@@ -73,6 +80,7 @@ export class FixtureSite extends Context.Service<
     readonly origin: string;
     readonly secondOrigin: string;
     readonly transportOrigin: string;
+    readonly secure: Secure | undefined;
     readonly count: (operation: Operation) => Effect.Effect<Counts>;
     readonly requestsAt: (server: OriginName, operation: Operation) => Effect.Effect<number>;
     readonly requestsOf: (account: AccountId) => Effect.Effect<number>;
@@ -303,6 +311,17 @@ const batched = (state: State, body: string) => {
 const largest = 8 * 1024 * 1024 + 1;
 
 const large = (bytes: number | undefined) => (bytes === undefined ? failure(400, "invalid-size") : HttpServerResponse.text("\u0001".repeat(bytes), { headers: uncached }));
+
+const packed = (bytes: number | undefined) =>
+  bytes === undefined
+    ? failure(400, "invalid-size")
+    : HttpServerResponse.raw(new globalThis.Response(Bun.gzipSync("\u0001".repeat(bytes)), { headers: { ...uncached, "content-type": "text/plain", "content-encoding": "gzip" } }));
+
+const everyByte = () => HttpServerResponse.uint8Array(Uint8Array.from({ length: 256 }, (_, byte) => byte), { headers: uncached });
+
+const strictPage = document("Strict", "<h1>Strict</h1>").pipe(HttpServerResponse.setHeader("content-security-policy", "default-src 'none'; connect-src 'none'"));
+
+const sandboxedPage = document("Sandboxed", "<h1>Sandboxed</h1>").pipe(HttpServerResponse.setHeader("content-security-policy", "sandbox"));
 
 const seen = (state: State, cookies: CookieJar) =>
   Effect.flatMap(state.session(cookies[sessionCookie]), (session) => Effect.as(Option.isSome(session) ? state.request("seen") : Effect.void, HttpServerResponse.empty({ status: 204 })));
@@ -557,6 +576,10 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOut
     ),
     HttpRouter.route("POST", "/api/batch", counted(state, "batch", (request) => Effect.flatMap(bodyOf(request), (body) => batched(state, body)))),
     HttpRouter.route("*", "/large/:bytes", counted(state, "large", () => Effect.map(pathParam("bytes"), (bytes) => large(count(bytes, 0, largest))))),
+    HttpRouter.route("GET", "/packed/:bytes", counted(state, "large", () => Effect.map(pathParam("bytes"), (bytes) => packed(count(bytes, 0, largest))))),
+    HttpRouter.route("GET", "/bytes", counted(state, "large", () => Effect.sync(everyByte))),
+    HttpRouter.route("GET", "/sandboxed", counted(state, "page", () => Effect.succeed(sandboxedPage))),
+    HttpRouter.route("GET", "/strict", counted(state, "page", () => Effect.succeed(strictPage))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
     HttpRouter.route(
       "GET",
@@ -758,6 +781,8 @@ const portOf = (origin: string) => Number(new URL(origin).port);
 
 const bunServer = (port: number) => BunHttpServer.layer({ hostname, port, disablePreemptiveShutdown: true });
 
+const secureServer = ({ key, cert }: { readonly key: string; readonly cert: string }) => BunHttpServer.layer({ hostname, port: 0, tls: { key, cert }, disablePreemptiveShutdown: true });
+
 const serveOn = <E, R>(app: Layer.Layer<never, E, R>, server: ReturnType<typeof BunHttpServer.layer>) =>
   Layer.build(HttpRouter.serve(app, quiet).pipe(Layer.provideMerge(server))).pipe(Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)));
 
@@ -784,12 +809,19 @@ export const make = (options: SiteOptions = {}) =>
         const origins = yield* Effect.all({ origin: serveOn(routes(state, csrf, secondOrigin, () => signedOutLeaves), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, { feed, gateway, secondOrigin }, at.transport) }).pipe(Scope.provide(open));
         return { ...origins, stop: Scope.close(open, Exit.void) };
       });
+    const serveSecure = Effect.gen(function* () {
+      const certificate = selfSigned();
+      const address = yield* serveOn(routes(state, csrf, secondOrigin, () => signedOutLeaves), secureServer(certificate));
+      return { origin: `https://${new URL(address).host}`, pin: certificate.pin };
+    });
+    const secure = options.https === true ? yield* serveSecure : undefined;
     let served = yield* servedAt(ports);
     const { origin, transportOrigin } = served;
     return FixtureSite.of({
       origin,
       secondOrigin,
       transportOrigin,
+      secure,
       count: state.count,
       requestsAt: state.requestsAt,
       requestsOf: (account) => Effect.sync(() => recognized.get(account) ?? 0),
