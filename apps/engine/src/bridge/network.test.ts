@@ -71,6 +71,17 @@ describe("the network of a bridge", () => {
     expect({ status: (await network().fetch(`${home}/from`, { redirect: "manual" })).status, sent: seen.length }).toEqual({ status: 302, sent: 1 });
   });
 
+  test("refuses each redirect when the bridge wants none", async () => {
+    answer = redirectTo("/to", 307);
+    expect(await refusalOf(() => network().fetch(`${home}/from`, { method: "POST", body: "text", redirect: "error" }))).toContain("TypeError");
+    expect(seen.map(({ path }) => path)).toEqual(["/from"]);
+  });
+
+  test("follows no address of an answer that is no redirect", async () => {
+    answer = redirectTo("/to", 300);
+    expect({ status: (await network().fetch(`${home}/from`)).status, sent: seen.length }).toEqual({ status: 300, sent: 1 });
+  });
+
   test("ends a circle of redirects", async () => {
     answer = redirectTo("/from");
     expect({ status: (await network().fetch(`${home}/from`)).status, sent: seen.length }).toEqual({ status: 302, sent: 21 });

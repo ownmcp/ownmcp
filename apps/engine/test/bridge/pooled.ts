@@ -44,7 +44,7 @@ export const pooled = async (options: Partial<PoolOptions> = {}, change: (accoun
         program: programWith({ bridge: "probe", mark, starts, ...entry }),
         admits: (id) => id === bridge,
         restartMillis: 20,
-        accountOf: (account) => Effect.succeed(change({ bridge, route: RouteId.make("r"), folders: { directory: directoryOf(account), assets: folder }, keeper: keeperOf(account).keeper })),
+        accountOf: (account) => Effect.sync(() => change({ bridge, route: RouteId.make("r"), folders: { directory: directoryOf(account), assets: folder }, keeper: keeperOf(account).keeper })),
         ...options,
       }),
       scope,

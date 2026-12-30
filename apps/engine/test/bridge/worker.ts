@@ -59,7 +59,7 @@ export const placeOf = async (packages: readonly [Package, ...Package[]], option
 
 export const opened = async (options: WorkerOptions) => {
   const scope = Scope.makeUnsafe();
-  const result = await Effect.runPromise(Effect.match(Scope.provide(startWorker(options), scope), { onSuccess: (worker): RunningWorker | string => worker, onFailure: ({ reason }) => reason }));
+  const result = await Effect.runPromise(Effect.match(Scope.provide(Effect.tap(startWorker(options), ({ ready }) => ready), scope), { onSuccess: (worker): RunningWorker | string => worker, onFailure: ({ reason }) => reason }));
   const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
   return { result, close };
 };
