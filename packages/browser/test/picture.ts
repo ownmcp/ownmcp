@@ -219,6 +219,7 @@ const hiddenTexts = new Set([
   "afterName",
   "firstLetter",
   "before",
+  "columnsInOneText",
   "splitByLineBreak",
   "svgCut",
   "svgAxis",
@@ -243,11 +244,10 @@ const hiddenTexts = new Set([
 
 const refusals = {
   columns: "place",
-  columnsInOneText: "place",
   columnsScrolled: "place",
   columnsBefore: "place",
   nameNotDrawn: "name",
-  nestedNames: "size",
+  longNames: "size",
   detailsFilter: "filter",
   detailsReflection: "reflection",
   detailsPicture: "reflection",
@@ -257,6 +257,7 @@ const refusals = {
   reflection: "reflection",
   filterInShadow: "filter",
   filterAroundFrame: "filter",
+  filterAroundFrameAbove: "filter",
   filteredField: "filter",
   reflectedPicture: "reflection",
   backdrop: "backdrop",

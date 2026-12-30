@@ -60,6 +60,7 @@ const text = {
   editableName: `<div contenteditable><button><div>Bearer</div><div class="r">correcthorse</div></button></div>`,
   inertName: `<div inert><button><div>Bearer</div><div class="r">correcthorse</div></button></div>`,
   before: `<style>.q::before { content: attr(data-half) }</style><p class="r q" data-half="${half}">${rest}</p>`,
+  columnsInOneText: `<div class="r" style="columns:4 200px;column-fill:auto;height:30px;width:1000px;overflow-wrap:anywhere">${pictureSecret.repeat(3)}</div>`,
   splitByLineBreak: `<p class="r" style="white-space:pre">${half}\n${rest}</p>`,
   splitInParagraph: `<p class="r"><span>4f9a2b</span><span>7c1e8d</span></p>`,
   svgCut: `<div style="margin-left:-300px"><svg width="700" height="250" viewBox="0 0 2800 1000">${label(700, 500, 130)}</svg></div>`,
@@ -166,11 +167,10 @@ const nested = (levels: number, count: number) =>
 
 const refused = {
   columns: `<div style="columns:3;width:900px"><p>${words(70)}${secret} ${words(50)}</p></div>`,
-  columnsInOneText: `<div class="r" style="columns:4 200px;column-fill:auto;height:30px;width:1000px;overflow-wrap:anywhere">${pictureSecret.repeat(3)}</div>`,
   columnsScrolled: `<div id="scrolled" style="width:400px;overflow:auto"><div style="columns:3;width:1400px"><p>${words(120)}${secret} ${words(20)}</p></div></div><script>document.querySelector("#scrolled").scrollLeft = 900</script>`,
   columnsBefore: `<style>.q::before { content: "${pictureSecret}" }</style><div style="columns:3;width:900px"><p>${words(70)}<i class="r q"></i> ${words(50)}</p></div>`,
   nameNotDrawn: `<button aria-label="Password: correcthorse">Copy</button>`,
-  nestedNames: nested(400, 4000),
+  longNames: `<div id="names"></div><script>for (let index = 0; index < 40; index += 1) { const button = document.createElement("button"); button.textContent = index + " word".repeat(6000); document.querySelector("#names").append(button) }</script>`,
   detailsFilter: `<style>details::details-content { filter: drop-shadow(0 60px 0 red) }</style><details open><summary>words</summary>${secret}</details>`,
   detailsPicture: `<style>details::details-content { -webkit-box-reflect: below 20px }</style><details open style="width:300px"><summary>words</summary><img src="${large}" alt=""></details>`,
   detailsReflection: `<style>details::details-content { -webkit-box-reflect: below 20px }</style><details open style="width:300px"><summary>words</summary>${secret}</details>`,
@@ -180,6 +180,7 @@ const refused = {
   reflection: `<div style="-webkit-box-reflect:below 20px;width:300px">${secret}</div>`,
   filterInShadow: `<div id="host">${secret}</div><script>document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = '<div style="filter:drop-shadow(0 60px 0 red)"><slot></slot></div>'</script>`,
   filterAroundFrame: `<div style="filter:drop-shadow(0 180px 0 red)"><iframe style="border:0;height:60px" srcdoc="<b style='color:red'>${pictureSecret}</b>"></iframe></div>`,
+  filterAroundFrameAbove: `<div style="position:absolute;top:-200px;filter:drop-shadow(0 260px 0 red)"><iframe style="border:0;height:60px" srcdoc="<b style='color:red'>${pictureSecret}</b>"></iframe></div>`,
   filteredField: `<div style="filter:drop-shadow(0 60px 0 red)"><input ${typed} name="password"></div>`,
   reflectedPicture: `<div style="-webkit-box-reflect:below 10px;width:300px"><img src="${large}" alt=""></div>`,
   backdrop: `<svg width="0" height="0"><filter id="moved" x="0" y="0" width="1" height="1"><feOffset dy="60"/></filter></svg><div style="position:fixed;inset:0 0 auto 0;height:200px;backdrop-filter:url(#moved)"></div>${secret}`,
