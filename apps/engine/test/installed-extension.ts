@@ -214,7 +214,7 @@ const foreignCase = async (target: Target) => {
 
 const folderCase = async (target: Target, setup: string) => {
   await target.install();
-  const folder = "C:\\OwnMCP second";
+  const folder = "C:\\OwnMCP-second";
   await row("extension: an installation into a second folder names the program there, and its removal takes the registration along", async () => {
     const installed = await run([setup, "/S", `/D=${folder}`], { timeoutMs: long });
     const found = await registered();
@@ -323,7 +323,7 @@ await script(async () => {
   if (process.platform === "darwin") fs.mkdirSync(ownPlace, { recursive: true });
   writeExtension(extensionFolder);
   onFinish(async () => {
-    await target.remove();
+    if (fs.existsSync(target.shell)) await target.remove();
   });
   const { setup, update } = target;
   if (setup !== undefined) {
