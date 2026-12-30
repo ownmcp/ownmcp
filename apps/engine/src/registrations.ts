@@ -39,9 +39,8 @@ const unheld = (registration: Registration): CurrentGrant => ({ grant: closedGra
 const make = (issuer: Issuer, gate: AuthorityGate): Effect.Effect<Registrations, never, Scope.Scope> => {
   const known = <A>(registration: Registration, found: Option.Option<A>) => Option.match(found, { onNone: () => Effect.fail(unknownPrincipal(tailscale(registration))), onSome: Effect.succeed });
   const grantIn = ({ fenced, rights }: Registered) => Option.fromUndefinedOr(fenced ? undefined : rights?.grant);
-  const currentOf = (registration: Registration, held: Option.Option<Registered>) =>
-    Option.getOrElse(Option.flatMap(held, (entry) => Option.map(grantIn(entry), (grant): CurrentGrant => ({ grant, generation: entry.grantGeneration }))), () => unheld(registration));
-  const current: Registrations["current"] = (registration) => Effect.sync(() => currentOf(registration, issuer.held(registration)));
+  const grantOf = (registration: Registration, held: Option.Option<Registered>) => Option.getOrElse(Option.flatMap(held, grantIn), () => closedGrant(tailscale(registration)));
+  const currentIn = (held: Registered) => (held.family === undefined ? Option.none() : Option.map(grantIn(held), (grant): CurrentGrant => ({ grant, generation: held.grantGeneration })));
   const turns = new Map<string, Turn>();
   const turnOf = ({ clientId }: Registration) => {
     const turn = turns.get(clientId) ?? idleTurn();
@@ -67,9 +66,9 @@ const make = (issuer: Issuer, gate: AuthorityGate): Effect.Effect<Registrations,
         return { open, during: (refused) => during(turn, open, refused) };
       }),
     note: (registration, event) => Effect.ignore(issuer.note(registration, event)),
-    current,
-    grant: (registration) => Effect.map(current(registration), ({ grant }) => grant),
-    grants: (registration) => Stream.map(issuer.changes(registration), (held) => currentOf(registration, held).grant).pipe(Stream.changes),
+    current: (registration) => Effect.sync(() => Option.getOrElse(Option.flatMap(issuer.held(registration), currentIn), () => unheld(registration))),
+    grant: (registration) => Effect.sync(() => grantOf(registration, issuer.held(registration))),
+    grants: (registration) => Stream.map(issuer.changes(registration), (held) => grantOf(registration, held)).pipe(Stream.changes),
     access: (registration) => answered(registration, issuer.find(registration), accessIn),
     save: (registration, request, inventory) => gate.changing(answered(registration, issuer.regrant(registration, (saved) => regrantOf(saved, request, inventory)), accessIn)),
     setDesktopControl: (registration, desktopControl) => (desktopControl ? Effect.fail(desktopControlRefused) : answered(registration, issuer.turn(registration, { desktopControl }), entryOf)),

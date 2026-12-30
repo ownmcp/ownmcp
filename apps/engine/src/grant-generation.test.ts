@@ -10,7 +10,7 @@ import { scratch } from "../test/harness.ts";
 import type { FixtureOptions } from "../test/platform-engine.ts";
 import { absentShell } from "../test/stand-in-registry.ts";
 import { closeRoutes, registrations as clients } from "../test/tailscale-route/harness.ts";
-import { binding, issuerAt } from "../test/tailscale-route/issuer.ts";
+import { binding, issuedBy, issuerAt, secrets } from "../test/tailscale-route/issuer.ts";
 import { layerActionsFor } from "./actions.ts";
 import { type CurrentGrant, GrantAuthority, isSame, makeGrantAuthority } from "./grant-generation.ts";
 import { closedGrant, freshGrant, layerProfiles, owner, Profiles, stdio, tailscale } from "./profiles.ts";
@@ -102,6 +102,30 @@ test("an unknown profile and a registration that is unknown, removed, ended by a
   answers["ended"] = await none(registered);
   const absent = { isClosed: true, same: false };
   expect(answers).toEqual({ profile: absent, unknown: absent, removed: absent, unread: absent, ended: absent });
+});
+
+test("a registration whose sign-in ended has the closed grant without a number, its kept grant is shown and changed meanwhile, and the next sign-in brings it back under a higher number", async () => {
+  const { seen, run, issuer, exchange } = await engineAt();
+  const excepted = (level: "none" | "read"): Grant => ({ ...freshGrant(registered), entries: [{ kind: "account", account: "a", integration: "site", level, exceptions: ["site_send"] }] });
+  const saved = (grant: Grant) => run(issuer.regrant(clients.A, () => Effect.succeed(grant)));
+  const read = () => seen(Effect.all({ current: currentOf(registered), access: Effect.flatMap(Registrations, ({ access }) => Effect.map(access(clients.A), ({ grant }) => grant)) }));
+  await saved(excepted("read"));
+  const before = await read();
+  await run(issuer.close(clients.A));
+  const ended = await read();
+  await saved(excepted("none"));
+  const changed = await read();
+  issuedBy(await run(issuer.start(exchange("A", { ...secrets("A", 1), generation: 2, code: "secret-code-again" }))));
+  const again = await read();
+  const number = before.current.generation ?? 0;
+  const none = { grant: closedGrant(registered), generation: undefined };
+  const reads: ReadonlyArray<{ readonly current: { readonly grant: Grant; readonly generation: number | undefined }; readonly access: Grant }> = [before, ended, changed, again];
+  expect(reads).toEqual([
+    { current: { grant: excepted("read"), generation: number }, access: excepted("read") },
+    { current: none, access: excepted("read") },
+    { current: none, access: excepted("none") },
+    { current: { grant: excepted("none"), generation: number + 2 }, access: excepted("none") },
+  ]);
 });
 
 test.each([["a profile", work], ["a registration", registered]] as const)("each of 200 reads of %s gives a grant with its own number while the grant changes without a pause", async (_, principal) => {
