@@ -5,7 +5,7 @@ import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
 import type { Step } from "@ownmcp.dev/core/account";
 import { Context, Duration, Effect, Latch, Layer } from "effect";
-import { holdsAny, type ShownFiles } from "./account-erasers.ts";
+import type { ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects } from "./connect.ts";
 import { DeviceStores, FenceStore } from "./platform.ts";
@@ -50,7 +50,7 @@ export const layerAccountData = Layer.effect(AccountData)(
     const opening = Effect.raceFirst(fence.opened, Effect.forever(Effect.andThen(Effect.sleep(every), Effect.exit(stores.resume))));
     yield* Effect.forkScoped(Effect.andThen(Effect.andThen(opening, held.open), Effect.forever(round)));
     const isKept = (account: string) => Effect.map(registry.known, (rows) => rows.some((row) => row.account === account && isConnected(row)));
-    const isStaying = (account: string) => Effect.map(stores.filesOf(account), (files) => files.choice === "keep" && holdsAny(files));
+    const isStaying = (account: string) => Effect.map(stores.filesOf(account), ({ choice }) => choice === "keep");
     const erased = (account: string, classes: ReadonlyArray<DataClass>, permitted: Effect.Effect<void, CatalogError>, choice: FilesChoice | undefined) =>
       saved.inSettledTurn(
         account,

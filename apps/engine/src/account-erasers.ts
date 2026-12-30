@@ -67,7 +67,7 @@ export type FileStore = Pick<Files, "erase" | "abandon" | "survey" | "tidy">;
 
 export type ShownFiles = Survey & Pick<AccountFiles, "choice" | "deletion">;
 
-export const holdsAny = ({ files, others }: Survey) => files > 0 || others !== "none";
+const holdsAny = ({ files, others }: Survey) => files > 0 || others !== "none";
 
 const choiceIn = (requested: ReadonlyArray<string>): FilesChoice | null => {
   if (requested.includes(keptClass)) return "keep";

@@ -1500,8 +1500,115 @@ describe("the folder of an account that is deleted with its files", () => {
     const odd = Buffer.concat([Buffer.from(`${folder}/trip/f`), Buffer.from([0xfc]), Buffer.from("r")]);
     mkdirSync(odd);
     for (const file of [Buffer.concat([odd, Buffer.from("/mine.txt")]), Buffer.concat([Buffer.from(`${folder}/`), Buffer.from([0xff, 0xfe])])]) writeFileSync(file, "mine");
+    const outside = scratch();
+    writeFileSync(path.join(outside, "stays.txt"), "stays");
+    symlinkSync(outside, Buffer.concat([odd, Buffer.from("/link")]));
     const observed = await using(root, ({ files }) => Effect.all({ before: files.survey("a"), removed: files.erase("a"), after: files.survey("a") }));
-    expect({ others: observed.before.others, removed: observed.removed, after: observed.after, left: readdirSync(folder) }).toMatchObject({ others: "some", removed: 7, after: { files: 0, others: "none" }, left: [] });
+    expect({ others: observed.before.others, removed: observed.removed, after: observed.after, left: readdirSync(folder), outside: readdirSync(outside) }).toMatchObject({ others: "some", removed: 8, after: { files: 0, others: "none" }, left: [], outside: ["stays.txt"] });
+  });
+
+  test.skipIf(process.platform !== "linux")("holds something while its only file has a name that is no UTF-8", async () => {
+    const root = scratch();
+    mkdirSync(accountFolder(root), { recursive: true });
+    writeFileSync(Buffer.concat([Buffer.from(`${accountFolder(root)}/`), Buffer.from([0xff, 0xfe])]), "mine");
+    expect(await using(root, ({ files }) => files.survey("a"))).toMatchObject({ files: 0, others: "some" });
+  });
+
+  test.each([
+    ["was made again", true],
+    ["was missing at the start", false],
+  ])("is no obstacle when it was never made and the folder for all files %s", async (_, isThere) => {
+    const root = scratch();
+    const { media } = mirrorLayout(root);
+    if (isThere) mkdirSync(media, { recursive: true });
+    const removed = await using(root, ({ files }) => {
+      if (isThere) renameSync(media, `${media}-before`);
+      mkdirSync(media, { recursive: true });
+      return files.erase("a");
+    });
+    expect(removed).toBe(0);
+  });
+
+  test("is held while an older copy lies in the place of the disk, and goes once the disk is back", async () => {
+    const { root, folder } = await filled();
+    const { media } = mirrorLayout(root);
+    const before = placed(root).names;
+    const observed = await using(root, ({ files, fence }) =>
+      Effect.gen(function* () {
+        renameSync(media, `${media}-away`);
+        cpSync(`${media}-away`, media, { recursive: true });
+        const error = yield* Effect.flip(files.erase("a"));
+        const copy = placed(root).names;
+        rmSync(media, { recursive: true });
+        renameSync(`${media}-away`, media);
+        const back = placed(root).names;
+        const records = (yield* fence.files).length;
+        return { error, copy, back, records, removed: yield* files.erase("a"), left: readdirSync(folder) };
+      }),
+    );
+    expect(observed).toMatchObject({ error: { _tag: "FilesHeld", open: { _tag: "Folder", folder } }, copy: before, back: before, records: 2, removed: 5, left: [] });
+  });
+
+  test("goes after its disk came back with another device number", async () => {
+    const { root, folder } = await filled();
+    let shift = 0n;
+    const lstat: typeof nodeHost.lstat = (file) => {
+      const stats = nodeHost.lstat(file);
+      return Object.assign(stats, { dev: stats.dev + shift });
+    };
+    const removed = await using(
+      root,
+      ({ files }) => {
+        shift = 1n;
+        return files.erase("a");
+      },
+      { host: { lstat } },
+    );
+    expect({ removed, left: readdirSync(folder) }).toEqual({ removed: 5, left: [] });
+  });
+
+  test("is held when the disk comes back right after the look that missed it, without a record", async () => {
+    const root = scratch();
+    const { media } = mirrorLayout(root);
+    mkdirSync(accountFolder(root), { recursive: true });
+    writeFileSync(path.join(accountFolder(root), "mine.txt"), "mine");
+    const folder = realpathSync(accountFolder(root));
+    let isAway = false;
+    const lstat: typeof nodeHost.lstat = (file) => {
+      try {
+        return nodeHost.lstat(file);
+      } finally {
+        if (isAway && file === folder) {
+          isAway = false;
+          rmSync(media, { recursive: true });
+          renameSync(`${media}-away`, media);
+        }
+      }
+    };
+    const observed = await using(
+      root,
+      ({ files }) =>
+        Effect.gen(function* () {
+          renameSync(media, `${media}-away`);
+          mkdirSync(media);
+          isAway = true;
+          const error = yield* Effect.flip(files.erase("a"));
+          return { error, left: readdirSync(folder), removed: yield* files.erase("a") };
+        }),
+      { host: { lstat } },
+    );
+    expect(observed).toMatchObject({ error: { _tag: "FilesHeld" }, left: ["mine.txt"], removed: 1 });
+  });
+
+  test("is held when an empty folder of another disk is in its place after the last removal", async () => {
+    const { root } = await filled();
+    const inside = realpathSync(accountFolder(root));
+    const lstat: typeof nodeHost.lstat = (file) => {
+      const stats = nodeHost.lstat(file);
+      return file === inside && readdirSync(inside).length === 0 ? Object.assign(stats, { dev: stats.dev + 1n }) : stats;
+    };
+    const observed = await using(root, ({ files, fence }) => Effect.all({ error: Effect.flip(files.erase("a")), records: Effect.map(fence.files, ({ length }) => length) }), { host: { lstat } });
+    expect(observed).toMatchObject({ error: { _tag: "FilesHeld" }, records: 2 });
   });
 
   test("is no obstacle when it was never made", async () => {
