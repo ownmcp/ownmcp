@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Executor } from "@ownmcp/core/executor";
 import { Effect } from "effect";
@@ -11,7 +12,7 @@ afterEach(() => {
 });
 
 test("a provider finds no service of the engine in its context", async () => {
-  const root = mkdtempSync(path.join("/tmp", "ownmcp-context-"));
+  const root = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-context-"));
   roots.push(root);
   const site = fixtureSite();
   const seen: Array<{ readonly call: string; readonly keys: ReadonlyArray<string> }> = [];
@@ -43,7 +44,7 @@ test("a provider finds no service of the engine in its context", async () => {
 }, 60_000);
 
 test.each(["a read", "the lease"] as const)("20 errors of %s in one call give 10 lines and the notice", async (place) => {
-  const root = mkdtempSync(path.join("/tmp", "ownmcp-context-"));
+  const root = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-context-"));
   roots.push(root);
   const site = fixtureSite();
   const noisy = Effect.forEach(Array.from({ length: 20 }), (_, at) => Effect.logError(`noisy ${at}`), { discard: true });
