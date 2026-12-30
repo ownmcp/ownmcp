@@ -237,6 +237,18 @@ describe("the stored choice", () => {
     });
   });
 
+  test("keep is not taken back while the folder is empty, and a file that the person adds later stays", async () => {
+    const { root, account, folder } = await accountsAt("files-keep-empty");
+    const release = holdMirror(root, account);
+    const world = await disconnectedAt(root, account, { retry });
+    await world.call("account delete", { account, files: "keep" });
+    const later = await world.call("account delete", { account, files: "delete" });
+    placeIn(root, account, persons);
+    release();
+    const gone = await isGone(world, account);
+    expect({ later, gone, files: contentIn(folder) }).toEqual({ later: refusedAt("/files"), gone: true, files: persons });
+  });
+
   test("delete waits while the folder is away, names it in the answer and after a restart, and ends once the folder is back, with no file left", async () => {
     const { root, account, folder, away } = await accountsAt("files-away", { saved: own, placed: persons });
     const world = await disconnectedAt(root, account);
