@@ -13,7 +13,7 @@ import { removeOnceReleased } from "./removal.ts";
 import { attempt, attemptIn, type Case, folders, startsWithout, watchedMs } from "./sign-in-attempt.ts";
 import type { Person } from "./sign-in-person.ts";
 import type { Event } from "../supervisor.ts";
-import { alive, run, withData, withEnvironment } from "./support.ts";
+import { holders, run, withData, withEnvironment } from "./support.ts";
 
 let directory = "";
 let program: Program;
@@ -468,13 +468,13 @@ describe("what a sign-in leaves behind", () => {
         const { executable } = await run(locate);
         const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "sign-in-child.ts"), executable, data, school.site, school.launch], { stdin: "ignore", stdout: "pipe", stderr: "inherit", env: { ...process.env, TELL_AFTER: "Fetch.fulfillRequest" } });
         const { value } = await child.stdout.getReader().read();
-        const { pid } = JSON.parse(new TextDecoder().decode(value)) as { readonly pid: number };
+        expect(new TextDecoder().decode(value)).toContain("pid");
         child.kill("SIGKILL");
         await child.exited;
-        for (const deadline = Date.now() + 20_000; alive(pid) && Date.now() < deadline; ) await Bun.sleep(100);
         const [folder = "none"] = folders(data);
-        const { root } = signInLayout(data, folder);
-        const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+        const layout = signInLayout(data, folder);
+        for (const deadline = Date.now() + 20_000; (await holders(layout)).length > 0 && Date.now() < deadline; ) await Bun.sleep(100);
+        const files = readdirSync(layout.root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
         const holding = files.filter((entry) => readFileSync(path.join(entry.parentPath, entry.name)).includes(school.id));
         await run(signInWindows(data).clear);
         return { cached: holding.length > 0, left: folders(data) };

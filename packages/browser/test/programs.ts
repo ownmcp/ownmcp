@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { probeScheme } from "../../../fixtures/site/school.ts";
 
@@ -41,8 +42,11 @@ const onWindows = async (directory: string, starts: string): Promise<Program> =>
 
 const launchServices = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister";
 
-const onMac = async (directory: string, starts: string): Promise<Program> => {
-  const app = path.join(directory, `${probeScheme}.app`);
+const onMac = async (starts: string): Promise<Program> => {
+  const applications = path.join(homedir(), "Applications");
+  mkdirSync(applications, { recursive: true });
+  const place = mkdtempSync(path.join(applications, "ownmcp-programs-"));
+  const app = path.join(place, `${probeScheme}.app`);
   const list = path.join(app, "Contents", "Info.plist");
   await ran(["osacompile", "-o", app, "-e", "on open location theLink", "-e", `do shell script "printf '%s\\\\n' " & quoted form of theLink & " >> '${starts}'"`, "-e", "end open location"]);
   await ran(["plutil", "-replace", "CFBundleIdentifier", "-string", `page.invented.${probeScheme}`, list]);
@@ -50,18 +54,22 @@ const onMac = async (directory: string, starts: string): Promise<Program> => {
   await ran(["plutil", "-replace", "LSUIElement", "-bool", "YES", list]);
   await ran(["codesign", "--force", "--deep", "--sign", "-", app]);
   await ran([launchServices, "-f", app]);
-  return {
-    environment: {},
-    starts: startsIn(starts),
-    remove: async () => {
-      await ran([launchServices, "-u", app]);
-      rmSync(app, { recursive: true, force: true });
-    },
+  const remove = async () => {
+    await ran([launchServices, "-u", app]);
+    rmSync(place, { recursive: true, force: true });
   };
+  const startsOf = startsIn(starts);
+  await ran(["open", `${probeScheme}://registered`]);
+  for (const deadline = Date.now() + 30_000; startsOf("registered") === 0; await Bun.sleep(100)) {
+    if (Date.now() < deadline) continue;
+    await remove();
+    throw new Error("macOS never started the invented program");
+  }
+  return { environment: {}, starts: startsOf, remove };
 };
 
 export const registered = (directory: string): Promise<Program> => {
   const starts = path.join(directory, "starts.txt");
   if (process.platform === "win32") return onWindows(directory, starts);
-  return process.platform === "darwin" ? onMac(directory, starts) : onLinux(directory, starts);
+  return process.platform === "darwin" ? onMac(starts) : onLinux(directory, starts);
 };
