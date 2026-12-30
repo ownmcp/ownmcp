@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, constants, copyFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readPreface } from "@ownmcp.dev/protocol/interface";
 import { Effect, Exit, Scope } from "effect";
@@ -51,9 +51,19 @@ const start = (home: string, args: readonly string[] = [origin], program = proce
     child.kill("SIGKILL");
     await child.exited;
   });
+  const [whole, live] = child.stderr.tee();
+  const noticed = async (line: string) => {
+    let seen = "";
+    for await (const text of live.pipeThrough(new TextDecoderStream())) {
+      seen += text;
+      if (seen.includes(line)) return;
+    }
+    throw new Error(`The host ended without the line ${line}`);
+  };
   return {
     child,
-    notices: new Response(child.stderr).text(),
+    notices: new Response(whole).text(),
+    noticed: (line: string) => within(noticed(line), 8_000, line),
     send: async (bytes: Uint8Array) => {
       child.stdin.write(bytes);
       await child.stdin.flush();
@@ -170,7 +180,7 @@ describe("the native host", () => {
     expect({ before, code: await host.gone(3_000) }).toEqual({ before: true, code: 1 });
   });
 
-  test("ends once its program file is gone while it waits, and goes on while it is linked", async () => {
+  test("waits on while it may not connect, ends once its program file is gone, and goes on while it is linked", async () => {
     const program = (label: string) => {
       const file = path.join(scratch(label), path.basename(process.execPath));
       copyFileSync(process.execPath, file, constants.COPYFILE_FICLONE);
@@ -182,11 +192,20 @@ describe("the native host", () => {
     const arriving = engine.next();
     const second = start(home, [origin], linked);
     const link = await arriving;
-    const first = start(scratch("host"), [origin], waiting);
+    const refusing = scratch("host");
+    const target = childTarget(refusing);
+    const refusal = "OwnMCP is out of reach: EndpointUnsafe.\n";
+    if (target.kind === "socket") {
+      mkdirSync(target.directory, { recursive: true });
+      chmodSync(target.directory, 0o755);
+    }
+    const first = start(refusing, [origin], waiting);
+    if (target.kind === "socket") await first.noticed(refusal);
     await Bun.sleep(700);
+    expect(first.lives()).toBe(true);
     renameSync(waiting, `${waiting}.old`);
     renameSync(linked, `${linked}.old`);
-    expect(await first.gone(8_000)).toBe(0);
+    expect({ code: await first.gone(8_000), notices: await first.notices }).toEqual({ code: 0, notices: `${target.kind === "socket" ? refusal : ""}The program file is gone.\n` });
     await second.send(everyByte);
     expect((await within(bytesOf(link.reader(), everyByte.length), 3_000, "The message")).equals(everyByte)).toBe(true);
   }, 20_000);
