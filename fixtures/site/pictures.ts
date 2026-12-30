@@ -19,6 +19,10 @@ const small = drawing(24, 24, "blue");
 
 const squares = "M0 0h9v9h-9zM12 0h5v5h-5zM20 4h5v9h-5zM0 14h7v3h-7zM10 12h6v6h-6zM18 18h7v7h-7zM3 20h9v5h-9z";
 
+const words = (count: number) => "word ".repeat(count);
+
+const label = (x: number, y: number, size: number, more = "") => `<text x="${x}" y="${y}" font-size="${size}" fill="red" ${more}>${pictureSecret}</text>`;
+
 const text = {
   plain: `<p>before ${secret} after</p>`,
   upperCase: `<p class="r" style="text-transform:uppercase">${pictureSecret}</p>`,
@@ -48,7 +52,33 @@ const text = {
   slotAtEnd: `<div class="r" id="host">7c1e8d</div><script>document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = '<button style="color:red"><b>4f9a2b</b><slot></slot></button>'</script>`,
   firstLetter: `<style>p::first-letter { font-weight: bold }</style><p class="r">${pictureNewKey}</p>`,
   closedShadow: `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML = '<b style="color:red">${pictureSecret}</b>'</script>`,
+  closedName: `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML = '<button style="color:aqua"><div>Bearer</div><div style="color:red">correcthorse</div></button>'</script>`,
+  frameName: `<iframe srcdoc="<button style='color:red'><div>Bearer</div><div>correcthorse</div></button>"></iframe>`,
+  nameBehindDialog: `<button><div>Bearer</div><div class="r">correcthorse</div></button><dialog id="open" style="top:300px;color:aqua">words</dialog><script>document.querySelector("#open").showModal()</script>`,
+  fieldInLabel: `<label>Password: <input readonly class="r" value="correcthorse"></label>`,
+  alternativeText: `<p><img class="r" alt="${pictureSecret}" src="/none.png"></p>`,
+  editableName: `<div contenteditable><button><div>Bearer</div><div class="r">correcthorse</div></button></div>`,
+  inertName: `<div inert><button><div>Bearer</div><div class="r">correcthorse</div></button></div>`,
   before: `<style>.q::before { content: attr(data-half) }</style><p class="r q" data-half="${half}">${rest}</p>`,
+  splitByLineBreak: `<p class="r" style="white-space:pre">${half}\n${rest}</p>`,
+  splitInParagraph: `<p class="r"><span>4f9a2b</span><span>7c1e8d</span></p>`,
+  svgCut: `<div style="margin-left:-300px"><svg width="700" height="250" viewBox="0 0 2800 1000">${label(700, 500, 130)}</svg></div>`,
+  svgAxis: `<svg width="400" height="200" viewBox="0 0 800 400" style="overflow:visible;margin:40px">${label(810, 200, 40)}</svg>`,
+  svgGroupScaled: `<svg width="400" height="200" style="overflow:visible;margin:40px"><g transform="scale(.25)">${label(1700, 400, 80)}</g></svg>`,
+  svgTextLength: `<svg width="60" height="60" style="overflow:visible;margin:50px">${label(0, 20, 20, 'textLength="700" lengthAdjust="spacingAndGlyphs"')}</svg>`,
+  svgZoomed: `<svg width="300" height="100" style="overflow:visible;zoom:.5;margin:60px">${label(320, 40, 30)}</svg>`,
+  svgPartly: `<div id="scrolled" style="width:500px;overflow:auto"><svg width="1400" height="200" viewBox="0 0 2800 400">${label(500, 200, 60)}</svg></div><script>document.querySelector("#scrolled").scrollLeft = 430</script>`,
+  svgStroke: `<svg width="60" height="60" style="overflow:visible;margin:80px">${label(80, 40, 40, 'stroke="red" stroke-width="30" stroke-linejoin="round"')}</svg>`,
+  labelledTwo: `<p id="label">Password:</p><p id="named" class="r">correcthorse</p><button aria-labelledby="label named">Copy</button>`,
+  labelledHidden: `<div role="img" aria-labelledby="label named"></div><div aria-hidden="true"><p id="label">Password:</p><p id="named" class="r">correcthorse</p></div>`,
+  labelNotDrawn: `<p id="label" hidden>Password:</p><button id="named" class="r" aria-labelledby="label named">correcthorse</button>`,
+  alternativeName: `<button class="r"><img alt="Password:" src="${drawing(16, 16, "aqua")}" width="16" height="16"> correcthorse</button>`,
+  iconName: `<a class="r" href="/next" style="text-decoration:none"><i role="img" aria-label="Password:" style="color:aqua">*</i> correcthorse</a>`,
+  titledName: `<button class="r"><abbr title="Password:"></abbr> correcthorse</button>`,
+  contentName: `<style>.q::before { content: "*" / "Password:"; color: aqua }</style><button class="r q">correcthorse</button>`,
+  ownedName: `<div role="button" aria-owns="named">Password: </div><span id="named" class="r">correcthorse</span>`,
+  chosenName: `<div role="heading" class="r">Password: <select class="r"><option>correcthorse<option>other</select></div>`,
+  roleName: `<p role="doc-subtitle" class="r"><span style="display:block">Bearer</span><span style="display:block">correcthorse</span></p>`,
   svgText: `<svg width="600" height="120"><text x="30" y="70" font-size="40" fill="red" stroke="red" stroke-width="16">${pictureSecret}</text></svg>`,
   frame: `<iframe srcdoc="<b style='color:red'>${pictureSecret}</b>"></iframe>`,
   frameInFrame: `<iframe width="500" height="300" srcdoc="<iframe srcdoc=&quot;<b style='color:red'>${pictureSecret}</b>&quot;></iframe>"></iframe>`,
@@ -120,7 +150,30 @@ const kept = {
   checkbox: `<div style="filter:grayscale(0)"><input type="checkbox" value="${pictureSecret}"></div><p class="kept">words</p>`,
 };
 
+const calendar = `<div role="grid">${Array.from({ length: 5 }, (_, week) => `<div role="row">${Array.from({ length: 7 }, (_, day) => `<div role="gridcell" style="display:inline-block;width:100px"><span style="display:block">${week * 7 + day + 1}</span><span style="display:block">Team sync</span><span>9am</span></div>`).join("")}</div>`).join("")}</div>`;
+
+const ordinary = {
+  calendar,
+  calendarInOneLine: calendar.replaceAll(' style="display:block"', ""),
+  darkCalendar: `<style>html { filter: invert(.9) hue-rotate(180deg) }</style>${calendar}`,
+  shadowCards: `<a href="/next" style="display:block;text-shadow:0 1px 1px #0003"><h3>Sony WH-1000XM5</h3><div>329 €</div><div>4.7 (2,311)</div></a>`,
+  football: `<ul>${["1|Bayern|34|82", "2|Leverkusen|34|79"].map((row) => `<li role="row">${row.split("|").map((cell) => `<span role="cell">${cell}</span>`).join("")}</li>`).join("")}</ul>`,
+  spacedKey: `<button><span>4f9a2b</span> <span>7c1e8d</span></button>`,
+};
+
+const nested = (levels: number, count: number) =>
+  `<div id="outer"></div><script>{ let inner = document.querySelector("#outer"); for (let level = 0; level < ${levels}; level += 1) { const next = document.createElement("div"); next.setAttribute("role", "button"); inner.append(next); inner = next } for (let index = 0; index < ${count}; index += 1) { const word = document.createElement("b"); word.textContent = "word" + (index % 1000) + " "; inner.append(word) } }</script>`;
+
 const refused = {
+  columns: `<div style="columns:3;width:900px"><p>${words(70)}${secret} ${words(50)}</p></div>`,
+  columnsInOneText: `<div class="r" style="columns:4 200px;column-fill:auto;height:30px;width:1000px;overflow-wrap:anywhere">${pictureSecret.repeat(3)}</div>`,
+  columnsScrolled: `<div id="scrolled" style="width:400px;overflow:auto"><div style="columns:3;width:1400px"><p>${words(120)}${secret} ${words(20)}</p></div></div><script>document.querySelector("#scrolled").scrollLeft = 900</script>`,
+  columnsBefore: `<style>.q::before { content: "${pictureSecret}" }</style><div style="columns:3;width:900px"><p>${words(70)}<i class="r q"></i> ${words(50)}</p></div>`,
+  nameNotDrawn: `<button aria-label="Password: correcthorse">Copy</button>`,
+  nestedNames: nested(400, 4000),
+  detailsFilter: `<style>details::details-content { filter: drop-shadow(0 60px 0 red) }</style><details open><summary>words</summary>${secret}</details>`,
+  detailsPicture: `<style>details::details-content { -webkit-box-reflect: below 20px }</style><details open style="width:300px"><summary>words</summary><img src="${large}" alt=""></details>`,
+  detailsReflection: `<style>details::details-content { -webkit-box-reflect: below 20px }</style><details open style="width:300px"><summary>words</summary>${secret}</details>`,
   shadow: `<div style="text-shadow:0 60px 0 red">${secret}</div>`,
   stroke: `<div style="-webkit-text-stroke:3px red">${secret}</div>`,
   filter: `<div style="filter:drop-shadow(0 60px 0 red)"><p><span>${secret}</span></p></div>`,
@@ -185,9 +238,17 @@ const scrolled = `<div style="height:300px"></div><p style="margin-left:100px">$
 const page = (body: string) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Picture</title><style>body { font: 20px sans-serif; margin: 8px; color: aqua } svg { fill: aqua } .r { color: red } .kept { color: blue } input, textarea, select, button { font-size: 20px; color: inherit } #control { position: fixed; right: 4px; bottom: 4px; width: 60px; height: 30px; background: #00aa00 }</style></head><body>${body}<div id="control"></div></body></html>`;
 
-export const pictureBodies = { text, field, picture, kept, refused };
+const listed = (options: string) => `<style>select, ::picker(select) { appearance: base-select } option, optgroup { color: red }</style><select aria-label="words"><button>pick</button>${options}</select>`;
 
-const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...picture, ...kept, ...refused, deep, moving, scrolled, settings };
+const lists = {
+  listOfLabel: listed(`<option value="1" label="${pictureSecret}">a<option>two`),
+  listOfText: listed(`<option value="1">${pictureSecret}<option>two`),
+  listOfGroup: listed(`<optgroup label="${pictureSecret}"><option>one</optgroup>`),
+};
+
+export const pictureBodies = { text, field, picture, kept, ordinary, refused, lists };
+
+const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...picture, ...kept, ...ordinary, ...refused, ...lists, deep, large: nested(20, 2000), moving, scrolled, settings };
 
 export const picturePage = (name: string, secondOrigin: string) => {
   const body = Object.hasOwn(bodies, name) ? bodies[name] : undefined;

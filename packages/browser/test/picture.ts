@@ -5,20 +5,21 @@ import { inflateSync } from "node:zlib";
 import { establish, memoryCustodian } from "@ownmcp.dev/core/redact";
 import { BunServices } from "@effect/platform-bun";
 import { FixtureSite, layerWith, pictureBodies, pictureSecret } from "@ownmcp.dev/fixture-site";
-import { Effect, Exit, Layer, ManagedRuntime, Option, Schema, Scope } from "effect";
+import { Effect, Exit, Fiber, Layer, ManagedRuntime, Option, Schema, Scope } from "effect";
 import { type Area, areasOver, readingOf } from "../authoring/areas.ts";
-import { bind, type World, worldOf } from "../authoring/binding.ts";
+import { bind, type Bound, worldOf, type World } from "../authoring/binding.ts";
 import { snapshotAsked } from "../authoring/drawn.ts";
 import { makeMarks } from "../authoring/marks.ts";
 import type { Compared } from "../authoring/matching.ts";
+import { pageOf } from "../authoring/page.ts";
 import { type MaskedPicture, maskedPicture } from "../authoring/pixels.ts";
-import { withoutPseudo } from "../authoring/pseudo.ts";
 import { type Copied, makeRedacted, structureOf } from "../authoring/snapshot.ts";
 import { type Box, clipOf, type View } from "../authoring/view.ts";
 import { locate } from "../locator.ts";
 import { legacyLayout } from "../profile.ts";
 import { generation } from "../supervisor.ts";
 import { data, opened, printSamplesAtTheEnd } from "./chrome.ts";
+import { longestTurn } from "./turns.ts";
 
 printSamplesAtTheEnd();
 
@@ -65,28 +66,28 @@ const looking = (screen: Screen) =>
     const page = yield* opened(browser, site.origin);
     const compared = yield* comparing;
     const call = (method: string, params: object = {}) => browser.call(method, params, page.sessionId);
-    const inWorld = <A, E>(use: (world: World) => Effect.Effect<A, E>) =>
-      Effect.scoped(Effect.flatMap(Effect.flatMap(bind({ generation: browser, current: Effect.succeed(Option.some(browser)), target: page.targetId, origin: site.origin }), worldOf), use));
+    const inPage = <A, E>(use: (bound: Bound) => Effect.Effect<A, E>) => Effect.scoped(Effect.flatMap(bind({ generation: browser, current: Effect.succeed(Option.some(browser)), target: page.targetId, origin: site.origin }), use));
     const named = (world: World, copied: Copied) => Effect.map(structureOf(world, copied), (structure) => structure?.elements.map(({ name = "" }) => name) ?? []);
     return {
       call,
+      version: browser.call("Browser.getVersion", {}),
       page,
       show: (name: string) =>
         Effect.gen(function* () {
           yield* page.evaluate(`location.href = ${JSON.stringify(`/picture/${name}`)}`);
           yield* page.until(`location.pathname === ${JSON.stringify(`/picture/${name}`)} && document.readyState === "complete"`);
         }),
-      hidden: inWorld((world) =>
+      hidden: inPage((bound) =>
         Effect.gen(function* () {
+          const world = yield* worldOf(bound);
           const [names, copies] = [yield* named(world, written), yield* named(world, compared.page)];
           return names.filter((name, index) => name !== copies[index]);
         }),
       ),
       read: Effect.gen(function* () {
         const metrics = yield* call("Page.getLayoutMetrics");
-        const reading = yield* readingOf({ metrics, snapshot: yield* call("DOMSnapshot.captureSnapshot", snapshotAsked) }, compared);
-        yield* inWorld((world) => withoutPseudo(world, reading));
-        return reading;
+        const snapshot = yield* call("DOMSnapshot.captureSnapshot", snapshotAsked);
+        return yield* inPage((bound) => Effect.flatMap(pageOf(bound), (asked) => readingOf({ metrics, snapshot }, compared, asked)));
       }),
       shoot: (view: View) => Effect.map(Effect.flatMap(call("Page.captureScreenshot", { format: "png", clip: clipOf(view) }), Shot), (shot) => shot.data),
     };
@@ -123,14 +124,17 @@ const pixelsOf = ({ png, width, height }: MaskedPicture) => {
     return [rows[from] ?? 0, rows[from + 1] ?? 0, rows[from + 2] ?? 0];
   };
   let [red, green, blue] = [0, 0, 0];
+  const at = { left: width, top: height, right: 0, bottom: 0 };
   for (let row = 0; row < height; row += 1)
-    for (let at = row * (width * channels + 1) + 1, end = at + width * channels; at < end; at += channels) {
-      const [one, two, three] = [rows[at] ?? 0, rows[at + 1] ?? 0, rows[at + 2] ?? 0];
-      if (one - Math.max(two, three) > strong) red += 1;
-      else if (two - Math.max(one, three) > strong) green += 1;
+    for (let column = 0, from = row * (width * channels + 1) + 1; column < width; column += 1, from += channels) {
+      const [one, two, three] = [rows[from] ?? 0, rows[from + 1] ?? 0, rows[from + 2] ?? 0];
+      if (one - Math.max(two, three) > strong) {
+        red += 1;
+        [at.left, at.top, at.right, at.bottom] = [Math.min(at.left, column), Math.min(at.top, row), Math.max(at.right, column), Math.max(at.bottom, row)];
+      } else if (two - Math.max(one, three) > strong) green += 1;
       else if (three - Math.max(one, two) > strong) blue += 1;
     }
-  return { pixel, red, green, blue };
+  return { pixel, red, green, blue, at };
 };
 
 interface Seen {
@@ -147,9 +151,21 @@ const seenOf = ({ show, hidden, read, shoot }: Looking, name: string) =>
       const shot = yield* shoot(reading.view);
       const [before, after] = [pixelsOf(yield* maskedPicture(shot, reading.view, [])), pixelsOf(yield* maskedPicture(shot, reading.view, reading.areas))];
       const drawn = Math.max(before.red, before.blue);
-      const verdict = drawn === 0 ? "nothing was drawn" : after.green === 0 ? "the control is hidden" : after.red > 0 ? `${after.red} of ${before.red} pixels open${hides ? " of a text that the structure hides" : ""}` : after.blue > 0 ? "kept" : "masked";
+      const verdict = drawn === 0 ? "nothing was drawn" : after.green === 0 ? "the control is hidden" : after.red > 0 ? `${after.red} of ${before.red} pixels open at ${JSON.stringify(after.at)}, areas ${JSON.stringify(reading.areas)}${hides ? " of a text that the structure hides" : ""}` : after.blue > 0 ? "kept" : "masked";
       return { verdict, hides } satisfies Seen;
     }).pipe(Effect.catchTag("NoPicture", ({ reason }) => Effect.succeed<Seen>({ verdict: `no picture: ${reason}`, hides })));
+  });
+
+const answersWhile = <A, E, B, F>(work: Effect.Effect<A, E>, other: Effect.Effect<B, F>) =>
+  Effect.gen(function* () {
+    const working = yield* Effect.forkChild(work);
+    let answers = 0;
+    while (working.pollUnsafe() === undefined) {
+      yield* other;
+      answers += 1;
+    }
+    yield* Fiber.join(working);
+    return answers;
   });
 
 const boxOn = ({ page }: Looking, selector: string) =>
@@ -203,10 +219,38 @@ const hiddenTexts = new Set([
   "afterName",
   "firstLetter",
   "before",
+  "splitByLineBreak",
+  "svgCut",
+  "svgAxis",
+  "svgGroupScaled",
+  "svgTextLength",
+  "svgZoomed",
+  "svgPartly",
+  "svgStroke",
+  "labelledTwo",
+  "labelledHidden",
+  "labelNotDrawn",
+  "alternativeName",
+  "iconName",
+  "titledName",
+  "contentName",
+  "ownedName",
+  "chosenName",
+  "roleName",
+  "alternativeText",
   "svgText",
 ]);
 
 const refusals = {
+  columns: "place",
+  columnsInOneText: "place",
+  columnsScrolled: "place",
+  columnsBefore: "place",
+  nameNotDrawn: "name",
+  nestedNames: "size",
+  detailsFilter: "filter",
+  detailsReflection: "reflection",
+  detailsPicture: "reflection",
   shadow: "shadow",
   stroke: "stroke",
   filter: "filter",
@@ -281,6 +325,30 @@ for (const screen of screens)
       expect(await seenAs(name)).toMatchObject({ verdict: `no picture: ${reason}` });
     });
 
+    test.each(Object.keys(pictureBodies.ordinary))("masks no word of %s, as the structure", async (name) => {
+      const seen = await onChrome(({ hidden, read, show }) =>
+        Effect.gen(function* () {
+          yield* show(name);
+          return { hidden: yield* hidden, areas: (yield* read).areas };
+        }),
+      );
+      expect(seen).toEqual({ hidden: [], areas: [] });
+    });
+
+    test.each(Object.keys(pictureBodies.lists))("is missing while the list %s is open", async (name) => {
+      const reasons = await onChrome(({ call, page, read, show }) =>
+        Effect.gen(function* () {
+          yield* show(name);
+          const reason = Effect.match(read, { onFailure: (failure) => (failure._tag === "NoPicture" ? failure.reason : failure._tag), onSuccess: () => "a reading" });
+          const before = yield* reason;
+          yield* call("Runtime.evaluate", { expression: `document.querySelector("select").showPicker()`, userGesture: true });
+          yield* page.until(`document.querySelector("select").matches(":open")`);
+          return [before, yield* reason];
+        }),
+      );
+      expect(reasons).toEqual(["a reading", "place"]);
+    });
+
     test("covers the credential after a pinch", async () => {
       const seen = await onChrome(({ call, page, ...looked }) =>
         placed(
@@ -303,6 +371,23 @@ describe.each([{ zoom: 1.5 }, ...(isWindows ? [] : [{ scale: 2, zoom: 1.5 }, { s
 
   test.each(["scrolled", "deep"])("covers the credential on the page %s", async (name) => {
     expect(await onChrome((looked) => placed(looked, name, looked.page.evaluate(`document.querySelector("b").scrollIntoView({ block: "center" })`)))).toEqual(covered);
+  });
+});
+
+describe("a page with 20 names around 2,000 words", () => {
+  const onChrome = sharedChrome({});
+
+  test("leaves the thread free for other calls while it is read", async () => {
+    const seen = await onChrome(({ read, show, version }) =>
+      Effect.gen(function* () {
+        yield* show("large");
+        const answers = yield* answersWhile(read, version);
+        const context = yield* Effect.context();
+        return { answers, longest: yield* Effect.promise(() => longestTurn(() => Effect.runPromiseWith(context)(read))) };
+      }),
+    );
+    expect(seen.answers).toBeGreaterThan(5);
+    expect(seen.longest).toBeLessThan(0.5);
   });
 });
 

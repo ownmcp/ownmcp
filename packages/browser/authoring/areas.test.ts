@@ -5,8 +5,12 @@ import { pictureSecret } from "@ownmcp.dev/fixture-site";
 import { Effect, Exit, Option } from "effect";
 import { longestTurn } from "../test/turns.ts";
 import { type Answers, areasOver, readingOf } from "./areas.ts";
+import { documentsOf } from "./drawn.ts";
 import { makeMarks } from "./marks.ts";
+import type { NoPicture } from "./no-picture.ts";
+import type { Page } from "./page.ts";
 import { makeRedacted } from "./snapshot.ts";
+import { viewOf } from "./view.ts";
 
 type Written<A> = { -readonly [K in keyof A]: Written<A[K]> };
 
@@ -27,10 +31,23 @@ const recorded = (): Written<Record<"one" | "two" | "moved", Recorded>> =>
 
 const custodian = memoryCustodian("accounts", [{ value: pictureSecret, identified: true }]);
 
-const read = (answers: Answers, { comparison, given = custodian }: { readonly comparison?: Comparison; readonly given?: Custodian } = {}) =>
+const agreeing = ({ metrics, snapshot }: Answers): Effect.Effect<Page, NoPicture> =>
+  Effect.gen(function* () {
+    const [drawn] = yield* documentsOf(snapshot, yield* viewOf(metrics));
+    const places = new Map(drawn?.laid.map(({ node, box, text, lines }) => [drawn.identity(node), text === undefined ? [box] : lines]));
+    return { names: Effect.succeed({ names: [], isBehind: false }), textsOf: () => Effect.succeed([]), placesOf: (nodes) => Effect.succeed(nodes.map(({ node }) => places.get(node) ?? [])), withoutPseudo: () => Effect.void };
+  });
+
+interface Given {
+  readonly comparison?: Comparison;
+  readonly given?: Custodian;
+  readonly page?: Partial<Page>;
+}
+
+const read = (answers: Answers, { comparison, given = custodian, page: other }: Given = {}) =>
   Effect.gen(function* () {
     const { page } = yield* makeRedacted({ required: ["accounts"], custodians: Effect.succeed([custodian]), marks: makeMarks("s") });
-    return yield* readingOf(answers, { comparison: comparison ?? (yield* establish(["accounts"], [given])), page });
+    return yield* readingOf(answers, { comparison: comparison ?? (yield* establish(["accounts"], [given])), page }, { ...(yield* agreeing(answers)), ...other });
   });
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
@@ -64,6 +81,16 @@ describe("a page without areas", () => {
     ["the custodian stops answering", { given: failingOn((text) => text !== "") }],
   ])("says that %s", async (_, given) => {
     expect(await refusal(recorded().one, given)).toMatchObject({ _tag: "NoPicture", reason: "comparison" });
+  });
+
+  test.each<[string, Partial<Page>]>([
+    ["place", { placesOf: (nodes) => Effect.succeed(nodes.map(() => [{ x: 400, y: 60, width: 200, height: 22 }])) }],
+    ["place", { placesOf: (nodes) => Effect.succeed(nodes.map(() => [])) }],
+    ["name", { names: Effect.succeed({ names: ["Password: correcthorse"], isBehind: false }), textsOf: () => Effect.succeed([[{ data: "Password:", boxes: [] }]]) }],
+    ["size", { names: Effect.succeed({ names: ["words ".repeat(20_000).trim()], isBehind: false }) }],
+    ["failed", { placesOf: () => Effect.die(new Error("The page is gone.")) }],
+  ])("says %s when the page answers otherwise", async (reason, page) => {
+    expect(await refusal(recorded().one, { page })).toMatchObject({ _tag: "NoPicture", reason });
   });
 
   test.each<[string, (answers: Written<Recorded>) => unknown]>([
