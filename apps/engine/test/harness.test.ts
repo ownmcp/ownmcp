@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
-import { stopPid } from "./harness.ts";
+import { isolatedEnvironment, scratch, startDaemon, stopPid } from "./harness.ts";
 
 test("removes a directory right after the harness stops a process whose executable lies there, 3 times", async () => {
   const outcomes: string[] = [];
@@ -38,4 +38,21 @@ test("a passed and a failed test leave no scratch directory to the next test, an
   const left: string[] = JSON.parse(/^left: (.+?)\r?$/m.exec(stdout + stderr)?.[1] ?? "[]");
   expect(left.map((directory) => path.basename(directory).replace(/-[^-]+$/, ""))).toEqual(["ownmcp-whole-file"]);
   expect(left.filter((directory) => fs.existsSync(directory))).toEqual([]);
+});
+
+const daemonOf = (source: string) => {
+  const directory = scratch("daemon");
+  fs.writeFileSync(path.join(directory, "daemon.ts"), source);
+  return startDaemon(process.execPath, isolatedEnvironment(), directory);
+};
+
+test("a daemon has started once it says that it listens, also when no doctor gets an answer", async () => {
+  const daemon = await daemonOf('console.error("listening on a socket"); setTimeout(() => {}, 30_000);');
+  await daemon.stop();
+  expect((await daemon.ended).log).toBe("listening on a socket\n");
+});
+
+test("a daemon that ends by itself hands over its exit code and what it wrote after its start", async () => {
+  const daemon = await daemonOf('console.error("listening on a socket"); setTimeout(() => { console.error("broken"); process.exit(3); }, 200);');
+  expect(await daemon.ended).toEqual({ exitCode: 3, log: "listening on a socket\nbroken\n" });
 });

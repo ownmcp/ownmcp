@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Option, Schema } from "effect";
 import { build, buildDevelopment, developmentAllowlist, developmentEntry, engineEntry, executable, markedOutput } from "../build.ts";
-import { answering, buildEngine, isolatedEnvironment, type Message, onFinish, open, run, row, scratch, script, tracked, until, verdict, within } from "./harness.ts";
+import { buildEngine, isolatedEnvironment, type Message, onFinish, open, run, row, scratch, script, startDaemon, verdict, within } from "./harness.ts";
 import { stdioIn } from "./stdio-arguments.ts";
 
 const peerHost = "127.0.0.1";
@@ -157,10 +157,7 @@ await script(async () => {
 
   const env = isolatedEnvironment();
   const doctor = await run([developmentEngine, "doctor"], { env, timeoutMs: 10_000 });
-  const daemon = Bun.spawn([developmentEngine, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
-  tracked(daemon.pid);
-  const stderr = daemon.stderr.text();
-  await until(() => answering(developmentEngine, env), 10_000, "The development daemon's answer");
+  const daemon = await startDaemon(developmentEngine, env);
   const call = await run([developmentEngine, ...stdioIn(env)], { env, stdin: session, timeoutMs: 10_000 });
   const spanName = "tools/call ownmcp_status_show";
   let daemonConnection: Connection | undefined;
@@ -179,8 +176,8 @@ await script(async () => {
   );
   process.kill(daemon.pid, "SIGTERM");
   const closeCode = await within(connection.closed, 10_000, "The close of the peer connection").catch(message);
-  const exitCode = await within(daemon.exited, 10_000, "The exit of the development daemon").catch(message);
-  const observed = `close code ${closeCode}, exit ${exitCode}, peer connections ${peer.connections.length}, stderr ${JSON.stringify((await stderr).trim())}`;
+  const { exitCode, log } = await within(daemon.ended, 10_000, "The exit of the development daemon").catch((error: unknown) => ({ exitCode: message(error), log: "" }));
+  const observed = `close code ${closeCode}, exit ${exitCode}, peer connections ${peer.connections.length}, stderr ${JSON.stringify(log.trim())}`;
 
   await row("no frame the peer received holds a byte of a resource URI, a request id, an unknown tool or prompt name, call arguments or a trace a caller started", async () => {
     const received = peer.bytes();
