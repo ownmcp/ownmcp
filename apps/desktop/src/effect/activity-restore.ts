@@ -41,7 +41,8 @@ const changedBy = (pressed: Setting) => ({ setting }: Entry) => setting !== null
 export const outOfDateText = (pressed: Entry, entries: ReadonlyArray<Entry>, callerOf: (caller: string) => string, moment: (at: number) => string) => {
   const newest = pressed.setting === null ? undefined : entries.find(changedBy(pressed.setting));
   const said = newest === undefined || newest.id === pressed.id ? null : (newest.setting?.said ?? null);
-  return newest === undefined || said === null ? activityCopy.outOfDate.unnamed : `${callerOf(newest.caller)} ${said} ${moment(newest.at)}${activityCopy.outOfDate.nothing}`;
+  if (newest === undefined || said === null) return { text: activityCopy.outOfDate.unnamed, caller: null };
+  return { text: `${callerOf(newest.caller)} ${said} ${moment(newest.at)}${activityCopy.outOfDate.nothing}`, caller: newest.caller };
 };
 
 export const RestoreEnd = Schema.Struct({ kind: Schema.Literals(["restored", "changed", "tooHigh", "disconnected", "unanswered", "failed"]), text: Schema.NullOr(Schema.String) });

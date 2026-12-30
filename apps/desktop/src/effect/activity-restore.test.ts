@@ -5,7 +5,7 @@ import { DateTime } from "effect";
 import type { Names } from "./activity-copy.ts";
 import { endOf, outOfDateText, settingOf } from "./activity-restore.ts";
 
-const names: Names = { site: () => "LinkedIn", siteOf: () => "LinkedIn", assistant: () => "Claude", program: () => "Codex", limit: ({ key }) => (key === "class" ? { label: "Messages", window: "utcDay" } : null) };
+const names: Names = { site: () => "LinkedIn", siteOf: () => "LinkedIn", assistant: () => "Claude", registration: () => null, program: () => "Codex", limit: ({ key }) => (key === "class" ? { label: "Messages", window: "utcDay" } : null) };
 
 const base = { account: "alex", before: "r-1", after: "r-2", at: DateTime.makeUnsafe("2026-12-24T09:00:00.000Z"), by: { kind: "owner" }, reverses: null } as const;
 
@@ -17,7 +17,7 @@ const all = (change: string, action: "replace" | "off") => times(change, { actio
 
 const entry = (change: ActivityChange, caller = "claude", at = 1) => ({ id: change.change, at, caller, setting: settingOf(change, names) });
 
-const told = (pressed: ReturnType<typeof entry>, entries: ReadonlyArray<ReturnType<typeof entry>>) => outOfDateText(pressed, entries, (caller) => (caller === "claude" ? "Claude" : "You"), (at) => `at ${at}`);
+const told = (pressed: ReturnType<typeof entry>, entries: ReadonlyArray<ReturnType<typeof entry>>) => outOfDateText(pressed, entries, (caller) => (caller === "claude" ? "Claude" : "You"), (at) => `at ${at}`).text;
 
 describe("what a restore sends", () => {
   test("is the change and the revision after it, for the current value of a limit and of a rule", () => {
@@ -40,6 +40,11 @@ describe("the line of a restore that came too late", () => {
   test("names who changed the same limit last, to what, and when", () => {
     const other = entry(limit("c-3", { name: "invite", values: { before: 1, after: 2 } }), "claude", 9);
     expect(told(pressed, [other, entry(limit("c-2", { values: { before: 20, after: 15 } }), "claude", 5), pressed])).toBe("Claude changed this limit to 15 a day at 5, so nothing was restored.");
+  });
+
+  test("gives the caller whose name it holds, and none when it names nobody", () => {
+    const callerOf = (entries: ReadonlyArray<ReturnType<typeof entry>>) => outOfDateText(pressed, entries, String, String).caller;
+    expect([callerOf([entry(limit("c-2"), "claude", 5), pressed]), callerOf([pressed])]).toEqual(["claude", null]);
   });
 
   test("names nobody when the last change is the pressed one, is not loaded or has no values", () => {
