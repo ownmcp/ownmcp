@@ -1,12 +1,18 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { Effect, Exit, Schema, Scope } from "effect";
+import { memoryKeeper } from "../../src/bridge/session.ts";
 import { type RunningWorker, startWorker, type WorkerOptions } from "../../src/bridge/supervisor.ts";
 import { workerMode } from "../../src/bridge/wire.ts";
 import { scratch, type Environment } from "../harness.ts";
 import { answering, bridge, fetched, optionsOf, type Package, type Release, releaseOf } from "./library.ts";
 
 export const workerProgram = { executable: process.execPath, args: ["--no-install", path.join(import.meta.dir, "worker-entry.ts"), workerMode] };
+
+export type EntryOptions = { readonly starts?: string; readonly bridge?: "chat" | "probe"; readonly service?: string; readonly mark?: string };
+
+export const programWith = (options: EntryOptions) => ({ ...workerProgram, args: [...workerProgram.args, JSON.stringify(options)] });
 
 export const withVariables = (variables: Environment, { executable, args }: typeof workerProgram = workerProgram) => ({ executable: process.execPath, args: [path.join(import.meta.dir, "with-variables.ts"), JSON.stringify(variables), executable, ...args] });
 
@@ -29,7 +35,8 @@ export const placeAt = (installation: string, { lock }: Pick<Release, "lock">, o
   const worker: WorkerOptions = {
     library: optionsOf(installation, { lock }),
     id: bridge,
-    binding: { account: "a", route: "r", generation: 1 },
+    binding: { account: "a", route: RouteId.make("r"), generation: 1 },
+    keeper: memoryKeeper().keeper,
     folders: { directory, assets: path.join(installation, "assets") },
     workingFolders: path.join(installation, "working"),
     program: workerProgram,

@@ -70,7 +70,7 @@ export default ({ directory }) => new Promise((_, reject) => {
 
   test("comes with the interruption of a start, before the scope around it ends", async () => {
     const starts = path.join(scratch("marks"), "starts");
-    const { worker } = await placeOf([appOf("export default () => new Promise(() => {});")], { program: { ...workerProgram, args: [...workerProgram.args, starts] } });
+    const { worker } = await placeOf([appOf("export default () => new Promise(() => {});")], { program: { ...workerProgram, args: [...workerProgram.args, JSON.stringify({ starts })] } });
     const scope = Scope.makeUnsafe();
     const starting = Effect.runFork(Scope.provide(startWorker(worker), scope));
     await settled(() => linesOf(starts).length === 1);
