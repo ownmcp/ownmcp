@@ -73,6 +73,7 @@ enum Step {
     Quit,
     Gate(String),
     Need(Vec<(String, String)>, bool),
+    Arrive(String, String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +136,10 @@ fn step(line: &[u8]) -> Option<Step> {
                     let connected = !needs.is_empty();
                     Step::Need(needs, connected)
                 });
+            }
+            if let Some(arrival) = line.strip_prefix(b"arrive ") {
+                let (place, label) = std::str::from_utf8(arrival).ok()?.split_once('=')?;
+                return Some(Step::Arrive(place.to_owned(), label.to_owned()));
             }
             if let Some(point) = line.strip_prefix(b"hit ") {
                 let (x, y) = std::str::from_utf8(point).ok()?.split_once(' ')?;
@@ -241,6 +246,18 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
                 .collect(),
             connected,
         ),
+        Step::Arrive(place, label) => {
+            let taken = crate::take_arrival(
+                app,
+                ownmcp_control::generated::AssistantArrivedParams {
+                    link: format!("{}{place}", crate::links::SCHEME),
+                    assistant: place,
+                    title: "A new assistant signed in".to_owned(),
+                    text: format!("“{label}” can use all your accounts. Not you? Open this to remove it."),
+                },
+            );
+            eprintln!("driver arrival taken {taken}");
+        }
         Step::Gate(name) => page(app, &format!("void window.__OWNMCP_GATE__?.run(\"{name}\")")),
         Step::Tray => {
             let app = app.clone();
