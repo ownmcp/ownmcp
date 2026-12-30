@@ -47,9 +47,9 @@ test("a person whose Connect comes while the disk stands still for 15 seconds wa
 
   const disk = await engine.diskStandsStill("now", 15);
   await press("Connect");
-  await disk.movesAgain();
   await expect(dialog).toHaveAccessibleName(/^Finish signing in to Fixture site$|did not finish$/, { timeout: 90_000 });
   expect(await page.getByRole("dialog", { name: "did not finish" }).count()).toBe(0);
+  await disk.movesAgain();
   await opensTheOnlyChrome(page, engine);
 });
 
