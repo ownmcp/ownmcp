@@ -1087,6 +1087,23 @@ describe("a tab between two calls in Chrome", () => {
     expect(seen).toEqual([false, true]);
   });
 
+  test("settles on a page that was written without an end before it was listened to", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        yield* page.evaluate(`document.open(); document.write("<h1>Written</h1>"); 1`);
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            const early = yield* isSettled(act);
+            const late = yield* act({ action: "wait", upTo: 20_000 });
+            return [early, late.settled, yield* page.evaluate("document.readyState")];
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual([false, true, "loading"]);
+  });
+
   test("settles beside a sound that goes on loading", async () => {
     const seen = await run(
       Effect.gen(function* () {

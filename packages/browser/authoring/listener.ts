@@ -10,9 +10,13 @@ export const looks = { quiet: 500, longest: 5000, every: Duration.millis(50) } a
 
 const answeredWithin = Duration.seconds(1);
 
+const loadsWithin = 10_000;
+
 const heardOnly = { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 } as const;
 
 const joinsAll = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true } as const;
+
+const joinsRunning = { ...joinsAll, waitForDebuggerOnStart: false } as const;
 
 export interface Look {
   readonly change: PageChange;
@@ -103,6 +107,8 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     const shared = new Set<string>();
     const views = new Set<View>();
     let isLoading: boolean | undefined;
+    let loadsUntil = Number.POSITIVE_INFINITY;
+    let joining: typeof joinsAll | typeof joinsRunning = joinsAll;
     let [isOver, isUnknown, isUncounted] = [false, false, false];
     yield* Effect.addFinalizer(() => Effect.sync(() => void (isOver = true)));
 
@@ -154,7 +160,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         joined.set(sessionId, { within, root: targetInfo.targetId, isService: targetInfo.type === "service_worker" });
         const script = asked.get(targetInfo.targetId);
         if (script !== undefined) asked.set(targetInfo.targetId, { ...script, session: sessionId });
-        const steps = [generation.call("Network.enable", heardOnly, sessionId), generation.call("Target.setAutoAttach", joinsAll, sessionId), generation.call("Page.enable", {}, sessionId), generation.call("Runtime.runIfWaitingForDebugger", {}, sessionId)];
+        const steps = [generation.call("Network.enable", heardOnly, sessionId), generation.call("Target.setAutoAttach", joining, sessionId), generation.call("Page.enable", {}, sessionId), generation.call("Runtime.runIfWaitingForDebugger", {}, sessionId)];
         yield* FiberSet.run(work, Effect.forEach(steps, (step) => Effect.ignore(step), { concurrency: steps.length, discard: true }));
       });
 
@@ -255,7 +261,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         count(sessionId, event);
         if (sessionId !== page) return;
         look(event);
-        if (method === "Page.frameNavigated" && Option.isSome(Restored(params))) yield* FiberSet.run(work, Effect.ignore(generation.call("Target.setAutoAttach", joinsAll, page)));
+        if (method === "Page.frameNavigated" && Option.isSome(Restored(params))) yield* FiberSet.run(work, Effect.ignore(generation.call("Target.setAutoAttach", joining, page)));
       });
 
     const caughtUp = lane.withPermits(1)(
@@ -263,8 +269,9 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     );
 
     const releases = Effect.gen(function* () {
+      joining = joinsRunning;
       if (!joined.has(page)) return;
-      const steps = [...[...joined.keys()].map((of) => generation.call("Target.setAutoAttach", { ...joinsAll, waitForDebuggerOnStart: false }, of)), generation.call("Runtime.evaluate", { expression: "0" }, page)];
+      const steps = [...[...joined.keys()].map((of) => generation.call("Target.setAutoAttach", joining, of)), generation.call("Runtime.evaluate", { expression: "0" }, page)];
       yield* Effect.forEach(steps, briefly, { concurrency: steps.length, discard: true });
       yield* caughtUp;
       yield* briefly(FiberSet.awaitEmpty(work));
@@ -275,7 +282,11 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     const { frame } = (yield* Effect.flatMap(generation.call("Page.getFrameTree", {}, page), Tree)).frameTree;
     joined.set(page, { within: undefined, root: frame.id, isService: false });
     const ready = Effect.flatMap(generation.call("Runtime.evaluate", { expression: "document.readyState", throwOnSideEffect: true }, page), Ready);
-    yield* Effect.forkScoped(Effect.map(Effect.option(ready), (answer) => void (isLoading ??= Option.exists(answer, ({ result }) => result.value !== "complete"))), { startImmediately: true });
+    const asksItsState = Effect.gen(function* () {
+      const answer = yield* Effect.option(ready);
+      loadsUntil = Option.exists(answer, ({ result }) => result.value !== "complete") ? (yield* Clock.currentTimeMillis) + loadsWithin : 0;
+    });
+    yield* Effect.forkScoped(asksItsState, { startImmediately: true });
     yield* generation.call("Network.enable", heardOnly, page);
     yield* Effect.addFinalizer(() => releases);
     yield* generation.call("Target.setAutoAttach", joinsAll, page);
@@ -290,14 +301,14 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         const view: View = { change: "none", loader: bound.loader, isBusy: false, hasMissed: false, isUnknown: false, cooldown: undefined, addresses: [] };
         yield* Effect.acquireRelease(Effect.sync(() => views.add(view)), () => Effect.sync(() => views.delete(view)));
         const seen = (settled: boolean): Look => ({ change: view.change, loader: view.loader, settled: settled && !view.hasMissed, addresses: [...view.addresses], ...(view.cooldown === undefined ? {} : { cooldown: view.cooldown }) });
-        const isQuiet = () => asked.size === 0 && !isUncounted && isLoading === false;
+        const isQuiet = Effect.map(Clock.currentTimeMillis, (at) => asked.size === 0 && !isUncounted && !(isLoading ?? at < loadsUntil));
         const answersInQuiet = (within: number) =>
           Effect.gen(function* () {
             const asking = yield* Effect.forkChild(Effect.isSuccess(generation.call("Runtime.evaluate", { expression: "0" }, page, Duration.millis(within))));
             for (;;) {
               const hasEnded = asking.pollUnsafe() !== undefined;
               yield* caughtUp;
-              if (view.isBusy || view.change === "closed" || !isQuiet()) return yield* Effect.as(Fiber.interrupt(asking), false);
+              if (view.isBusy || view.change === "closed" || !(yield* isQuiet)) return yield* Effect.as(Fiber.interrupt(asking), false);
               if (hasEnded) return yield* Fiber.join(asking);
               yield* Effect.timeoutOption(Fiber.await(asking), looks.every);
             }
@@ -312,7 +323,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
           looked: Effect.map(caughtUp, () => {
             if (!view.isUnknown) isUnknown = false;
           }),
-          now: Effect.map(caughtUp, () => seen(isQuiet())),
+          now: Effect.map(Effect.andThen(caughtUp, isQuiet), seen),
           settled: (longest) =>
             Effect.gen(function* () {
               const begun = yield* Clock.currentTimeMillis;
@@ -321,7 +332,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
                 yield* caughtUp;
                 const at = yield* Clock.currentTimeMillis;
                 if (view.change === "closed") return seen(true);
-                if (view.isBusy || !isQuiet()) quietSince = at;
+                if (view.isBusy || !(yield* isQuiet)) quietSince = at;
                 view.isBusy = false;
                 if (!view.hasMissed && at - quietSince >= looks.quiet) {
                   if (yield* answersInQuiet(Math.max(looks.quiet, longest - (at - begun)))) return seen(true);
