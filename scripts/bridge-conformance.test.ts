@@ -110,8 +110,44 @@ describe.concurrent("the conformance cases", () => {
 
   test("say that a bridge never connects, and end", async () => {
     const away = candidateWith({ connect: () => Effect.never });
-    expect(await problemsWith(away, invented([{ engine: { _tag: "People" } }, { answer: [] }]), Duration.millis(100))).toEqual(["connect did not end within 0.1 s"]);
+    expect(await problemsWith(away, invented([{ engine: { _tag: "People" } }, { answer: [] }]), Duration.millis(100))).toEqual(["before the first step: connect did not end within 0.1 s"]);
     expect(await Effect.runPromise(operationProblems(away, "linked", { longest: Duration.millis(100) }))).toEqual(["connect did not end within 0.1 s"]);
+  });
+
+  const atMost = <A>(run: Effect.Effect<A>) => Effect.runPromise(Effect.map(Effect.timeoutOption(run, "40 seconds"), Option.getOrElse(() => "the check goes on")));
+  const problemsIn = (candidate: Candidate, steps: BridgeCase["steps"], longest: Duration.Duration) => atMost(Effect.map(runCase(candidate, invented(steps), "linked", longest), ({ problems }) => problems));
+
+  const endOf = (candidate: Candidate, longest: Duration.Duration) => Promise.all([problemsIn(candidate, [{ service: { _tag: "NextWrite", ends: "accepted" } }], longest), atMost(operationProblems(candidate, "linked", { longest }))]);
+
+  test("end for a bridge that reports disconnected again and again", async () => {
+    const restless = candidateWith({
+      connect: (host, checkpoints) =>
+        Effect.gen(function* () {
+          const isMarked = Option.isSome(yield* host.store.get("renewal"));
+          const connection = yield* chatBridge.connect(host, checkpoints);
+          const lost: BridgeEvent = { _tag: "Health", state: "disconnected" };
+          return isMarked ? { ...connection, events: Stream.forever(Stream.fromEffect(Effect.delay(Effect.succeed(lost), "50 millis"))) } : connection;
+        }),
+    });
+    const problems = await atMost(operationProblems(restless, "linked", { longest: Duration.seconds(5) }));
+    for (const outage of ["a server error", "no answer"]) expect(problems).toContain(`the bridge did not report ready within 5 s with ${outage} for the saved session`);
+  });
+
+  test("end for a bridge that sends one empty batch after the other", async () => {
+    const empty: BridgeEvent = { _tag: "Batch", source: "live", changes: [] };
+    const chatty = connectedAs(({ events }) => ({ events: Stream.concat(Stream.take(events, 1), Stream.forever(Stream.fromEffect(Effect.delay(Effect.succeed(empty), "50 millis")))) }));
+    const steps: BridgeCase["steps"] = [{ service: { _tag: "PersonSeen", who: "person-2" } }, { change: { _tag: "PersonUpdated", person: { id: "person-2" } }, source: "live" }];
+    expect(await problemsIn(chatty, steps, Duration.seconds(3))).toEqual([expect.stringMatching(/^step 2: only \d+ empty batches arrived within 3 s$/u)]);
+  });
+
+  test("end for a service that never starts", async () => {
+    const absent: Candidate = { ...defaultCandidate, stage: () => Effect.never };
+    expect(await endOf(absent, Duration.seconds(1))).toEqual([["before the first step: the stage did not start, and the case did not end within 13 s"], ["the stage did not start, and the probe connect did not end within 13 s"]]);
+  });
+
+  test("end for a bridge that never closes its connection", async () => {
+    const lasting = candidateWith({ connect: (host, checkpoints) => Effect.andThen(Effect.addFinalizer(() => Effect.never), chatBridge.connect(host, checkpoints)) });
+    expect(await endOf(lasting, Duration.seconds(3))).toEqual([["after the last step: the bridge did not end its connection, and the case did not end within 19 s"], ["the bridge did not end its connection, and the probe connect did not end within 19 s"]]);
   });
 
   test("name the thread that a withheld message lacks", async () => {
