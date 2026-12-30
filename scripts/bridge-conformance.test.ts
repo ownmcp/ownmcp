@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { DateTime, Duration, Effect, Exit, Option, Queue, Semaphore, Stream } from "effect";
+import { DateTime, Duration, Effect, Exit, Option, Queue, Redacted, Semaphore, Stream } from "effect";
 import { engineWith, firstOf, type Observed } from "../apps/engine/test/bridge/harness.ts";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import { clientHeader, socketOrigin } from "../fixtures/chat/service.ts";
@@ -1058,6 +1058,28 @@ describe.concurrent("a peculiarity of one platform", () => {
     const naming = (named: object) => invented([{ service: { _tag: "MessageSent", message: sent } }, { change: { _tag: "MessageCreated", message: { ...message, ...named } }, source: "live" }, { engine: { _tag: "FetchMessage", chat: "chat-1", message: "message-1" } }, { answer: message }], { changeKinds: ["MessageCreated"] });
     expect(await problemsWith(defaultCandidate, naming({}))).toEqual([]);
     expect(await problemsWith(defaultCandidate, naming({ authorId: "person-3" }))).toEqual(['step 2: arrived.change.message.authorId: expected "person-3", got "person-2"']);
+  });
+
+  test("is the locator of a file, which reaches the download and no line of the report", async () => {
+    const key = "invented-key";
+    const asked: Array<string | undefined> = [];
+    const located = (locator = Redacted.make(key)) => ({
+      ...connectedAs(({ events, download }) => ({
+        events: Stream.map(events, (event) => {
+          if (event._tag !== "Batch") return event;
+          return { ...event, changes: event.changes.map((change) => (change._tag === "MessageCreated" && change.message.contentState === "normal" ? { ...change, message: { ...change.message, attachments: change.message.attachments.map((file) => ({ ...file, locator })) } } : change)) };
+        }),
+        ...(download === undefined ? {} : { download: (request) => Effect.suspend(() => (asked.push(request.attachment.locator === undefined ? undefined : Redacted.value(request.attachment.locator)), download(request))) }),
+      })),
+    });
+    const bridgeCase = caseOf("WhatsApp", "file-from-a-named-host");
+    expect(await problemsWith(located(), bridgeCase)).toEqual([]);
+    expect(asked).toEqual([key]);
+    const [held, ...rest] = bridgeCase.steps;
+    const renamed: BridgeCase = { ...bridgeCase, steps: [held, ...rest.map((step) => ("change" in step ? (JSON.parse(JSON.stringify(step).replace("drawing.txt", "other.txt")) as CaseStep) : step))] };
+    const cut: BridgeCase = { ...bridgeCase, steps: [held, ...rest.filter((step) => "service" in step)] };
+    const problems = [await problemsWith(located(), renamed), await problemsWith(located(), cut), await problemsWith(located(Redacted.make(key.repeat(200))), bridgeCase)];
+    expect(problems.map((lines) => ({ failed: lines.length > 0, shows: lines.some((line) => line.includes(key)) }))).toEqual([{ failed: true, shows: false }, { failed: true, shows: false }, { failed: true, shows: false }]);
   });
 
   test("is a gap, which may name more kinds than the case and not fewer", async () => {
