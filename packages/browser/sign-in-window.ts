@@ -6,7 +6,7 @@ import { SetupFailed } from "./errors.ts";
 import { opensAtSite, Paused, patternsOf, type SignInPage, Unread } from "./paused.ts";
 import { type Layout, type ProcessTable, reasonOf, removed, signInLayout, signInLayouts } from "./profile.ts";
 import { processTable } from "./processes.ts";
-import { type Answer, SignInEnded, signInRules } from "./sign-in-rules.ts";
+import { type Answer, SignInEnded, signInRules, unjudged } from "./sign-in-rules.ts";
 import { type Generation, generation, type Options } from "./supervisor.ts";
 
 export type { SignInPage };
@@ -78,7 +78,7 @@ const addressFrom = (chrome: Generation, { page, opened = () => Effect.void }: P
         if (!(paused instanceof Paused || paused instanceof Unread)) continue;
         const answer = yield* Effect.orElseSucceed(
           Effect.try(() => decide(paused)),
-          (): Answer => ({ act: "refuse" }),
+          () => unjudged(paused),
         );
         yield* Deferred.succeed(schoolAnswered, undefined);
         const sent = Effect.ignore(send(paused.id, answer));

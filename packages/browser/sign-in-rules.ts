@@ -18,15 +18,19 @@ const refuse: Answer = { act: "refuse" };
 
 const endWith = (reason: SignInEnded["reason"], status?: number): Answer => ({ act: "refuse", end: new SignInEnded({ reason, ...(status === undefined ? {} : { status }) }) });
 
+const isDocument = ({ type }: Paused | Unread) => type === undefined || type === "Document";
+
+export const unjudged = (paused: Paused | Unread): Answer => (isDocument(paused) ? endWith("badAddress") : refuse);
+
 export const signInRules = () => {
   let first = true;
   let signedIn = false;
   let factorShown = false;
 
-  const redirected = ({ at, type }: Paused, leads: NonNullable<Paused["leads"]>): Answer => {
+  const redirected = (paused: Paused, leads: NonNullable<Paused["leads"]>): Answer => {
     if (leads.to === "app") return { act: "take", address: leads.address };
-    if (leads.to === "nowhere") return type === "Document" ? endWith("badAddress") : refuse;
-    if (at === "launch" && leads.to === "signInPage") {
+    if (leads.to === "nowhere") return unjudged(paused);
+    if (paused.at === "launch" && leads.to === "signInPage") {
       if (signedIn && factorShown) return endWith("cancelled");
       if (!factorShown) signedIn = false;
     }
@@ -43,16 +47,16 @@ export const signInRules = () => {
   };
 
   return (paused: Paused | Unread): Answer => {
-    if (!(paused instanceof Paused) || paused.at === "unreadable") return refuse;
+    if (!(paused instanceof Paused) || paused.at === "unreadable") return unjudged(paused);
     if (paused.at === "elsewhere") return goOn;
     if (paused.workerScript) return refuse;
-    const isDocument = paused.type === "Document";
-    const opensFirst = isDocument && first;
-    if (isDocument) first = false;
-    if (paused.broke !== undefined) return isDocument ? endWith("noAnswer") : goOn;
+    const document = isDocument(paused);
+    const opensFirst = document && first;
+    if (document) first = false;
+    if (paused.broke !== undefined) return document ? endWith("noAnswer") : goOn;
     if (paused.leads !== undefined) return redirected(paused, paused.leads);
-    if (paused.status === undefined) return refuse;
-    if (!isDocument) return goOn;
+    if (paused.status === undefined) return unjudged(paused);
+    if (!document) return goOn;
     if (paused.at === "secondFactor") {
       factorShown = true;
       return goOn;

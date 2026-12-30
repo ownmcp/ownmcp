@@ -2,15 +2,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Effect } from "effect";
+import { Effect, PubSub } from "effect";
 import { factorPath, form, launchPath, opensTheApp, type Plan, probeScheme, providerForm, type School, sendsItself, titled, wideLink, withSchool } from "../../../fixtures/site/school.ts";
 import { locate } from "../locator.ts";
+import { Paused } from "../paused.ts";
 import { signInLayout } from "../profile.ts";
 import { signInWindows } from "../sign-in-window.ts";
 import { type Program, registered } from "./programs.ts";
 import { removeOnceReleased } from "./removal.ts";
 import { attempt, attemptIn, type Case, folders, startsWithout, watchedMs } from "./sign-in-attempt.ts";
 import type { Person } from "./sign-in-person.ts";
+import type { Event } from "../supervisor.ts";
 import { alive, run, withData, withEnvironment } from "./support.ts";
 
 let directory = "";
@@ -288,6 +290,48 @@ describe("the sign-in page", () => {
     };
     const pages: Plan["pages"] = { "/login/worker.js": () => ({ script: `fetch("/login/worked")` }) };
     expect(await outcomeOf({ plan: { ...waits, more: `<script>new Worker("/login/worker.js")</script>`, pages }, act })).toEqual(connected);
+  });
+});
+
+describe("an answer of the school that nobody can judge", () => {
+  const changed = (one: Paused, kind: "throws" | "unreadable") =>
+    kind === "unreadable"
+      ? new Paused({ ...one, at: "unreadable" })
+      : (Object.create(one, {
+          at: {
+            get: () => {
+              throw new Error("invented");
+            },
+          },
+        }) as Paused);
+  const instrumentWith =
+    (kind: "throws" | "unreadable", hits: (one: Paused) => boolean): Case["instrument"] =>
+    (chrome) => ({
+      ...chrome,
+      events: Effect.gen(function* () {
+        const heard = yield* chrome.events;
+        const events = yield* PubSub.unbounded<Event>();
+        const told = yield* PubSub.subscribe(events);
+        yield* Effect.forkScoped(Effect.forever(Effect.flatMap(PubSub.take(heard), (event) => PubSub.publish(events, event.params instanceof Paused && hits(event.params) ? { ...event, params: changed(event.params, kind) } : event))));
+        return told;
+      }),
+    });
+
+  test.concurrent.each(["throws", "unreadable"] as const)("is refused as a page, the attempt ends, and the program never starts: %s", async (kind) => {
+    const one: Case = { instrument: instrumentWith(kind, ({ leads }) => leads?.to === "app") };
+    const [control, { outcome, left, leaked, calls, watched }] = await Promise.all([startsWithout(one, program), attempt(one, program)]);
+    expect({ control, outcome, left, leaked, starts: await watched, refused: calls.includes("Fetch.failRequest"), taken: calls.includes("Fetch.fulfillRequest") }).toEqual({ ...neverStarts("badAddress"), refused: true, taken: false });
+  });
+
+  test.concurrent.each(["throws", "unreadable"] as const)("is refused as any other request, and the attempt goes on: %s", async (kind) => {
+    const states: Array<unknown> = [];
+    const act = async (person: Person) => {
+      const page = await person.page("sign in");
+      states.push(await page.evaluate(`fetch("/theme/style.css").then(() => "loaded", () => "refused")`));
+      await page.sends();
+    };
+    const observed = await outcomeOf({ plan: waits, act, instrument: instrumentWith(kind, ({ type }) => type !== "Document") });
+    expect({ ...observed, states }).toEqual({ ...connected, states: ["refused"] });
   });
 });
 

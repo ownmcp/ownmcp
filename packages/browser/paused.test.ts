@@ -125,12 +125,17 @@ test("the script of a service worker is refused at the school alone", () => {
   expect(seen.map((one) => answers(one)[0])).toEqual(["refuse", "refuse", "goOn"]);
 });
 
-test("an address that nobody can read and an answer without a status are refused", () => {
-  expect(answers({ url: "https://[" })).toEqual(["refuse"]);
+test("a page that nobody can judge ends the attempt, and any other request is refused alone", () => {
+  expect(answers({ url: "https://[" })).toEqual(["end badAddress"]);
+  expect(answers({ url: "https://[", type: "Image" }, opening)).toEqual(["refuse", "goOn"]);
   const read = pausedReader(school);
+  const judged = (params: object) => {
+    const paused = read(params);
+    return paused === undefined ? "nothing" : toldOf(signInRules()(paused));
+  };
   const { responseStatusCode: _, ...withoutStatus } = paramsOf({ url: login });
-  const paused = read(withoutStatus);
-  expect(paused === undefined ? undefined : toldOf(signInRules()(paused))).toBe("refuse");
+  expect([withoutStatus, { ...withoutStatus, resourceType: "Image" }].map(judged)).toEqual(["end badAddress", "refuse"]);
+  expect([{ requestId: "held", resourceType: "Document" }, { requestId: "held", resourceType: 7 }, { requestId: "held" }, { requestId: "held", resourceType: "Image" }, {}].map(judged)).toEqual(["end badAddress", "end badAddress", "end badAddress", "refuse", "nothing"]);
 });
 
 test("the patterns cover both protocols, a name in front of the host and a dot behind it, with the port of the site", () => {

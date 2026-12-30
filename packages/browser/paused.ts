@@ -19,11 +19,11 @@ export class Paused extends Data.Class<{
   readonly leads: Lead | undefined;
 }> {}
 
-export class Unread extends Data.Class<{ readonly id: string }> {}
+export class Unread extends Data.Class<{ readonly id: string; readonly type: string | undefined }> {}
 
 export const pausedMethod = "Fetch.requestPaused";
 
-const Identified = Schema.Struct({ requestId: Schema.String });
+const Identified = Schema.Struct({ requestId: Schema.String, resourceType: Schema.optionalKey(Schema.Unknown) });
 
 const Held = Schema.Struct({
   requestId: Schema.String,
@@ -95,7 +95,7 @@ export const pausedReader = (page: SignInPage | undefined) => {
       leads: asked === null || location === undefined ? undefined : compared?.leadOf(location, asked),
     });
   };
-  return (params: unknown): Paused | Unread | undefined => Option.getOrUndefined(Option.orElse(Option.map(held(params), read), () => Option.map(identified(params), ({ requestId }) => new Unread({ id: requestId }))));
+  return (params: unknown): Paused | Unread | undefined => Option.getOrUndefined(Option.orElse(Option.map(held(params), read), () => Option.map(identified(params), ({ requestId: id, resourceType: type }) => new Unread({ id, type: typeof type === "string" ? type : undefined }))));
 };
 
 const withDot = (host: string) => host.replace(/(?::\d+)?$/u, (port) => `.${port}`);
