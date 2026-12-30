@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { inspect } from "node:util";
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Logger, Option, PubSub, Redacted } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Logger, Option, PubSub, Redacted } from "effect";
 import { Paused, type SignInPage } from "./paused.ts";
 import { signInLayout } from "./profile.ts";
 import { type SignInOptions, signInWindows } from "./sign-in-window.ts";
