@@ -201,6 +201,30 @@ describe("the folder of the window", () => {
     });
   }, 60_000);
 
+  test("has both the preferences and, on Windows alone, the local state that spares the Windows account a sign-in with a blank password", async () => {
+    await withData(async (data) => {
+      const told: Told = { calls: [], heard: [], logged: [] };
+      const localStates: Array<unknown> = [];
+      const from = Date.now();
+      const checkedSince = (moment: unknown) => {
+        const millis = Number(moment) / 1000 + Date.UTC(1601, 0);
+        return millis >= from - 1 && millis <= Date.now() + 1;
+      };
+      const preferences: Array<unknown> = [];
+      const instrument = (chrome: Generation) => {
+        for (const folder of foldersIn(data)) {
+          const file = path.join(signInLayout(data, folder).profile, "Local State");
+          const saved = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
+          localStates.push(saved === undefined ? "none" : { blank: saved.password_manager?.os_password_blank, checkedNow: checkedSince(saved.password_manager?.os_password_last_changed) });
+        }
+        preferences.push(...preferencesIn(data));
+        return speaking(told, [taken])(chrome);
+      };
+      const { outcome } = await attempted(data, [], { instrument });
+      expect({ outcome, preferences, localStates }).toEqual({ outcome: key, preferences: [{ net: { network_prediction_options: 2 } }], localStates: [process.platform === "win32" ? { blank: false, checkedNow: true } : "none"] });
+    });
+  }, 40_000);
+
   test("is gone when the attempt ends with an address, with a refusal and by an interruption", async () => {
     await withData(async (data) => {
       const connected = await attempted(data, [taken]);
