@@ -11,7 +11,7 @@ import { selectorName, stagedSelectorName } from "./rotation.ts";
 import { nodeHost } from "./storage.ts";
 import { partialFiles, storeFiles } from "./store.ts";
 
-export class ClassHeld extends Schema.TaggedError<ClassHeld>()("ClassHeld", { cause: Schema.Literals(["locked", "inUse", "fileError"]) }) {}
+export class ClassHeld extends Schema.TaggedError<ClassHeld>()("ClassHeld", { cause: Schema.Literals(["locked", "inUse", "fileError"]), files: Schema.optionalKey(Schema.Array(Schema.String)) }) {}
 
 export interface ErasedScope {
   readonly account: string;
