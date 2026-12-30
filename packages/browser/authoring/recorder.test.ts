@@ -22,6 +22,41 @@ const detached = { method: "Target.detachedFromTarget", params: { sessionId: tab
 
 const worker = (sessionId: string, type = "worker", parent: string = tab.session) => ({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { type } }, sessionId: parent });
 
+const skipped = (sessionId: string) => ({ method: "Network.requestWillBeSent", sessionId, skipped: true }) as const satisfies Event;
+
+describe("a recording that missed an event", () => {
+  test.each([
+    ["the page", tab.session, "lost"],
+    ["a worker of the page", "w", "lost"],
+    ["another tab", "other", "ended"],
+  ])("of %s says so, and holds text only when it missed nothing", async (_, session, closed) => {
+    const { requests, receipt, observed } = await recorded({}, [worker("w"), { id: "before", body: "{}" }, skipped(session), { id: "after", body: "{}" }]);
+    const text = closed === "ended" ? "complete" : "unavailable";
+    expect([receipt.closed, observed?.closed, requests.map(({ received: { state } }) => state)]).toEqual([closed, closed, [text, text]]);
+  });
+
+  test("says so when the page left its document, too", async () => {
+    const { receipt } = await recorded({ navigates: false }, [skipped(tab.session), navigated("l2")]);
+    expect(receipt.closed).toBe("lost");
+  });
+
+  test("holds no text when it misses the event while it ends", async () => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("r", "{}");
+        return yield* recordedOn(feed, {}, () =>
+          Effect.andThen(
+            feed.publish(exchange({ id: "r" })),
+            Effect.sync(() => void feed.replies.set(`Target.setAutoAttach ${tab.session}`, Effect.as(feed.publish([skipped(tab.session)]), {}))),
+          ),
+        );
+      }),
+    );
+    expect([receipt.closed, requests.map(({ received: { state } }) => state)]).toEqual(["lost", ["unavailable"]]);
+  });
+});
+
 describe("the scope of a recording", () => {
   test("holds the active document and its worker, and leaves out what belongs to no known document", async () => {
     const { requests, receipt } = await recorded({}, [

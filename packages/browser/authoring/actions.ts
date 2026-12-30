@@ -38,6 +38,7 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
     const addresses: Array<string> = [];
     let [change, loader, isLoading]: [PageChange, string, boolean] = ["none", bound.loader, false];
     let cooldown: Cooldown | undefined;
+    let hasMissed = false;
 
     const isTop = (frame: string | undefined) => frame === bound.frame;
 
@@ -51,8 +52,9 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
         if (cooldown === undefined || told.until > cooldown.until) cooldown = told;
       });
 
-    const see = ({ method, params, sessionId }: Event) =>
+    const see = ({ method, params, sessionId, skipped }: Event) =>
       Effect.gen(function* () {
+        if (skipped === true && sessionId === bound.session) hasMissed = true;
         if (method === "Target.detachedFromTarget" && Option.getOrUndefined(Detached(params))?.sessionId === bound.session) change = "closed";
         if (method === "Network.responseReceived") yield* hear(params);
         if (sessionId !== bound.session || change === "closed") return;
@@ -97,7 +99,7 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
       return seen.some(({ sessionId }) => sessionId === bound.session);
     });
 
-    const now = (settled: boolean): Look => ({ change, loader, settled, addresses: [...addresses], ...(cooldown === undefined ? {} : { cooldown }) });
+    const now = (settled: boolean): Look => ({ change, loader, settled: settled && !hasMissed, addresses: [...addresses], ...(cooldown === undefined ? {} : { cooldown }) });
 
     return {
       cooldown: Effect.map(caughtUp, () => cooldown),
@@ -111,7 +113,7 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
             const at = yield* Clock.currentTimeMillis;
             if (change === "closed") return now(true);
             if (isBusy || asked.size > 0 || isLoading) quietSince = at;
-            if (at - quietSince >= looks.quiet) return now(true);
+            if (!hasMissed && at - quietSince >= looks.quiet) return now(true);
             if (at - begun >= longest) return now(false);
             yield* Effect.sleep(looks.every);
           }

@@ -12,7 +12,7 @@ import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, fixture, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
 import { makeOrigin } from "../../core/test/origin.ts";
-import { Refused } from "../errors.ts";
+import { AnswerTooLarge, type BrowserFailure, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
 import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
@@ -48,7 +48,7 @@ const event = (method: string, params: object): Event => ({ method, params, sess
 const makePage = Effect.gen(function* () {
   const feed = yield* makeFeed();
   const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object> };
-  const during: { before: (method: string, index: number) => Effect.Effect<void, Refused>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
+  const during: { before: (method: string, index: number) => Effect.Effect<void, BrowserFailure>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
   const answered = (value: unknown) => Effect.succeed({ result: { value } });
   const answersTo = (method: string): Effect.Effect<unknown> | undefined => {
@@ -206,6 +206,41 @@ describe("a changing action", () => {
     }
     expect(seen.filter(({ failed = "" }) => acting.has(failed)).length).toBe({ navigate: 1, click: 2, type: 2, press: 2 }[name]);
     expect(seen.filter(({ failed = "" }) => preparing.has(failed)).length).toBe((name === "click" ? 1 : 0) + (state === "visible" || name === "navigate" ? 0 : 2));
+  });
+
+  test.each(names)("%s whose answer from Chrome was too large reads as unknown, and its repeat sends nothing", async (name) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => (acting.has(method) ? Effect.fail(new AnswerTooLarge({ budget: 1 })) : Effect.void);
+          const first = yield* told(act(changing[name](own)));
+          browser.during.before = () => Effect.void;
+          const again = yield* told(act(changing[name](own)));
+          return { first: brief(first), again: brief(again), isSame: idOf(first) === idOf(again), sent: browser.sent() };
+        }),
+      ),
+    );
+    const unknown = ["OutcomeUnknown", "unknown", "complete"];
+    expect(seen).toEqual({ first: unknown, again: unknown, isSame: true, sent: 1 });
+  });
+
+  test.each([
+    ["its own tab", tab.session, false, "lost"],
+    ["another tab", "other", true, "ended"],
+  ])("with a skipped event of %s says whether the page is settled and the recording whole", async (_, sessionId, settled, closed) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, entries }) =>
+        Effect.gen(function* () {
+          const skipped = browser.publish([{ method: "Network.requestWillBeSent", sessionId, skipped: true }]);
+          browser.during.onSend = skipped;
+          const clicked = yield* act(changing.click(own));
+          browser.during.before = (method) => (method === "Runtime.evaluate" ? skipped : Effect.void);
+          const receipts = [clicked, yield* act(snapshot), yield* act({ action: "wait", upTo: 2000 })];
+          return yield* Effect.forEach(receipts, (receipt) => Effect.map(entries(receipt.capture.id), (kept) => [receipt.outcome, receipt.settled, Reflect.get(Object(kept.at(-1)?.detail), "closed")]));
+        }),
+      ),
+    );
+    expect(seen).toEqual([["delivered", settled, closed], ["observed", settled, closed], [settled ? "observed" : "elapsed", settled, closed]]);
   });
 
   test("opens its recording before its first command that can act, and has one recording and one receipt per action", async () => {

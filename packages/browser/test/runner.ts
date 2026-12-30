@@ -12,6 +12,7 @@ import type { Tab } from "../authoring/runner.ts";
 import type { Generation } from "../supervisor.ts";
 import { type Desk, makeKeys, noRoom, type Post, refusing, seated, secret, told } from "./author.ts";
 import { data, opened, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
+import { echo, largeNames, larges } from "./large.ts";
 
 printSamplesAtTheEnd();
 
@@ -106,6 +107,33 @@ describe("an author action in Chrome", () => {
     expect(seen.receipts[5]?.structure?.elements).toEqual(expect.arrayContaining([expect.objectContaining({ role: "button", name: "Save" }), expect.objectContaining({ role: "textbox", name: "Note" }), expect.objectContaining({ role: "link", name: "Next" })]));
     expect(seen.receipts[6]?.page).toBe(seen.receipts[7]?.page ?? "none");
     expect(seen.receipts[6]?.page).not.toBe(seen.receipts[5]?.page);
+  });
+
+  test.each(largeNames)("never calls a page settled after %s, says in the recording what it lost, and the next action works", async (name) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, browser, site, desk, effects } = yield* at();
+        const host = yield* echo;
+        const other = yield* opened(browser, site.origin);
+        yield* page.evaluate(`document.querySelector("#save").addEventListener("click", () => void (${larges[name].script(host)}).then((isDone) => void (globalThis.isDone = isDone)), { once: true })`);
+        return yield* desk(({ act, session: own, entries }) =>
+          Effect.gen(function* () {
+            const first = yield* act(click(own));
+            const second = yield* act(click(first.id));
+            const kept = yield* Effect.forEach([first, second], ({ capture }) => entries(capture.id));
+            return {
+              told: [first, second].map((receipt) => [receipt.outcome, receipt.dispatch, receipt.settled]),
+              closed: kept.map((list) => Reflect.get(Object(list.at(-1)?.detail), "closed")),
+              isDone: yield* page.evaluate("globalThis.isDone"),
+              other: yield* other.evaluate("1 + 1"),
+              count: yield* effects,
+            };
+          }),
+        );
+      }),
+    );
+    const closed = name === "a post of 8 MiB" ? "ended" : "lost";
+    expect(seen).toEqual({ told: [["delivered", "sent", false], ["delivered", "sent", true]], closed: [closed, "ended"], isDone: true, other: 2, count: 2 });
   });
 
   test("reaches a tab behind another one, and the page is hidden again before the recording ends", async () => {
