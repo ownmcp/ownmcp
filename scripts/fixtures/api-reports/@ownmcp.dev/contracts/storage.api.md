@@ -192,18 +192,6 @@ export type StorageRenew = typeof StorageRenew.Type;
 
 // @public (undocumented)
 export const StorageRenewal: Schema.Struct<{
-    readonly unconfirmed: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
-        readonly entry: Schema.Literal<"stdio">;
-        readonly profile: Schema.String;
-    }>, Schema.Struct<{
-        readonly entry: Schema.Literal<"desktop">;
-        readonly profile: Schema.optionalKey<Schema.Never>;
-    }>, Schema.Struct<{
-        readonly profile: Schema.optionalKey<Schema.Never>;
-        readonly issuer: Schema.String;
-        readonly clientId: Schema.String;
-        readonly entry: Schema.Literal<"tailscale">;
-    }>]>>>;
     readonly renewed: Schema.NullOr<Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>>;
     readonly missing: Schema.$Array<Schema.Struct<{
         readonly store: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
