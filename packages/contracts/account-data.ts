@@ -12,8 +12,10 @@ export const HeldCause = Schema.Literals(["locked", "inUse", "fileError", "unkno
 
 export type HeldCause = typeof HeldCause.Type;
 
+const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
+
 export const ClassResult = Schema.Union([
-  Schema.Struct({ name: Schema.String, result: Schema.Literals(["erased", "retained"]) }),
+  Schema.Struct({ name: Schema.String, result: Schema.Literals(["erased", "retained"]), folder: Schema.optionalKey(Schema.String), files: Schema.optionalKey(Count) }),
   Schema.Struct({ name: Schema.String, result: Schema.Literal("held"), cause: HeldCause }),
 ]);
 
@@ -22,8 +24,6 @@ export type ClassResult = typeof ClassResult.Type;
 export const DataDeletion = Schema.Struct({ account: Schema.String, state: Schema.Literals(["disconnected", "deleting", "erased"]), classes: Schema.Array(ClassResult) });
 
 export type DataDeletion = typeof DataDeletion.Type;
-
-const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
 const inFolder = { folder: Schema.String, files: Count, bytes: Count };
 
