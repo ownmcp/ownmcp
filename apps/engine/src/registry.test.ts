@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import promises from "node:fs/promises";
 import path from "node:path";
 import { RegistryShown } from "@ownmcp/contracts/grant";
-import { signInDigest } from "@ownmcp/format/registry";
+import { RecipeVersion, signInDigest } from "@ownmcp/format/registry";
 import { ready, unavailable } from "@ownmcp/mirror/credential";
 import { Effect, Result, Schema } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, heldClock, scriptedBrowser } from "../test/connect-engine.ts";
@@ -171,8 +171,8 @@ describe("an empty device", () => {
 });
 
 describe("a bridge", () => {
-  const whatsapp = { id: "whatsapp", version: "1.2.0" };
-  const line = { id: "line", version: "1.2.0" };
+  const whatsapp = { id: "whatsapp", version: RecipeVersion.make("1.2.0") };
+  const line = { id: "line", version: RecipeVersion.make("1.2.0") };
   const deviceWithBridges = (label: string) => {
     const { root, registry, start } = deviceOf(label);
     const started = async (options: ConnectOptions = {}, versions = [whatsapp, line]) => {
@@ -233,7 +233,7 @@ describe("a bridge", () => {
     await engine.refresh();
     await until(async () => JSON.stringify(stored() ?? []).includes("true"));
     await engine.stop();
-    const alone = await started({ shell: absentShell }, [{ ...whatsapp, version: "1.2.1" }]);
+    const alone = await started({ shell: absentShell }, [{ ...whatsapp, version: RecipeVersion.make("1.2.1") }]);
     expect(alone.stopped()).toEqual([]);
   });
 
