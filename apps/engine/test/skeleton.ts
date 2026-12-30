@@ -4,6 +4,7 @@ import path from "node:path";
 import { build } from "../build.ts";
 import { desktopApp } from "../src/launch.ts";
 import { version } from "../src/version.ts";
+import { dumpsOf } from "./dumps.ts";
 import {
   answering,
   buildEngine,
@@ -101,14 +102,14 @@ await script(async () => {
     }
   };
 
-  await row("the stdio shim starts the stand-in shell with --background in the home folder of the user", async () => {
+  await row("the stdio shim starts the stand-in shell with --background in the home folder of the user, and with the core dumps of its own caller on Linux", async () => {
     const env = isolatedEnvironment();
     onFinish(() => stopStartedDaemons(env));
     const shim = await run([bundledEngine, ...stdioIn(env)], { env, stdin: requestLines(["server/discover"]), closesInputAfter: '"id":1', timeoutMs: 15_000 });
     const seen = listed(shellRecords).map((record) => fs.readFileSync(path.join(shellRecords, record), "utf8"));
     await stopStartedDaemons(env);
     const args = process.platform === "win32" ? ["--background", "--through-explorer"] : ["--background"];
-    const expectedStart = JSON.stringify({ args, cwd: fs.realpathSync.native(process.platform === "win32" ? os.homedir() : (env["HOME"] ?? "")) });
+    const expectedStart = JSON.stringify({ args, cwd: fs.realpathSync.native(process.platform === "win32" ? os.homedir() : (env["HOME"] ?? "")), ...(process.platform === "linux" ? { dumps: dumpsOf("self") } : {}) });
     return verdict(shim.exitCode === 0 && seen.length === 1 && seen[0] === expectedStart, `shim exit ${shim.exitCode}, started ${JSON.stringify(seen)}, expected ${expectedStart}`);
   });
 
