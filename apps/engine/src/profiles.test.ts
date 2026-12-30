@@ -128,7 +128,7 @@ describe("grant storage", () => {
       const profiles = yield* Profiles;
       return { checked: yield* grantsOf(profiles), saved: (yield* profiles.access(stdio("work"))).grant };
     });
-    const ended = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ disconnect }) => disconnect({ program: "claude-code", entries: { "claude-code": ["work"] }, withOthers: false }, gone)), rights));
+    const ended = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ disconnect }) => disconnect({ program: "claude-code", entries: { "claude-code": ["work"] }, withOthers: false }, () => gone)), rights));
     const restarted = await opened(file, rights);
     const again = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ open }) => open("work", "claude-code")), rights));
     const without = { checked: { default: closedGrant(stdio("default")), work: closedGrant(stdio("work")) }, saved: granted("work") };
@@ -147,7 +147,7 @@ describe("grant storage", () => {
         const step = yield* Effect.forkChild(before.during("refused")(Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(release))));
         yield* Deferred.await(begun);
         let ended = false;
-        const ending = yield* Effect.forkChild(Effect.tap(disconnect({ program: "claude-code", entries: {}, withOthers: false }, gone), () => Effect.sync(() => (ended = true))));
+        const ending = yield* Effect.forkChild(Effect.tap(disconnect({ program: "claude-code", entries: {}, withOthers: false }, () => gone), () => Effect.sync(() => (ended = true))));
         while ((yield* outcome(before)) === "ran") yield* Effect.sleep(5);
         yield* Effect.sleep(50);
         const whileItRuns = ended;
@@ -174,7 +174,7 @@ describe("grant storage", () => {
           const [begun, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
           yield* Effect.forkChild(former.during("refused")(Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(release))));
           yield* Deferred.await(begun);
-          const ending = disconnect({ program: "claude-code", entries: {}, withOthers: false }, gone);
+          const ending = disconnect({ program: "claude-code", entries: {}, withOthers: false }, () => gone);
           const first = yield* Effect.forkChild(ending);
           if (at < 40) for (let turn = 0; turn < at; turn += 1) yield* Effect.yieldNow;
           else yield* Effect.sleep(at - 39);
@@ -206,7 +206,7 @@ describe("grant storage", () => {
         yield* Effect.forkChild(former.during("refused")(Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(release))));
         yield* Deferred.await(begun);
         const answered: Array<string> = [];
-        const ending = (program: string) => Effect.forkChild(Effect.tap(disconnect({ program, entries: {}, withOthers: false }, gone), () => Effect.sync(() => answered.push(program))));
+        const ending = (program: string) => Effect.forkChild(Effect.tap(disconnect({ program, entries: {}, withOthers: false }, () => gone), () => Effect.sync(() => answered.push(program))));
         const fibers = [yield* ending("claude-code"), yield* ending("codex-cli")];
         yield* Effect.sleep(20);
         const whileItRuns = [...answered];
@@ -256,7 +256,7 @@ describe("grant storage", () => {
         const after = yield* stateIn;
         const refused = connection === undefined ? "none" : yield* during(connection);
         const answered: Array<string> = [];
-        const ending = (program: string) => Effect.forkChild(Effect.tap(disconnect({ program, entries: {}, withOthers: true }, gone), () => Effect.sync(() => answered.push(program))));
+        const ending = (program: string) => Effect.forkChild(Effect.tap(disconnect({ program, entries: {}, withOthers: true }, () => gone), () => Effect.sync(() => answered.push(program))));
         const fibers = [yield* ending("claude-code"), yield* ending("codex-cli")];
         yield* Effect.sleep(20);
         const whileItRuns = [...answered];
@@ -366,7 +366,7 @@ describe("grant storage", () => {
         storeWith(withoutGrants),
         Effect.gen(function* () {
           const profiles = yield* Profiles;
-          yield* Effect.result(tried(profiles, "claude-code", (ready) => Effect.andThen(ready, Effect.andThen(profiles.disconnect({ program: "claude-code", entries: {}, withOthers: false }, gone), Effect.andThen(last, ready)))));
+          yield* Effect.result(tried(profiles, "claude-code", (ready) => Effect.andThen(ready, Effect.andThen(profiles.disconnect({ program: "claude-code", entries: {}, withOthers: false }, () => gone), Effect.andThen(last, ready)))));
           return (yield* stateIn).profiles;
         }),
       );
@@ -388,7 +388,7 @@ describe("grant storage", () => {
       Effect.gen(function* () {
         const profiles = yield* Profiles;
         const trial = yield* profiles.trying("work", "claude-code");
-        yield* Effect.result(profiles.disconnect({ program, entries: {}, withOthers }, gone));
+        yield* Effect.result(profiles.disconnect({ program, entries: {}, withOthers }, () => gone));
         const outcome = tagOf(yield* Effect.result(trial((ready) => ready, () => true)));
         const ended = (yield* stateIn).profiles;
         const next = tagOf(yield* Effect.result(tried(profiles, "claude-code", (ready) => ready)));
@@ -405,11 +405,39 @@ describe("grant storage", () => {
       Effect.gen(function* () {
         const profiles = yield* Profiles;
         const trial = yield* profiles.trying("private", "claude-code");
-        yield* profiles.disconnect({ program: "codex-cli", entries: {}, withOthers: true }, gone);
+        yield* profiles.disconnect({ program: "codex-cli", entries: {}, withOthers: true }, () => gone);
         return { outcome: tagOf(yield* Effect.result(trial((ready) => ready, () => true))), profiles: (yield* stateIn).profiles };
       }),
     );
     expect(seen).toEqual({ outcome: "ConnectionEnded", profiles: [["default", false], ["work", true]] });
+  });
+
+  test("a new connect of an assistant that an end takes with it waits until the end has left its settings", async () => {
+    const seen = await opened(
+      storeWith(both),
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const [leaving, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const order: string[] = [];
+        const ending = yield* Effect.forkChild(
+          profiles.disconnect({ program: "claude-code", entries: {}, withOthers: true }, ({ others }) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(leaving, undefined);
+              yield* Deferred.await(go);
+              order.push(`left ${others.join()}`);
+            }),
+          ),
+        );
+        yield* Deferred.await(leaving);
+        const connecting = yield* Effect.forkChild(Effect.result(tried(profiles, "codex-cli", (ready) => Effect.andThen(Effect.sync(() => void order.push("connected codex-cli")), ready))));
+        yield* Effect.sleep(20);
+        yield* Deferred.succeed(go, undefined);
+        yield* Fiber.join(ending);
+        const outcome = tagOf(yield* Fiber.join(connecting));
+        return { order, outcome };
+      }),
+    );
+    expect(seen).toEqual({ order: ["left codex-cli", "connected codex-cli"], outcome: "saved" });
   });
 
   test("an end wins over a connect to the closed profile that only the settings of the ended assistant name", async () => {
@@ -418,7 +446,7 @@ describe("grant storage", () => {
       Effect.gen(function* () {
         const profiles = yield* Profiles;
         const trial = yield* profiles.trying("work", "claude-code");
-        yield* profiles.disconnect({ program: "codex-cli", entries: { "codex-cli": ["work"] }, withOthers: true }, gone);
+        yield* profiles.disconnect({ program: "codex-cli", entries: { "codex-cli": ["work"] }, withOthers: true }, () => gone);
         return { outcome: tagOf(yield* Effect.result(trial((ready) => ready, () => true))), profiles: (yield* stateIn).profiles };
       }),
     );
@@ -440,7 +468,7 @@ describe("grant storage", () => {
         });
         const outcome = yield* tried(profiles, "claude-code", (ready) =>
           Effect.gen(function* () {
-            const ending = yield* Effect.forkChild(profiles.disconnect({ program: "claude-code", entries: {}, withOthers: false }, gone));
+            const ending = yield* Effect.forkChild(profiles.disconnect({ program: "claude-code", entries: {}, withOthers: false }, () => gone));
             yield* Effect.promise(() => saving.promise);
             const opening = yield* Effect.forkChild(Effect.result(ready));
             yield* Effect.sleep(20);
@@ -679,7 +707,7 @@ describe("the number of a grant", () => {
   test("rises when a profile is disconnected and when it is connected again, although its saved grant stays", async () => {
     const [file, time] = [storeWith(twoGrants), moving()];
     const start = nowIn(time);
-    const seen = await at(file, time, (profiles) => Effect.all([ofWork(profiles), Effect.andThen(profiles.disconnect(ending, gone), ofWork(profiles)), Effect.andThen(profiles.open("work", "claude-code"), ofWork(profiles))]));
+    const seen = await at(file, time, (profiles) => Effect.all([ofWork(profiles), Effect.andThen(profiles.disconnect(ending, () => gone), ofWork(profiles)), Effect.andThen(profiles.open("work", "claude-code"), ofWork(profiles))]));
     expect({ seen, restarted: await at(file, time, ofWork) }).toEqual({
       seen: [{ grant: wide, generation: start }, { grant: closedGrant(work), generation: start + 1 }, { grant: wide, generation: start + 2 }],
       restarted: { grant: wide, generation: start + 2 },
@@ -864,7 +892,7 @@ describe("a profiles file that cannot be read", () => {
     ["an opened profile", ({ open }) => open("work", "claude-code")],
     ["a connect", ({ trying }) => Effect.flatMap(trying("work", "claude-code"), (trial) => trial((ready) => ready, () => true))],
     ["a connect that fails", ({ trying }) => Effect.flatMap(trying("work", "claude-code"), (trial) => trial((ready) => ready, () => false))],
-    ["a disconnect", ({ disconnect }) => disconnect({ program: "default", entries: {}, withOthers: false }, gone)],
+    ["a disconnect", ({ disconnect }) => disconnect({ program: "default", entries: {}, withOthers: false }, () => gone)],
     ["a switch", ({ setGroup }) => setGroup("default", true)],
     ["a grant", () => regranted(granted("default"))],
     ["a time of use", ({ used }) => used("default", Option.none())],

@@ -40,7 +40,8 @@ export type Profiles = {
   readonly connectionOf: (id: string) => Effect.Effect<Connection>;
   readonly programsOf: Effect.Effect<(id: string) => ReadonlyArray<string>>;
   readonly returningWith: (id: string, program: string, entries: Entries, unread: ReadonlyArray<string>) => Effect.Effect<Returning>;
-  readonly disconnect: <A, E, R>(ending: Ending, leaving: Effect.Effect<A, E, R>) => Effect.Effect<{ readonly ended: Ended; readonly left: A }, CatalogError | ProfileShared | E, R>;
+  readonly disconnect: <A, E, R>(ending: Ending, leaving: (ended: Ended) => Effect.Effect<A, E, R>) => Effect.Effect<{ readonly ended: Ended; readonly left: A }, CatalogError | ProfileShared | E, R>;
+  readonly givenUp: (programs: ReadonlyArray<string>, ids: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly trying: (id: string, program: string) => Effect.Effect<Trial>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
@@ -150,6 +151,11 @@ const endedIn = (state: Held, program: string, ended: ReadonlyArray<string>): He
   ended.length === 0 && (state.connected?.[program] ?? []).length === 0
     ? state
     : { ...state, profiles: closedIn(state.profiles, (id) => ended.includes(id)), connected: { ...state.connected, [program]: [] } };
+
+const givenUpIn = (state: Held, programs: ReadonlyArray<string>, ids: ReadonlyArray<string>): Held => ({
+  ...state,
+  connected: { ...state.connected, ...Object.fromEntries(programs.map((program) => [program, connectedTo(state, program).filter((id) => !ids.includes(id))])) },
+});
 
 const chosenBy = (state: Held, id: string, program: string): Held => {
   const held = hasProfile(state, id) ? state : opened(state, id);
@@ -532,15 +538,19 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
           return Effect.succeed([{ ended, given, holders: unionOf([program], ended.others, holdersOf(state, ended.profiles)) }, endedIn(state, program, ended.profiles)] as const);
         });
         const end = oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ ended: { profiles, others }, given, holders }) => Effect.andThen(dropped(holders, profiles), counted([program, ...others], given)))));
-        const result = yield* removalOf(program).withPermit(
+        const { others: sharing } = endingIn(yield* SubscriptionRef.get(held), ending);
+        const removals = [program, ...(withOthers ? sharing : [])].toSorted();
+        const result = yield* removals.reduce(
+          (work, each) => removalOf(each).withPermit(work),
           Effect.gen(function* () {
             const { ended } = yield* end;
-            return { ended, left: yield* leaving };
+            return { ended, left: yield* leaving({ ...ended, others: ended.others.filter((other) => removals.includes(other)) }) };
           }),
         );
         if (Option.isNone(yield* Effect.timeoutOption(quietOf(program), quietWithin))) yield* Effect.logWarning(`a call of ${program} still runs after its access ended`);
         return result;
       }),
+    givenUp: (programs, ids) => (programs.length === 0 ? Effect.void : Effect.ignore(commit((state) => Effect.succeed([undefined, givenUpIn(state, programs, ids)] as const)))),
     trying: (id, program) =>
       removalOf(program).withPermit(
         Effect.sync((): Trial => {
