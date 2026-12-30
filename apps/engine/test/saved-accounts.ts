@@ -18,6 +18,7 @@ import { Connects } from "../src/connect.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceJournal, DeviceStores, FenceStore } from "../src/platform.ts";
+import { Bridges, type BridgeStops, bridgeStops } from "../src/bridge/stops.ts";
 import { layerSavedAccounts, type Prepared, SavedAccounts } from "../src/saved-accounts.ts";
 import { fileCredentials, keyFile, loaded, marker, markerBody, markerId, nativeCarrier } from "./mirror-start.ts";
 import { type FixtureOptions, integration, platformAt, scriptedLease } from "./platform-engine.ts";
@@ -27,6 +28,7 @@ export type Seams = {
   readonly registry?: (registry: AccountRegistry) => AccountRegistry;
   readonly stores?: (stores: DeviceStores["Service"]) => DeviceStores["Service"];
   readonly table?: ProcessTable;
+  readonly bridges?: BridgeStops;
   readonly retry?: Duration.Duration;
   readonly lease?: Layer.Layer<AccountLease, never, AccountSource | FenceStore>;
   readonly repairs?: Connects["repairs"];
@@ -52,6 +54,7 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
     Layer.provideMerge(platformAt(root, seams.fixture).platform),
     Layer.provideMerge(registry),
     Layer.provideMerge(Layer.succeed(EraserTable)(seams.table ?? noProcesses)),
+    Layer.provideMerge(Layer.succeed(Bridges)(seams.bridges ?? bridgeStops([]))),
     Layer.provideMerge(Layer.succeed(Connects)({ ...connects, repairs: seams.repairs ?? connects.repairs })),
     Layer.provideMerge(Layer.succeed(HeldRetry)(seams.retry ?? Duration.seconds(30))),
     Layer.provideMerge(Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))])),

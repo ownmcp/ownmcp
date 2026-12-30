@@ -163,7 +163,7 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
     const { directoryOf, fileOf } = mirrorLayout(installation);
     const credentials = yield* Credentials;
     const removeCredential = removedWith(credentials);
-    const { finish } = (yield* deletionsAt(installation))(handles, fence, credentials, registry, captures, files);
+    const { finish } = (yield* deletionsAt(installation))(handles, fence, yield* Effect.context<JournalServices>(), registry, captures, files);
     yield* Effect.exit(captures.recover);
     for (const account of yield* fence.erasures) yield* Effect.exit(finish(account));
     yield* recoverFiles;
