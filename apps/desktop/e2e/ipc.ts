@@ -1,7 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Connected, ConnectRequest, Detected, Disconnected, Setup, UndoRequest } from "@ownmcp.dev/actions/clients";
 import type { ClientRegistration, RegistrationsUnread } from "@ownmcp.dev/actions/registry";
-import type { DataDeletion, DataDeletionRequest } from "@ownmcp.dev/contracts/account-data";
+import type { AccountDeletion, AccountDeletionRequest, AccountFiles, FolderOpened } from "@ownmcp.dev/contracts/account-data";
 import type { ListedWrite } from "@ownmcp.dev/contracts/attempt";
 import type { CaptureOwner } from "@ownmcp.dev/contracts/capture";
 import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp.dev/contracts/connect";
@@ -70,7 +70,9 @@ type ScheduleSetting = { readonly action: "schedule set" | "schedule off"; reado
 
 type Answered = { readonly state: AccountState } | { readonly refused: CatalogError };
 
-type Deleting = Omit<DataDeletion, "account"> | { readonly refused: CatalogError };
+type Deleting = (Omit<AccountDeletion, "account" | "files" | "kept"> & Partial<Pick<AccountDeletion, "files" | "kept">>) | { readonly refused: CatalogError };
+
+type SavedFiles = Omit<AccountFiles, "account">;
 
 type Activity = {
   readonly writes: ReadonlyArray<typeof ListedWrite.Encoded>;
@@ -113,6 +115,9 @@ export type MockedShell = {
   limits: Limited;
   schedule: Scheduled;
   deletion: Deleting;
+  files: SavedFiles;
+  filesFailing: CatalogError | null;
+  folder: FolderOpened | { readonly refused: CatalogError };
   recorded: readonly CaptureOwner[] | Refused;
   stores: readonly Store[];
   renewal: CatalogError | null;
@@ -143,7 +148,8 @@ export type MockedShell = {
   readonly resumes: string[];
   readonly pauses: string[];
   readonly disconnects: string[];
-  readonly deletions: DataDeletionRequest[];
+  readonly deletions: AccountDeletionRequest[];
+  readonly folderRequests: unknown[];
   readonly renewals: string[];
   readonly requests: string[];
   readonly calls: CatalogCall[];
@@ -409,22 +415,27 @@ const removedNow = (payload: unknown): unknown => {
   return held;
 };
 
-const isDeletion = (payload: unknown): payload is DataDeletionRequest => typeof payload === "object" && payload !== null && "account" in payload && "classes" in payload;
+const isDeletion = (payload: unknown): payload is AccountDeletionRequest => typeof payload === "object" && payload !== null && "account" in payload && "files" in payload;
 
-const deletedData = (payload: unknown): unknown => {
+const refusedDeletion = (text: string, path: string) => ({ refused: { _tag: "InputInvalid", details: [{ origin: "core", text }], paths: [path] } });
+
+const deletedAccount = (payload: unknown): unknown => {
   if (!isDeletion(payload)) return undefined;
-  const { access, deletion, deletions } = window.ownmcpShell;
+  const { access, deletion, deletions, files } = window.ownmcpShell;
   deletions.push(payload);
   const { account } = payload;
   const found = access.accounts.find(({ selector }) => selector === account);
   if (found === undefined) return { refused: unknownAccount(account) };
-  if (found.state !== "disconnected" && found.state !== "deleting") return { refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "This account is connected. Disconnect it before you delete its data." }], paths: ["/account"] } };
+  if (found.state !== "disconnected" && found.state !== "deleting") return refusedDeletion("This account is connected. Disconnect it before you delete its data.", "/account");
+  if (files.choice === "keep" && payload.files === "delete") return refusedDeletion("OwnMCP has forgotten the files of this account.", "/files");
   if ("refused" in deletion) return deletion;
+  const left = payload.files === "delete" ? (deletion.files ?? null) : null;
   const moveTo = (state: typeof deletion.state) => {
     const { access } = window.ownmcpShell;
     window.ownmcpShell.access = { ...access, accounts: access.accounts.flatMap((other) => (other.selector !== account ? [other] : state === "erased" ? [] : [{ ...other, state }])) };
   };
-  const tag = "account delete-data";
+  window.ownmcpShell.files = { ...files, files: left?.files ?? 0, bytes: left?.bytes ?? 0, choice: deletion.state === "deleting" ? payload.files : null, deletion: left };
+  const tag = "account delete";
   const isHeld = window.ownmcpShell.holding.includes(tag);
   if (isHeld) moveTo("deleting");
   return { later: (answer: () => void) => {
@@ -432,7 +443,7 @@ const deletedData = (payload: unknown): unknown => {
       else answer();
     }, answer: () => {
       moveTo(deletion.state);
-      return { account, ...deletion };
+      return { account, ...deletion, files: left, kept: deletion.kept ?? false };
     } } satisfies Later;
 };
 
@@ -640,8 +651,15 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return { stores: window.ownmcpShell.stores };
     case "storage renew":
       return renewedStores(payload);
-    case "account delete-data":
-      return deletedData(payload);
+    case "account files": {
+      const { files, filesFailing } = window.ownmcpShell;
+      return filesFailing === null ? { account: channelOf(payload, "account"), ...files } : { refused: filesFailing };
+    }
+    case "account open-folder":
+      window.ownmcpShell.folderRequests.push(payload);
+      return window.ownmcpShell.folder;
+    case "account delete":
+      return deletedAccount(payload);
     case "capture delete": {
       const { recorded } = window.ownmcpShell;
       return "refused" in recorded ? recorded : { deletion: null, owners: recorded };
@@ -834,6 +852,9 @@ window.ownmcpShell = {
   },
   schedule: { on: true, rules: [], closedDates: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
   deletion: { state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
+  files: { folder: "/home/alex/OwnMCP/linkedin-1", files: 0, bytes: 0, others: "none", choice: null, deletion: null },
+  filesFailing: null,
+  folder: { result: "opened" },
   recorded: [],
   stores: (["journal", "settings", "accounts", "account_list"] as const).map((store) => ({ store, state: "ready", restartFirst: false, canRenew: false, reason: null, renewedAt: null })),
   renewal: null,
@@ -874,6 +895,7 @@ window.ownmcpShell = {
   pauses: [],
   disconnects: [],
   deletions: [],
+  folderRequests: [],
   renewals: [],
   requests: [],
   calls: [],
