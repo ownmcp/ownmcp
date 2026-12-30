@@ -16,8 +16,9 @@ import { failureText, places } from "../catalog.ts";
 import { ProgramLogo } from "../logo.ts";
 import { afterRemoval, Older, OlderButton, OlderDialog, olderIn, toggled } from "../registration-older.ts";
 import { readRegistrations, Removal, RemoveRegistrations, Unread } from "../registration-reads.ts";
+import { unseen } from "../registration-seen.ts";
 import { groupsOf, listLine, principalOf, signIns } from "../registration-state.ts";
-import { LoadingLine, NeutralLogo, place, quoted, UnreadNotice } from "../registration-view.ts";
+import { LoadingLine, NeutralLogo, NewBadge, place, quoted, UnreadNotice } from "../registration-view.ts";
 import { AppRoute } from "../routes.ts";
 import { Button } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
@@ -45,6 +46,7 @@ const AssistantsMessage = UiSchema.TaggedEnum({
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   ReadRemote: { remote: Remote, failure: Schema.NullOr(Schema.String), at: Schema.Number },
   FailedRemote: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
+  ChangedUnseen: { unseen: Schema.Array(Schema.String) },
   ChangedTip: { tip: Schema.String, open: Schema.Boolean },
   ClickedConnect: {},
   ClickedOlder: { name: Schema.String },
@@ -130,6 +132,7 @@ export const AssistantsNoDeps = Html.component({
     failure: Schema.NullOr(Schema.String),
     remote: Schema.NullOr(Remote),
     remoteFailure: Schema.NullOr(Schema.String),
+    unseen: Schema.Array(Schema.String),
     removals: Schema.Number,
     now: Schema.Number,
     tip: Schema.NullOr(Schema.String),
@@ -139,7 +142,7 @@ export const AssistantsNoDeps = Html.component({
   message: AssistantsMessage,
   events: AssistantsEvents,
 }).make({
-  init: () => ({ rows: null, failure: null, remote: null, remoteFailure: null, removals: 0, now: 0, tip: null, older: null, asksOlder: false }),
+  init: () => ({ rows: null, failure: null, remote: null, remoteFailure: null, unseen: [], removals: 0, now: 0, tip: null, older: null, asksOlder: false }),
   update: ($, message) => {
     const { rows: listed, remote: others, tip: shownTip, older } = $.model;
     return AssistantsMessage.match(message, {
@@ -157,6 +160,7 @@ export const AssistantsNoDeps = Html.component({
         const evolved = $.evolve({ remoteFailure: failure, now: at });
         return failure === null ? evolved : evolved.emit(AssistantsEvents.Listed({ any: !isEmpty(listed ?? [], others) }));
       },
+      ChangedUnseen: ({ unseen }) => $.evolve({ unseen }),
       ChangedTip: ({ tip, open }) => (open ? $.evolve({ tip }) : tip === shownTip ? $.evolve({ tip: null }) : $),
       ClickedConnect: () => $.emit(AssistantsEvents.AskedConnect()),
       ClickedOlder: ({ name }) => {
@@ -186,6 +190,7 @@ export const AssistantsNoDeps = Html.component({
     });
   },
   subscriptions: ({ props: { every }, model: { rows, removals } }) => [
+    Subscription.make("unseen", Stream.map(unseen, (unseen) => AssistantsMessage.ChangedUnseen({ unseen }))),
     Subscription.make(
       `profiles ${every}`,
       rereading(list, places.assistants, every).pipe(Stream.map((read) => ("failure" in read ? AssistantsMessage.Failed(read) : AssistantsMessage.Read({ ...read.answer, at: read.at })))),
@@ -231,8 +236,8 @@ export const AssistantsNoDeps = Html.component({
     const most = Math.max(0, ...[...(rows ?? []), ...remoteIn(remote)].map(({ sites }) => sites?.length ?? 0));
     const besides = cn(most > 4 || (rows ?? []).some(({ standing }) => standing === "needsSetup") ? "w-36" : "w-24", most > 8 ? "@2xl:w-65" : "@2xl:w-50");
     type Content = View.Content<typeof AssistantsMessage.Type>;
-    type Shown = { readonly id: string; readonly href: string; readonly logo: Content; readonly name: Content | string; readonly line: string; readonly narrowLine?: string; readonly where: string; readonly sites: ReadonlyArray<UsedSite> | null; readonly badge?: Content };
-    const entry = ({ id, href, logo, name, line, narrowLine, where, sites, badge }: Shown) =>
+    type Shown = { readonly id: string; readonly href: string; readonly logo: Content; readonly name: Content | string; readonly mark?: Content; readonly line: string; readonly narrowLine?: string; readonly where: string; readonly sites: ReadonlyArray<UsedSite> | null; readonly badge?: Content };
+    const entry = ({ id, href, logo, name, mark, line, narrowLine, where, sites, badge }: Shown) =>
       h.li.key(id).class("relative flex h-16 items-center gap-3 px-4").children(
         h.a
           .ref(Entry.at(id))
@@ -241,7 +246,7 @@ export const AssistantsNoDeps = Html.component({
           .children(
             logo,
             h.span.class("flex min-w-0 grow flex-col").children(
-              h.span.class("truncate text-sm leading-5 font-medium").children(name),
+              h.span.class("flex min-w-0 items-center gap-2").children(h.span.class("truncate text-sm leading-5 font-medium").children(name), mark ?? null),
               h.span.class(cn("text-muted-foreground truncate text-sm leading-5", narrowLine !== undefined && "hidden @2xl:block")).children(line),
               narrowLine === undefined ? null : h.span.class("text-muted-foreground truncate text-sm leading-5 @2xl:hidden").children(narrowLine),
             ),
@@ -272,6 +277,7 @@ export const AssistantsNoDeps = Html.component({
           href: AppRoute.Registration.href({ params: { registration: registration.clientId } }),
           logo: NeutralLogo(h),
           name: h.bdi.children(name),
+          ...(model.unseen.includes(registration.clientId) ? { mark: NewBadge(h) } : {}),
           line,
           narrowLine: `${place}, ${Text.uncapitalize(line)}`,
           where: place,
