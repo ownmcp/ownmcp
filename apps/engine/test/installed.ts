@@ -416,8 +416,8 @@ const loaderOf = (file: string) =>
 
 const newFile = (target: Target, file: string) => path.join(path.dirname(target.shell), "ownmcp-new", path.basename(file));
 
-const writeBlocker = (file: string) =>
-  besideUpdate(`$null = New-Item -ItemType Directory -Force '${path.dirname(file)}'; $file = [IO.FileStream]::new('${file}', 'Create', 'Write', 'None', 4096, 'DeleteOnClose'); 'open'; Start-Sleep 600`);
+const writeBlocker = (file: string, later?: string) =>
+  besideUpdate(`$null = New-Item -ItemType Directory -Force '${path.dirname(file)}'; $file = [IO.FileStream]::new('${file}', 'Create', 'Write', 'None', 4096, 'DeleteOnClose'); 'open'; ${later === undefined ? "" : `while (-not (Test-Path -LiteralPath '${later}')) { Start-Sleep -Milliseconds 5 }; $file.Dispose(); `}Start-Sleep 600`);
 
 const holderOnceThere = (file: string, sharing: string) =>
   besideUpdate(`'waits'; while ($file -eq $null) { try { $file = [IO.File]::Open('${file}', 'Open', 'Read', '${sharing}') } catch {} }; Start-Sleep 600`);
@@ -630,7 +630,7 @@ const updateCase = async (target: Target, setup: string) => {
   await listedCase(target);
   await connectedUpdateCase(target, setup);
   await failedUpdateCase(target, setup, "a file that nobody may rename", () => readersOf(target.stdio, "Read"));
-  await failedUpdateCase(target, setup, "a new file that nobody may write", () => writeBlocker(newFile(target, target.stdio)));
+  await failedUpdateCase(target, setup, "a new file that nobody may write in its turn", () => writeBlocker(newFile(target, target.stdio), newFile(target, target.engine)));
   await failedUpdateCase(target, setup, "a new file that cannot reach the disk", () => holderOnceThere(newFile(target, target.addon), "Read,Delete"));
   await failedUpdateCase(target, setup, "a text that nobody may write", () => readersOf(path.join(path.dirname(target.shell), "guides", "local.txt"), "Read"));
   const interrupted = await interruptedUpdateCase(target, setup, "after its first move", 1, () => readersOf(target.engine, "ReadWrite"));
