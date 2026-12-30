@@ -518,7 +518,7 @@ describe("a finished file", () => {
     expect(observed).toEqual({ standing: "unverified", path: renamed, read: false, reclaimed: 0, checked: "verified", after: "verified" });
   });
 
-  test("that is replaced by an equal copy reads as unverified until a check", async () => {
+  test("that is replaced by an equal copy gives no bytes until a check", async () => {
     const observed = await kept(scratch(), (folder) => {
       const file = path.join(folder, "photo.png");
       const bytes = readFileSync(file);
@@ -526,12 +526,15 @@ describe("a finished file", () => {
       writeFileSync(file, bytes);
       utimesSync(file, 1, 1);
     });
-    expect(observed).toEqual({ standing: "unverified", path: "photo.png", read: false, reclaimed: 0, checked: "verified", after: "verified" });
+    expect(observed).toEqual({ standing: "unverified", path: "photo.png", read: "no bytes", reclaimed: 0, checked: "verified", after: "verified" });
   });
 
-  test("that has other bytes stays unverified after a check", async () => {
-    const observed = await kept(scratch(), (folder) => writeFileSync(path.join(folder, "photo.png"), new Uint8Array(photo.blocks * block)));
-    expect(observed).toEqual({ standing: "unverified", path: "photo.png", read: false, reclaimed: 0, checked: "unverified", after: "unverified" });
+  test("that is deleted gives no bytes of a file that the user puts under its name", async () => {
+    const observed = await kept(scratch(), (folder) => {
+      rmSync(path.join(folder, "photo.png"));
+      writeFileSync(path.join(folder, "photo.png"), new Uint8Array(photo.blocks * block));
+    });
+    expect(observed).toEqual({ standing: "unverified", path: "photo.png", read: "no bytes", reclaimed: 0, checked: "unverified", after: "unverified" });
   });
 
   test("that is deleted reads as missing, also when a new file gets its inode", async () => {

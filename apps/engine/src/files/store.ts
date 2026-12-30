@@ -410,8 +410,9 @@ export const makeFiles = (options: FilesOptions) =>
         if (found === undefined) return yield* new FileRefused({ reason: "missing" });
         const handle = yield* opened(found.file, constants.O_RDONLY);
         const facts = factsOf(yield* io(() => handle.stat({ bigint: true })));
-        const content = Stream.fromAsyncIterable(bytesOf(handle, Math.max(0, range.start), Math.min(facts.size, range.end)), ioFailed);
-        return { verified: found.standing === "verified" && isSame(facts, row), size: facts.size, type: row.type, content };
+        if (!isSame(facts, row)) return yield* new FileRefused({ reason: "changed" });
+        const content = Stream.fromAsyncIterable(bytesOf(handle, Math.max(0, range.start), Math.min(row.size, range.end)), ioFailed);
+        return { verified: found.standing === "verified", size: row.size, type: row.type, content };
       });
 
     const check = (id: string) =>

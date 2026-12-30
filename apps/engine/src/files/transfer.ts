@@ -8,7 +8,7 @@ import { Clock, Effect, Exit, Schema, Scope, Stream } from "effect";
 import type { SqlError } from "effect/sql";
 import { isAbsent } from "../staged-file.ts";
 
-export class FileRefused extends Schema.TaggedError<FileRefused>()("FileRefused", { reason: Schema.Literals(["type", "protected", "stateUnknown", "unavailable", "held", "notReady", "missing"]) }) {}
+export class FileRefused extends Schema.TaggedError<FileRefused>()("FileRefused", { reason: Schema.Literals(["type", "protected", "stateUnknown", "unavailable", "held", "notReady", "missing", "changed"]) }) {}
 
 export class OffsetRefused extends Schema.TaggedError<OffsetRefused>()("OffsetRefused", { committed: Schema.Number }) {}
 
