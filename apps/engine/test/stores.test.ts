@@ -17,7 +17,7 @@ import { StoreLocked } from "@ownmcp.dev/mirror/gate";
 import { search } from "@ownmcp.dev/mirror/search";
 import { StoreRefused } from "@ownmcp.dev/mirror/store";
 import { Unicode, UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
-import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Result, type Schema, type Scope } from "effect";
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, type Schema, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { always, granted, limitsOf, session, site, writeBinding } from "../../../packages/core/test/dispatch.ts";
 import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
@@ -332,6 +332,20 @@ describe("the engine opens its stores behind the fence", () => {
       }),
     );
     expect(seen).toEqual({ status: "key_missing", used: keyless, row: markerBody("a"), hits: [markerId("a")] });
+  });
+
+  test("a new row of a started account gives a hint with the name of the account", async () => {
+    const root = installation();
+    await seedAccounts(root);
+    const hints = await built(platformAt(root), (context) =>
+      Effect.gen(function* () {
+        const { handles, wakes } = started(mirrorIn(context));
+        const heard = yield* PubSub.subscribe(wakes);
+        yield* handles.borrow("b", ({ mirror }) => mirror.put({ ...cacheRow("new", "body", 1), retention: { class: "log" } }));
+        return yield* PubSub.takeUpTo(heard, 10);
+      }),
+    );
+    expect(hints).toEqual(["b"]);
   });
 
   test.skipIf(process.platform === "win32")("S6b: a ready journal replaced on disk turns unknown and runs no work", async () => {

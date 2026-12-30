@@ -4,10 +4,11 @@ import path from "node:path";
 import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { keyFor, ready } from "./credential.ts";
+import { changes, entities, head } from "./changelog.ts";
 import { type ClassEraser, ClassHeld, type ClassOutcome, makeEraser, mirrorClass, ownedParts } from "./erase.ts";
 import type { Fence } from "./fence.ts";
 import { StoreLocked } from "./gate.ts";
-import { type Handles, type HandlesOptions, StoreRetired } from "./lifetime.ts";
+import { type Handles, type HandlesOptions, mirrorAcquire, StoreRetired } from "./lifetime.ts";
 import { search } from "./search.ts";
 import {
   first,
@@ -705,10 +706,35 @@ describe("the generation of a log", () => {
           yield* Effect.sync(() => copyFileSync(file, `${file}.older`));
           const newer = yield* after("two");
           yield* Effect.sync(() => copyFileSync(`${file}.older`, file));
-          return { older, newer, back: yield* living(root, fence, refs, logged) };
+          const heads = (handles: Handles) =>
+            handles.borrow("a", ({ read }) =>
+              Effect.gen(function* () {
+                return [yield* head(read), (yield* changes(read, { after: 3, limit: 10 })).head, (yield* entities(read, { after: { id: "one", kind: "message" }, limit: 10 })).head];
+              }),
+            );
+          return { older, newer, back: yield* living(root, fence, refs, heads) };
         }),
       );
-      expect(outcome).toEqual({ older: { generation: 1, sequence: 2 }, newer: { generation: 1, sequence: 3 }, back: { generation: 1, sequence: 2 } });
+      expect(outcome).toEqual({ older: { generation: 1, sequence: 2 }, newer: { generation: 1, sequence: 3 }, back: Array.from({ length: 3 }, () => ({ generation: 1, sequence: 2 })) });
+    });
+  });
+
+  test("each account gives its own hints for its own changes", async () => {
+    await scratch(async (root) => {
+      const hints: Array<string> = [];
+      await runLifetime(
+        makeLog(),
+        vaultOf(ab),
+        Effect.gen(function* () {
+          yield* seeded(root, ab);
+          const fence = yield* openFence(root, "fresh");
+          const acquire = mirrorAcquire((account, generation) => storeFile(root, account, generation), mirrorMigrations, undefined, undefined, (account) => Effect.sync(() => void hints.push(account)));
+          const handles = yield* handlesAt(root, fence, ab, makeLog(), { acquire });
+          for (const account of ["b", "a", "b"]) yield* handles.borrow(account, ({ mirror }) => mirror.put(observation(`one-${hints.length}`, "body")));
+          yield* handles.borrow("a", ({ mirror }) => mirror.get("message", "one-1"));
+        }),
+      );
+      expect(hints).toEqual(["b", "a", "b"]);
     });
   });
 
