@@ -25,6 +25,8 @@ export type OwnedBody = { readonly body: ReadableStream<Uint8Array>; readonly cu
 
 export type BodyOwner = { readonly admits: () => boolean; readonly isHeld: () => boolean; readonly over: () => void };
 
+const afterThisTurn = () => new Promise<void>((resolve) => void setImmediate(resolve));
+
 const cutBody = (controller: ReadableStreamDirectController) => void controller.close(new Error("The answer ended."));
 
 export const ownBody = (source: Source, { admits, isHeld, over }: BodyOwner): OwnedBody => {
@@ -48,6 +50,7 @@ export const ownBody = (source: Source, { admits, isHeld, over }: BodyOwner): Ow
     if (finish() && controller !== undefined) cutBody(controller);
   };
   const pull = async (direct: ReadableStreamDirectController) => {
+    await afterThisTurn();
     controller = direct;
     if (isOver) return cutBody(direct);
     try {
