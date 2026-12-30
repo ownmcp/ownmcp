@@ -3,7 +3,7 @@ import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp.dev/contracts
 import type { IntegrationList } from "@ownmcp.dev/contracts/grant";
 import type { MissingStore, StorageRenewal, StoreContent, UsedLimit } from "@ownmcp.dev/contracts/storage";
 import { DateTime } from "effect";
-import { type Connected, type ConnectRequest, type Disconnected, editorRefusal, type LeftReason, localClients, type OtherEntry, type Step, type UndoRequest } from "./clients.ts";
+import { type AlsoThere, type Connected, type ConnectRequest, type Disconnected, editorRefusal, type LeftReason, localClients, type OtherEntry, type Step, type UndoRequest } from "./clients.ts";
 
 const plain = /^[\w@%+=:,./\\-]+$/u;
 
@@ -46,10 +46,10 @@ export const affected = ({ changed = [], destination }: { readonly changed?: Rea
 
 export const accessBack = (others: ReadonlyArray<string> = []) => others.map((other) => `${nameOf(other)} uses the same profile, so it has its access back too.`);
 
-const mayNameAnother = (entry: OtherEntry["entry"] | undefined) => entry === "changed" || entry === "unsure";
+const mayNameAnother = ({ entry }: OtherEntry) => entry === "changed" || entry === "unsure";
 
 export const accessEnded = ({ alsoDisconnected = [], otherEntries = [] }: Pick<Disconnected, "alsoDisconnected" | "otherEntries">) =>
-  alsoDisconnected.map((other) => (mayNameAnother(otherEntries.find(({ client }) => client === other)?.entry) ? `${nameOf(other)} used the same profile, and the access of that profile ended.` : `${nameOf(other)} used the same profile, so it is disconnected too.`));
+  alsoDisconnected.map((other) => (otherEntries.some((entry) => entry.client === other && mayNameAnother(entry)) ? `${nameOf(other)} used the same profile, and the access of that profile ended.` : `${nameOf(other)} used the same profile, so it is disconnected too.`));
 
 export const entriesGone = (names: ReadonlyArray<string>) => `The settings of ${allOf(names)} have no entry for OwnMCP any more.`;
 
@@ -59,16 +59,17 @@ const uninstalling = (name: string) => `To remove it, open Settings in ${name}, 
 
 const entryStays = {
   gone: () => [],
-  left: (name: string) => [`The settings of ${name} still have an entry for OwnMCP. Remove it there.`],
+  left: (name: string, _: string, destination?: string) => [`The settings of ${name} still have an entry for OwnMCP${destination === undefined ? "" : ` in ${destination}`}. Remove it there.`],
   extension: (name: string) => [`${name} still has the extension OwnMCP. ${uninstalling(name)}`],
   changed: (name: string, places: string) => [`OwnMCP left an entry in the ${places} of ${name} as it is, because it was changed or names another profile. Check the ${places} of ${name}. ${name} may still have access.`],
   unsure: (name: string, places: string) => [`OwnMCP may still be in the ${places} of ${name}. Check them. If they name another profile, ${name} may still have access.`],
-} satisfies { readonly [entry in OtherEntry["entry"]]: (name: string, places: string) => ReadonlyArray<string> };
+} satisfies { readonly [entry in OtherEntry["entry"]]: (name: string, places: string, destination?: string) => ReadonlyArray<string> };
 
 const placesOf = (client: string) => (Object.values(localClients.find(({ id }) => id === client)?.systems ?? {}).some(({ extensions }) => extensions !== undefined) ? "settings and extensions" : "settings");
 
-export const entriesLeft = (entries: ReadonlyArray<OtherEntry> = []) =>
-  entries.flatMap(({ client, entry, destination, changed = [] }) => [...entryStays[entry](nameOf(client), placesOf(client)), ...(destination === undefined ? [] : affected({ destination, changed }))]);
+export const entriesLeft = (entries: ReadonlyArray<OtherEntry> = []) => [
+  ...new Set(entries.flatMap(({ client, entry, destination, changed = [] }) => [...entryStays[entry](nameOf(client), placesOf(client), destination), ...(destination === undefined ? [] : affected({ destination, changed }))])),
+];
 
 export const strayEnded = (client: string, profile: string | undefined) => (profile === undefined ? [] : [`The settings of ${nameOf(client)} named the ${profile} profile, so OwnMCP ended the access of that profile too.`]);
 
@@ -113,6 +114,9 @@ const entryLeft: { readonly [reason in LeftReason]: string } = {
   failed: "OwnMCP could not remove the entry from its settings. Run the same command again to remove it.",
 };
 
+const alsoThere = (name: string, places: ReadonlyArray<AlsoThere> = []) =>
+  places.flatMap(({ destination, reason, step }) => (reason === "extension" ? [`${name} also has the extension OwnMCP in ${destination}. ${uninstalling(name)}`] : [`There is an entry for OwnMCP in ${destination} too.`, removal(step, destination)]));
+
 const undoing = (result: Disconnected, name: string) => {
   const toCheck = (left: string, points = "names") => `OwnMCP ended every connection it set up for ${name}. Check the settings of ${name}. ${left} If it ${points} another profile, ${name} may still have access.`;
   const ended = "alsoLeft" in result && result.alsoLeft !== undefined ? toCheck(entryLeft[result.alsoLeft]) : `${name} is disconnected from OwnMCP.`;
@@ -122,11 +126,11 @@ const undoing = (result: Disconnected, name: string) => {
     case "already_absent":
       return `${ended} ${result.destination} has no entry for OwnMCP.`;
     case "client_managed":
-      if (result.reason === "extension") return paragraphs(`${ended} It still has the extension OwnMCP.`, uninstalling(name));
-      return paragraphs(`${ended} Its settings still have the entry for OwnMCP.`, removal(result.step, result.destination), result.step.after);
+      if (result.reason === "extension") return paragraphs(`${ended} It still has the extension OwnMCP.`, uninstalling(name), ...alsoThere(name, result.alsoThere));
+      return paragraphs(`${ended} Its settings still have the entry for OwnMCP.`, removal(result.step, result.destination), ...alsoThere(name, result.alsoThere), result.step.after);
     case "unresolved":
-      if (result.observed === "foreign_entry") return paragraphs(toCheck(`The settings of ${name} have another entry with the name ownmcp. OwnMCP left it as it is.`, "starts OwnMCP with"), unfinished(result));
-      return paragraphs(result.observed === "unreadable" ? toCheck(entryLeft.unreadable) : ended, unfinished(result));
+      if (result.observed === "foreign_entry") return paragraphs(toCheck(`The settings of ${name} have another entry with the name ownmcp. OwnMCP left it as it is.`, "starts OwnMCP with"), unfinished(result), ...alsoThere(name, result.alsoThere));
+      return paragraphs(result.observed === "unreadable" ? toCheck(entryLeft.unreadable) : ended, unfinished(result), ...alsoThere(name, result.alsoThere));
     case "entry_left":
       return result.reason === "failed" ? `${ended} ${entryLeft.failed}` : toCheck(entryLeft[result.reason]);
   }

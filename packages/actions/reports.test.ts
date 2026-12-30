@@ -134,6 +134,21 @@ describe("what the command line says about an undo", () => {
     ]);
   });
 
+  test("gives a step for each place that still has our entry", () => {
+    const step = { kind: "remove", key: "mcpServers.ownmcp", after: "Start again." } as const;
+    const moved = { destination: "/home/ada/.config/codex/config.toml", reason: "shared_file", step: { ...step, command: ["codex", "mcp", "remove", "ownmcp"] } } as const;
+    const extension = { destination: "/home/ada/ownmcp/manifest.json", reason: "extension", step: { ...step, key: "OwnMCP" } } as const;
+    expect(undoReport({ state: "client_managed", destination, reason: "shared_file", step, alsoThere: [moved, extension] }, { client: "claude-desktop" }).split("\n\n")).toEqual([
+      "Claude is disconnected from OwnMCP. Its settings still have the entry for OwnMCP.",
+      `Remove mcpServers.ownmcp from ${destination}.`,
+      `There is an entry for OwnMCP in ${moved.destination} too.`,
+      "Run this command:",
+      "  codex mcp remove ownmcp",
+      `Claude also has the extension OwnMCP in ${extension.destination}. To remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`,
+      "Start again.",
+    ]);
+  });
+
   test("promises no end of all access when nobody can tell which profile the entry names", () => {
     const step = { kind: "remove", key: "mcpServers.ownmcp", after: "Start again." } as const;
     const unread = "OwnMCP ended every connection it set up for Claude Code. Check the settings of Claude Code. OwnMCP cannot read them, so the entry for OwnMCP may still be there. If it names another profile, Claude Code may still have access.";
@@ -168,7 +183,7 @@ describe("what the command line says about an undo", () => {
       "Grok Build used the same profile, and the access of that profile ended.",
       "other used the same profile, and the access of that profile ended.",
       "The settings of Codex have no entry for OwnMCP any more.",
-      "The settings of Grok Build still have an entry for OwnMCP. Remove it there.",
+      "The settings of Grok Build still have an entry for OwnMCP in /home/a/.grok/config.toml. Remove it there.",
       "Something else in /home/a/.grok/config.toml changed or disappeared at the same moment: other. Check it in the file. OwnMCP keeps no copy.",
       'Claude still has the extension OwnMCP. To remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.',
       "OwnMCP left an entry in the settings of Grok Build as it is, because it was changed or names another profile. Check the settings of Grok Build. Grok Build may still have access.",
