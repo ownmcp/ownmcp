@@ -97,6 +97,7 @@ export interface Known {
   readonly source: string | null;
   readonly sourceEpoch: string | null;
   readonly sourceRevision: number | null;
+  readonly sourceAt: number | null;
 }
 
 export interface Shown {
@@ -189,7 +190,7 @@ const outcomeOf = (known: Known | undefined, source: string, change: Change): Ou
   const order = orderOf(known, source, change.revision);
   if (order === undefined ? change.removed || (known.removedAt === null && change.arrivedAt >= known.revision) : order > 0) return "replaced";
   if (sameContent(known, change)) return "same";
-  if (order !== 0 || known.removedAt !== null || change.arrivedAt < known.revision) return "older";
+  if (order !== 0 || known.removedAt !== null || known.sourceAt !== known.revision) return "older";
   return change.removed ? "contradicted" : filled(known, change);
 };
 
@@ -210,8 +211,8 @@ export const makeCommit = <Row extends Known>(sql: SqlClient.SqlClient, numbers:
       if (added.length > 0) yield* numbers.next;
     });
 
-  const traced = (source: string, { kind, id }: Change, revision: SourceRevision | undefined) =>
-    sql`UPDATE entity SET source = ${revision === undefined ? null : source}, source_epoch = ${revision?.epoch ?? null}, source_revision = ${revision?.number ?? null} WHERE kind = ${kind} AND id = ${id}`;
+  const traced = (source: string, { kind, id }: Change, revision: SourceRevision | undefined, at: number) =>
+    sql`UPDATE entity SET source = ${revision === undefined ? null : source}, source_epoch = ${revision?.epoch ?? null}, source_revision = ${revision?.number ?? null}, source_at = ${revision === undefined ? null : at} WHERE kind = ${kind} AND id = ${id}`;
 
   const changed = (source: string, change: Change) =>
     Effect.gen(function* () {
@@ -230,8 +231,8 @@ export const makeCommit = <Row extends Known>(sql: SqlClient.SqlClient, numbers:
         if (change.removed) yield* rows.hidden(row, { kind, id, scope, removedAt: time, revision: time, seq });
         else yield* rows.shown({ kind, id, scope, attribution: change.attribution, body: change.body, digest: change.digest ?? null, text: change.text ?? null, time, conflict: outcome === "filled" ? (known?.conflict ?? 0) : 0, seq });
         const unordered = change.removed && known !== undefined && known.removedAt !== null && orderOf(known, source, revision) === undefined;
-        yield* traced(source, change, unordered ? undefined : revision);
-      } else if (outcome === "same" && known?.sourceRevision === null && revision !== undefined) yield* traced(source, change, revision);
+        yield* traced(source, change, unordered ? undefined : revision, time);
+      } else if (outcome === "same" && known?.sourceRevision === null && revision !== undefined) yield* traced(source, change, revision, known.revision);
       if (outcome === "contradicted" && row !== undefined) yield* rows.contradicted(row);
       if (occurrence !== undefined) {
         const gone = change.removed || (projection === "kept" && known !== undefined && known.clearedAt !== null);

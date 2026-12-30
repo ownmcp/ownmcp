@@ -144,7 +144,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
           );
           const later = yield* Effect.scoped(Effect.flatMap(opening("retained", mirrorMigrations), seen));
           const { mirror, sql } = yield* mirrorAt(file, "retained");
-          const cleared = yield* sql`SELECT id, cleared_at AS clearedAt FROM entity ORDER BY id`;
+          const cleared = yield* sql`SELECT id, cleared_at AS clearedAt, source_at AS sourceAt FROM entity ORDER BY id`;
           yield* mirror.put(rowOf("gone", "back", { readAt: 40, revision: 40 }));
           yield* mirror.commit(batch([event("late", "secret words", { id: "gone", at: 15, text: "secret words", digest: "secret words" })]));
           return { earlier, later, cleared, left: yield* columnsWith(sql, "secret words"), last: (yield* newsOf(sql)).at(-1) };
@@ -152,7 +152,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
       );
       expect(outcome.earlier.state).toMatchObject({ log: { generation: 4, sequence: 3 }, rows: [{ id: "gone", seq: 2 }, { id: "listed", seq: 1 }] });
       expect(outcome.later).toEqual({ state: outcome.earlier.state, history: [...outcome.earlier.history, 9] });
-      expect(outcome).toMatchObject({ cleared: [{ id: "gone", clearedAt: 20 }, { id: "listed", clearedAt: null }], left: [], last: "5 stream/late kept gone removed" });
+      expect(outcome).toMatchObject({ cleared: [{ id: "gone", clearedAt: 20, sourceAt: null }, { id: "listed", clearedAt: null, sourceAt: null }], left: [], last: "5 stream/late kept gone removed" });
     });
   });
 

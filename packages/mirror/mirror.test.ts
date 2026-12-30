@@ -482,11 +482,12 @@ describe("the mirror store", () => {
           const revision = (number: number) => ({ epoch: "e1", number });
           yield* mirror.commit(batch([event("o1", "one", { at: 1, revision: revision(1) })]));
           yield* mirror.remove("message", "m1", "granted", 2);
+          const marker = yield* sql`SELECT source, source_epoch AS epoch, source_revision AS revision, source_at AS at FROM entity`;
           yield* mirror.commit(batch([event("o2", "two", { at: 3, revision: revision(2) })]));
-          return yield* newsOf(sql, 2);
+          return { marker, news: yield* newsOf(sql, 2) };
         }),
       );
-      expect(outcome).toEqual(["3 stream/o2 kept m1 removed"]);
+      expect(outcome).toEqual({ marker: [{ source: null, epoch: null, revision: null, at: null }], news: ["3 stream/o2 kept m1 removed"] });
     });
   });
 
