@@ -1193,6 +1193,28 @@ describe("a tab between two calls in Chrome", () => {
     expect(seen).toEqual({ first: works, isKept: true, next: ["CoolingDown", "not-started"], asks: "wait_until", count: 1 });
   });
 
+  test("keeps a wait that the site answers a worker with after the page came back from the history", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk, effects } = yield* at();
+        const asks = page.evaluate(`w.postMessage("${site.origin}/controls/limited?after=600"); 1`);
+        yield* page.evaluate(`window.w = new Worker(URL.createObjectURL(new Blob(["onmessage = ({ data }) => fetch(data)"]))); addEventListener("pageshow", ({ persisted }) => void (window.isBack = persisted)); 1`);
+        return yield* desk(({ act, session: own, journal }) =>
+          Effect.gen(function* () {
+            const first = yield* act(click(own));
+            yield* page.evaluate(`setTimeout(() => location.assign("/open"), 0); 1`);
+            yield* page.until(`location.pathname === "/open" && document.readyState === "complete"`);
+            yield* page.evaluate("setTimeout(() => history.back(), 0); 1");
+            yield* page.until("window.isBack === true");
+            const isKept = yield* Effect.isSuccess(waitFor("until the wait is kept", Effect.andThen(asks, Effect.result(journal.cooled(session.account, site.origin))), Result.isFailure, Duration.seconds(10)));
+            return { first: brief(first), isKept, next: brief(yield* told(act(click(first.id)))), count: yield* effects };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ first: works, isKept: true, next: ["CoolingDown", "not-started"], count: 1 });
+  });
+
   test("answers in another tab after a page has sent 8 MiB", async () => {
     const seen = await run(
       Effect.gen(function* () {
