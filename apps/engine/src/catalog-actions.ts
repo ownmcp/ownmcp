@@ -1,9 +1,7 @@
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { AccountList, IntegrationAction, IntegrationActions, IntegrationActionsRequest, IntegrationList } from "@ownmcp.dev/contracts/grant";
 import { resourceLevel } from "@ownmcp.dev/core/grant";
-import { said } from "@ownmcp.dev/core/log";
-import { summarize, type ToolSummary } from "@ownmcp.dev/format/summary";
-import { Effect, Option, Order, Result } from "effect";
+import { Effect, Option, Order } from "effect";
 import { Installed, type Known } from "./accounts.ts";
 import { Connects } from "./connect.ts";
 import { resumed } from "./platform.ts";
@@ -46,14 +44,6 @@ export const unknownIntegration = (integration: string): CatalogError => ({
   paths: ["/integration"],
 });
 
-const actionOf = ({ tool, effect, origins, group, entities }: ToolSummary): IntegrationAction => ({
-  name: tool,
-  effect,
-  origins: origins.toSorted(byText),
-  ...(group === undefined ? {} : { group }),
-  entities,
-});
-
 type Site = IntegrationList["integrations"][number];
 
 const byLabel = Order.combine(
@@ -64,15 +54,13 @@ const byLabel = Order.combine(
 export const listIntegrations = Effect.gen(function* () {
   const { usable, withoutAccounts } = yield* Installed;
   const sites = (yield* Principal)._tag === "Owner" ? usable() : withoutAccounts();
-  return { integrations: sites.map(({ integration, recipe, logo }) => ({ integration, label: recipe.document.name, logo, auth: recipe.document.auth.kind })).toSorted(byLabel) } satisfies IntegrationList;
+  return { integrations: sites.map(({ id, name, logo, auth }) => ({ integration: id, label: name, logo, auth })).toSorted(byLabel) } satisfies IntegrationList;
 });
 
 export const showIntegrationActions = ({ integration }: IntegrationActionsRequest) =>
   Effect.gen(function* () {
     const installed = (yield* Installed).integrationOf(integration);
     if (Option.isNone(installed)) return yield* Effect.fail(unknownIntegration(integration));
-    const { recipe, logo } = installed.value;
-    const summaries = summarize(recipe);
-    if (Result.isFailure(summaries)) return yield* Effect.die(said`The recipe does not summarize`.because({ _tag: summaries.failure._tag }));
-    return { integration, label: recipe.document.name, logo, actions: summaries.success.map(actionOf).toSorted(Order.mapInput(byText, ({ name }: IntegrationAction) => name)) } satisfies IntegrationActions;
+    const { name, logo, actions } = installed.value;
+    return { integration, label: name, logo, actions: (yield* actions).toSorted(Order.mapInput(byText, ({ name }: IntegrationAction) => name)) } satisfies IntegrationActions;
   });

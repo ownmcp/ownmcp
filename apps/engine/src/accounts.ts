@@ -5,7 +5,9 @@ import { type CurrentTool, idOf, type Resource } from "@ownmcp.dev/core/grant";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 import { Accounts, PlatformTools } from "./admission.ts";
-import { makeOffered, Offered } from "./offered.ts";
+import { makeOffered, Offered, type Provider, providerIn } from "./offered.ts";
+
+export { toolsOf } from "./offered.ts";
 
 export type Binding = { readonly origin: string; readonly subject: string | undefined };
 
@@ -98,9 +100,7 @@ export class Recipes extends Context.Service<
   }
 >()("ownmcp/engine/Recipes") {}
 
-export type Site = Integration & { readonly integration: string };
-
-export type Installed = { readonly known: Effect.Effect<ReadonlyArray<Known>, CatalogError>; readonly ever: AccountSource["Service"]["known"]; readonly integrationOf: (integration: string) => Option.Option<Integration>; readonly formerly: (integration: string) => Option.Option<KnownIntegration>; readonly usable: () => ReadonlyArray<Site>; readonly withoutAccounts: () => ReadonlyArray<Site> };
+export type Installed = { readonly known: Effect.Effect<ReadonlyArray<Known>, CatalogError>; readonly ever: AccountSource["Service"]["known"]; readonly integrationOf: (integration: string) => Option.Option<Provider>; readonly formerly: (integration: string) => Option.Option<KnownIntegration>; readonly usable: () => ReadonlyArray<Provider>; readonly withoutAccounts: () => ReadonlyArray<Provider> };
 
 export const Installed = Context.Reference<Installed>("ownmcp/engine/Installed", { defaultValue: () => ({ known: Effect.succeed([]), ever: Effect.succeed([]), integrationOf: () => Option.none(), formerly: () => Option.none(), usable: () => [], withoutAccounts: () => [] }) });
 
@@ -115,9 +115,6 @@ export const layerNoSource: Layer.Layer<AccountSource | Recipes> = Layer.merge(
 
 export const integrationsOf = (enrolled: ReadonlyArray<{ readonly integration: string }>) => [...new Set(enrolled.map(({ integration }) => integration))];
 
-export const toolsOf = (integration: string, recipe: CompiledRecipe): ReadonlyArray<CurrentTool> =>
-  Object.entries(recipe.document.tools).map(([name, tool]) => ({ name, effect: tool.task.kind === "tokenThenWrite" ? "write" : "read", integration }));
-
 export type Inventory = { readonly resources: ReadonlyArray<Resource>; readonly tools: ReadonlyArray<CurrentTool>; readonly unseen: ReadonlyArray<CurrentTool>; readonly absent: ReadonlyArray<Resource>; readonly uninstalled: ReadonlyArray<Resource> };
 
 export const inventory = Effect.gen(function* () {
@@ -128,7 +125,7 @@ export const inventory = Effect.gen(function* () {
   const integrations = integrationsOf(rows);
   const without = (tools: ReadonlyArray<CurrentTool>, others: ReadonlyArray<CurrentTool>) => tools.filter((tool) => !others.some((held) => held.name === tool.name && held.integration === tool.integration));
   const named = integrations.flatMap((integration) => Option.match(formerly(integration), { onNone: () => [], onSome: ({ tools }) => tools }));
-  const shown = integrations.flatMap((integration) => Option.match(integrationOf(integration), { onNone: () => [], onSome: ({ recipe }) => toolsOf(integration, recipe) }));
+  const shown = integrations.flatMap((integration) => Option.match(integrationOf(integration), { onNone: () => [], onSome: ({ tools }) => tools }));
   return {
     resources,
     tools: [...present, ...without(named, present)],
@@ -150,12 +147,12 @@ export const layerAccounts: Layer.Layer<Accounts | PlatformTools | Offered, neve
     const accounts: Accounts["Service"] = { current: Effect.map(source.current, resourcesOf), changes: Stream.map(source.changes, resourcesOf) };
     const offered = makeOffered(source, recipes);
     const tools: PlatformTools["Service"] = {
-      current: Effect.map(offered.current, (offers) => offers.flatMap(({ integration, recipe }) => toolsOf(integration, recipe).filter(({ name }) => (offered.holderOf(name) ?? integration) === integration))),
+      current: Effect.map(offered.current, (offers) => offers.flatMap(({ provider: { id, tools } }) => tools.filter(({ name }) => (offered.holderOf(name) ?? id) === id))),
     };
-    const integrationOf: Installed["integrationOf"] = (integration) => Option.all({ recipe: recipes.of(integration), logo: recipes.logoOf(integration) });
-    const sites = () => recipes.ids().flatMap((integration) => Option.match(integrationOf(integration), { onNone: () => [], onSome: (held): ReadonlyArray<Site> => [{ integration, ...held }] }));
-    const usable = () => sites().filter(({ integration, recipe }) => offered.isUsable(integration, recipe));
-    const withoutAccounts = () => sites().filter(({ recipe }) => offered.compiles(recipe));
+    const integrationOf: Installed["integrationOf"] = (integration) => providerIn(recipes, integration);
+    const sites = () => recipes.ids().flatMap((integration) => Option.toArray(integrationOf(integration)));
+    const usable = () => sites().filter(offered.isUsable);
+    const withoutAccounts = () => sites().filter(offered.compiles);
     return Context.make(Accounts, accounts).pipe(Context.add(PlatformTools, tools), Context.add(Offered, offered), Context.add(Installed, { known: Effect.map(source.known, kept), ever: source.known, integrationOf, formerly: recipes.known, usable, withoutAccounts }));
   }),
 );
