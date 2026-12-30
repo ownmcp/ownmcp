@@ -150,7 +150,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
       variation: "frame in the first window",
       runs: 10,
       begin: outer,
-      steps: [{ at: "outer", also: "frame", click: "button" }],
+      steps: [{ at: "outer", click: "button" }],
       faults: [{ name: "auto-attach on the session of the browser alone", way: { ...wayOne, reach: "browserSession" } }],
     },
     {
@@ -159,7 +159,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
       variation: "frame in a second window",
       runs: 10,
       visit: { click: (person) => `window.open("${outer(person)}")` },
-      steps: [clickStart, { at: "outer", also: "frame", click: "button" }],
+      steps: [clickStart, { at: "outer", click: "button" }],
     },
     {
       ...base,

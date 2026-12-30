@@ -10,7 +10,7 @@ import { stopBrowser } from "../../supervisor.ts";
 import { run } from "../support.ts";
 import { type Attempt, decide, type Decision, patternsOf, type Way } from "./interception.ts";
 
-export type Step = { readonly at: string; readonly also?: string; readonly after?: Decision["act"]; readonly pause?: number; readonly type?: string; readonly click?: Place };
+export type Step = { readonly at: string; readonly after?: Decision["act"]; readonly pause?: number; readonly type?: string; readonly click?: Place };
 
 export type Order = {
   readonly directory: string;
@@ -32,7 +32,7 @@ export type Told =
   | { readonly tells: "took"; readonly address: string }
   | { readonly tells: "requested"; readonly type: string; readonly path: string }
   | { readonly tells: "holds" }
-  | { readonly tells: "stepped"; readonly all: boolean }
+  | { readonly tells: "stepped"; readonly clickedAt: number }
   | { readonly tells: "stuck"; readonly at: string }
   | { readonly tells: "looked"; readonly shown: ReadonlyArray<string>; readonly names: ReadonlyArray<string>; readonly titles: ReadonlyArray<string>; readonly errors: ReadonlyArray<string> }
   | { readonly tells: "ended" };
@@ -60,6 +60,10 @@ const decodePaused = Schema.decodeUnknownSync(
 const decodeCreated = Schema.decodeUnknownSync(Schema.Struct({ targetId: Schema.String }));
 const decodeSession = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String }));
 const decodeVersion = Schema.decodeUnknownSync(Schema.Struct({ product: Schema.String }));
+type Tree = { readonly frame: { readonly id: string }; readonly childFrames?: ReadonlyArray<Tree> };
+const Tree: Schema.Codec<Tree> = Schema.Struct({ frame: Schema.Struct({ id: Schema.String }), childFrames: Schema.optionalKey(Schema.Array(Schema.suspend((): Schema.Codec<Tree> => Tree))) });
+const decodeTree = Schema.decodeUnknownSync(Schema.Struct({ frameTree: Tree }));
+const decodeWorld = Schema.decodeUnknownSync(Schema.Struct({ executionContextId: Schema.Number }));
 const decodeEvaluated = Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }) }));
 
 export const probePage = "taken by the probe";
@@ -193,6 +197,23 @@ const sessionsOf = (launched: Launched, order: Order) => {
     return found.flatMap(([sessionId, title]) => (typeof title === "string" ? [{ sessionId, title }] : []));
   };
 
+  const inside = ({ childFrames = [] }: Tree): ReadonlyArray<string> => childFrames.flatMap((child) => [child.frame.id, ...inside(child)]);
+
+  const titleInside = async (frameId: string, sessionId: string) => {
+    const { executionContextId } = decodeWorld(await call("Page.createIsolatedWorld", { frameId, worldName: "probe" }, sessionId, 2_000));
+    return String(decodeEvaluated(await call("Runtime.evaluate", { expression: "document.title", contextId: executionContextId, returnByValue: true }, sessionId, 2_000)).result.value);
+  };
+
+  const framed = async () => {
+    const found = await Promise.all(
+      [...pages.keys()].map(async (sessionId) => {
+        const { frameTree } = decodeTree(await call("Page.getFrameTree", {}, sessionId, 2_000));
+        return Promise.all(inside(frameTree).map((frameId) => titleInside(frameId, sessionId).catch(() => "")));
+      }),
+    );
+    return found.flat();
+  };
+
   const open = async () => {
     await call("Target.setDiscoverTargets", { discover: true });
     if (way.reach !== "firstPage") await follow();
@@ -211,12 +232,11 @@ const sessionsOf = (launched: Launched, order: Order) => {
     throw new Error("the first page has no session");
   };
 
-  const arrive = async ({ at, also, after }: Step) => {
+  const arrive = async ({ at, after }: Step) => {
     for (const deadline = Date.now() + stepWithin; Date.now() < deadline; await Bun.sleep(100)) {
       if (after !== undefined && !acts.includes(after)) continue;
-      const shown = await showing();
-      const found = shown.find(({ title }) => title === at);
-      if (found !== undefined && (also === undefined || shown.some(({ title }) => title === also))) return found.sessionId;
+      const found = (await showing()).find(({ title }) => title === at);
+      if (found !== undefined) return found.sessionId;
     }
     return undefined;
   };
@@ -228,6 +248,7 @@ const sessionsOf = (launched: Launched, order: Order) => {
   };
 
   const walk = async () => {
+    let clickedAt = Date.now();
     for (const step of order.steps) {
       const sessionId = await arrive(step);
       if (sessionId === undefined) return tell({ tells: "stuck", at: step.at });
@@ -237,9 +258,10 @@ const sessionsOf = (launched: Launched, order: Order) => {
         await click("field", sessionId);
         await call("Input.insertText", { text: step.type }, sessionId, 3_000).catch(() => undefined);
       }
+      clickedAt = Date.now();
       if (step.click !== undefined) await click(step.click, sessionId);
     }
-    return tell({ tells: "stepped", all: true });
+    return tell({ tells: "stepped", clickedAt });
   };
 
   return {
@@ -251,7 +273,7 @@ const sessionsOf = (launched: Launched, order: Order) => {
       await walk();
     },
     look: async () => {
-      const shown = (await showing()).map(({ title }) => title);
+      const shown = [...(await showing()).map(({ title }) => title), ...(await framed().catch(() => []))];
       tell({ tells: "looked", shown, names: [...names], titles: [...titles], errors: [...errors] });
     },
   };

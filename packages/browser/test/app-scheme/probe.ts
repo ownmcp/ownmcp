@@ -145,10 +145,15 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
     ask({ asks: "run", order });
 
     const awaited = () => held.seen.findLast((seen) => (one.awaits === "opened" ? seen.kind === "page" && seen.path === "/opened" : seen.kind === "launch" && seen.answered === one.awaits));
-    await until(() => tells("stepped").length + tells("stuck").length + tells("holds").length > 0 || over(), 120_000);
-    if (order.holds && tells("holds").length > 0) child.kill("SIGKILL");
+    await until(() => tells("stepped").length + tells("stuck").length > 0 || over(), 120_000);
+    const killed = order.holds && (await until(() => tells("holds").length > 0 || over(), 15_000)) && !over();
+    if (killed) {
+      child.kill("SIGKILL");
+      await child.exited;
+    }
     const steppedAt = Date.now();
-    await until(() => awaited() !== undefined || over(), tells("stuck").length > 0 ? 1_000 : 15_000);
+    const clickedAt = tells("stepped")[0]?.clickedAt ?? 0;
+    await until(() => awaited() !== undefined || over(), tells("stuck").length > 0 || killed ? 1_000 : 15_000);
     const answeredAt = awaited()?.at;
     const reached = answeredAt !== undefined;
     let startedAt: number | undefined;
@@ -189,7 +194,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
     await removeOnceReleased(directory, 30_000);
 
     const count = starts();
-    const startedAfterMs = reached && startedAt !== undefined ? Math.max(0, startedAt - answeredAt) : undefined;
+    const startedAfterMs = reached && startedAt !== undefined ? Math.max(0, startedAt - Math.max(answeredAt, clickedAt)) : undefined;
     if (kind === "control" && startedAfterMs !== undefined) longestStart = Math.max(longestStart, startedAfterMs);
     version = tells("started")[0]?.version ?? version;
     const looked = tells("looked").at(-1);
@@ -204,7 +209,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
       ...(kind === "on" && count > 0 ? ["the program never started"] : []),
       ...(kind === "on" ? one.unmet(observed) : []),
       ...(kind === "control" && one.controlUnmet !== undefined ? one.controlUnmet(observed) : []),
-      ...(kind === "on" && one.holds === true && tells("holds").length === 0 ? ["the redirect was paused at the kill"] : []),
+      ...(order.holds && !(killed && tells("took").length === 0 && looked === undefined) ? ["the probe was killed while the redirect was paused"] : []),
       ...(secretsLeft ? ["the output has neither the key nor the ticket"] : []),
       ...(typeof left === "string" ? [`the processes of the run ended: ${left}`] : []),
       ...(existsSync(directory) ? ["the profile folder is gone"] : []),
@@ -230,7 +235,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
       ...(taken === undefined ? {} : { outcome: outcomeOf(taken, origins.school, held.passport) }),
       ...(kind === "embedding" ? { resourceTypes: tells("requested").map(({ type }) => type) } : {}),
       shown: observed.shown,
-      ...(order.holds ? { chromeAfterTheKill: left === 0 ? "ended" : "stayed" } : {}),
+      ...(killed ? { chromeAfterTheKill: left === 0 ? "ended" : "stayed" } : {}),
       ...(whileOpen === undefined || afterTheEnd === undefined || others === undefined
         ? {}
         : { keyIn: { profileWhileOpen: whileOpen, profileAfterTheEnd: afterTheEnd, targets: holdsPiece(Buffer.from((looked?.names ?? []).join("\n")), secrets), output: secretsLeft, otherFiles: others } }),
@@ -305,7 +310,10 @@ const main = async (root: string) => {
       say(`the system opens ${scheme}://x: ${started ? "started" : "NO START"}`);
     }
     report["openedByTheSystem"] = opened;
-    if (opened.some(({ started }) => !started)) return 2;
+    if (opened.some(({ started }) => !started)) {
+      report["stopped"] = "the program does not start when the system opens its address";
+      return 2;
+    }
     probe = probing(site, programs, executable, root, pictures);
     const { all, results } = probe;
 
