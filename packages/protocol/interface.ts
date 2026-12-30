@@ -1,9 +1,11 @@
 import { InstallationId, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Effect, Redacted, Schema } from "effect";
 
-export const Route = Schema.Literals(["mcp", "rpc", "fence"]);
+export const Route = Schema.Literals(["mcp", "rpc", "fence", "companion"]);
 
 export type Route = typeof Route.Type;
+
+export const ExtensionOrigin = Schema.String.check(Schema.isPattern(/^chrome-extension:\/\/[a-p]{32}\/$/u));
 
 export const maxPrefaceBytes = 512;
 
@@ -21,10 +23,12 @@ const lineOf = (words: ReadonlyArray<string>) => new TextEncoder().encode(`${["o
 
 export const newFenceToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
-export const preface = (route: Exclude<Route, "fence">, profile?: string, installation?: string, fence?: string): Uint8Array =>
+export const preface = (route: Exclude<Route, "fence" | "companion">, profile?: string, installation?: string, fence?: string): Uint8Array =>
   lineOf([route, ...(profile === undefined ? [] : [profile]), ...(installation === undefined ? [] : [`${installationMark}${installation}`]), ...(fence === undefined ? [] : [`${fenceMark}${fence}`])]);
 
 export const fencePreface = (token: string): Uint8Array => lineOf(["fence", token]);
+
+export const companionPreface = (origin: string): Uint8Array => lineOf(["companion", origin]);
 
 export class PrefaceInvalid extends Schema.TaggedError<PrefaceInvalid>()("PrefaceInvalid", { reason: Schema.String }) {}
 
@@ -38,12 +42,23 @@ const isNamedWord = Schema.is(Schema.String.check(Schema.isPattern(/^[a-z][a-z-]
 
 const valuesOf = (words: ReadonlyArray<string>, mark: string) => words.filter((given) => given.startsWith(mark)).map((given) => given.slice(mark.length));
 
+const isExtensionOrigin = Schema.is(ExtensionOrigin);
+
+type Named =
+  | { readonly route: "mcp" | "rpc"; readonly profile: string | undefined; readonly installation: string | undefined; readonly fence: string | undefined; readonly key: Redacted.Redacted<string> | undefined }
+  | { readonly route: "fence"; readonly profile: undefined; readonly installation: undefined; readonly fence: string; readonly key: undefined }
+  | { readonly route: "companion"; readonly origin: string };
+
 const routedOf = (line: Uint8Array): Named | undefined => {
   const [word, route, ...rest] = new TextDecoder().decode(line).split(" ");
   if (word !== "ownmcp" || !isRoute(route)) return undefined;
   if (route === "fence") {
     const [token, ...others] = rest;
     return others.length === 0 && token !== undefined && isFenceToken(token) ? { route, profile: undefined, installation: undefined, fence: token, key: undefined } : undefined;
+  }
+  if (route === "companion") {
+    const [origin, ...others] = rest;
+    return others.length === 0 && isExtensionOrigin(origin) ? { route, origin } : undefined;
   }
   const [first, ...others] = rest;
   const profile = first?.includes("=") === true ? undefined : first;
@@ -66,10 +81,6 @@ const joined = (head: Uint8Array, tail: Uint8Array) => {
   bytes.set(tail, head.length);
   return bytes;
 };
-
-type Named =
-  | { readonly route: Exclude<Route, "fence">; readonly profile: string | undefined; readonly installation: string | undefined; readonly fence: string | undefined; readonly key: Redacted.Redacted<string> | undefined }
-  | { readonly route: "fence"; readonly profile: undefined; readonly installation: undefined; readonly fence: string; readonly key: undefined };
 
 export type Routed = Named & { readonly readable: ReadableStream<Uint8Array> };
 
