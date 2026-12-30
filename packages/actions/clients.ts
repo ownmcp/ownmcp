@@ -506,7 +506,9 @@ const Affected = { changed: Schema.optionalKey(Schema.Array(Schema.String)) };
 
 const Unresolved = Schema.Struct({ state: Schema.Literal("unresolved"), operation: Schema.String, destination: Schema.String, observed: Schema.Literals(observedKinds), step: Step, ...Affected });
 
-const Managed = { state: Schema.Literal("client_managed"), destination: Schema.String, reason: Schema.Literals(managedReasons), step: Step, ...Affected };
+const Kept = { destination: Schema.String, reason: Schema.Literals(managedReasons), step: Step };
+
+const Managed = { state: Schema.Literal("client_managed"), ...Kept, ...Affected };
 
 const Registered = { receipt: Schema.String, destination: Schema.String, readiness: Schema.Literal("unverified"), next: Schema.String };
 
@@ -531,7 +533,11 @@ const uncertainReasons = ["changed", "unreadable"] as const;
 
 export type UncertainReason = (typeof uncertainReasons)[number];
 
-const Beside = { alsoLeft: Schema.optionalKey(Schema.Literals(uncertainReasons)) };
+const AlsoThere = Schema.Struct(Kept);
+
+export type AlsoThere = typeof AlsoThere.Type;
+
+const Beside = { alsoLeft: Schema.optionalKey(Schema.Literals(uncertainReasons)), alsoThere: Schema.optionalKey(Schema.Array(AlsoThere)) };
 
 const stillThere = { ...Managed, receipt: Schema.optionalKey(Schema.String), ...Beside };
 

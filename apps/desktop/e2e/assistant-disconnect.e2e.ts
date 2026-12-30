@@ -246,7 +246,7 @@ test.describe("a disconnect that leaves something over", () => {
     await opener.click();
     await press("Disconnect").click();
     await expect(dialog).toHaveAccessibleName("Claude is disconnected");
-    await expect(leftIn(page, "Left over")).toHaveText("The extension OwnMCP in Claude.");
+    await expect(leftIn(page, "Left over")).toHaveText(`The extension OwnMCP in Claude, in ${destination}.`);
     await expect(leftIn(page, "Your step")).toHaveText('In Claude, open Settings, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.');
     await expect(press("Done")).toBeVisible();
   });
@@ -263,10 +263,30 @@ test.describe("a disconnect that leaves something over", () => {
       await expect(dialog).toHaveAccessibleName("Check the settings of Claude");
       await expect(dialog).toHaveAccessibleDescription("OwnMCP ended every connection it set up for Claude.");
       await expect(dialog.locator("dt")).toHaveText(["Left over", "Your step", "Left over"]);
-      await expect(dialog.locator("dd")).toHaveText(["The extension OwnMCP in Claude.", 'In Claude, open Settings, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.', text]);
+      await expect(dialog.locator("dd")).toHaveText([`The extension OwnMCP in Claude, in ${destination}.`, 'In Claude, open Settings, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.', text]);
       await expect(press("Done")).toBeVisible();
     });
   }
+
+  test("names each place that still has our entry, with a step for each", async ({ page }) => {
+    const extension = "/home/ada/Claude Extensions/ownmcp/manifest.json";
+    const moved = "/home/ada/.config/claude/settings.json";
+    const undoes = { state: "client_managed", destination, reason: "shared_file", step: { kind: "remove", key: "mcpServers.ownmcp", after: "" }, alsoThere: [{ destination: moved, reason: "shared_file", step: { kind: "remove", key: "mcpServers.ownmcp", after: "" } }, { destination: extension, reason: "extension", step: { kind: "remove", key: "OwnMCP", after: "" } }] } as const;
+    const { dialog, opener, press } = await openPage(page, { ...connected("claude-desktop"), grants: allowed("claude-desktop"), path: "/assistant/claude-desktop", undoes });
+    await opener.click();
+    await press("Disconnect").click();
+    await expect(dialog).toHaveAccessibleName("Claude is disconnected");
+    await expect(dialog.locator("dt")).toHaveText(["Left over", "Your step", "Left over", "Your step", "Left over", "Your step"]);
+    await expect(dialog.locator("dd")).toHaveText([
+      "The entry for OwnMCP in the settings of Claude.",
+      `Remove mcpServers.ownmcp from ${destination}.`,
+      `The entry for OwnMCP in ${moved}.`,
+      `Remove mcpServers.ownmcp from ${moved}.`,
+      `The extension OwnMCP in Claude, in ${extension}.`,
+      'In Claude, open Settings, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.',
+    ]);
+    await expect(press("Done")).toBeVisible();
+  });
 
   for (const [observed, text] of [
     ["foreign_entry", "The settings of Claude Code have another entry with the name ownmcp. OwnMCP left it as it is. If it starts OwnMCP with another profile, Claude Code may still have access."],
