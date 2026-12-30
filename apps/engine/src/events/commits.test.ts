@@ -279,6 +279,22 @@ describe("the undo of an assistant", () => {
     await connect("work", "codex-cli");
     expect({ held, afterFailure, taken: await undo() }).toEqual({ held: [[work], [work]], afterFailure: [work], taken: [] });
   }, 60_000);
+
+  test("names what each program that ends with it has not confirmed, until one of them connects again", async () => {
+    const engine = await engineWith("undo-shared");
+    const connect = (profile: string, program: string) => Effect.runPromise(engine.profiles.open(profile, program));
+    const undo = async (client: string) => namedIn(await callAction(engine.target, "client undo", { client, others: true })).map((principal) => ("profile" in principal ? principal.profile : principal.entry)).toSorted();
+    await connect("work", "codex-cli");
+    await (await assistantAt(engine.target, "silent", "work")).reads(engine.a);
+    const alone = await undo("codex-cli");
+    for (const program of ["claude-code", "codex-cli"]) await connect("claude-code", program);
+    await (await assistantAt(engine.target, "silent")).reads(engine.a);
+    const first = await undo("claude-code");
+    await connect("default", "codex-cli");
+    const both = [first, await undo("codex-cli")];
+    for (const profile of ["claude-code", "work"]) await connect(profile, "codex-cli");
+    expect({ alone, both, back: await undo("claude-code") }).toEqual({ alone: ["work"], both: [["claude-code", "work"], ["claude-code", "work"]], back: [] });
+  }, 60_000);
 });
 
 describe("a connect that fails after its assistant has read a stored event", () => {

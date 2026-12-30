@@ -530,7 +530,9 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
         type Settled = { readonly ended: Ended; readonly given: ReadonlyArray<string>; readonly holders: ReadonlyArray<string> };
         const lost = (exit: Exit.Exit<Settled, CatalogError | ProfileShared>): ReadonlyArray<Affected> => {
           const state = SubscriptionRef.getUnsafe(held);
-          const ids = Exit.isSuccess(exit) ? unionOf(exit.value.given, [chosenIn(state, program)], [...(closedBy.get(program) ?? [])]) : [];
+          if (Exit.isFailure(exit)) return [];
+          const { ended, given } = exit.value;
+          const ids = unionOf(given, [chosenIn(state, program)], ...[program, ...ended.others].map((each) => [...(closedBy.get(each) ?? [])]));
           return ids.flatMap((id) => (isDisconnected(state, id) ? [{ _tag: "AssistantEnded", principal: stdio(id), connections: true } as const] : []));
         };
         const settling = authority.change("every", lost)(commit<Settled, ProfileShared>((state) => {
