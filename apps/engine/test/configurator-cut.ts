@@ -1,4 +1,4 @@
-import { localClients } from "@ownmcp/actions/clients";
+import { localClients } from "@ownmcp.dev/actions/clients";
 import { Effect, Schema } from "effect";
 import type { Point } from "../src/clients/configurator.ts";
 import { connectIn, reconcileIn, rootAt, undoIn } from "./configurator-fixture.ts";

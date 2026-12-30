@@ -1,4 +1,4 @@
-import { RouteShown } from "@ownmcp/contracts/tailscale";
+import { RouteShown } from "@ownmcp.dev/contracts/tailscale";
 import { Schema, Stream } from "effect";
 import { Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";

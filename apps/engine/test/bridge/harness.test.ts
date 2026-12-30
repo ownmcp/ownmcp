@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BridgeEvent } from "@ownmcp/bridge-sdk/connect";
+import { BridgeEvent } from "@ownmcp.dev/bridge-sdk/connect";
 import { Effect, Queue, Schema } from "effect";
 import candidate from "../../../../fixtures/chat/candidate.ts";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";

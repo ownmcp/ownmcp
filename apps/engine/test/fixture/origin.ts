@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { validateRecipe } from "@ownmcp/format/document";
+import { validateRecipe } from "@ownmcp.dev/format/document";
 import { Effect, Result } from "effect";
 import { fixedPorts, recipeSource } from "../../../../fixtures/site/ports.ts";
 import { chromeBrowser, connectEngineAt, savedWithoutChrome } from "../connect-engine.ts";

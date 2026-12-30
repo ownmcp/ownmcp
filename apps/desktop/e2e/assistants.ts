@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import type { Detected, Setup } from "@ownmcp/actions/clients";
+import type { Detected, Setup } from "@ownmcp.dev/actions/clients";
 import { closeSlowly, enroll, reread, sites } from "./accounts.ts";
 import { expect, running } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";

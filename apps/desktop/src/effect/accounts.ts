@@ -1,6 +1,6 @@
-import type { AccountConnectRequest, AccountConnectState, ConnectPhase } from "@ownmcp/contracts/connect";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { AccountState } from "@ownmcp/contracts/grant";
+import type { AccountConnectRequest, AccountConnectState, ConnectPhase } from "@ownmcp.dev/contracts/connect";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { Clock, Effect, Option, Result, Semaphore, Stream, SubscriptionRef } from "effect";
 import { rereads, waitingText } from "$lib/current.ts";
 import { allowEngineFront, engine, enginePhases, openedEngine } from "$lib/shell.ts";

@@ -1,4 +1,4 @@
-import type { CredentialName } from "@ownmcp/core/redact";
+import type { CredentialName } from "@ownmcp.dev/core/redact";
 
 export const credentialNames: ReadonlyArray<CredentialName> = [
   /^(?!.*(?:page|cursor|next|sync|address)).*(?:token|session|secret|signature|nonce|jwt|credential|assertion|verifier|sessid|apikey)/u,

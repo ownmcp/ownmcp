@@ -1,6 +1,6 @@
-import { Connected, ConnectRequest } from "@ownmcp/actions/clients";
-import { CatalogError } from "@ownmcp/contracts/errors";
-import { ClosedProfile } from "@ownmcp/contracts/profile";
+import { Connected, ConnectRequest } from "@ownmcp.dev/actions/clients";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { ClosedProfile } from "@ownmcp.dev/contracts/profile";
 import { DateTime, Effect, Schema, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { engine, openBundleInClaude, showBundle } from "$lib/shell.ts";

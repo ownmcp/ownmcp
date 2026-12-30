@@ -1,4 +1,4 @@
-import { catalog } from "@ownmcp/contracts/errors";
+import { catalog } from "@ownmcp.dev/contracts/errors";
 import { Runtime, Schema } from "effect";
 
 export class DesktopAppNotRunning extends Schema.TaggedError<DesktopAppNotRunning>()("DesktopAppNotRunning", {}) {

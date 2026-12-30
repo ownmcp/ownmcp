@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { localClients, systems } from "@ownmcp/actions/clients";
+import { localClients, systems } from "@ownmcp.dev/actions/clients";
 import { destinationOf, surroundingsOf } from "./places.ts";
 
 const homes = {

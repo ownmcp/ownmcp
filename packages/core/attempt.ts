@@ -1,5 +1,5 @@
-import type { AttemptRecord, AttemptRequest, AttemptState, JournalStart, ScopeWriter } from "@ownmcp/contracts/attempt";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { AttemptRecord, AttemptRequest, AttemptState, JournalStart, ScopeWriter } from "@ownmcp.dev/contracts/attempt";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { DateTime, Effect, Option, Result } from "effect";
 import { tooLarge } from "./dispatcher.ts";
 import { type Authorities, type Authority, authorize, type Call, desktopScope, type Fenced, grantDenied, type GrantDenied, idOf, isWrite, ownerScope, profileOf, registrationIn, type Scope, scopeOf, type Unlisted } from "./grant.ts";

@@ -1,4 +1,4 @@
-import { ceilings, cooldownUntil } from "@ownmcp/core/dispatcher";
+import { ceilings, cooldownUntil } from "@ownmcp.dev/core/dispatcher";
 import {
   type AccountPaused,
   CeilingReached,
@@ -20,7 +20,7 @@ import {
   type Sign,
   Throttled,
   UpstreamChanged,
-} from "@ownmcp/core/executor";
+} from "@ownmcp.dev/core/executor";
 import { Duration, Effect, Fiber, Option, PubSub, Schema, Semaphore } from "effect";
 import { attach, browserOf, type Session } from "./cdp.ts";
 import type { BrowserFailure } from "./errors.ts";

@@ -1,4 +1,4 @@
-import type { Period } from "@ownmcp/contracts/settings";
+import type { Period } from "@ownmcp.dev/contracts/settings";
 import { Effect, Result, Schema } from "effect";
 import { cooldownUntil, type Limits, region, type Session, type WriteBinding } from "../dispatcher.ts";
 import { type Authorities, type Effect as Access, type Fenced, profileOf, scopeOf } from "../grant.ts";

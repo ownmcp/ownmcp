@@ -1,5 +1,5 @@
-import { needWords } from "@ownmcp/contracts/need";
-import { CheckedStore } from "@ownmcp/contracts/storage";
+import { needWords } from "@ownmcp.dev/contracts/need";
+import { CheckedStore } from "@ownmcp.dev/contracts/storage";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";

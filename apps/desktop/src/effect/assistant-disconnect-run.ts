@@ -1,5 +1,5 @@
-import { ConnectRequest, Disconnected } from "@ownmcp/actions/clients";
-import { CatalogError } from "@ownmcp/contracts/errors";
+import { ConnectRequest, Disconnected } from "@ownmcp.dev/actions/clients";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { engine } from "$lib/shell.ts";

@@ -1,9 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { traceOf } from "@ownmcp/core/log";
-import { RegistryEntry } from "@ownmcp/format/registry";
-import { fullOf } from "@ownmcp/mirror/storage-authority";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { traceOf } from "@ownmcp.dev/core/log";
+import { RegistryEntry } from "@ownmcp.dev/format/registry";
+import { fullOf } from "@ownmcp.dev/mirror/storage-authority";
 import { Data, Effect, Schema } from "effect";
 import { isAbsent } from "./staged-file.ts";
 import { system } from "./system.ts";

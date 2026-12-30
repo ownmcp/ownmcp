@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { ConnectPhase } from "@ownmcp/contracts/connect";
-import type { AccountState } from "@ownmcp/contracts/grant";
+import type { ConnectPhase } from "@ownmcp.dev/contracts/connect";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { DateTime } from "effect";
 import { answered, asked, begun, cancelling, cooled, dismissed, followed, hidden, type Known, noted, nothingKnown, pausesUntil, read, refused, rested, shownSignIn, signInFor, startedBetween, type Target, unstarted } from "./connecting.ts";
 

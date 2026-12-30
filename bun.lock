@@ -18,12 +18,12 @@
       },
     },
     "apps/desktop": {
-      "name": "@ownmcp/desktop",
+      "name": "@ownmcp.dev/desktop",
       "version": "0.1.0",
       "dependencies": {
-        "@ownmcp/actions": "workspace:*",
-        "@ownmcp/contracts": "workspace:*",
-        "@ownmcp/core": "workspace:*",
+        "@ownmcp.dev/actions": "workspace:*",
+        "@ownmcp.dev/contracts": "workspace:*",
+        "@ownmcp.dev/core": "workspace:*",
         "@tauri-apps/api": "2.13.0",
         "effect": "4.2.0",
       },
@@ -40,39 +40,39 @@
       },
     },
     "apps/engine": {
-      "name": "@ownmcp/engine",
+      "name": "@ownmcp.dev/engine",
       "version": "0.1.0",
       "dependencies": {
         "@effect/platform-bun": "4.2.0",
-        "@ownmcp/actions": "workspace:*",
-        "@ownmcp/browser": "workspace:*",
-        "@ownmcp/contracts": "workspace:*",
-        "@ownmcp/core": "workspace:*",
-        "@ownmcp/format": "workspace:*",
-        "@ownmcp/front": "workspace:*",
-        "@ownmcp/icu": "workspace:*",
-        "@ownmcp/mirror": "workspace:*",
-        "@ownmcp/protocol": "workspace:*",
-        "@ownmcp/views": "workspace:*",
+        "@ownmcp.dev/actions": "workspace:*",
+        "@ownmcp.dev/browser": "workspace:*",
+        "@ownmcp.dev/contracts": "workspace:*",
+        "@ownmcp.dev/core": "workspace:*",
+        "@ownmcp.dev/format": "workspace:*",
+        "@ownmcp.dev/front": "workspace:*",
+        "@ownmcp.dev/icu": "workspace:*",
+        "@ownmcp.dev/mirror": "workspace:*",
+        "@ownmcp.dev/protocol": "workspace:*",
+        "@ownmcp.dev/views": "workspace:*",
         "clockworktz": "1.0.2",
         "effect": "4.2.0",
       },
       "devDependencies": {
         "@modelcontextprotocol/client": "2.4.0",
         "@modelcontextprotocol/ext-apps": "2.1.0",
-        "@ownmcp/bridge-sdk": "workspace:*",
+        "@ownmcp.dev/bridge-sdk": "workspace:*",
       },
     },
     "fixtures/chat": {
-      "name": "@ownmcp/fixture-chat",
+      "name": "@ownmcp.dev/fixture-chat",
       "version": "0.0.0",
       "dependencies": {
-        "@ownmcp/bridge-sdk": "workspace:*",
+        "@ownmcp.dev/bridge-sdk": "workspace:*",
         "effect": "4.2.0",
       },
     },
     "fixtures/site": {
-      "name": "@ownmcp/fixture-site",
+      "name": "@ownmcp.dev/fixture-site",
       "version": "0.0.0",
       "dependencies": {
         "@effect/platform-bun": "4.2.0",
@@ -80,56 +80,56 @@
       },
     },
     "packages/actions": {
-      "name": "@ownmcp/actions",
+      "name": "@ownmcp.dev/actions",
       "version": "0.0.0",
       "dependencies": {
-        "@ownmcp/contracts": "workspace:*",
+        "@ownmcp.dev/contracts": "workspace:*",
         "effect": "4.2.0",
       },
     },
     "packages/bridge-sdk": {
-      "name": "@ownmcp/bridge-sdk",
+      "name": "@ownmcp.dev/bridge-sdk",
       "version": "0.0.0",
       "dependencies": {
         "effect": "4.2.0",
       },
     },
     "packages/browser": {
-      "name": "@ownmcp/browser",
+      "name": "@ownmcp.dev/browser",
       "version": "0.0.0",
       "dependencies": {
-        "@ownmcp/contracts": "workspace:*",
-        "@ownmcp/core": "workspace:*",
+        "@ownmcp.dev/contracts": "workspace:*",
+        "@ownmcp.dev/core": "workspace:*",
         "effect": "4.2.0",
       },
       "devDependencies": {
         "@effect/platform-bun": "4.2.0",
-        "@ownmcp/fixture-site": "workspace:*",
+        "@ownmcp.dev/fixture-site": "workspace:*",
       },
     },
     "packages/contracts": {
-      "name": "@ownmcp/contracts",
+      "name": "@ownmcp.dev/contracts",
       "version": "0.0.0",
       "dependencies": {
         "effect": "4.2.0",
       },
     },
     "packages/core": {
-      "name": "@ownmcp/core",
+      "name": "@ownmcp.dev/core",
       "version": "0.0.0",
       "dependencies": {
-        "@ownmcp/contracts": "workspace:*",
-        "@ownmcp/format": "workspace:*",
+        "@ownmcp.dev/contracts": "workspace:*",
+        "@ownmcp.dev/format": "workspace:*",
         "canonicalize": "5.1.0",
         "clockworktz": "1.0.2",
         "effect": "4.2.0",
       },
     },
     "packages/format": {
-      "name": "@ownmcp/format",
+      "name": "@ownmcp.dev/format",
       "version": "0.0.0",
       "dependencies": {
-        "@ownmcp/contracts": "workspace:*",
+        "@ownmcp.dev/contracts": "workspace:*",
         "effect": "4.2.0",
       },
       "devDependencies": {
@@ -137,11 +137,11 @@
       },
     },
     "packages/front": {
-      "name": "@ownmcp/front",
+      "name": "@ownmcp.dev/front",
       "version": "0.0.0",
       "dependencies": {
-        "@ownmcp/contracts": "workspace:*",
-        "@ownmcp/core": "workspace:*",
+        "@ownmcp.dev/contracts": "workspace:*",
+        "@ownmcp.dev/core": "workspace:*",
         "effect": "4.2.0",
       },
       "devDependencies": {
@@ -149,37 +149,37 @@
       },
     },
     "packages/icu": {
-      "name": "@ownmcp/icu",
+      "name": "@ownmcp.dev/icu",
       "version": "0.0.0",
     },
     "packages/mirror": {
-      "name": "@ownmcp/mirror",
+      "name": "@ownmcp.dev/mirror",
       "version": "0.0.0",
       "dependencies": {
-        "@ownmcp/contracts": "workspace:*",
-        "@ownmcp/core": "workspace:*",
-        "@ownmcp/icu": "workspace:*",
-        "@ownmcp/sqlcipher": "workspace:*",
+        "@ownmcp.dev/contracts": "workspace:*",
+        "@ownmcp.dev/core": "workspace:*",
+        "@ownmcp.dev/icu": "workspace:*",
+        "@ownmcp.dev/sqlcipher": "workspace:*",
         "effect": "4.2.0",
       },
     },
     "packages/protocol": {
-      "name": "@ownmcp/protocol",
+      "name": "@ownmcp.dev/protocol",
       "version": "0.0.0",
       "dependencies": {
-        "@ownmcp/contracts": "workspace:*",
+        "@ownmcp.dev/contracts": "workspace:*",
         "effect": "4.2.0",
       },
     },
     "packages/sqlcipher": {
-      "name": "@ownmcp/sqlcipher",
+      "name": "@ownmcp.dev/sqlcipher",
       "version": "0.0.0",
     },
     "packages/views": {
-      "name": "@ownmcp/views",
+      "name": "@ownmcp.dev/views",
       "version": "0.0.0",
       "dependencies": {
-        "@ownmcp/format": "workspace:*",
+        "@ownmcp.dev/format": "workspace:*",
         "effect": "4.2.0",
       },
     },
@@ -313,37 +313,37 @@
 
     "@npmcli/run-script": ["@npmcli/run-script@11.0.1", "", { "dependencies": { "@npmcli/node-gyp": "^6.0.0", "@npmcli/package-json": "^8.0.1", "@npmcli/promise-spawn": "^10.0.0", "node-gyp": "^13.0.0", "proc-log": "^7.0.0" } }, "sha512-8A6ICbU8FBUd5a1jPlCozJj5HDF3MaYUbIIM0K57QcKaZcK/9vTuYf+ME+ThzaMO5XAxhvrAQRO4zL+/fEt98A=="],
 
-    "@ownmcp/actions": ["@ownmcp/actions@workspace:packages/actions"],
+    "@ownmcp.dev/actions": ["@ownmcp.dev/actions@workspace:packages/actions"],
 
-    "@ownmcp/bridge-sdk": ["@ownmcp/bridge-sdk@workspace:packages/bridge-sdk"],
+    "@ownmcp.dev/bridge-sdk": ["@ownmcp.dev/bridge-sdk@workspace:packages/bridge-sdk"],
 
-    "@ownmcp/browser": ["@ownmcp/browser@workspace:packages/browser"],
+    "@ownmcp.dev/browser": ["@ownmcp.dev/browser@workspace:packages/browser"],
 
-    "@ownmcp/contracts": ["@ownmcp/contracts@workspace:packages/contracts"],
+    "@ownmcp.dev/contracts": ["@ownmcp.dev/contracts@workspace:packages/contracts"],
 
-    "@ownmcp/core": ["@ownmcp/core@workspace:packages/core"],
+    "@ownmcp.dev/core": ["@ownmcp.dev/core@workspace:packages/core"],
 
-    "@ownmcp/desktop": ["@ownmcp/desktop@workspace:apps/desktop"],
+    "@ownmcp.dev/desktop": ["@ownmcp.dev/desktop@workspace:apps/desktop"],
 
-    "@ownmcp/engine": ["@ownmcp/engine@workspace:apps/engine"],
+    "@ownmcp.dev/engine": ["@ownmcp.dev/engine@workspace:apps/engine"],
 
-    "@ownmcp/fixture-chat": ["@ownmcp/fixture-chat@workspace:fixtures/chat"],
+    "@ownmcp.dev/fixture-chat": ["@ownmcp.dev/fixture-chat@workspace:fixtures/chat"],
 
-    "@ownmcp/fixture-site": ["@ownmcp/fixture-site@workspace:fixtures/site"],
+    "@ownmcp.dev/fixture-site": ["@ownmcp.dev/fixture-site@workspace:fixtures/site"],
 
-    "@ownmcp/format": ["@ownmcp/format@workspace:packages/format"],
+    "@ownmcp.dev/format": ["@ownmcp.dev/format@workspace:packages/format"],
 
-    "@ownmcp/front": ["@ownmcp/front@workspace:packages/front"],
+    "@ownmcp.dev/front": ["@ownmcp.dev/front@workspace:packages/front"],
 
-    "@ownmcp/icu": ["@ownmcp/icu@workspace:packages/icu"],
+    "@ownmcp.dev/icu": ["@ownmcp.dev/icu@workspace:packages/icu"],
 
-    "@ownmcp/mirror": ["@ownmcp/mirror@workspace:packages/mirror"],
+    "@ownmcp.dev/mirror": ["@ownmcp.dev/mirror@workspace:packages/mirror"],
 
-    "@ownmcp/protocol": ["@ownmcp/protocol@workspace:packages/protocol"],
+    "@ownmcp.dev/protocol": ["@ownmcp.dev/protocol@workspace:packages/protocol"],
 
-    "@ownmcp/sqlcipher": ["@ownmcp/sqlcipher@workspace:packages/sqlcipher"],
+    "@ownmcp.dev/sqlcipher": ["@ownmcp.dev/sqlcipher@workspace:packages/sqlcipher"],
 
-    "@ownmcp/views": ["@ownmcp/views@workspace:packages/views"],
+    "@ownmcp.dev/views": ["@ownmcp.dev/views@workspace:packages/views"],
 
     "@oxc-project/types": ["@oxc-project/types@0.160.0", "", {}, "sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA=="],
 

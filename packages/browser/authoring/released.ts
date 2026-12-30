@@ -1,4 +1,4 @@
-import type { Range } from "@ownmcp/core/redact";
+import type { Range } from "@ownmcp.dev/core/redact";
 
 const places: Readonly<Record<string, RegExp>> = {
   "Apollo": /"persistedQuery"\s*:\s*\{[^{}]{0,256}?"sha256Hash"\s*:\s*"([\da-f]{64})"/dgu,

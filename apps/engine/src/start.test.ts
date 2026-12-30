@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { homedir } from "node:os";
-import { actions } from "@ownmcp/actions/registry";
+import { actions } from "@ownmcp.dev/actions/registry";
 import { Clock, Console, Duration, Effect, Exit, Fiber, Layer, type Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";

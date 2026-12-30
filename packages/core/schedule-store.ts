@@ -1,4 +1,4 @@
-import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
+import { type CatalogError, invalidInput } from "@ownmcp.dev/contracts/errors";
 import { Clock, DateTime, Effect, Result, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { historyFor, type InstallationHistory, installationHistory } from "./history.ts";

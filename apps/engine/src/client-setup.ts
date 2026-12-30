@@ -1,5 +1,5 @@
-import { type LocalClient, localClients, type Registration, type Setup } from "@ownmcp/actions/clients";
-import { type StoreOpening, storeStateOf } from "@ownmcp/mirror/credential";
+import { type LocalClient, localClients, type Registration, type Setup } from "@ownmcp.dev/actions/clients";
+import { type StoreOpening, storeStateOf } from "@ownmcp.dev/mirror/credential";
 import { Duration, Effect, Exit, Fiber, Option } from "effect";
 import { Installed } from "./accounts.ts";
 import { ClientConfigurator, programFor, unknownRegistration } from "./clients/configurator.ts";

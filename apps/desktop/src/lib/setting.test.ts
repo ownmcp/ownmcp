@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Effect, Stream } from "effect";
 import { type Answer, readings } from "./setting.ts";
 

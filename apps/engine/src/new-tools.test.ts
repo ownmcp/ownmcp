@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { type Entry, type Grant, GrantAccess, type GrantEdit, type Level } from "@ownmcp/contracts/grant";
+import { type Entry, type Grant, GrantAccess, type GrantEdit, type Level } from "@ownmcp.dev/contracts/grant";
 import { Effect, Result, Schema } from "effect";
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";

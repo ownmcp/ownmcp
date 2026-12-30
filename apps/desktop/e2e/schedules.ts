@@ -1,4 +1,4 @@
-import type { RuleShown } from "@ownmcp/contracts/settings";
+import type { RuleShown } from "@ownmcp.dev/contracts/settings";
 import type { MockedShell } from "./ipc.ts";
 
 type Row = typeof RuleShown.Encoded;

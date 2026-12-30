@@ -1,6 +1,6 @@
-import { AccountList, AccountState } from "@ownmcp/contracts/grant";
-import { needsPerson, needWords } from "@ownmcp/contracts/need";
-import { Bytes, CheckedStore } from "@ownmcp/contracts/storage";
+import { AccountList, AccountState } from "@ownmcp.dev/contracts/grant";
+import { needsPerson, needWords } from "@ownmcp.dev/contracts/need";
+import { Bytes, CheckedStore } from "@ownmcp.dev/contracts/storage";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";

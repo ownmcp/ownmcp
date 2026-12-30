@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { symlinkSync } from "node:fs";
 import path from "node:path";
-import type { DataClass } from "@ownmcp/contracts/account-data";
+import type { DataClass } from "@ownmcp.dev/contracts/account-data";
 import { Duration, Effect } from "effect";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";

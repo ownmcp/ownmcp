@@ -1,4 +1,4 @@
-import { Attributed } from "@ownmcp/contracts/result";
+import { Attributed } from "@ownmcp.dev/contracts/result";
 import { Effect, Schema } from "effect";
 import { type EngineTool, engineTool, type Toolbox } from "./tools.ts";
 

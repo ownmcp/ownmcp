@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { InstallationId } from "@ownmcp/contracts/profile";
-import { fullOf } from "@ownmcp/mirror/storage-authority";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { InstallationId } from "@ownmcp.dev/contracts/profile";
+import { fullOf } from "@ownmcp.dev/mirror/storage-authority";
 import { Effect, Option, Schema, SynchronizedRef } from "effect";
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567";

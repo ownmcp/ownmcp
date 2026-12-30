@@ -1,4 +1,4 @@
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
+import { actions, wholeWrite } from "@ownmcp.dev/actions/registry";
 import { Effect } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 

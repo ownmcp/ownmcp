@@ -1,5 +1,5 @@
-import { type CompiledTools, compileRecipe } from "@ownmcp/core/recipe";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import { type CompiledTools, compileRecipe } from "@ownmcp.dev/core/recipe";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Context, Effect, Option, Result } from "effect";
 import type { AccountSource, Recipes } from "./accounts.ts";
 

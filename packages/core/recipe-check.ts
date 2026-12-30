@@ -1,6 +1,6 @@
-import { pointerOf } from "@ownmcp/contracts/errors";
-import { checkContents, type FileRefusal, recipeFile } from "@ownmcp/format/directory";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import { pointerOf } from "@ownmcp.dev/contracts/errors";
+import { checkContents, type FileRefusal, recipeFile } from "@ownmcp.dev/format/directory";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Result } from "effect";
 import { type CompileFailure, compileRecipe } from "./recipe.ts";
 

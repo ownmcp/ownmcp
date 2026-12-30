@@ -1,4 +1,4 @@
-import type { RouteObservation, RoutePhase, RouteShown, RouteState } from "@ownmcp/contracts/tailscale";
+import type { RouteObservation, RoutePhase, RouteShown, RouteState } from "@ownmcp.dev/contracts/tailscale";
 import { String as Text } from "effect";
 import { mac, windows } from "$lib/platform.ts";
 import { clock } from "$lib/recovery.ts";

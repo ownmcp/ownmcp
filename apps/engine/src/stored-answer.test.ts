@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { GrantAccess } from "@ownmcp/contracts/grant";
-import { Attribution } from "@ownmcp/contracts/result";
-import type { CompiledRecipe } from "@ownmcp/format/document";
-import { answerDigest } from "@ownmcp/format/registry";
+import { GrantAccess } from "@ownmcp.dev/contracts/grant";
+import { Attribution } from "@ownmcp.dev/contracts/result";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
+import { answerDigest } from "@ownmcp.dev/format/registry";
 import { Effect, Schema } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { noEdit } from "../test/grants.ts";

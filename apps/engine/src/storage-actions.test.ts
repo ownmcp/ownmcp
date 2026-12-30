@@ -3,12 +3,12 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Grant } from "@ownmcp/contracts/grant";
-import { StorageShown } from "@ownmcp/contracts/storage";
-import { accountLayout } from "@ownmcp/browser/profile";
-import { makeCaptures } from "@ownmcp/mirror/capture";
-import { makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
-import { volumeGrowth } from "@ownmcp/mirror/storage-authority";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
+import { StorageShown } from "@ownmcp.dev/contracts/storage";
+import { accountLayout } from "@ownmcp.dev/browser/profile";
+import { makeCaptures } from "@ownmcp.dev/mirror/capture";
+import { makeHandles, mirrorAcquire } from "@ownmcp.dev/mirror/lifetime";
+import { volumeGrowth } from "@ownmcp.dev/mirror/storage-authority";
 import { Effect, Layer, Option, Result, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { accountsOf, layerNoPlatform, mirrorOf } from "../test/admission-seams.ts";

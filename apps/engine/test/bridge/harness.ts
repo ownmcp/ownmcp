@@ -1,13 +1,13 @@
-import { type Bridge, ChatError, type Host, RequestRefused, type WebSocketOptions } from "@ownmcp/bridge-sdk";
-import { allowsStep, LoginAttemptId, OfferedStep, type SignIn, type StepAnswer, StepId, WaitEnded } from "@ownmcp/bridge-sdk/attempt";
-import { allowsRequest, type ChatOperation, type SiteAddress } from "@ownmcp/bridge-sdk/capabilities";
-import { BridgeEvent, type BridgeFailure, type Change, type Checkpoint, type Connection, ThreadInfo } from "@ownmcp/bridge-sdk/connect";
-import { HistoryAnswer, type HistoryRequest } from "@ownmcp/bridge-sdk/history";
-import { type Binding, type PersonId, ProvenIdentity, RouteId, type ThreadAddress, ThreadId } from "@ownmcp/bridge-sdk/identity";
-import type { DownloadRequest } from "@ownmcp/bridge-sdk/media";
-import { Mention, Message, validMentions } from "@ownmcp/bridge-sdk/message";
-import { type DeleteRequest, type EditRequest, type PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp/bridge-sdk/post";
-import { KeyUnread, type SessionStore, type SessionStoreError, WriterRetired } from "@ownmcp/bridge-sdk/session-store";
+import { type Bridge, ChatError, type Host, RequestRefused, type WebSocketOptions } from "@ownmcp.dev/bridge-sdk";
+import { allowsStep, LoginAttemptId, OfferedStep, type SignIn, type StepAnswer, StepId, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
+import { allowsRequest, type ChatOperation, type SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
+import { BridgeEvent, type BridgeFailure, type Change, type Checkpoint, type Connection, ThreadInfo } from "@ownmcp.dev/bridge-sdk/connect";
+import { HistoryAnswer, type HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
+import { type Binding, type PersonId, ProvenIdentity, RouteId, type ThreadAddress, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import type { DownloadRequest } from "@ownmcp.dev/bridge-sdk/media";
+import { Mention, Message, validMentions } from "@ownmcp.dev/bridge-sdk/message";
+import { type DeleteRequest, type EditRequest, type PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
+import { KeyUnread, type SessionStore, type SessionStoreError, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
 import { Deferred, Effect, Exit, Option, Queue, type Redacted, Result, Schema, Scope, Stream } from "effect";
 
 export const interfaceMajor = 1;

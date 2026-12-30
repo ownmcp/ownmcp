@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import { LimitShown } from "@ownmcp/contracts/settings";
-import { type Executor, ReplyLost } from "@ownmcp/core/executor";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import { LimitShown } from "@ownmcp.dev/contracts/settings";
+import { type Executor, ReplyLost } from "@ownmcp.dev/core/executor";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Effect, Schema } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { savedNewTools } from "../test/grants.ts";

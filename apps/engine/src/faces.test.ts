@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
-import type { Face } from "@ownmcp/contracts/device-activity";
+import type { Face } from "@ownmcp.dev/contracts/device-activity";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Effect, Exit, Scope } from "effect";

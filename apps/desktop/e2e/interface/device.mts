@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { localClients } from "@ownmcp/actions/clients";
+import { localClients } from "@ownmcp.dev/actions/clients";
 import { system } from "../../../engine/src/system.ts";
 import { installVendor, rootAt } from "../../../engine/test/configurator-fixture.ts";
 import { placeProgram } from "../../../engine/test/stand-in-program.ts";

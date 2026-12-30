@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/fixture-chat",
+  "name": "@ownmcp.dev/fixture-chat",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -15,7 +15,7 @@
     "./service": "./service.ts"
   },
   "dependencies": {
-    "@ownmcp/bridge-sdk": "workspace:*",
+    "@ownmcp.dev/bridge-sdk": "workspace:*",
     "effect": "4.2.0"
   }
 }

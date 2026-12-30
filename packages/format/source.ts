@@ -1,4 +1,4 @@
-import { pointerOf } from "@ownmcp/contracts/errors";
+import { pointerOf } from "@ownmcp.dev/contracts/errors";
 import { Result } from "effect";
 
 export type Json = null | boolean | number | string | ReadonlyArray<Json> | { readonly [name: string]: Json };

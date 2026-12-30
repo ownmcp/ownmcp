@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { locate } from "@ownmcp/browser/locator";
+import { locate } from "@ownmcp.dev/browser/locator";
 import { Effect } from "effect";
 
 const pins = {

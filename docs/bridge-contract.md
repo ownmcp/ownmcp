@@ -1,6 +1,6 @@
 # The contract of a bridge
 
-A bridge connects OwnMCP to a service that a recipe cannot reach, such as a chat app with its own protocol. The package `@ownmcp/bridge-sdk` has the types of this contract. This page has the rules that a type cannot show, and how the contract fits eleven platforms.
+A bridge connects OwnMCP to a service that a recipe cannot reach, such as a chat app with its own protocol. The package `@ownmcp.dev/bridge-sdk` has the types of this contract. This page has the rules that a type cannot show, and how the contract fits eleven platforms.
 
 The contract is a draft until the first release with a bridge.
 

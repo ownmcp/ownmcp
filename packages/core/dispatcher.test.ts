@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { errorMeta, toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
+import { errorMeta, toToolResult, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { Cause, Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
@@ -25,7 +25,7 @@ import { periodWindow } from "./windows.ts";
 import { advance, budgetOf, carrier, day, hour, journalKey, runAt, start, withJournal, withSql } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
 import type { ReadTool, ToolDefinition } from "./tool.ts";
-import type { RoleSummary, ToolSummary } from "@ownmcp/format/summary";
+import type { RoleSummary, ToolSummary } from "@ownmcp.dev/format/summary";
 
 type Json = Schema.Json;
 

@@ -1,4 +1,4 @@
-import { Origin, SessionUnavailableReason } from "@ownmcp/contracts/errors";
+import { Origin, SessionUnavailableReason } from "@ownmcp.dev/contracts/errors";
 import { Context, Effect, Schema, type Scope } from "effect";
 import type { Mark } from "./account.ts";
 import type { Admitted, CoolingDown } from "./journal.ts";

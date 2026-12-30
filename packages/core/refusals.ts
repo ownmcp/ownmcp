@@ -1,4 +1,4 @@
-import type { ToolResultError } from "@ownmcp/contracts/errors";
+import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { DateTime } from "effect";
 import type { ExecutorFailure } from "./executor.ts";
 import type { CoolingDown, IntentConflict, LimitReached, Outcome, RepeatInvalid, ShareExpired } from "./journal.ts";

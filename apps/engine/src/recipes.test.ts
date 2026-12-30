@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { RecipeBytes } from "@ownmcp/core/recipe-check";
+import type { RecipeBytes } from "@ownmcp.dev/core/recipe-check";
 import { Effect, Layer, Logger, Option } from "effect";
 import { isolatedEnvironment, scratch } from "../test/harness.ts";
 import { lines, readyEndpoint } from "../test/engine-lines.ts";

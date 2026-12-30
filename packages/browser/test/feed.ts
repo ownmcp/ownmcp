@@ -1,4 +1,4 @@
-import { memoryCustodian } from "@ownmcp/core/redact";
+import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { Effect, PubSub } from "effect";
 import { type ActionSeen, makeMarks, type Observation, type Observed, type Receipt, record, type Recorder, type RecorderOptions } from "../authoring/recorder.ts";
 import { Refused } from "../errors.ts";

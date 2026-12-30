@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/desktop",
+  "name": "@ownmcp.dev/desktop",
   "version": "0.1.0",
   "private": true,
   "license": "Elastic-2.0",
@@ -17,9 +17,9 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@ownmcp/actions": "workspace:*",
-    "@ownmcp/contracts": "workspace:*",
-    "@ownmcp/core": "workspace:*",
+    "@ownmcp.dev/actions": "workspace:*",
+    "@ownmcp.dev/contracts": "workspace:*",
+    "@ownmcp.dev/core": "workspace:*",
     "@tauri-apps/api": "2.13.0",
     "effect": "4.2.0"
   },

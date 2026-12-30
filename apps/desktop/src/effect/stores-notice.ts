@@ -1,4 +1,4 @@
-import { UsedLimit } from "@ownmcp/contracts/storage";
+import { UsedLimit } from "@ownmcp.dev/contracts/storage";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";

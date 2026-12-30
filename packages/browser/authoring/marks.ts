@@ -1,4 +1,4 @@
-import type { Marker, Range } from "@ownmcp/core/redact";
+import type { Marker, Range } from "@ownmcp.dev/core/redact";
 import { createHmac, randomBytes, randomInt } from "node:crypto";
 import { isWord } from "./plain.ts";
 import { releasedIn } from "./released.ts";

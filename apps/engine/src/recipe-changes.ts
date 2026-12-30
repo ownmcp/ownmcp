@@ -1,5 +1,5 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Context, Effect, Layer, Option, type Scope } from "effect";
 import { AccountRegistry, type Integration, Recipes } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";

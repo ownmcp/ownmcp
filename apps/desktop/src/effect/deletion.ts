@@ -1,7 +1,7 @@
-import type { ClassResult, HeldCause } from "@ownmcp/contracts/account-data";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { AccountList } from "@ownmcp/contracts/grant";
-import type { Bytes } from "@ownmcp/contracts/storage";
+import type { ClassResult, HeldCause } from "@ownmcp.dev/contracts/account-data";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { AccountList } from "@ownmcp.dev/contracts/grant";
+import type { Bytes } from "@ownmcp.dev/contracts/storage";
 import { Effect, Schema } from "effect";
 import { Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";

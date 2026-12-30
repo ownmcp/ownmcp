@@ -1,9 +1,9 @@
-import type { DataClass, DataDeletion } from "@ownmcp/contracts/account-data";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { OwnerSummary } from "@ownmcp/mirror/capture";
-import type { ClassHeld } from "@ownmcp/mirror/erase";
-import type { CaptureOwner } from "@ownmcp/mirror/fence";
-import type { Step } from "@ownmcp/core/account";
+import type { DataClass, DataDeletion } from "@ownmcp.dev/contracts/account-data";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { OwnerSummary } from "@ownmcp.dev/mirror/capture";
+import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
+import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
+import type { Step } from "@ownmcp.dev/core/account";
 import { Context, Duration, Effect, Latch, Layer } from "effect";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects } from "./connect.ts";

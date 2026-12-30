@@ -1,6 +1,6 @@
-import type { Registration, Setup } from "@ownmcp/actions/clients";
-import { clientList } from "@ownmcp/actions/registry";
-import { defaultProfile } from "@ownmcp/contracts/profile";
+import type { Registration, Setup } from "@ownmcp.dev/actions/clients";
+import { clientList } from "@ownmcp.dev/actions/registry";
+import { defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { DateTime, Effect, Schema } from "effect";
 import type { Html } from "effect/ui/html";
 import { usedAgo } from "$lib/used.ts";

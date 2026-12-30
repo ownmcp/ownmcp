@@ -76,7 +76,7 @@ export default defineConfig(
   {
     files: ["packages/core/kernel.ts", "packages/core/journal.ts", "packages/core/executor.ts"],
     rules: {
-      "no-restricted-imports": ["error", { ...portableImports, patterns: [...portableImports.patterns, { regex: "(^|/)(dispatcher|recipe|recipe-provider)(\\.ts)?$|^@ownmcp/format(/|$)", message: providerNeutral }] }],
+      "no-restricted-imports": ["error", { ...portableImports, patterns: [...portableImports.patterns, { regex: "(^|/)(dispatcher|recipe|recipe-provider)(\\.ts)?$|^@ownmcp\\.dev/format(/|$)", message: providerNeutral }] }],
     },
   },
   {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { DateTime } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { foundIn, signInOrigin } from "./sign-in-finding.ts";

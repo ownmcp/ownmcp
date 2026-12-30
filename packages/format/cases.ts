@@ -1,4 +1,4 @@
-import { catalog, pointerOf } from "@ownmcp/contracts/errors";
+import { catalog, pointerOf } from "@ownmcp.dev/contracts/errors";
 import { Record, Result, Schema, SchemaIssue } from "effect";
 import { type CompiledRecipe, HttpStatus, type Refusals, rolesOf, translateInput } from "./document.ts";
 import { isObject, toolInputOf } from "./input.ts";

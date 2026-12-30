@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { Disconnected } from "@ownmcp/actions/clients";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { Disconnected } from "@ownmcp.dev/actions/clients";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Disconnection } from "./assistant-disconnect-run.ts";
 import { screenOf } from "./assistant-disconnect-screen.ts";
 

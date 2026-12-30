@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { accountLayout } from "@ownmcp/browser/profile";
+import { accountLayout } from "@ownmcp.dev/browser/profile";
 import { undeletable } from "../../../packages/browser/test/support.ts";
 import { testEngine } from "../test/platform-engine.ts";
 

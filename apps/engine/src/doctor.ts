@@ -1,8 +1,8 @@
-import { AccountStore, Setup } from "@ownmcp/actions/clients";
-import { actions } from "@ownmcp/actions/registry";
-import { RegistryShown } from "@ownmcp/contracts/grant";
-import { accountLayouts, legacyLayout, resetProfiles } from "@ownmcp/browser/profile";
-import { plainReport, storageReport } from "@ownmcp/mirror/storage-doctor";
+import { AccountStore, Setup } from "@ownmcp.dev/actions/clients";
+import { actions } from "@ownmcp.dev/actions/registry";
+import { RegistryShown } from "@ownmcp.dev/contracts/grant";
+import { accountLayouts, legacyLayout, resetProfiles } from "@ownmcp.dev/browser/profile";
+import { plainReport, storageReport } from "@ownmcp.dev/mirror/storage-doctor";
 import { Clock, Console, DateTime, Duration, Effect, Option, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { dataDirectory, type Endpoint, endpoint } from "./endpoint.ts";

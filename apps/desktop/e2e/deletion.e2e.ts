@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
-import { type ClassResult, DataClass, type HeldCause } from "@ownmcp/contracts/account-data";
-import type { AccountState } from "@ownmcp/contracts/grant";
+import { type ClassResult, DataClass, type HeldCause } from "@ownmcp.dev/contracts/account-data";
+import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { account, closeSlowly, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import { schedules } from "./schedules.ts";

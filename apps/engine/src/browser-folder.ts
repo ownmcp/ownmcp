@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { clearLeftovers, type Layout, type ProcessTable } from "@ownmcp/browser/profile";
+import { clearLeftovers, type Layout, type ProcessTable } from "@ownmcp.dev/browser/profile";
 import { Duration, Effect, Schedule } from "effect";
 
 export const removed = (layout: Layout, table: ProcessTable) =>

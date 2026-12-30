@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { RouteState } from "@ownmcp/contracts/tailscale";
+import type { RouteState } from "@ownmcp.dev/contracts/tailscale";
 import { Effect, Option } from "effect";
 import { scratch } from "../harness.ts";
 import { host } from "./harness.ts";

@@ -1,5 +1,5 @@
-import type { ToolResultError } from "@ownmcp/contracts/errors";
-import { sentences, type Wording } from "@ownmcp/core/sentences";
+import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
+import { sentences, type Wording } from "@ownmcp.dev/core/sentences";
 import { DateTime } from "effect";
 
 type Tag = ToolResultError["_tag"];

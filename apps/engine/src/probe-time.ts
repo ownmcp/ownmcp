@@ -1,4 +1,4 @@
-import type { TimeZone as Zone } from "@ownmcp/core/time";
+import type { TimeZone as Zone } from "@ownmcp.dev/core/time";
 import { Console, Duration, Effect, Result, Schema } from "effect";
 import { Argument, Command } from "effect/cli";
 
@@ -57,9 +57,9 @@ const blockHostLookup = () => {
 const run = (root: string) =>
   Effect.gen(function* () {
     const host = blockHostLookup();
-    const { dataVersion, offsetAt, offsetChanges, readerOf, supportedRange, TimeZone, timeZoneNames } = yield* Effect.promise(() => import("@ownmcp/core/time"));
+    const { dataVersion, offsetAt, offsetChanges, readerOf, supportedRange, TimeZone, timeZoneNames } = yield* Effect.promise(() => import("@ownmcp.dev/core/time"));
     const { tzdb } = yield* Effect.promise(() => import("clockworktz/tzdb"));
-    const { retryAfter } = yield* Effect.promise(() => import("@ownmcp/core/retry-after"));
+    const { retryAfter } = yield* Effect.promise(() => import("@ownmcp.dev/core/retry-after"));
     const reference = Schema.decodeUnknownSync(Reference)(yield* Effect.promise(() => Bun.file(`${root}/reference.json`).json()));
     const oldData: unknown = yield* Effect.promise(() => Bun.file(`${root}/tzdb-2026a.json`).json());
     const report = (name: string, check: Check, details: object = {}) =>

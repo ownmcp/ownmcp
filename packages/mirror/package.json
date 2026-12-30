@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/mirror",
+  "name": "@ownmcp.dev/mirror",
   "version": "0.0.0",
   "private": true,
   "license": "Elastic-2.0",
@@ -30,10 +30,10 @@
     "./unicode": "./unicode.ts"
   },
   "dependencies": {
-    "@ownmcp/contracts": "workspace:*",
-    "@ownmcp/core": "workspace:*",
-    "@ownmcp/icu": "workspace:*",
-    "@ownmcp/sqlcipher": "workspace:*",
+    "@ownmcp.dev/contracts": "workspace:*",
+    "@ownmcp.dev/core": "workspace:*",
+    "@ownmcp.dev/icu": "workspace:*",
+    "@ownmcp.dev/sqlcipher": "workspace:*",
     "effect": "4.2.0"
   }
 }

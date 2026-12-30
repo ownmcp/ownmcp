@@ -1,4 +1,4 @@
-import { RegistryEntry } from "@ownmcp/format/registry";
+import { RegistryEntry } from "@ownmcp.dev/format/registry";
 import { Schema } from "effect";
 import type { RecipeCopy } from "../src/recipe-file.ts";
 import { entryOf } from "./stand-in-registry.ts";

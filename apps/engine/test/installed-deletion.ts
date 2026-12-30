@@ -1,6 +1,6 @@
 import path from "node:path";
-import { DataClass, DataDeletion } from "@ownmcp/contracts/account-data";
-import { CaptureDeletion } from "@ownmcp/contracts/capture";
+import { DataClass, DataDeletion } from "@ownmcp.dev/contracts/account-data";
+import { CaptureDeletion } from "@ownmcp.dev/contracts/capture";
 import { Schema } from "effect";
 import { type Environment, row, run, startDaemon, until, verdict } from "./harness.ts";
 import { shown, type Target } from "./installed-targets.ts";

@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
-import type { DataClass } from "@ownmcp/contracts/account-data";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Journal } from "@ownmcp/core/journal";
-import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
-import type { CaptureOwner, Fence, Person } from "@ownmcp/mirror/fence";
-import type { StoreState } from "@ownmcp/mirror/credential";
+import type { DataClass } from "@ownmcp.dev/contracts/account-data";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Journal } from "@ownmcp.dev/core/journal";
+import { accountLayout, type ProcessTable } from "@ownmcp.dev/browser/profile";
+import type { CaptureOwner, Fence, Person } from "@ownmcp.dev/mirror/fence";
+import type { StoreState } from "@ownmcp.dev/mirror/credential";
 import { Context, Duration, Effect, Exit, Layer, Logger, Result, Scope } from "effect";
 import { AccountData, HeldRetry, layerAccountData } from "../src/account-data.ts";
 import { EraserTable } from "../src/account-erasers.ts";

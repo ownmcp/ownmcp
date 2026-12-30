@@ -31,14 +31,14 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
 
 | Import | What it has |
 | --- | --- |
-| `@ownmcp/bridge-sdk` | `Bridge`, `Host`, `Network`, `SiteAnswer`, `RequestRefused`, `defineBridge`, `ChatError` |
-| `@ownmcp/bridge-sdk/attempt` | the steps of a sign-in, and `allowsStep` |
-| `@ownmcp/bridge-sdk/capabilities` | the format of `capabilities.json`, and `allowsRequest` |
-| `@ownmcp/bridge-sdk/connect` | the connection, its events and changes |
-| `@ownmcp/bridge-sdk/history` | the requests and pages of older messages |
-| `@ownmcp/bridge-sdk/identity` | the ids and addresses |
-| `@ownmcp/bridge-sdk/media` | files and `bounded`, which stops a download at its limit |
-| `@ownmcp/bridge-sdk/message` | a message in its four states, and `validMentions` |
-| `@ownmcp/bridge-sdk/post` | the writes and what became of them |
-| `@ownmcp/bridge-sdk/session-store` | the saved session |
-| `@ownmcp/bridge-sdk/state-format` | the versions of the saved session, and `migrationPath` |
+| `@ownmcp.dev/bridge-sdk` | `Bridge`, `Host`, `Network`, `SiteAnswer`, `RequestRefused`, `defineBridge`, `ChatError` |
+| `@ownmcp.dev/bridge-sdk/attempt` | the steps of a sign-in, and `allowsStep` |
+| `@ownmcp.dev/bridge-sdk/capabilities` | the format of `capabilities.json`, and `allowsRequest` |
+| `@ownmcp.dev/bridge-sdk/connect` | the connection, its events and changes |
+| `@ownmcp.dev/bridge-sdk/history` | the requests and pages of older messages |
+| `@ownmcp.dev/bridge-sdk/identity` | the ids and addresses |
+| `@ownmcp.dev/bridge-sdk/media` | files and `bounded`, which stops a download at its limit |
+| `@ownmcp.dev/bridge-sdk/message` | a message in its four states, and `validMentions` |
+| `@ownmcp.dev/bridge-sdk/post` | the writes and what became of them |
+| `@ownmcp.dev/bridge-sdk/session-store` | the saved session |
+| `@ownmcp.dev/bridge-sdk/state-format` | the versions of the saved session, and `migrationPath` |

@@ -1,5 +1,5 @@
-import { Registration } from "@ownmcp/contracts/grant";
-import type { RouteState } from "@ownmcp/contracts/tailscale";
+import { Registration } from "@ownmcp.dev/contracts/grant";
+import type { RouteState } from "@ownmcp.dev/contracts/tailscale";
 import { Schema } from "effect";
 import { originOf } from "../checks.ts";
 import type { Owner } from "../issuer/binding.ts";

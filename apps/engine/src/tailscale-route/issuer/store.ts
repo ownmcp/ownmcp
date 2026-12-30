@@ -1,5 +1,5 @@
 import { closeSync, fsyncSync, lstatSync, openSync } from "node:fs";
-import { syncedDirectory } from "@ownmcp/mirror/store";
+import { syncedDirectory } from "@ownmcp.dev/mirror/store";
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql";
 import type { MirrorPlace } from "../../daemon.ts";

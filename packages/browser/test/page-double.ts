@@ -1,4 +1,4 @@
-import type { SessionRequest } from "@ownmcp/core/executor";
+import type { SessionRequest } from "@ownmcp.dev/core/executor";
 import { Effect, PubSub } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import { inPage, type PageRequest } from "../page.ts";

@@ -1,7 +1,7 @@
-import type { Witness } from "@ownmcp/browser/executor";
-import { type AccountEvent, markOf } from "@ownmcp/core/account";
-import { traceOf } from "@ownmcp/core/log";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import type { Witness } from "@ownmcp.dev/browser/executor";
+import { type AccountEvent, markOf } from "@ownmcp.dev/core/account";
+import { traceOf } from "@ownmcp.dev/core/log";
+import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Clock, Effect, Option } from "effect";
 import type { AccountRegistry, Recipes } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";

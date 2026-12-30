@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { actionTitle, commonOrigin, matches, ownOrigins, touches } from "./actions.ts";
-import type { IntegrationAction } from "@ownmcp/contracts/grant";
+import type { IntegrationAction } from "@ownmcp.dev/contracts/grant";
 
 const offered = (name: string, fields: Partial<IntegrationAction> = {}): IntegrationAction => ({ name, effect: "read", origins: ["https://www.linkedin.com"], entities: [], ...fields });
 

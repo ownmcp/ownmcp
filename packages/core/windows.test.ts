@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
+import { errorMeta, toToolResult } from "@ownmcp.dev/contracts/errors";
 import { Effect, Layer, Result } from "effect";
 import { TestClock } from "effect/testing";
 import type { Admission, Budget, Journal } from "./journal.ts";

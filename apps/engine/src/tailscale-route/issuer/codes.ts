@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import type { Registration } from "@ownmcp/contracts/grant";
+import type { Registration } from "@ownmcp.dev/contracts/grant";
 import { Clock, Duration, Effect, Option, Schema } from "effect";
 import { digestOf, isSame } from "./rows.ts";
 import { type Random, secretFrom } from "./secrets.ts";

@@ -1,4 +1,4 @@
-import { actions, mcpNameOf, mcpOf } from "@ownmcp/actions/registry";
+import { actions, mcpNameOf, mcpOf } from "@ownmcp.dev/actions/registry";
 import { Effect } from "effect";
 import { actionTools } from "./actions.ts";
 import { makeToolbox } from "./tools.ts";

@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { accountList, integrationActions } from "@ownmcp/actions/registry";
-import type { Grant, IntegrationActions } from "@ownmcp/contracts/grant";
-import { traceOf } from "@ownmcp/core/log";
-import type { ToolDefinition } from "@ownmcp/core/tool";
-import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
+import { accountList, integrationActions } from "@ownmcp.dev/actions/registry";
+import type { Grant, IntegrationActions } from "@ownmcp.dev/contracts/grant";
+import { traceOf } from "@ownmcp.dev/core/log";
+import type { ToolDefinition } from "@ownmcp.dev/core/tool";
+import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
 import { Cause, Effect, Exit, Layer, Option, Result, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";

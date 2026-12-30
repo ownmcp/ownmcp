@@ -1,4 +1,4 @@
-import { InstallationId, ProfileId } from "@ownmcp/contracts/profile";
+import { InstallationId, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Effect, Schema } from "effect";
 
 export const Route = Schema.Literals(["mcp", "rpc"]);

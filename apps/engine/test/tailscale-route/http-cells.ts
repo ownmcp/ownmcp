@@ -1,5 +1,5 @@
 import path from "node:path";
-import { errorMeta } from "@ownmcp/contracts/errors";
+import { errorMeta } from "@ownmcp.dev/contracts/errors";
 import { Effect, Schema } from "effect";
 import { freshSelector, layerAccountRegistry } from "../../src/account-registry.ts";
 import { removeOnceReleased } from "../../../../packages/browser/test/removal.ts";

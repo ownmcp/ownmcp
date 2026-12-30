@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { protocolRevision } from "@ownmcp/actions/clients";
+import { protocolRevision } from "@ownmcp.dev/actions/clients";
 import { Option, Schema } from "effect";
 import { fail, row, run, scratch, script, until, verdict } from "./harness.ts";
 

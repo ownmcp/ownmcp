@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { installedUnicode } from "@ownmcp/mirror/unicode";
+import { installedUnicode } from "@ownmcp.dev/mirror/unicode";
 
 export const guideFiles = { local: "local.txt", leaveClient: "leave-client.txt", startFresh: "start-fresh.txt", signedOut: "signed-out.txt" } as const;
 

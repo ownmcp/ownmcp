@@ -89,7 +89,7 @@ export type Line = { readonly clients: readonly string[]; readonly layers: Reado
 
 const effect = (...subpaths: readonly string[]) => Object.fromEntries(subpaths.map((subpath) => [subpath === "" ? "effect" : `effect/${subpath}`, "4.2.0" as const]));
 
-const workspace = (...names: readonly string[]) => Object.fromEntries(names.map((name) => [`@ownmcp/${name}`, "workspace" as const]));
+const workspace = (...names: readonly string[]) => Object.fromEntries(names.map((name) => [`@ownmcp.dev/${name}`, "workspace" as const]));
 
 const none = { builtins: [], transitive: {}, types: {}, build: {} } as const;
 

@@ -1,4 +1,4 @@
-import type { ClosedProfile } from "@ownmcp/contracts/profile";
+import type { ClosedProfile } from "@ownmcp.dev/contracts/profile";
 import type { Locator, Page } from "@playwright/test";
 import { enter, heldReplies, release, reread } from "./accounts.ts";
 import { added, allowed, assistant, change, type Client, closeSlowly, elsewhere, foundHere, inSettings, openAssistants, openDialog, requests } from "./assistants.ts";

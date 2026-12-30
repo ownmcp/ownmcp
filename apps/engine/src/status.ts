@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Output } from "@ownmcp/actions/registry";
-import type { RegistryShown } from "@ownmcp/contracts/grant";
+import type { Output } from "@ownmcp.dev/actions/registry";
+import type { RegistryShown } from "@ownmcp.dev/contracts/grant";
 import { DateTime, Effect, Option } from "effect";
 import { guidesBeside } from "./guides.ts";
 import { Principal } from "./profiles.ts";

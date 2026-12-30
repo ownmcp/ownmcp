@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type Executor, type ExecutorFailure, SessionUnavailable, type SessionRequest } from "@ownmcp/core/executor";
-import { Admitted } from "@ownmcp/core/journal";
+import { type Executor, type ExecutorFailure, SessionUnavailable, type SessionRequest } from "@ownmcp.dev/core/executor";
+import { Admitted } from "@ownmcp.dev/core/journal";
 import { Clock, Duration, Effect, Exit, Fiber, Option, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { departures, runningCalls } from "./running-calls.ts";

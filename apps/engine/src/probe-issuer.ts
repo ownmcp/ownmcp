@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { Registration } from "@ownmcp/contracts/grant";
-import { classOf } from "@ownmcp/core/log";
-import { mcpPath } from "@ownmcp/front/server";
-import { type CredentialRef, credentialId, Credentials, layerFor, removedWith } from "@ownmcp/mirror/credential";
+import { Registration } from "@ownmcp.dev/contracts/grant";
+import { classOf } from "@ownmcp.dev/core/log";
+import { mcpPath } from "@ownmcp.dev/front/server";
+import { type CredentialRef, credentialId, Credentials, layerFor, removedWith } from "@ownmcp.dev/mirror/credential";
 import { Cause, Console, Deferred, Effect, Layer, Result, Schema } from "effect";
 import { Command, Argument, Flag } from "effect/cli";
 import { described, type RouteDriver } from "./daemon.ts";

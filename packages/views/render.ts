@@ -1,4 +1,4 @@
-import { isolateDirection, isolateLanguage } from "@ownmcp/format/view";
+import { isolateDirection, isolateLanguage } from "@ownmcp.dev/format/view";
 import { cardMeta, sentenceMeta } from "./card.ts";
 import { isStyleKey } from "./style.ts";
 

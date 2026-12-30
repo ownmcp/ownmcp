@@ -1,16 +1,16 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type AppChromeExecutor, type Binding, bindAppChromeTab } from "@ownmcp/browser/executor";
-import { clearDisplay } from "@ownmcp/browser/display";
-import type { BrowserFailure, Refused } from "@ownmcp/browser/errors";
-import { locate } from "@ownmcp/browser/locator";
-import { processTable } from "@ownmcp/browser/processes";
-import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp/browser/profile";
-import { type Generation, generation, type Options, type Place, type StopSteps, stopSteps } from "@ownmcp/browser/supervisor";
-import { markOf } from "@ownmcp/core/account";
-import { AccountPaused, type Executor, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
-import { said } from "@ownmcp/core/log";
-import { compileRecipe } from "@ownmcp/core/recipe";
+import { type AppChromeExecutor, type Binding, bindAppChromeTab } from "@ownmcp.dev/browser/executor";
+import { clearDisplay } from "@ownmcp.dev/browser/display";
+import type { BrowserFailure, Refused } from "@ownmcp.dev/browser/errors";
+import { locate } from "@ownmcp.dev/browser/locator";
+import { processTable } from "@ownmcp.dev/browser/processes";
+import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp.dev/browser/profile";
+import { type Generation, generation, type Options, type Place, type StopSteps, stopSteps } from "@ownmcp.dev/browser/supervisor";
+import { markOf } from "@ownmcp.dev/core/account";
+import { AccountPaused, type Executor, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { said } from "@ownmcp.dev/core/log";
+import { compileRecipe } from "@ownmcp.dev/core/recipe";
 import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { AccountRegistry, AccountSource, Recipes } from "./accounts.ts";
@@ -291,7 +291,7 @@ const closedOwn = (chrome: Generation, own: OwnPages) =>
 export const besideTab = (chrome: Generation, origin: string, unavailable: SessionUnavailable) =>
   Effect.map(ownPages, (own): HiddenTab => ({ open: hiddenTabOn(chrome, origin, unavailable, own), close: closedOwn(chrome, own) }));
 
-const allowedToFront = ({ pid }: Generation) => (process.platform === "win32" ? Effect.promise(async () => (await import("@ownmcp/browser/windows")).allowForeground(pid)) : Effect.void);
+const allowedToFront = ({ pid }: Generation) => (process.platform === "win32" ? Effect.promise(async () => (await import("@ownmcp.dev/browser/windows")).allowForeground(pid)) : Effect.void);
 
 const signInPage = (chrome: Generation, origin: string, end: (why: WindowEnd) => Effect.Effect<void>, arrivals: SignInArrivals, context?: string) =>
   Effect.gen(function* () {

@@ -1,7 +1,7 @@
-import type { Refused } from "@ownmcp/browser/errors";
-import { type Binding, bindAppChromeTab } from "@ownmcp/browser/executor";
-import type { Generation } from "@ownmcp/browser/supervisor";
-import { type ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
+import type { Refused } from "@ownmcp.dev/browser/errors";
+import { type Binding, bindAppChromeTab } from "@ownmcp.dev/browser/executor";
+import type { Generation } from "@ownmcp.dev/browser/supervisor";
+import { type ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { Duration, Effect } from "effect";
 import { noPause } from "./dispatch.ts";
 import { reported } from "./identity.ts";

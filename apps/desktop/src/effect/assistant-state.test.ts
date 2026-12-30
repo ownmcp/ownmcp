@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Registration } from "@ownmcp/actions/clients";
+import type { Registration } from "@ownmcp.dev/actions/clients";
 import { DateTime } from "effect";
 import { isListed, type ListedProfile, type Standing, standingOf, useLine } from "./assistant-state.ts";
 

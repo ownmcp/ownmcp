@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { bodyOf, compileSelector, select, type Selector } from "@ownmcp/format/selector";
-import type { Json } from "@ownmcp/format/source";
-import { checkStyleSheet, compileTemplate, ViewRejected } from "@ownmcp/format/view";
+import { bodyOf, compileSelector, select, type Selector } from "@ownmcp.dev/format/selector";
+import type { Json } from "@ownmcp.dev/format/source";
+import { checkStyleSheet, compileTemplate, ViewRejected } from "@ownmcp.dev/format/view";
 import { Result } from "effect";
 import { cardMeta, sentenceMeta } from "./card.ts";
 import { defaults } from "./tokens.ts";

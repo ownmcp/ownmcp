@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { ReplyLost } from "@ownmcp/core/executor";
+import { ReplyLost } from "@ownmcp.dev/core/executor";
 import { ready, unavailable } from "../../../../packages/mirror/credential.ts";
 import { Effect, Layer } from "effect";
 import { registryFile } from "../../../engine/src/account-registry.ts";

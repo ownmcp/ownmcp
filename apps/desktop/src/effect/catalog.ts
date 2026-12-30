@@ -1,6 +1,6 @@
-import { catalogList } from "@ownmcp/actions/registry";
-import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
-import { sentences, type Wording } from "@ownmcp/core/sentences";
+import { catalogList } from "@ownmcp.dev/actions/registry";
+import { type CatalogError, invalidInput } from "@ownmcp.dev/contracts/errors";
+import { sentences, type Wording } from "@ownmcp.dev/core/sentences";
 import { DateTime, Effect, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
 import { clock } from "$lib/recovery.ts";
 import { engine } from "$lib/shell.ts";

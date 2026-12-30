@@ -1,5 +1,5 @@
-import type { RecordedBody, ReplayCase } from "@ownmcp/format/cases";
-import { matches } from "@ownmcp/format/request";
+import type { RecordedBody, ReplayCase } from "@ownmcp.dev/format/cases";
+import { matches } from "@ownmcp.dev/format/request";
 import { Effect } from "effect";
 import { type Executor, ReplyLost, type SessionReply, type SessionRequest, UpstreamChanged } from "../executor.ts";
 

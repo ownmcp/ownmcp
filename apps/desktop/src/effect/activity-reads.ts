@@ -1,8 +1,8 @@
-import type { WritePage } from "@ownmcp/contracts/attempt";
-import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { AccountList, Registration } from "@ownmcp/contracts/grant";
-import type { ActivityChange, ActivityPage, LimitRow } from "@ownmcp/contracts/settings";
+import type { WritePage } from "@ownmcp.dev/contracts/attempt";
+import type { DeviceAttempt } from "@ownmcp.dev/contracts/device-activity";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { AccountList, Registration } from "@ownmcp.dev/contracts/grant";
+import type { ActivityChange, ActivityPage, LimitRow } from "@ownmcp.dev/contracts/settings";
 import { DateTime, Effect, Result, Schema } from "effect";
 import { engine } from "$lib/shell.ts";
 import { listKnownAccounts, Site } from "./access/contract.ts";

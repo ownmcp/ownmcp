@@ -1,5 +1,5 @@
 {
-  "name": "@ownmcp/sqlcipher",
+  "name": "@ownmcp.dev/sqlcipher",
   "version": "0.0.0",
   "private": true,
   "license": "Elastic-2.0",

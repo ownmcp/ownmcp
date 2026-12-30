@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { symlinkSync } from "node:fs";
 import path from "node:path";
-import { firstConnection } from "@ownmcp/core/account";
+import { firstConnection } from "@ownmcp.dev/core/account";
 import { Effect, Result } from "effect";
 import { connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { type Disk, onDisk } from "../test/full-disk.ts";
