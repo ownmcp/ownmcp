@@ -218,7 +218,19 @@ export const targets: Partial<Record<NodeJS.Platform, (bundle: string) => Promis
 
 export type Shell = { readonly lines: readonly string[]; readonly stop: () => Promise<void> };
 
+const webviewsOf = (shell: string) => run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*--webview-exe-name=${path.basename(shell)} *' } | ForEach-Object { $_.ProcessId }) -join ' '`], { timeoutMs: long });
+
 export const launch = async (target: Target): Promise<Shell> => {
+  if (process.platform === "win32") {
+    await until(
+      async () => {
+        const left = await webviewsOf(target.shell);
+        return left.exitCode === 0 && left.stdout.trim() === "";
+      },
+      60_000,
+      "The end of the WebView2 processes of the app before",
+    );
+  }
   const child = Bun.spawn([target.shell], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   tracked(child.pid);
   const lines: string[] = [];
