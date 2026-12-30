@@ -115,6 +115,7 @@ const nothingOfThePerson = (feed: ReturnType<typeof serve>) =>
 const store = path.join(drill, "kept.db");
 const kept = async (target: Target, mode: "create" | "read" | "remove") => {
   fs.mkdirSync(drill, { recursive: true });
+  if (mode === "create") for (const end of ["", "-wal", "-shm"]) fs.rmSync(`${store}${end}`, { force: true });
   return run([target.engine, "probe", "store", "system", store, mode], { env: { ...(process.env as Record<string, string>), OWNMCP_PROBE: "1" }, timeoutMs: minute });
 };
 const readsBack = async (target: Target) => {
@@ -244,12 +245,15 @@ const refusals = async (target: Target, feed: ReturnType<typeof serve>) => {
   });
   await again(target);
   feed.turn("offered");
+  await start(target);
+  const waits = await reaches("A package that waits", () => states().some(({ kind }) => kind === "ready"));
+  await endApps();
+  feed.turn("closed");
   const offline = await start(target, { press: "Restart to update" });
-  await row("a click without internet keeps the version and says so", async () => {
-    await reaches("The download", () => states().some(({ kind }) => kind === "downloading"));
-    feed.turn("closed");
+  await row("a start and a click without internet keep the version, and the row says so", async () => {
     const said = await reaches("The words of the row", () => pages().some(({ page }) => page.words.some((words) => words.includes("could not reach ownmcp.dev"))));
-    return verdict(said && running(offline.pid), observed());
+    const clicked = states().some(({ kind }) => kind === "installing");
+    return verdict(waits && said && clicked && running(offline.pid) && versionsOf().every(({ version }) => version === installed), observed());
   });
 };
 
