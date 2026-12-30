@@ -110,7 +110,7 @@ const joined = Effect.fnUntraced(function* (companions: Companions, joining = ex
   joining.send(status);
   yield* until(() => joining.heard().length > 0);
   const [port] = yield* companions.ports;
-  if (port?.generation !== joining.generation) throw new Error("The new port is not the newest one.");
+  if (port === undefined || port.generation !== joining.generation) throw new Error("The new port is not the newest one.");
   return { joining, port };
 });
 
