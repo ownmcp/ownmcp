@@ -134,7 +134,7 @@ export const openServing = (browser: Browser, access: Access, ports: DocumentPor
       const found = Option.getOrUndefined(yield* Effect.timeoutOption(Scope.provide(reach(origin, tab, undefined), scope), limit));
       if (found !== undefined) return found;
       yield* Scope.close(scope, Exit.void);
-      yield* tabs.drop(tab);
+      tabs.drop(tab);
       return undefined;
     });
 
@@ -142,7 +142,7 @@ export const openServing = (browser: Browser, access: Access, ports: DocumentPor
     Effect.gen(function* () {
       const noDocument: OutcomeOnlyBeforeDocumentPortHasRequest = { kind: "noDocument" };
       const open = yield* Effect.promise(() => browser.tabs.query({}));
-      yield* Effect.forEach(open.filter(isAsleep), ({ id }) => tabs.drop(id), { discard: true });
+      for (const { id } of open.filter(isAsleep)) tabs.drop(id);
       const usable = open.filter(isUsable(origin, tabs.isClosed)).sort((one, other) => other.lastAccessed - one.lastAccessed);
       for (const { id } of usable) {
         const found = yield* attempt(origin, id, openTabLimit);

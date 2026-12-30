@@ -1,13 +1,14 @@
 import { cut, decodeValue, newGeneration, protocolVersion, type RequestOutcome, type ToDesktop, type ToExtension } from "@ownmcp.dev/protocol/companion";
-import { Effect, Result, type Scope } from "effect";
+import { Effect, Fiber, Result, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import type { Browser, Port, Tab } from "../src/browser.ts";
 import { companion } from "../src/companion.ts";
 import type { Answered, Asked } from "../src/endpoint.ts";
+import type { Memory } from "../src/memory.ts";
 
 const emitter = <A extends ReadonlyArray<unknown>>() => {
   const listeners = new Set<(...told: A) => void>();
-  return { event: { addListener: (listener: (...told: A) => void) => void listeners.add(listener) }, emit: (...told: A) => [...listeners].forEach((listener) => listener(...told)), count: () => listeners.size };
+  return { event: { addListener: (listener: (...told: A) => void) => void listeners.add(listener) }, emit: (...told: A) => [...listeners].forEach((listener) => listener(...told)), count: () => listeners.size, clear: () => listeners.clear() };
 };
 
 const link = (name: string, sender: Port["sender"], onSent: (message: unknown) => void = () => undefined) => {
@@ -63,6 +64,12 @@ export const allTags = ["status", "grantOrigin", "recordStart", "recordFrame", "
 const covers = (pattern: string, address: string) => pattern === "https://*/*" || `${new URL(pattern.slice(0, -2)).hostname}` === new URL(address).hostname;
 
 export const makeWorld = () => {
+  const signals: Array<() => void> = [];
+  const signal = <A extends ReadonlyArray<unknown>>() => {
+    const made = emitter<A>();
+    signals.push(made.clear);
+    return made;
+  };
   const patterns = new Set<string>();
   const pages = new Map<number, Page>();
   const natives: Link[] = [];
@@ -70,10 +77,10 @@ export const makeWorld = () => {
   const documents: Array<Link & { readonly tab: number; readonly asked: Asked[] }> = [];
   const popups: Link[] = [];
   const created: number[] = [];
-  const [added, removed] = [emitter<[changed: { origins?: string[] }]>(), emitter<[changed: { origins?: string[] }]>()];
-  const replaced = emitter<[added: number, removed: number]>();
-  const [updated, activated, closed] = [emitter<[tab: number, change: object, now: Tab]>(), emitter<[active: { tabId: number }]>(), emitter<[tab: number]>()];
-  const [connected, installed, launched, updateAvailable] = [emitter<[port: Port]>(), emitter<[]>(), emitter<[]>(), emitter<[]>()];
+  const [added, removed] = [signal<[changed: { origins?: string[] }]>(), signal<[changed: { origins?: string[] }]>()];
+  const replaced = signal<[added: number, removed: number]>();
+  const [updated, activated, closed] = [signal<[tab: number, change: object, now: Tab]>(), signal<[active: { tabId: number }]>(), signal<[tab: number]>()];
+  const [connected, installed, launched, updateAvailable] = [signal<[port: Port]>(), signal<[]>(), signal<[]>(), signal<[]>()];
   const world = {
     now: () => 0,
     injections: 0,
@@ -86,6 +93,7 @@ export const makeWorld = () => {
     onRead: (): void => undefined,
     onCreated: (tab: number): void => load(tab),
     onRemove: (): void | Promise<void> => undefined,
+    onRecall: (): void | Promise<void> => undefined,
     answer: (_asked: Asked, _link: Link): Answered | undefined | Promise<Answered | undefined> => ({ kind: "reply", status: 200, headers: {}, body: "" }),
     senderOf: (page: Page): Port["sender"] => ({ id: extensionId, origin: new URL(page.url ?? "about:blank").origin, url: page.url, tab: { id: page.id }, frameId: 0, documentId: page.document, documentLifecycle: "active" }),
     injectionError: undefined as Error | undefined,
@@ -97,7 +105,7 @@ export const makeWorld = () => {
   };
   const attached = new Set<number>();
   const debugged: Array<{ readonly tab: number; readonly method: string }> = [];
-  const [event, detached] = [emitter<[source: { tabId?: number; sessionId?: string }, method: string, params?: object]>(), emitter<[source: { tabId?: number }, reason: string]>()];
+  const [event, detached] = [signal<[source: { tabId?: number; sessionId?: string }, method: string, params?: object]>(), signal<[source: { tabId?: number }, reason: string]>()];
   const debuggable = (tab: number) => {
     if (!attached.has(tab)) throw new Error(`Debugger is not attached to the tab with id: ${tab}.`);
   };
@@ -249,9 +257,31 @@ export const makeWorld = () => {
     },
   };
 
+  let kept: ReadonlyArray<number> = [];
+  const memory: Memory = { read: async () => {
+      await world.onRecall();
+      return kept;
+    }, write: async (marks) => void (kept = [...marks]) };
+
+  const oneWorker = () => {
+    let isAlive = true;
+    const never = new Promise<never>(() => undefined);
+    return {
+      browser: { ...browser, tabs: { ...browser.tabs, remove: (id: number) => (isAlive ? browser.tabs.remove(id) : never) } },
+      memory: { ...memory, write: (marks: ReadonlyArray<number>) => (isAlive ? memory.write(marks) : never) },
+      end: () => {
+        isAlive = false;
+        for (const clear of signals) clear();
+      },
+    };
+  };
+
   return {
     world,
     browser,
+    oneWorker,
+    restartWorker: (_meanwhile: () => void = () => undefined): Effect.Effect<void> => Effect.void,
+    kept: () => kept,
     patterns,
     pages,
     natives,
@@ -266,7 +296,9 @@ export const makeWorld = () => {
     revoke,
     activate: (tabId: number) => {
       const page = pages.get(tabId);
-      if (page !== undefined) pages.set(tabId, { ...page, active: true });
+      const latest = Math.max(...[...pages.values()].map(({ lastAccessed }) => lastAccessed));
+      for (const other of pages.values()) if (other.active) pages.set(other.id, { ...other, active: false });
+      if (page !== undefined) pages.set(tabId, { ...page, active: true, lastAccessed: latest + 1 });
       activated.emit({ tabId });
     },
     discard: (id: number) => {
@@ -314,7 +346,19 @@ export const withWorld = <A>(use: (made: World) => Effect.Effect<A, unknown, Sco
         const clock = yield* TestClock.testClockWith((testClock) => Effect.succeed(testClock));
         made.world.now = () => clock.currentTimeMillisUnsafe();
         prepare(made);
-        yield* Effect.forkScoped(companion(made.browser));
+        const scope = yield* Effect.scope;
+        const start = Effect.gen(function* () {
+          const { browser, memory, end } = made.oneWorker();
+          const running = yield* Effect.forkIn(companion(browser, memory), scope);
+          made.restartWorker = (meanwhile = () => undefined) => Effect.gen(function* () {
+            end();
+            yield* Fiber.interrupt(running);
+            meanwhile();
+            yield* start;
+            yield* flush;
+          });
+        });
+        yield* start;
         yield* flush;
         return yield* use(made);
       }),

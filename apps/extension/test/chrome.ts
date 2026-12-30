@@ -16,6 +16,8 @@ type Target = { readonly targetId: string; readonly type: string; readonly url: 
 
 export const extensionIdOf = (folder: string) => [...createHash("sha256").update(folder).digest("hex").slice(0, 32)].map((digit) => String.fromCharCode(97 + Number.parseInt(digit, 16))).join("");
 
+export const mouse = (...steps: ReadonlyArray<string>) => execFileSync("xdotool", steps);
+
 const type = (key: string) => execFileSync("xdotool", ["key", "--clearmodifiers", key]);
 
 export const launchChrome = async (profile: string, folder: string, pins: ReadonlyArray<string>) => {

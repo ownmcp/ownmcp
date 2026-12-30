@@ -6,7 +6,7 @@ import { departureOf } from "@ownmcp.dev/protocol/companion";
 import { startSite } from "../../../fixtures/site/harness.ts";
 import { buildExtension } from "../build.ts";
 import { endpoint } from "../src/endpoint.ts";
-import { extensionIdOf, launchChrome } from "./chrome.ts";
+import { extensionIdOf, launchChrome, mouse } from "./chrome.ts";
 import { openDesktop } from "./desktop.ts";
 import { until } from "./until.ts";
 
@@ -69,6 +69,29 @@ const signedIn = async ({ chrome }: World, origin: string, extra: string = "") =
 const requestsAt = async ({ site, run }: Started, operation: Parameters<Started["site"]["count"]>[0]) => (await run(site.count(operation))).requests;
 
 const large = 50_000;
+
+type Shown = { readonly call: (method: string, params?: Record<string, unknown>) => Promise<unknown> };
+
+const breakPage = async ({ chrome }: World, page: Shown, url: string) => {
+  await page.call("Network.enable");
+  await page.call("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await page.call("Page.navigate", { url });
+  await until("an error page", async () => {
+    const refusals = await chrome.inWorker(`chrome.tabs.query({ status: "complete" }).then((all) => Promise.all(all.filter((tab) => tab.url === ${JSON.stringify(url)}).map((tab) => chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => "none" }).then(() => "none", ({ message }) => message))))`);
+    return String(refusals).includes("error page") ? true : undefined;
+  });
+};
+
+const tabsAt = async ({ chrome }: World, origin: string) => (await chrome.targets()).filter(({ type, url }) => type === "page" && url.startsWith(origin));
+
+const ownTab = async (world: World, origin: string) => {
+  const [target, ...others] = await until("a tab at the site", async () => {
+    const found = await tabsAt(world, origin);
+    return found.length === 0 ? undefined : found;
+  });
+  if (target === undefined || others.length > 0) throw new Error("There is more than one tab at the site.");
+  return world.chrome.pageAt(target.targetId);
+};
 
 test("shows the desktop app as away until the engine is ready, and sends nothing meanwhile", withChrome(async (world) => {
   const { chrome, first, desktop } = world;
@@ -160,11 +183,16 @@ test("opens its own tab when the only tab at the origin shows an error or a sand
   const page = await signedIn(world, first.origin);
   const connection = await connected(world);
   await chrome.release(page, first.origin);
-  for (const [address, tabs] of [["/sandboxed", 2], ["/reset", 2]] as const) {
-    await page.call("Page.navigate", { url: `${first.origin}${address}` });
-    await until(`settled page at ${address}`, async () => ((await chrome.inWorker(`chrome.tabs.query({ active: true }).then(([tab]) => tab.status === "complete" && tab.url.endsWith("${address}"))`)) === true ? true : undefined));
+  for (const show of [
+    async () => {
+      await page.call("Page.navigate", { url: `${first.origin}/sandboxed` });
+      await until("the sandboxed page", async () => ((await chrome.inWorker(`chrome.tabs.query({ active: true }).then(([tab]) => tab.status === "complete" && tab.url.endsWith("/sandboxed"))`)) === true ? true : undefined));
+    },
+    () => breakPage(world, page, `${first.origin}/next`),
+  ]) {
+    await show();
     expect(await connection.request(first.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
-    expect(await chrome.inWorker(`chrome.tabs.query({}).then((all) => all.filter((tab) => tab.url?.startsWith("${first.origin}")).length)`)).toBe(tabs);
+    expect(await tabsAt(world, first.origin)).toHaveLength(2);
   }
   expect(await requestsAt(first, "conversations")).toBe(2);
 }));
@@ -277,15 +305,65 @@ test("replaces its tab when Chrome discarded it or it shows an error", withChrom
   const connection = await connected(world);
   await chrome.release(page, first.origin);
   await page.goTo("about:blank").catch(() => undefined);
-  const atSite = async (use: string) => chrome.inWorker(`chrome.tabs.query({}).then((all) => all.filter((tab) => tab.url?.startsWith("${first.origin}"))).then(${use})`);
-  for (const spoil of ["([tab]) => chrome.tabs.discard(tab.id).then(() => true)", `([tab]) => chrome.tabs.update(tab.id, { url: "${first.origin}/reset" }).then(() => true)`]) {
+  for (const spoil of [
+    async () => void (await chrome.inWorker(`chrome.tabs.query({}).then((all) => chrome.tabs.discard(all.find((tab) => tab.url?.startsWith("${first.origin}")).id)).then(() => true)`)),
+    async () => breakPage(world, await ownTab(world, first.origin), `${first.origin}/next`),
+  ]) {
     expect(await connection.request(first.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
-    expect(await atSite(spoil)).toBe(true);
+    await spoil();
     await Bun.sleep(1_000);
     expect(await connection.request(first.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
-    await until("one tab at the site", async () => ((await atSite("(all) => all.length")) === 1 ? true : undefined));
+    await until("one tab at the site", async () => ((await tabsAt(world, first.origin)).length === 1 ? true : undefined));
   }
 }));
+
+test("closes its tab after the person dragged another one, which keeps Chrome from closing any", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  await page.goTo("about:blank").catch(() => undefined);
+  await chrome.open("about:blank");
+  expect(await connection.request(first.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
+  const own = await ownTab(world, first.origin);
+  await breakPage(world, own, `${first.origin}/next`);
+  const isOpen = async () => (await chrome.targets()).some(({ targetId }) => targetId === own.targetId);
+
+  mouse("mousemove", "100", "20", "mousedown", "1");
+  for (const x of [110, 125, 140, 160, 180]) {
+    mouse("mousemove", String(x), "22");
+    await Bun.sleep(60);
+  }
+  try {
+    expect(["reply", "noDocument"]).toContain((await connection.request(first.origin, "/api/conversations", { timeLimit: 15_000 })).kind);
+    await Bun.sleep(1_500);
+    expect(await isOpen()).toBe(true);
+  } finally {
+    mouse("mouseup", "1");
+  }
+  await until("the closed tab", async () => ((await isOpen()) ? undefined : true));
+}));
+
+test.each([["closes its tab after its worker ended", false], ["leaves the tab to the person who was in it, after its worker ended", true]] as const)("%s", (_, isVisited) =>
+  withChrome(async (world) => {
+    const { chrome, desktop, first } = world;
+    const page = await signedIn(world, first.origin);
+    const connection = await connected(world);
+    await chrome.release(page, first.origin);
+    await page.goTo("about:blank").catch(() => undefined);
+    expect(await connection.request(first.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
+    const own = await ownTab(world, first.origin);
+    await chrome.endWorker();
+    await until("the end of the native port", () => (connection.isOpen() ? undefined : true));
+    if (isVisited) await own.activate();
+    await page.activate();
+    await chrome.open("about:blank");
+    await desktop.connection(1);
+    if (!isVisited) return void (await until("no tab at the site", async () => ((await tabsAt(world, first.origin)).length === 0 ? true : undefined)));
+    await Bun.sleep(3_000);
+    expect(await tabsAt(world, first.origin)).toHaveLength(1);
+  })(),
+);
 
 test("serves a request from its own tab while a question is open in the tab of the person", withChrome(async (world) => {
   const { chrome, first } = world;

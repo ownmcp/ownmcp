@@ -643,6 +643,170 @@ describe("the tab that the extension opens", () => {
       }),
     ));
 
+  test("opens again at once after the access was taken back while it loaded, and given again", () =>
+    served((made, desktop) =>
+      Effect.gen(function* () {
+        made.world.onCreated = () => undefined;
+        desktop.request(1);
+        yield* flush;
+        made.revoke(site);
+        made.load(own(made));
+        yield* flush;
+        expect(desktop.outcome(1)).toEqual({ kind: "originDenied" });
+        made.world.onCreated = (tab) => made.load(tab);
+        made.grant(site);
+        desktop.request(2);
+        yield* flush;
+        expect(desktop.outcome(2)).toMatchObject({ kind: "reply" });
+      }),
+    ));
+
+  describe("while Chrome refuses to close it", () => {
+    const refuse = (made: World) => {
+      made.world.onRemove = () => {
+        throw new Error("Tabs cannot be edited right now (user may be dragging a tab).");
+      };
+    };
+    const allow = (made: World) => void (made.world.onRemove = () => undefined);
+    const refused = (made: World, desktop: ReturnType<typeof latest>) =>
+      Effect.gen(function* () {
+        desktop.request(1);
+        yield* flush;
+        refuse(made);
+        yield* pass("5 minutes");
+        yield* pass("10 seconds");
+        expect([...made.pages.keys()]).toEqual(made.created);
+      });
+
+    test("serves no request, and closes once Chrome allows it", () =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          yield* refused(made, desktop);
+          desktop.request(2);
+          yield* flush;
+          expect(made.documents.map(({ tab }) => tab)).toEqual(made.created);
+          expect(made.created).toHaveLength(2);
+          allow(made);
+          yield* pass("1 second");
+          expect([...made.pages.keys()]).toEqual(made.created.slice(1));
+          expect(made.kept()).toHaveLength(1);
+        }),
+      ));
+
+    test.each([
+      ["is there now", (made: World) => made.activate(own(made))],
+      ["was there and left it", (made: World) => [own(made), made.addTab(`${other}/`)].forEach(made.activate)],
+      ["was there, and Chrome tells it late", (made: World) => void made.pages.set(own(made), { ...(made.pages.get(own(made)) ?? { id: own(made), document: "", active: false, discarded: false, frozen: false }), lastAccessed: 999 })],
+    ])("stays open and serves when the person %s between two tries", (_, happens) =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          yield* refused(made, desktop);
+          happens(made);
+          allow(made);
+          yield* pass("1 minute");
+          expect(made.pages.has(own(made))).toBe(true);
+          expect(made.kept()).toEqual([]);
+          desktop.request(2);
+          yield* flush;
+          expect(made.documents.map(({ tab }) => tab)).toEqual([own(made), own(made)]);
+        }),
+      ),
+    );
+
+    test("holds no request back that it cannot serve", () =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          desktop.request(1);
+          yield* flush;
+          refuse(made);
+          made.world.onInjected = () => {
+            if (made.created.length === 1) throw new Error("Frame with ID 0 is showing error page");
+          };
+          desktop.request(2);
+          yield* flush;
+          expect(desktop.outcome(2)).toMatchObject({ kind: "reply" });
+          expect([...made.pages.keys()]).toEqual(made.created);
+          expect(made.created).toHaveLength(2);
+        }),
+      ));
+
+    test("holds no update back, and closes after it", () =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          yield* refused(made, desktop);
+          made.updateArrives();
+          yield* pass("5 seconds");
+          expect(made.world.reloads).toBe(1);
+          yield* made.restartWorker(() => allow(made));
+          expect(made.pages.size).toBe(0);
+        }),
+      ));
+  });
+
+  describe("after the worker ended", () => {
+    const opened = (made: World, desktop: ReturnType<typeof latest>) =>
+      Effect.andThen(
+        Effect.sync(() => desktop.request(1)),
+        Effect.andThen(flush, Effect.sync(() => expect([...made.pages.keys()]).toEqual(made.created))),
+      );
+
+    test.each([
+      ["", () => undefined],
+      [" also when Chrome discarded it meanwhile", (made: World) => void made.discard(own(made))],
+    ])("closes with the start of the next one%s", (_, meanwhile) =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          yield* opened(made, desktop);
+          yield* made.restartWorker(() => meanwhile(made));
+          expect(made.pages.size).toBe(0);
+          expect(made.kept()).toEqual([]);
+        }),
+      ),
+    );
+
+    test("belongs to the person when they activated it meanwhile, also after they left it", () =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          const elsewhere = made.addTab(`${other}/`);
+          desktop.request(1);
+          yield* flush;
+          yield* made.restartWorker(() => [own(made), elsewhere].forEach(made.activate));
+          yield* pass("10 minutes");
+          expect(made.pages.has(own(made))).toBe(true);
+          expect(made.kept()).toEqual([]);
+        }),
+      ));
+
+    test("serves no request of the next one while it closes", () =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          yield* opened(made, desktop);
+          made.world.onRemove = () => new Promise(() => undefined);
+          yield* made.restartWorker();
+          const next = yield* ready(made);
+          next.request(2);
+          yield* flush;
+          expect(next.outcome(2)).toMatchObject({ kind: "reply" });
+          expect(made.documents.map(({ tab }) => tab)).toEqual(made.created);
+          expect(made.created).toHaveLength(2);
+        }),
+      ));
+
+    test.each([
+      ["fails", () => Promise.reject(new Error("The database is broken."))],
+      ["hangs", () => new Promise<void>(() => undefined)],
+    ])("keeps nobody from the desktop app when its memory %s", (_, onRecall) =>
+      served((made) =>
+        Effect.gen(function* () {
+          made.world.onRecall = onRecall;
+          yield* made.restartWorker();
+          yield* pass("2 seconds");
+          expect(made.natives).toHaveLength(2);
+        }),
+      ),
+    );
+  });
+
   describe("once replaced", () => {
     const replaced = (made: World, desktop: ReturnType<typeof latest>) =>
       Effect.gen(function* () {
@@ -661,14 +825,26 @@ describe("the tab that the extension opens", () => {
       served((made, desktop) =>
         Effect.gen(function* () {
           yield* replaced(made, desktop);
-          made.change(own(made), { lastAccessed: 99 });
+          made.closeTab(made.created[1] ?? 0);
           desktop.request(3);
           yield* flush;
-          expect(made.documents.map(({ tab }) => tab)).toEqual([0, 1, 1].map((place) => made.created[place] ?? 0));
+          expect(made.documents.map(({ tab }) => tab)).toEqual(made.created);
+          expect(made.created).toHaveLength(3);
           made.documents[0]?.receive({ kind: "redirected" });
           yield* flush;
           expect(desktop.outcome(1)).toEqual({ kind: "redirected" });
-          expect([...made.pages.keys()]).toEqual(made.created.slice(1));
+          expect([...made.pages.keys()]).toEqual(made.created.slice(2));
+        }),
+      ));
+
+    test("serves again after the person activated it", () =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          yield* replaced(made, desktop);
+          made.activate(own(made));
+          desktop.request(3);
+          yield* flush;
+          expect(made.documents.at(-1)?.tab).toBe(own(made));
         }),
       ));
 
