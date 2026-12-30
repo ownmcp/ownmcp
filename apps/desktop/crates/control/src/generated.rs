@@ -240,6 +240,126 @@ pub struct AutostartShowParams {}
 pub struct AutostartShowResult {
     pub enabled: bool,
 }
+///`FolderOpenCause`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct FolderOpenCause(pub ::std::vec::Vec<FolderOpenCauseItem>);
+impl ::std::ops::Deref for FolderOpenCause {
+    type Target = ::std::vec::Vec<FolderOpenCauseItem>;
+    fn deref(&self) -> &::std::vec::Vec<FolderOpenCauseItem> {
+        &self.0
+    }
+}
+impl ::std::convert::From<FolderOpenCause> for ::std::vec::Vec<FolderOpenCauseItem> {
+    fn from(value: FolderOpenCause) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<FolderOpenCauseItem>> for FolderOpenCause {
+    fn from(value: ::std::vec::Vec<FolderOpenCauseItem>) -> Self {
+        Self(value)
+    }
+}
+///`FolderOpenCauseItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(tag = "_tag", deny_unknown_fields)]
+pub enum FolderOpenCauseItem {
+    Fail { error: FolderOpenCauseItemError },
+    Die { defect: ::serde_json::Value },
+    Interrupt {
+        #[serde(
+            rename = "fiberId",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        fiber_id: ::std::option::Option<f64>,
+    },
+}
+///`FolderOpenCauseItemError`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(deny_unknown_fields)]
+pub enum FolderOpenCauseItemError {}
+///`FolderOpenParams`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct FolderOpenParams {
+    pub folder: ::std::string::String,
+}
+///`FolderOpenResult`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct FolderOpenResult {
+    pub result: FolderOpenResultResult,
+}
+///`FolderOpenResultResult`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum FolderOpenResultResult {
+    #[serde(rename = "opened")]
+    Opened,
+    #[serde(rename = "unreachable")]
+    Unreachable,
+    #[serde(rename = "failed")]
+    Failed,
+}
+impl ::std::fmt::Display for FolderOpenResultResult {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Opened => f.write_str("opened"),
+            Self::Unreachable => f.write_str("unreachable"),
+            Self::Failed => f.write_str("failed"),
+        }
+    }
+}
+impl ::std::str::FromStr for FolderOpenResultResult {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "opened" => Ok(Self::Opened),
+            "unreachable" => Ok(Self::Unreachable),
+            "failed" => Ok(Self::Failed),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for FolderOpenResultResult {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for FolderOpenResultResult {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///`RegistryRefreshCause`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(transparent)]

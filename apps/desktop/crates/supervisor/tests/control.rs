@@ -61,6 +61,12 @@ impl ownmcp_control::Arrivals for Entry {
     }
 }
 
+impl ownmcp_control::Folders for Entry {
+    fn open_folder(&self, _: String, answer: Box<dyn FnOnce(ownmcp_control::generated::FolderOpenResultResult) + Send>) {
+        answer(ownmcp_control::generated::FolderOpenResultResult::Failed);
+    }
+}
+
 static ONE_ENGINE: Mutex<()> = Mutex::new(());
 
 struct Desktop {

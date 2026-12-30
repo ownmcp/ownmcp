@@ -974,6 +974,54 @@ fn a_notification_belongs_to_the_service_that_showed_it_and_goes_with_the_app() 
     );
 }
 
+#[derive(Clone, Default)]
+struct FileManager(Arc<Mutex<Vec<(Vec<String>, String)>>>);
+
+#[zbus::interface(name = "org.freedesktop.FileManager1")]
+impl FileManager {
+    fn show_folders(&self, addresses: Vec<String>, startup: String) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((addresses, startup));
+    }
+}
+
+#[test]
+fn a_folder_opens_in_the_file_manager_of_the_desktop_and_its_path_reaches_no_log() {
+    const NAME: &str = "org.freedesktop.FileManager1";
+    let mut desk = desk();
+    let folder = desk.home.path().join("a, b & 100%");
+    std::fs::create_dir(&folder).unwrap_or_else(|error| panic!("the test cannot create the folder: {error}"));
+    desk.line(COLD_START, 0, |line| line == "started");
+    let manager = FileManager::default();
+    let connection = zbus::blocking::connection::Builder::session()
+        .and_then(|builder| builder.serve_at("/org/freedesktop/FileManager1", manager.clone())?.name(NAME)?.build())
+        .unwrap_or_else(|error| panic!("the test cannot serve a file manager: {error}"));
+    let step = format!("folder {}", folder.display());
+    let answers = |desk: &mut Desk, outcome: &str| {
+        let before = desk.seen().len();
+        desk.drive(&step);
+        let wanted = format!("driver folder {outcome}");
+        desk.line(FOCUS, before, |line| line == wanted);
+    };
+    answers(&mut desk, "Opened");
+    let address = format!("file://{}/a,%20b%20&%20100%25", desk.home.path().display());
+    assert_eq!(
+        *manager.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        [(vec![address], String::new())]
+    );
+    connection
+        .release_name(NAME)
+        .unwrap_or_else(|error| panic!("the file manager cannot end: {error}"));
+    answers(&mut desk, "Failed");
+    std::fs::remove_dir(&folder).unwrap_or_else(|error| panic!("the test cannot remove the folder: {error}"));
+    answers(&mut desk, "Unreachable");
+    let named: Vec<String> = desk
+        .seen()
+        .into_iter()
+        .filter(|line| line.contains("a, b") || line.contains("a,%20b"))
+        .collect();
+    assert_eq!(named, Vec::<String>::new(), "the log names the folder");
+}
+
 #[test]
 fn a_quit_before_the_end_of_the_setup_waits_for_it_and_ends_the_app() {
     let mut desk = desk();
