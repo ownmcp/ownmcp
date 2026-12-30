@@ -308,8 +308,8 @@ describe("what a reader of the log gets", () => {
           const page = yield* changes(reading, { after, kinds: ["message"], limit: 100 });
           if (page.items.length === 0) short += 1;
           found.push(...page.items.map((item) => `${item.sequence} ${item._tag}`));
+          if (page.complete === page.head.sequence || page.complete <= after) break;
           after = page.complete;
-          if (after === page.head.sequence) break;
         }
         const snapshot: Array<string> = [];
         let cursor;
@@ -1023,7 +1023,7 @@ describe("a long log", () => {
         }),
       );
       expect(outcome).toMatchObject({ page: [100, 100_100], snapshot: [100, "100100"], rows: [100, 0, 100, 100] });
-      expect(outcome.plans.filter((plan) => !plan.startsWith("SEARCH ") || plan.includes("TEMP B-TREE"))).toEqual([]);
+      expect(outcome.plans.filter((plan) => !plan.startsWith("SEARCH ") || /TEMP B-TREE|SUBQUERY/u.test(plan))).toEqual([]);
     });
   });
 
@@ -1063,7 +1063,7 @@ describe("a long log", () => {
 describe("following an account", () => {
   const refs = [["a", "g1"]] as const;
 
-  const followed = <A>(use: (context: { readonly heads: Array<number>; readonly wakes: PubSub.PubSub<string>; readonly write: Effect.Effect<unknown, unknown>; readonly settled: Effect.Effect<void>; readonly gone: Effect.Effect<void>; readonly end: Effect.Effect<string> }) => Effect.Effect<A, unknown>, firstRead: Effect.Effect<void> = Effect.void) =>
+  const followed = <A>(use: (context: { readonly heads: Array<number>; readonly wakes: PubSub.PubSub<string>; readonly write: Effect.Effect<unknown, unknown>; readonly settled: Effect.Effect<void>; readonly gone: Effect.Effect<void>; readonly end: Effect.Effect<string> }) => Effect.Effect<A, unknown>, firstRead: { readonly before?: Effect.Effect<void>; readonly after?: Effect.Effect<void> } = {}) =>
     scratch((root) =>
       runLifetime(
         makeLog(),
@@ -1079,9 +1079,9 @@ describe("following an account", () => {
           let first = true;
           const borrow: typeof handles.borrow = (account, work) =>
             Effect.suspend(() => {
-              const before = first ? firstRead : Effect.void;
+              const { before = Effect.void, after = Effect.void } = first ? firstRead : {};
               first = false;
-              return Effect.andThen(before, handles.borrow(account, work));
+              return Effect.andThen(before, Effect.tap(handles.borrow(account, work), () => after));
             });
           const following = yield* Effect.forkChild(Effect.exit(Stream.runForEach(follow({ handles: { borrow }, wakes }, "a"), ({ sequence }) => Effect.sync(() => void heads.push(sequence)))), { startImmediately: true });
           const settled = Effect.promise(() => Bun.sleep(50));
@@ -1109,23 +1109,25 @@ describe("following an account", () => {
     expect(outcome).toEqual({ early: [1], late: [1, 2] });
   });
 
-  test("a change between the subscription and the first read is seen once and without a wait", async () => {
-    const entered = Deferred.makeUnsafe<void>();
-    const go = Deferred.makeUnsafe<void>();
-    const outcome = await followed(
-      ({ heads, wakes, write, settled }) =>
-        Effect.gen(function* () {
-          yield* Deferred.await(entered);
-          yield* write;
-          yield* PubSub.publish(wakes, "a");
-          yield* Deferred.succeed(go, undefined);
-          yield* settled;
-          return heads;
-        }),
-      Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(go)),
-    );
-    expect(outcome).toEqual([2]);
-  });
+  for (const [side, expected] of [["before", [2]], ["after", [1, 2]]] as const) {
+    test(`a change right ${side} the first read is seen once and without a wait`, async () => {
+      const entered = Deferred.makeUnsafe<void>();
+      const go = Deferred.makeUnsafe<void>();
+      const outcome = await followed(
+        ({ heads, wakes, write, settled }) =>
+          Effect.gen(function* () {
+            yield* Deferred.await(entered);
+            yield* write;
+            yield* PubSub.publish(wakes, "a");
+            yield* Deferred.succeed(go, undefined);
+            yield* settled;
+            return heads;
+          }),
+        { [side]: Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(go)) },
+      );
+      expect(outcome).toEqual(expected);
+    });
+  }
 
   test("a change after the first read arrives with its hint", async () => {
     const outcome = await followed(({ heads, wakes, write, settled }) =>
