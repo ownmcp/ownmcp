@@ -857,6 +857,7 @@ test.describe("after the deletion", () => {
     await set(page, { holding: ["account delete-data"] });
     await confirm.click();
     await expect(badge).toHaveText("Deleting");
+    await expect.poll(() => heldReplies(page)).toBe(1);
     await enroll(page, [alex("deleting"), sam("paused")]);
     await crumb(page).click();
     await expect(rows).toHaveCount(2);
@@ -880,6 +881,7 @@ test.describe("after the deletion", () => {
     await set(page, { holding: ["account disconnect"] });
     await confirm.click();
     await expect(badge).toHaveText("Removing");
+    await expect.poll(() => heldReplies(page)).toBe(1);
     await enroll(page, [alex("active"), sam("paused")]);
     await crumb(page).click();
     await page.getByRole("button", { name: "More for alex-morgan", exact: true }).click();
