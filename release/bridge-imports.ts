@@ -1,0 +1,112 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { isBuiltin } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Schema } from "effect";
+import ts from "typescript";
+import { replacedByBun } from "../apps/engine/src/bridge/replaced.ts";
+
+export const knownKinds = ["import() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function"] as const;
+type KnownKind = (typeof knownKinds)[number];
+
+export const KnownPlace = Schema.Struct({ file: Schema.NonEmptyString, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), kind: Schema.Literals(knownKinds), places: Schema.Int.check(Schema.isGreaterThan(0)) });
+export type KnownPlace = typeof KnownPlace.Type;
+
+export type TreeFile = { readonly file: string; readonly bytes: Uint8Array };
+
+type Place = { readonly kind: KnownKind; readonly line: number };
+type Import = { readonly name: string; readonly line: number };
+type Read = { readonly places: readonly Place[]; readonly imports: readonly Import[]; readonly broken: number | undefined };
+
+const isScript = (file: string) => /\.[cm]?js$/u.test(file);
+const isRead = (file: string) => isScript(file) || file.endsWith(".json");
+const isReplaced = (name: string) => replacedByBun.some((replaced) => replaced === name);
+
+const syntaxErrors = (file: string, text: string) => ts.transpileModule(text, { fileName: file, reportDiagnostics: true, compilerOptions: { allowJs: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.Preserve } }).diagnostics ?? [];
+
+const isKey = (node: ts.Identifier) => (ts.isPropertyAssignment(node.parent) || ts.isMethodDeclaration(node.parent) || ts.isPropertyDeclaration(node.parent)) && node.parent.name === node;
+
+const textOf = (node: ts.Node | undefined): string | undefined => {
+  if (node === undefined) return undefined;
+  if (ts.isParenthesizedExpression(node)) return textOf(node.expression);
+  if (ts.isIdentifier(node)) return node.text;
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  return ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
+};
+
+const calledFunction = (callee: ts.Expression) =>
+  textOf(callee) === "Function" || (ts.isPropertyAccessExpression(callee) && ["apply", "bind", "call"].includes(callee.name.text) && textOf(callee.expression) === "Function");
+
+const read = (file: string, text: string): Read => {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const places: Place[] = [];
+  const imports: Import[] = [];
+  const lineOf = (node: ts.Node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const imported = (node: ts.Node, name: ts.Expression | undefined) => {
+    const line = lineOf(node);
+    if (name === undefined || !ts.isStringLiteralLike(name)) places.push({ kind: "import() of a computed name", line });
+    else if (isReplaced(name.text)) places.push({ kind: "import of a package that Bun replaces", line });
+    else imports.push({ name: name.text, line });
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) imported(node, node.moduleSpecifier);
+    else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) imported(node, node.moduleSpecifier);
+    else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) imported(node, node.arguments[0]);
+    else if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && calledFunction(node.expression)) places.push({ kind: "Function", line: lineOf(node) });
+    else if (ts.isNewExpression(node) && textOf(node.expression) === "Worker") places.push({ kind: "Worker", line: lineOf(node) });
+    if ((ts.isIdentifier(node) && node.text === "eval" && !isKey(node)) || (ts.isElementAccessExpression(node) && textOf(node) === "eval")) places.push({ kind: "eval", line: lineOf(node) });
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  const [first] = syntaxErrors(file, text);
+  return { places, imports, broken: first === undefined ? undefined : source.getLineAndCharacterOfPosition(first.start ?? 0).line + 1 };
+};
+
+const leadsTo = (root: string, file: string, name: string): string | undefined => {
+  try {
+    const found = Bun.resolveSync(name, path.dirname(path.join(root, file)));
+    if (isBuiltin(found)) return undefined;
+    if (!found.startsWith(root + path.sep)) return "a file outside the tree";
+    return isRead(found) ? undefined : `${path.relative(root, found).split(path.sep).join("/")}, which is neither JavaScript nor JSON`;
+  } catch {
+    return "nothing in the tree";
+  }
+};
+
+const placed = async (root: string, files: readonly TreeFile[]) => {
+  await Promise.all([...new Set(files.map(({ file }) => path.dirname(file)))].map((folder) => mkdir(path.join(root, folder), { recursive: true })));
+  await Promise.all(files.map(({ file, bytes }) => writeFile(path.join(root, file), bytes)));
+};
+
+export const importStops = async (trees: readonly (readonly TreeFile[])[], known: readonly KnownPlace[], temporary = tmpdir()): Promise<readonly string[]> => {
+  const work = await realpath(await mkdtemp(path.join(temporary, "bridge-imports-")));
+  const stops = new Set<string>();
+  const fitting = new Set<KnownPlace>();
+  const scripts = new Map<string, Read>();
+  try {
+    for (const [index, files] of trees.entries()) {
+      const root = path.join(work, String(index));
+      await placed(root, files);
+      for (const { file, bytes } of files.filter((each) => isScript(each.file))) {
+        const { places, imports, broken } = scripts.get(file) ?? read(file, new TextDecoder().decode(bytes));
+        scripts.set(file, { places, imports, broken });
+        if (broken !== undefined) stops.add(`${file}:${broken} is no JavaScript that the release can read.`);
+        for (const { name, line } of imports) {
+          const target = leadsTo(root, file, name);
+          if (target !== undefined) stops.add(`${file}:${line} imports ${name}, which leads to ${target}.`);
+        }
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        for (const [kind, found] of Map.groupBy(places, (place) => place.kind)) {
+          const entry = known.find((each) => each.file === file && each.kind === kind && each.sha256 === sha256 && each.places === found.length);
+          if (entry !== undefined) fitting.add(entry);
+          else for (const { line } of found) stops.add(`${file}:${line} has ${kind}.`);
+        }
+      }
+    }
+    for (const entry of known) if (!fitting.has(entry)) stops.add(`The known ${entry.kind} of ${entry.file} does not fit the tree.`);
+    return [...stops];
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+};
