@@ -12,9 +12,10 @@ import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Context, Deferred, type Duration, Effect, Exit, Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
+import { Clock, Context, Deferred, type Duration, Effect, Exit, Fiber, type JsonSchema, Layer, Logger, Option, References, Result, Scheduler, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, AccountSource, type Enrolled, Installed, Recipes } from "./accounts.ts";
+import { ConnectionLimit } from "./log.ts";
 import { type Offer, Offered } from "./offered.ts";
 import { DispatchJournal } from "./platform.ts";
 import { connectionFor, fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
@@ -134,6 +135,8 @@ const CallConnection = Context.Reference<Connection>("ownmcp/engine/CallConnecti
 
 const CallRecipe = Context.Reference<CompiledRecipe | undefined>("ownmcp/engine/CallRecipe", { defaultValue: () => undefined });
 
+const ofTheRuntime = [ConnectionLimit, Clock.Clock, Logger.CurrentLoggers, References.MinimumLogLevel, Scheduler.Scheduler] as const;
+
 const inItsOwnFiber = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.forkDetach(work), Fiber.join);
 
 export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
@@ -150,6 +153,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const stores = yield* SettingsStores;
     const turns = yield* AccountTurns;
     const lifetime = yield* Effect.scope;
+    const own = yield* Effect.context<never>();
     const policy = yield* Effect.context<Effect.Services<ReturnType<typeof fencedFor>>>();
     const sessions = new Map<string, { readonly connection: number; readonly made: Deferred.Deferred<Kept> }>();
 
@@ -176,7 +180,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
       const whileOpen = turns.whileOpen(account, open(enrolled));
       const inConnection: WhileOpen = (work) => Effect.flatMap(CallConnection, ({ during }) => during(new AccountPaused({ account }))(whileOpen(work)));
       return makeSession(journal, settings, { account, scope, ...rights, whileOpen: inConnection, unmarked: Effect.andThen(installedFor(account), unmarked(account)) }).pipe(
-        Effect.provideService(ExecutorLease, { acquire: (origin) => inItsOwnFiber(inConnection(leases.leaseOf(account).acquire(origin))) }),
+        Effect.provideService(ExecutorLease, { acquire: (origin) => inItsOwnFiber(inConnection(Effect.updateContext(leases.leaseOf(account).acquire(origin), (current: Context.Context<Scope.Scope>) => Context.merge(own, current)))) }),
         Effect.provideService(MirrorAnswers, answers),
         Effect.provideService(MirrorPages, pages),
         Effect.provide(layerDispatch),
@@ -280,6 +284,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
                 return yield* session.dispatch(enrolled, recipe, { tool, input: { ...input, ...controls } }).pipe(
                   Effect.provideService(CallConnection, connection),
                   Effect.provideService(CallRecipe, recipe),
+                  Effect.updateContext((current: Context.Context<never>) => Context.pick(...ofTheRuntime)(current)),
                   Effect.catchTag("SessionClosed", sent),
                   Effect.filterOrFail(
                     () => !reads || !recipes.isWithdrawn(recipe),
