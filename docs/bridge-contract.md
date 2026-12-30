@@ -6,7 +6,7 @@ The contract is a draft until the first release with a bridge.
 
 ## Parts of a bridge
 
-`defineBridge` takes four parts:
+`defineBridge` takes five parts:
 
 | Part | What it is |
 | --- | --- |
@@ -14,8 +14,11 @@ The contract is a draft until the first release with a bridge.
 | `signIn` | One sign-in, from the first step to the proven identity of the account. |
 | `connect` | One open connection of one account, with its events and its operations. It ends with its scope. |
 | `checkSite` | Only for software that many organisations run themselves: it says whether an address belongs to that software. |
+| `state` | Only for a bridge whose `capabilities.json` names migrations: it changes a saved session to a newer format. |
 
 The engine starts one worker for each account. The worker gets a `Host`. A bridge uses nothing else: the session store, one private folder, its read-only files, `fetch` and `webSocket`.
+
+A bridge keeps in its private folder only what it can make again from its session. The folder has no format number, and the engine changes nothing in it.
 
 `connect` also gets the last checkpoint that the engine saved for each scope, and goes on from there. The list is empty for a new account.
 
@@ -187,7 +190,7 @@ The engine decides what `fetch` and `webSocket` of the `Host` may reach. These r
 What the engine has to do, because the package cannot:
 
 - It asks `allowsRequest` for the first address, for each redirect that it follows and for each WebSocket. A refused address gets no request, no key and no cookie. It sends the address as `new URL` writes it, the same text that passed the check.
-- It follows a redirect only within the same origin, at most 20 for one request, and asks with the method of the next request: `GET` after a 303 that answers a `POST`. The bridge gets a redirect to another origin as the answer, with its status and `Location`. With `redirect: "manual"` it gets every redirect that way. It can then send a new request with headers of its own.
+- It follows a redirect only within the same origin, at most 20 for one request, and asks with the method of the next request: `GET` after a 303 that answers a `POST`. The bridge gets a redirect to another origin as the answer, with its status and `Location`. With `redirect: "manual"` it gets every redirect that way. It can then send a new request with headers of its own. With `redirect: "error"` it rejects every redirect.
 - A WebSocket follows no redirect.
 - It builds the request itself from the method, the headers, the body, the signal and `redirect`. Every other option, such as `proxy`, `unix` or `tls`, has no effect.
 - It sets `Host` from the address, and the length and the framing of the body from the body itself. It drops what the bridge sends for them: `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `Expect`, `TE`, `Trailer` and every `Sec-WebSocket-` header. One call is one request on the wire, also if the body looks like a second one.
@@ -201,7 +204,13 @@ What the engine has to do, because the package cannot:
 
 ## State format
 
-`state` in `capabilities.json` names the formats that a bridge reads, the one that it writes, and its migrations. The engine checks the saved format before the worker starts. `UndeclaredFormat` changes nothing and asks the provider nothing.
+`state` in `capabilities.json` names the formats that a bridge reads, the one that it writes, and its migrations. The engine checks the saved format before the worker starts. A format that `reads` does not name is an `UndeclaredFormat`, also if a path begins at it. `UndeclaredFormat` changes nothing and asks the provider nothing.
+
+- Every format that a bridge reads has a path of migrations to the one that it writes. An empty path says that the saved format is already the written one.
+- `migrate` of the part `state` runs one step. It gets every key of the session with its bytes, and returns every key that the session has after the step, also the ones that it leaves unchanged, such as the mark of a renewal. It throws if it cannot read what it gets.
+- `opens` says whether the bridge can read the keys in the written format. The engine asks it after the last step. It cannot see that a step lost a key such as the mark of a renewal, so a developer tests each migration with a saved session of the old format.
+- Both are plain functions. They wait for nothing and reach neither the store nor the provider.
+- The engine saves the new keys and the new number together, and only if `opens` agrees. Until then the old ones stay as they were. If a step throws or `opens` refuses the result, the account is `incompatible`.
 
 ## What this version cannot do
 
