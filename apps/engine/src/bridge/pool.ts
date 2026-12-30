@@ -109,8 +109,8 @@ export const makePool = ({ accountOf, admits, isStopped = () => false, isDevelop
     const begun = (account: string, held: Held): Effect.Effect<Slot, SessionUnavailable> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        if (isStopping || recent(held, now).length >= standard.startsAtOnce) return yield* unavailable(account);
         if (held.slot !== undefined) return held.slot;
+        if (isStopping || recent(held, now).length >= standard.startsAtOnce) return yield* unavailable(account);
         const slot: Slot = { scope: Scope.forkUnsafe(lifetime), ready: Deferred.makeUnsafe(), quiet: Latch.makeUnsafe(true), calls: 0, worker: undefined, life: undefined, isEnding: false };
         held.slot = slot;
         slot.life = yield* Effect.forkIn(Effect.flatMap(running(account, held, slot), (verdict) => Effect.andThen(ended(account, held, slot, verdict), Scope.close(slot.scope, Exit.void))), lifetime);
@@ -121,7 +121,6 @@ export const makePool = ({ accountOf, admits, isStopped = () => false, isDevelop
       Effect.suspend(() => {
         const held = heldOf(account);
         if (held.leaving !== undefined) return Effect.andThen(held.leaving.await, slotOf(account));
-        if (held.slot !== undefined) return Effect.succeed(held.slot);
         return held.restart === undefined ? begun(account, held) : Effect.fail(unavailable(account));
       });
 
