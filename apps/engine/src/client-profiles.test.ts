@@ -155,7 +155,7 @@ const eventually = async <A>(read: () => Promise<A>, wanted: A) => {
 
 const idsOf = (output: unknown) => (output as { readonly profiles: readonly ClientProfile[] }).profiles.map(({ id }) => id);
 
-const everyProfile = ["ownmcp_attempt_list", "ownmcp_attempt_show"];
+const everyProfile = ["ownmcp_attempt_check", "ownmcp_attempt_list", "ownmcp_attempt_show"];
 
 const listedWithDesktopControl = ["ownmcp_account_connect", "ownmcp_account_disconnect", "ownmcp_account_list", "ownmcp_account_pause", "ownmcp_account_resume", "ownmcp_activity_list", ...everyProfile, "ownmcp_client_list", "ownmcp_integration_list", "ownmcp_limit_set", "ownmcp_limit_show", "ownmcp_schedule_off", "ownmcp_schedule_set", "ownmcp_schedule_show", "ownmcp_schema", "ownmcp_settings_set", "ownmcp_settings_show", "ownmcp_status_show", "ownmcp_storage_reclaim", "ownmcp_storage_show"];
 
