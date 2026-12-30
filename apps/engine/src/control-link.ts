@@ -197,7 +197,7 @@ export const fencedOutput = (write: Handoff, sleep: Sleep) => {
     try {
       for await (const { tag, byte } of controlFrames(duplex.readable)) {
         if (tag === controlTags.marker) mark(byte);
-        if (tag === controlTags.stop) return end("unread");
+        if (tag === controlTags.stop) end("unread");
       }
     } catch {
       return end("lost");
