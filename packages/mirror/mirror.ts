@@ -400,9 +400,10 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         }),
       );
 
-    const covers = (scope: string, start: number, end: number, verifiedSince = Number.MIN_SAFE_INTEGER) =>
+    const covers = (scope: string, start: number, end: number, { verifiedSince = Number.MIN_SAFE_INTEGER, kinds }: { readonly verifiedSince?: number | undefined; readonly kinds?: ReadonlyArray<string> | undefined } = {}) =>
       Effect.gen(function* () {
-        const ranges = yield* sql<Range>`SELECT scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} AND kind = 'searchable' AND verified_at >= ${verifiedSince} ORDER BY start`;
+        const recorded = yield* sql<Range>`SELECT scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} AND kind = 'searchable' AND verified_at >= ${verifiedSince} ORDER BY start`;
+        const ranges = recorded.filter(({ entity }) => kinds === undefined || kinds.includes(entity));
         const answers = yield* rangeVerdicts(ranges);
         let reached = start;
         for (const [at, range] of ranges.entries()) {

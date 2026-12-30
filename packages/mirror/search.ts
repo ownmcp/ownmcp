@@ -186,10 +186,10 @@ type Build = {
   terminalOnly: boolean;
 };
 
-const proofOf = (mirror: Mirror, scopes: ReadonlyArray<string>, { start, end, verifiedSince }: Interval) =>
+const proofOf = ({ mirror, kinds }: AccountSearch, scopes: ReadonlyArray<string>, { start, end, verifiedSince }: Interval) =>
   mirror.atomically(
     Effect.gen(function* () {
-      const covered = yield* Effect.forEach(scopes, (scope) => mirror.covers(scope, start, end, verifiedSince));
+      const covered = yield* Effect.forEach(scopes, (scope) => mirror.covers(scope, start, end, { verifiedSince, kinds }));
       const versions = yield* mirror.versions(scopes);
       return scopes.length > 0 && covered.every(Boolean) ? versions : null;
     }),
@@ -213,8 +213,6 @@ const availabilityOf = ({ mirror }: AccountSearch) =>
     Effect.map((generation): Availability => ({ generation })),
     Effect.catchTag("SearchUnavailable", ({ reason }) => Effect.succeed<Availability>({ reason })),
   );
-
-const provable = ({ kinds, notSearched = [] }: AccountSearch) => kinds?.length !== 0 && notSearched.length === 0;
 
 const progressOf = (target: AccountSearch, availability: Availability | undefined, state: Searched): Progress => {
   const named = { account: target.account, ...(target.notSearched === undefined ? {} : { notSearched: target.notSearched }) };
@@ -340,9 +338,9 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
             const generation = generations[index];
             if (cut === undefined || generation === undefined || cut.state === "complete") continue;
             if (build.fatal !== undefined || spentAt(yield* Clock.currentTimeMillis)) continue;
-            if (cut.after === 0 && interval !== null && provable(target)) {
+            if (cut.after === 0 && interval !== null && (target.notSearched ?? []).length === 0) {
               const known = proofs.get(index);
-              const proof = known === undefined ? yield* proofOf(target.mirror, sortedScopes[index] ?? [], interval) : known.proof;
+              const proof = known === undefined ? yield* proofOf(target, sortedScopes[index] ?? [], interval) : known.proof;
               proofs.set(index, { proof });
               cut.proof = proof;
             }
@@ -504,10 +502,10 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
         interval !== null &&
         interval.start < interval.end &&
         request.accounts.length > 0 &&
-        (yield* Effect.forEach(request.accounts, ({ mirror }, index) => {
+        (yield* Effect.forEach(request.accounts, (target, index) => {
           const recorded = next[index]?.proof ?? null;
           if (recorded === null) return Effect.succeed(false);
-          return Effect.map(proofOf(mirror, sortedScopes[index] ?? [], interval), (current) => current !== null && current.length === recorded.length && current.every((version, at) => version === recorded[at]));
+          return Effect.map(proofOf(target, sortedScopes[index] ?? [], interval), (current) => current !== null && current.length === recorded.length && current.every((version, at) => version === recorded[at]));
         })).every(Boolean);
       return {
         hits,
