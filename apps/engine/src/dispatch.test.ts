@@ -824,7 +824,7 @@ describe("the platform tools over the engine's MCP front", () => {
     const reached = Promise.withResolvers<void>();
     const released = Promise.withResolvers<void>();
     const holding = Effect.promise(() => (reached.resolve(), released.promise));
-    const engine = await served([enrolled("a")], { ...site, executor: { ...site.executor, write: (request) => Effect.andThen(holding, site.executor.write(request)) } });
+    const engine = await served([enrolled("a")], { ...site, executor: { ...site.executor, write: (request) => Effect.tap(site.executor.write(request), () => holding) } });
     const send = () => engine.client.called("send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
     const first = send();
     await reached.promise;
