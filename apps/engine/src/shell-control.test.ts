@@ -86,6 +86,7 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
   const received: string[] = [];
   const shown: unknown[] = [];
   const needs: unknown[] = [];
+  const busy: unknown[] = [];
   const held: Request[] = [];
   let failedWrite: unknown;
   const reply = async (frame: object) => {
@@ -102,6 +103,10 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
     if (request.method === "accounts.need") {
       needs.push(request.params);
       return reply(shell.onNeed?.(request.id) ?? { jsonrpc: "2.0", id: request.id, result: { held: 0 } });
+    }
+    if (request.method === "engine.busy") {
+      busy.push(request.params);
+      return reply({ jsonrpc: "2.0", id: request.id, result: { held: (request.params as { readonly busy: boolean }).busy } });
     }
     received.push(request.method);
     if (shell.onSet === "reverse") {
@@ -132,7 +137,7 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
   done.catch(() => undefined);
   shells.push({ engine: child, done, failedWrite: () => failedWrite });
   const client = await clientOf(endpointAt(where));
-  return { client, received, shown, needs, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited, kill: () => child.kill("SIGKILL") };
+  return { client, received, shown, needs, busy, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited, kill: () => child.kill("SIGKILL") };
 };
 
 const unsupervised = async (env = isolatedEnvironment()) => {
@@ -156,6 +161,13 @@ test("a supervised engine sends the desktop app the list of accounts in need aft
   const shell = await desktopShell({ enabled: false, onSet: "apply" });
   for (const deadline = Date.now() + 10_000; shell.needs.length === 0 && Date.now() < deadline; ) await Bun.sleep(20);
   expect(shell.needs).toEqual([{ accounts: [], connected: false }]);
+});
+
+test("a supervised engine tells the desktop app once after its start that nothing runs", async () => {
+  const shell = await desktopShell({ enabled: false, onSet: "apply" });
+  for (const deadline = Date.now() + 10_000; shell.busy.length === 0 && Date.now() < deadline; ) await Bun.sleep(20);
+  await Bun.sleep(1_500);
+  expect(shell.busy).toEqual([{ busy: false }]);
 });
 
 describe("the Start at login setting of a supervised engine", () => {

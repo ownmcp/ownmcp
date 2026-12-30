@@ -21,6 +21,7 @@ export type ShellControl = {
   readonly registry: Effect.Effect<RegistryState, CatalogError>;
   readonly refreshRegistry: Effect.Effect<RegistryState, CatalogError>;
   readonly need: (needs: AccountNeeds) => Effect.Effect<void, CatalogError>;
+  readonly busy: (busy: boolean) => Effect.Effect<void, CatalogError>;
   readonly arrived: (arrival: AssistantArrival) => Effect.Effect<void, CatalogError>;
 };
 
@@ -34,6 +35,7 @@ export const ShellControl = Context.Reference<ShellControl>("ownmcp/engine/Shell
     registry: Effect.fail(noShell),
     refreshRegistry: Effect.fail(noShell),
     need: () => Effect.fail(noShell),
+    busy: () => Effect.fail(noShell),
     arrived: () => Effect.fail(noShell),
   }),
 });
@@ -47,6 +49,8 @@ const answered = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A,
     Effect.mapError((error): CatalogError => (error._tag === "SettingRefused" ? refused : lost)),
     Effect.catchDefect(() => Effect.fail(lost)),
   );
+
+const busyWithin = Duration.seconds(5);
 
 const setting = (call: Effect.Effect<{ readonly enabled: boolean }, CatalogError>) => Effect.map(call, ({ enabled }) => enabled);
 
@@ -93,6 +97,7 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
       registry: asked(client("registry.show", {})),
       refreshRegistry: asked(client("registry.refresh", {})),
       need: (needs) => Effect.asVoid(asked(client("accounts.need", needs))),
+      busy: (busy) => Effect.asVoid(asked(Effect.timeout(client("engine.busy", { busy }), busyWithin))),
       arrived: (arrival) => Effect.asVoid(asked(client("assistant.arrived", arrival))),
     };
     return { channel: { announce: (endpoint) => Effect.asVoid(Effect.andThen(say(`ready ${endpoint}`), Deferred.succeed(announced, undefined))), ended: Deferred.await(ended) } satisfies SupervisorChannel, shell };

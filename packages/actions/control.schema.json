@@ -569,6 +569,103 @@
         ]
       }
     },
+    "EngineBusyParams": {
+      "type": "object",
+      "properties": {
+        "busy": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "busy"
+      ],
+      "additionalProperties": false
+    },
+    "EngineBusyResult": {
+      "type": "object",
+      "properties": {
+        "held": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "held"
+      ],
+      "additionalProperties": false
+    },
+    "EngineBusyCause": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Fail"
+                ]
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "not": {}
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "error"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Die"
+                ]
+              },
+              "defect": {}
+            },
+            "required": [
+              "_tag",
+              "defect"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Interrupt"
+                ]
+              },
+              "fiberId": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "fiberId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
     "AssistantArrivedParams": {
       "type": "object",
       "properties": {

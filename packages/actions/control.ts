@@ -50,6 +50,10 @@ export const control = RpcGroup.make(
     OpenRpc.Description,
     "Replaces the list of accounts that need the person, each with its selector, the link to its page, its name on one line and the words to show, says whether any account is connected, and returns how many the shell holds.",
   ),
+  Rpc.make("engine.busy", { payload: Schema.Struct({ busy: Schema.Boolean }), success: Schema.Struct({ held: Schema.Boolean }) }).annotate(
+    OpenRpc.Description,
+    "Says whether a call, a sign-in or a deletion runs or an assistant on this device is connected, once after the start of the engine and at each change, and returns the value that the shell holds.",
+  ),
   Rpc.make("assistant.arrived", { payload: AssistantArrival, success: Schema.Struct({ taken: Schema.Boolean }) }).annotate(
     OpenRpc.Description,
     "Reports the first sign-in of an assistant once, with its identifier, the link to its page and the words to show, and returns whether the shell passed the words on to the notifications of the system.",

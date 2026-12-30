@@ -108,6 +108,23 @@ test.each(["autostart", "registry", "refreshRegistry"] as const)("the shell read
   expect(seen).toEqual({ early: [], first: announcement, asks: true });
 });
 
+test("a shell that leaves the message of a busy engine unanswered loses it after 5 seconds", async () => {
+  const seen = await Effect.gen(function* () {
+    const side = yield* shellSide;
+    let answer: unknown;
+    yield* Effect.forkChild(Effect.tap(outcome(side.shell.busy(true)), (given) => Effect.sync(() => void (answer = given))));
+    yield* settle;
+    const request = side.request();
+    yield* TestClock.adjust("4900 millis");
+    yield* settle;
+    const early = answer;
+    yield* TestClock.adjust("100 millis");
+    yield* settle;
+    return { request, early, answer };
+  }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
+  expect(seen).toEqual({ request: expect.objectContaining({ method: "engine.busy", params: { busy: true } }), early: undefined, answer: { _tag: "OutcomeUnknown" } });
+});
+
 describe("a reply of the shell that the end of its output cuts", () => {
   test.each([
     ["before its line feed", "", { _tag: "OutcomeUnknown" }],
