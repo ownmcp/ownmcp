@@ -92,6 +92,7 @@ export interface Known {
   readonly digest: string | null;
   readonly revision: number;
   readonly removedAt: number | null;
+  readonly clearedAt: number | null;
   readonly conflict: number;
   readonly seq: number;
   readonly source: string | null;
@@ -234,8 +235,7 @@ export const makeCommit = <Row extends Known>(sql: SqlClient.SqlClient, numbers:
       } else if (outcome === "same" && known?.sourceRevision === null && revision !== undefined) yield* traced(source, change, revision);
       if (outcome === "contradicted" && row !== undefined) yield* rows.contradicted(row);
       if (occurrence !== undefined) {
-        const cleared = known !== undefined && projection === "kept" && (known.removedAt !== null || (yield* sql`SELECT seq FROM change_occurrence WHERE kind = ${kind} AND id = ${id} AND body IS NULL LIMIT 1`).length > 0);
-        const gone = change.removed || cleared;
+        const gone = change.removed || (projection === "kept" && known !== undefined && known.clearedAt !== null);
         yield* sql`INSERT INTO change_occurrence (seq, source, occurrence, arrived_at, kind, id, removed, body, digest, projection)
           VALUES (${taken}, ${source}, ${occurrence}, ${change.arrivedAt}, ${kind}, ${id}, ${change.removed ? 1 : 0}, ${gone ? null : change.body}, ${gone ? null : (change.digest ?? null)}, ${projection})`;
       }
