@@ -402,7 +402,19 @@ const stillOpen = ({ open }: Pick<Stage, "open">) =>
     Effect.map(() => (open() === 0 ? [] : [`${open()} connections stay open after the bridge has ended`])),
   );
 
-const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: BridgeCase, route: string, { within }: Waits, at: (place: string) => void) =>
+const removalOfTheOld = (step: CaseStep, first: Arrived, next: Arrived | undefined) => {
+  if (!("change" in step) || !("change" in first) || next === undefined || !("change" in next)) return undefined;
+  const { change: removal, ...around } = first;
+  const { change: added, ...beside } = next;
+  const { _tag: removed, occurrence, ...gone } = removal;
+  const { _tag: kind, occurrence: own, emoji: _, ...held } = added;
+  const isOld = isObject(step.change) && step.change["_tag"] === "ReactionAdded" && removed === "ReactionRemoved" && kind === "ReactionAdded" && occurrence !== own && isDeepStrictEqual([gone, around], [held, beside]);
+  return isOld ? occurrence : undefined;
+};
+
+const hasOneReaction = (suites: ReadonlyArray<Suite>) => suites.length > 0 && suites.every(({ cases: { reactionsPerPerson } }) => reactionsPerPerson === "one");
+
+const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: BridgeCase, route: string, { within }: Waits, isOneReaction: boolean, at: (place: string) => void) =>
   Effect.gen(function* () {
     const stage = yield* staged({ ...bridgeCase, route });
     const engine = yield* engineWith({ bridge, account: "account-1", route, reach: stage.reach, session: stage.session });
@@ -413,6 +425,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     const brought = new Set<Json | undefined>();
     const waiting: Array<Arrived> = [];
     const attachments = new Map<string, Schema.JsonObject>();
+    const replaced = new Set<string>();
     let isSigningIn = false;
     let writes = 0;
     let reached: Json | undefined;
@@ -534,7 +547,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         case "People":
           return known(engine.known.people(engine.binding).map((ids) => [...ids]));
         case "Reactions":
-          return known([...engine.known.reactions(engine.binding)]);
+          return known(engine.known.reactions(engine.binding).filter((occurrence) => !replaced.has(occurrence)));
         case "OwnChat":
           return known([...(engine.known.ownChat(engine.binding, bridgeCase.self) ?? [])]);
         case "Messages":
@@ -567,7 +580,10 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
           if ("refused" in step) return yield* compare({ ...step }, { answer: value }, "answer");
           return yield* compare({ answer: allowedIn(step.answer, capabilities) }, { answer: allowedIn(comparableAnswer(step.answer, value), capabilities) }, "answer");
         }
-        const arrived = yield* nextEvent;
+        const first = yield* nextEvent;
+        const old = isOneReaction && first !== undefined ? removalOfTheOld(step, first, waiting[0]) : undefined;
+        if (typeof old === "string") replaced.add(old);
+        const arrived = old === undefined ? first : waiting.shift();
         if (arrived === undefined) return;
         yield* compare(...comparableArrival(step, arrived, capabilities), "arrived");
       });
@@ -587,14 +603,14 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     if (problems.length > 0) return yield* ended(...problems);
   }).pipe(Effect.scoped);
 
-export const runCase = (candidate: Candidate, bridgeCase: BridgeCase, route: string, longest = patience): Effect.Effect<CaseVerdict> => {
+export const runCase = (candidate: Candidate, bridgeCase: BridgeCase, route: string, longest = patience, isOneReaction = false): Effect.Effect<CaseVerdict> => {
   const missing = missingFor(candidate, bridgeCase, route);
   if (missing.length > 0) return Effect.succeed({ problems: [], undeclared: missing });
   const { bridge, problems: unfit } = fitted(candidate, bridgeCase, route);
   if (unfit.length > 0) return Effect.succeed({ problems: unfit, undeclared: [] });
   const waits = waitsOf(longest);
   let place = beforeAll;
-  const playing = playedCase(candidate, bridge, bridgeCase, route, waits, (next) => (place = next)).pipe(
+  const playing = playedCase(candidate, bridge, bridgeCase, route, waits, isOneReaction, (next) => (place = next)).pipe(
     Effect.match({ onSuccess: (): ReadonlyArray<string> => [], onFailure: ({ problems }) => problems }),
     Effect.catchCause((cause) => Effect.succeed([Cause.pretty(cause)])),
   );
@@ -908,13 +924,14 @@ const recipeCases = (existing: ReadonlyArray<ExistingCase>, recipes: Suite["reci
     return new Map<string, HeldCase>(held.flatMap((cases) => [...cases]));
   });
 
-export const suiteReport = (candidate: Candidate, { platform, cases: { cases, sources, existing: listed }, claims, recipes }: Suite, now: number, longest: Duration.Duration) =>
+export const suiteReport = (candidate: Candidate, suite: Suite, now: number, longest: Duration.Duration) =>
   Effect.gen(function* () {
+    const { platform, cases: { cases, sources, existing: listed }, claims, recipes } = suite;
     const existing: ReadonlyArray<ExistingCase> = listed ?? [];
     const replayed = yield* recipeCases(existing, recipes);
     const routes = routesOf(candidate.bridge.capabilities);
     const played = routes.flatMap((route) => cases.map((bridgeCase) => ({ route, bridgeCase })));
-    const verdicts = yield* Effect.forEach(played, ({ route, bridgeCase }) => Effect.map(runCase(candidate, bridgeCase, route, longest), (verdict) => ({ route, bridgeCase, verdict })), { concurrency: 8 });
+    const verdicts = yield* Effect.forEach(played, ({ route, bridgeCase }) => Effect.map(runCase(candidate, bridgeCase, route, longest, hasOneReaction([suite])), (verdict) => ({ route, bridgeCase, verdict })), { concurrency: 8 });
     const failed = verdicts.filter(({ verdict }) => verdict.problems.length > 0);
     const failedIds = new Set(failed.map(({ bridgeCase }) => bridgeCase.id));
     const own = cases.map((bridgeCase) => [bridgeCase.id, { value: jsonOf(bridgeCase), expectation: jsonOf(expectationOf(bridgeCase)), passed: !failedIds.has(bridgeCase.id) }] as const);
@@ -945,9 +962,9 @@ export const suiteReport = (candidate: Candidate, { platform, cases: { cases, so
     return { lines: [...lines, ...counts.map(({ line }) => line)], passed: counts.reduce((sum, { passed }) => sum + passed, 0), failures: absent.length + broken.length + failed.length + unproven.length + uncovered.length };
   });
 
-const generalReport = (candidate: Candidate, route: string, cases: ReadonlyArray<BridgeCase>, longest: Duration.Duration) =>
+const generalReport = (candidate: Candidate, route: string, cases: ReadonlyArray<BridgeCase>, longest: Duration.Duration, isOneReaction: boolean) =>
   Effect.gen(function* () {
-    const verdicts = yield* Effect.forEach(cases, (bridgeCase) => Effect.map(runCase(candidate, bridgeCase, route, longest), (verdict) => ({ bridgeCase, verdict })), { concurrency: 8 });
+    const verdicts = yield* Effect.forEach(cases, (bridgeCase) => Effect.map(runCase(candidate, bridgeCase, route, longest, isOneReaction), (verdict) => ({ bridgeCase, verdict })), { concurrency: 8 });
     const failed = verdicts.filter(({ verdict }) => verdict.problems.length > 0);
     const declined = verdicts.filter(({ verdict }) => verdict.undeclared.length > 0);
     return {
@@ -987,7 +1004,7 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const routes = routesOf(candidate.bridge.capabilities);
     const asking = Effect.forEach(routes, (route) => Effect.map(operationProblems(candidate, route, { longest, sample }), (problems) => problems.map((problem) => `route ${route}: ${problem}`)), { concurrency: "unbounded" });
     const running = Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now, longest), { concurrency: "unbounded" });
-    const everywhere = Effect.forEach(routes, (route) => generalReport(candidate, route, cases, longest), { concurrency: "unbounded" });
+    const everywhere = Effect.forEach(routes, (route) => generalReport(candidate, route, cases, longest, hasOneReaction(suites)), { concurrency: "unbounded" });
     const moving = Effect.forEach(routes, (route) => probeReport(candidate, route, { longest, sample }), { concurrency: "unbounded" });
     const [operations, reports, shared, files] = yield* Effect.all([asking, running, everywhere, moving], { concurrency: "unbounded" });
     const leaving = (feature: Feature, probes: ReadonlyArray<{ readonly name: string }>) => routes.flatMap((route) => probes.map(({ name }) => `not declared: ${general}, route ${route}, probe ${name}: the candidate is without ${feature}`));
