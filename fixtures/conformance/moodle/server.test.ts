@@ -299,17 +299,22 @@ describe("a school with more in its term", () => {
     });
   });
 
-  test("shows a person no course while a policy waits for them, and says so in the calendar alone", async () => {
+  test("shows a person no course while the school waits for them, and names the reason in the calendar", async () => {
     await withMoodle({}, async (moodle) => {
       const { ines, tomas } = moodle.accounts;
-      moodle.blocks("ines");
+      moodle.demands("ines", "policy");
       const ask = (name: string, words = {}) => call(moodle, ines.token(), name, words);
       expect(await ask("core_enrol_get_users_courses", { userid: "4" })).toEqual([]);
       expect(await ask("mod_forum_get_forums_by_courses")).toEqual([]);
       expect(await ask("core_calendar_get_action_events_by_timesort")).toMatchObject({ errorcode: "sitepolicynotagreed" });
       expect(await ask("gradereport_user_get_grade_items", { courseid: "12", userid: "4" })).toMatchObject({ errorcode: "sitepolicynotagreed" });
       expect(await ask("core_course_get_contents", { courseid: "12" })).toMatchObject({ errorcode: "errorcoursecontextnotvalid" });
+      expect(await ask("core_webservice_get_site_info")).toMatchObject({ userid: 4 });
       expect(await call(moodle, tomas.token(), "core_enrol_get_users_courses", { userid: "7" })).toMatchObject([{ id: 12 }]);
+      for (const [demand, errorcode] of [["new password", "forcepasswordchangenotice"], ["profile", "usernotfullysetup"]] as const) {
+        moodle.demands("ines", demand);
+        expect(await ask("core_calendar_get_action_events_by_timesort")).toMatchObject({ errorcode });
+      }
     });
   });
 
