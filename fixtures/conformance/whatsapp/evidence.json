@@ -114,10 +114,10 @@
       "id": "whatsapp-own-chat-under-both-ids",
       "suite": "cases.json",
       "case": "own-chat-under-both-ids",
-      "caseSha256": "d9768107c6ad59d687d37fa482c3a68e083e5f207b4bb9f37593d2ed1e6b9a83",
+      "caseSha256": "dc45ffe6cb5c0cf2dd8d42de4358f7731e1cd94b13214b292c41f0fda469ad34",
       "expectation": {
         "basis": "`AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.",
-        "sha256": "eb9b519aa87c109774075e7ee5ce9b30c77c1ac36bea9b89242f082f85f8a482"
+        "sha256": "91c7a700c4254dab45fd0f3fa3a2da2e7d677c497e0adde4ed55f215f149d7d7"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",
@@ -195,10 +195,10 @@
       "id": "whatsapp-file-host-outside-the-family",
       "suite": "cases.json",
       "case": "file-host-outside-the-family",
-      "caseSha256": "c15804376f9be97c1b6d3d8226cade36ebeaee3cfd45a2f3582273c1c2715c4e",
+      "caseSha256": "3b3973c3778870eb450a703602277c737a42914dc886e5913ac329cba13f91f8",
       "expectation": {
         "basis": "`fetch` rejects a refused address with `RequestRefused`, and `webSocket` throws it.",
-        "sha256": "419c59f932ebccfbb3c599b93d1683a6c205f74b1e8572c3661ed2ee2398250a"
+        "sha256": "8092e635dbd60daa2a89940bc79741606dd926c2078b4eaa2ee8e2543f6e705f"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",
