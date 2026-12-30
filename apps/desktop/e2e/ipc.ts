@@ -14,7 +14,7 @@ import type { RouteShown } from "@ownmcp.dev/contracts/tailscale";
 import { checkGrant, listed } from "@ownmcp.dev/core/grant";
 import { Result } from "effect";
 import type { Link } from "../src/lib/links.ts";
-import type { EngineState } from "../src/lib/shell.ts";
+import type { EngineState, Update, Updates } from "../src/lib/shell.ts";
 
 type Listener = { readonly onmessage: (message: unknown) => void };
 
@@ -154,6 +154,8 @@ export type MockedShell = {
   readonly scheduleSets: ScheduleSetting[];
   readonly phase: (state: EngineState) => void;
   readonly listeners: () => number;
+  readonly updates: (state: Updates) => void;
+  readonly updateCalls: ("install" | "retry")[];
   readonly restarts: () => readonly number[];
   readonly answer: (index: number, accepted: boolean) => void;
   readonly held: () => number;
@@ -687,6 +689,20 @@ let subscribed = 0;
 let snapshot: EngineState = { phase: "starting", since: Date.now(), episode: 0, version: "0.1.0" };
 let held: ReadonlyArray<{ readonly tag: string; readonly send: () => void }> = [];
 const restarts: Restart[] = [];
+const updateListeners = new Map<number, Listener>();
+let updates: Updates = { installed: "0.1.0", checkedAt: null, update: { kind: "none" } };
+
+const showUpdates = (state: Updates) => {
+  updates = state;
+  for (const listener of updateListeners.values()) listener.onmessage(state);
+};
+
+const askForUpdate = (call: "install" | "retry", from: readonly Update["kind"][], to: "installing" | "downloading") => {
+  window.ownmcpShell.updateCalls.push(call);
+  const { update } = updates;
+  if (update.kind !== "none" && from.includes(update.kind)) showUpdates({ ...updates, update: { kind: to, version: update.version } });
+  return null;
+};
 const connections = new Map<number, Listener>();
 let opened = 0;
 let refused = 0;
@@ -868,6 +884,8 @@ window.ownmcpShell = {
     for (const listener of phases.values()) listener.onmessage(state);
   },
   listeners: () => phases.size,
+  updates: showUpdates,
+  updateCalls: [],
   restarts: () => restarts.map((restart) => restart.episode),
   answer: (index, accepted) => restarts[index]?.settle(accepted),
   held: () => held.length,
@@ -895,6 +913,21 @@ mockIPC((command, payload) => {
       phases.set(subscribed, listener);
       return subscribed;
     }
+    case "updates": {
+      const listener = listenerOf(payload);
+      if (listener === undefined) return 0;
+      listener.onmessage(updates);
+      subscribed += 1;
+      updateListeners.set(subscribed, listener);
+      return subscribed;
+    }
+    case "updates_close":
+      updateListeners.delete(Number(channelOf(payload, "id")));
+      return null;
+    case "update_install":
+      return askForUpdate("install", ["ready"], "installing");
+    case "update_retry":
+      return askForUpdate("retry", ["failed", "notInstalled"], "downloading");
     case "restart":
       return new Promise((resolve, reject) => {
         restarts.push({ episode: episodeOf(payload), settle: (accepted) => (accepted ? resolve(null) : reject({ refused: "not_stopped" })) });
