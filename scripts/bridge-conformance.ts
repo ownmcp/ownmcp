@@ -274,6 +274,8 @@ const writeOf = (action: Extract<EngineAction, { readonly _tag: "Post" | "Edit" 
   }
 };
 
+const settled = Effect.sleep(Duration.millis(5)).pipe(Effect.repeat({ times: 9 }));
+
 const stillOpen = ({ open }: Pick<Stage, "open">) =>
   Effect.sleep(Duration.millis(10)).pipe(
     Effect.repeat({ while: () => open() > 0 }),
@@ -315,7 +317,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     };
 
     const connected = Effect.gen(function* () {
-      const failed = yield* engine.connect;
+      const failed = yield* within(engine.connect, "connect did not end");
       if (failed !== undefined) return yield* ended(`connect ended with ${JSON.stringify(failed)}`);
       const ready = { event: { _tag: "Health", state: "ready" } };
       const arrived = yield* nextEvent;
@@ -443,7 +445,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
       const played = "service" in step ? play(step.service) : "engine" in step ? act(step.engine) : expectNext(step);
       yield* played.pipe(Effect.mapError(({ problems }) => new CaseEnded(problems.map((problem) => `step ${index + 1}: ${problem}`))));
     }
-    yield* Effect.sleep(Duration.millis(1));
+    yield* settled;
     yield* engine.disconnect;
     const left = [...waiting, ...(yield* Queue.clear(engine.events)), ...(yield* Queue.clear(engine.steps)), ...answers];
     const problems = [...(left.length === 0 ? [] : [`the case expects nothing more, and there was ${left.map((held) => JSON.stringify(held)).join(", ")}`]), ...(yield* stillOpen(stage))];
@@ -494,13 +496,14 @@ const askedOf = (engine: Engine): Readonly<Record<ChatOperation, Effect.Effect<A
 
 const undeclaredName = "an operation that no file names";
 
-export const operationProblems = ({ bridge, stage: staged }: Candidate, route: string, asks = askedOf): Effect.Effect<ReadonlyArray<string>> =>
+export const operationProblems = ({ bridge, stage: staged }: Candidate, route: string, longest = patience, asks = askedOf): Effect.Effect<ReadonlyArray<string>> =>
   Effect.gen(function* () {
     const stage = yield* staged({ self: "person-1", starts: "linked", route });
     const engine = yield* engineWith({ bridge, account: "account-1", route, reach: stage.reach, session: stage.session });
-    const failed = yield* engine.connect;
-    if (failed !== undefined) return [`connect ended with ${JSON.stringify(failed)}`];
-    yield* Effect.timeoutOption(Queue.take(engine.events), patience);
+    const connected = yield* Effect.timeoutOption(engine.connect, longest);
+    if (Option.isNone(connected)) return [`connect did not end within ${Duration.toSeconds(longest)} s`];
+    if (connected.value !== undefined) return [`connect ended with ${JSON.stringify(connected.value)}`];
+    yield* Effect.timeoutOption(Queue.take(engine.events), longest);
     const lacking = engine.lacking().map((name) => `capabilities.json names ${name}, and the connection has no function for it`);
     const undeclared = ChatOperations.literals.filter((operation) => !bridge.capabilities.descriptor.capabilities.includes(operation));
     const asked = [...undeclared.map((operation) => [operation, asks(engine)[operation]] as const), [undeclaredName, engine.run(undeclaredName, {})] as const];
@@ -562,13 +565,13 @@ const recipeCases = (existing: ReadonlyArray<ExistingCase>, recipes: Suite["reci
     return new Map<string, HeldCase>(held.flatMap((cases) => [...cases]));
   });
 
-const suiteReport = (candidate: Candidate, { platform, cases: { cases, sources, existing: listed }, claims, recipes }: Suite, now: number) =>
+const suiteReport = (candidate: Candidate, { platform, cases: { cases, sources, existing: listed }, claims, recipes }: Suite, now: number, longest: Duration.Duration) =>
   Effect.gen(function* () {
     const existing: ReadonlyArray<ExistingCase> = listed ?? [];
     const replayed = yield* recipeCases(existing, recipes);
     const routes = routesOf(candidate.bridge.capabilities);
     const played = routes.flatMap((route) => cases.map((bridgeCase) => ({ route, bridgeCase })));
-    const verdicts = yield* Effect.forEach(played, ({ route, bridgeCase }) => Effect.map(runCase(candidate, bridgeCase, route), (verdict) => ({ route, bridgeCase, verdict })), { concurrency: 4 });
+    const verdicts = yield* Effect.forEach(played, ({ route, bridgeCase }) => Effect.map(runCase(candidate, bridgeCase, route, longest), (verdict) => ({ route, bridgeCase, verdict })), { concurrency: 4 });
     const failed = verdicts.filter(({ verdict }) => verdict.problems.length > 0);
     const failedIds = new Set(failed.map(({ bridgeCase }) => bridgeCase.id));
     const own = cases.map((bridgeCase) => [bridgeCase.id, { value: jsonOf(bridgeCase), expectation: jsonOf(expectationOf(bridgeCase)), passed: !failedIds.has(bridgeCase.id) }] as const);
@@ -599,7 +602,7 @@ const suiteReport = (candidate: Candidate, { platform, cases: { cases, sources, 
     return { lines: [...lines, ...counts.map(({ line }) => line)], passed: counts.reduce((sum, { passed }) => sum + passed, 0), failures: absent.length + broken.length + failed.length + unproven.length + uncovered.length };
   });
 
-export const conformance = (candidate: Candidate, contract: Contract, held: ReadonlyArray<Suite>, { only, now }: { readonly only?: ReadonlyArray<string>; readonly now: number }): Effect.Effect<Report> =>
+export const conformance = (candidate: Candidate, contract: Contract, held: ReadonlyArray<Suite>, { only, now, longest = patience }: { readonly only?: ReadonlyArray<string>; readonly now: number; readonly longest?: Duration.Duration }): Effect.Effect<Report> =>
   Effect.gen(function* () {
     const wanted = only ?? candidate.platforms;
     const suites = held.filter(({ platform }) => wanted === "all" || wanted.includes(platform));
@@ -607,8 +610,8 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const refused = [...unknown.map((platform) => `the contract names no platform ${platform}`), ...(suites.length === 0 && unknown.length === 0 ? ["no platform with cases is chosen"] : []), ...refusalsOf(candidate, suites)];
     if (refused.length > 0) return { lines: [...refused.map((problem) => `REFUSED ${problem}`), "No case ran."], failures: refused.length };
     const uncovered = coverageProblems(contract, suites, wanted);
-    const operations = yield* Effect.forEach(routesOf(candidate.bridge.capabilities), (route) => Effect.map(operationProblems(candidate, route), (problems) => problems.map((problem) => `route ${route}: ${problem}`)));
-    const reports = yield* Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now));
+    const operations = yield* Effect.forEach(routesOf(candidate.bridge.capabilities), (route) => Effect.map(operationProblems(candidate, route, longest), (problems) => problems.map((problem) => `route ${route}: ${problem}`)));
+    const reports = yield* Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now, longest));
     const hasPassed = reports.some(({ passed }) => passed > 0);
     const failures = reports.reduce((sum, report) => sum + report.failures, 0);
     const problems = [...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];

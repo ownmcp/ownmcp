@@ -19,6 +19,8 @@ const suites = readSuites(casesFolder);
 
 const now = Date.parse("2026-12-30T00:00:00Z");
 
+const briefly = Duration.seconds(5);
+
 const suiteOf = (platform: string): Suite => {
   const suite = suites.find((held) => held.platform === platform);
   if (suite === undefined) throw new Error(`${platform} has no cases`);
@@ -41,9 +43,9 @@ const changing = (change: (held: Change) => Change) => reporting((event) => (eve
 
 const invented = (steps: BridgeCase["steps"], more: Partial<BridgeCase> = {}): BridgeCase => ({ id: "invented", rule: "Every message has its `thread`, in every state.", self: "person-1", starts: "linked", changeKinds: [], steps, ...more });
 
-const problemsWith = (candidate: Candidate, bridgeCase: BridgeCase, longest?: Duration.Duration) => Effect.runPromise(Effect.map(runCase(candidate, bridgeCase, "linked", longest), ({ problems }) => problems));
+const problemsWith = (candidate: Candidate, bridgeCase: BridgeCase, longest = briefly) => Effect.runPromise(Effect.map(runCase(candidate, bridgeCase, "linked", longest), ({ problems }) => problems));
 
-const reportOf = (candidate: Candidate, held: ReadonlyArray<Suite>, at = now) => Effect.runPromise(conformance(candidate, contract, held, { only: held.map(({ platform }) => platform), now: at }));
+const reportOf = (candidate: Candidate, held: ReadonlyArray<Suite>, at = now) => Effect.runPromise(conformance(candidate, contract, held, { only: held.map(({ platform }) => platform), now: at, longest: briefly }));
 
 const inFirstEpoch = (event: BridgeEvent): BridgeEvent => (event._tag === "Batch" && event.checkpoint !== undefined ? { ...event, checkpoint: { ...event.checkpoint, epoch: "e1" } } : event);
 
@@ -80,6 +82,12 @@ describe.concurrent("the conformance cases", () => {
   test("say what a silent bridge left out, and end", async () => {
     const silent = candidateWith({ signIn: () => Effect.never });
     expect(await problemsWith(silent, invented([{ engine: { _tag: "SignIn" } }, { step: { _tag: "Display" } }], { starts: "signed out" }), Duration.millis(100))).toEqual(["step 2: no step was offered within 0.1 s"]);
+  });
+
+  test("say that a bridge never connects, and end", async () => {
+    const away = candidateWith({ connect: () => Effect.never });
+    expect(await problemsWith(away, invented([{ engine: { _tag: "People" } }, { answer: [] }]), Duration.millis(100))).toEqual(["connect did not end within 0.1 s"]);
+    expect(await Effect.runPromise(operationProblems(away, "linked", Duration.millis(100)))).toEqual(["connect did not end within 0.1 s"]);
   });
 
   test("name the thread that a withheld message lacks", async () => {
@@ -126,6 +134,9 @@ describe.concurrent("the conformance cases", () => {
     const [problem, ...more] = await problemsWith(defaultCandidate, invented([{ service: { _tag: "PersonSeen", who: "person-2" } }]));
     expect(more).toEqual([]);
     expect(problem).toStartWith('the case expects nothing more, and there was {"json":{"_tag":"Batch"');
+    const slow = connectedAs(({ events }) => ({ events: Stream.mapEffect(events, (event) => Effect.delay(Effect.succeed(event), "20 millis")) }));
+    const [late] = await problemsWith(slow, invented([{ service: { _tag: "PersonSeen", who: "person-2" } }]));
+    expect(late).toStartWith('the case expects nothing more, and there was {"json":{"_tag":"Batch"');
   });
 
   test("fail a bridge that gives a checkpoint for a change that nothing can repeat", async () => {
@@ -202,7 +213,7 @@ describe.concurrent("a wrong bridge fails", () => {
 
   test("if it goes on without the saved checkpoints", async () => {
     const forgetful = candidateWith({ connect: (host) => chatBridge.connect(host, []) });
-    expect(await problemsWith(forgetful, caseOf("Telegram", "goes-on-after-a-restart"), Duration.seconds(2))).toEqual(["step 5: Batch breaks the contract: the checkpoint of account follows null, and the saved one is 101"]);
+    expect(await problemsWith(forgetful, caseOf("Telegram", "goes-on-after-a-restart"))).toEqual(["step 5: Batch breaks the contract: the checkpoint of account follows null, and the saved one is 101"]);
   });
 
   test("if it renews again after a stop in the middle of a renewal", async () => {
@@ -277,7 +288,7 @@ describe.concurrent("a right bridge passes", () => {
 });
 
 describe("a run without a case", () => {
-  const running = (candidate: Candidate, held: ReadonlyArray<Suite> = suites) => Effect.runPromise(conformance(candidate, contract, held, { now }));
+  const running = (candidate: Candidate, held: ReadonlyArray<Suite> = suites) => Effect.runPromise(conformance(candidate, contract, held, { now, longest: briefly }));
 
   test.each([[[]], [["Moodle"]]])("fails for the platforms %j", async (platforms) => {
     expect(await running({ ...defaultCandidate, platforms })).toEqual({ lines: ["REFUSED no platform with cases is chosen", "No case ran."], failures: 1 });
@@ -308,7 +319,7 @@ describe("an operation that the file leaves out", () => {
   const without = candidateWith({ capabilities: { ...capabilities, descriptor: { ...capabilities.descriptor, capabilities: kept } } });
 
   test("ends with Unsupported and no call, and its cases count as not declared", async () => {
-    expect(await Effect.runPromise(operationProblems(without, "linked"))).toEqual([]);
+    expect(await Effect.runPromise(operationProblems(without, "linked", briefly))).toEqual([]);
     const { lines, failures } = await reportOf(without, [suiteOf("WhatsApp")]);
     expect({ lines, failures }).toEqual({
       lines: [
@@ -323,7 +334,7 @@ describe("an operation that the file leaves out", () => {
 
   test("is named if it reaches the service", async () => {
     const problems = await Effect.runPromise(
-      operationProblems(without, "linked", (engine) => {
+      operationProblems(without, "linked", briefly, (engine) => {
         const asked = engine.fetchMessage("chat-1", MessageId.make("message-1"));
         return { history: asked, post: asked, edit: asked, delete: asked, fetchMessage: asked, getThread: asked, download: asked };
       }),
