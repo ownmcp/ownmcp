@@ -629,7 +629,7 @@ const nativeHostUpdateCase = async (target: Target, setup: string) => {
     await until(async () => unfinished(target).length === 0, 15_000, "The removal of the old file").catch(() => undefined);
     return verdict(unfinished(target).length === 0, `before ${JSON.stringify(left)}, commands ${JSON.stringify(commands)}, after ${JSON.stringify(unfinished(target))}`);
   });
-  for (const pid of await pidsOf(target.shell)) await stopPid(pid);
+  await endPrograms(target);
 };
 
 const oldFileRemovalCase = async (target: Target) => {
