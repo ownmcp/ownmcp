@@ -23,6 +23,7 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    - `without` names what the platform does not have, such as `["mentions"]`. The report lists each case and each probe that this leaves out, and you answer for this list. A bridge fails if its `capabilities.json` names `history` and `without` names both forms of it, or if it has a rule in `deliveries` and `without` names `"connection"`.
 
    The cases in `fixtures/conformance/every-platform.json` hold for every bridge. They run with the ids of the first platform that you name. Each case runs on every route that `messaging` names. After a write the check waits 3 seconds for a second send.
+   The check ends each case and each probe at a time limit. It cannot end a bridge that blocks the process itself, such as with `while (true) {}`. Only the time limit of your CI job ends that run.
    The check does not compare the range in `coverage`, so check it yourself.
    A passed check shows that the named cases are right. It does not prove a bridge free of faults.
    [`fixtures/chat/capabilities.json`](https://github.com/ownmcp/ownmcp/blob/main/fixtures/chat/capabilities.json) is a whole file as an example, with every required field.
