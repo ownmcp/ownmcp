@@ -85,7 +85,7 @@ export const documentsOf = (snapshot: unknown, view: View): Effect.Effect<Readon
       const lines = Map.groupBy(textBoxes.layoutIndex.map((at, index) => ({ at, box: boxOf(textBoxes.bounds[index] ?? []) })), ({ at }) => at);
       const rare = ({ index, value } = none) => new Map(index.map((node, at) => [node, value[at] ?? -1]));
       const [inputs, areas, inners] = [rare(nodes.inputValue), rare(nodes.textValue), rare(nodes.contentDocumentIndex)];
-      const names = nodes.nodeName.map((name) => said(name).toLowerCase());
+      const names = nodes.nodeName.map((name) => said(name).toLowerCase().replace(/^[^:]+:/u, ""));
       return {
         address: said(documentURL),
         scroll: [scrollOffsetX, scrollOffsetY],
