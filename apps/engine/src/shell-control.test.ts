@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import path from "node:path";
 import type { AutostartAttempt, AutostartOutcome } from "@ownmcp/contracts/device-activity";
-import { Effect, Exit, Result, Scope } from "effect";
+import { Clock, Effect, Exit, Result, Scope } from "effect";
+import { heldClock } from "../test/connect-engine.ts";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { childTarget, testEngine } from "../test/platform-engine.ts";
 import { forget, hear, heard, within } from "../test/process-errors.ts";
@@ -64,6 +65,14 @@ afterEach(async () => {
   forget();
 });
 
+const pingEvery = 5_000;
+
+const clientOf = async (endpoint: Endpoint) => {
+  const scope = await Effect.runPromise(Scope.make());
+  scopes.push(scope);
+  return within(Effect.runPromise(connectRpc(endpoint).pipe(Scope.provide(scope), Effect.provide(Transport.layer), Effect.provideService(Clock.Clock, heldClock(pingEvery).clock))));
+};
+
 const ownData = (): Environment => ({ ...isolatedEnvironment(), LOCALAPPDATA: scratch("local-app-data") });
 
 const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
@@ -114,9 +123,7 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
       if (line.startsWith("{")) await answer(JSON.parse(line) as Request);
     }
   })();
-  const scope = await Effect.runPromise(Scope.make());
-  scopes.push(scope);
-  const client = await within(Effect.runPromise(connectRpc(endpointAt(ready.slice("ready ".length))).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
+  const client = await clientOf(endpointAt(ready.slice("ready ".length)));
   return { client, received, shown, needs, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited, kill: () => child.kill("SIGKILL") };
 };
 
@@ -126,9 +133,7 @@ const unsupervised = async (env = isolatedEnvironment()) => {
   const next = lines(child.stderr);
   for (let line = await within(next()); line !== undefined; line = await within(next())) {
     if (!line.includes('message="listening on ')) continue;
-    const scope = await Effect.runPromise(Scope.make());
-    scopes.push(scope);
-    return within(Effect.runPromise(connectRpc(childTarget(env["HOME"] ?? "")).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
+    return clientOf(childTarget(env["HOME"] ?? ""));
   }
   throw new Error("The engine ended before it listened.");
 };
