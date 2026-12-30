@@ -22,6 +22,7 @@ describe("the error catalog", () => {
       RateLimited: "rate_limited",
       OutsideSchedule: "outside_schedule",
       Cooldown: "cooldown",
+      DeviceBusy: "device_busy",
       OriginDenied: "origin_denied",
       UpstreamChanged: "upstream_changed",
       OutcomeUnknown: "outcome_unknown",
@@ -79,6 +80,7 @@ describe("the mapping to tool results", () => {
     [{ _tag: "InputInvalid", details: [{ origin: "core", text: "autostart must be a boolean." }] }, { kind: "correct_input" }],
     [{ _tag: "RateLimited", until, untilOrigin: "provider" }, { kind: "wait_until", until: "2026-11-27T09:30:00.000Z", untilOrigin: "provider" }],
     [{ _tag: "Cooldown", until, untilOrigin: "integration" }, { kind: "wait_until", until: "2026-11-27T09:30:00.000Z", untilOrigin: "integration" }],
+    [{ _tag: "DeviceBusy", until, untilOrigin: "core" }, { kind: "wait_until", until: "2026-11-27T09:30:00.000Z", untilOrigin: "core" }],
     [{ _tag: "OutsideSchedule", opensAt: { until, untilOrigin: "core" } }, { kind: "wait_until", until: "2026-11-27T09:30:00.000Z", untilOrigin: "core" }],
     [{ _tag: "OutsideSchedule", reason: "noRule" }, { kind: "ask_the_user" }],
     [{ _tag: "UpstreamChanged" }, { kind: "repair_integration" }],
@@ -214,7 +216,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(52 * 52);
+    expect(pairs).toHaveLength(53 * 53);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable" && errorClass !== "AssistantDisconnected")
