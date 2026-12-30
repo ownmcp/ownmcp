@@ -7,7 +7,7 @@ import { HistoryAnswer, type HistoryRequest } from "@ownmcp.dev/bridge-sdk/histo
 import { type Binding, type PersonId, ProvenIdentity, RouteId, type ThreadAddress, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { type Download, type DownloadRequest, DownloadStopped, FileStopped, type OutgoingFile } from "@ownmcp.dev/bridge-sdk/media";
 import { Mention, Message, validMentions } from "@ownmcp.dev/bridge-sdk/message";
-import { type DeleteRequest, type EditRequest, type PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
+import { type DeleteRequest, type EditRequest, Posted, type PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { KeyUnread, type SessionStore, type SessionStoreError, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
 import { Deferred, Effect, Exit, Option, Queue, type Redacted, Result, Schema, Scope, Stream } from "effect";
 
@@ -305,6 +305,7 @@ export interface Engine {
   readonly getThread: (thread: string) => Effect.Effect<Answered>;
   readonly download: (request: Omit<DownloadRequest, "resume">) => Effect.Effect<Answered>;
   readonly fetchFile: (request: Omit<DownloadRequest, "resume">, held?: HeldPart) => Effect.Effect<Downloaded>;
+  readonly findPost: (id: WriteRequestId) => Effect.Effect<Answered>;
   readonly run: (operation: string, input: Schema.Json) => Effect.Effect<Answered>;
 }
 
@@ -469,6 +470,7 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
       getThread: (thread) => asked("getThread", declares("getThread"), (connection) => connection.getThread?.(address(thread)), ThreadInfo),
       download: (request) => Effect.map(fetchFile(request), (seen) => ("arrival" in seen ? (seen.arrival.stopped ?? { json: new TextDecoder().decode(seen.arrival.file) }) : seen)),
       fetchFile,
+      findPost: (id) => asked("findPost", declares("findPost"), (connection) => connection.findPost?.(id), Schema.NullOr(Posted)),
       run: (operation, input) => {
         const declared = capabilities.operations.find(({ name }) => name === operation);
         return asked(

@@ -157,7 +157,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                         readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
                     }>>;
                     readonly createdAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
-                    readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"]>>>;
+                    readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]>>>;
                 }>;
                 occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
                 timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
@@ -436,7 +436,7 @@ export const Change: Schema.TaggedUnion<{
                 readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
             }>>;
             readonly createdAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
-            readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"]>>>;
+            readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]>>>;
         }>;
         occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
         timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
@@ -521,6 +521,8 @@ export interface Connection {
     // (undocumented)
     readonly fetchMessage?: (thread: ThreadAddress, messageId: MessageId) => Effect.Effect<Message, BridgeFailure>;
     // (undocumented)
+    readonly findPost?: (id: WriteRequestId) => Effect.Effect<Posted | null, BridgeFailure>;
+    // (undocumented)
     readonly getThread?: (thread: ThreadAddress) => Effect.Effect<ThreadInfo, BridgeFailure>;
     // (undocumented)
     readonly history?: (request: HistoryRequest) => Effect.Effect<HistoryAnswer, BridgeFailure>;
@@ -559,7 +561,7 @@ export const ThreadInfo: Schema.Struct<{
         readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
     }>>;
     readonly createdAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
-    readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"]>>>;
+    readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]>>>;
 }>;
 
 // @public (undocumented)

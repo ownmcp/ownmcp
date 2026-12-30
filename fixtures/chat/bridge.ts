@@ -5,7 +5,7 @@ import { HistoryRequestId, type HistoryAnswer, type HistoryRequest } from "@ownm
 import { type Alias, MessageId, OccurrenceId, PersonId, Position, type ProvenIdentity, type ThreadAddress, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { bounded, type Download, type DownloadRequest, DownloadStopped, type OutgoingFile } from "@ownmcp.dev/bridge-sdk/media";
 import { type Message, validMentions } from "@ownmcp.dev/bridge-sdk/message";
-import type { PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
+import type { Posted, PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { Cause, DateTime, Deferred, Duration, Effect, Option, Queue, type Redacted, Redacted as Secret, Schema, type Scope, Stream } from "effect";
 import capabilities from "./capabilities.json";
 import { type Happening, type Mark, Sent } from "./happening.ts";
@@ -210,6 +210,8 @@ const Older = Schema.Union([Schema.Struct({ later: Schema.Literal(true) }), Sche
 
 const Accepted = Schema.Struct({ id: Schema.optionalKey(Schema.String), at: Schema.optionalKey(Schema.String), reference: Schema.optionalKey(Schema.String) });
 
+const Held = Schema.NullOr(Schema.Struct({ id: Schema.String, chat: Schema.String, at: Schema.DateTimeUtcFromString }));
+
 const reasonOf = (response: Response): ChatError.ChatErrorReason => {
   if (response.status === 401) return new ChatError.Unauthenticated({});
   if (response.status === 403) return new ChatError.Forbidden({});
@@ -328,6 +330,9 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         return { _tag: "Submitted", request: id, ...(accepted.reference === undefined ? {} : { reference: accepted.reference }) } as const;
       }).pipe(Effect.catchCause(() => Effect.succeed({ _tag: "Unknown", request: id } as const)));
 
+    const findPost = (id: WriteRequestId): Effect.Effect<Posted | null, BridgeFailure> =>
+      Effect.map(read("findPost", Held, `/post?key=${encodeURIComponent(id)}`), (held) => (held === null ? null : { id: MessageId.make(held.id), thread: addressIn(host, held.chat), timestamp: held.at }));
+
     const uploaded = (upload: string, { content }: OutgoingFile) => {
       let from = 0;
       return Stream.runForEach(content, (part) =>
@@ -387,6 +392,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       fetchMessage: (_, messageId) => Effect.map(read("fetchMessage", Sent, `/message?id=${encodeURIComponent(messageId)}`), (sent) => messageOf(known, sent)),
       download,
       getThread: ({ id }) => Effect.map(read("getThread", ChatSeen, `/chat?id=${encodeURIComponent(id)}`), (chat) => threadOf(known, { _tag: "ChatSeen", ...chat })),
+      findPost,
       operations: { list_rooms: { effect: "read", run: () => read("list_rooms", Schema.Json, "/ask?operation=list_rooms") } },
     };
   });
