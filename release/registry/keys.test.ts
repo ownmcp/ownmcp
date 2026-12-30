@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createHash, createPrivateKey, createPublicKey, verify } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { canonical, type Json, sha256, signerOf } from "../tuf/metadata.ts";
-import { copyMacbook, type Line, lines, lose, type Macbook, newMacbook, startAgain } from "./macbook.fixture.ts";
+import { copyMacbook, type Fault, type Line, lines, lose, type Macbook, newMacbook, startAgain } from "./macbook.fixture.ts";
 import { reviewedRoots } from "./root.ts";
 import { ed25519Of } from "./site.ts";
 
@@ -93,12 +93,12 @@ describe.skipIf(process.platform === "win32")("the keys", () => {
   });
 
   test.each([
-    ["create", /^Storing OwnMCP root key \(registry, [0-9a-f]{8}\) in the vault failed: vault-run ended with 1\.$/u],
-    ["add", /^Storing OwnMCP root key \(registry, [0-9a-f]{8}\) in the keychain failed: security ended with 1\.$/u],
-    ["secret", /^Handing REGISTRY_RECIPES_KEY to registry-publish failed: gh ended with 1\.$/u],
-  ] as const)("stay out of the error when the command %s fails and prints its input", async (fail, wanted) => {
+    ["vault-run create", /^Storing OwnMCP root key \(registry, [0-9a-f]{8}\) in the vault failed: vault-run ended with 1\.$/u],
+    ["security -i", /^Storing OwnMCP root key \(registry, [0-9a-f]{8}\) in the keychain failed: security ended with 1\.$/u],
+    ["gh secret set", /^Handing REGISTRY_RECIPES_KEY to registry-publish failed: gh ended with 1\.$/u],
+  ] as const)("stay out of the error when the command %s fails and prints its input", async (call, wanted) => {
     const macbook = await fresh();
-    const { exitCode, stdout, stderr } = await macbook.keys("make", { fail });
+    const { exitCode, stdout, stderr } = await macbook.keys("make", { fault: { call, end: 1 } });
     expect({ exitCode, named: wanted.test(stderr), stderr }).toEqual({ exitCode: 1, named: true, stderr });
     expect((await secretsIn(macbook)).forms.length).toBeGreaterThan(0);
     expect(await leaksIn(macbook, stdout + stderr)).toEqual([]);
@@ -173,11 +173,44 @@ describe.skipIf(process.platform === "win32")("the keys", () => {
 
   test("are taken again when the vault is gone while they are read back, and the error names that", async () => {
     const macbook = await copy();
-    const { exitCode, stderr } = await macbook.keys("renew registry --root", { down: "read-back" });
+    const { exitCode, stderr } = await macbook.keys("renew registry --root", { fault: { call: "vault-run read", nth: 3, end: 10 } });
     expect({ exitCode, named: /^Reading OwnMCP root key \(registry, [0-9a-f]{8}\) from the vault failed: vault-run ended with 10\.$/u.test(stderr), stderr }).toEqual({ exitCode: 1, named: true, stderr });
     expect((await macbook.keys("renew registry --root")).exitCode).toBe(0);
     const keyids = (await rolesOf(macbook, "registry")).map(({ root }) => root ?? "");
     expect([keyids.length, await heldIn(macbook, "registry")]).toEqual([2, { vault: keyids, keychain: keyids }]);
+  });
+
+  const foreign = generateKeyPairSync("ed25519").privateKey.export({ format: "der", type: "pkcs8" }).toString("hex");
+  const waiting = /^More than one key waits for the next root of registry: /u;
+  test.each<readonly [string, string, Fault["end"], RegExp]>([
+    ["vault-run find", "fails", 10, /^The search in the vault failed: /u],
+    ["vault-run find", "is killed", "killed", /^The search in the vault failed: /u],
+    ["vault-run read", "fails", 10, /^Reading OwnMCP root key \(registry, [0-9a-f]{8}\) from the vault failed: /u],
+    ["vault-run read", "is killed", "killed", /^Reading OwnMCP root key \(registry, [0-9a-f]{8}\) from the vault failed: /u],
+    ["vault-run read", "answers without a key", { says: "no key" }, /^The vault entry OwnMCP root key \(registry, [0-9a-f]{8}\), \S+, holds no key\.$/u],
+    ["vault-run read", "answers with a foreign key", { says: foreign }, waiting],
+    ["security find-generic-password", "fails", 36, /^Reading the keychain failed: /u],
+    ["security find-generic-password", "is killed", "killed", /^Reading the keychain failed: /u],
+    ["security find-generic-password", "answers without a key", { says: "" }, /^The keychain entry ownmcp-root-registry holds no key\.$/u],
+    ["security find-generic-password", "answers with a foreign key", { says: foreign }, waiting],
+  ])("of a stopped make are followed by no second key when %s %s", async (call, _, end, wanted) => {
+    const macbook = await fresh();
+    await macbook.keys("make", { stopAfter: 3 });
+    const before = { held: await heldIn(macbook, "registry"), files: await publicFiles(macbook) };
+    const { exitCode, stderr } = await macbook.keys("make", { fault: { call, end } });
+    expect({ exitCode, named: wanted.test(stderr), stderr, held: await heldIn(macbook, "registry"), files: await publicFiles(macbook) }).toEqual({ exitCode: 1, named: true, stderr, ...before });
+    expect((await macbook.keys("make")).exitCode).toBe(0);
+    expect([await heldIn(macbook, "registry"), (await rolesOf(macbook, "registry")).map(({ root }) => root ?? "")]).toEqual([before.held, before.held.vault]);
+  });
+
+  test.each([["vault-run create", 1], ["vault-run edit", 2], ["security -i", 3], ["gh secret set", 7]] as const)("are complete after a second make when %s was killed behind its work", async (call, steps) => {
+    const macbook = await fresh();
+    const stopped = await macbook.keys("make", { fault: { call, nth: 1, actsFirst: true, end: "killed" } });
+    expect([stopped.exitCode, stopped.steps, (await macbook.keys("make")).exitCode]).toEqual([1, steps, 0]);
+    for (const line of lines) {
+      const keyids = (await rolesOf(macbook, line)).map(({ root }) => root ?? "");
+      expect([keyids.length, await heldIn(macbook, line)]).toEqual([1, { vault: keyids, keychain: keyids }]);
+    }
   });
 
   test.each(["vault", "keychain"] as const)("of a stopped make are taken from the other place when the %s has lost its copy", async (place) => {
@@ -213,7 +246,8 @@ describe.skipIf(process.platform === "win32")("the keys", () => {
 
   test("sign from the keychain while the vault is gone, and check ends red", async () => {
     const macbook = await copy();
-    const [renewed, checked] = [await macbook.keys("renew updates", { down: "vault" }), await macbook.keys("check", { down: "vault" })];
+    const fault = { call: "vault-run", end: 10 };
+    const [renewed, checked] = [await macbook.keys("renew updates", { fault }), await macbook.keys("check", { fault })];
     expect([renewed.exitCode, (await rootsOf(macbook, "updates")).length, checked.exitCode, checked.stderr]).toEqual([0, 2, 1, "The sync of the vault failed: vault-run ended with 10."]);
   });
 
