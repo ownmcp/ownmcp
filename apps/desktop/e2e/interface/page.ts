@@ -46,7 +46,7 @@ const answer = async (command: string, { id, incoming, listener }: Payload) => {
       following.delete(id);
       return null;
     case "updates":
-      listener.onmessage({ installed: "0.1.0", checkedAt: null, update: { kind: "none" } } satisfies Updates);
+      listener.onmessage({ installed: "0.1.0", overdue: null, update: { kind: "none" } } satisfies Updates);
       return 1;
     case "updates_close":
       return null;
