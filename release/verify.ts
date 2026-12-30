@@ -2,8 +2,10 @@ import { createPublicKey, verify as verifyEd25519 } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { Result, Schema } from "effect";
+import { type BridgeLock, decodeLock } from "../apps/engine/src/bridge/lock.ts";
 import { appRoot, codeDirectoryOf, controlFields, type Entry, type Extractor, gunzip, latin1, limits, machineOf, type Payload, peOf, plistDict, sevenZip, unar, unpack, untar } from "./formats.ts";
 import { type Artifact, type Build, decodeManifest, type Manifest } from "./manifest.ts";
+import { isBridgeId } from "./registry/bridge-ids.ts";
 import { buildMarker, type Kind, kindsOf, type Requirement, type Required, required, updaterKinds } from "./targets.ts";
 
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
@@ -43,13 +45,12 @@ const compare = (field: string, actual: unknown, wanted: string) =>
 
 const markerPattern = /ownmcp-build:(?:darwin-aarch64|windows-x86_64|linux-x86_64|development):[A-Za-z0-9._-]{1,64}/gu;
 
-const Lock = Schema.Struct({
-  mappings: Schema.Array(Schema.Struct({ repository: Schema.String, commit: Schema.String, member: Schema.String, sha256: Schema.String })),
-});
-const decodeLock = Schema.decodeUnknownResult(Schema.fromJsonString(Lock));
+type Mapping = Omit<BridgeLock["mappings"][number], "placements">;
+const mappingList = (mappings: readonly Mapping[]) => JSON.stringify(mappings.map(({ id, version, repository, commit, member, sha256: digest }) => [id, version, repository, commit, member, digest]).sort());
 
-type Mapping = { readonly repository: string; readonly commit: string; readonly member: string; readonly sha256: string };
-const mappingList = (mappings: readonly Mapping[]) => JSON.stringify(mappings.map(({ repository, commit, member, sha256: digest }) => [repository, commit, member, digest]).sort());
+const bridgeFile = /(?:^|\/)(?:bridge\.lock\.json|mappings)(?:\/|$)/iu;
+const lockName = /(?:^|\/)bridge\.lock\.json$/u;
+const mappingName = /(?:^|\/)mappings\/[^/]+$/u;
 
 type Layout = { readonly executables: readonly string[]; readonly engine: string; readonly machine: string };
 
@@ -96,8 +97,14 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build, release
   for (const [member, entry] of payload) {
     if (entry.type === "file" && !listed.has(member)) problems.push(`${member} is in the payload, and the inventory does not list it.`);
   }
+  const bound = new Set(build.binding._tag === "Bound" ? [build.binding.lock, ...build.binding.mappings].map(({ member }) => member) : []);
+  for (const [member, entry] of payload) {
+    if (entry.type !== "directory" && bridgeFile.test(member) && !bound.has(member)) problems.push(`${member} belongs to a bridge, and the binding does not name it.`);
+  }
   if (build.binding._tag === "Bound") {
     const { lock, mappings } = build.binding;
+    if (!lockName.test(lock.member)) problems.push(`${lock.member} is the bridge lock of the binding, and its name has to be bridge.lock.json.`);
+    for (const { member } of mappings) if (!mappingName.test(member)) problems.push(`${member} is a mapping of the binding, and it has to stand in the folder mappings.`);
     for (const pinned of [lock, ...mappings]) {
       const entry = fileOf(payload, pinned.member);
       const digest = entry === undefined ? undefined : sha256(entry.bytes);
@@ -110,6 +117,9 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build, release
     else if (decoded !== undefined) {
       const directory = path.posix.dirname(lock.member);
       const named = mappingList(decoded.success.mappings.map((mapping) => ({ ...mapping, member: path.posix.join(directory, mapping.member) })));
+      for (const { id, placements } of decoded.success.mappings) {
+        if (!placements.some(({ targets }) => targets.includes(build.target))) problems.push(`${lock.member} has no placement of the bridge ${id} for ${build.target}.`);
+      }
       if (named !== mappingList(mappings)) problems.push(`${lock.member} names the mappings ${named}, and the binding records ${mappingList(mappings)}.`);
     }
   }
@@ -232,6 +242,16 @@ const identityProblems = (dmg: Artifact, dmgIdentity: Identity, app: Artifact, a
 
 const duplicates = <T>(values: readonly T[]) => [...new Set(values.filter((value, index) => values.indexOf(value) !== index))];
 
+const bridgeProblems = ({ target, bridges, binding }: Build): string[] => {
+  if (binding._tag === "Absent") return bridges.length === 0 ? [] : [`The app for ${target} ships the bridges ${bridges.join(", ")}, and its binding is absent: ${binding.reason}`];
+  const bound = binding.mappings.map(({ id }) => id);
+  return [
+    ...bridges.filter((id) => !bound.includes(id)).map((id) => `The app for ${target} ships the bridge ${id}, and its binding has no mapping of ${id}.`),
+    ...bound.filter((id) => !bridges.includes(id)).map((id) => `The binding of ${target} has a mapping of ${id}, and the manifest does not name the bridge ${id}.`),
+    ...bound.filter((id) => !isBridgeId(id)).map((id) => `The binding of ${target} has a mapping of ${id}, and release/registry/bridge-ids.ts does not reserve that id.`),
+  ];
+};
+
 const manifestProblems = (manifest: Manifest, key: PublicKey | undefined): string[] => {
   const pairs = manifest.builds.flatMap((build) => build.artifacts.map((artifact) => ({ build, artifact })));
   const signatureFiles = pairs.flatMap(({ artifact }) => (artifact.signatures.detached._tag === "Minisign" ? [artifact.signatures.detached.file] : []));
@@ -250,6 +270,7 @@ const manifestProblems = (manifest: Manifest, key: PublicKey | undefined): strin
         .map((item) => `The inventory of ${build.target} ${item.mode === undefined ? "needs a mode for" : "can hold no mode for"} ${item.member}.`),
     ),
   ];
+  problems.push(...manifest.builds.flatMap(bridgeProblems));
   if (manifest.updaterKey._tag === "Minisign" && key?.keyId !== manifest.updaterKey.keyId) {
     problems.push(`The authorized key ID ${manifest.updaterKey.keyId} does not match its public key.`);
   }

@@ -1,6 +1,7 @@
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { RecipeVersion } from "../../packages/format/registry.ts";
 import { type Entry, type Extractor, untar } from "../formats.ts";
 import type { Manifest } from "../manifest.ts";
 import { buildMarker, gstPlugin, type Required, required, type Target } from "../targets.ts";
@@ -550,7 +551,7 @@ export const stage = (options: Options = {}): Staging => {
   const bound = (root: string): Draft["builds"][number]["binding"] => ({
     _tag: "Bound",
     lock: { member: `${root}bridge.lock.json`, sha256: sha256(lockFixture) },
-    mappings: [{ repository: "ownmcp-integrations/whatsapp", commit: mappingCommit, member: `${root}mappings/whatsapp.mjs`, sha256: sha256(mappingFixture) }],
+    mappings: [{ id: "whatsapp", version: RecipeVersion.make("1.0.0"), repository: "ownmcp-integrations/whatsapp", commit: mappingCommit, member: `${root}mappings/whatsapp.mjs`, sha256: sha256(mappingFixture) }],
   });
   const ids = { ...buildIds, ...options.buildIds };
 
@@ -569,6 +570,7 @@ export const stage = (options: Options = {}): Staging => {
         buildId: ids["darwin-aarch64"],
         identity: "dev.ownmcp.desktop",
         inventory: inventory(darwinTree(), true),
+        bridges: ["whatsapp"],
         binding: bound("Contents/Resources/"),
         artifacts: [artifact("dmg", `OwnMCP_${version}_aarch64.dmg`, dmg), artifact("app", "OwnMCP.app.tar.gz", app)],
       },
@@ -577,6 +579,7 @@ export const stage = (options: Options = {}): Staging => {
         buildId: ids["windows-x86_64"],
         identity: "OwnMCP",
         inventory: inventory(windowsTree(), false),
+        bridges: ["whatsapp"],
         binding: bound(""),
         artifacts: [artifact("nsis", `OwnMCP_${version}_x64-setup.exe`, setup)],
       },
@@ -585,6 +588,7 @@ export const stage = (options: Options = {}): Staging => {
         buildId: ids["linux-x86_64"],
         identity: "ownmcp",
         inventory: inventory(linuxTree(), true, new Set([gstPlugin.member])),
+        bridges: ["whatsapp"],
         binding: bound("usr/lib/ownmcp/"),
         artifacts: [artifact("deb", `OwnMCP_${version}_amd64.deb`, deb)],
       },

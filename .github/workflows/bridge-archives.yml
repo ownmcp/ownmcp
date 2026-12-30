@@ -1,0 +1,43 @@
+name: bridge archives
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/bridge-archives.yml
+      - apps/engine/src/bridge/fingerprint.ts
+      - apps/engine/src/bridge/lock.ts
+      - apps/engine/src/bridge/tar.ts
+      - package.json
+      - release/bridge-archives.ts
+      - release/bridge-lock.ts
+      - release/fixtures/bridge-archives.json
+      - release/fixtures/linejs-3.6.12/**
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUN_PIN: 1.4.5
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
+
+jobs:
+  archives:
+    name: bridge archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run check:bridge-archives
