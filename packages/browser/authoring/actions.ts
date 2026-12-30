@@ -1,7 +1,7 @@
 import type { AuthorCause, AuthorKey, AuthorOutcome, AuthorTarget, PageChange } from "@ownmcp.dev/contracts/authoring";
 import { asksToWait, cooldownUntil } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
-import { Clock, Duration, Effect, Option, PubSub, Schema } from "effect";
+import { Clock, Duration, Effect, Fiber, Option, PubSub, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { type Apart, type Bare, type Bound, type Given, originOf, type Tab, type World } from "./binding.ts";
@@ -31,13 +31,14 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
   Effect.gen(function* () {
     const events = yield* generation.events;
     yield* bound.call("Page.enable");
-    yield* bound.call("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 });
-    yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
+    yield* bound.call("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 });
+    const earlier = yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
 
     const asked = new Set<string>();
     const addresses: Array<string> = [];
     let [change, loader, isLoading]: [PageChange, string, boolean] = ["none", bound.loader, false];
     let cooldown: Cooldown | undefined;
+    let [hasMissed, isUnknown] = [false, false];
 
     const isTop = (frame: string | undefined) => frame === bound.frame;
 
@@ -51,11 +52,16 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
         if (cooldown === undefined || told.until > cooldown.until) cooldown = told;
       });
 
-    const see = ({ method, params, sessionId }: Event) =>
+    const see = ({ method, params, sessionId, skipped }: Event) =>
       Effect.gen(function* () {
+        if (skipped === true && sessionId === bound.session) hasMissed = true;
         if (method === "Target.detachedFromTarget" && Option.getOrUndefined(Detached(params))?.sessionId === bound.session) change = "closed";
         if (method === "Network.responseReceived") yield* hear(params);
         if (sessionId !== bound.session || change === "closed") return;
+        if (skipped === true && method.startsWith("Page.")) {
+          [change, loader, isUnknown] = ["newDocument", "", true];
+          return;
+        }
         switch (method) {
           case "Inspector.targetCrashed":
           case "Inspector.detached":
@@ -91,16 +97,31 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
         }
       });
 
+    yield* Effect.forEach(earlier.filter(({ skipped }) => skipped === true), see, { discard: true });
+    yield* Effect.forkScoped(Effect.andThen(generation.ended, Effect.sync(() => void (change = "closed"))));
+
     const caughtUp = Effect.gen(function* () {
       const seen = yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
       yield* Effect.forEach(seen, see, { discard: true });
       return seen.some(({ sessionId }) => sessionId === bound.session);
     });
 
-    const now = (settled: boolean): Look => ({ change, loader, settled, addresses: [...addresses], ...(cooldown === undefined ? {} : { cooldown }) });
+    const answersInQuiet = (within: number) =>
+      Effect.gen(function* () {
+        const asking = yield* Effect.forkChild(Effect.isSuccess(bound.call("Runtime.evaluate", { expression: "0" }, Duration.millis(within))));
+        for (;;) {
+          const hasEnded = asking.pollUnsafe() !== undefined;
+          if ((yield* caughtUp) || change === "closed") return yield* Effect.as(Fiber.interrupt(asking), false);
+          if (hasEnded) return yield* Fiber.join(asking);
+          yield* Effect.timeoutOption(Fiber.await(asking), looks.every);
+        }
+      });
+
+    const now = (settled: boolean): Look => ({ change, loader, settled: settled && !hasMissed, addresses: [...addresses], ...(cooldown === undefined ? {} : { cooldown }) });
 
     return {
       cooldown: Effect.map(caughtUp, () => cooldown),
+      check: Effect.flatMap(caughtUp, () => (isUnknown ? Effect.fail<AuthorCause>({ _tag: "SessionChanged" }) : Effect.void)),
       now: Effect.map(caughtUp, () => now(asked.size === 0 && !isLoading)),
       settled: (longest: number) =>
         Effect.gen(function* () {
@@ -111,7 +132,11 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
             const at = yield* Clock.currentTimeMillis;
             if (change === "closed") return now(true);
             if (isBusy || asked.size > 0 || isLoading) quietSince = at;
-            if (at - quietSince >= looks.quiet) return now(true);
+            if (!hasMissed && at - quietSince >= looks.quiet) {
+              if (yield* answersInQuiet(Math.max(looks.quiet, longest - (at - begun)))) return now(true);
+              quietSince = yield* Clock.currentTimeMillis;
+              continue;
+            }
             if (at - begun >= longest) return now(false);
             yield* Effect.sleep(looks.every);
           }

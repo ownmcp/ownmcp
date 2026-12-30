@@ -12,7 +12,16 @@ type Transport = {
 const fileDescriptors = (): Transport => {
   let requests: ReadStream | undefined;
   return {
-    write: (text) => writeSync(4, text),
+    write: (text) => {
+      for (let left = Buffer.from(text); left.length > 0; ) {
+        try {
+          left = left.subarray(writeSync(4, left));
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "EAGAIN")) throw error;
+          Bun.sleepSync(1);
+        }
+      }
+    },
     listen: (onData, onEnd) => {
       requests = createReadStream("", { fd: 3 })
         .on("data", (chunk) => onData(chunk.toString()))
@@ -37,6 +46,7 @@ const pipeHandles = async (argument: string): Promise<Transport> => {
   return {
     write: (text) => {
       const data = Buffer.from(text);
+      if (data.length === 0) return;
       const written = Uint32Array.of(0);
       kernel.WriteFile(output, ptr(data), data.length, ptr(written), null);
     },
@@ -100,7 +110,7 @@ if (helped !== undefined) {
     (chunk) => {
       held += chunk;
       for (let end = held.indexOf("\0"); end !== -1; end = held.indexOf("\0")) {
-        const request = JSON.parse(held.slice(0, end)) as { readonly id: number; readonly method: string };
+        const request = JSON.parse(held.slice(0, end)) as { readonly id: number; readonly method: string; readonly params?: { readonly frames: ReadonlyArray<string>; readonly filler: number } };
         held = held.slice(end + 1);
         if (request.method === "Browser.getVersion") {
           if (mode === "oversized") transport.write("x".repeat(2 * 1024 * 1024));
@@ -110,6 +120,8 @@ if (helped !== undefined) {
             if (mode === "closes-requests") transport.closeRequests();
             if (mode === "holds-requests") transport.holdRequests();
           }
+        } else if (request.method === "Stand.says") {
+          transport.write((request.params?.frames ?? []).map((frame) => `${frame.replace("$filler", () => "x".repeat(request.params?.filler ?? 0))}\0`).join(""));
         } else if (request.method === "Browser.close") {
           if (obedient) {
             reply({ id: request.id, result: {} });

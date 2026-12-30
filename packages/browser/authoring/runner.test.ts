@@ -12,7 +12,7 @@ import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, fixture, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
 import { makeOrigin } from "../../core/test/origin.ts";
-import { Refused } from "../errors.ts";
+import { AnswerTooLarge, type BrowserFailure, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
 import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
@@ -46,9 +46,16 @@ const nameOf = (method: string, params: object = {}) => (method === "Runtime.cal
 const event = (method: string, params: object): Event => ({ method, params, sessionId: tab.session });
 
 const makePage = Effect.gen(function* () {
-  const feed = yield* makeFeed();
+  const end = yield* Deferred.make<BrowserFailure>();
+  let listeners = 0;
+  const ended = Effect.acquireUseRelease(
+    Effect.sync(() => void (listeners += 1)),
+    () => Deferred.await(end),
+    () => Effect.sync(() => void (listeners -= 1)),
+  );
+  const feed = yield* makeFeed(ended);
   const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object> };
-  const during: { before: (method: string, index: number) => Effect.Effect<void, Refused>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
+  const during: { before: (method: string, index: number) => Effect.Effect<void, BrowserFailure>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
   const answered = (value: unknown) => Effect.succeed({ result: { value } });
   const answersTo = (method: string): Effect.Effect<unknown> | undefined => {
@@ -106,7 +113,7 @@ const makePage = Effect.gen(function* () {
       }),
   };
   const place: Tab = { generation, current: Effect.sync(() => Option.map(page.current, (directory) => ({ directory }))), target: tab.target, origin: fixture };
-  return { page, during, calls, tab: place, sent: () => calls.filter((method) => acting.has(method)).length, publish: feed.publish };
+  return { page, during, calls, tab: place, sent: () => calls.filter((method) => acting.has(method)).length, publish: feed.publish, listeners: () => listeners, end: (failure: BrowserFailure) => Effect.asVoid(Deferred.succeed(end, failure)) };
 });
 
 type Page = Effect.Success<typeof makePage>;
@@ -151,6 +158,8 @@ const brief = (answer: object) => {
   if (refused !== undefined) return [refused._tag, ...(refused.cause === undefined ? [] : [refused.cause]), dispatch];
   return [outcome, dispatch, capture?.disposition, ...(cause === undefined ? [] : [cause._tag])];
 };
+
+const closedOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>) => Reflect.get(Object(entries.find(({ kind }) => kind === "observed")?.detail), "closed");
 
 describe("the six inputs of an author", () => {
   test("take a predecessor in each changing action and in no observation, a wait of at most 30 s and one form of a target", () => {
@@ -206,6 +215,158 @@ describe("a changing action", () => {
     }
     expect(seen.filter(({ failed = "" }) => acting.has(failed)).length).toBe({ navigate: 1, click: 2, type: 2, press: 2 }[name]);
     expect(seen.filter(({ failed = "" }) => preparing.has(failed)).length).toBe((name === "click" ? 1 : 0) + (state === "visible" || name === "navigate" ? 0 : 2));
+  });
+
+  test.each(names)("%s whose answer from Chrome was too large reads as unknown, and its repeat sends nothing", async (name) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => (acting.has(method) ? Effect.fail(new AnswerTooLarge({ budget: 1 })) : Effect.void);
+          const first = yield* told(act(changing[name](own)));
+          browser.during.before = () => Effect.void;
+          const again = yield* told(act(changing[name](own)));
+          return { first: brief(first), again: brief(again), isSame: idOf(first) === idOf(again), sent: browser.sent() };
+        }),
+      ),
+    );
+    const unknown = ["OutcomeUnknown", "unknown", "complete"];
+    expect(seen).toEqual({ first: unknown, again: unknown, isSame: true, sent: 1 });
+  });
+
+  test.each([
+    ["its own tab", tab.session, false, "lost"],
+    ["another tab", "other", true, "ended"],
+  ])("with a skipped event of %s says whether the page is settled and the recording whole", async (_, sessionId, settled, closed) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, entries }) =>
+        Effect.gen(function* () {
+          const skipped = browser.publish([{ method: "Network.requestWillBeSent", sessionId, skipped: true }]);
+          browser.during.onSend = skipped;
+          const clicked = yield* act(changing.click(own));
+          const once = Effect.sync(() => {
+            browser.during.before = (method) => (method === "Runtime.evaluate" ? Effect.andThen(Effect.sync(() => void (browser.during.before = () => Effect.void)), skipped) : Effect.void);
+          });
+          yield* once;
+          const looked = yield* act(snapshot);
+          yield* once;
+          const since = yield* Clock.currentTimeMillis;
+          const waited = yield* act({ action: "wait", upTo: 20_000 });
+          const isWhole = (yield* Clock.currentTimeMillis) - since >= 20_000;
+          const receipts = yield* Effect.forEach([clicked, looked, waited], (receipt) => Effect.map(entries(receipt.capture.id), (kept) => [receipt.outcome, receipt.settled, closedOf(kept)]));
+          return { receipts, isWhole };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ receipts: [["delivered", settled, closed], ["observed", settled, closed], [settled ? "observed" : "elapsed", settled, closed]], isWhole: !settled });
+  });
+
+  test.each(["Page.windowOpen", "Page.frameNavigated"] as const)("counts a skipped %s as a new document that nobody knows, and records nothing of it", async (method) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, entries }) =>
+        Effect.gen(function* () {
+          const looked = yield* act(snapshot);
+          browser.during.onSend = browser.publish([{ method, sessionId: tab.session, skipped: true }, ...exchange({ id: "after" })]);
+          const clicked = yield* act(changing.click(own));
+          const kept = yield* entries(clicked.capture.id);
+          return { change: clicked.change, settled: clicked.settled, isKnown: clicked.page === looked.page, kinds: kept.map(({ kind }) => kind), closed: closedOf(kept) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ change: "newDocument", settled: false, isKnown: false, kinds: ["source", "click", "observed", "outcome"], closed: "lost" });
+  });
+
+  const releases: { readonly [name in keyof typeof changing]: number } = { navigate: 0, click: 1, type: 0, press: 1 };
+
+  test.each(names.flatMap((name) => [[name, "visible"], [name, "hidden"]] as const))("%s in a %s tab sends no input after a skipped page event, and reads as not started only when no input had left", async (name, state) => {
+    const seen = await run(
+      at({}, ({ chain, runner }) => {
+        const ran = (skippedAt: number | undefined) =>
+          Effect.gen(function* () {
+            const browser = yield* makePage;
+            const own = yield* chain.open("page_click");
+            browser.page.top = 2000;
+            browser.page.isVisible = state === "visible";
+            browser.during.before = (_, index) => (index === skippedAt ? browser.publish([{ method: "Page.windowOpen", sessionId: tab.session, skipped: true }]) : Effect.void);
+            const { dispatch, outcome, cause } = (yield* told(runner({ tab: browser.tab, session: own })(changing[name](own)))) as { readonly dispatch: string; readonly outcome?: string; readonly cause?: { readonly _tag: string } };
+            return { commands: [...browser.calls], dispatch, outcome, cause: cause?._tag };
+          });
+        return Effect.gen(function* () {
+          const { commands } = yield* ran(undefined);
+          const [begin, end] = [commands.lastIndexOf("Network.enable"), commands.findLastIndex((method) => acting.has(method))];
+          return yield* Effect.forEach(Array.from({ length: end - begin + 1 }, (_, index) => begin + index), (index) => Effect.map(ran(index), (receipt) => ({ ...receipt, at: commands[index] ?? "", before: commands.slice(0, index + 1).filter((method) => acting.has(method)).length, index })));
+        });
+      }),
+    );
+    expect([seen.length > 3, seen[0]?.at]).toEqual([true, "Network.enable"]);
+    for (const { at: during, before, commands, index, dispatch, outcome, cause } of seen) {
+      const after = commands.slice(index + 1).filter((method) => acting.has(method)).length;
+      expect([during, after, dispatch === "not-started"]).toEqual([during, before === 1 && acting.has(during) ? releases[name] : 0, before === 0]);
+      if (before === 0) expect([during, outcome, cause]).toEqual([during, "notSent", "SessionChanged"]);
+    }
+  });
+
+  test("asks the page before it calls it settled, so a skipped event on its way counts", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.onSend = Effect.sync(() => {
+            browser.during.before = (method) => (method === "Runtime.evaluate" ? browser.publish([{ method: "Network.requestWillBeSent", sessionId: tab.session, skipped: true }]) : Effect.void);
+          });
+          const { outcome, settled } = yield* act(changing.click(own));
+          return [outcome, settled];
+        }),
+      ),
+    );
+    expect(seen).toEqual(["delivered", false]);
+  });
+
+  test.each([
+    ["the tab closes", { method: "Target.detachedFromTarget", params: { sessionId: tab.session } }, "closed", false],
+    ["the tab crashes", event("Inspector.targetCrashed", {}), "closed", false],
+    ["the page goes on", event("Network.dataReceived", { requestId: "r", dataLength: 1 }), "none", true],
+  ] as const)("leaves its question to a busy page as soon as %s", async (_, happens, change, asksAgain) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const [asked, ends]: [Array<number>, Array<string>] = [[], []];
+          let endsAtNext: ReadonlyArray<string> | undefined;
+          const busy = Effect.andThen(Effect.sleep(Duration.seconds(3)), Effect.sync(() => void ends.push("answered"))).pipe(Effect.onInterrupt(() => Effect.sync(() => void ends.push("left"))));
+          browser.during.onSend = Effect.sync(() => {
+            browser.during.before = (method) =>
+              method !== "Runtime.evaluate" ? Effect.void : Effect.flatMap(Clock.currentTimeMillis, (now) => (asked.push(now) > 1 ? Effect.sync(() => void (endsAtNext ??= [...ends])) : Effect.andThen(browser.publish([happens]), busy)));
+          });
+          const receipt = yield* act(changing.click(own));
+          const [first = 0, second = 0] = asked;
+          return { endsAtNext, change: receipt.change, settled: receipt.settled, asksAgain: second - first >= settling.quiet };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ endsAtNext: ["left"], change, settled: true, asksAgain });
+  });
+
+  test("ends as closed soon after Chrome has ended, and leaves nobody who waits for that end", async () => {
+    const gone = new PipeEnded({ detail: "end of input" });
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const first = yield* act(changing.click(own));
+          const listeners = [browser.listeners()];
+          let since: number | undefined;
+          const ends = Effect.gen(function* () {
+            since ??= yield* Clock.currentTimeMillis;
+            yield* browser.end(gone);
+            return yield* gone;
+          });
+          browser.during.onSend = Effect.sync(() => {
+            browser.during.before = (method) => (method === "Runtime.evaluate" || since !== undefined ? ends : Effect.void);
+          });
+          const second = yield* act(changing.click(first.id));
+          const isSoon = (yield* Clock.currentTimeMillis) - (since ?? 0) < settling.longest / 2;
+          return { changes: [first.change, second.change], isSoon, listeners: [...listeners, browser.listeners()] };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ changes: ["none", "closed"], isSoon: true, listeners: [0, 0] });
   });
 
   test("opens its recording before its first command that can act, and has one recording and one receipt per action", async () => {
