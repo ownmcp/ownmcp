@@ -98,6 +98,7 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
       });
 
     yield* Effect.forEach(earlier.filter(({ skipped }) => skipped === true), see, { discard: true });
+    yield* Effect.forkScoped(Effect.andThen(generation.ended, Effect.sync(() => void (change = "closed"))));
 
     const caughtUp = Effect.gen(function* () {
       const seen = yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);

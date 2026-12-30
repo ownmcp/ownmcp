@@ -12,7 +12,7 @@ import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, fixture, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
 import { makeOrigin } from "../../core/test/origin.ts";
-import { AnswerTooLarge, type BrowserFailure, Refused } from "../errors.ts";
+import { AnswerTooLarge, type BrowserFailure, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
 import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
@@ -46,7 +46,14 @@ const nameOf = (method: string, params: object = {}) => (method === "Runtime.cal
 const event = (method: string, params: object): Event => ({ method, params, sessionId: tab.session });
 
 const makePage = Effect.gen(function* () {
-  const feed = yield* makeFeed();
+  const end = yield* Deferred.make<BrowserFailure>();
+  let listeners = 0;
+  const ended = Effect.acquireUseRelease(
+    Effect.sync(() => void (listeners += 1)),
+    () => Deferred.await(end),
+    () => Effect.sync(() => void (listeners -= 1)),
+  );
+  const feed = yield* makeFeed(ended);
   const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object> };
   const during: { before: (method: string, index: number) => Effect.Effect<void, BrowserFailure>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
@@ -106,7 +113,7 @@ const makePage = Effect.gen(function* () {
       }),
   };
   const place: Tab = { generation, current: Effect.sync(() => Option.map(page.current, (directory) => ({ directory }))), target: tab.target, origin: fixture };
-  return { page, during, calls, tab: place, sent: () => calls.filter((method) => acting.has(method)).length, publish: feed.publish };
+  return { page, during, calls, tab: place, sent: () => calls.filter((method) => acting.has(method)).length, publish: feed.publish, listeners: () => listeners, end: (failure: BrowserFailure) => Effect.asVoid(Deferred.succeed(end, failure)) };
 });
 
 type Page = Effect.Success<typeof makePage>;
@@ -333,6 +340,31 @@ describe("a changing action", () => {
       ),
     );
     expect(seen).toEqual({ endsAtNext: ["left"], change, settled: true, asksAgain });
+  });
+
+  test("ends as closed soon after Chrome has ended, and leaves nobody who waits for that end", async () => {
+    const gone = new PipeEnded({ detail: "end of input" });
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const first = yield* act(changing.click(own));
+          const listeners = [browser.listeners()];
+          let since: number | undefined;
+          const ends = Effect.gen(function* () {
+            since ??= yield* Clock.currentTimeMillis;
+            yield* browser.end(gone);
+            return yield* gone;
+          });
+          browser.during.onSend = Effect.sync(() => {
+            browser.during.before = (method) => (method === "Runtime.evaluate" || since !== undefined ? ends : Effect.void);
+          });
+          const second = yield* act(changing.click(first.id));
+          const isSoon = (yield* Clock.currentTimeMillis) - (since ?? 0) < settling.longest / 2;
+          return { changes: [first.change, second.change], isSoon, listeners: [...listeners, browser.listeners()] };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ changes: ["none", "closed"], isSoon: true, listeners: [0, 0] });
   });
 
   test("opens its recording before its first command that can act, and has one recording and one receipt per action", async () => {
