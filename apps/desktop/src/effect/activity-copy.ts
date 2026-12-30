@@ -173,7 +173,7 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
     case "account delete-data":
       return deed("Deleted", "delete", `the data of ${accountOn(names.siteOf(attempt.target))}`);
     case "account delete":
-      return deed("Deleted", "delete", `${accountOn(names.siteOf(attempt.target))}${attempt.files === "delete" ? " and its saved files" : ""}`);
+      return deed("Deleted", "delete", `the data ${attempt.files === "delete" ? "and saved files " : ""}of ${accountOn(names.siteOf(attempt.target))}`);
     case "capture delete":
       return deed("Deleted", "delete", attempt.target === null ? "the recordings of a site" : `the recordings of ${accountOn(names.siteOf(attempt.target))}`);
     case "storage reclaim":
