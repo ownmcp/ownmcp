@@ -34,10 +34,7 @@ export const Route: Schema.Literals<readonly ["mcp", "rpc", "fence"]>;
 export type Route = typeof Route.Type;
 
 // @public (undocumented)
-export type Routed = {
-    readonly route: Route;
-    readonly profile: string | undefined;
-    readonly installation: string | undefined;
+export type Routed = Named & {
     readonly readable: ReadableStream<Uint8Array>;
 };
 
