@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -46,3 +46,34 @@ test.each(workspaces)("the test command in %s runs the named file and fails with
   const child = Bun.spawnSync([process.execPath, "run", "test", file], { cwd: path.join(root, workspace), env: { ...process.env, BUN_OPTIONS: "", FORCE_COLOR: "0" }, timeout: 60_000, killSignal: "SIGKILL" });
   expect({ exitCode: child.exitCode, failed: child.stderr.toString().match(/^ (\d+) fail$/m)?.[1] }).toEqual({ exitCode: 1, failed: "1" });
 });
+
+const stuck = `import { test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+test("never ends", async () => {
+  writeFileSync("left", mkdtempSync(path.join(tmpdir(), "left-behind-")));
+  await new Promise(() => {});
+});
+`;
+
+const leavesNothing = async (given: ReadonlyArray<string>, stops: boolean) => {
+  const folder = await mkdtemp(path.join(directory, "run-"));
+  const [project, temporary] = [path.join(folder, "project"), path.join(folder, "temporary")];
+  for (const made of [project, temporary]) mkdirSync(made);
+  writeFileSync(path.join(project, "stuck.test.ts"), stuck);
+  const run = Bun.spawn([process.execPath, path.join(import.meta.dir, "test.ts"), ...given], {
+    cwd: project,
+    env: { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary },
+    stdio: ["ignore", "ignore", "ignore"],
+  });
+  const left = path.join(project, "left");
+  while (!existsSync(left) || readFileSync(left, "utf8") === "") await Bun.sleep(20);
+  if (stops) run.kill("SIGTERM");
+  const code = await run.exited;
+  expect({ red: code !== 0, inTheRun: readFileSync(left, "utf8").startsWith(temporary), left: readdirSync(temporary) }).toEqual({ red: true, inTheRun: true, left: [] });
+};
+
+test("a run leaves no temporary files when a test runs into its time limit", () => leavesNothing(["--timeout", "300"], false));
+
+test.skipIf(process.platform === "win32")("a run leaves no temporary files when somebody stops it", () => leavesNothing([], true));
