@@ -882,6 +882,21 @@ describe.each(mounts)("a disk %s", (_, isLinked) => {
     });
   });
 
+  test("that is missing after a transfer that stopped in its first step keeps the record, and the deletion ends with the disk", async () => {
+    const root = scratch();
+    const { detach, attach } = detached(root, isLinked);
+    await using(root, ({ files }) => Effect.exit(files.finished(wanted(cut(2)))), { step: photo.blocks * block });
+    detach();
+    const error = await using(root, ({ files }) => Effect.flip(files.erase("a")));
+    attach();
+    const after = await using(root, (opened) => Effect.gen(function* () {
+      const before = yield* states(opened);
+      return { before, removed: yield* opened.files.erase("a"), left: existsSync(accountFolder(root)) };
+    }));
+    expect(error).toMatchObject({ _tag: "FilesHeld", open: { _tag: "Folder", folder: accountFolder(root) }, files: 1 });
+    expect(after).toEqual({ before: ["incomplete"], removed: 1, left: false });
+  });
+
   test("that does not come back is given up by a call of its own: the records go, the answer says what stays, and the files are untouched when it returns", async () => {
     const root = scratch();
     const { detach, attach } = detached(root, isLinked);
@@ -899,6 +914,23 @@ describe.each(mounts)("a disk %s", (_, isLinked) => {
     expect(observed).toEqual({ left: { files: 2, bytes: 2 * photo.blocks * block, folder: accountFolder(root) }, accounts: ["b"], erased: 0 });
     expect({ names: placed(root).names, digest: sha256Of(path.join(accountFolder(root), "photo.png")) }).toEqual({ names: ["photo.png", "second.png"], digest: before });
   });
+});
+
+test.skipIf(!hasModes)("a folder for files that cannot be read holds the deletion of an account with files alone, and a transfer is refused", async () => {
+  const root = scratch();
+  const { media } = mirrorLayout(root);
+  const observed = await using(root, ({ files }) =>
+    Effect.gen(function* () {
+      yield* files.finished(wanted(serving(photo).open));
+      chmodSync(media, 0);
+      const refused = outcomeOf(yield* Effect.result(files.start(second())));
+      const held = yield* Effect.flip(files.erase("a"));
+      const other = yield* Effect.result(files.erase("b"));
+      chmodSync(media, 0o700);
+      return { refused, held, other: outcomeOf(other), removed: yield* files.erase("a") };
+    }),
+  );
+  expect(observed).toMatchObject({ refused: "FileRefused unavailable", held: { _tag: "FilesHeld", open: { _tag: "Folder", folder: accountFolder(root) }, files: 1 }, other: "success", removed: 1 });
 });
 
 describe("the records of an account", () => {
