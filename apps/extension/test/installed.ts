@@ -8,7 +8,10 @@ import { buildExtension } from "../build.ts";
 import { endpoint } from "../src/endpoint.ts";
 import { extensionIdOf, launchChrome, mouse } from "./chrome.ts";
 import { openDesktop } from "./desktop.ts";
+import { requireOwnDisplay } from "./own-display.ts";
 import { until } from "./until.ts";
+
+requireOwnDisplay(process.env);
 
 type Started = Awaited<ReturnType<typeof startSite>>;
 
