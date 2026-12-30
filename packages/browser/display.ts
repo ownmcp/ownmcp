@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Deferred, Duration, Effect, Exit, Fiber, Option, Result, Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -9,6 +9,8 @@ import type { Layout, ProcessTable } from "./profile.ts";
 const screen = "1920x1080x24";
 
 const windowManagerConfig = '<?xml version="1.0" encoding="UTF-8"?>\n<openbox_config xmlns="http://openbox.org/3.4/rc"/>\n';
+
+const programStarters = ["xdg-email", "xdg-open"];
 
 const answerWithin = Duration.seconds(10);
 
@@ -22,7 +24,7 @@ const numbers = Array.from({ length: 1000 }, (_, index) => 99 + index);
 
 const filesOf = (layout: Layout) => {
   const directory = path.join(layout.root, "display");
-  return { directory, authority: path.join(directory, "xauth"), config: path.join(directory, "openbox.xml") };
+  return { directory, authority: path.join(directory, "xauth"), config: path.join(directory, "openbox.xml"), programs: path.join(directory, "programs") };
 };
 
 const failed = (setup: string) => (cause: unknown) => new SetupFailed({ setup, detail: cause instanceof Error ? cause.message : String(cause) });
@@ -162,18 +164,21 @@ const serverFor = (layout: Layout, cookie: string) =>
 export const privateDisplay = (layout: Layout) =>
   Effect.gen(function* () {
     yield* clearDisplay(layout);
-    const { directory, authority, config } = filesOf(layout);
+    const { directory, authority, config, programs } = filesOf(layout);
+    if (programs.includes(":")) return yield* new SetupFailed({ setup: "the display directory", detail: "the data folder has a colon in its path, which PATH cannot hold. Set XDG_DATA_HOME to a folder without a colon" });
     yield* Effect.try({
       try: () => {
         rmSync(directory, { recursive: true, force: true });
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         writeFileSync(config, windowManagerConfig);
+        mkdirSync(programs);
+        for (const starter of programStarters) symlinkSync("/bin/true", path.join(programs, starter));
       },
       catch: failed("the display directory"),
     });
     const cookie = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex");
     const server = yield* serverFor(layout, cookie);
-    const environment = { DISPLAY: server.display, XAUTHORITY: authority };
+    const environment = { DISPLAY: server.display, XAUTHORITY: authority, PATH: `${programs}:${process.env["PATH"] ?? "/usr/bin:/bin"}` };
     const manager = yield* launched("openbox", ["--sm-disable", "--config-file", config, "--startup", "echo ready"], layout, environment);
     if ((yield* manager.stateOnce(manager.ready)) === "ready") return environment;
     const failure = yield* manager.failure;
