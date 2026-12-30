@@ -269,12 +269,13 @@ export const cooldownUntil = (reply: SessionReply) =>
 
 export const asksToWait = ({ status }: SessionReply) => status === 429 || status === 999;
 
+const withinBody = <A>({ operation }: Pick<HostCall, "operation">, text: string, value: A) => (bytesOf(text) > ceilings.bodyBytes ? Effect.fail(new CeilingReached({ operation, ceiling: "body" })) : Effect.succeed(value));
+
 const screened = (request: SessionRequest, reply: SessionReply, mutation: boolean) =>
   Effect.gen(function* () {
     if (reply.status === 429 && mutation) return reply;
     if (reply.status === 429) return yield* new Throttled({ operation: request.operation, ...(yield* cooldownUntil(reply)), zeroEffect: false });
-    if (bytesOf(reply.body) > ceilings.bodyBytes) return yield* new CeilingReached({ operation: request.operation, ceiling: "body" });
-    return reply;
+    return yield* withinBody(request, reply.body, reply);
   });
 
 const limited = <A, E, R, L>(work: Effect.Effect<A, E, R>, late: L) =>
@@ -360,7 +361,7 @@ const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileO
     <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, mutation: boolean) =>
     (request: SessionRequest, unpaused: typeof state) =>
       Effect.flatMap(timed(request, Effect.suspend(() => send({ ...request, unpaused, heard, ...(mutation ? { notAfter: sending.notAfter } : {}) }))), (reply) => screened(request, reply, mutation));
-  const asked = <E extends ExecutorFailure | HostWriteFailure, R>(call: HostCall, answering: Effect.Effect<Json, E, R>) => Effect.tapError(timed(call, answering), cooledDown);
+  const asked = <E extends ExecutorFailure | HostWriteFailure, R>(call: HostCall, answering: Effect.Effect<Json, E, R>) => Effect.flatMap(Effect.tapError(timed(call, answering), cooledDown), (value) => withinBody(call, JSON.stringify(value), value));
   const read = passing("request", false, requested(inner.read, false));
   const write = passing("request", true, requested(inner.write, true));
   const { host } = inner;
