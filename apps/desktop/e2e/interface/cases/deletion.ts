@@ -58,7 +58,7 @@ test("a person who quits before the removal ends finds the account disconnected 
   expect((await engine.ask("account list", {})).accounts.map(({ label }) => label)).toEqual(["Ada"]);
 });
 
-const tries = async (engine: Engine) => (await engine.ask("activity device", {})).attempts.filter(({ action }) => action === "account delete-data").length;
+const tries = async (engine: Engine) => (await engine.ask("activity device", {})).attempts.filter(({ action }) => action === "account delete" || action === "account delete-data").length;
 
 const stateOf = async (engine: Engine, account: string) => (await engine.ask("account list", {})).accounts.find(({ selector }) => selector === account)?.state;
 
