@@ -3490,6 +3490,14 @@
                         "erased",
                         "retained"
                       ]
+                    },
+                    "folder": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -3774,6 +3782,14 @@
                         "erased",
                         "retained"
                       ]
+                    },
+                    "folder": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
