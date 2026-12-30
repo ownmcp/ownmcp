@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Result } from "effect";
-import { fencePreface, maxPrefaceBytes, newFenceToken, preface, readPreface } from "./interface.ts";
+import { fencePreface, maxPrefaceBytes, newFenceToken, preface, readPreface, type Route } from "./interface.ts";
 
 const encoder = new TextEncoder();
 
@@ -72,7 +72,9 @@ describe("the route preface", () => {
 
   const fence = "0123456789abcdef".repeat(2);
 
-  test.each([
+  type Named = { readonly route: Route; readonly profile: string | undefined; readonly installation?: string; readonly fence?: string };
+
+  test.each<readonly [string, string, Named]>([
     ["alone", "mcp later=1", { route: "mcp", profile: undefined }],
     ["on the RPC route", "rpc later=1", { route: "rpc", profile: undefined }],
     ["after the profile", "mcp work later=1", { route: "mcp", profile: "work" }],
@@ -85,7 +87,7 @@ describe("the route preface", () => {
     ["whose name begins like a known one", "mcp installation-source=1", { route: "mcp", profile: undefined }],
     ["whose name begins like the fence", "mcp fence-kind=1", { route: "mcp", profile: undefined }],
     ["that fills the longest line", `rpc later=${"a".repeat(maxPrefaceBytes - "ownmcp rpc later=\n".length)}`, { route: "rpc", profile: undefined }],
-  ] as const)("passes over a named word of a later version %s", async (_, words, named) => {
+  ])("passes over a named word of a later version %s", async (_, words, named) => {
     expect(await routed([encoder.encode(`ownmcp ${words}\n`), frame])).toEqual({ ...named, rest: new TextDecoder().decode(frame) });
   });
 
