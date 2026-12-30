@@ -24,6 +24,7 @@ const viewSentences: Sentences = {
   AccountPaused: () => "Your account is paused in OwnMCP. This works again after you resume it there.",
   AccountDisconnected: () => "Your account is disconnected in OwnMCP. Connect it again there.",
   AccountCheckpoint: () => "The site wants a security check for your account. Sign in again in OwnMCP, because a sign-in in your own browser does not help.",
+  DeviceBusy: (_, { again }) => `OwnMCP is still busy with earlier requests for your account. ${again}`,
   InputInvalid: assistantKnows,
   CursorExpired: assistantKnows,
   AccountRequired: assistantKnows,

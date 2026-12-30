@@ -23,6 +23,7 @@ describe("the sentence of a view after a failed call", () => {
       [{ _tag: "EngineStopped" }, `OwnMCP stopped or restarted before it answered. ${again}`],
       [{ _tag: "RequestDenied" }, "The site refused what this tool asked for. Check on the site whether your account is allowed to do this."],
       [{ _tag: "Cooldown", ...later }, "The site asked OwnMCP to slow down. You can try this again at 14:05 on 24 Dec."],
+      [{ _tag: "DeviceBusy", ...later }, `OwnMCP is still busy with earlier requests for your account. ${again}`],
       [{ _tag: "RateLimited", ...later }, "The limit for this kind of action has been reached. You can try this again at 14:05 on 24 Dec."],
       [{ _tag: "RateLimited", reason: "requestAllowance" }, "This tool needs more requests than OwnMCP allows in one run. Running it again does not help, but an OwnMCP update can fix it."],
       [{ _tag: "OutsideSchedule", opensAt: later }, "This is outside the active times set for this kind of action. You can try this again at 14:05 on 24 Dec."],

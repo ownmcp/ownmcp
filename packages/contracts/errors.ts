@@ -61,6 +61,7 @@ export const CatalogError = Schema.Union([
     SignedOut: { account: Schema.optionalKey(Schema.String) },
     InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), profile: Schema.optionalKey(ClosedProfile), alsoEnds: Schema.optionalKey(Schema.Array(Schema.String)), read: Schema.optionalKey(SettingsRead), reason: Schema.optionalKey(InputInvalidReason) },
     Cooldown: { ...Deadline, attempted: Schema.optionalKey(Schema.Literal(true)) },
+    DeviceBusy: Deadline,
     OriginDenied: {},
     UpstreamChanged: { derived: Schema.optionalKey(Schema.String) },
     OutcomeUnknown: {},
@@ -219,6 +220,7 @@ export const catalog = {
     summary: "The site asked the device to slow down.",
     next: ({ attempted, until, untilOrigin }) => (attempted === true ? { kind: "ask_before_new_attempt", after: until } : waitUntil({ until, untilOrigin })),
   },
+  DeviceBusy: { code: "device_busy", summary: "Too many calls of this account are waiting on the device. This one was not sent and used no limit.", next: waitUntil },
   OriginDenied: { code: "origin_denied", summary: "The request would reach an origin the recipe does not declare.", next: repairIntegration },
   UpstreamChanged: {
     code: "upstream_changed",
