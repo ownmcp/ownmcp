@@ -9,8 +9,10 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    A row holds no content of another kind. Leave the text of a message out of a thread and out of your own rows.
 4. **Keep the session in `host.store`.** Name every key that a change depends on in `reads`.
 5. **Send once.** Turn off the retries of your library for writes, and answer `Unknown` if you lose the answer.
-6. **Pass it to `defineBridge`,** which reads the file and refuses a wrong one.
-7. **Run the shared cases against it.** Do this in a checkout of [`ownmcp/ownmcp`](https://github.com/ownmcp/ownmcp), because this package has neither the command nor `fixtures/chat/`:
+6. **Move files as streams.** `download` answers with `from: 0` whenever it gives the bytes from the start, also if `resume` asks for the rest. Give a `version` only if the provider has one that changes with the bytes. Pass `from` and `size` to `bounded`. Answer with `from` above 0 only together with the `version` of `resume`.
+   For an upload, read `content` of each file to its end before you send the message. Posts can overlap, so name each upload after the id of its post. Name in `limits` how many files a message can have.
+7. **Pass it to `defineBridge`,** which reads the file and refuses a wrong one.
+8. **Run the shared cases against it.** Do this in a checkout of [`ownmcp/ownmcp`](https://github.com/ownmcp/ownmcp), because this package has neither the command nor `fixtures/chat/`:
 
    ```sh
    bun run test:bridge-conformance --bridge <file>
@@ -24,8 +26,18 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
 
    The cases in `fixtures/conformance/every-platform.json` hold for every bridge. They run with the ids of the first platform that you name. Each case runs on every route that `messaging` names. After a write the check waits 3 seconds for a second send.
    The check ends each case and each probe at a time limit. It cannot end a bridge that blocks the process itself, such as with `while (true) {}`. Only the time limit of your CI job ends that run.
+   If your file names `download`, or `post` with more than 0 in `filesPerMessage`, the check also moves files of 250 to 400 bytes. Your `stage` then has to do this:
+   - After `FileHeld` the service holds that `content` under that `version`. A second `FileHeld` with the same id replaces it. With `sends` the service states the size of `content` and sends that many bytes. With `unstated` it sends all bytes and states no size, also not as `Content-Length`. With `stalls` it sends the first half of `content` and keeps the answer open.
+     If your bridge takes the size from `Content-Length`, a server library corrects or refuses a wrong one. Write such an answer to the socket yourself: the head with the size of `content`, then the bytes of `sends`, and then close the connection.
+   - `open()` counts the open connections and the answers that are not at their end, so also such a download.
+   - `count("open downloads")` counts the answers with a file that are not at their end, and nothing else. A long poll does not count here.
+   - `count("requests for a range")` counts the requests that ask for a part of a file.
+   - `lastWrite` has the `files` of the message as the service holds them, with their size and SHA-256.
+
+   A bridge for whole files alone passes, and so does one without a version or without files. The report has a line for each probe that this leaves out.
    The check does not compare the range in `coverage`, so check it yourself.
    Before a renewal the check sees that the store changed, and not what changed. Check yourself that this is the mark.
+   The check reads only the newest message at the service. If a second post overtakes a wrong message before either post has an answer, the check does not see it.
    A passed check shows that the named cases are right. It does not prove a bridge free of faults.
    [`fixtures/chat/capabilities.json`](https://github.com/ownmcp/ownmcp/blob/main/fixtures/chat/capabilities.json) is a whole file as an example, with every required field.
 
@@ -37,7 +49,7 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
 | `@ownmcp/bridge-sdk/connect` | the connection, its events and changes |
 | `@ownmcp/bridge-sdk/history` | the requests and pages of older messages |
 | `@ownmcp/bridge-sdk/identity` | the ids and addresses |
-| `@ownmcp/bridge-sdk/media` | files and `bounded`, which stops a download at its limit |
+| `@ownmcp/bridge-sdk/media` | files in both directions, and `bounded`, which stops a download at its limit |
 | `@ownmcp/bridge-sdk/message` | a message in its four states, and `validMentions` |
 | `@ownmcp/bridge-sdk/post` | the writes and what became of them |
 | `@ownmcp/bridge-sdk/session-store` | the saved session |

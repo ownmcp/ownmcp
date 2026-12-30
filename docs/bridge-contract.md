@@ -19,9 +19,9 @@ The engine starts one worker for each account. The worker gets a `Host`. A bridg
 
 `connect` also gets the last checkpoint that the engine saved for each scope, and goes on from there. The list is empty for a new account.
 
-The names follow `effect/chat` where both mean the same. `Mention`, `ReplyTo`, `Attachment`, `File` and `ChatError` are the ones of `effect/chat`, and the package exports them.
+The names follow `effect/chat` where both mean the same. `Mention`, `ReplyTo`, `Attachment` and `ChatError` are the ones of `effect/chat`, and the package exports them.
 
-The engine and the worker exchange JSON. Both sides use `Schema.toCodecJson` with the schemas of this package. `PostRequest` and `EditRequest` are plain types: the bytes of a file go beside the JSON, not in it.
+The engine and the worker exchange JSON. Both sides use `Schema.toCodecJson` with the schemas of this package. `PostRequest`, `Download` and `OutgoingFile` are plain types: the bytes of a file go beside the JSON, not in it.
 
 ## Kinds of data
 
@@ -120,6 +120,34 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - `DeleteRequest` has the author of the message as far as OwnMCP knows it, because a provider can ask for it. Both fields are null if OwnMCP does not know it.
 - `Submitted` says that the provider took the write. Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient. With `upTo` the state holds for all earlier messages of the thread too.
 - A bridge links a message to a write by an id, never by equal text, author or time.
+
+## Files
+
+The bytes of a file move as a stream in both directions, so neither side holds a whole file in memory. Only a post has files: an `EditRequest` with `files` is refused.
+
+### Download
+
+- `download` answers with a `Download` once the provider has answered, and `content` brings the bytes. The request to the provider ends with the scope, also if nobody reads `content`.
+- `resume` asks for the rest of a file: OwnMCP has the bytes before `from`, and `version` is the one that came with them.
+- `from` of the answer is 0 or the `from` of `resume`. 0 says that these are the bytes from the start, and OwnMCP drops the ones that it had. A bridge answers with 0 if the file has changed, if it does not know the version, or if its library gives whole files alone. None of these is an error.
+- An answer with `from` above 0 has the `version` of `resume`. OwnMCP refuses every other one, because the bytes that it had belong to that version.
+- `version` is a value of the provider that changes with the bytes, such as an `ETag`. It has at least one character. A bridge leaves it out if the provider has none, and OwnMCP then never sends `resume`.
+- `size` and `sha256` describe the whole file, also if the content starts in the middle. `sha256` has 64 small hexadecimal digits. A bridge leaves out what the provider does not state.
+- `maxBytes` is the limit for the whole file. `bounded` checks the limit and the size, and it counts from `from`. A size that the provider states with the bytes goes before the one in the `attachment`.
+- A download that stops ends with `DownloadStopped`, either `download` itself or `content`. `interrupted` is a body that ends without an error and has fewer or more bytes than its size. `limit` is a file above `maxBytes`. `expired` says that the provider no longer gives this file under its address, such as with the status 404 or 410.
+- If the library reads only as many bytes as the size says, as HTTP does with `Content-Length`, the bytes after them never reach the bridge, and the file is whole.
+- A connection that breaks is a `BridgeFailure` such as `PlatformUnavailable`, also in the middle of a file.
+- OwnMCP publishes no file whose download ended in one of these ways. It may keep the first bytes to go on from there, after a `DownloadStopped` and after a broken connection.
+- `Forbidden` is a refusal, by the provider or by the `fetch` of the `Host`.
+
+### Upload
+
+- `files` of a `PostContent` has the name, the type, the size and the SHA-256 of each file, and its bytes as `content`.
+- A bridge can read `content` again from the start, for a provider whose upload has to be repeated before anything is published. The engine checks each reading. A reading fails with `FileStopped` if the file is no longer the stated one, or if the person has ended the upload.
+- A bridge sends the message only after a reading of each file that ended without `FileStopped`. The check comes with the end of the reading, so a bridge waits for it after the last byte too.
+- After a `FileStopped` before the message, the bridge answers `Rejected` with `Transport` and `retry: "retry"`. Once the message may have left, a lost answer is `Unknown`, as for every write.
+- Posts can overlap in one connection: a second one can start while the files of the first one still move. Each has its own id, its own files and its own outcome.
+- A bridge guards against a second message. If a post with files comes again under the same id within one connection, the bridge answers with the outcome that it knows and sends nothing. A `Rejected` proves that nothing was sent, so after it the bridge can answer the same or send. A bridge does not save these ids.
 
 ## Session store
 

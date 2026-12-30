@@ -93,19 +93,22 @@ export const BridgeCases = Schema.Struct({
 
 export type BridgeCases = typeof BridgeCases.Type;
 
+export type SentFile = { readonly name: string; readonly contentType: string; readonly size: number; readonly sha256: string };
+
 export interface Write {
   readonly operation: "post" | "edit" | "delete";
   readonly chat: string;
   readonly message?: string;
   readonly text?: string;
   readonly scope?: "self" | "everyone";
+  readonly files?: ReadonlyArray<SentFile>;
 }
 
 export interface Stage {
   readonly reach: (address: URL) => string;
   readonly session: ReadonlyMap<string, Uint8Array>;
   readonly play: (happening: Happening) => Effect.Effect<void>;
-  readonly count: (of: "renewals" | "writes" | "connections to a named address") => number;
+  readonly count: (of: "renewals" | "writes" | "connections to a named address" | "requests for a range" | "open downloads") => number;
   readonly calls: () => number;
   readonly lastWrite: () => Write | undefined;
   readonly open: () => number;

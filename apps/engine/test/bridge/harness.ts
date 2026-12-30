@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import { type Bridge, ChatError, type Host, RequestRefused, type WebSocketOptions } from "@ownmcp/bridge-sdk";
 import { allowsStep, LoginAttemptId, OfferedStep, type SignIn, type StepAnswer, StepId, WaitEnded } from "@ownmcp/bridge-sdk/attempt";
 import { allowsRequest, type ChatOperation, type SiteAddress } from "@ownmcp/bridge-sdk/capabilities";
 import { BridgeEvent, type BridgeFailure, type Change, type Checkpoint, type Connection, ThreadInfo } from "@ownmcp/bridge-sdk/connect";
 import { HistoryAnswer, type HistoryRequest } from "@ownmcp/bridge-sdk/history";
 import { type Binding, type PersonId, ProvenIdentity, RouteId, type ThreadAddress, ThreadId } from "@ownmcp/bridge-sdk/identity";
-import type { DownloadRequest } from "@ownmcp/bridge-sdk/media";
+import { type Download, type DownloadRequest, DownloadStopped, FileStopped, type OutgoingFile } from "@ownmcp/bridge-sdk/media";
 import { Mention, Message, validMentions } from "@ownmcp/bridge-sdk/message";
 import { type DeleteRequest, type EditRequest, type PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp/bridge-sdk/post";
 import { KeyUnread, type SessionStore, type SessionStoreError, WriterRetired } from "@ownmcp/bridge-sdk/session-store";
@@ -201,14 +202,62 @@ export type Observed = { readonly json: Schema.Json } | { readonly malformed: st
 
 const observed = (schema: Schema.Codec<unknown, unknown>, of: string, value: unknown): Observed => Result.match(described(schema, value), { onSuccess: (json) => ({ json }), onFailure: (malformed) => ({ malformed, of }) });
 
-export type Answered = Observed | { readonly refused: string; readonly detail?: string };
+export type Refused = { readonly refused: string; readonly detail?: string };
 
-const refusalOf = (error: unknown): Answered => {
+export type Answered = Observed | Refused;
+
+const refusalOf = (error: unknown): Refused => {
+  if (error instanceof DownloadStopped) return { refused: error._tag, detail: error.reason };
   if (ChatError.isChatError(error)) {
     const { reason } = error;
     return { refused: reason._tag, ...("detail" in reason && reason.detail !== undefined ? { detail: reason.detail } : {}) };
   }
   return { refused: typeof error === "object" && error !== null && "_tag" in error ? String(error._tag) : String(error) };
+};
+
+export const digestOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+export interface HeldPart {
+  readonly bytes: Uint8Array;
+  readonly version: string;
+}
+
+export interface Arrival extends Pick<Download, "from" | "version" | "size" | "sha256"> {
+  readonly file: Uint8Array;
+  readonly stopped?: Refused;
+}
+
+export type Downloaded = { readonly arrival: Arrival } | Exclude<Answered, { readonly json: Schema.Json }>;
+
+const arrivalOf = ({ from, version, size, sha256, content }: Download, held: HeldPart | undefined): Effect.Effect<Downloaded> => {
+  const start = held?.bytes.byteLength ?? 0;
+  if (from !== 0 && from !== start) return Effect.succeed({ malformed: `from is ${from}, and only ${start === 0 ? "0" : `0 or ${start}`} is right`, of: "download" });
+  if (version === "") return Effect.succeed({ malformed: "version is empty, and a bridge without one leaves it out", of: "download" });
+  if (from !== 0 && version !== held?.version) return Effect.succeed({ malformed: `from is ${from} with the version ${String(version)}, and resume has ${String(held?.version)}`, of: "download" });
+  const parts = from === 0 || held === undefined ? [] : [held.bytes];
+  return Stream.runForEach(content, (part) => Effect.sync(() => void parts.push(part))).pipe(
+    Effect.match({ onSuccess: () => undefined, onFailure: refusalOf }),
+    Effect.map((stopped): Downloaded => {
+      const file = Buffer.concat(parts);
+      const digest = digestOf(file);
+      if (stopped === undefined && size !== undefined && size !== file.byteLength) return { malformed: `size is ${size}, and the file has ${file.byteLength} bytes`, of: "download" };
+      if (stopped === undefined && sha256 !== undefined && sha256 !== digest) return { malformed: `sha256 is ${sha256}, and the file has ${digest}`, of: "download" };
+      return { arrival: { from, file, ...(version === undefined ? {} : { version }), ...(size === undefined ? {} : { size }), ...(sha256 === undefined ? {} : { sha256 }), ...(stopped === undefined ? {} : { stopped }) } };
+    }),
+  );
+};
+
+const checkedFile = (file: OutgoingFile): OutgoingFile => ({
+  ...file,
+  content: Stream.suspend(() => {
+    const read = createHash("sha256");
+    return file.content.pipe(Stream.tap((part) => Effect.sync(() => void read.update(part))), Stream.onEnd(Effect.suspend(() => (read.digest("hex") === file.sha256 ? Effect.void : Effect.fail(new FileStopped())))));
+  }),
+});
+
+const withCheckedFiles = (request: PostRequest): PostRequest => {
+  const { files } = request.content;
+  return files === undefined ? request : { ...request, content: { ...request.content, files: files.map(checkedFile) } };
 };
 
 const unsupported = (platform: string, op: string) => new ChatError.ChatError({ platform, op, reason: new ChatError.Unsupported({ capability: "history" }) });
@@ -254,7 +303,8 @@ export interface Engine {
   readonly delete: (request: DeleteRequest) => Effect.Effect<Answered>;
   readonly fetchMessage: (thread: string, message: Message["id"]) => Effect.Effect<Answered>;
   readonly getThread: (thread: string) => Effect.Effect<Answered>;
-  readonly download: (request: DownloadRequest) => Effect.Effect<Answered>;
+  readonly download: (request: Omit<DownloadRequest, "resume">) => Effect.Effect<Answered>;
+  readonly fetchFile: (request: Omit<DownloadRequest, "resume">, held?: HeldPart) => Effect.Effect<Downloaded>;
   readonly run: (operation: string, input: Schema.Json) => Effect.Effect<Answered>;
 }
 
@@ -368,14 +418,27 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
 
     const declares = (operation: ChatOperation) => capabilities.descriptor.capabilities.includes(operation);
 
-    const asked = <A>(op: string, isDeclared: boolean, use: (connection: Connection) => Effect.Effect<A, BridgeFailure> | undefined, schema: Schema.Codec<unknown, unknown>): Effect.Effect<Answered> =>
+    const answered = <A, B>(op: string, isDeclared: boolean, use: (connection: Connection) => Effect.Effect<A, unknown> | undefined, judge: (value: A) => B): Effect.Effect<B | Refused> =>
       Effect.suspend((): Effect.Effect<A, unknown> => {
         if (!isDeclared) return Effect.fail(unsupported(platform, op));
         const asking = open === undefined ? undefined : use(open.connection);
         return asking ?? Effect.fail(`capabilities.json names ${op}, and the connection has no function for it`);
       }).pipe(
-        Effect.match({ onSuccess: (value): Answered => observed(schema, op, value), onFailure: refusalOf }),
+        Effect.match({ onSuccess: judge, onFailure: refusalOf }),
         Effect.catchDefect((defect) => Effect.succeed(refusalOf(defect))),
+      );
+
+    const asked = <A>(op: string, isDeclared: boolean, use: (connection: Connection) => Effect.Effect<A, BridgeFailure> | undefined, schema: Schema.Codec<unknown, unknown>): Effect.Effect<Answered> => answered(op, isDeclared, use, (value) => observed(schema, op, value));
+
+    const fetchFile: Engine["fetchFile"] = (request, held) =>
+      answered(
+        "download",
+        declares("download"),
+        (connection) => {
+          const asking = connection.download?.({ ...request, ...(held === undefined ? {} : { resume: { from: held.bytes.byteLength, version: held.version } }) });
+          return asking === undefined ? undefined : Effect.scoped(Effect.flatMap(asking, (download) => arrivalOf(download, held)));
+        },
+        (downloaded) => downloaded,
       );
 
     const address = (thread: string): ThreadAddress => ({ platform, account, id: ThreadId.make(thread) });
@@ -399,13 +462,13 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
       disconnect,
       address,
       history: (request) => asked("history", declares("history"), (connection) => connection.history?.(request), HistoryAnswer),
-      post: (request) => asked("post", declares("post"), (connection) => connection.post?.(request), WriteOutcome),
+      post: (request) => asked("post", declares("post"), (connection) => connection.post?.(withCheckedFiles(request)), WriteOutcome),
       edit: (request) => asked("edit", declares("edit"), (connection) => connection.edit?.(request), WriteOutcome),
       delete: (request) => asked("delete", declares("delete"), (connection) => connection.delete?.(request), WriteOutcome),
       fetchMessage: (thread, message) => asked("fetchMessage", declares("fetchMessage"), (connection) => connection.fetchMessage?.(address(thread), message), Message),
       getThread: (thread) => asked("getThread", declares("getThread"), (connection) => connection.getThread?.(address(thread)), ThreadInfo),
-      download: (request) =>
-        asked("download", declares("download"), (connection) => connection.download?.(request).pipe(Stream.decodeText(), Stream.mkString, Effect.mapError((error) => error as BridgeFailure)), Schema.String),
+      download: (request) => Effect.map(fetchFile(request), (seen) => ("arrival" in seen ? (seen.arrival.stopped ?? { json: new TextDecoder().decode(seen.arrival.file) }) : seen)),
+      fetchFile,
       run: (operation, input) => {
         const declared = capabilities.operations.find(({ name }) => name === operation);
         return asked(

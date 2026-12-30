@@ -4,7 +4,6 @@
 
 ```ts
 
-import { ChatAdapter } from 'effect/chat';
 import { ChatError } from 'effect/chat';
 import { ChatMessage } from 'effect/chat';
 import { Effect } from 'effect';
