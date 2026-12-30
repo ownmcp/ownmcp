@@ -34,6 +34,10 @@ const renewalTime = Duration.seconds(6);
 
 const savingTime = Duration.millis(100);
 
+const lookup = "/post";
+
+const sentAt = "2026-12-01T12:00:00.000Z";
+
 const operations = { "/send": "post", "/edit": "edit", "/delete": "delete" } as const;
 
 const isWrite = (pathname: string): pathname is keyof typeof operations => Object.hasOwn(operations, pathname);
@@ -103,6 +107,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     let isGreeted = false;
     let asked: Case<"SecretAsked"> | undefined;
     let nextWrite: Case<"NextWrite"> = { _tag: "NextWrite", ends: "accepted" };
+    let nextLookup: Case<"NextLookup">["ends"] | undefined;
     let renewal: Case<"TokenEnds"> | undefined;
     let renewalAsked = Promise.withResolvers<void>();
     let lastWrite: Write | undefined;
@@ -115,6 +120,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     const held = new Map<string, Case<"HistoryHeld">>();
     const files = new Map<string, Case<"FileHeld">>();
     const uploads = new Map<string, Uint8Array>();
+    const posts = new Map<string, { readonly id: string; readonly chat: string; readonly at: string }>();
     const answers = new Map<string, Schema.Json>();
 
     const push = (happening: Happening, again = false) => {
@@ -149,15 +155,23 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     };
 
     const write = (body: unknown, operation: Write["operation"]) => {
-      const { chat, id: message, text, scope, files: named } = decodeWrite(body);
+      const { key, chat, id: message, text, scope, files: named } = decodeWrite(body);
       lastWrite = { operation, chat, ...(message === undefined ? {} : { message }), ...(text === undefined ? {} : { text }), ...(scope === undefined ? {} : { scope }), ...(named === undefined ? {} : { files: named.map(sentFile) }) };
       const { ends, id, at, reference } = nextWrite;
+      if (operation === "post" && ["accepted", "lost", "cut"].includes(ends)) posts.set(key, { id: id ?? `posted-${posts.size + 1}`, chat, at: at ?? sentAt });
       nextWrite = { _tag: "NextWrite", ends: "accepted" };
       if (ends === "refused") return new Response("", { status: 403 });
       if (ends === "paused") return new Response("", { status: 429, headers: { "retry-after": "30" } });
       if (ends === "lost") return unreadable();
       if (ends === "unavailable") return new Response("", { status: 502 });
       return Response.json({ ...(id === undefined ? {} : { id }), ...(at === undefined ? {} : { at }), ...(reference === undefined ? {} : { reference }) });
+    };
+
+    const lookedUp = (key: string | null) => {
+      const ends = nextLookup;
+      nextLookup = undefined;
+      if (ends === "lost") return unreadable();
+      return ends === "unavailable" ? new Response("", { status: 502 }) : Response.json(posts.get(key ?? "") ?? null);
     };
 
     const readable = ({ hides, text, ...sent }: Sent): Sent => {
@@ -222,6 +236,8 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
           return renew(request);
         case "/file":
           return found(addressOf(files.get(url.searchParams.get("id") ?? "")));
+        case lookup:
+          return lookedUp(url.searchParams.get("key"));
         case "/message":
           return found(messages.get(url.searchParams.get("id") ?? ""));
         case "/chat":
@@ -259,6 +275,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
           request.on("end", () => {
             const { pathname } = new URL(request.url ?? "", callOrigin);
             count(pathname);
+            if (pathname === lookup) nextLookup = undefined;
             if (isWrite(pathname)) write(JSON.parse(Buffer.concat(parts).toString("utf8")), operations[pathname]);
             request.socket.destroy();
           });
@@ -331,6 +348,8 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
           return void held.set(happening.chat, happening);
         case "NextWrite":
           return void (nextWrite = happening);
+        case "NextLookup":
+          return void (nextLookup = happening.ends);
         case "FileHeld":
           return void files.set(happening.id, happening);
         case "AnswerHeld":
@@ -367,7 +386,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     };
 
     return {
-      reach: ({ protocol, pathname, search }) => `${protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${nextWrite.ends === "cut" && isWrite(pathname) ? cuttingPort() : server.port}${pathname}${search}`,
+      reach: ({ protocol, pathname, search }) => `${protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${(nextWrite.ends === "cut" && isWrite(pathname)) || (nextLookup === "cut" && pathname === lookup) ? cuttingPort() : server.port}${pathname}${search}`,
       play: (happening) => Effect.promise(() => play(happening)),
       count: (path) => counts.get(path) ?? 0,
       calls: () => [...counts.values()].reduce((sum, count) => sum + count, 0),

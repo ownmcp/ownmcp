@@ -91,5 +91,6 @@ export interface Connection {
   readonly fetchMessage?: (thread: ThreadAddress, messageId: MessageId) => Effect.Effect<Message, BridgeFailure>;
   readonly download?: (request: DownloadRequest) => Effect.Effect<Download, BridgeFailure | DownloadStopped, Scope.Scope>;
   readonly getThread?: (thread: ThreadAddress) => Effect.Effect<ThreadInfo, BridgeFailure>;
+  readonly findPost?: (id: WriteRequestId) => Effect.Effect<Posted | null, BridgeFailure>;
   readonly operations?: Readonly<Record<string, ReadOperation | WriteOperation>>;
 }

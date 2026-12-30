@@ -3,7 +3,7 @@
   "interfaceMajors": [1],
   "descriptor": {
     "platform": "invented",
-    "capabilities": ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"],
+    "capabilities": ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"],
     "limits": { "messageLength": 4096, "textUnit": "utf16", "filesPerMessage": 10, "uploadBytes": 1000000, "minWriteInterval": 0 }
   },
   "messageIds": "account",
