@@ -5,7 +5,7 @@ import path from "node:path";
 import { Schema } from "effect";
 import { alive } from "./test/support.ts";
 
-const Told = Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, child: Schema.Int, directory: Schema.String, given: Schema.Array(Schema.String), marker: Schema.String }));
+const Told = Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, child: Schema.Int, directory: Schema.String, given: Schema.Array(Schema.String), marker: Schema.String, window: Schema.Boolean, console: Schema.Array(Schema.Int) }));
 
 const told = Schema.decodeUnknownSync(Told);
 
@@ -15,7 +15,7 @@ const settled = async (gone: () => boolean) => {
 };
 
 describe.skipIf(process.platform !== "win32")("a process in a job on Windows", () => {
-  test("talks over its standard streams alone, and gets its folder, its arguments and its environment", async () => {
+  test("talks over its standard streams, and gets its folder, its arguments and its environment", async () => {
     const { owned } = await import("./test/job.ts");
     const directory = realpathSync.native(tmpdir());
     const given = ["with space", 'a "quote"', "ends in \\"];
@@ -28,6 +28,22 @@ describe.skipIf(process.platform !== "win32")("a process in a job on Windows", (
     } finally {
       member.terminate();
       member.dispose();
+    }
+  });
+
+  test("has no window, a console of its own and no other handle of its owner", async () => {
+    const { inheritablePipe, owned } = await import("./test/job.ts");
+    const pipe = inheritablePipe();
+    const { member, first } = await owned([]);
+    try {
+      const { window, console: sharers } = told(first);
+      const before = pipe.hasWriter();
+      pipe.closeWriter();
+      expect({ before, alive: member.alive(), hasWriter: pipe.hasWriter(), window, shared: sharers.includes(process.pid) }).toEqual({ before: true, alive: true, hasWriter: false, window: false, shared: false });
+    } finally {
+      member.terminate();
+      member.dispose();
+      pipe.closeReader();
     }
   });
 
