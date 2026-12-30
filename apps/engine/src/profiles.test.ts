@@ -707,7 +707,7 @@ describe("the number of a grant", () => {
   test("rises when a profile is disconnected and when it is connected again, although its saved grant stays", async () => {
     const [file, time] = [storeWith(twoGrants), moving()];
     const start = nowIn(time);
-    const seen = await at(file, time, (profiles) => Effect.all([ofWork(profiles), Effect.andThen(profiles.disconnect(ending, gone), ofWork(profiles)), Effect.andThen(profiles.open("work", "claude-code"), ofWork(profiles))]));
+    const seen = await at(file, time, (profiles) => Effect.all([ofWork(profiles), Effect.andThen(profiles.disconnect(ending, () => gone), ofWork(profiles)), Effect.andThen(profiles.open("work", "claude-code"), ofWork(profiles))]));
     expect({ seen, restarted: await at(file, time, ofWork) }).toEqual({
       seen: [{ grant: wide, generation: start }, { grant: closedGrant(work), generation: start + 1 }, { grant: wide, generation: start + 2 }],
       restarted: { grant: wide, generation: start + 2 },
