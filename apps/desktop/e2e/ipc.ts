@@ -9,6 +9,7 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState, Grant, Principal, RegistryShown } from "@ownmcp/contracts/grant";
 import type { ActivityChange, LimitChange, LimitEdit, LimitRow, RuleShown, ScheduleChange, ScheduleReplacement, ScheduleShown } from "@ownmcp/contracts/settings";
 import type { CheckedStore, ReclaimReceipt, StorageReclaim, StorageRenewal, StorageShown, UsedLimit } from "@ownmcp/contracts/storage";
+import type { RouteShown } from "@ownmcp/contracts/tailscale";
 import { checkGrant, listed } from "@ownmcp/core/grant";
 import { Result } from "effect";
 import type { Link } from "../src/lib/links.ts";
@@ -79,6 +80,8 @@ type Activity = {
   readonly restores: ReadonlyArray<unknown>;
 };
 
+type Routed = { readonly shown: typeof RouteShown.Encoded; readonly unread: CatalogError | null; readonly turned: typeof RouteShown.Encoded | Refused | null };
+
 export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
@@ -113,6 +116,7 @@ export type MockedShell = {
   startFresh: string | null;
   registry: typeof RegistryShown.Encoded | null;
   activity: Activity;
+  route: Routed;
   refusing: unknown;
   signInRefusal: Refused | null;
   signInOpens: SignInMove;
@@ -140,6 +144,7 @@ export type MockedShell = {
   readonly calls: CatalogCall[];
   readonly writes: CatalogCall[];
   readonly reclaims: StorageReclaim[];
+  readonly routeTurns: unknown[];
   readonly limitSets: LimitSetting[];
   readonly scheduleSets: ScheduleSetting[];
   readonly phase: (state: EngineState) => void;
@@ -500,6 +505,15 @@ const listedActivity = (tag: "activity writes" | "activity list" | "activity dev
   return "refused" in read ? read : { changes: read.page, cursor: read.cursor };
 };
 
+const turnedRoute = (payload: unknown): unknown => {
+  const { route, routeTurns } = window.ownmcpShell;
+  routeTurns.push(payload);
+  const { turned } = route;
+  if (turned === null || "refused" in turned) return turned ?? route.shown;
+  window.ownmcpShell.route = { ...route, shown: turned };
+  return turned;
+};
+
 let revisions = 1;
 let attempts = 0;
 
@@ -550,6 +564,12 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "activity list":
     case "activity device":
       return listedActivity(tag, payload);
+    case "tailscale show": {
+      const { shown, unread } = window.ownmcpShell.route;
+      return unread === null ? shown : { refused: unread };
+    }
+    case "tailscale route":
+      return turnedRoute(payload);
     case "limit show":
       return shownLimits(channelOf(payload, "account"));
     case "limit set":
@@ -748,6 +768,7 @@ window.ownmcpShell = {
   startFresh: null,
   registry: null,
   activity: { writes: [], changes: {}, device: [], journalSince: null, refused: {}, restores: [] },
+  route: { shown: { on: false, state: "off", captive: "unchecked" }, unread: null, turned: null },
   refusing: null,
   signInRefusal: null,
   signInOpens: { state: "opening" },
@@ -784,6 +805,7 @@ window.ownmcpShell = {
   calls: [],
   writes: [],
   reclaims: [],
+  routeTurns: [],
   limitSets: [],
   scheduleSets: [],
   phase: (state) => {
