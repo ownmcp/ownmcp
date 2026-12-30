@@ -1,6 +1,8 @@
-import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { $ } from "bun";
 import { type Blob, type Change, check, entryErrors, evaluate, loadPull, membersOnTrain, mergeReads, newestClearance, type Snapshot } from "./changelog.ts";
 import { field, type Get, type Post } from "./github.ts";
 
@@ -512,5 +514,60 @@ describe("the members of a train", () => {
     ["the branch is in a fork", { ...pull, head: { ...pull.head, repo: { full_name: "fork/ownmcp" } } }, [member, stranger]],
   ])("are none when %s", async (_, from, held) => {
     expect(await read(from, held)).toEqual(new Set());
+  });
+});
+
+describe("the local check of two commits", () => {
+  let folder = "";
+  const git = (...args: readonly string[]) => $`git ${args}`.cwd(folder).quiet();
+  const commit = async (files: Readonly<Record<string, string>>) => {
+    for (const [file, text] of Object.entries(files)) await Bun.write(path.join(folder, file), text);
+    await git("add", "-A");
+    await git("commit", "-q", "-m", "test: Write files");
+  };
+  const branch = async (name: string, files: Readonly<Record<string, string>>) => {
+    await git("checkout", "-q", "-b", name, "start");
+    await commit(files);
+  };
+  const local = async (...args: readonly string[]) => {
+    const { GH_TOKEN: _token, GITHUB_EVENT_PATH: _event, GITHUB_REPOSITORY: _repository, ...env } = process.env;
+    const run = Bun.spawn([process.execPath, path.join(import.meta.dir, "changelog.ts"), "local", ...args], { cwd: folder, env, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+    return { code, text: `${stdout}${stderr}`.trim() };
+  };
+
+  beforeAll(async () => {
+    folder = mkdtempSync(path.join(tmpdir(), "changelog-"));
+    await git("init", "-q", "-b", "start");
+    for (const [key, value] of [["user.name", "test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"], ["core.autocrlf", "false"]] as const) await git("config", key, value);
+    await commit({ "apps/desktop/src-tauri/tauri.conf.json": '{ "version": "0.0.0" }\n', "apps/engine/main.ts": "start\n", "changelog.d/desktop/70.fix.md": "The start is quick.\n" });
+    await branch("fixed", { "apps/engine/main.ts": "fixed\n", "changelog.d/desktop/79.fix.md": "The engine keeps its lock.\n" });
+    await branch("bare", { "apps/engine/main.ts": "bare\n" });
+    await branch("train", { "changelog.d/desktop/78.fix.md": "The tray names each account.\n" });
+    await branch("main", { "apps/engine/other.ts": "other\n", "changelog.d/desktop/71.feat.md": "The tray has a menu.\n" });
+  });
+
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+  test("passes a fix with its fragment beside a newer main", async () => {
+    expect(await local("main", "fixed", "fix(engine): Keep the lock", "79")).toEqual({ code: 0, text: "changelog ok on the merge of fixed into main: changelog.d/desktop/79.fix.md" });
+  });
+
+  test("fails a fix without its fragment", async () => {
+    const { code, text } = await local("main", "bare", "fix(engine): Keep the lock", "79");
+    expect([code, text]).toEqual([1, "This fix pull request changes desktop, so it adds changelog.d/desktop/79.fix.md with one line of at most 90 characters."]);
+  });
+
+  test("passes the fragment of another pull request only with its number as a member", async () => {
+    expect((await local("main", "train", "test(macos): Run train/2026-12-23-1", "440")).code).toBe(1);
+    expect((await local("main", "train", "test(macos): Run train/2026-12-23-1", "440", "78")).code).toBe(0);
+  });
+
+  test("names a conflict with main", async () => {
+    expect(await local("fixed", "bare", "fix(engine): Keep the lock", "79")).toEqual({ code: 1, text: "bare conflicts with fixed. Merge fixed into it." });
+  });
+
+  test("prints the usage without a number", async () => {
+    expect((await local("main", "fixed", "fix(engine): Keep the lock")).text).toStartWith("usage: ");
   });
 });
