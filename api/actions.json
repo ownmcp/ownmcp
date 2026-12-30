@@ -3251,6 +3251,20 @@
               "unknown"
             ]
           },
+          "choice": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "delete",
+                  "keep"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "deletion": {
             "anyOf": [
               {
@@ -3331,6 +3345,7 @@
           "files",
           "bytes",
           "others",
+          "choice",
           "deletion"
         ],
         "additionalProperties": false
