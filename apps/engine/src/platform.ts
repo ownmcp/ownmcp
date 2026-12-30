@@ -567,7 +567,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       });
       const deleting = <A>({ handles, fence: register, captures, files }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
         Effect.catch(
-          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry, captures, files))),
+          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, context, registry, captures, files))),
           refusedAs("the account register", fence),
         );
       const inCaptures = <A>(none: A, use: (captures: Captures) => Effect.Effect<A, unknown>) =>
