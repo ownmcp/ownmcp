@@ -16,6 +16,7 @@ import { type Claims, type ClaimVerdict, type HeldCase, heldCases, judgeClaims, 
 import { casesFile, recipeFile } from "../packages/format/directory.ts";
 import { type CompiledRecipe, type Refusals, validateRecipe } from "../packages/format/document.ts";
 import type { Json } from "../packages/format/source.ts";
+import { type NamedProbe, fileProbes, leftOut } from "./bridge-conformance-files.ts";
 
 const root = path.resolve(import.meta.dir, "..");
 
@@ -771,6 +772,25 @@ export const operationProblems = (candidate: Candidate, route: string, options: 
     return problems.flat();
   });
 
+export const probeReport = (candidate: Candidate, route: string, options: Probe = {}, probes: ReadonlyArray<NamedProbe> = fileProbes): Effect.Effect<Report> =>
+  Effect.gen(function* () {
+    const { longest = patience, sample = invented } = options;
+    const reports = yield* Effect.forEach(
+      probes,
+      (held) =>
+        Effect.gen(function* () {
+          const label = `${general}, route ${route}, probe ${held.name}`;
+          const missing = leftOut(candidate.bridge.capabilities, route, held);
+          const left = missing === undefined ? [] : [missing];
+          const asking = probing(candidate, route, options, { name: held.name, trial: (engine, stage) => Effect.map(held.probe({ engine, stage, sample, longest, resendWatch }), (judged) => (left.push(...judged.left), judged.problems)) });
+          const problems = missing === undefined ? yield* asking : [];
+          return { lines: [...problems.map((problem) => `FAIL ${label}: ${problem}`), ...left.map((why) => `not declared: ${label}: ${why}`)], failures: problems.length };
+        }),
+      { concurrency: "unbounded" },
+    );
+    return { lines: reports.flatMap(({ lines }) => lines), failures: reports.reduce((sum, { failures }) => sum + failures, 0) };
+  });
+
 const levels: Readonly<Record<Claims["entries"][number]["source"]["class"], string>> = {
   generated: "generated",
   "hand-authored": "written by hand",
@@ -902,13 +922,14 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const asking = Effect.forEach(routes, (route) => Effect.map(operationProblems(candidate, route, { longest, sample }), (problems) => problems.map((problem) => `route ${route}: ${problem}`)), { concurrency: "unbounded" });
     const running = Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now, longest), { concurrency: "unbounded" });
     const everywhere = Effect.forEach(routes, (route) => generalReport(candidate, route, cases, longest), { concurrency: "unbounded" });
-    const [operations, reports, shared] = yield* Effect.all([asking, running, everywhere], { concurrency: "unbounded" });
+    const moving = Effect.forEach(routes, (route) => probeReport(candidate, route, { longest, sample }), { concurrency: "unbounded" });
+    const [operations, reports, shared, files] = yield* Effect.all([asking, running, everywhere, moving], { concurrency: "unbounded" });
     const unasked = isWithoutRenewal(candidate) ? routes.flatMap((route) => renewalProbes.map(({ name }) => `not declared: ${general}, route ${route}, probe ${name}: the candidate is without renewal`)) : [];
     const hasPassed = reports.some(({ passed }) => passed > 0);
-    const failures = [...reports, ...shared].reduce((sum, report) => sum + report.failures, 0);
+    const failures = [...reports, ...shared, ...files].reduce((sum, report) => sum + report.failures, 0);
     const problems = [...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
     return {
-      lines: [...reports.flatMap(({ lines }) => lines), ...shared.flatMap(({ lines }) => lines), ...unasked, ...problems.map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`],
+      lines: [...reports.flatMap(({ lines }) => lines), ...shared.flatMap(({ lines }) => lines), ...files.flatMap(({ lines }) => lines), ...unasked, ...problems.map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`],
       failures: failures + problems.length,
     };
   });
