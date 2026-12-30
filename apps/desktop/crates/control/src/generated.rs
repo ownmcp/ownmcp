@@ -240,6 +240,67 @@ pub struct AutostartShowParams {}
 pub struct AutostartShowResult {
     pub enabled: bool,
 }
+///`EngineBusyCause`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct EngineBusyCause(pub ::std::vec::Vec<EngineBusyCauseItem>);
+impl ::std::ops::Deref for EngineBusyCause {
+    type Target = ::std::vec::Vec<EngineBusyCauseItem>;
+    fn deref(&self) -> &::std::vec::Vec<EngineBusyCauseItem> {
+        &self.0
+    }
+}
+impl ::std::convert::From<EngineBusyCause> for ::std::vec::Vec<EngineBusyCauseItem> {
+    fn from(value: EngineBusyCause) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<EngineBusyCauseItem>> for EngineBusyCause {
+    fn from(value: ::std::vec::Vec<EngineBusyCauseItem>) -> Self {
+        Self(value)
+    }
+}
+///`EngineBusyCauseItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(tag = "_tag", deny_unknown_fields)]
+pub enum EngineBusyCauseItem {
+    Fail { error: EngineBusyCauseItemError },
+    Die { defect: ::serde_json::Value },
+    Interrupt {
+        #[serde(
+            rename = "fiberId",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        fiber_id: ::std::option::Option<f64>,
+    },
+}
+///`EngineBusyCauseItemError`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(deny_unknown_fields)]
+pub enum EngineBusyCauseItemError {}
+///`EngineBusyParams`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct EngineBusyParams {
+    pub busy: bool,
+}
+///`EngineBusyResult`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct EngineBusyResult {
+    pub held: bool,
+}
 ///`FolderOpenCause`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(transparent)]
