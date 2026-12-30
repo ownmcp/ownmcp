@@ -4,6 +4,7 @@ import { Context, Effect, Layer, Option, type Scope, Stream } from "effect";
 import type { Inventory } from "./accounts.ts";
 import { DeviceActivity } from "./device-activity.ts";
 import { AuthorityGate } from "./gate.ts";
+import type { CurrentGrant } from "./grant-generation.ts";
 import { accessOf, closedConnection, closedGrant, type Connection, regrantOf, tailscale, unknownPrincipal } from "./profiles.ts";
 import { type Issuer, IssuerStore, type IssuerUnavailable } from "./tailscale-route/issuer/issuer.ts";
 import type { Registered, Rights } from "./tailscale-route/issuer/rows.ts";
@@ -18,6 +19,7 @@ export type Registrations = {
   readonly switches: (registration: Registration) => Stream.Stream<Pick<Rights, "desktopControl">>;
   readonly connectionOf: (registration: Registration) => Effect.Effect<Connection>;
   readonly note: (registration: Registration, event: "used" | "answered") => Effect.Effect<void>;
+  readonly current: (registration: Registration) => Effect.Effect<CurrentGrant>;
   readonly grant: (registration: Registration) => Effect.Effect<Grant>;
   readonly grants: (registration: Registration) => Stream.Stream<Grant>;
   readonly access: (registration: Registration) => Effect.Effect<GrantAccess, CatalogError>;
@@ -32,10 +34,13 @@ const desktopControlRefused: CatalogError = { _tag: "InputInvalid", details: [{ 
 const entryOf = ({ registration, name, registeredAt, signedInAt, endsAt, usedAt, answeredAt, fenced, rights }: Registered): Option.Option<RegistrationEntry> =>
   Option.map(Option.fromUndefinedOr(rights), ({ desktopControl, recording }) => ({ registration, name, registeredAt, signedInAt, endsAt, usedAt, answeredAt, fenced, desktopControl, recording }));
 
+const unheld = (registration: Registration): CurrentGrant => ({ grant: closedGrant(tailscale(registration)), generation: undefined });
+
 const make = (issuer: Issuer, gate: AuthorityGate): Effect.Effect<Registrations, never, Scope.Scope> => {
   const known = <A>(registration: Registration, found: Option.Option<A>) => Option.match(found, { onNone: () => Effect.fail(unknownPrincipal(tailscale(registration))), onSome: Effect.succeed });
   const grantIn = ({ fenced, rights }: Registered) => Option.fromUndefinedOr(fenced ? undefined : rights?.grant);
   const grantOf = (registration: Registration, held: Option.Option<Registered>) => Option.getOrElse(Option.flatMap(held, grantIn), () => closedGrant(tailscale(registration)));
+  const currentIn = (held: Registered) => (held.family === undefined ? Option.none() : Option.map(grantIn(held), (grant): CurrentGrant => ({ grant, generation: held.grantGeneration })));
   const turns = new Map<string, Turn>();
   const turnOf = ({ clientId }: Registration) => {
     const turn = turns.get(clientId) ?? idleTurn();
@@ -61,6 +66,7 @@ const make = (issuer: Issuer, gate: AuthorityGate): Effect.Effect<Registrations,
         return { open, during: (refused) => during(turn, open, refused) };
       }),
     note: (registration, event) => Effect.ignore(issuer.note(registration, event)),
+    current: (registration) => Effect.sync(() => Option.getOrElse(Option.flatMap(issuer.held(registration), currentIn), () => unheld(registration))),
     grant: (registration) => Effect.sync(() => grantOf(registration, issuer.held(registration))),
     grants: (registration) => Stream.map(issuer.changes(registration), (held) => grantOf(registration, held)).pipe(Stream.changes),
     access: (registration) => answered(registration, issuer.find(registration), accessIn),
@@ -82,6 +88,7 @@ export const Registrations = Context.Reference<Registrations>("ownmcp/engine/Reg
     switches: () => Stream.make({ desktopControl: false }),
     connectionOf: () => Effect.succeed(closedConnection),
     note: () => Effect.void,
+    current: (registration) => Effect.succeed(unheld(registration)),
     grant: (registration) => Effect.succeed(closedGrant(tailscale(registration))),
     grants: (registration) => Stream.make(closedGrant(tailscale(registration))),
     access: noRegistration,
