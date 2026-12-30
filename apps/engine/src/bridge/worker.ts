@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Bridge } from "@ownmcp.dev/bridge-sdk";
+import type { Capabilities } from "@ownmcp.dev/bridge-sdk/capabilities";
+import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
+import type { Binding } from "@ownmcp.dev/bridge-sdk/identity";
 import { Cause, Data, Deferred, Duration, Effect, Option, Queue, Result, type Scope } from "effect";
 import { ChatError } from "effect/chat";
 import { fileFence } from "../fence-file.ts";
@@ -135,6 +138,12 @@ const faultOf = (cause: Cause.Cause<unknown>): Fault => {
 
 const asFault = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.catchCause(effect, (cause) => Effect.fail(faultOf(cause)));
 
+const writableOn = (route: Binding["route"], { messaging }: Capabilities, connection: Connection): Connection => {
+  if (messaging.some((held) => held.route === route && held.capability === "messaging.send")) return connection;
+  const { post: _, edit: __, delete: ___, ...readable } = connection;
+  return readable;
+};
+
 const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) =>
   Effect.gen(function* () {
     const { start: { id, root, placements, binding, folders, site, isDevelopment = false, lockMillis }, wasm } = yield* startFrames(input);
@@ -147,7 +156,7 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
       if (!isDevelopment) yield* Effect.sync(() => resolveInside(root, placements));
       const { capabilities, connect } = yield* open({ root, folders, wasm });
       const connection = yield* connect({ binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) }, []);
-      yield* serving.serve(connection);
+      yield* serving.serve(writableOn(binding.route, capabilities, connection));
       return yield* Effect.never;
     });
     const untilEnding = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.raceFirst(Effect.as(effect, true), Effect.as(Deferred.await(ending), false));
