@@ -524,7 +524,8 @@ describe.each(sides)("on the %s", (side) => {
 
     test("stays unknown when the write was answered, inside the send and after it", async () => {
       const left = () => ({ answer: { ...unknown }, claim: ["dispatched", "maybe_committed"], attempt: { state: "maybe_committed" }, creates: 1, logged: [["Error", [defect]]] });
-      expect<unknown>([await brokenBy(() => provider({ send: Effect.andThen(creating, breaking) })), await brokenBy(() => provider({ after: breaking }))]).toMatchObject([left(), left()]);
+      expect<unknown>(await brokenBy(() => provider({ send: Effect.andThen(creating, breaking) }))).toMatchObject(left());
+      expect<unknown>(await brokenBy(() => provider({ after: breaking }))).toMatchObject(left());
     });
 
     test("keeps the refusal that the other side gave", async () => {
