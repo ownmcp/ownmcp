@@ -10,7 +10,7 @@ import { signInLayout } from "../profile.ts";
 import { signInWindows } from "../sign-in-window.ts";
 import { type Program, registered } from "./programs.ts";
 import { removeOnceReleased } from "./removal.ts";
-import { attempt, attemptIn, type Case, folders, startsWithout, watchedMs } from "./sign-in-attempt.ts";
+import { attempt, attemptIn, type Case, folders, inPlace, startsWithout, watchedMs } from "./sign-in-attempt.ts";
 import type { Person } from "./sign-in-person.ts";
 import type { Event } from "../supervisor.ts";
 import { alive, run, withData, withEnvironment } from "./support.ts";
@@ -208,6 +208,45 @@ describe("a shown page that opens an app by itself", () => {
     const saved: Case = { plan, act };
     const [control, { outcome, left, leaked, watched }] = await Promise.all([startsWithout(saved, program), attempt({ ...saved, unsaved: true }, program)]);
     expect({ control, outcome, left, leaked, starts: await watched }).toEqual(neverStarts("connected"));
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("a person who lets Chrome open the program", () => {
+  const opensAnd = (answers: (person: Person, before: number, school: School) => Promise<unknown>) => async (person: Person, school: School) => {
+    const page = await person.page("sign in");
+    const before = program.starts(school.id);
+    await page.evaluate(`location.href = "${probeScheme}://token=x?run=${school.id}"`);
+    await answers(person, before, school);
+    await page.sends();
+  };
+  const accepts = (how: "once" | "always") =>
+    opensAnd(async (person, before, { id }) => {
+      await person.opensTheProgram(how);
+      for (const deadline = Date.now() + 10_000; program.starts(id) === before; await Bun.sleep(100)) if (Date.now() > deadline) throw new Error("the program never started");
+    });
+
+  test.concurrent("starts it, and the attempt goes on without this address and names it nowhere", async () => {
+    const { outcome, left, leaked, watched } = await attempt({ plan: waits, unsaved: true, alone: true, act: accepts("once") }, program);
+    expect({ outcome, left, leaked, starts: await watched }).toEqual({ ...connected, starts: 1 });
+  });
+
+  test.concurrent("for always, starts it in this attempt alone", async () => {
+    const observed = await inPlace({ alone: true }, () =>
+      withData((data) =>
+        withSchool(waits, async (school) => {
+          const outcomeWith = async (act: Case["act"]) => {
+            school.signedIn = false;
+            const { outcome } = await attemptIn(data, { plan: waits, unsaved: true, ...(act === undefined ? {} : { act }) }, school, program);
+            return { outcome, starts: program.starts(school.id) };
+          };
+          return [await outcomeWith(accepts("always")), await outcomeWith(opensAnd(() => Bun.sleep(watchedMs)))];
+        }),
+      ),
+    );
+    expect(observed).toEqual([
+      { outcome: "connected", starts: 1 },
+      { outcome: "connected", starts: 1 },
+    ]);
   });
 });
 
