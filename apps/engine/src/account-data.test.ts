@@ -29,6 +29,8 @@ const started = async (root: string, seams?: Seams) => {
 
 const stateIn = async (engine: Engine, account: string) => (await engine.known()).find((row) => row.account === account)?.held;
 
+const shownIn = async (engine: Engine) => Object.fromEntries((await engine.run(engine.source.known)).map(({ account, state }) => [account, state]));
+
 const personsIn = async (engine: Engine) => (await engine.rows()).identities.map(({ account }) => account);
 
 const both = [browserClass, mirrorClass] as const;
@@ -78,6 +80,35 @@ describe("the deletion of the data of an account", () => {
       deleted: "erased",
       left: [[], [], []],
     });
+  });
+
+  test("shows the account as deleting while all its data goes, and leaves the list with the end", async () => {
+    const root = scratch("data-shown");
+    const listing = gate();
+    const engine = await started(root, { table: Effect.as(listing.wait, []) });
+    const [a, b] = [await connect(root, engine, "alice"), await connect(root, engine, "bob")];
+    await engine.disconnect(a);
+    const before = await shownIn(engine);
+    const deleting = engine.erase(a, both);
+    await listing.reached;
+    const during = await shownIn(engine);
+    listing.open();
+    const { _tag } = await deleting;
+    expect({ before, during, _tag, after: await shownIn(engine) }).toEqual({ before: { [a]: "disconnected", [b]: "active" }, during: { [a]: "deleting", [b]: "active" }, _tag: "Done", after: { [a]: "erased", [b]: "active" } });
+  });
+
+  test("shows the account as disconnected while only one part of its data goes", async () => {
+    const root = scratch("data-shown-part");
+    const listing = gate();
+    const engine = await started(root, { table: Effect.as(listing.wait, []) });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    const deleting = engine.erase(a, [browserClass]);
+    await listing.reached;
+    const during = await shownIn(engine);
+    listing.open();
+    await deleting;
+    expect({ during, after: await shownIn(engine) }).toEqual({ during: { [a]: "disconnected" }, after: { [a]: "disconnected" } });
   });
 
   test("closes the account for good with its last class: its person is forgotten, a repeated deletion is refused, and the same person gets a new account", async () => {

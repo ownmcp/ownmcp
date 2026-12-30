@@ -5,10 +5,12 @@ import path from "node:path";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { type Account, type AccountEvent, firstConnection, next, type Step } from "@ownmcp.dev/core/account";
 import { said, traceOf } from "@ownmcp.dev/core/log";
-import type { AccountIdentity } from "@ownmcp.dev/mirror/fence";
+import { mirrorClass } from "@ownmcp.dev/mirror/erase";
+import type { AccountIdentity, Erasure } from "@ownmcp.dev/mirror/fence";
 import { nodeHost } from "@ownmcp.dev/mirror/storage";
 import { fullOf } from "@ownmcp.dev/mirror/storage-authority";
 import { Effect, Layer, Option, Result, Stream, SubscriptionRef } from "effect";
+import { browserClass } from "./account-erasers.ts";
 import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Recorded, type Registered, stateOf, type Unsaved } from "./accounts.ts";
 import { mirrorLayout, registryFile } from "./mirror-layout.ts";
 import { FenceStore } from "./platform.ts";
@@ -280,9 +282,12 @@ const enrolledIn = (rows: ReadonlyArray<Registered>, identities: ReadonlyArray<A
     return [{ account, integration, connection: held.connection, paused: held._tag === "Paused", bindings: identity?.bindings ?? [], folder: identity?.folder }];
   });
 
-const knownIn = ({ account, integration, number, placement, held }: Registered, identities: ReadonlyArray<AccountIdentity>): Recorded => {
+const takesAll = ({ selection }: Erasure) => [browserClass, mirrorClass].every((name) => selection.includes(name));
+
+const knownIn = ({ account, integration, number, placement, held }: Registered, identities: ReadonlyArray<AccountIdentity>, pending: ReadonlyArray<Erasure>): Recorded => {
   const label = identities.find((known) => known.account === account)?.label ?? "";
-  return { account, integration, number, placement, state: stateOf(held), ...(label === "" ? {} : { label }) };
+  const isDeleting = held?._tag === "Disconnected" && pending.some((erasure) => erasure.account === account && takesAll(erasure));
+  return { account, integration, number, placement, state: isDeleting ? "deleting" : stateOf(held), ...(label === "" ? {} : { label }) };
 };
 
 export const layerRegistered = Layer.effect(AccountSource)(
@@ -290,10 +295,11 @@ export const layerRegistered = Layer.effect(AccountSource)(
     const { known, changes } = yield* AccountRegistry;
     const fence = yield* FenceStore;
     const identities = Effect.orElseSucceed(fence.use((held) => held.identities), () => []);
+    const pending = Effect.orElseSucceed(fence.use((held) => held.pending), () => []);
     const enrolled = (rows: ReadonlyArray<Registered>) => Effect.map(identities, (held) => enrolledIn(rows, held));
     return AccountSource.of({
       device: "",
-      known: Effect.flatMap(known, (rows) => Effect.map(identities, (named) => rows.map((row) => knownIn(row, named)))),
+      known: Effect.flatMap(known, (rows) => Effect.map(Effect.all([identities, pending]), ([named, open]) => rows.map((row) => knownIn(row, named, open)))),
       current: Effect.flatMap(Effect.orElseSucceed(known, () => []), enrolled),
       changes: Stream.changes(Stream.mapEffect(changes, enrolled)),
     });
