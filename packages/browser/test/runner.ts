@@ -77,7 +77,8 @@ describe("an author action in Chrome", () => {
               receipts,
               value,
               shorter,
-              kept: kept.map((list) => [list[0]?.kind, pathsIn(list, site.origin), list.at(-1)?.kind]),
+              kept: kept.map((list) => [list[1]?.kind, pathsIn(list, site.origin), list.at(-2)?.kind]),
+              framed: kept.map((list) => [list[0]?.detail, list.at(-1)?.detail]),
               counts: yield* Effect.forEach(["saved", "noted", "pressed"] as const, (counter) => Effect.map(site.count(counter), ({ effects }) => effects)),
               address: yield* page.evaluate("location.pathname"),
             };
@@ -99,6 +100,7 @@ describe("an author action in Chrome", () => {
       ["navigate", expect.arrayContaining(["/next"]), "observed"],
       ["wait", [], "observed"],
     ]);
+    expect(seen.framed).toEqual(seen.receipts.map(({ dispatch, outcome }) => [{ browser: "ownChrome" }, { dispatch, outcome }]));
     expect([seen.value, seen.shorter, seen.counts, seen.address]).toEqual(["grüße 你好", "grüße 你", [3, 2, 1], "/next"]);
     expect(seen.receipts[0]?.capture.holds).toMatchObject({ hops: 1, candidates: [{ reference: 1, method: "POST", path: "/controls/saved" }] });
     expect(seen.receipts[5]?.structure?.elements).toEqual(expect.arrayContaining([expect.objectContaining({ role: "button", name: "Save" }), expect.objectContaining({ role: "textbox", name: "Note" }), expect.objectContaining({ role: "link", name: "Next" })]));
@@ -181,7 +183,7 @@ describe("an author action in Chrome", () => {
     ]);
   });
 
-  test("clicks once when the recording is lost after the click and the reply is dropped, also with the store offline, after later actions and after a restart", async () => {
+  test("clicks once when a full disk cuts the recording after the click and the reply is dropped, also with the store offline, after later actions and after a restart", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const { desk, effects, tab, browser } = yield* at();
@@ -211,8 +213,8 @@ describe("an author action in Chrome", () => {
         return { ...before, ids: new Set([...before.ids, restarted.id]).size, restarted: brief(restarted), count: yield* effects };
       }),
     );
-    const lost = ["delivered", "sent", "lost"];
-    expect([seen.told, seen.restarted, seen.ids, seen.count]).toEqual([[lost, ["CaptureUnavailable", "not-started"], lost, works, lost], lost, 1, 1]);
+    const cut = ["delivered", "sent", "pending"];
+    expect([seen.told, seen.restarted, seen.ids, seen.count]).toEqual([[cut, ["CaptureUnavailable", "not-started"], cut, works, cut], cut, 1, 1]);
   });
 
   test("clicks once for two calls at once with one predecessor, equal and different, while the first is held", async () => {
@@ -748,6 +750,55 @@ describe("an author action in Chrome", () => {
     );
     const refused = ["notSent", "not-started", "complete", "OriginDenied"];
     expect(seen).toEqual({ answers: [refused, refused, refused, [...works, undefined], ["OutcomeUnknown", "unknown", "complete", undefined]], noted: 0, foreign: "" });
+  });
+
+  test("types a password nowhere, also not where a page shows it, hands its focus on or changes the field, and types beside it", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { browser, page, tab, desk } = yield* at();
+        const fields = `<input id="plain" type="PassWord"><input id="shown" autocomplete="Current-Password webauthn"><input id="fresh" autocomplete="section-a new-password"><input id="near" autocomplete="username"><input id="hands"><input id="turns"><input id="inward"><div id="closed"></div>`;
+        yield* page.evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(fields)}); window.at = (id) => document.querySelector("#" + id); window.inner = at("closed").attachShadow({ mode: "closed" }); inner.innerHTML = '<input type="password">'; at("hands").onfocus = () => at("plain").focus(); at("turns").onfocus = () => void (at("turns").type = "password"); at("inward").onfocus = () => inner.querySelector("input").focus(); 1`);
+        const values = page.evaluate(`JSON.stringify([...["plain", "shown", "fresh", "near", "hands", "turns", "inward"].map((id) => at(id).value), inner.querySelector("input").value])`);
+        const moves: Tab = {
+          ...tab,
+          generation: {
+            ...browser,
+            call: (method, params, sessionId, within) =>
+              String(Reflect.get(params ?? {}, "functionDeclaration")).startsWith("function paintedInPage") ? Effect.tap(browser.call(method, params, sessionId, within), () => Effect.orDie(page.evaluate(`at("plain").focus(); 1`))) : browser.call(method, params, sessionId, within),
+          },
+        };
+        return yield* desk(({ act, runner, session: own }) =>
+          Effect.gen(function* () {
+            const typing = (after: string, id: string) => ({ action: "type", after, target: { selector: `#${id}` }, text: "x" }) as const;
+            const refused = yield* Effect.forEach(["plain", "shown", "fresh"], (id) => told(act(typing(own, id))));
+            for (const focus of [`at("plain")`, `at("shown")`, `inner.querySelector("input")`]) {
+              yield* page.evaluate(`${focus}.focus(); 1`);
+              refused.push(yield* told(act({ action: "press", after: own, key: "Space" })));
+            }
+            const answers: Array<unknown> = [];
+            let after = own;
+            const answered = (acting: ReturnType<typeof act>) =>
+              Effect.map(told(acting), (answer) => {
+                if ("id" in answer) after = answer.id;
+                answers.push([...brief(answer), "cause" in answer ? answer.cause?._tag : undefined, answer.next.kind]);
+              });
+            const hadFocus = yield* page.evaluate("document.hasFocus()");
+            for (const id of ["hands", "near", "turns", "inward"]) yield* answered(act(typing(after, id)));
+            yield* page.evaluate(`at("near").focus(); 1`);
+            yield* answered(runner({ tab: moves })({ action: "press", after, key: "Space" }));
+            yield* answered(act({ action: "press", after, key: "Tab" }));
+            return { refused: refused.map(brief), hadFocus, answers, values: yield* values };
+          }),
+        );
+      }),
+    );
+    const unknown = ["OutcomeUnknown", "unknown", "complete", "PasswordField", "ask_the_user"];
+    expect(seen).toEqual({
+      refused: Array.from({ length: 6 }, () => ["PasswordField", "not-started"]),
+      hadFocus: false,
+      answers: [unknown, [...works, undefined, "continue"], unknown, unknown, ["notSent", "not-started", "complete", "PasswordField", "ask_the_user"], [...works, undefined, "continue"]],
+      values: JSON.stringify(["", "", "", "x", "", "", "", ""]),
+    });
   });
 
   test.each([
