@@ -5,7 +5,7 @@ import { processTable } from "@ownmcp.dev/browser/processes";
 import { accountLayout, type ProcessTable } from "@ownmcp.dev/browser/profile";
 import type { AccountFiles, ClassResult, FilesChoice, FilesHeld } from "@ownmcp.dev/contracts/account-data";
 import type { Captures } from "@ownmcp.dev/mirror/capture";
-import { type CredentialRef, type Credentials, removedWith } from "@ownmcp.dev/mirror/credential";
+import { type CredentialRef, Credentials, removedWith } from "@ownmcp.dev/mirror/credential";
 import { type ClassEraser, ClassErasers, ClassHeld, type ClassOutcome, heldBy, makeEraser, mirrorClass } from "@ownmcp.dev/mirror/erase";
 import type { Fence } from "@ownmcp.dev/mirror/fence";
 import { StoreLocked } from "@ownmcp.dev/mirror/gate";
@@ -14,7 +14,10 @@ import { nodeHost } from "@ownmcp.dev/mirror/storage";
 import { setAsideIn } from "@ownmcp.dev/mirror/store";
 import { Context, Effect, Option, Result } from "effect";
 import type { AccountRegistry } from "./accounts.ts";
+import { sessionEraser } from "./bridge/session-store.ts";
+import { Bridges } from "./bridge/stops.ts";
 import { removed } from "./browser-folder.ts";
+import type { JournalServices } from "./daemon.ts";
 import type { Files, FilesHeld as HeldInStore, Survey } from "./files/store.ts";
 import { journalFile, mirrorLayout, settingsFile } from "./mirror-layout.ts";
 import { isDisconnected } from "./publication-rule.ts";
@@ -53,6 +56,16 @@ const browserEraser = (installation: string, fence: Fence, table: ProcessTable):
     present: ({ account }) => Effect.map(present(account), ({ length }) => length > 0),
   };
 };
+
+const signInEraser = (browser: ClassEraser, session: Pick<ClassEraser, "erase" | "present">, isOfBridge: (account: string) => Effect.Effect<boolean>): ClassEraser => ({
+  name: browser.name,
+  erase: (scope) =>
+    Effect.gen(function* () {
+      const results = [yield* Effect.result(browser.erase(scope)), ...((yield* isOfBridge(scope.account)) ? [yield* Effect.result(session.erase(scope))] : [])];
+      return (yield* Effect.fromResult(Result.all(results))).reduce((sum, count) => sum + count, 0);
+    }),
+  present: (scope) => Effect.flatMap(browser.present(scope), (isPresent) => (isPresent ? Effect.succeed(true) : Effect.flatMap(isOfBridge(scope.account), (hasSession) => (hasSession ? session.present(scope) : Effect.succeed(false))))),
+});
 
 const captureEraser = (fence: Fence, captures: Captures): ClassEraser => {
   const ownerOf = (account: string) => ({ _tag: "Account", account }) as const;
@@ -122,13 +135,18 @@ export const deletionsAt = (installation: string) =>
     const setAside = () => [...new Set([journalFile(installation), settingsFile(installation)].map((file) => path.dirname(file)))].flatMap(setAsideIn);
     const table = yield* EraserTable;
     const added = yield* ClassErasers;
-    return (handles: Handles, fence: Fence, credentials: Credentials["Service"], registry: Pick<AccountRegistry, "apply" | "known">, captures: Captures, files: FilesOfAccounts) => {
+    const { versions } = yield* Bridges;
+    return (handles: Handles, fence: Fence, services: Context.Context<JournalServices>, registry: Pick<AccountRegistry, "apply" | "known">, captures: Captures, files: FilesOfAccounts) => {
+      const credentials = Context.get(services, Credentials);
+      const isOfBridge = (account: string) =>
+        Effect.match(registry.known, { onFailure: () => true, onSuccess: (rows) => rows.some((row) => row.account === account && versions.some(({ id }) => id === row.integration)) });
+      const signIns = signInEraser(browserEraser(installation, fence, table), sessionEraser({ directoryOf, fileOf }, fence, services), isOfBridge);
       const removeCredential = (ref: CredentialRef) =>
         Effect.flatMap(credentials.keyring, (keyring) => (keyring._tag === "Ready" ? removedWith(credentials)(ref) : Effect.fail(new StoreLocked({ cause: keyring.cause }))));
       const besides = (account: string) =>
         Effect.match(registry.known, { onFailure: () => () => [], onSuccess: (rows) => (rows.every((row) => row.account === account || row.held?._tag === "Erased") ? setAside : () => []) });
       const eraserOver = (pending: Fence["pending"]) =>
-        makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, besides, classes: [browserEraser(installation, fence, table), captureEraser(fence, captures), ...files.classes, ...added] });
+        makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, besides, classes: [signIns, captureEraser(fence, captures), ...files.classes, ...added] });
       const pendingOf = (account: string) => Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
       const { erase, left, names } = eraserOver(fence.pending);
       const everyClass = (requested: ReadonlyArray<string>) => names.filter((name) => name !== keptClass || !requested.includes(fileClass));
