@@ -6,15 +6,21 @@ import { keyFor, ready, unavailable } from "@ownmcp.dev/mirror/credential";
 import { mirrorClass } from "@ownmcp.dev/mirror/erase";
 import { mirrorMigrations } from "@ownmcp.dev/mirror/mirror";
 import { open } from "@ownmcp.dev/mirror/store";
-import { Duration, Effect } from "effect";
+import { Duration, Effect, Layer } from "effect";
 import type { SqlClient } from "effect/sql";
-import { childProgram, savedAt } from "../../test/bridge/saved.ts";
+import { savedSession } from "../../../../fixtures/chat/bridge.ts";
+import { startService } from "../../../../fixtures/chat/service.ts";
+import { pooled } from "../../test/bridge/pooled.ts";
+import { childProgram, disconnectProgram, savedAt, twoFormats } from "../../test/bridge/saved.ts";
 import { scratch } from "../../test/harness.ts";
 import { fileCredentials, keyFile, markerIn, servicesAt } from "../../test/mirror-start.ts";
-import { integration } from "../../test/platform-engine.ts";
+import { settled } from "../../test/bridge/worker.ts";
+import { integration, scriptedLease } from "../../test/platform-engine.ts";
 import { connect, type Engine, engineAt, markerBody, type Seams } from "../../test/saved-accounts.ts";
 import { browserClass, captureClass } from "../account-erasers.ts";
+import { AccountLease } from "../dispatch.ts";
 import { mirrorLayout } from "../mirror-layout.ts";
+import { savedKeeper } from "./session-store.ts";
 import { bridgeStops } from "./stops.ts";
 
 const generation = "g1";
@@ -142,3 +148,102 @@ describe("the deletion of the sign-in of an account of a bridge", () => {
     expect({ output, errors, between, rows: await rowsIn(root, "a"), message: await messageIn(root, "a") }).toEqual({ output: "", errors: "", between: 3, rows: 0, message: markerBody("a") });
   }, 60_000);
 });
+
+type Leaving = Pick<AccountLease["Service"], "rest" | "retire">;
+
+const started = async (root: string, leaving: Partial<Leaving> = {}, seams: Seams = {}) => {
+  const { lease } = scriptedLease(() => Effect.die(new Error("No account of this test calls its site.")));
+  const engine = await engineAt(root, { bridges, retry: Duration.millis(20), lease: Layer.succeed(AccountLease)({ ...lease, ...leaving }), ...seams });
+  onTestFinished(engine.close);
+  return engine;
+};
+
+const handlesOf = async (engine: Engine) => {
+  const state = await engine.mirror();
+  if (state._tag !== "Started") throw new Error(`The mirror is ${state._tag}.`);
+  return state.handles;
+};
+
+describe("a disconnect of an account of a bridge", () => {
+  test("deletes its session once its worker has ended, sends nothing to the service, and leaves the other account alone", async () => {
+    const root = scratch("session-disconnect");
+    let retire: Leaving["retire"] = () => Effect.void;
+    const engine = await started(root, { retire: (account) => retire(account) });
+    const [a, b] = [await connect(root, engine, "alice"), await connect(root, engine, "bob")];
+    const { borrow } = await handlesOf(engine);
+    const keeper = savedKeeper({ borrow, account: a, formats: twoFormats });
+    await engine.run(keeper.save({ set: savedSession({ token: "token-1", person: "person-1" }), remove: [] }, () => true));
+    await signedIn(root, b);
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const service = yield* startService({ token: "token-1" });
+          const { pool, use, pids } = yield* Effect.promise(() => pooled({}, (plan) => ({ ...plan, keeper }), { bridge: "chat", service: new URL(service.reach(new URL("https://chat.invented.example/"))).host }));
+          retire = pool.retire;
+          yield* use(a, () => Effect.void);
+          yield* Effect.promise(() => settled(() => service.open() === 1));
+          const before = { rows: yield* Effect.promise(() => rowsIn(root, a)), calls: service.calls(), open: service.open() };
+          yield* Effect.promise(() => engine.disconnect(a));
+          const left = yield* Effect.promise(() => rowsIn(root, a));
+          const isClosed = yield* Effect.promise(() => settled(() => service.open() === 0));
+          yield* Effect.promise(() => engine.close());
+          const next = yield* Effect.promise(() => started(root));
+          return { before: { rows: before.rows, open: before.open }, left, starts: pids().length, isClosed, requests: service.calls() - before.calls, rows: yield* Effect.promise(() => Promise.all([rowsIn(root, a), rowsIn(root, b)])), states: yield* Effect.promise(() => Promise.all([stateIn(next, a), stateIn(next, b)])), message: yield* Effect.promise(() => messageIn(root, a)) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ before: { rows: 3, open: 1 }, left: 0, starts: 1, isClosed: true, requests: 0, rows: [0, 3], states: ["Disconnected", "Active"], message: markerBody(a) });
+  }, 60_000);
+
+  test("deletes also what its worker saved last", async () => {
+    const root = scratch("session-last-save");
+    const engine = await started(root, { retire: (account) => Effect.promise(() => signedIn(root, account)) });
+    const account = await connect(root, engine, "alice");
+    await engine.disconnect(account);
+    expect({ rows: await rowsIn(root, account), state: await stateIn(engine, account) }).toEqual({ rows: 0, state: "Disconnected" });
+  }, 30_000);
+
+  test("that a kill cut short after the end of its worker deletes the session at the next start", async () => {
+    const root = scratch("session-disconnect-kill");
+    const first = await started(root);
+    const account = await connect(root, first, "alice");
+    await signedIn(root, account);
+    await first.close();
+    const child = Bun.spawn([process.execPath, "--no-install", disconnectProgram, root, account], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [output, errors] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
+    const between = await rowsIn(root, account);
+    const next = await started(root);
+    expect({ output, errors, between, rows: await rowsIn(root, account), state: await stateIn(next, account), message: await messageIn(root, account) }).toEqual({ output: "ended\n", errors: "", between: 3, rows: 0, state: "Disconnected", message: markerBody(account) });
+  }, 60_000);
+
+  test.each(["in the same run", "at the next start"])("behind a locked key store fails, and deletes the session %s once it is unlocked", async (when) => {
+    const root = scratch("session-disconnect-locked");
+    let isLocked = false;
+    const credentials = fileCredentials(root);
+    const locked = unavailable("ItemLocked");
+    const fixture = { credentials: { ...credentials, lookup: (ref: Parameters<typeof credentials.lookup>[0]) => Effect.suspend(() => (isLocked ? Effect.succeed(locked) : credentials.lookup(ref))), keyring: Effect.sync(() => (isLocked ? locked : ready)) } };
+    const engine = await started(root, {}, { fixture });
+    const account = await connect(root, engine, "alice");
+    await signedIn(root, account);
+    isLocked = true;
+    const answer = await engine.run(Effect.match(engine.turns.disconnect(account), { onSuccess: () => "disconnected", onFailure: (error) => error }));
+    const during = { rows: await rowsIn(root, account), state: await stateIn(engine, account) };
+    if (when === "at the next start") await engine.close();
+    isLocked = false;
+    if (when === "at the next start") await started(root, {}, { retry: Duration.minutes(1) });
+    const isGone = when === "at the next start" ? (await rowsIn(root, account)) === 0 : await until(async () => (await rowsIn(root, account)) === 0);
+    expect({ answer, during, isGone }).toEqual({ answer: { _tag: "StoreLocked", keyringLocked: true }, during: { rows: 3, state: "Disconnected" }, isGone: true });
+  }, 60_000);
+});
+
+test("a pause of an account of a bridge keeps its session", async () => {
+  const root = scratch("session-pause");
+  let rested = 0;
+  const engine = await started(root, { rest: () => Effect.sync(() => void (rested += 1)) });
+  const account = await connect(root, engine, "alice");
+  await signedIn(root, account);
+  await engine.run(engine.turns.pause(account));
+  await settled(() => rested === 1);
+  await Bun.sleep(200);
+  expect({ rested, rows: await rowsIn(root, account), state: await stateIn(engine, account) }).toEqual({ rested: 1, rows: 3, state: "Paused" });
+}, 30_000);
