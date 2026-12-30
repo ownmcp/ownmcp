@@ -171,8 +171,11 @@ fn main() {
     if mode == "slow" {
         std::thread::sleep(Duration::from_secs(1));
     }
-    if mode != "unready" {
-        say(&format!("ready {}", state.join("engine.sock").display()));
+    let ready = format!("ready {}", state.join("engine.sock").display());
+    match mode.as_str() {
+        "unready" => {}
+        "asking" => say(&format!("{ready}\n{REQUEST}")),
+        _ => say(&ready),
     }
     match mode.as_str() {
         "crash" => std::process::exit(3),
@@ -192,10 +195,6 @@ fn main() {
             pong_forever();
         }
         "silent" => serve(&state, false),
-        "asking" => {
-            say(REQUEST);
-            serve(&state, true);
-        }
         "cut" => cut(&state),
         #[cfg(unix)]
         "wanderer" => {

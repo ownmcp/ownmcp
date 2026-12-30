@@ -168,11 +168,15 @@ mod tests {
         let start = Instant::now();
         let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after);
         heartbeat.ready(start);
-        let halves: Vec<Beat> = (0..=30).map(|half| heartbeat.beat(start + Duration::from_millis(500) * half)).collect();
+        let halves: Vec<Beat> = (0..30)
+            .map(|half| half * 500)
+            .chain([14_999, 15_000])
+            .map(|millis| heartbeat.beat(start + Duration::from_millis(millis)))
+            .collect();
         let expected: Vec<Beat> = std::iter::repeat_with(|| [Beat::Ping, Beat::Quiet])
             .take(15)
             .flatten()
-            .chain([Beat::Hung])
+            .chain([Beat::Quiet, Beat::Hung])
             .collect();
         assert_eq!(halves, expected);
     }
@@ -182,6 +186,7 @@ mod tests {
         let start = Instant::now();
         let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after);
         heartbeat.answer(at(start, 1));
+        beats(&mut heartbeat, start, 2..=17);
         let starting = heartbeat.beat(at(start, 18));
         heartbeat.ready(at(start, 18));
         assert_eq!((starting, beats(&mut heartbeat, start, 19..=33)), (Beat::Ping, pings_then_hung(14)));
