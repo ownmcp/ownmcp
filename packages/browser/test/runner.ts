@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { BunServices } from "@effect/platform-bun";
 import type { AuthorInput, AuthorTarget } from "@ownmcp.dev/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
-import { Deferred, Effect, Fiber, Layer, Option, Result } from "effect";
+import { Context, Deferred, Duration, Effect, Fiber, Layer, ManagedRuntime, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
@@ -17,11 +18,45 @@ import { echo, largeNames, largePageNames, largePages, larges } from "./large.ts
 
 printSamplesAtTheEnd();
 
+class SharedChrome extends Context.Service<SharedChrome, { readonly browser: Generation; readonly keptOpen: string }>()("@ownmcp.dev/browser/test/SharedChrome") {}
+
+const Created = Schema.decodeUnknownEffect(Schema.Struct({ targetId: Schema.String }));
+
+const Targets = Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String })) }));
+
+const sharedChrome = ManagedRuntime.make(
+  Layer.effect(SharedChrome)(
+    Effect.gen(function* () {
+      const browser = yield* started(yield* data);
+      const { targetId } = yield* Effect.flatMap(browser.call("Target.createTarget", { url: "about:blank" }), Created);
+      return { browser, keptOpen: targetId };
+    }),
+  ).pipe(Layer.provide(BunServices.layer)),
+);
+
+afterAll(() => sharedChrome.dispose(), Duration.toMillis(Duration.minutes(1)));
+
+const shared = Effect.gen(function* () {
+  const { browser, keptOpen } = yield* Effect.promise(() => sharedChrome.runPromise(SharedChrome));
+  yield* Effect.addFinalizer(() =>
+    Effect.orDie(
+      Effect.gen(function* () {
+        const { targetInfos } = yield* Effect.flatMap(browser.call("Target.getTargets"), Targets);
+        yield* Effect.forEach(targetInfos, ({ targetId, type }) => (type === "page" && targetId !== keptOpen ? browser.call("Target.closeTarget", { targetId }) : Effect.void), { discard: true });
+      }),
+    ),
+  );
+  return browser;
+});
+
+const fresh = Effect.flatMap(data, (directory) => started(directory));
+
 type Page = Effect.Success<ReturnType<typeof opened>>;
 
-const shownAt = (browser: Generation, origin: string, address: string) =>
+const shownAt = (browser: Generation, origin: string, address: string, isActivated: boolean) =>
   Effect.gen(function* () {
     const page = yield* opened(browser, origin);
+    if (isActivated) yield* browser.call("Target.activateTarget", { targetId: page.targetId });
     yield* page.evaluate(`location.href = ${JSON.stringify(address)}`);
     yield* page.until(`location.href === ${JSON.stringify(new URL(address, origin).href)} && document.readyState === "complete"`);
     yield* page.evaluate(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
@@ -30,12 +65,12 @@ const shownAt = (browser: Generation, origin: string, address: string) =>
 
 const tabOf = (browser: Generation, page: Page, origin: string): Tab => ({ generation: browser, current: Effect.succeed(Option.some(browser)), target: page.targetId, origin });
 
-const at = (address = "/controls") =>
+const at = (address = "/controls", chrome: typeof shared | typeof fresh = shared) =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
     const root = yield* data;
-    const browser = yield* started(yield* data);
-    const page = yield* shownAt(browser, site.origin, address);
+    const browser = yield* chrome;
+    const page = yield* shownAt(browser, site.origin, address, chrome === shared);
     const tab = tabOf(browser, page, site.origin);
     const desk = <A, E, R>(use: (post: Post & { readonly act: ReturnType<Post["runner"]> }) => Effect.Effect<A, E, R>, options: Partial<Desk> = {}, own?: string, on: Tab = tab) => seated(on, { root, ...options }, (post) => use({ ...post, act: post.runner() }), own);
     const effects = Effect.map(site.count("saved"), ({ effects: count }) => count);
@@ -825,7 +860,7 @@ describe("an author action in Chrome", () => {
   test("types a password nowhere, also not where a page shows it, hands its focus on or changes the field, and types beside it", async () => {
     const seen = await run(
       Effect.gen(function* () {
-        const { browser, page, tab, desk } = yield* at();
+        const { browser, page, tab, desk } = yield* at("/controls", fresh);
         const fields = `<input id="plain" type="PassWord"><input id="shown" autocomplete="Current-Password webauthn"><input id="fresh" autocomplete="section-a new-password"><input id="near" autocomplete="username"><input id="hands"><input id="turns"><input id="inward"><div id="closed"></div>`;
         yield* page.evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(fields)}); window.at = (id) => document.querySelector("#" + id); window.inner = at("closed").attachShadow({ mode: "closed" }); inner.innerHTML = '<input type="password">'; at("hands").onfocus = () => at("plain").focus(); at("turns").onfocus = () => void (at("turns").type = "password"); at("inward").onfocus = () => inner.querySelector("input").focus(); 1`);
         const values = page.evaluate(`JSON.stringify([...["plain", "shown", "fresh", "near", "hands", "turns", "inward"].map((id) => at(id).value), inner.querySelector("input").value])`);
