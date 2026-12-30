@@ -283,12 +283,12 @@ describe("a changing action", () => {
           });
         return Effect.gen(function* () {
           const { commands } = yield* ran(undefined);
-          const [begin, end] = [commands.lastIndexOf("Network.enable") + 1, commands.findLastIndex((method) => acting.has(method))];
+          const [begin, end] = [commands.lastIndexOf("Network.enable"), commands.findLastIndex((method) => acting.has(method))];
           return yield* Effect.forEach(Array.from({ length: end - begin + 1 }, (_, index) => begin + index), (index) => Effect.map(ran(index), (receipt) => ({ ...receipt, at: commands[index] ?? "", before: commands.slice(0, index + 1).filter((method) => acting.has(method)).length, index })));
         });
       }),
     );
-    expect(seen.length).toBeGreaterThan(2);
+    expect([seen.length > 3, seen[0]?.at]).toEqual([true, "Network.enable"]);
     for (const { at: during, before, commands, index, dispatch, outcome, cause } of seen) {
       const after = commands.slice(index + 1).filter((method) => acting.has(method)).length;
       expect([during, after, dispatch === "not-started"]).toEqual([during, before === 1 && acting.has(during) ? releases[name] : 0, before === 0]);

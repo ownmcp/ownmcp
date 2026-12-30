@@ -32,7 +32,7 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
     const events = yield* generation.events;
     yield* bound.call("Page.enable");
     yield* bound.call("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 });
-    yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
+    const earlier = yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
 
     const asked = new Set<string>();
     const addresses: Array<string> = [];
@@ -96,6 +96,8 @@ export const watch = ({ generation, origin }: Tab, bound: Bound) =>
             return;
         }
       });
+
+    yield* Effect.forEach(earlier.filter(({ skipped }) => skipped === true), see, { discard: true });
 
     const caughtUp = Effect.gen(function* () {
       const seen = yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
