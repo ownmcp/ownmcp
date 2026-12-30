@@ -47,7 +47,7 @@ const event = (method: string, params: object): Event => ({ method, params, sess
 
 const makePage = Effect.gen(function* () {
   const feed = yield* makeFeed();
-  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object> };
+  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object> };
   const during: { before: (method: string, index: number) => Effect.Effect<void, Refused>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
   const answered = (value: unknown) => Effect.succeed({ result: { value } });
@@ -64,7 +64,7 @@ const makePage = Effect.gen(function* () {
       case "findInPage":
         return answered(page.matches);
       case "fieldInPage":
-        return answered({ role: "textbox", isEditable: page.editable });
+        return answered({ role: "textbox", isEditable: page.editable, isPassword: page.password });
       case "pointInPage":
         return answered(page.top < 800 ? { x: 20, y: page.top + 10, left: 0, top: 0 } : "outside");
       case "scrollInPage":
@@ -836,6 +836,43 @@ describe("the binding of an action", () => {
     );
     const refused = ["notSent", "not-started", "complete", "OriginDenied"];
     expect(seen).toEqual({ answers: [refused, refused, ["OutcomeUnknown", "unknown", "complete"]], before: 0, sent: ["DOM.focus"] });
+  });
+
+  test("types into no password field and presses no space there, before its marker, and another field takes the same place", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.page.password = true;
+          const typed = yield* told(act(changing.type(own)));
+          browser.page.password = false;
+          browser.page.focus = "password";
+          const spaced = yield* told(act({ action: "press", after: own, key: "Space" }));
+          const before = browser.sent();
+          const entered = yield* told(act(changing.press(own)));
+          browser.page.focus = "own";
+          return { refused: [typed, spaced], before, works: [entered, yield* told(act(changing.type(idOf(entered))))].map(brief) };
+        }),
+      ),
+    );
+    const refused = { refused: { _tag: "PasswordField" }, dispatch: "not-started", next: { kind: "ask_the_user" } } as const;
+    expect(seen).toEqual({ refused: [refused, refused], before: 0, works: [["delivered", "sent", "complete"], ["delivered", "sent", "complete"]] });
+  });
+
+  test.each([
+    ["text", changing.type, "DOM.focus", ["OutcomeUnknown", "unknown", "complete", "PasswordField"], ["DOM.focus"]],
+    ["space", (after: string) => ({ action: "press", after, key: "Space" }) as const, "paintedInPage", ["notSent", "not-started", "complete", "PasswordField"], []],
+  ] as const)("keeps a %s back when the focus moves into a password field after its marker, and names that in its answer and its recording", async (_, input, moving, answer, commands) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, entries }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => Effect.sync(() => void (method === moving ? (browser.page.focus = "password") : undefined));
+          const first = yield* act(input(own));
+          return { first, sent: browser.calls.filter((method) => acting.has(method)), last: (yield* entries(first.capture.id)).at(-1)?.detail };
+        }),
+      ),
+    );
+    const { id, dispatch, outcome } = seen.first;
+    expect([brief(seen.first), seen.first.next, seen.sent, seen.last]).toEqual([answer, { kind: "ask_the_user", after: id }, commands, { dispatch, outcome, cause: { _tag: "PasswordField" } }]);
   });
 
   test("holds a key back until the page painted a frame", async () => {
