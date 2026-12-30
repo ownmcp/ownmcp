@@ -1,5 +1,4 @@
-import { isDeepStrictEqual } from "node:util";
-import { Effect, PubSub, Stream } from "effect";
+import { Effect, Equal, PubSub, Stream } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
 import type { Handles } from "./lifetime.ts";
 import type { Attribution, Verified } from "./mirror.ts";
@@ -168,7 +167,7 @@ const objectOf = (body: string): Readonly<Record<string, unknown>> | undefined =
 };
 
 const holds = (whole: Readonly<Record<string, unknown>>, part: Readonly<Record<string, unknown>>) =>
-  Object.entries(part).every(([name, value]) => Object.hasOwn(whole, name) && isDeepStrictEqual(whole[name], value));
+  Object.entries(part).every(([name, value]) => Object.hasOwn(whole, name) && Equal.equals(whole[name], value));
 
 type Outcome = "replaced" | "filled" | "same" | "older" | "contradicted";
 
