@@ -12,7 +12,7 @@ The contract is a draft until the first release with a bridge.
 | --- | --- |
 | `capabilities` | The content of `capabilities.json`. A misspelled or unknown field is refused. |
 | `signIn` | One sign-in, from the first step to the proven identity of the account. |
-| `connect` | One open connection of one account, with its events and its operations. It ends with its scope. |
+| `connect` | One open connection of one account, with its events and its operations. It ends with its scope, and each operation under way ends with it. |
 | `checkSite` | Only for software that many organisations run themselves: it says whether an address belongs to that software. |
 | `state` | Only for a bridge whose `capabilities.json` names migrations: it changes a saved session to a newer format. |
 
@@ -21,6 +21,8 @@ The engine starts one worker for each account. The worker gets a `Host`. A bridg
 A bridge keeps in its private folder only what it can make again from its session. The folder has no format number, and the engine changes nothing in it.
 
 `connect` also gets the last checkpoint that the engine saved for each scope, and goes on from there. The list is empty for a new account.
+
+After the end of a connection the bridge calls the provider no more, except for a renewal that is under way. A read or a download under way fails with a `BridgeFailure`.
 
 The names follow `effect/chat` where both mean the same. `Mention`, `ReplyTo`, `Attachment` and `ChatError` are the ones of `effect/chat`, and the package exports them.
 
@@ -122,6 +124,7 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - A bridge sends once. It turns off the retries of its library.
 - `DeleteRequest` has the author of the message as far as OwnMCP knows it, because a provider can ask for it. Both fields are null if OwnMCP does not know it.
 - `Submitted` says that the provider took the write. Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient. With `upTo` the state holds for all earlier messages of the thread too.
+- A write ends with its connection. One that has not left answers `Rejected` with `Transport` and `retry: "retry"`, and one that may have left answers `Unknown`.
 - A bridge links a message to a write by an id, never by equal text, author or time.
 
 ### Look up a post
@@ -169,9 +172,21 @@ The bytes of a file move as a stream in both directions, so neither side holds a
 - `transact` reads the named keys and calls `merge` with them. `merge` returns the changes at once, without waiting for anything. The engine can call it again if another write came first.
 - A change to a key that is not in `reads` fails with `KeyUnread`.
 - A worker that is no longer the current one gets `WriterRetired`.
-- A bridge that renews a token saves a mark before the request, and the new token together with the removed mark after it. If it finds a mark at its start, it checks the saved session first and does not repeat the renewal. In a running connection it asks for no renewal either while the mark is there. If the provider accepts that session, the bridge removes the mark, and a later renewal is a new one. If the provider refuses it, the bridge reports `signed_out`. If the provider gives no answer or a server error, the mark stays, and the bridge checks again later without a renewal.
+- The engine opens the store before it calls `connect`, so a locked key store starts no connection.
 
 Only the person deletes the data of an account. `remove` reaches the keys of the session, and no operation of this contract reaches the data that OwnMCP keeps. If an event says that the person deleted a message or a chat on the platform, OwnMCP follows it.
+
+### Renew a token
+
+- A bridge that renews a token saves a mark before the request, and the new token together with the removed mark after it. If it finds a mark at its start, it checks the saved session first and does not repeat the renewal. In a running connection it asks for no renewal either while the mark is there. If the provider accepts that session, the bridge removes the mark, and a later renewal is a new one. If the provider refuses it, the bridge reports `signed_out`. If the provider gives no answer or a server error, the mark stays, and the bridge checks again later without a renewal.
+- All calls with an old token share one renewal. Once the request has left, neither the end of the connection nor the interruption of a call ends it.
+- After the mark is saved, the bridge looks once more whether the end of the connection has begun. If it has, the bridge removes the mark and sends no request.
+- The request has a limit of 30 seconds. Once the connection ends, the bridge waits at most 3 seconds more for the answer. An answer that has arrived in this time is saved, also if the save ends later. The engine ends the worker 5 seconds after the end began. A save that still runs then is lost, and the mark stays. Without an answer the mark stays too.
+- The engine ends a connection in one of two ways. When it stops, pauses or updates, the bridge can still save until the connection has ended. When the person disconnects the account, the store refuses every save from then on, and a renewal under way is lost.
+- A renewal whose request reaches the provider only after a restart can end the old token after the bridge has removed the mark. The next call then asks for a second renewal with that token. If the provider refuses it, the bridge reports `signed_out` and renews nothing more.
+- The bridge can send a refused read once more with the new token. It sends a refused write once more only if its provider checks the token before it takes the write, or drops a repeated id. If the provider only drops a repeated id, a 401 proves nothing: the answer is `Unknown`, unless the second send is accepted. A provider that does neither gets no second send, and the answer is `Unknown` too. This holds for `post`, `edit`, `delete` and each write of `operations`.
+- A write follows no redirect: the bridge sends it with `redirect: "manual"`, and an answer with a status from 300 to 399 is `Unknown`. The provider may have taken the write before it redirects, and a 401 from the next address says nothing about that.
+- If the provider refuses the saved session and no renewal can follow, the bridge reports `signed_out`. This holds for every call of a running connection: a read, a write, a part of an upload and a lookup.
 
 ## Network
 

@@ -14,7 +14,9 @@ import { MessageId, Position, RouteId } from "../packages/bridge-sdk/identity.ts
 import { type DeleteRequest, type WriteOutcome, WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { ceilings } from "../packages/core/dispatcher.ts";
 import { fileProbes } from "./bridge-conformance-files.ts";
+import { endProbes } from "./bridge-conformance-end.ts";
 import { lookupProbes } from "./bridge-conformance-lookup.ts";
+import { sessionProbes } from "./bridge-conformance-session.ts";
 import { casesFolder, conformance, contractFile, coverageProblems, generalCases, operationProblems, readContract, readSuites, resendWatch, runCase, sampleOf, type Suite, suiteReport } from "./bridge-conformance.ts";
 
 const contract = readContract(readFileSync(contractFile, "utf8"));
@@ -325,7 +327,7 @@ describe.concurrent("a wrong bridge fails", () => {
     });
     const one: Candidate = { ...ticking, without: ["renewal"], bridge: { ...ticking.bridge, capabilities: { ...declared, messaging: declared.messaging.filter(({ capability }) => capability === "messaging.read") } } };
     try {
-      expect((await probed(one, "Signal")).filter((problem) => /^the bridge called the service \d+ times after its end$/u.test(problem))).toHaveLength(1);
+      expect((await probed(one, "Signal")).filter((problem) => /^the bridge called the service \d+ times after its end began$/u.test(problem))).toHaveLength(1);
     } finally {
       for (const timer of timers) clearInterval(timer);
     }
@@ -341,7 +343,30 @@ describe.concurrent("a wrong bridge fails", () => {
         );
       },
     });
-    expect(await probed({ ...returning, without: ["renewal"] }, "Signal")).toEqual(["the bridge called the service 1 times after its end", "1 connections are open after the end of the bridge"]);
+    expect(await probed({ ...returning, without: ["renewal"] }, "Signal")).toEqual(["the bridge called the service 1 times after its end began", "1 connections are open after the end of the bridge"]);
+  });
+
+  test("if it calls the service as it ends", async () => {
+    const leaving = candidateWith({ connect: (host, checkpoints) => Effect.andThen(Effect.addFinalizer(() => Effect.promise(() => host.fetch("https://chat.invented.example/chat?id=logout"))), chatBridge.connect(host, checkpoints)) });
+    expect(await probed({ ...leaving, without: ["renewal"] }, "Signal")).toEqual(["the bridge called the service 1 times after its end began"]);
+  });
+
+  test("if its end takes 12 s during a renewal", async () => {
+    const slow = candidateWith({
+      connect: (host, checkpoints) => {
+        let isRenewing = false;
+        const fetch: typeof host.fetch = (address, options) => {
+          isRenewing ||= String(address).endsWith("/renew");
+          return host.fetch(address, options);
+        };
+        return Effect.andThen(
+          Effect.addFinalizer(() => Effect.sleep(isRenewing ? "12 seconds" : 0)),
+          chatBridge.connect({ ...host, fetch }, checkpoints),
+        );
+      },
+    });
+    const late = "an end during a renewal: the connection did not end within 10 s";
+    expect(await probed(slow, "Signal")).toEqual([late, late, late]);
   });
 
   test("if one of its connections stays open", async () => {
@@ -543,7 +568,10 @@ describe.concurrent("a right bridge passes", () => {
         "not declared: Signal, route web, case message-known-by-author-and-time: capabilities.json leaves out post",
         "not declared: Signal, route web, case state-for-each-recipient: capabilities.json leaves out post",
         "not declared: Every platform, route web, case message-linked-by-its-id: capabilities.json leaves out post",
-        ...[...fileProbes.filter(({ needs }) => needs === "post"), ...lookupProbes].map(({ name }) => `not declared: Every platform, route web, probe ${name}: capabilities.json leaves out post`),
+        ...[...fileProbes, ...lookupProbes, ...endProbes, ...sessionProbes].flatMap(({ name, needs }) => {
+          const missing = needs === "findPost" ? "post" : needs;
+          return missing === "post" || missing === "edit" || missing === "delete" ? [`not declared: Every platform, route web, probe ${name}: capabilities.json leaves out ${missing}`] : [];
+        }),
       ],
     });
   });
@@ -626,6 +654,7 @@ describe.concurrent("a right bridge passes", () => {
         ["probe stopped-renewal-and-a-server-error", "renewal"],
         ["probe stopped-renewal-and-no-answer", "renewal"],
         ["probe stopped-renewal-and-a-refused-session", "renewal"],
+        ...sessionProbes.map(({ name }) => [`probe ${name}`, "renewal"]),
       ].flatMap(([left, feature]) => ["linked", "web"].map((route) => `not declared: Every platform, route ${route}, ${left}: the candidate is without ${feature}`)).toSorted(),
       failures: 0,
     });
@@ -913,7 +942,7 @@ describe.concurrent("the invented bridge", () => {
         yield* engine.connect;
         yield* Queue.take(engine.events);
         yield* stage.play({ _tag: "TokenEnds", next: "token-2", answer: "held" });
-        yield* engine.disconnect;
+        yield* engine.stop;
         yield* stage.play({ _tag });
         yield* engine.connect;
         yield* Effect.sleep(Duration.millis(200));
