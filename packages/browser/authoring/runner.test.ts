@@ -1518,6 +1518,45 @@ describe("a tab between two calls", () => {
     );
     expect(seen).toEqual([true, ["observed", "sent", "complete"]]);
   });
+
+  test("lets a worker run that starts while its listening ends, before it leaves the page", async () => {
+    const steps: Array<string> = [];
+    await run(
+      Effect.gen(function* () {
+        const browser = yield* makePage;
+        const notes = (step: string, then: Effect.Effect<void> = Effect.void) => Effect.as(Effect.andThen(Effect.sync(() => void steps.push(step)), then), {});
+        yield* seated(browser.tab, { root: place() }, ({ runner }) =>
+          Effect.andThen(
+            runner(),
+            Effect.sync(() => {
+              browser.replies.set("Target.setAutoAttach s", notes("starts", browser.publish([joining("of a worker", "worker")])));
+              browser.replies.set("Runtime.runIfWaitingForDebugger of a worker", notes("runs"));
+              browser.during.before = (method) => (method === "Target.detachFromTarget" ? Effect.sync(() => void steps.push("leaves")) : Effect.void);
+            }),
+          ),
+        );
+      }),
+    );
+    expect(steps).toEqual(["starts", "runs", "leaves", "leaves"]);
+  });
+
+  test("ends within 8 s when each answer of the browser takes 5 s", async () => {
+    const took = await run(
+      Effect.gen(function* () {
+        const browser = yield* makePage;
+        const begun = yield* seated(browser.tab, { root: place() }, ({ runner }) =>
+          Effect.gen(function* () {
+            yield* runner();
+            yield* browser.publish([joining("of a worker", "worker")]);
+            browser.during.before = () => Effect.sleep(Duration.seconds(5));
+            return performance.now();
+          }),
+        );
+        return performance.now() - begun;
+      }),
+    );
+    expect(took).toBeLessThan(8000);
+  });
 });
 
 describe("the text of a page", () => {
