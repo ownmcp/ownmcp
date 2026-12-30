@@ -692,7 +692,7 @@ export const makeFiles = (options: FilesOptions) =>
         let state: Survey["state"] = "gone";
         try {
           const folder = at.folderOf(account);
-          if (folder === undefined) return { ...known, state, others: "none" };
+          if (folder === undefined) return { ...known, state, others: known.files > 0 ? "unknown" : "none" };
           state = "there";
           const { find } = surveyOf(all, at);
           const recorded = new Set(rows.flatMap((row) => (row.state === "incomplete" ? [] : [find(row)?.path])));

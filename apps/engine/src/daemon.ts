@@ -1,6 +1,5 @@
 import { createHmac } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
-import path from "node:path";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp.dev/actions/registry";
 import { catalog, type CatalogError, type StoreName, type ToolResultError, toRefusal } from "@ownmcp.dev/contracts/errors";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
@@ -110,7 +109,7 @@ export interface MirrorPlace {
   readonly stores: Stores;
   readonly journalServices: Layer.Layer<JournalServices, unknown>;
   readonly unicode: Layer.Layer<Unicode, unknown>;
-  readonly fileStore?: (files: Files, media: string, fence: Fence) => FileStore;
+  readonly fileStore?: (files: Files) => FileStore;
 }
 
 export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>;
@@ -157,20 +156,6 @@ export const reclaimSecret = Effect.map(keyFor(fenceKind.ref, "retained"), (key)
 
 export const storageAt = (handles: Handles, fence: Fence, installation: string) =>
   Effect.map(reclaimSecret, (secret) => makeStorage({ handles, fence, installation, layout: mirrorLayout(installation), secret }));
-
-const missingIn = (folder: string) => lstatSync(folder, { throwIfNoEntry: false }) === undefined;
-
-const unmergedStore: NonNullable<MirrorPlace["fileStore"]> = (files, media, fence) => ({
-  ...files,
-  survey: (account) =>
-    Effect.map(Effect.orDie(fence.files), (rows) => {
-      const folder = path.join(media, account);
-      const own = rows.filter((row) => row.account === account);
-      const isGone = missingIn(folder);
-      return { folder, state: isGone ? "gone" : "there", files: own.length, bytes: own.reduce((bytes, { committed }) => bytes + committed, 0), others: isGone && existsSync(media) ? "none" : "unknown" };
-    }),
-  tidy: () => Effect.void,
-});
 
 const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Storage, captures: Captures, files: FilesOfAccounts, recoverFiles: Effect.Effect<void>, installation: string, registry: AccountRegistry) =>
   Effect.gen(function* () {
@@ -227,7 +212,7 @@ const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltSer
         const storage = yield* storageAt(handles, fence, place.installation);
         const captures = yield* makeCaptures({ directory: layout.captures, fence, growth });
         const kept = yield* makeFiles({ media: layout.media, fence, growth, stateOf: () => Effect.succeed("unknown") });
-        const files = accountFilesOver((place.fileStore ?? unmergedStore)(kept, layout.media, fence), fence);
+        const files = accountFilesOver(place.fileStore?.(kept) ?? kept, fence);
         return { _tag: "Started", fence, handles, storage, captures, files, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, captures, files, kept.recover, place.installation, registry) } satisfies StartedMirror;
       }),
       services,

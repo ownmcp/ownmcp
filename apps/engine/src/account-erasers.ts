@@ -15,7 +15,7 @@ import { setAsideIn } from "@ownmcp.dev/mirror/store";
 import { Context, Effect, Option, Result } from "effect";
 import type { AccountRegistry } from "./accounts.ts";
 import { removed } from "./browser-folder.ts";
-import type { Files, FilesHeld as HeldInStore } from "./files/store.ts";
+import type { Files, FilesHeld as HeldInStore, Survey } from "./files/store.ts";
 import { journalFile, mirrorLayout, settingsFile } from "./mirror-layout.ts";
 import { isDisconnected } from "./publication-rule.ts";
 
@@ -63,16 +63,11 @@ const captureEraser = (fence: Fence, captures: Captures): ClassEraser => {
   };
 };
 
-export type SurveyedFiles = Omit<AccountFiles, "account" | "choice" | "deletion"> & { readonly state: "there" | "gone" | "refused" };
+export type FileStore = Pick<Files, "erase" | "abandon" | "survey" | "tidy">;
 
-export type FileStore = Pick<Files, "erase" | "abandon"> & {
-  readonly survey: (account: string) => Effect.Effect<SurveyedFiles>;
-  readonly tidy: (account: string) => Effect.Effect<void>;
-};
+export type ShownFiles = Survey & Pick<AccountFiles, "choice" | "deletion">;
 
-export type ShownFiles = SurveyedFiles & Pick<AccountFiles, "choice" | "deletion">;
-
-export const holdsAny = ({ files, others }: SurveyedFiles) => files > 0 || others !== "none";
+export const holdsAny = ({ files, others }: Survey) => files > 0 || others !== "none";
 
 const choiceIn = (requested: ReadonlyArray<string>): FilesChoice | null => {
   if (requested.includes(keptClass)) return "keep";
