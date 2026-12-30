@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
-import { bridge, fetched, optionsOf, packagesOf, registryOf, type Release, releaseOf, statesOf, used } from "../../test/bridge/library.ts";
+import { bridge, fetched, optionsOf, packagesOf, registryOf, type Release, releaseOf, statesOf, used, withoutLibrary } from "../../test/bridge/library.ts";
 import { scratch } from "../../test/harness.ts";
 
 const child = path.join(import.meta.dir, "..", "..", "test", "bridge", "intake-child.ts");
@@ -108,6 +108,14 @@ describe("the fetch of a bridge library", () => {
       expect(await used(optionsOf(installation, next))).toEqual({ version: "2.0.0", answer: 43 });
     }, 120_000);
   }
+
+  test("a bridge without a library needs no request, no folder and no tree", async () => {
+    const installation = scratch("bridge");
+    const requests: string[] = [];
+    const answer = (pathname: string) => void requests.push(pathname);
+    expect(await fetched(installation, withoutLibrary, { answer })).toBe("fetched");
+    expect({ used: await used(optionsOf(installation, withoutLibrary)), requests, exists: existsSync(path.join(installation, "bridges")) }).toEqual({ used: "no library", requests: [], exists: false });
+  });
 
   test("a bridge without placements for this system is refused before any request", async () => {
     const installation = scratch("bridge");

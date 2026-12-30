@@ -2,8 +2,8 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { compiled, engineEntry, executable } from "../../build.ts";
-import type { Package } from "../../test/bridge/library.ts";
-import { appOf, linesOf, outcomeOf, placeOf, tried, withVariables, workerProgram } from "../../test/bridge/worker.ts";
+import { type Package, withoutLibrary } from "../../test/bridge/library.ts";
+import { appOf, linesOf, outcomeOf, packagesAbsent, placeAt, placeOf, tried, withVariables, workerProgram } from "../../test/bridge/worker.ts";
 import { isolatedEnvironment, run, scratch } from "../../test/harness.ts";
 import { workerMode } from "./wire.ts";
 
@@ -69,6 +69,11 @@ module.exports = () => ["ws", "undici", "stray"].map((name) => tried(() => requi
       outcome: "ready",
       told: { http2: "function", numbers: "1.234,5", plurals: "one", regions: "Germany", serialized: 42, thread: 42, times: "1 day ago", vm: 42, wasm: 42 },
     });
+  }, 60_000);
+
+  test("requires no package for a bridge without a library", async () => {
+    const { worker, told } = placeAt(scratch("worker"), withoutLibrary, { program: { executable: binaries.worker, args: [workerMode, JSON.stringify({ bridge: "own" })] } });
+    expect({ outcome: await outcomeOf(worker), told: told() }).toEqual({ outcome: "ready", told: packagesAbsent });
   }, 60_000);
 
   test("is a mode of the engine that its help leaves out, and it refuses a bridge that the engine lacks", async () => {

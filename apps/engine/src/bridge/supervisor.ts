@@ -63,7 +63,7 @@ const startFrames = function* ({ library: { lock, target }, id, binding, folders
     _tag: "Start",
     id,
     root,
-    placements: development === undefined ? placementsOf(lock, id, target).map((placement) => placement.path) : [],
+    placements: development === undefined ? (placementsOf(lock, id, target) ?? []).map((placement) => placement.path) : [],
     binding,
     folders,
     ...(site === undefined ? {} : { site }),
@@ -112,8 +112,9 @@ const started = (options: WorkerOptions) =>
       }),
     );
     const { library, worker } = yield* Effect.gen(function* () {
-      const library: Library = options.development === undefined ? yield* loadLibrary(options.library, options.id) : { root: options.development, wasm: [] };
+      const locked = options.development === undefined ? yield* loadLibrary(options.library, options.id) : { root: options.development, wasm: [] };
       const directory = yield* emptyFolder(options.workingFolders);
+      const library: Library = locked ?? { root: directory, wasm: [] };
       const worker = yield* Effect.mapError(startProcess({ ...(options.program ?? ownProgram()), directory, hardEndMillis: limits.hardEndMillis }), () => failed("not started"));
       return { library, worker };
     }).pipe(Effect.tapError(({ reason }) => told(`did not start: ${reason}`)));
