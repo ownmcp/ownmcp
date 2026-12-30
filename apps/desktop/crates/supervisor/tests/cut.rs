@@ -171,7 +171,7 @@ fn a_folder_that_does_not_open_holds_up_no_other_answer_and_its_late_answer_reac
 
     let first = started(1);
     let of_the_first = folder();
-    assert_eq!(replies(first, 1), [shown.clone()]);
+    assert_eq!(replies(first, 1), std::slice::from_ref(&shown));
     std::thread::sleep(timing.hang_after + Duration::from_secs(1));
     assert_eq!(started(1), first, "the folder that does not open ended the engine");
 
