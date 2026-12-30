@@ -887,16 +887,16 @@ describe("a sign-in that the engine notices", () => {
 
   const isStartPage = (method: string, url: URL) => method === "GET" && url.pathname === "/";
 
-  test.skipIf(process.platform !== "linux")("starts no mail program from the tab beside the window when the start page asks for one by a redirect", async () => {
+  test.skipIf(process.platform !== "linux").each(Object.entries(askingForMail))("starts no mail program from the tab beside the window when the start page asks for one by %s", async (way, answer) => {
     const programs = scratch("connect-chrome-programs");
     const started = path.join(programs, "started");
     writeFileSync(path.join(programs, "xdg-email"), `#!/bin/sh\necho "$1" >> "${started}"\n`, { mode: 0o755 });
     const seen = await withEnvironment({ PATH: `${programs}:${process.env["PATH"] ?? ""}` }, () =>
       behindFront(async (front) => {
-        const { engine, windowOf } = await worldAt("no-mail-in-the-check", frontOrigin, recipes);
+        const { engine, windowOf } = await worldAt(`no-mail-${way.replaceAll(" ", "-")}`, frontOrigin, recipes);
         const at = await windowOf(await engine.start({ integration }));
         let asked = 0;
-        return front.during({ matches: isStartPage, answer: () => ((asked += 1), askingForMail["a redirect"]()) }, async () => {
+        return front.during({ matches: isStartPage, answer: () => ((asked += 1), answer()) }, async () => {
           await goes(at, "/home");
           await settles(async () => asked > 0, "The tab beside the window");
           await Bun.sleep(2_000);
@@ -929,21 +929,39 @@ describe("a sign-in that the engine notices", () => {
     return entries;
   };
 
-  test("asks for the start page with the same headers in the window, in the tab beside it and in the tab that reads", async () => {
+  const startPageHeaders = () => {
     const asked: Array<string> = [];
     const fetched = ["sec-fetch-user", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest"];
-    const told: Rule = {
+    const rule: Rule = {
       matches: (method, url, headers) => (isStartPage(method, url) && asked.push(fetched.map((name) => headers.get(name)).join(" ")), false),
       answer: (forward) => forward(),
     };
+    return { asked, rule };
+  };
+
+  test("asks for the start page with the same headers in the window and in the tab that reads", async () => {
+    const { asked, rule } = startPageHeaders();
     const answer = await behindFront(async (front) => {
       const world = await worldAt("same-headers", frontOrigin, recipes);
-      return front.during(told, async () => {
+      return front.during(rule, async () => {
         const { account } = await world.added();
         return isAda(await world.call("whoami", account));
       });
     });
-    expect({ answer, several: asked.length >= 3, asked: [...new Set(asked)] }).toEqual({ answer: true, several: true, asked: ["?1 none navigate document"] });
+    expect({ answer, several: asked.length > 1, asked: [...new Set(asked)] }).toEqual({ answer: true, several: true, asked: ["?1 none navigate document"] });
+  }, 120_000);
+
+  test("asks for the start page with the same headers in the tab beside the window", async () => {
+    const { asked, rule } = startPageHeaders();
+    await behindFront(async (front) => {
+      const { engine, windowOf } = await worldAt("same-headers-beside", frontOrigin, recipes);
+      const at = await windowOf(await engine.start({ integration }));
+      await front.during(rule, async () => {
+        await goes(at, "/home");
+        await settles(async () => asked.length > 0, "The tab beside the window");
+      });
+    });
+    expect([...new Set(asked)]).toEqual(["?1 none navigate document"]);
   }, 120_000);
 
   test("refuses the mail program to the start page in the tab that reads for the account, and the read answers", async () => {
