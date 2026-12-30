@@ -22,10 +22,12 @@ export type Case = {
   readonly begin: (own: Own) => string;
   readonly steps: ReadonlyArray<Step>;
   readonly awaits: Answered | "opened";
+  readonly settlesOn: string;
   readonly control: Way | undefined;
   readonly faults: ReadonlyArray<Fault>;
   readonly unmet: (observed: Observed) => ReadonlyArray<string>;
   readonly holds?: true;
+  readonly losesClick?: true;
   readonly unsaved?: true;
   readonly searches?: true;
   readonly controlUnmet?: (observed: Observed) => ReadonlyArray<string>;
@@ -60,6 +62,8 @@ const launchStays = (observed: Observed) =>
     "the page before it stays": observed.shown.includes("start"),
     "nothing was loaded in advance": !observed.held.seen.some((seen) => seen.kind === "launch" && seen.early),
   });
+
+const refusalOfChrome = "school.localhost";
 
 const typed = "invented person";
 
@@ -96,7 +100,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
   const launch = `${origins.school}${launchPath}`;
   const dotted = origins.school.replace("localhost", "localhost.");
   const own = goTo(launch);
-  const base = { visit: { click: own }, begin: start, steps: [clickStart], awaits: "key", control: withoutInterception, faults: [], unmet: takesOwn } as const;
+  const base = { visit: { click: own }, begin: start, steps: [clickStart], awaits: "key", settlesOn: probePage, control: withoutInterception, faults: [], unmet: takesOwn } as const;
 
   const statuses: ReadonlyArray<RedirectStatus> = [301, 303, 307, 308];
   const addresses: Readonly<Record<string, string>> = {
@@ -109,8 +113,9 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
   const withoutPages: Way = { ...wayOne, pageRules: false };
   const rules = (kind: "prefetch" | "prerender") => ({ passport }: Own) =>
     `<script type="speculationrules">${JSON.stringify({ [kind]: [{ source: "list", urls: [`${launch}?passport=${passport}&confirmed=1`], eagerness: "immediate" }] })}</script>`;
-  const refusedAfter = (answered: Lead, title: string): Pick<Case, "awaits" | "steps" | "control" | "unmet"> => ({
+  const refusedAfter = (answered: Lead, title: string): Pick<Case, "awaits" | "settlesOn" | "steps" | "control" | "unmet"> => ({
     awaits: answered as Exclude<Lead, "key">,
+    settlesOn: refusalOfChrome,
     steps: [clickStart, signIn],
     control: undefined,
     unmet: (observed) =>
@@ -141,6 +146,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
       id: "4",
       variation: "second window",
       runs: 10,
+      losesClick: true,
       visit: { click: ({ passport }) => `window.open("${launch}?passport=${passport}")` },
       faults: [{ name: "Fetch.enable on the first page alone", way: { ...wayOne, reach: "firstPage" } }],
     },
@@ -149,6 +155,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
       id: "5",
       variation: "frame in the first window",
       runs: 10,
+      losesClick: true,
       begin: outer,
       steps: [{ at: "outer", click: "button" }],
       faults: [{ name: "auto-attach on the session of the browser alone", way: { ...wayOne, reach: "browserSession" } }],
@@ -192,6 +199,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
         runs: 5,
         visit: { click: goTo(`${origins.school}${path}`, "&confirmed=1") },
         awaits: "confirmed",
+        settlesOn: "start",
         control: withoutPages,
         unmet: launchStays,
       }),
@@ -214,8 +222,9 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
         runs: 5,
         visit: { click: goTo(launch, "&confirmed=1"), signIn: "cookie", head: rules(kind) },
         begin: near,
-        steps: [{ ...clickStart, pause: 2_000 }],
+        steps: [{ ...clickStart, waitsForWord: true }],
         awaits: "confirmed",
+        settlesOn: "start",
         control: { ...withoutPages, preloads: true },
         faults: [{ name: "Chrome's preloading left on", way: { ...wayOne, preloads: true } }],
         unmet: launchStays,
@@ -244,6 +253,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
         visit: { click: goTo(launch, status === "200" ? "&confirmed=1" : "") },
         begin: ({ id }) => `${origins.school}/login/controlled.php?run=${id}`,
         awaits: status === "200" ? "confirmed" : "key",
+        settlesOn: status === "200" ? "start" : probePage,
         faults: [{ name: "Network.setBypassServiceWorker left out", way: { ...wayOne, bypassesServiceWorkers: false } }],
         unmet: status === "200" ? launchStays : takesOwn,
       }),
@@ -282,6 +292,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
         visit: { click: own, signIn: "school", leads: "secondFactor", confirms: true },
         steps: [clickStart, signIn, { at: "second factor", type: "123456", click: place }],
         awaits: "confirmed",
+        settlesOn: place === "footer" ? "second factor" : refusalOfChrome,
         control: undefined,
         unmet: (observed) =>
           missing({
@@ -303,8 +314,10 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
           visit: { click: ({ id }) => `location.href="${origins.school}${path}?own=${how}&run=${id}"` },
           steps: [clickStart, ...(how === "link" ? [{ at: "own page", click: "button" } as const] : [])],
           awaits: "opened",
+          settlesOn: "own page",
           control: wayOne,
           unsaved: true,
+          ...(how === "link" ? { losesClick: true } : {}),
           unmet: (observed) => missing({ "the page was shown": observed.shown.includes("own page"), "no address was taken": observed.taken === undefined }),
         }),
       ),
@@ -320,6 +333,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
       runs: 1,
       visit: { click: own, leads: "https" },
       awaits: "https",
+      settlesOn: "ticket",
       control: undefined,
       unmet: (observed) => missing({ "the redirect went on": did(observed, "goesOn", "redirect") && observed.shown.includes("ticket"), "no address was taken": observed.taken === undefined }),
     },
@@ -330,6 +344,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
       runs: 1,
       visit: { click: own, leads: "javascript" },
       awaits: "javascript",
+      settlesOn: refusalOfChrome,
       control: undefined,
       unmet: (observed) => missing({ "the redirect was refused": did(observed, "fails", "location"), "it ran nothing": !ran(observed), "no address was taken": observed.taken === undefined }),
     },

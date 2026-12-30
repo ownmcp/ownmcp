@@ -10,7 +10,7 @@ import { stopBrowser } from "../../supervisor.ts";
 import { run } from "../support.ts";
 import { type Attempt, decide, type Decision, patternsOf, type Way } from "./interception.ts";
 
-export type Step = { readonly at: string; readonly after?: Decision["act"]; readonly pause?: number; readonly type?: string; readonly click?: Place };
+export type Step = { readonly at: string; readonly after?: Decision["act"]; readonly waitsForWord?: true; readonly type?: string; readonly click?: Place };
 
 export type Order = {
   readonly directory: string;
@@ -22,6 +22,7 @@ export type Order = {
   readonly attempt: Attempt;
   readonly way: Way;
   readonly holds: boolean;
+  readonly losesLastClick: boolean;
   readonly namesRequests: boolean;
   readonly window: { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
 };
@@ -32,12 +33,13 @@ export type Told =
   | { readonly tells: "took"; readonly address: string }
   | { readonly tells: "requested"; readonly type: string; readonly path: string }
   | { readonly tells: "holds" }
+  | { readonly tells: "waits" }
   | { readonly tells: "stepped"; readonly clickedAt: number }
   | { readonly tells: "stuck"; readonly at: string }
-  | { readonly tells: "looked"; readonly shown: ReadonlyArray<string>; readonly names: ReadonlyArray<string>; readonly titles: ReadonlyArray<string>; readonly errors: ReadonlyArray<string> }
+  | { readonly tells: "looked"; readonly shown: ReadonlyArray<string>; readonly names: ReadonlyArray<string>; readonly titles: ReadonlyArray<string>; readonly errors: ReadonlyArray<string>; readonly slowestAnswerMs: number }
   | { readonly tells: "ended" };
 
-export type Asked = { readonly asks: "run"; readonly order: Order } | { readonly asks: "look" } | { readonly asks: "end" };
+export type Asked = { readonly asks: "run"; readonly order: Order } | { readonly asks: "look" } | { readonly asks: "goOn" } | { readonly asks: "end" };
 
 const Info = Schema.Struct({ targetId: Schema.String, type: Schema.String, title: Schema.String, url: Schema.String });
 const Reply = Schema.Struct({ id: Schema.Number, result: Schema.optionalKey(Schema.Unknown), error: Schema.optionalKey(Schema.Struct({ message: Schema.String })) });
@@ -87,9 +89,10 @@ const chromeArguments = (profile: string, certificateHash: string) => [
   `--ignore-certificate-errors-spki-list=${certificateHash}`,
 ];
 
-const sessionsOf = (launched: Launched, order: Order) => {
+const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
   const { attempt, way } = order;
   const waiting = new Map<number, (reply: typeof Reply.Type) => void>();
+  const askedOf = new Map<number, string>();
   const pages = new Map<string, string>();
   const ready = new Map<string, string>();
   const names = new Set<string>();
@@ -99,17 +102,23 @@ const sessionsOf = (launched: Launched, order: Order) => {
   let last = 0;
   let signedIn = false;
   let looks = false;
+  let slowestAnswerMs = 0;
 
   const call = (method: string, params: object = {}, sessionId?: string, within = 15_000) =>
     new Promise<unknown>((resolve, reject) => {
       const id = ++last;
+      const askedAt = performance.now();
       const end = setTimeout(() => {
         waiting.delete(id);
+        askedOf.delete(id);
         if (looks) errors.add(`${method}: no answer within ${within} ms`);
         reject(new Error(`${method}: no answer`));
       }, within);
+      if (sessionId !== undefined) askedOf.set(id, sessionId);
       waiting.set(id, ({ result, error }) => {
         clearTimeout(end);
+        askedOf.delete(id);
+        if (looks) slowestAnswerMs = Math.max(slowestAnswerMs, Math.round(performance.now() - askedAt));
         if (error === undefined) return resolve(result);
         errors.add(`${method}: ${error.message}`);
         reject(new Error(`${method}: ${error.message}`));
@@ -164,6 +173,15 @@ const sessionsOf = (launched: Launched, order: Order) => {
     return tell({ tells: "took", address: decision.address });
   };
 
+  const detached = (sessionId: string) => {
+    pages.delete(sessionId);
+    for (const [id, asked] of askedOf) {
+      if (asked !== sessionId) continue;
+      waiting.get(id)?.({ id, error: { message: "the session ended before the answer" } });
+      waiting.delete(id);
+    }
+  };
+
   const named = (params: unknown) => {
     const { targetInfo } = decodeNamed(params);
     names.add(targetInfo.title).add(targetInfo.url);
@@ -173,7 +191,7 @@ const sessionsOf = (launched: Launched, order: Order) => {
   const heard = async ({ method, params, sessionId }: typeof Notice.Type) => {
     if (method === "Target.attachedToTarget" || method === "Target.targetCreated" || method === "Target.targetInfoChanged") named(params);
     if (method === "Target.attachedToTarget" && way.reach !== "firstPage") return attached(params);
-    if (method === "Target.detachedFromTarget") return pages.delete(decodeDetached(params).sessionId);
+    if (method === "Target.detachedFromTarget") return detached(decodeDetached(params).sessionId);
     if (method === "Fetch.requestPaused") return answer(params, sessionId);
     if (method !== "Network.requestWillBeSent" || !order.namesRequests) return undefined;
     const { type, request } = decodeRequested(params);
@@ -251,17 +269,21 @@ const sessionsOf = (launched: Launched, order: Order) => {
 
   const walk = async () => {
     let clickedAt = Date.now();
-    for (const step of order.steps) {
+    for (const [index, step] of order.steps.entries()) {
       const sessionId = await arrive(step);
       if (sessionId === undefined) return tell({ tells: "stuck", at: step.at });
       await evaluate("new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(true))))", sessionId, 3_000).catch(() => undefined);
-      if (step.pause !== undefined) await Bun.sleep(step.pause);
+      if (step.waitsForWord === true) {
+        tell({ tells: "waits" });
+        await word;
+      }
       if (step.type !== undefined) {
         await click("field", sessionId);
         await call("Input.insertText", { text: step.type }, sessionId, 3_000).catch(() => undefined);
       }
       clickedAt = Date.now();
-      if (step.click !== undefined) await click(step.click, sessionId);
+      const lost = order.losesLastClick && index === order.steps.length - 1;
+      if (step.click !== undefined && !lost) await click(step.click, sessionId);
     }
     return tell({ tells: "stepped", clickedAt });
   };
@@ -277,12 +299,12 @@ const sessionsOf = (launched: Launched, order: Order) => {
     look: async () => {
       looks = true;
       const shown = [...(await showing()).map(({ title }) => title), ...(await framed().catch(() => []))];
-      tell({ tells: "looked", shown, names: [...names], titles: [...titles], errors: [...errors] });
+      tell({ tells: "looked", shown, names: [...names], titles: [...titles], errors: [...errors], slowestAnswerMs });
     },
   };
 };
 
-const drive = (order: Order, look: (looking: () => Promise<void>) => void, ending: Promise<void>) =>
+const drive = (order: Order, look: (looking: () => Promise<void>) => void, word: Promise<void>, ending: Promise<void>) =>
   Effect.gen(function* () {
     const layout = legacyLayout(order.directory);
     const dumps = path.join(layout.root, "crash-dumps");
@@ -295,7 +317,7 @@ const drive = (order: Order, look: (looking: () => Promise<void>) => void, endin
     const launched = yield* launch(order.executable, layout, chromeArguments(layout.profile, order.certificateHash), { BREAKPAD_DUMP_LOCATION: dumps }, "userDesktop");
     const created = (yield* processTable()).find(({ pid }) => pid === launched.pid)?.created;
     yield* writeRecord(layout, { pid: launched.pid, profile: layout.profile, ...(created === undefined ? {} : { created }) });
-    const sessions = sessionsOf(launched, order);
+    const sessions = sessionsOf(launched, order, word);
     yield* Effect.forkScoped(Effect.ignore(Stream.runForEach(launched.incoming.pipe(nulFrames(frameBudget)), (frame) => Effect.sync(() => sessions.deliver(frame)))));
     look(sessions.look);
     yield* Effect.promise(async () => {
@@ -308,13 +330,15 @@ const drive = (order: Order, look: (looking: () => Promise<void>) => void, endin
 if (import.meta.main) {
   let looking: () => Promise<void> = async () => undefined;
   const { promise: ending, resolve: end } = Promise.withResolvers<void>();
+  const { promise: word, resolve: goOn } = Promise.withResolvers<void>();
   process.on("disconnect", () => end());
   process.on("message", (asked: Asked) => {
     if (asked.asks === "look") void looking();
+    if (asked.asks === "goOn") goOn();
     if (asked.asks === "end") end();
     if (asked.asks !== "run") return;
     const { order } = asked;
-    void run(Effect.scoped(drive(order, (next) => (looking = next), ending))).then(
+    void run(Effect.scoped(drive(order, (next) => (looking = next), word, ending))).then(
       () => {
         tell({ tells: "ended" });
         process.disconnect?.();

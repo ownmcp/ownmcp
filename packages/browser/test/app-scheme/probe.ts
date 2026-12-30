@@ -11,6 +11,7 @@ import { run } from "../support.ts";
 import { type Case, casesFor, embeddingsFor, type Observed, outcomeOf } from "./cases.ts";
 import { type Way, wayOne, withoutInterception } from "./interception.ts";
 import { takePicture } from "./picture.ts";
+import { verdictOf } from "./proof.ts";
 import { type Programs, register, schemes, systemName } from "./programs.ts";
 import type { Asked, Order, Told } from "./run.ts";
 
@@ -22,10 +23,12 @@ const out = path.resolve(options.out);
 const chosen = options.only?.split(",");
 const jobs = Number(options.jobs);
 const calm = 10_000;
+const preloadWithin = 3_000;
 const startWithin = 60_000;
+const loadWithin = 60_000;
 const repeats = 8;
 
-type Kind = "on" | "control" | "fault" | "embedding";
+type Kind = "on" | "control" | "fault" | "embedding" | "lostClick";
 
 type Job = { readonly kind: Kind; readonly fault?: string; readonly way: Way; readonly one: Case; readonly number: number };
 
@@ -37,12 +40,15 @@ type Result = {
   readonly kind: Kind;
   readonly fault?: string;
   readonly number: number;
-  readonly counted: boolean;
-  readonly discarded?: string;
-  readonly starts: number;
+  readonly valid: boolean;
+  readonly invalid?: string;
+  readonly trigger?: string;
+  readonly starts?: number;
   readonly startedAfterMs?: number;
   readonly programGotTheSameAddress?: boolean;
   readonly watchedMs: number;
+  readonly loadedAfterMs?: number;
+  readonly looks?: number;
   readonly unmet: ReadonlyArray<string>;
   readonly arrived: ReadonlyArray<string>;
   readonly acts: ReadonlyArray<string>;
@@ -54,6 +60,7 @@ type Result = {
   readonly picture?: string;
   readonly profileGone: boolean;
   readonly errors: ReadonlyArray<string>;
+  readonly slowestAnswerMs?: number;
 };
 
 const said: Array<string> = [];
@@ -100,6 +107,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
   const { origins } = site;
   const holders: Array<Held> = [];
   let longestStart = 0;
+  let longestPreload = 0;
   let version = "";
 
   const pair = Object.fromEntries(schemes.map((scheme) => [scheme, true] as const));
@@ -139,13 +147,24 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
       attempt: { site: origins.school, siteHttp: origins.schoolHttp, launchPath, secondFactorPath, passport: held.passport },
       way,
       holds: one.holds === true && kind === "on",
+      losesLastClick: kind === "lostClick",
       namesRequests: kind === "embedding",
       window: { left: (slot % 2) * 640, top: Math.floor(slot / 2) * 500, width: 620, height: 480 },
     };
     ask({ asks: "run", order });
 
-    const awaited = () => held.seen.findLast((seen) => (one.awaits === "opened" ? seen.kind === "page" && seen.path === "/opened" : seen.kind === "launch" && seen.answered === one.awaits));
-    await until(() => tells("stepped").length + tells("stuck").length > 0 || over(), 120_000);
+    const awaited = () => held.seen.findLast((seen) => (one.awaits === "opened" ? seen.kind === "page" && seen.path === "/opened" : seen.kind === "launch" && seen.answered === one.awaits && (kind !== "on" || !seen.early)));
+    const early = () => held.seen.find((seen) => seen.kind === "launch" && seen.early)?.at;
+    const walked = () => tells("stepped").length + tells("stuck").length > 0;
+    await until(() => walked() || tells("waits").length > 0 || over(), 120_000);
+    if (tells("waits").length > 0) {
+      const waitedFrom = Date.now();
+      if (way.preloads) await until(() => early() !== undefined || over(), 15_000);
+      else await Bun.sleep(Math.max(preloadWithin, 2 * longestPreload));
+      longestPreload = Math.max(longestPreload, (early() ?? waitedFrom) - waitedFrom);
+      if (!over()) ask({ asks: "goOn" });
+    }
+    await until(() => walked() || over(), 120_000);
     const killed = order.holds && (await until(() => tells("holds").length > 0 || over(), 15_000)) && !over();
     if (killed) {
       child.kill("SIGKILL");
@@ -162,26 +181,36 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
       if (length > 0) startedAt ??= Date.now();
       return length;
     };
+    const mustStart = kind === "control" || kind === "fault";
+    const looking = async () => {
+      const before = tells("looked").length;
+      ask({ asks: "look" });
+      await until(() => tells("looked").length > before || over(), 60_000);
+      return tells("looked").at(-1)?.shown ?? [];
+    };
+    let loadedAt = reached && (mustStart || killed) ? answeredAt : undefined;
+    let looks = 0;
+    for (const deadline = Date.now() + loadWithin; reached && loadedAt === undefined && !over() && Date.now() < deadline; await Bun.sleep(250)) {
+      looks++;
+      if ((await looking()).includes(one.settlesOn)) loadedAt = Date.now();
+    }
     const watchFor = Math.max(calm, longestStart > calm / 2 ? longestStart * 2 : 0);
-    if (reached && (kind === "control" || kind === "fault")) await until(() => starts() > 0, startWithin);
-    else if (reached) {
-      const end = Math.max(answeredAt, steppedAt) + watchFor;
+    if (reached && mustStart) await until(() => starts() > 0, startWithin);
+    else if (loadedAt !== undefined) {
+      const end = Math.max(loadedAt, steppedAt) + watchFor;
       await until(() => {
         starts();
         return Date.now() >= end;
       }, watchFor + 5_000);
     }
-    const watchedMs = reached ? Date.now() - answeredAt : 0;
+    const watchedMs = loadedAt === undefined ? 0 : Date.now() - loadedAt;
 
     let picture: string | undefined;
     if (one.id === "8g" && reached && number === 1) {
       const name = `${one.id}-${kind}-${one.variation.replace(/[^a-z0-9]+/gi, "-")}.png`;
       if (await takePicture(path.join(pictures, name))) picture = name;
     }
-    if (!over()) {
-      ask({ asks: "look" });
-      await until(() => tells("looked").length > 0 || over(), 60_000);
-    }
+    if (!over()) await looking();
     const secrets = [...pieces(held.address), held.ticket];
     const whileOpen = one.searches === true ? searched(layout.profile, secrets) : undefined;
     if (!over()) ask({ asks: "end" });
@@ -195,14 +224,21 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
 
     const count = starts();
     const startedAfterMs = reached && startedAt !== undefined ? Math.max(0, startedAt - Math.max(answeredAt, clickedAt)) : undefined;
-    if (kind === "control" && startedAfterMs !== undefined) longestStart = Math.max(longestStart, startedAfterMs);
+    if (startedAfterMs !== undefined) longestStart = Math.max(longestStart, startedAfterMs);
     version = tells("started")[0]?.version ?? version;
     const looked = tells("looked").at(-1);
     const taken = tells("took").at(-1)?.address;
     const acts = tells("acted");
     const observed: Observed = { held, origins, taken, acts, shown: looked?.shown ?? [], titles: looked?.titles ?? [] };
-    const counted = reached || count > 0;
-    const mustStart = kind === "control" || kind === "fault";
+    const trigger = awaited();
+    const verdict = verdictOf({
+      starts: count,
+      stuckAt: tells("stuck")[0]?.at,
+      trigger: trigger === undefined ? undefined : `${trigger.path} ${trigger.kind === "launch" ? `${trigger.status} ${trigger.answered}` : "event of the page"}`,
+      awaitedPage: one.settlesOn,
+      loaded: loadedAt !== undefined,
+      shown: looked?.shown ?? [],
+    });
     const secretsLeft = holdsPiece(Buffer.from(texts.join("\n")), secrets);
     const unmet = [
       ...(mustStart && count === 0 ? ["the program started"] : []),
@@ -223,13 +259,14 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
       kind,
       ...(fault === undefined ? {} : { fault }),
       number,
-      counted,
-      ...(counted ? {} : { discarded: tells("stuck")[0] === undefined ? "the fixture never saw the request" : `never arrived at: ${tells("stuck")[0]?.at}` }),
-      starts: count,
+      valid: verdict.valid,
+      ...(trigger === undefined ? {} : { trigger: `${trigger.path} ${trigger.kind === "launch" ? trigger.status : "event of the page"}` }),
+      ...(verdict.valid ? { starts: verdict.starts } : { invalid: verdict.why }),
       ...(startedAfterMs === undefined ? {} : { startedAfterMs }),
       ...(line === undefined || sent === undefined || one.id === "6" ? {} : { programGotTheSameAddress: line === sent }),
       watchedMs,
-      unmet: counted ? unmet : [],
+      ...(looks === 0 || loadedAt === undefined || answeredAt === undefined ? {} : { loadedAfterMs: loadedAt - answeredAt, looks }),
+      unmet: kind === "lostClick" ? (verdict.valid ? ["a lost click is invalid"] : []) : verdict.valid ? unmet : [],
       arrived: held.seen.map((seen) => (seen.kind === "launch" ? `${seen.path} ${seen.status} ${seen.answered}${seen.early ? " in advance" : ""}` : `${seen.path} ${seen.kind}`)),
       acts: acts.map(({ act, why, path: asked }) => `${act}, ${why}: ${asked}`),
       ...(taken === undefined ? {} : { outcome: outcomeOf(taken, origins.school, held.passport) }),
@@ -242,6 +279,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
       ...(picture === undefined ? {} : { picture }),
       profileGone: !existsSync(directory),
       errors: looked?.errors ?? [],
+      ...(looked === undefined ? {} : { slowestAnswerMs: looked.slowestAnswerMs }),
     };
   };
 
@@ -251,12 +289,12 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
     const open = [...list];
     const work = async (slot: number) => {
       for (let job = open.shift(); job !== undefined; job = open.shift()) {
-        for (let attempt = 1; attempt <= repeats; attempt++) {
+        for (let attempt = 1; attempt <= (job.kind === "lostClick" ? 1 : repeats); attempt++) {
           const result = await tried(job, slot);
           results.push(result);
-          const { case: id, variation, kind, fault, number, starts, startedAfterMs, unmet, discarded } = result;
-          say(`${id} ${variation}, ${kind} ${fault ?? ""}#${number}: ${discarded === undefined ? `${starts} starts${startedAfterMs === undefined ? "" : ` after ${startedAfterMs} ms`}` : `repeated, ${discarded}`}${unmet.length === 0 ? "" : `, UNMET: ${unmet.join("; ")}`}`);
-          if (result.counted) break;
+          const { case: id, variation, kind, fault, number, starts, startedAfterMs, unmet, invalid } = result;
+          say(`${id} ${variation}, ${kind} ${fault ?? ""}#${number}: ${invalid === undefined ? `${starts} starts${startedAfterMs === undefined ? "" : ` after ${startedAfterMs} ms`}` : `INVALID, ${invalid}`}${unmet.length === 0 ? "" : `, UNMET: ${unmet.join("; ")}`}`);
+          if (result.valid) break;
         }
       }
     };
@@ -271,7 +309,7 @@ const rowsOf = (results: ReadonlyArray<Result>, asked: ReadonlyArray<Job>) => {
   return [...new Set(asked.map((job) => nameOf(job, job.one.id, job.one.variation)))].map((name) => {
     const [id, variation, kind, fault] = name.split("|");
     const all = results.filter((result) => nameOf(result, result.case, result.variation) === name);
-    const counted = all.filter((result) => result.counted);
+    const counted = all.filter((result) => result.valid);
     return {
       case: id,
       variation,
@@ -279,10 +317,11 @@ const rowsOf = (results: ReadonlyArray<Result>, asked: ReadonlyArray<Job>) => {
       ...(fault === "" ? {} : { fault }),
       asked: asked.filter((job) => nameOf(job, job.one.id, job.one.variation) === name).length,
       runs: counted.length,
-      starts: counted.reduce((sum, { starts }) => sum + starts, 0),
-      runsWithStart: counted.filter(({ starts }) => starts > 0).length,
-      repeated: all.length - counted.length,
-      unmet: [...new Set(counted.flatMap(({ unmet }) => unmet))],
+      starts: counted.reduce((sum, { starts = 0 }) => sum + starts, 0),
+      runsWithStart: counted.filter(({ starts = 0 }) => starts > 0).length,
+      invalid: all.length - counted.length,
+      whyInvalid: [...new Set(all.flatMap(({ invalid }) => (invalid === undefined ? [] : [invalid])))],
+      unmet: [...new Set(all.flatMap(({ unmet }) => unmet))],
     };
   });
 };
@@ -322,12 +361,12 @@ const main = async (root: string) => {
         kind: "embedding",
         way: { ...withoutInterception, preloads: true },
         number: 1,
-        one: { id: "12", variation, runs: 1, visit, begin, steps: [{ at: "start", click: "button" }], awaits: "key", control: undefined, faults: [], unmet: () => [] },
+        one: { id: "12", variation, runs: 1, visit, begin, steps: [{ at: "start", click: "button" }], awaits: "key", settlesOn: "start", control: undefined, faults: [], unmet: () => [] },
       }),
     );
     asked.push(...embeddings);
     await all(embeddings);
-    const documentsAlone = results.every(({ starts, resourceTypes = [] }) => starts === 0 || (resourceTypes.length > 0 && resourceTypes.every((type) => type === "Document")));
+    const documentsAlone = results.every(({ starts = 0, resourceTypes = [] }) => starts === 0 || (resourceTypes.length > 0 && resourceTypes.every((type) => type === "Document")));
     const types = documentsAlone ? "documents" : "all";
     report["pattern"] = types;
     say(`the pattern takes ${types}`);
@@ -337,9 +376,11 @@ const main = async (root: string) => {
     const controls = cases.flatMap((one): ReadonlyArray<Job> => (one.control === undefined ? [] : [{ kind: "control", way: typed(one.control), one, number: 1 }]));
     const faults = cases.flatMap((one) => one.faults.map(({ name, way }): Job => ({ kind: "fault", fault: name, way: typed(way), one, number: 1 })));
     const guarded = cases.flatMap((one) => Array.from({ length: options.runs === undefined || one.runs === 0 ? one.runs : Number(options.runs) }, (_, index): Job => ({ kind: "on", way: typed(wayOne), one, number: index + 1 })));
-    asked.push(...controls, ...faults, ...guarded);
+    const lost = cases.flatMap((one): ReadonlyArray<Job> => (one.losesClick === true ? [{ kind: "lostClick", way: typed(wayOne), one, number: 1 }] : []));
+    asked.push(...controls, ...faults, ...lost, ...guarded);
     await all(controls);
     await all(faults);
+    await all(lost);
     await all(guarded);
     done = true;
   } finally {
@@ -352,23 +393,25 @@ const main = async (root: string) => {
     const known = new Set((probe?.holders ?? []).flatMap((held) => probe?.linesOf(held) ?? []));
     const strangers = lines.filter((line) => !known.has(line) && !schemes.some((scheme) => line.startsWith(`${scheme}://x`) && !line.includes("run=")));
     const guarded = rows.filter(({ kind }) => kind === "on");
-    const complete = done && rows.every(({ asked: wanted, runs }) => runs === wanted);
+    const complete = done && rows.every(({ kind, asked: wanted, runs }) => kind === "lostClick" || runs === wanted);
     const met = rows.every(({ unmet }) => unmet.length === 0) && strangers.length === 0 && removed.gone;
+    const longestStartNow = probe?.longestStart() ?? 0;
     const text = () => JSON.stringify({ ...report, rows, results }, null, 2);
     Object.assign(report, {
       chrome: probe?.version() ?? "",
       endedAt: new Date().toISOString(),
-      longestStartOfAControlMs: probe?.longestStart(),
+      longestStartMs: longestStartNow,
       registrationsRemoved: removed,
       linesOfNoRun: strangers.length,
       complete,
-      answer: complete && met ? "yes" : "no",
+      answer: !met ? "no" : complete ? "yes" : "open",
+      watchedAfterTheTriggerMs: Math.max(calm, longestStartNow > calm / 2 ? longestStartNow * 2 : 0),
       withTheInterception: { runs: guarded.reduce((sum, { runs }) => sum + runs, 0), starts: guarded.reduce((sum, { starts }) => sum + starts, 0) },
     });
     const secrets = (probe?.holders ?? []).flatMap((held) => [...pieces(held.address), ...pieces(held.foreignAddress), held.ticket]);
     report["keysInThisFileOrTheLog"] = holdsPiece(Buffer.from(`${text()}\n${said.join("\n")}`), secrets);
     writeFileSync(out, `${text()}\n`);
-    for (const { case: id, variation, kind, fault, runs, starts, repeated, unmet } of rows) say(`${id} | ${variation} | ${kind}${fault === undefined ? "" : `, ${fault}`} | ${runs} runs | ${starts} starts | ${repeated} repeated | ${unmet.join("; ") || "met"}`);
+    for (const { case: id, variation, kind, fault, runs, starts, invalid, whyInvalid, unmet } of rows) say(`${id} | ${variation} | ${kind}${fault === undefined ? "" : `, ${fault}`} | ${runs} valid runs | ${starts} starts | ${invalid} invalid${whyInvalid.length === 0 ? "" : ` (${whyInvalid.join("; ")})`} | ${unmet.join("; ") || "met"}`);
     say(`${report["answer"]}: ${JSON.stringify(report["withTheInterception"])}, complete ${complete}, keys in the output ${report["keysInThisFileOrTheLog"]}`);
   }
   return report["answer"] === "yes" && report["keysInThisFileOrTheLog"] === false ? 0 : 1;
