@@ -458,6 +458,32 @@ describe("a changing action", () => {
     });
   });
 
+  test("that repeats an earlier open action behind another one names the last action as the place to go on, and goes out there", async () => {
+    const seen = await run(
+      at({}, ({ act, runner, chain, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => (method === "Input.dispatchMouseEvent" ? Effect.fail(new Refused({ method, detail: "no" })) : Effect.void);
+          const first = yield* act(changing.click(own));
+          browser.during.before = () => Effect.void;
+          const second = yield* act(changing.press(first.id));
+          const before = browser.sent();
+          const repeating = runner({ chain: { ...chain, lookup: (action) => chain.lookup({ ...action, repeatOf: first.id }), dispatch: (action, step) => chain.dispatch({ ...action, repeatOf: first.id }, step) } });
+          const repeat = yield* told(repeating(changing.click(second.id)));
+          const during = browser.sent() - before;
+          const next = "next" in repeat ? repeat.next : undefined;
+          yield* act(snapshot);
+          return { first: first.id, second: second.id, repeat, during, followed: brief(yield* told(act(changing.click(next?.after ?? "")))) };
+        }),
+      ),
+    );
+    const { first, second, ...answers } = seen;
+    expect(answers).toEqual({
+      repeat: { refused: { _tag: "AttemptOpen", attempt: first }, dispatch: "not-started", next: { kind: "look_then_call_without_repeat", after: second } },
+      during: 0,
+      followed: ["delivered", "sent", "complete"],
+    });
+  });
+
   test("goes out once when a second call passes the lookup before the first one has its marker", async () => {
     const seen = await run(
       at({}, ({ act, session: own, browser }) =>
