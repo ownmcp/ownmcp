@@ -4,7 +4,7 @@
 
 ```ts
 
-import { ChatAdapter } from 'effect/chat';
+import type { ChatError } from 'effect/chat';
 import { ChatMessage } from 'effect/chat';
 import { Schema } from 'effect';
 import { Stream } from 'effect';
@@ -22,7 +22,21 @@ export const Attachment: Schema.Struct<{
 export type Attachment = ChatMessage.Attachment;
 
 // @public (undocumented)
-export const bounded: (input: Pick<DownloadRequest, "maxBytes" | "attachment">) => <E, R>(source: Stream.Stream<Uint8Array, E, R>) => Stream.Stream<Uint8Array, E | DownloadStopped, R>;
+export const bounded: (input: Pick<DownloadRequest, "maxBytes" | "attachment"> & Partial<Pick<Download, "from" | "size">>) => <E, R>(source: Stream.Stream<Uint8Array, E, R>) => Stream.Stream<Uint8Array, E | DownloadStopped, R>;
+
+// @public (undocumented)
+export interface Download {
+    // (undocumented)
+    readonly content: Stream.Stream<Uint8Array, BridgeFailure | DownloadStopped>;
+    // (undocumented)
+    readonly from: number;
+    // (undocumented)
+    readonly sha256?: string;
+    // (undocumented)
+    readonly size?: number;
+    // (undocumented)
+    readonly version?: string;
+}
 
 // @public (undocumented)
 export const DownloadRequest: Schema.Struct<{
@@ -44,6 +58,10 @@ export const DownloadRequest: Schema.Struct<{
         readonly size: Schema.optionalKey<Schema.Int>;
     }>;
     readonly maxBytes: Schema.Int;
+    readonly resume: Schema.optionalKey<Schema.Struct<{
+        readonly from: Schema.Int;
+        readonly version: Schema.NonEmptyString;
+    }>>;
 }>;
 
 // @public (undocumented)
@@ -54,8 +72,22 @@ export class DownloadStopped extends DownloadStopped_base {
 }
 
 // @public (undocumented)
-type File_2 = ChatAdapter.File;
-export { File_2 as File }
+export class FileStopped extends FileStopped_base {
+}
+
+// @public (undocumented)
+export interface OutgoingFile {
+    // (undocumented)
+    readonly content: Stream.Stream<Uint8Array, FileStopped>;
+    // (undocumented)
+    readonly contentType: string;
+    // (undocumented)
+    readonly name: string;
+    // (undocumented)
+    readonly sha256: string;
+    // (undocumented)
+    readonly size: number;
+}
 
 // (No @packageDocumentation comment for this package)
 
