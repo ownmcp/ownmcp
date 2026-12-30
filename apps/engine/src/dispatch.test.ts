@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant, Level } from "@ownmcp.dev/contracts/grant";
@@ -14,6 +14,7 @@ import { DispatchJournal } from "./platform.ts";
 import { layerSettings } from "./settings.ts";
 import { layerNoAccounts } from "../test/admission-seams.ts";
 import { noEdit, regranted } from "../test/grants.ts";
+import { scratch } from "../test/harness.ts";
 import { actingAs, type Caller, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import type { EngineTool } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
@@ -30,6 +31,15 @@ const installation = () => {
   const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-dispatch-"));
   directories.push(directory);
   return directory;
+};
+
+const template = scratch("dispatch-seed");
+
+let seeding: Promise<void> | undefined;
+
+const seeded = async (root: string) => {
+  await (seeding ??= seedAccounts(template));
+  cpSync(template, root, { recursive: true });
 };
 
 const grantOf = (selection: Grant["selection"], levels: { readonly [account: string]: Level } = {}): Grant => ({
@@ -55,7 +65,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
   Effect.gen(function* () {
     const source = sourceWith(accounts);
     const root = installation();
-    yield* Effect.promise(() => seedAccounts(root));
+    yield* Effect.promise(() => seeded(root));
     const { lease, acquired } = scriptedLease(executor);
     const enrolment = enrolmentOf(source, lease, recipes);
     const read = Layer.effect(AccountSource)(Effect.map(AccountSource, (held) => ({ ...held, current: reading(held.current) }))).pipe(Layer.provide(enrolment));
@@ -734,7 +744,7 @@ describe("a kept session of an account", () => {
 
 const served = async (accounts: ReadonlyArray<Enrolled>, site: ReturnType<typeof fixtureSite>) => {
   const root = installation();
-  await seedAccounts(root);
+  await seeded(root);
   const source = sourceWith(accounts);
   const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
   const target = testEndpoint(installation());
@@ -891,7 +901,7 @@ const servedMixed = async (mixed: CompiledRecipe, accounts: ReadonlyArray<Enroll
     write: (request) => Effect.tap(site.executor.write(request), () => answered(request.operation)),
   };
   const root = installation();
-  await seedAccounts(root);
+  await seeded(root);
   const recipes = new Map([[integration, fixtureRecipe], ["mixed", mixed]]);
   const source = sourceWith(accounts);
   const { lease } = scriptedLease(() => Effect.succeed(executor));
