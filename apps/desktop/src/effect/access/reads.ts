@@ -89,6 +89,9 @@ export const received = (previous: Draft | null, changed: Changed, snapshot: Sna
   return { draft: rebased.draft, changed: named(changed, rebased.changed, snapshot.accounts) };
 };
 
+export const allowsEverything = (draft: Draft, listed: ReadonlyArray<Listed>, offered: Snapshot["offered"]) =>
+  draft.saved.newTools === "level" && newAccountsLevel(draft.saved) === "readWrite" && accountRows({ ...draft, grant: draft.saved }, listed, offered).every(({ level, off }) => level === "readWrite" && off === 0);
+
 export type Saving = { readonly _tag: "Saved"; readonly access: GrantAccess } | { readonly _tag: "Refused"; readonly error: CatalogError; readonly snapshot: Snapshot | null };
 
 export const save = (body: GrantSave): Effect.Effect<Saving> =>
