@@ -10,7 +10,7 @@ import type { AccountIdentity, Erasure } from "@ownmcp.dev/mirror/fence";
 import { nodeHost } from "@ownmcp.dev/mirror/storage";
 import { fullOf } from "@ownmcp.dev/mirror/storage-authority";
 import { Effect, Layer, Option, Result, Stream, SubscriptionRef } from "effect";
-import { browserClass } from "./account-erasers.ts";
+import { browserClass, captureClass } from "./account-erasers.ts";
 import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Recorded, type Registered, stateOf, type Unsaved } from "./accounts.ts";
 import { mirrorLayout, registryFile } from "./mirror-layout.ts";
 import { FenceStore } from "./platform.ts";
@@ -282,7 +282,7 @@ const enrolledIn = (rows: ReadonlyArray<Registered>, identities: ReadonlyArray<A
     return [{ account, integration, connection: held.connection, paused: held._tag === "Paused", bindings: identity?.bindings ?? [], folder: identity?.folder }];
   });
 
-const takesAll = ({ selection }: Erasure) => [browserClass, mirrorClass].every((name) => selection.includes(name));
+const takesAll = ({ selection }: Erasure) => [browserClass, mirrorClass, captureClass].every((name) => selection.includes(name));
 
 const knownIn = ({ account, integration, number, placement, held }: Registered, identities: ReadonlyArray<AccountIdentity>, pending: ReadonlyArray<Erasure>): Recorded => {
   const label = identities.find((known) => known.account === account)?.label ?? "";
