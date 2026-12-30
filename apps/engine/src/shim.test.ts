@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import { readPreface } from "@ownmcp.dev/protocol/interface";
 import { Effect, Exit, Scope } from "effect";
 import { scratch } from "../test/harness.ts";
 import { installation } from "../test/own-installation.ts";
 import { childEnvironment, childTarget, testEngine } from "../test/platform-engine.ts";
-import { controlFrame, controlTags } from "./control-link.ts";
+import { controlFrame, controlFrames, controlTags } from "./control-link.ts";
 import { type Duplex, endMarker } from "./session.ts";
 import { forwardOutput, readAhead } from "./shim.ts";
 import { Transport } from "./transport.ts";
@@ -76,8 +78,23 @@ describe("the input of the stdio shim", () => {
   });
 });
 
+const fifoLength = 64 * 1024;
+
+const drained = (descriptor: number) => {
+  const buffer = new Uint8Array(1024 * 1024);
+  let total = 0;
+  while (true) {
+    try {
+      total += fs.readSync(descriptor, buffer);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "EAGAIN") return total;
+      throw error;
+    }
+  }
+};
+
 describe("the stdio command and its two links", () => {
-  const linked = async () => {
+  const linked = async (stdout: "pipe" | number = "pipe", preload: readonly string[] = []) => {
     const home = scratch("two-links");
     const scope = Scope.makeUnsafe();
     const [data, control] = [Promise.withResolvers<{ readonly fence: string | undefined; readonly duplex: Duplex }>(), Promise.withResolvers<{ readonly fence: string | undefined; readonly duplex: Duplex }>()];
@@ -85,7 +102,7 @@ describe("the stdio command and its two links", () => {
       void Effect.runPromise(readPreface(duplex.readable)).then(({ route, fence, readable }) => (route === "fence" ? control : data).resolve({ fence, duplex: { ...duplex, readable } }), data.reject);
     await Effect.runPromise(Transport.use((transport) => transport.listen(childTarget(home), accept, data.reject)).pipe(Effect.provide(Transport.layer), Scope.provide(scope)));
     cleanups.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
-    const shim = Bun.spawn([process.execPath, ...testEngine, "stdio", "--installation", installation], { env: childEnvironment(home), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const shim = Bun.spawn([process.execPath, ...preload, ...testEngine, "stdio", "--installation", installation], { env: childEnvironment(home), stdin: "pipe", stdout, stderr: "pipe" });
     cleanups.push(async () => {
       shim.kill("SIGKILL");
       await shim.exited;
@@ -95,6 +112,7 @@ describe("the stdio command and its two links", () => {
 
   test("names one token on both links, writes what arrives and ends as before at the end marker", async () => {
     const { shim, data, control } = await linked();
+    if (typeof shim.stdout === "number" || shim.stdout === undefined) throw new Error("The output is no pipe.");
     await data.duplex.write(Uint8Array.of(...json, endMarker));
     const [stdout, exitCode] = await Promise.all([new Response(shim.stdout).text(), shim.exited]);
     expect({ token: data.fence, stdout, exitCode }).toEqual({ token: expect.stringMatching(/^[0-9a-f]{32}$/u), stdout: new TextDecoder().decode(json), exitCode: 0 });
@@ -109,5 +127,25 @@ describe("the stdio command and its two links", () => {
     await cut(control.duplex);
     const [stderr, exitCode] = await Promise.all([new Response(shim.stderr).text(), shim.exited]);
     expect({ error: stderr.includes(error), failed: exitCode !== 0, stderr }).toEqual({ error: true, failed: true, stderr });
+  }, 60_000);
+
+  test.skipIf(process.platform === "win32")("hands nothing over after its control link has closed on a stop, although its end takes a while", async () => {
+    const output = path.join(scratch("stopped-output"), "output");
+    expect(Bun.spawnSync(["mkfifo", output]).exitCode).toBe(0);
+    const unread = fs.openSync(output, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
+    cleanups.push(async () => fs.closeSync(unread));
+    const { shim, data, control } = await linked(unread, ["--preload", path.join(import.meta.dir, "..", "test", "slow-exit.ts")]);
+    void data.duplex.write(new Uint8Array(200 * 1024).fill(0x6e)).catch(() => undefined);
+    let handed = 0;
+    let stopped = false;
+    for await (const { tag, byte } of controlFrames(control.duplex.readable)) {
+      if (tag === controlTags.handed) handed = byte;
+      if (handed < fifoLength || stopped) continue;
+      stopped = true;
+      await control.duplex.write(controlFrame(controlTags.stop));
+    }
+    const before = drained(unread);
+    await shim.exited;
+    expect({ handed, before, after: drained(unread) }).toEqual({ handed: fifoLength, before: fifoLength, after: 0 });
   }, 60_000);
 });
