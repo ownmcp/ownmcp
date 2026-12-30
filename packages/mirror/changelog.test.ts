@@ -6,7 +6,7 @@ import { Reactivity } from "effect/reactivity";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Carrier } from "./carrier.ts";
-import { changes, entities, follow, head, makeWakes } from "./changelog.ts";
+import { changes, entities, type EntityCursor, follow, head, makeWakes } from "./changelog.ts";
 import { type Mirror, mirrorMigrations, type Observation } from "./mirror.ts";
 import { readOpened } from "./store.ts";
 import { batch, caughtUp, change, checkpointsOf, event, gap, loggedAt, newsOf, onLog, reader, readerAt, revised, snapped, step, storedOf } from "./test/changelog-support.ts";
@@ -327,7 +327,7 @@ describe("what a reader of the log gets", () => {
           after = page.complete;
         }
         const snapshot: Array<string> = [];
-        let cursor;
+        let cursor: EntityCursor | undefined;
         while (true) {
           const page = yield* entities(reading, { after: cursor, kinds: ["message"], limit: 100 });
           snapshot.push(...page.items.map(({ id }) => id));
@@ -357,7 +357,7 @@ describe("what a reader of the log gets", () => {
         const named = [["b", "message"], ["a", "person"], ["B", "message"], ["é", "message"], ["a", "message"], ["10", "message"], ["9", "message"]] as const;
         yield* mirror.commit(batch(named.map(([id, kind], index) => event(`o${index}`, "body", { id, kind }))));
         const pages: Array<string> = [];
-        let after;
+        let after: EntityCursor | undefined;
         while (true) {
           const page = yield* entities(reading, { after, limit: 2 });
           pages.push(...page.items.map(({ id, kind }) => `${id} ${kind}`));
