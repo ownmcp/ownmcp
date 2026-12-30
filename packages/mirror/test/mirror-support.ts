@@ -23,6 +23,9 @@ export const mirrorAt = (file: string, generation: "fresh" | "retained", migrati
 export const runMirror = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | Carrier | Unicode | Reactivity.Reactivity>) =>
   Effect.runPromise(effect.pipe(Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provideService(Unicode, unicode), Effect.provide(Layer.merge(Reactivity.layer, TestClock.layer()))));
 
+export const logOf = (sql: SqlClient.SqlClient) =>
+  Effect.map(sql<{ readonly generation: number | null; readonly sequence: number }>`SELECT generation, sequence FROM change_log`, ([row]) => row);
+
 export const observation = (id: string, body: string, overrides: Partial<Observation> = {}): Observation => ({
   kind: "message",
   id,

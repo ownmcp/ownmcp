@@ -576,11 +576,12 @@ export const layerPlatform = (place: MirrorPlace) =>
         openRegister: Effect.asVoid(registerAlone),
         resume,
         create: (account, generation) =>
-          alone(() => {
+          alone(({ handles }) => {
             const file = fileOf(account, generation);
             if (identityOf(file)._tag === "Present") return Effect.void;
+            const retired = Effect.catchDefect(handles.retire(account, "Disconnected"), Effect.fail);
             const made = Effect.flatMap(services, (context) => Effect.provideContext(place.stores.created.mirror(account, generation)(file), context));
-            return Effect.catch(made, refusedAs(mirrorStore(account), file));
+            return Effect.catch(Effect.andThen(retired, made), refusedAs(mirrorStore(account), file));
           }),
         admit: (account, generation) => alone(({ handles }) => Effect.mapError(handles.admit(account, generation), storeLockedBy)),
         connect: (account, generation) => alone(({ handles }) => Effect.andThen(handles.admit(account, generation), handles.connect(account, generation)).pipe(Effect.catchDefect(Effect.fail), Effect.catch(refusedAs(mirrorStore(account), fileOf(account, generation))))),

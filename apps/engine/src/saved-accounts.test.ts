@@ -463,7 +463,7 @@ describe("a key service that is locked at the start", () => {
     locked = false;
     await engine.run(engine.stores.ensure);
     await engine.messageIn(account);
-    expect({ before, atOpen, status: await engine.statusOf(account) }).toEqual({ before: { status: "unavailable", left: 1 }, atOpen: [0], status: "ready" });
+    expect({ before, atOpen, status: await engine.statusOf(account) }).toEqual({ before: { status: "unavailable", left: 1 }, atOpen: [0, 0], status: "ready" });
   });
 });
 
