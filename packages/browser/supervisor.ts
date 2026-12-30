@@ -160,7 +160,7 @@ const removeSessions = (layout: Layout) =>
     }).pipe(Effect.retry({ while: () => Effect.map(Clock.currentTimeMillis, (now) => now < deadline), schedule: Schedule.spaced(Duration.millis(50)) }));
   });
 
-const skipBlankPasswordSignIn = (layout: Layout) =>
+export const skipBlankPasswordSignIn = (layout: Layout) =>
   Effect.gen(function* () {
     const checked = String(fileTimeOf(yield* Clock.currentTimeMillis) / 10n);
     yield* Effect.try(() => {
