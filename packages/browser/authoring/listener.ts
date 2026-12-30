@@ -227,10 +227,10 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         const { method, params, sessionId = "" } = event;
         if (method === "Target.detachedFromTarget") return leaves(Option.getOrUndefined(Left(params))?.sessionId ?? "");
         if (sessionId === watcher) return void list(params);
+        if (method === "Network.responseReceived") yield* hear(params);
         const from = joined.get(sessionId);
         if (from === undefined) return;
         if (method === "Target.attachedToTarget") return yield* joins(sessionId, params);
-        if (method === "Network.responseReceived") yield* hear(params);
         if (from.isService) return;
         count(sessionId, event);
         if (sessionId === page) look(event);
