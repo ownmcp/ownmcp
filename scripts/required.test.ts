@@ -484,6 +484,17 @@ describe("the status required on a head that leaves macOS to a train", () => {
     expect(await evaluate({ [member]: waiting, [train]: tested(changes) }, [openTrain], { [train]: [member] })).toEqual({ state: state as "failure", summary });
   });
 
+  const drills: readonly Job[] = [...packaged, ...["update drill windows-latest", "update drill ubuntu-latest"].map((name) => ({ name, conclusion: "success" }))];
+
+  test("passes the members of a train with an update drill on each system", async () => {
+    expect(await evaluate({ [member]: waiting, [train]: tested({ release: { branch: "train/1", jobs: drills } }) }, [openTrain], { [train]: [member] })).toMatchObject({ state: "success" });
+  });
+
+  test.each(["failure", "skipped"])("holds the head back when the update drill on Windows ended with %s", async (conclusion) => {
+    const release: Result = { branch: "train/1", jobs: conclude(drills, "update drill windows-latest", conclusion) };
+    expect(await evaluate({ [member]: waiting, [train]: tested({ release }) }, [openTrain], { [train]: [member] })).toEqual({ state: "failure", summary: `Train #440: update drill windows-latest ended with ${conclusion}.` });
+  });
+
   test.each([
     ["no pull request", {}],
     ["another train only", { [other]: { ci: { branch: "train/0", jobs: passing } } }],
