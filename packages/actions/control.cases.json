@@ -32,7 +32,13 @@
     { "method": "accounts.need", "params": null, "admitted": false },
     { "method": "accounts.need", "params": { "accounts": null, "connected": true }, "admitted": false },
     { "method": "accounts.need", "params": { "accounts": [{ "account": "a1b2c3d4e5f6" }], "connected": true }, "admitted": false },
-    { "method": "accounts.need", "params": { "accounts": [{ "account": "a1b2c3d4e5f6", "link": "ownmcp://accounts/a1b2c3d4e5f6", "name": "Work", "title": "You are signed out of LinkedIn", "text": "Work: Sign in again.", "state": "signedOut" }], "connected": true }, "admitted": false }
+    { "method": "accounts.need", "params": { "accounts": [{ "account": "a1b2c3d4e5f6", "link": "ownmcp://accounts/a1b2c3d4e5f6", "name": "Work", "title": "You are signed out of LinkedIn", "text": "Work: Sign in again.", "state": "signedOut" }], "connected": true }, "admitted": false },
+    { "method": "folder.open", "params": { "folder": "/Users/a/Files, 100% “new” & 'old'" }, "admitted": true },
+    { "method": "folder.open", "params": {}, "admitted": false },
+    { "method": "folder.open", "params": null, "admitted": false },
+    { "method": "folder.open", "params": ["/Users/a/Files"], "admitted": false },
+    { "method": "folder.open", "params": { "folder": null }, "admitted": false },
+    { "method": "folder.open", "params": { "folder": "/Users/a/Files", "account": "a1b2c3d4e5f6" }, "admitted": false }
   ],
   "replies": [
     { "method": "autostart.show", "params": {}, "shell": { "enabled": true }, "result": { "enabled": true } },
@@ -49,7 +55,10 @@
     { "method": "registry.show", "params": {}, "shell": { "registry": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "clock", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } }, "result": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "clock", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } },
     { "method": "registry.show", "params": {}, "shell": { "registry": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "storage", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } }, "result": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "storage", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } },
     { "method": "registry.refresh", "params": {}, "shell": { "registry": { "line": 1, "running": false, "failure": "offline" } }, "result": { "line": 1, "running": true, "failure": "offline" } },
-    { "method": "accounts.need", "params": { "accounts": [{ "account": "a1b2c3d4e5f6", "link": "ownmcp://accounts/a1b2c3d4e5f6", "name": "Work", "title": "You are signed out of LinkedIn", "text": "Work: Sign in again." }], "connected": true }, "shell": {}, "result": { "held": 1 } }
+    { "method": "accounts.need", "params": { "accounts": [{ "account": "a1b2c3d4e5f6", "link": "ownmcp://accounts/a1b2c3d4e5f6", "name": "Work", "title": "You are signed out of LinkedIn", "text": "Work: Sign in again." }], "connected": true }, "shell": {}, "result": { "held": 1 } },
+    { "method": "folder.open", "params": { "folder": "/Users/a/Files" }, "shell": { "folder": "opened" }, "result": { "result": "opened" } },
+    { "method": "folder.open", "params": { "folder": "/Users/a/Files" }, "shell": { "folder": "unreachable" }, "result": { "result": "unreachable" } },
+    { "method": "folder.open", "params": { "folder": "/Users/a/Files" }, "shell": { "folder": "failed" }, "result": { "result": "failed" } }
   ],
   "malformed": {
     "result": [
@@ -68,7 +77,9 @@
       { "line": 1, "running": false, "checkedAt": 0.5 },
       { "line": 1, "running": false, "failure": "lost" },
       { "line": 1, "running": false, "file": { "path": "/data", "sha256": "1da3" } },
-      { "line": 1, "running": false, "file": { "path": "/data", "sha256": "1da3", "length": 41, "content": "" } }
+      { "line": 1, "running": false, "file": { "path": "/data", "sha256": "1da3", "length": 41, "content": "" } },
+      { "result": "missing" },
+      { "result": "opened", "folder": "/Users/a/Files" }
     ],
     "cause": [
       {},

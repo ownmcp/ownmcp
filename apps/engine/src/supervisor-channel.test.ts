@@ -125,6 +125,49 @@ describe("a reply of the shell that the end of its output cuts", () => {
   });
 });
 
+describe("a folder for the file manager", () => {
+  const folder = "/Users/a/Files, 100% “new”";
+
+  const settled = (reply: (side: Effect.Success<typeof shellSide>, id: unknown) => Effect.Effect<void>) =>
+    Effect.gen(function* () {
+      const side = yield* shellSide;
+      const call = yield* Effect.forkChild(outcome(side.shell.openFolder(folder)));
+      yield* settle;
+      const request = side.request();
+      yield* reply(side, request?.id);
+      return { request, answer: yield* Fiber.join(call) };
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
+
+  test.each([
+    [{ result: "opened" }, { result: "opened" }],
+    [{ result: "unreachable" }, { result: "unreachable" }],
+    [{ result: "failed" }, { result: "failed" }],
+    [{ result: "missing" }, { _tag: "OutcomeUnknown" }],
+  ])("goes to the shell by its path, which answers %j, and the engine gets %j", async (result, expected) => {
+    const { request, answer } = await settled((side, id) => side.send(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`));
+    expect(request).toMatchObject({ method: "folder.open", params: { folder } });
+    expect(answer).toEqual(expected);
+  });
+
+  test("leaves the answer to a later request alone while it does not open", async () => {
+    const seen = await Effect.gen(function* () {
+      const side = yield* shellSide;
+      yield* Effect.forkChild(outcome(side.shell.openFolder(folder)));
+      yield* settle;
+      const setting = yield* Effect.forkChild(outcome(side.shell.autostart));
+      yield* settle;
+      const asked = side.lines().map((line) => (line.startsWith("{") ? (JSON.parse(line) as { readonly id?: unknown; readonly method?: string }) : {}));
+      yield* side.send(`${JSON.stringify({ jsonrpc: "2.0", id: asked.find(({ method }) => method === "autostart.show")?.id, result: { enabled: true } })}\n`);
+      return yield* Fiber.join(setting);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
+    expect(seen).toBe(true);
+  });
+
+  test("is DesktopAppNotRunning without an app", async () => {
+    expect(await Effect.runPromise(Effect.flatMap(ShellControl, ({ openFolder }) => outcome(openFolder(folder))))).toEqual({ _tag: "DesktopAppNotRunning" });
+  });
+});
+
 describe("the registry of the shell", () => {
   const state = { line: 1, running: true, checkedAt: 1_798_070_400_000, failure: "offline", file: { path: "/data/registry/1/1da3.json", sha256: "1da3", length: 41 } };
 

@@ -39,6 +39,7 @@ export const standInRegistry = (folder: string, line = 1) => {
       return state;
     }),
     need: (next) => Effect.sync(() => void needs.push(next)),
+    openFolder: () => refused,
   };
   return {
     shell,
@@ -49,4 +50,4 @@ export const standInRegistry = (folder: string, line = 1) => {
   };
 };
 
-export const absentShell: ShellControl = { present: false, autostart: refused, setAutostart: () => refused, registry: refused, refreshRegistry: refused, need: () => refused };
+export const absentShell: ShellControl = { present: false, autostart: refused, setAutostart: () => refused, registry: refused, refreshRegistry: refused, need: () => refused, openFolder: () => refused };
