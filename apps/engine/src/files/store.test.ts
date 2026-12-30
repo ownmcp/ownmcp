@@ -1560,7 +1560,7 @@ describe("the folder of an account that is deleted with its files", () => {
         return { error, copy, back, records, removed: yield* files.erase("a"), left: readdirSync(folder) };
       });
     const observed = await using(root, swapped, { host: { lstat } });
-    expect(observed).toMatchObject({ error: { _tag: "FilesHeld", open: { _tag: "Folder", folder } }, copy: before, back: before, records: 2, removed: 5, left: [] });
+    expect(observed).toMatchObject({ error: { _tag: "FilesHeld", open: { _tag: "Folder", folder } }, copy: before, back: [...before], records: 2, removed: 5, left: [] });
   });
 
   test("goes after a person deleted it by hand and the next file made it again", async () => {
