@@ -16,7 +16,13 @@ type Input = Queue.Queue<FromEngine, BrokenFrame>;
 
 class Fault extends Data.TaggedError("Fault")<{ readonly reason: WorkerFault }> {}
 
-const endProcess = () => process.kill(process.pid, "SIGKILL");
+const endProcess = () => {
+  try {
+    if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
+  } finally {
+    process.kill(process.pid, "SIGKILL");
+  }
+};
 
 const send = (message: FromWorker) => {
   const frame = encodeFrame(message);
@@ -35,7 +41,7 @@ const endWith = (last: FromWorker) => {
   endProcess();
 };
 
-const readInput = ({ readSync }: Pick<typeof fs, "readSync">) => {
+const readInput = ({ readSync }: Pick<typeof fs, "readSync">, end: () => void) => {
   const buffer = Buffer.alloc(65_536);
   const read = (): void => {
     for (;;) {
@@ -45,7 +51,7 @@ const readInput = ({ readSync }: Pick<typeof fs, "readSync">) => {
       } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "EAGAIN") return void setTimeout(read, 5);
       }
-      if (size === 0) return void process.kill(process.pid, "SIGKILL");
+      if (size === 0) return end();
       postMessage(buffer.slice(0, size));
     }
   };
@@ -55,7 +61,7 @@ const readInput = ({ readSync }: Pick<typeof fs, "readSync">) => {
 const inputFrames = (): Input => {
   const input: Input = Effect.runSync(Queue.unbounded<FromEngine, BrokenFrame>());
   const { push } = makeDecoder(FromEngine);
-  const thread = new Worker(URL.createObjectURL(new Blob([`(${readInput})(require("node:fs"));`])));
+  const thread = new Worker(URL.createObjectURL(new Blob([`(${readInput})(require("node:fs"), ${endProcess});`])));
   thread.onerror = endProcess;
   thread.onmessage = ({ data }: MessageEvent<Uint8Array>) => {
     const read = push(data);
@@ -126,5 +132,5 @@ export const runWorker = async (bridges: WorkerBridges): Promise<void> => {
   const input = inputFrames();
   silenceOutput();
   for (const event of ["uncaughtException", "unhandledRejection"] as const) process.on(event, () => endWith({ _tag: "Failed", reason: "library" }));
-  await Effect.runPromise(Effect.scoped(served(bridges, input)).pipe(Effect.catchTags({ BrokenFrame: () => failWith("broken frame"), Fault: ({ reason }) => failWith(reason) })));
+  await Effect.runPromise(Effect.scoped(served(bridges, input).pipe(Effect.catchTags({ BrokenFrame: () => failWith("broken frame"), Fault: ({ reason }) => failWith(reason) }))));
 };

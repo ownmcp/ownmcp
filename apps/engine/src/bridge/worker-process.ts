@@ -43,6 +43,11 @@ const killGroup = (pid: number) => {
 const inGroup = async ({ executable, args, directory }: ProcessStart): Promise<Opened> => {
   const child = Bun.spawn([executable, ...args], { cwd: directory, env: environment(), stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true });
   const output = child.stdout.getReader();
+  let isGone = false;
+  const exited = child.exited.then(() => {
+    killGroup(child.pid);
+    isGone = true;
+  });
   return {
     pid: child.pid,
     write: (bytes) =>
@@ -54,9 +59,11 @@ const inGroup = async ({ executable, args, directory }: ProcessStart): Promise<O
         catch: pipeFailed,
       }),
     read: Effect.orElseSucceed(Effect.tryPromise(async () => (await output.read()).value), () => undefined),
-    exited: Effect.promise(() => child.exited),
-    kill: Effect.sync(() => killGroup(child.pid)),
-    dispose: () => {},
+    exited: Effect.promise(() => exited),
+    kill: Effect.sync(() => {
+      if (!isGone) killGroup(child.pid);
+    }),
+    dispose: () => void output.cancel().catch(() => undefined),
   };
 };
 

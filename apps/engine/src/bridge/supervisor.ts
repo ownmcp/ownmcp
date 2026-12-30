@@ -27,12 +27,16 @@ const engineBinary = { executable: process.execPath, args: [workerMode] };
 
 const failed = (reason: WorkerEnd) => new WorkerFailed({ reason });
 
+const ownFolders = `${process.pid}-`;
+
 const emptyFolder = (parent: string) =>
   Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
         await fs.mkdir(parent, { recursive: true, mode: 0o700 });
-        return fs.mkdtemp(path.join(parent, "worker-"));
+        const left = (await fs.readdir(parent)).filter((name) => !name.startsWith(ownFolders));
+        await Promise.allSettled(left.map((name) => fs.rm(path.join(parent, name), { recursive: true, force: true })));
+        return fs.mkdtemp(path.join(parent, ownFolders));
       },
       catch: () => failed("not started"),
     }),
@@ -77,11 +81,11 @@ const exitOf = ({ exited, kill }: WorkerProcess): Effect.Effect<WorkerEnd> => ex
 const started = (options: WorkerOptions) =>
   Effect.gen(function* () {
     const limits: WorkerLimits = { ...standard, ...options.limits };
+    const ended = yield* Effect.acquireRelease(Deferred.make<WorkerEnd>(), (end) => Deferred.succeed(end, "exited"));
     const library = yield* loadLibrary(options.library, options.id);
     const directory = yield* emptyFolder(options.workingFolders);
     const worker = yield* Effect.mapError(startProcess({ ...(options.program ?? engineBinary), directory, hardEndMillis: limits.hardEndMillis }), () => failed("not started"));
     const ready = yield* Deferred.make<void, WorkerFailed>();
-    const ended = yield* Deferred.make<WorkerEnd>();
     yield* Effect.forkScoped(
       Effect.gen(function* () {
         const end = yield* Effect.raceFirst(endOf(worker, ready), exitOf(worker));

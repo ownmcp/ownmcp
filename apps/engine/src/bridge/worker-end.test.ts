@@ -1,7 +1,12 @@
-import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { describe, expect, spyOn, test } from "bun:test";
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { Effect, Fiber, Scope } from "effect";
+import { scratch } from "../../test/harness.ts";
 import { bridge } from "../../test/bridge/library.ts";
-import { appOf, engineWith, isAlive, opened, outcomeOf, placeOf, settled } from "../../test/bridge/worker.ts";
+import { appOf, engineWith, isAlive, linesOf, opened, outcomeOf, placeOf, settled, workerProgram } from "../../test/bridge/worker.ts";
+import { startWorker } from "./supervisor.ts";
 
 const busy = (when: string) => `
 import { writeFileSync } from "node:fs";
@@ -10,6 +15,8 @@ let folder;
 const spin = () => { writeFileSync(path.join(folder, "busy.json"), "true"); for (;;); };
 export default ({ directory }) => { folder = directory; ${when === "after its start" ? "setTimeout(spin, 50);" : ""} };
 export const close = ${when === "after its start" ? "() => null" : "spin"};`;
+
+const endOf = async (result: Awaited<ReturnType<typeof opened>>["result"]) => (typeof result === "string" ? result : Promise.race([Effect.runPromise(result.end), Bun.sleep(5_000).then(() => "no end")]));
 
 const pidOf = (result: Awaited<ReturnType<typeof opened>>["result"]) => (typeof result === "string" ? result : result.pid);
 
@@ -28,7 +35,77 @@ describe("the end of a worker", () => {
     const { result, close } = await opened(worker);
     if (when === "after its start") await settled(() => told("busy") === true);
     const closed = await Promise.race([close().then(() => true), Bun.sleep(20_000).then(() => false)]);
-    expect({ busy: told("busy"), closed, isAlive: isAlive(Number(pidOf(result))) }).toEqual({ busy: true, closed: true, isAlive: false });
+    expect({ busy: told("busy"), closed, end: await endOf(result), isAlive: isAlive(Number(pidOf(result))) }).toEqual({ busy: true, closed: true, end: "exited", isAlive: false });
+  }, 60_000);
+
+  test("names a library that fails while it closes", async () => {
+    const { worker } = await placeOf([appOf('export default () => null; export const close = () => { throw new Error("closing"); };')]);
+    const { result, close } = await opened(worker);
+    await close();
+    expect(await endOf(result)).toBe("library");
+  }, 60_000);
+
+  test("keeps the account locked until the process is gone, also when the library fails", async () => {
+    const free = path.join(scratch("marks"), "free");
+    const thread = `
+import { writeFileSync } from "node:fs";
+import { Effect } from ${JSON.stringify(import.meta.resolve("effect"))};
+import { fileFence } from ${JSON.stringify(pathToFileURL(path.join(import.meta.dir, "../fence-file.ts")).href)};
+onmessage = ({ data }) => {
+  for (let tries = 0; ; tries++) {
+    if (Effect.runSync(Effect.scoped(fileFence(data)))._tag === "Taken") writeFileSync(${JSON.stringify(free)}, "free");
+    if (tries === 20) postMessage("held");
+  }
+};`;
+    const body = `import path from "node:path";
+export default ({ directory }) => new Promise((_, reject) => {
+  const thread = new Worker(new URL("./thread.mjs", import.meta.url));
+  thread.onmessage = () => reject(new Error("library"));
+  thread.postMessage(path.join(directory, "writer.lock"));
+});`;
+    const { worker } = await placeOf([appOf(body, { "thread.mjs": thread })]);
+    const outcomes = [await outcomeOf(worker), await outcomeOf(worker), await outcomeOf(worker)];
+    expect({ outcomes, wasFree: existsSync(free) }).toEqual({ outcomes: ["library", "library", "library"], wasFree: false });
+  }, 60_000);
+
+  test("comes with the interruption of a start, before the scope around it ends", async () => {
+    const starts = path.join(scratch("marks"), "starts");
+    const { worker } = await placeOf([appOf("export default () => new Promise(() => {});")], { program: { ...workerProgram, args: [...workerProgram.args, starts] } });
+    const scope = Scope.makeUnsafe();
+    const starting = Effect.runFork(Scope.provide(startWorker(worker), scope));
+    await settled(() => linesOf(starts).length === 1);
+    const pid = Number(linesOf(starts)[0]);
+    const during = isAlive(pid);
+    await Effect.runPromise(Fiber.interrupt(starting));
+    expect({ during, after: isAlive(pid) }).toEqual({ during: true, after: false });
+  }, 60_000);
+
+  test("is the last signal to its process id", async () => {
+    const { worker } = await placeOf([appOf("export default () => void setTimeout(() => process.exit(3), 100);")]);
+    const { result, close } = await opened(worker);
+    const end = await endOf(result);
+    const signals = spyOn(process, "kill");
+    try {
+      await close();
+      expect({ end, signals: signals.mock.calls }).toEqual({ end: "exited", signals: [] });
+    } finally {
+      signals.mockRestore();
+    }
+  }, 60_000);
+
+  test("closes the output for a process of another group that still holds it", async () => {
+    const mark = path.join(scratch("marks"), "holder");
+    const holder = `require("node:fs").writeFileSync(${JSON.stringify(mark)}, String(process.pid)); setTimeout(() => setInterval(() => { try { require("node:fs").writeSync(1, "x"); } catch { process.exit(); } }, 50), 3000);`;
+    const { worker } = await placeOf([appOf(`import { spawn } from "node:child_process"; import { existsSync } from "node:fs";
+spawn(process.execPath, ["-e", ${JSON.stringify(holder)}], { stdio: "inherit", detached: true });
+export default async () => { while (!existsSync(${JSON.stringify(mark)})) await Bun.sleep(10); process.exit(3); };`)]);
+    const outcome = await outcomeOf(worker);
+    const pid = Number(await Bun.file(mark).text());
+    try {
+      expect({ outcome, isGone: await settled(() => !isAlive(pid)) }).toEqual({ outcome: "exited", isGone: true });
+    } finally {
+      if (isAlive(pid)) process.kill(pid, "SIGKILL");
+    }
   }, 60_000);
 
   test("takes a process along that the library started", async () => {
@@ -43,17 +120,21 @@ export default () => spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)
   }, 60_000);
 
   test("comes with the end of the engine, also while the library loops for ever, and frees the account", async () => {
-    const { worker, told, started, stop } = await engineWith([appOf(busy("after its start"))]);
+    const helped = `import { spawn } from "node:child_process"; const helper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", env: process.env });
+${busy("after its start").replace("folder = directory;", 'folder = directory; writeFileSync(path.join(folder, "helper.json"), String(helper.pid));')}`;
+    const { worker, told, started, stop } = await engineWith([appOf(helped)]);
     const { pid } = await started;
+    const helper = Number(told("helper"));
     try {
       const isBusy = await settled(() => told("busy") === true);
       const refused = await outcomeOf({ ...worker, limits: { lockMillis: 200 } });
       await stop();
-      const isGone = await settled(() => !isAlive(pid));
-      expect({ isBusy, refused, isGone, next: await outcomeOf({ ...worker, limits: { lockMillis: 200, cleanEndMillis: 200 } }) }).toEqual({ isBusy: true, refused: "lock held", isGone: true, next: "ready" });
+      const isGone = await settled(() => !isAlive(pid) && !isAlive(helper));
+      const next = await outcomeOf({ ...worker, limits: { lockMillis: 200, cleanEndMillis: 200 } });
+      expect({ isBusy, refused, isGone, next, folders: readdirSync(worker.workingFolders) }).toEqual({ isBusy: true, refused: "lock held", isGone: true, next: "ready", folders: [] });
     } finally {
       await stop();
-      if (isAlive(pid)) process.kill(pid, "SIGKILL");
+      for (const each of [pid, helper]) if (isAlive(each)) process.kill(each, "SIGKILL");
     }
   }, 60_000);
 });
