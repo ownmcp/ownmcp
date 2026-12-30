@@ -11,12 +11,15 @@ bun release/bridge-lock.ts write <bridges file> <lock file>
 
 ## Imports that stop the release
 
-Bun looks for an imported package in every folder above the library too. A package that lies there by chance would run inside OwnMCP. So `write` reads each JavaScript file of the archives, for each target, and stops with file and line at:
+Bun looks for an imported package in every folder above the library too. A package that lies there by chance would run inside OwnMCP. So `write` reads each JavaScript file of the archives, for each target, and stops with the file and each place at:
 
 - an import that leads outside the tree, or to a file other than `.js`, `.cjs`, `.mjs` and `.json`. Built-in modules are fine.
 - `import()` of a computed name
 - an import of a package that Bun replaces with its own code. The list is in `apps/engine/src/bridge/replaced.ts`.
-- `eval`, `Function`, `Worker` and `node:vm`
+- `eval`, `Function`, `Worker`, `_compile` and `node:vm`. A call of `x.constructor(...)` counts as `Function`, also when it copies an object.
+- a syntax error. Octal numbers and escapes of CommonJS are fine.
+
+`write` leaves `require` alone. The process that runs the library answers each `require` from the tree or with `MODULE_NOT_FOUND`.
 
 ## Known places
 
@@ -26,7 +29,7 @@ A maintainer can allow one place in the bridges file, after reading what happens
 "known": [{ "file": "node_modules/lib/index.js", "sha256": "<of that file>", "kind": "Function", "places": 1 }]
 ```
 
-A changed file or another number of places stops the release again. An import that leads outside the tree can never be a known place.
+`write` names the kind, the number and the line and column of each place. A changed file or another number of places stops the release again. An import that leads outside the tree can never be a known place.
 
 ## What this check does not prove
 
