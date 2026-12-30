@@ -162,6 +162,7 @@ test.describe("the switch", () => {
     await toggle.click();
     await expect(state).toContainText("Starting");
     await release(page);
+    await set(page, { holding: ["tailscale show"] });
     await settle(page);
     await expect(state).toContainText("Starting");
     await expect(toggle).toHaveAttribute("aria-checked", "true");
