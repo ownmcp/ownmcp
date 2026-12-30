@@ -147,7 +147,7 @@ const referenceOf = ({ id, path: file, type, size, state, sha256 }: FileRow): Fi
 
 const keyOf = (account: string, source: FileSource) => JSON.stringify([account, ...Object.entries(source).toSorted(([left], [right]) => left.localeCompare(right))]);
 
-const makePlaces = (media: string, lstat: Host["lstat"]) => {
+const makePlaces = (media: string, lstat: Host["lstat"], seen: Map<string, Pick<BigIntStats, "dev" | "ino">>) => {
   const statOf = (file: string) => {
     try {
       return lstat(file);
@@ -186,10 +186,17 @@ const makePlaces = (media: string, lstat: Host["lstat"]) => {
     return root;
   };
 
+  const home = () => {
+    const stats = statOf(rootFolder());
+    if (stats === undefined) throw new FileRefused({ reason: "unavailable" });
+    return stats;
+  };
+
   const folderOf = (account: string) => {
     const folder = path.join(rootFolder(), account);
     if (path.dirname(folder) !== root || path.basename(folder) !== account) throw new FileRefused({ reason: "held" });
     if (!isReal(folder)) return undefined;
+    if (!seen.has(account)) seen.set(account, home());
     isReal(path.join(folder, parts));
     return folder;
   };
@@ -258,11 +265,6 @@ const makePlaces = (media: string, lstat: Host["lstat"]) => {
       return stats === undefined || !isRecorded(file);
     });
 
-  const home = () => {
-    const { dev, ino } = statOf(rootFolder()) ?? {};
-    return `${dev}:${ino}`;
-  };
-
   return { home, folderOf, existing, madeFor, factsAt, filesIn, partsIn, allParts, freeName, partOf, statOf, isStrange };
 };
 
@@ -270,9 +272,10 @@ export const makeFiles = (options: FilesOptions) =>
   Effect.gen(function* () {
     const { fence, growth, step = checkpointBytes, at = () => Effect.void, link = linkSync } = options;
     const scope = yield* Effect.scope;
-    const placesNow = () => makePlaces(options.media, (options.host ?? nodeHost).lstat);
+    const seen: Parameters<typeof makePlaces>[2] = new Map();
+    const placesNow = () => makePlaces(options.media, (options.host ?? nodeHost).lstat, seen);
     const places = placesNow();
-    const startedAt = yield* Effect.orElseSucceed(io(places.home), () => undefined);
+    yield* Effect.ignore(io(places.allParts));
     const busy = new Map<string, Deferred.Deferred<void>>();
     const running = new Map<string, Running>();
     const ending = new Set<string>();
@@ -633,11 +636,13 @@ export const makeFiles = (options: FilesOptions) =>
 
     const cleared = (account: string, at: typeof places, isRecorded: boolean) =>
       Effect.gen(function* () {
+        const before = yield* io(at.home);
         const folder = yield* io(() => (isRecorded ? at.existing(account) : at.folderOf(account)));
-        if (folder === undefined) {
-          if (startedAt !== undefined && (yield* io(at.home)) !== startedAt) return yield* new FileRefused({ reason: "unavailable" });
-          return 0;
-        }
+        const after = yield* io(at.home);
+        const known = seen.get(account) ?? before;
+        const isElsewhere = [before, after].some(({ dev, ino }) => ino !== known.ino || (folder === undefined && dev !== known.dev));
+        if (isElsewhere) return yield* new FileRefused({ reason: "unavailable" });
+        if (folder === undefined) return 0;
         const device = yield* io(() => at.statOf(folder)?.dev);
         const left: Array<{ readonly file: string; readonly bytes: number; readonly cause: ClassHeld["cause"] }> = [];
         let mounted: string | undefined;

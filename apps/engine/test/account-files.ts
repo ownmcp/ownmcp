@@ -39,7 +39,7 @@ export const contentIn = (folder: string): { readonly [name: string]: string } =
   Object.fromEntries(
     (existsSync(folder) ? readdirSync(folder, { recursive: true, encoding: "utf8" }) : [])
       .toSorted()
-      .flatMap((name) => (statSync(path.join(folder, name)).isFile() ? [[name, readFileSync(path.join(folder, name), "utf8")] as const] : [])),
+      .flatMap((name) => (statSync(path.join(folder, name)).isFile() ? [[name.replaceAll(path.sep, "/"), readFileSync(path.join(folder, name), "utf8")] as const] : [])),
   );
 
 const idOf = (account: string, name: string) => BigInt(`0x${createHash("sha256").update(`${account}/${name}`).digest("hex")}`).toString(36).slice(0, 20);
