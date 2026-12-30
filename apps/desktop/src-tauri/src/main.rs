@@ -1116,6 +1116,8 @@ fn release(webview: &Webview) {
     if let Some(updating) = webview.try_state::<update::Shell>() {
         updating.release();
     }
+    #[cfg(feature = "update-drill")]
+    drill::listen(webview.app_handle());
     reported(phases, connections, links);
 }
 

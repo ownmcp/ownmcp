@@ -25,6 +25,8 @@ fn noted(log: &Path, text: &str) {
 
 struct Updater(PathBuf);
 
+struct States(PathBuf);
+
 impl log::Log for Updater {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
         metadata.target().starts_with("tauri_plugin_updater") && metadata.level() <= log::Level::Debug
@@ -45,6 +47,19 @@ fn request(app: &AppHandle) -> Option<(PathBuf, Request)> {
     Some((dir.join("log"), request))
 }
 
+pub fn listen(app: &AppHandle) {
+    let Some(states) = app.try_state::<States>() else {
+        return;
+    };
+    let log = states.0.clone();
+    app.state::<Shell>().subscribe(Channel::new(move |state| {
+        if let InvokeResponseBody::Json(state) = state {
+            noted(&log, &format!("state {state}"));
+        }
+        Ok(())
+    }));
+}
+
 fn read(app: &AppHandle, log: &Path, script: String) {
     let Some(window) = app.get_webview_window(WINDOW) else {
         return;
@@ -55,6 +70,7 @@ fn read(app: &AppHandle, log: &Path, script: String) {
         let visible = window.is_visible().unwrap_or(false);
         let (log, last) = (log.to_owned(), last.clone());
         let _ = window.eval_with_callback(script.clone(), move |page| {
+            let page = serde_json::from_str::<serde_json::Value>(&page).unwrap_or_default();
             let line = format!("page {visible} {page}");
             if let Ok(mut last) = last.lock()
                 && *last != line
@@ -75,13 +91,8 @@ pub fn start(app: &AppHandle) {
     }
     let version = app.package_info().version.to_string();
     noted(&log, &format!("version {version}"));
-    let states = log.clone();
-    app.state::<Shell>().subscribe(Channel::new(move |state| {
-        if let InvokeResponseBody::Json(state) = state {
-            noted(&states, &format!("state {state}"));
-        }
-        Ok(())
-    }));
+    app.manage(States(log.clone()));
+    listen(app);
     let press = press.filter(|_| version == from);
     if press.is_some() {
         go_to(app, Place::Settings);
