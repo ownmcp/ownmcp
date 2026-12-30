@@ -459,7 +459,7 @@ export const ConnectRequest = Schema.Struct({
 
 export const UndoRequest = Schema.Struct({
   client: LocalClientId,
-  others: Schema.optionalKey(Schema.Boolean.annotate({ description: "Set to true to disconnect the other assistants on the same profile too. Otherwise nothing changes when there is one, and the answer names them." })),
+  others: Schema.optionalKey(Schema.Boolean.annotate({ description: "Set to true to disconnect the other assistants on the same profile too and to remove the entries of OwnMCP from their settings. Otherwise nothing changes when there is one, and the answer names them." })),
 });
 
 export const Step = Schema.Struct({
@@ -545,7 +545,11 @@ const leftReasons = [...uncertainReasons, "failed"] as const;
 
 export type LeftReason = (typeof leftReasons)[number];
 
-const endedToo = { alsoDisconnected: Schema.optionalKey(Schema.Array(Schema.String)), closedProfile: Schema.optionalKey(ProfileId), maybeByHand: Schema.optionalKey(ProfileId) };
+const OtherEntry = Schema.Struct({ client: Schema.String, entry: Schema.Literals(["gone", "left", "extension", "changed", "unsure"]), destination: Schema.optionalKey(Schema.String), ...Affected });
+
+export type OtherEntry = typeof OtherEntry.Type;
+
+const endedToo = { alsoDisconnected: Schema.optionalKey(Schema.Array(Schema.String)), otherEntries: Schema.optionalKey(Schema.Array(OtherEntry)), closedProfile: Schema.optionalKey(ProfileId), maybeByHand: Schema.optionalKey(ProfileId) };
 
 export const Disconnected = Schema.Union([
   Schema.Struct({ ...removed, ...endedToo }),

@@ -152,6 +152,38 @@ describe("what the command line says about an undo", () => {
     ]);
   });
 
+  test("a disconnect of several assistants names those without an entry, and tells the person where one is left", () => {
+    const otherEntries = [
+      { client: "codex-cli", entry: "gone", destination: "/home/a/.codex/config.toml" },
+      { client: "grok-build", entry: "left", destination: "/home/a/.grok/config.toml", changed: ["other"] },
+      { client: "claude-desktop", entry: "extension" },
+      { client: "grok-terminal", entry: "changed" },
+      { client: "other", entry: "unsure" },
+    ] as const;
+    expect(undoReport({ state: "removed", destination, alsoDisconnected: otherEntries.map(({ client }) => client), otherEntries }, { client: "claude-code" }).split("\n\n")).toEqual([
+      `Claude Code is disconnected from OwnMCP. The entry for OwnMCP is gone from ${destination}.`,
+      "Codex used the same profile, so it is disconnected too.",
+      "Grok Build used the same profile, so it is disconnected too.",
+      "Claude used the same profile, so it is disconnected too.",
+      "Grok Build used the same profile, and the access of that profile ended.",
+      "other used the same profile, and the access of that profile ended.",
+      "The settings of Codex have no entry for OwnMCP any more.",
+      "The settings of Grok Build still have an entry for OwnMCP. Remove it there.",
+      "Something else in /home/a/.grok/config.toml changed or disappeared at the same moment: other. Check it in the file. OwnMCP keeps no copy.",
+      'Claude still has the extension OwnMCP. To remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.',
+      "OwnMCP left an entry in the settings of Grok Build as it is, because it was changed or names another profile. Check the settings of Grok Build. Grok Build may still have access.",
+      "OwnMCP may still be in the settings of other. Check them. If they name another profile, other may still have access.",
+    ]);
+  });
+
+  test("a disconnect also points at the extensions of an assistant that can have one", () => {
+    const textFor = (entry: "changed" | "unsure") => undoReport({ state: "removed", destination, alsoDisconnected: ["claude-desktop"], otherEntries: [{ client: "claude-desktop", entry }] }, { client: "claude-code" }).split("\n\n").at(-1);
+    expect([textFor("changed"), textFor("unsure")]).toEqual([
+      "OwnMCP left an entry in the settings and extensions of Claude as it is, because it was changed or names another profile. Check the settings and extensions of Claude. Claude may still have access.",
+      "OwnMCP may still be in the settings and extensions of Claude. Check them. If they name another profile, Claude may still have access.",
+    ]);
+  });
+
   test("says that access ended also when the entry stays, names each other assistant and profile that ended with it, and hints at a setup by hand", () => {
     expect(undoReport({ state: "entry_left", reason: "changed", alsoDisconnected: ["codex-cli"], closedProfile: "work", maybeByHand: "default" }, { client: "claude-code" })).toBe(
       'OwnMCP ended every connection it set up for Claude Code. Check the settings of Claude Code. The entry for OwnMCP was changed, so OwnMCP left it as it is. If it names another profile, Claude Code may still have access.\n\nCodex used the same profile, so it is disconnected too.\n\nThe settings of Claude Code named the work profile, so OwnMCP ended the access of that profile too.\n\nA program that gives the same name used the default profile in the last 30 days. It may be a second setup that was made by hand, for example in a project folder, and it may still have access. To end that access, open OwnMCP, go to Assistants, and set its accounts and "New accounts" to "No access".',

@@ -9,7 +9,7 @@ import { accountConnect, accountDeleteData, accountDisconnect, accountList, acco
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profile";
-import { type Connected, type Disconnected, type LocalDefinition, localClients } from "@ownmcp.dev/actions/clients";
+import { type Connected, type Disconnected, type LeftReason, type LocalDefinition, localClients, type OtherEntry, type Undone } from "@ownmcp.dev/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp.dev/core/attempt";
 import { grantDenied } from "@ownmcp.dev/core/grant";
 import { accountEffective, connectAccount, deleteAccountData, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
@@ -25,7 +25,7 @@ import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRe
 import { PlatformDispatcher } from "./dispatch.ts";
 import { hasDesktopControl, readingWrites } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
-import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, stdio, unknownAssistant } from "./profiles.ts";
+import { type ActionCaller, actionCaller, desktop, type Ended, type Entries, opensNothing, owner, Principal, Profiles, stdio, unknownAssistant } from "./profiles.ts";
 import { type RegistrationEntry, Registrations } from "./registrations.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { refreshRegistry, showStatus } from "./status.ts";
@@ -51,7 +51,7 @@ const configured = <A>(use: (configurator: Configurator) => Effect.Effect<A, Cat
 
 const ofOwner = <A, R>(answer: Effect.Effect<A, CatalogError, R>) => Principal.use((caller) => (caller._tag === "Owner" ? answer : Effect.fail(grantDenied)));
 
-const definitionOf = (client: LocalDefinition["id"]) => {
+const definitionOf = (client: string) => {
   const definition = localClients.find(({ id }) => id === client);
   return definition === undefined
     ? Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No assistant program with local setup has this id." }, { origin: "caller", text: client }], paths: ["/client"] })
@@ -120,6 +120,32 @@ const recorded = <A, R, O>(change: Effect.Effect<A, CatalogError, R>, outcomeOf:
 const managedOf = ({ state, reason }: Extract<Connected | Disconnected, { readonly state: "client_managed" }>) => ({ kind: "returned" as const, state, reason });
 
 const distinct = (ids: ReadonlyArray<string>) => new Set(ids).size;
+
+type Left = Undone | Extract<Disconnected, { readonly state: "entry_left" }>;
+
+const entryObserved = { absent: "unsure", unreadable: "unsure", own_fingerprint: "left", foreign_entry: "changed" } satisfies { readonly [observed in Extract<Undone, { readonly state: "unresolved" }>["observed"]]: OtherEntry["entry"] };
+
+const entryBecause = { changed: "changed", unreadable: "unsure", failed: "unsure" } satisfies { readonly [reason in LeftReason]: OtherEntry["entry"] };
+
+const entryAfter = (left: Left): OtherEntry["entry"] => {
+  if (left.state === "entry_left") return entryBecause[left.reason];
+  if ("alsoLeft" in left && left.alsoLeft !== undefined) return entryBecause[left.alsoLeft];
+  switch (left.state) {
+    case "removed":
+    case "already_absent":
+      return "gone";
+    case "client_managed":
+      return left.reason === "extension" ? "extension" : "left";
+    case "unresolved":
+      return entryObserved[left.observed];
+  }
+};
+
+const removalFrom = (client: string, onlyOn?: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const definition = yield* definitionOf(client);
+    return yield* configured(({ undo }) => undo({ client: definition, ...(onlyOn === undefined ? {} : { onlyOn }) }));
+  }).pipe(Effect.catch((error) => Effect.succeed({ state: "entry_left" as const, reason: leftBecause(error) })));
 
 const profileGroup = (id: string, given: boolean) =>
   Effect.gen(function* () {
@@ -338,15 +364,28 @@ const handlers = {
   "client undo": ({ client, others = false }) =>
     recorded(
       Effect.gen(function* () {
-        const definition = yield* definitionOf(client);
+        yield* definitionOf(client);
         const program = programOf(client);
         const { entries } = yield* Effect.catch(configured(entriesIn), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed({ entries: {}, unread: [] })));
         const profiles = yield* Profiles;
-        const removing = Effect.catch(configured(({ undo }) => undo({ client: definition })), (error) => Effect.succeed({ state: "entry_left" as const, reason: leftBecause(error) }));
-        const { ended, left: undone } = yield* Effect.catchTag(profiles.disconnect({ program, entries, withOthers: others }, removing), "ProfileShared", (shared) => Effect.fail(sharedWith(shared.others)));
+        const removing = (ending: Ended) =>
+          Effect.gen(function* () {
+            const undone = yield* removalFrom(client);
+            const others = yield* Effect.forEach(ending.others, (other) =>
+              Effect.map(removalFrom(other, ending.profiles), (left): OtherEntry => ({
+                client: other,
+                entry: entryAfter(left),
+                ...("destination" in left ? { destination: left.destination } : {}),
+                ...("changed" in left && left.changed !== undefined ? { changed: left.changed } : {}),
+              })),
+            );
+            yield* profiles.givenUp(others.flatMap((other) => (other.entry === "gone" ? [other.client] : [])), ending.profiles);
+            return { undone, others };
+          });
+        const { ended, left: { undone, others: otherEntries } } = yield* Effect.catchTag(profiles.disconnect({ program, entries, withOthers: others }, removing), "ProfileShared", (shared) => Effect.fail(sharedWith(shared.others)));
         return {
           ...undone,
-          ...(ended.others.length === 0 ? {} : { alsoDisconnected: ended.others }),
+          ...(ended.others.length === 0 ? {} : { alsoDisconnected: ended.others, otherEntries: ended.others.map((other): OtherEntry => otherEntries.find((entry) => entry.client === other) ?? { client: other, entry: "unsure" }) }),
           ...(ended.stray === undefined ? {} : { closedProfile: ended.stray }),
           ...(usedByHand(yield* profiles.all, [yield* profiles.chosenFor(program), ...ended.profiles], yield* DateTime.now) ? { maybeByHand: defaultProfile } : {}),
         };

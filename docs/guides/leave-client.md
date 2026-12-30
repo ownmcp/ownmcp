@@ -30,7 +30,7 @@ When the answer says that the assistant is disconnected, its access has ended. I
 
 When the answer asks you to check the settings of the assistant, OwnMCP cannot tell which profile the entry names. The assistant may still have access until you remove that entry yourself.
 
-If another assistant uses the same profile in OwnMCP, nothing is changed at first. The answer names that assistant. To disconnect both, run the command again with --others true at the end.
+If another assistant uses the same profile in OwnMCP, nothing is changed at first. The answer names that assistant. To disconnect both, run the command again with --others true at the end. OwnMCP then also removes its entry from the settings of that assistant. If an entry stays there, the answer names the assistant, and you remove the entry yourself.
 
 ## 3. Restart and check
 
