@@ -7,6 +7,76 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const AccountDeletion: Schema.Struct<{
+    readonly files: Schema.NullOr<Schema.Union<readonly [Schema.Struct<{
+        readonly folder: Schema.String;
+        readonly files: Schema.Int;
+        readonly bytes: Schema.Int;
+        readonly held: Schema.Literal<"folder">;
+    }>, Schema.Struct<{
+        readonly folder: Schema.String;
+        readonly files: Schema.Int;
+        readonly bytes: Schema.Int;
+        readonly held: Schema.Literal<"file">;
+        readonly name: Schema.String;
+    }>]>>;
+    readonly account: Schema.String;
+    readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
+    readonly classes: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
+        readonly name: Schema.String;
+        readonly result: Schema.Literals<readonly ["erased", "retained"]>;
+    }>, Schema.Struct<{
+        readonly name: Schema.String;
+        readonly result: Schema.Literal<"held">;
+        readonly cause: Schema.Literals<readonly ["locked", "inUse", "fileError", "unknownClass", "rotationOpen"]>;
+    }>]>>;
+}>;
+
+// @public (undocumented)
+export type AccountDeletion = typeof AccountDeletion.Type;
+
+// @public (undocumented)
+export const AccountDeletionRequest: Schema.Struct<{
+    readonly account: Schema.String;
+    readonly files: Schema.Literals<readonly ["delete", "keep"]>;
+}>;
+
+// @public (undocumented)
+export type AccountDeletionRequest = typeof AccountDeletionRequest.Type;
+
+// @public (undocumented)
+export const AccountFiles: Schema.Struct<{
+    readonly others: Schema.Literals<readonly ["none", "some", "unknown"]>;
+    readonly deletion: Schema.NullOr<Schema.Union<readonly [Schema.Struct<{
+        readonly folder: Schema.String;
+        readonly files: Schema.Int;
+        readonly bytes: Schema.Int;
+        readonly held: Schema.Literal<"folder">;
+    }>, Schema.Struct<{
+        readonly folder: Schema.String;
+        readonly files: Schema.Int;
+        readonly bytes: Schema.Int;
+        readonly held: Schema.Literal<"file">;
+        readonly name: Schema.String;
+    }>]>>;
+    readonly folder: Schema.String;
+    readonly files: Schema.Int;
+    readonly bytes: Schema.Int;
+    readonly account: Schema.String;
+}>;
+
+// @public (undocumented)
+export type AccountFiles = typeof AccountFiles.Type;
+
+// @public (undocumented)
+export const AccountFilesRequest: Schema.Struct<{
+    readonly account: Schema.String;
+}>;
+
+// @public (undocumented)
+export type AccountFilesRequest = typeof AccountFilesRequest.Type;
+
+// @public (undocumented)
 export const ClassResult: Schema.Union<readonly [Schema.Struct<{
     readonly name: Schema.String;
     readonly result: Schema.Literals<readonly ["erased", "retained"]>;
@@ -50,6 +120,37 @@ export const DataDeletionRequest: Schema.Struct<{
 
 // @public (undocumented)
 export type DataDeletionRequest = typeof DataDeletionRequest.Type;
+
+// @public (undocumented)
+export const FilesChoice: Schema.Literals<readonly ["delete", "keep"]>;
+
+// @public (undocumented)
+export type FilesChoice = typeof FilesChoice.Type;
+
+// @public (undocumented)
+export const FilesHeld: Schema.Union<readonly [Schema.Struct<{
+    readonly folder: Schema.String;
+    readonly files: Schema.Int;
+    readonly bytes: Schema.Int;
+    readonly held: Schema.Literal<"folder">;
+}>, Schema.Struct<{
+    readonly folder: Schema.String;
+    readonly files: Schema.Int;
+    readonly bytes: Schema.Int;
+    readonly held: Schema.Literal<"file">;
+    readonly name: Schema.String;
+}>]>;
+
+// @public (undocumented)
+export type FilesHeld = typeof FilesHeld.Type;
+
+// @public (undocumented)
+export const FolderOpened: Schema.Struct<{
+    readonly result: Schema.Literals<readonly ["opened", "unreachable", "failed"]>;
+}>;
+
+// @public (undocumented)
+export type FolderOpened = typeof FolderOpened.Type;
 
 // @public (undocumented)
 export const HeldCause: Schema.Literals<readonly ["locked", "inUse", "fileError", "unknownClass", "rotationOpen"]>;
