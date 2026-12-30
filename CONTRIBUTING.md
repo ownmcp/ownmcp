@@ -12,12 +12,16 @@ GitHub may skip `pull_request_target` for a branch whose name looks like a commi
 
 ## Changelog fragments
 
-The author of a pull request with a `feat`, `fix` or `perf` title, or a breaking one (`type!:`), adds one fragment for each published package that the pull request changes. A pull request with the scope `deps` needs none.
+The author of a pull request with a `feat` or `fix` title, or a breaking one (`type!:`), adds one fragment for each published package that the pull request changes. A pull request with the scope `deps` needs none.
 
 | Package | Paths | Fragment | Changelog |
 | --- | --- | --- | --- |
 | `desktop`, the desktop app with its engine | `apps/desktop/`, `apps/engine/`, `packages/`, `package.json`, `bun.lock` | `changelog.d/desktop/<PR number>.<type>.md` | [`apps/desktop/CHANGELOG.md`](apps/desktop/CHANGELOG.md) |
 
-`<type>` is the type of the title: `feat`, `fix`, `perf` or `breaking`. The fragment holds one line of at most 90 characters that says what changes for a user, and ends in a newline. The file name carries the number of the pull request that adds it. The text names no pull request, because the version bump adds the link and the author. A fragment stays in `changelog.d/` until that bump.
+`<type>` is the type of the title: `feat`, `fix` or `breaking`. The fragment holds one line of at most 90 characters that says what changes for a user, and ends in a newline. The file name carries the number of the pull request that adds it. The text names no pull request, because the release pull request adds the link. A fragment stays in `changelog.d/` until its release.
 
-In a version bump, run `bun scripts/changelog.ts fold <package> <version>` to fold the fragments into the changelog. `bun scripts/changelog.ts notes <package> <version>` prints the release notes of that version.
+The pull request `chore(release): Release vX.Y.Z` from the branch `release/next` holds the next release. GitHub Actions updates it after each merge with a new fragment and overwrites every other commit on its branch.
+
+The `changelog` check of that pull request is red until a maintainer clears the release: run `bun scripts/changelog.ts clearance desktop` on `release/next` and merge the output to `main` as `release/cleared.json`. A new fragment changes the release, so it needs a new clearance.
+
+GitHub starts no checks when GitHub Actions opens or updates that pull request, or when the clearance reaches `main`. Close the pull request and reopen it once the clearance is on `main`. The checks then start.

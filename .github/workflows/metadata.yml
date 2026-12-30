@@ -18,7 +18,7 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      - uses: stickerdaniel/pr-guardrails@51403b5506f33dfceb572e310614ace0f6af5460 # main
+      - uses: stickerdaniel/pr-guardrails@2e1667f81c9b32c5dfd78e2f81bb8a973822143e # v2.0.0
         with:
           check: metadata
           metadata-checks: title,english,regression
@@ -34,3 +34,4 @@ jobs:
       - uses: stickerdaniel/post-no-bills@440399ebbd4e79b12b0c18716549dfb75ed5b4a8 # v4.1.2
         with:
           model-attribution: host
+          additional-attribution-exemptions: github-actions[bot]
