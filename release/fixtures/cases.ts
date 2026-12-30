@@ -18,7 +18,7 @@ export type Case = {
 const dmg = "OwnMCP_0.1.0_aarch64.dmg";
 const app = "OwnMCP.app.tar.gz";
 const setup = "OwnMCP_0.1.0_x64-setup.exe";
-const deb = "OwnMCP_0.1.0_amd64.deb";
+const deb = "ownmcp_0.1.0_amd64.deb";
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 const text = (value: string) => new Uint8Array(Buffer.from(value, "utf8"));
 const macExecutables = ["Contents/MacOS/ownmcp-desktop", "Contents/MacOS/ownmcp", "Contents/MacOS/ownmcp-stdio", "Contents/MacOS/ownmcp-engine"];
@@ -708,7 +708,7 @@ export const cases: readonly Case[] = [
   {
     name: "a 0.1.1 label around a 0.1.0 DEB fails",
     staging: () => stage({ version: "0.1.1", debVersion: "0.1.0" }),
-    expected: () => ['OwnMCP_0.1.1_amd64.deb: Version is "0.1.0", and the manifest requires 0.1.1.'],
+    expected: () => ['ownmcp_0.1.1_amd64.deb: Version is "0.1.0", and the manifest requires 0.1.1.'],
   },
   {
     name: "a DEB control file with a repeated field fails",
