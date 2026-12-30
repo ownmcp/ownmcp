@@ -3,8 +3,8 @@
   "interfaceMajors": [1],
   "descriptor": {
     "platform": "invented",
-    "capabilities": ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"],
-    "limits": { "messageLength": 4096, "textUnit": "utf16", "filesPerMessage": 0, "uploadBytes": 0, "minWriteInterval": 0 }
+    "capabilities": ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"],
+    "limits": { "messageLength": 4096, "textUnit": "utf16", "filesPerMessage": 10, "uploadBytes": 1000000, "minWriteInterval": 0 }
   },
   "messageIds": "account",
   "operations": [{ "name": "list_rooms", "effect": "read", "input": { "type": "object" }, "output": { "type": "object" }, "entities": ["room"] }],

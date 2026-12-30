@@ -23,7 +23,7 @@ export const AppScheme = Schema.String.check(Schema.makeFilter(isAppScheme, { ex
 
 export type AppScheme = typeof AppScheme.Type;
 
-export const ChatOperation = Schema.Literals(["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"]);
+export const ChatOperation = Schema.Literals(["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]);
 
 export type ChatOperation = typeof ChatOperation.Type;
 
@@ -45,6 +45,7 @@ export const chatOperationEntities = {
   fetchMessage: ["message"],
   download: [],
   getThread: ["thread"],
+  findPost: [],
 } as const satisfies Record<ChatOperation, ReadonlyArray<ChatEntity>>;
 
 const ownRow = "own row";
