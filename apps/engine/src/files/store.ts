@@ -642,11 +642,10 @@ export const makeFiles = (options: FilesOptions) =>
         const folder = yield* io(() => (isRecorded ? at.existing(account) : at.folderOf(account)));
         const after = yield* io(at.home);
         const known = seen.get(account) ?? before;
-        const isElsewhere = [before, after].some(({ dev, ino }) => ino !== known.ino || (folder === undefined && dev !== known.dev));
-        if (isElsewhere) return yield* new FileRefused({ reason: "unavailable" });
+        const { dev: device, birthtimeNs = 0n } = (folder === undefined ? undefined : yield* io(() => at.statOf(folder))) ?? {};
+        const isElsewhere = [before, after].some(({ dev, ino }) => ino !== known.ino || (birthtimeNs === 0n && dev !== known.dev));
+        if (isElsewhere || (folder !== undefined && birthtimeNs !== known.birthtimeNs)) return yield* new FileRefused({ reason: "unavailable" });
         if (folder === undefined) return 0;
-        const { dev: device, birthtimeNs } = (yield* io(() => at.statOf(folder))) ?? {};
-        if (birthtimeNs !== known.birthtimeNs) return yield* new FileRefused({ reason: "unavailable" });
         const left: Array<{ readonly file: string; readonly bytes: number; readonly cause: ClassHeld["cause"] }> = [];
         let mounted: string | undefined;
         let count = 0;
