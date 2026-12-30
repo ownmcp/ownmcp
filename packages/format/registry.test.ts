@@ -122,7 +122,8 @@ describe("answerDigest", () => {
     ["the order of the slots", requesting({ query: [{ name: "id", value: "{echo}" }], slots: { id, echo: id } }), requesting({ query: [{ name: "id", value: "{echo}" }], slots: { echo: id, id } })],
     ["the letter case of a header name", requesting({ headers: { "x-view": "full" } }), requesting({ headers: { "X-View": "full" } })],
     ["the order of the projected fields", projecting(titled), projecting({ title: titled.title, id: titled.id })],
-    ["a derived value that its request leaves out", reading({}), deriving({ proof: raw })],
+    ["a derived value that its request leaves out", deriving({}), deriving({ proof: raw })],
+    ["a list of rows that names none", reading({}), reading({ rows: [] })],
     ["its maximum age", reading({ cache: { maxAge: 60 } }), reading({ cache: { maxAge: 120 } })],
   ])("stays for a read that differs in %s", (_, first, second) => {
     expect(digestWith(second)).toBe(digestWith(first));
@@ -140,8 +141,13 @@ describe("answerDigest", () => {
     ["the order of tuple members", requesting({ query: [{ name: "variables", tuple: { count: "20", locale: "en" } }] }), requesting({ query: [{ name: "variables", tuple: { locale: "en", count: "20" } }] })],
     ["the name of a tuple", requesting({ query: [{ name: "variables", tuple: { locale: "en" } }] }), requesting({ query: [{ name: "features", tuple: { locale: "en" } }] })],
     ["the projection", projecting(titled), projecting({ ...titled, title: "#/conversation/messages/0/text" })],
+    ["the rows that it names", reading({}), reading({ rows: [{ pointer: "#/messages", entity: "message" }] })],
   ])("changes for a read that differs in %s", (_, first, second) => {
     expect(digestWith(second)).not.toBe(digestWith(first));
+  });
+
+  test("of a read that names no rows is the one that a device has stored", () => {
+    expect(digestWith(reading({}))).toBe("ba7e71b285f2e1627060b66039c707bce9bbe76d657e238cd1426515db66150e");
   });
 
   test.each<[string, string, Node]>([

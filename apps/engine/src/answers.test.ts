@@ -621,7 +621,7 @@ type Listed = { readonly consumed?: string; readonly issued?: string; readonly i
 
 const conversationFill = ({ consumed, issued, identities, end }: Listed, readAt: number, fenceEpoch: number): PageFill => {
   const page: Page = { operation: "listConversations", evidence: evidenceOf("listConversations"), binding: { account: "a", device: "d", generation: 0 }, consumed, issued, filter: {}, epoch: 1, identities, covered: true, end };
-  return { page, entity: "conversation", class: "cache", scope: "conversation", rows: [], readAt, fenceEpoch };
+  return { page, entity: "conversation", digest: "d", class: "cache", scope: "conversation", rows: [], readAt, fenceEpoch };
 };
 
 const seededMessages = (conversation: string) => Effect.runSync(Effect.flatMap(makeState, (state) => state.messages("a", conversation)));
@@ -643,7 +643,7 @@ const messageFill = (conversation: string, readAt: number, fenceEpoch: number): 
     covered: true,
     end: true,
   };
-  return { page, entity: rule.entity, class: rule.class, scope: rule.scope(filter), rows: rule.rows({ items }), readAt, fenceEpoch };
+  return { page, entity: rule.entity, digest: rule.digest, class: rule.class, scope: rule.scope(filter), rows: rule.rows({ items }), readAt, fenceEpoch };
 };
 
 const coverageOf = (root: string) => storeRows(root, "a", "SELECT scope, kind FROM coverage ORDER BY rowid");

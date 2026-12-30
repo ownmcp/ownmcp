@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { GrantAccess } from "@ownmcp/contracts/grant";
 import { Attribution } from "@ownmcp/contracts/result";
 import type { CompiledRecipe } from "@ownmcp/format/document";
+import { answerDigest } from "@ownmcp/format/registry";
 import { Effect, Schema } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { noEdit } from "../test/grants.ts";
@@ -229,6 +230,28 @@ describe("the stored answer of a read", () => {
       { answer, requests: 1 },
       { answer, requests: 0 },
     ]);
+  });
+
+  test.each(moments)("from before its operation named rows is absent, and the next read is stored anew, %s", async (moment) => {
+    const { root, account, site } = await worldOf("unnamed-rows");
+    const first = await engineOn(root, account, site, siteRecipeWith({ "operations.getConversation.rows": undefined }));
+    const { answer } = await first.call(conversation);
+    if (moment === "at once") await first.replace(fixtureRecipe);
+    else await first.stop();
+    const engine = moment === "at once" ? first : await engineOn(root, account, site, fixtureRecipe);
+    expect([await engine.call(conversation), await engine.call(conversation)]).toEqual([
+      { answer, requests: 1 },
+      { answer, requests: 0 },
+    ]);
+  });
+
+  test("on a listed row carries the digest of its operation", async () => {
+    const { root, account, site } = await worldOf("listed-digest");
+    const engine = await engineOn(root, account, site, fixtureRecipe);
+    await engine.call(messages);
+    const listing = fixtureRecipe.operations.get("listMessages");
+    if (listing === undefined) throw new Error("The fixture recipe declares no listMessages.");
+    expect(storeRows(root, account, "SELECT digest FROM entity WHERE id = 'c-1-m1'")).toEqual([[answerDigest(fixtureRecipe, listing)]]);
   });
 
   test("on an entity whose rows a list keeps leaves the listed row, and its tool reads the site each time", async () => {

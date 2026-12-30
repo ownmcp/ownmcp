@@ -128,6 +128,7 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
               body: JSON.stringify(row.body),
               revision: fill.readAt,
               fenceEpoch: fill.fenceEpoch,
+              digest: fill.digest,
               text: row.text,
             }),
           ),
