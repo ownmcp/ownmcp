@@ -15,7 +15,7 @@ test("a provider finds no service of the engine in its context", async () => {
   roots.push(root);
   const site = fixtureSite();
   const seen: Array<{ readonly call: string; readonly keys: ReadonlyArray<string> }> = [];
-  const looking = (call: string) => Effect.map(Effect.context<never>(), (context) => void seen.push({ call, keys: [...context.mapUnsafe.keys()].filter((key) => /^(ownmcp|effect.*Handler)/u.test(key)).toSorted() }));
+  const looking = (call: string) => Effect.map(Effect.context<never>(), (context) => void seen.push({ call, keys: [...context.mapUnsafe.keys()].toSorted() }));
   const executor: Executor = {
     ...site.executor,
     read: (request) => Effect.andThen(looking("read"), site.executor.read(request)),
@@ -30,7 +30,16 @@ test("a provider finds no service of the engine in its context", async () => {
   await actionOver(target, "tool call", { tool: "send_message", account: "a", input: { conversation: "c-1", text: "hello" }, intentId: "one" });
   await daemon.stop();
   expect(new Set(seen.map(({ call }) => call))).toEqual(new Set(["read", "write"]));
-  expect([...new Set(seen.flatMap(({ keys }) => keys))].toSorted()).toEqual(["ownmcp/core/Admitted", "ownmcp/core/SessionExecutor", "ownmcp/engine/CallConnection", "ownmcp/engine/CallRecipe", "ownmcp/engine/ConnectionLimit"]);
+  expect([...new Set(seen.flatMap(({ keys }) => keys))].toSorted()).toEqual([
+    "effect/Logger/CurrentLoggers",
+    "effect/Scope",
+    "effect/crypto/Digest",
+    "ownmcp/core/Admitted",
+    "ownmcp/core/SessionExecutor",
+    "ownmcp/engine/CallConnection",
+    "ownmcp/engine/CallRecipe",
+    "ownmcp/engine/ConnectionLimit",
+  ]);
 }, 60_000);
 
 test.each(["a read", "the lease"] as const)("20 errors of %s in one call give 10 lines and the notice", async (place) => {
