@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { Duration, Effect, Exit, Option, Queue, Stream } from "effect";
+import { Duration, Effect, Exit, Option, Queue, Semaphore, Stream } from "effect";
 import { engineWith, type Observed } from "../apps/engine/test/bridge/harness.ts";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import { clientHeader, socketOrigin } from "../fixtures/chat/service.ts";
@@ -21,7 +21,7 @@ const suites = readSuites(casesFolder);
 
 const now = Date.parse("2026-12-30T00:00:00Z");
 
-const briefly = Duration.seconds(5);
+const briefly = Duration.seconds(10);
 
 const shared = "Every platform, route linked: 12 of 12 cases pass";
 
@@ -43,7 +43,11 @@ const generalOf = (platform: string, id: string): BridgeCase => {
   return found;
 };
 
-const probed = (candidate: Candidate, platform: string, route = "linked") => Effect.runPromise(operationProblems(candidate, route, { longest: briefly, sample: sampleOf([suiteOf(platform)]) }));
+const probed = (candidate: Candidate, platform: string, route = "linked") => alone(operationProblems(candidate, route, { longest: briefly, sample: sampleOf([suiteOf(platform)]) }));
+
+const places = Semaphore.makeUnsafe(6);
+
+const alone = <A>(run: Effect.Effect<A>) => Effect.runPromise(Semaphore.withPermit(places, run));
 
 const candidateWith = (parts: Partial<Bridge>): Candidate => ({ ...defaultCandidate, bridge: { ...chatBridge, ...parts } });
 
@@ -57,7 +61,7 @@ const invented = (steps: BridgeCase["steps"], more: Partial<BridgeCase> = {}): B
 
 const problemsWith = (candidate: Candidate, bridgeCase: BridgeCase, longest = briefly) => Effect.runPromise(Effect.map(runCase(candidate, bridgeCase, "linked", longest), ({ problems }) => problems));
 
-const reportOf = (candidate: Candidate, held: ReadonlyArray<Suite>, at = now) => Effect.runPromise(conformance(candidate, contract, held, { only: held.map(({ platform }) => platform), now: at, longest: briefly }));
+const reportOf = (candidate: Candidate, held: ReadonlyArray<Suite>, at = now) => alone(conformance(candidate, contract, held, { only: held.map(({ platform }) => platform), now: at, longest: briefly }));
 
 const inFirstEpoch = (event: BridgeEvent): BridgeEvent => (event._tag === "Batch" && event.checkpoint !== undefined ? { ...event, checkpoint: { ...event.checkpoint, epoch: "e1" } } : event);
 
@@ -321,7 +325,7 @@ describe.concurrent("a wrong bridge fails", () => {
         }),
     });
     const restarted = generalOf("Threema", "goes-on-after-a-restart");
-    expect(await Promise.all([forgetful, half].map((candidate) => problemsWith(candidate, restarted, Duration.seconds(1))))).toEqual([["step 6: no event arrived within 1 s"], ["step 6: no event arrived within 1 s"]]);
+    expect(await Promise.all([forgetful, half].map((candidate) => problemsWith(candidate, restarted)))).toEqual([["step 6: no event arrived within 10 s"], ["step 6: no event arrived within 10 s"]]);
   });
 
   const markKey = "renewal";
@@ -376,9 +380,9 @@ describe.concurrent("a wrong bridge fails", () => {
     }));
     const stale = changing((change) => (change._tag === "MessageEdited" ? { ...change, content: { ...change.content, text: "The first invented text" } } : change));
     const shifted = changing((change) => (change._tag === "MessageCreated" && change.message.contentState === "normal" ? { ...change, message: { ...change.message, mentions: change.message.mentions.map((mention) => ({ ...mention, start: mention.start - 1, end: mention.end - 1 })) } } : change));
-    const { lines } = await Effect.runPromise(conformance({ ...stale, platforms: ["E-mail"] }, contract, suites, { now, longest: briefly }));
+    const { lines } = await alone(conformance({ ...stale, platforms: ["E-mail"] }, contract, suites, { now, longest: briefly }));
     expect(lines.filter((line) => line.startsWith("FAIL"))).toEqual(["FAIL Every platform, route linked, case message-edited"]);
-    expect(await problemsWith(once, generalOf("Signal", "reaction-taken-back-and-repeated"), Duration.seconds(2))).toEqual(["step 6: no event arrived within 2 s"]);
+    expect(await problemsWith(once, generalOf("Signal", "reaction-taken-back-and-repeated"))).toEqual(["step 6: no event arrived within 10 s"]);
     expect(await problemsWith(shifted, generalOf("Threema", "mentions-in-utf16-units"))).toContain("step 2: arrived.change.message.mentions[0].start: expected 3, got 2");
   });
 
@@ -399,7 +403,7 @@ describe.concurrent("a wrong bridge fails", () => {
 describe.concurrent("a right bridge passes", () => {
   test("on the ids of every platform", async () => {
     const cases = suites.flatMap((suite) => (suite.cases.sample === undefined ? [] : generalCases(suite.cases.sample).map((bridgeCase) => ({ platform: suite.platform, bridgeCase }))));
-    const verdicts = await Promise.all(cases.map(async ({ platform, bridgeCase }) => ({ name: `${platform}, ${bridgeCase.id}`, problems: await problemsWith(defaultCandidate, bridgeCase) })));
+    const verdicts = await alone(Effect.forEach(cases, ({ platform, bridgeCase }) => Effect.map(runCase(defaultCandidate, bridgeCase, "linked", briefly), ({ problems }) => ({ name: `${platform}, ${bridgeCase.id}`, problems })), { concurrency: 12 }));
     expect(verdicts).toHaveLength(9 * 12);
     expect(verdicts.filter(({ problems }) => problems.length > 0)).toEqual([]);
   });
