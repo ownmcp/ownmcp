@@ -80,6 +80,8 @@ const lastBodies = Duration.seconds(5);
 
 const lastAnswer = Duration.seconds(1);
 
+const lastFrames = Duration.seconds(5);
+
 const lookAgain = Duration.millis(20);
 
 const looks = 50;
@@ -249,7 +251,10 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       const closed: Observed["closed"] = scope.closed() ?? "ended";
       yield* meanwhile(lastEvents, joinedSoFar);
       yield* leaves;
-      return { closed: skipped > 0 ? ("lost" as const) : closed, unheard: unheard.size + tabs.unheard(answered) + skipped };
+      const isCaughtUp = yield* meanwhile(lastEvents, Effect.match(generation.call("Browser.getVersion", undefined, undefined, lastFrames), { onFailure: ({ _tag }) => _tag !== "NoAnswer", onSuccess: () => true }));
+      yield* lastEvents;
+      const missed = skipped + (isCaughtUp ? 0 : 1);
+      return { closed: missed > 0 ? ("lost" as const) : closed, unheard: unheard.size + tabs.unheard(answered) + missed };
     });
 
     const established = Effect.gen(function* () {

@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { CustodianUnavailable } from "@ownmcp.dev/core/redact";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { PipeEnded, Refused } from "../errors.ts";
+import { NoAnswer, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
-import { alone, exchange, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shown, site, slashed, tab, windowOpened } from "../test/feed.ts";
+import { alone, exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shown, site, slashed, tab, windowOpened } from "../test/feed.ts";
 import { makeMarks, type Observation, type ObservedBody, record, type Recorder } from "./recorder.ts";
 
 const mebibyte = 1024 * 1024;
@@ -66,6 +66,22 @@ describe("a recording that missed an event", () => {
   ] as const)("a %s holds no value that only this event would have shown to be a credential", async (method) => {
     const [whole, missed, late] = await Promise.all([recorded({}, [{ id: "r", body }]), recorded({}, [{ id: "r", body }, skipped(tab.session, method)]), recorded({}, [{ id: "r", body }, navigated("l2"), skipped(tab.session, method)])]);
     expect([whole, missed, late].map(({ requests }) => [requests.length, JSON.stringify(requests).includes(worded)])).toEqual([[1, true], [1, false], [1, false]]);
+  });
+
+  test.each([
+    ["arrives behind the last answer of the page", (feed: Feed) => Effect.as(feed.publish([skipped(tab.session)]), {}), "lost", false],
+    ["may still be on its way", () => Effect.fail(new NoAnswer({ method: "Browser.getVersion" })), "lost", false],
+    ["can no longer come, since Chrome has ended", () => Effect.fail(new PipeEnded({ detail: "end of input" })), "ended", true],
+  ] as const)("holds a value only when no event %s", async (_, answers, closed, isKept) => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("r", body);
+        feed.replies.set("Browser.getVersion undefined", answers(feed));
+        return yield* recordedOn(feed, {}, () => feed.publish(exchange({ id: "r" })));
+      }),
+    );
+    expect([receipt.closed, JSON.stringify(requests).includes(worded)]).toEqual([closed, isKept]);
   });
 
   test("holds no text when it misses the event while it ends", async () => {

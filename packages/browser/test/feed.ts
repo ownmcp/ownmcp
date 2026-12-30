@@ -1,7 +1,7 @@
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { Effect, PubSub } from "effect";
 import { type ActionSeen, makeMarks, type Observation, type Observed, type Receipt, record, type Recorder, type RecorderOptions } from "../authoring/recorder.ts";
-import { Refused } from "../errors.ts";
+import { type BrowserFailure, Refused } from "../errors.ts";
 import type { Event, Generation } from "../supervisor.ts";
 
 export const tab = { target: "t", session: "s", frame: "main", loader: "l1" } as const;
@@ -87,7 +87,7 @@ export const requested = (disposition: string, url: string = site, sessionId: st
 
 export interface Feed {
   readonly earlier: Array<Event>;
-  readonly replies: Map<string, Effect.Effect<object, Refused>>;
+  readonly replies: Map<string, Effect.Effect<object, BrowserFailure>>;
   readonly generation: Pick<Generation, "call" | "events" | "ended">;
   readonly publish: (events: ReadonlyArray<Event>) => Effect.Effect<void>;
   readonly answer: (id: string, body: string | Uint8Array | Effect.Effect<never>) => void;
