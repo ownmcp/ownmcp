@@ -90,14 +90,16 @@ describe("a new label for an account", () => {
   test("has 1 to 60 characters, and an empty or longer one changes nothing", async () => {
     const root = scratch("label-length");
     const [account = ""] = await joinedIn(root, 1);
-    const { labels, rename } = await startedIn(root);
+    grantedIn(root, { [account]: "readWrite" });
+    const { target, labels, rename } = await startedIn(root);
+    const { outcome } = await assistantAt(target);
     const longest = "a".repeat(60);
     const accepted = await rename(account, longest);
     const refused = [];
-    for (const label of ["", "   ", "a".repeat(61)]) refused.push(await rename(account, label));
+    for (const label of ["", "   ", "a".repeat(61)]) refused.push(await outcome("ownmcp_account_label", { account, label }));
     expect({ accepted, refused, after: await labels() }).toEqual({
       accepted: { account, state: "active", label: longest },
-      refused: [1, 2, 3].map(() => ["InputInvalid", ["/label"]]),
+      refused: ["InputInvalid", "InputInvalid", "InputInvalid"],
       after: { [account]: longest },
     });
   });
