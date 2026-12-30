@@ -5,7 +5,7 @@ import { type AccountDeletion, type AccountDeletionRequest, type AccountFiles, D
 import type { AccountChange, AccountState } from "@ownmcp.dev/contracts/grant";
 import type { Step } from "@ownmcp.dev/core/account";
 import { grantDenied, managesAccount, resourceLevel } from "@ownmcp.dev/core/grant";
-import { Effect, Option, Stream } from "effect";
+import { Effect, Option, Result, Stream } from "effect";
 import { AccountData } from "./account-data.ts";
 import { AccountTurns } from "./account-turns.ts";
 import { type Absent, Installed, type Known, stateOf, type Unsaved } from "./accounts.ts";
@@ -132,14 +132,25 @@ export const deleteAccountData = (request: DataDeletionRequest) => Effect.andThe
 
 const everRegistered = (account: string) => Effect.flatMap(Installed, ({ ever }) => Effect.map(ever, (rows) => rows.find((row) => row.account === account)));
 
+const withFiles = ({ account, state, classes }: DataDeletion) =>
+  Effect.gen(function* () {
+    const { others, deletion } = yield* (yield* AccountData).filesOf(account);
+    return { account, state, classes, files: state === "erased" ? null : deletion, kept: state === "erased" && others === "some" } satisfies AccountDeletion;
+  });
+
+export const erasedBefore = (account: string) =>
+  Effect.gen(function* () {
+    if ((yield* Principal)._tag !== "Owner") return undefined;
+    const row = yield* Effect.orElseSucceed(everRegistered(account), () => undefined);
+    return row?.state === "erased" ? yield* withFiles({ account, state: "erased", classes: [] }) : undefined;
+  });
+
 export const deleteAccount = ({ account, files }: AccountDeletionRequest) =>
   Effect.gen(function* () {
     yield* ownerAlone;
-    const { state, classes } = yield* Effect.catch(erasing({ account, classes: DataClass.literals }, files), (error) =>
-      Effect.flatMap(everRegistered(account), (row) => (row?.state === "erased" ? Effect.succeed<DataDeletion>({ account, state: "erased", classes: [] }) : Effect.fail(error))),
-    );
-    const { others, deletion } = yield* (yield* AccountData).filesOf(account);
-    return { account, state, classes, files: state === "erased" ? null : deletion, kept: state === "erased" && others === "some" } satisfies AccountDeletion;
+    const deletion = yield* Effect.result(erasing({ account, classes: DataClass.literals }, files));
+    if (Result.isSuccess(deletion)) return yield* withFiles(deletion.success);
+    return (yield* erasedBefore(account)) ?? (yield* Effect.fail(deletion.failure));
   });
 
 export const showAccountFiles = (account: string) =>
