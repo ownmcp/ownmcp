@@ -11,6 +11,12 @@ export const field = (value: unknown, key: string): unknown => (isObject(value) 
 
 const nextLink = (header: string | null): string | undefined => /<([^>]+)>;\s*rel="next"/u.exec(header ?? "")?.[1];
 
+const limitText = ({ status, headers }: Response): string => {
+  const [remaining, reset] = [headers.get("x-ratelimit-remaining"), Number(headers.get("x-ratelimit-reset"))];
+  if ((status !== 403 && status !== 429) || remaining === null || !reset) return "";
+  return ` The limit "${headers.get("x-ratelimit-resource") ?? "unnamed"}" has ${remaining} requests left and resets at ${new Date(reset * 1000).toISOString()}.`;
+};
+
 export const client = (token: string, root = "https://api.github.com"): { readonly get: Get; readonly post: Post; readonly patch: Post; readonly put: Post } => {
   const call = async (method: "GET" | "POST" | "PATCH" | "PUT", url: string, body?: unknown): Promise<Page> => {
     const target = url.startsWith("https://") ? url : `${root}/${url}`;
@@ -23,7 +29,7 @@ export const client = (token: string, root = "https://api.github.com"): { readon
       headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }).catch(unanswered);
-    if (!response.ok) throw new GitHubError(`GitHub answered ${response.status} for ${method} ${url}.`);
+    if (!response.ok) throw new GitHubError(`GitHub answered ${response.status} for ${method} ${url}.${limitText(response)}`);
     return { body: await response.json().catch(unanswered), next: nextLink(response.headers.get("link")) };
   };
   return { get: (url) => call("GET", url), post: async (url, body) => (await call("POST", url, body)).body, patch: async (url, body) => (await call("PATCH", url, body)).body, put: async (url, body) => (await call("PUT", url, body)).body };
