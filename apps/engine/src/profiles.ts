@@ -205,11 +205,9 @@ const inForce = (state: Held): ReadonlyMap<string, Grant> => {
 const isUnchanged = (before: Grant | undefined, after: Grant | undefined) => before === after || (before !== undefined && after !== undefined && revisionOf(before) === revisionOf(after));
 
 const numbered = ({ grantCounter, grantGenerations, ...state }: Held & Partial<Numbers>, now: number): Numbered => {
-  const principals = [...inForce(state).keys()];
+  const start = grantCounter ?? GrantGeneration.make(now);
   const kept = grantCounter === undefined ? {} : (grantGenerations ?? {});
-  const isComplete = principals.every((principal) => kept[principal] !== undefined);
-  const start = grantCounter === undefined ? GrantGeneration.make(now) : isComplete ? grantCounter : GrantGeneration.make(grantCounter + 1);
-  return { ...state, grantCounter: start, grantGenerations: Object.fromEntries(principals.map((principal) => [principal, kept[principal] ?? start])) };
+  return { ...state, grantCounter: start, grantGenerations: Object.fromEntries([...inForce(state).keys()].map((principal) => [principal, kept[principal] ?? start])) };
 };
 
 const renumbered = (before: Numbered, next: Held): Numbered => {
