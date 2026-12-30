@@ -378,16 +378,23 @@ const bodyOf = (request: HttpServerRequest.HttpServerRequest) => Effect.orElseSu
 
 const startPage = document("Fixture site", "<h1>Fixture site</h1>");
 
-const guidePage = (title: string, section: string, file: string) =>
-  Effect.sync(() => document(title, `<section id="${section}">${Bun.markdown.html(readFileSync(new URL(`../../docs/guides/${file}`, import.meta.url), "utf8"))}</section>`));
+const guidePage = (title: string, sections: { readonly [section: string]: string }) =>
+  Effect.sync(() =>
+    document(
+      title,
+      Object.entries(sections)
+        .map(([section, file]) => `<section id="${section}">${Bun.markdown.html(readFileSync(new URL(`../../docs/guides/${file}`, import.meta.url), "utf8"))}</section>`)
+        .join(""),
+    ),
+  );
 
 const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOutLeaves: () => boolean) =>
   HttpRouter.addAll([
     HttpRouter.route("GET", "/", counted(state, "page", (request) =>
       signedOutLeaves() ? Effect.map(state.session(request.cookies[sessionCookie]), (session) => (Option.isSome(session) ? startPage : HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 }))) : Effect.succeed(startPage),
     )),
-    HttpRouter.route("GET", "/en/docs", guidePage("OwnMCP docs", "local", "local.md")),
-    HttpRouter.route("GET", "/en/docs/leave", guidePage("Leave OwnMCP", "client", "leave-client.md")),
+    HttpRouter.route("GET", "/en/docs", guidePage("OwnMCP docs", { local: "local.md", tailscale: "tailscale.md" })),
+    HttpRouter.route("GET", "/en/docs/leave", guidePage("Leave OwnMCP", { client: "leave-client.md", remote: "leave-remote.md" })),
     HttpRouter.route(
       "POST",
       "/session",

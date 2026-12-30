@@ -93,6 +93,12 @@
               },
               "signedOut": {
                 "type": "string"
+              },
+              "tailscale": {
+                "type": "string"
+              },
+              "leaveRemote": {
+                "type": "string"
               }
             },
             "additionalProperties": false

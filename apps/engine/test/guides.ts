@@ -18,3 +18,7 @@ export const commandsIn = (text: string) => linesOf(text).filter((line) => termi
 export const preparationIn = (text: string, platform = process.platform) => linesOf(text).filter((line) => terminalOf(line) === platform);
 
 export const connectsAccount = (command: string) => command.startsWith("ownmcp account connect ");
+
+const beyondThisDevice = ["claude ", "ownmcp tailscale route ", "ownmcp client remove "];
+
+export const runsAnywhere = (command: string) => !connectsAccount(command) && !beyondThisDevice.some((start) => command.startsWith(start));

@@ -8,7 +8,7 @@ import { build, buildDevelopment, buildLaunchers, executable } from "../build.ts
 import { accountZone } from "../src/settings.ts";
 import { version } from "../src/version.ts";
 import { givenBy } from "./client-entry.ts";
-import { commandsIn, connectsAccount, guides, preparationIn } from "./guides.ts";
+import { commandsIn, guides, preparationIn, runsAnywhere } from "./guides.ts";
 import { answering, buildEngine, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, startDaemon, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { endAll, long, processCount, type Target, targets } from "./installed-targets.ts";
 import { listsNoSite } from "./no-sites.ts";
@@ -95,7 +95,7 @@ const besideStandInEngine = async (layout: Layout) => {
 
 const reportedBy = (layout: Layout, registry?: unknown) => {
   const folder = fs.realpathSync.native(layout.guides);
-  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt"), leaveClient: path.join(folder, "leave-client.txt"), startFresh: path.join(folder, "start-fresh.txt"), signedOut: path.join(folder, "signed-out.txt") }, registry });
+  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt"), leaveClient: path.join(folder, "leave-client.txt"), startFresh: path.join(folder, "start-fresh.txt"), signedOut: path.join(folder, "signed-out.txt"), tailscale: path.join(folder, "tailscale.txt"), leaveRemote: path.join(folder, "leave-remote.txt") }, registry });
 };
 
 const registryIn = (stdout: string) => {
@@ -290,7 +290,7 @@ const asTyped = (lines: ReadonlyArray<string>, layout: Layout, env: Environment,
 const guideRows = async (layout: Layout, env: Environment) => {
   for (const { name, bytes } of guides) {
     const text = bytes.toString("utf8");
-    for (const command of commandsIn(text).filter((line) => !connectsAccount(line))) {
+    for (const command of commandsIn(text).filter(runsAnywhere)) {
       await row(`${layout.label}: ${name}: ${JSON.stringify(command)} runs in a terminal as the guide writes it`, async () => {
         const ran = await asTyped([...preparationIn(text), command], layout, env, unrelated("guide"));
         return verdict(ran.exitCode === 0 && ran.stdout.trim() !== "", shown(ran));

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { type LocalClient, localClients } from "@ownmcp/actions/clients";
 import { Effect, Schema } from "effect";
 import { registrationsFile, registrationsMarker } from "../../src/mirror-layout.ts";
 import { closedGrant, freshGrant, stdio, tailscale } from "../../src/profiles.ts";
+import { commandsIn, guides } from "../guides.ts";
 import { scratch } from "../harness.ts";
 import { childEnvironment, childTarget, cliChild, enrolmentOf, mcpAt, platformAt, runDaemon, scriptedLease, sourceWith } from "../platform-engine.ts";
 import { closeRoutes, onEnd, registrations } from "./harness.ts";
@@ -251,5 +253,26 @@ test("a device without a registration lists none, refuses each action on one and
     remove: ["InputInvalid", "/registration"],
     made: [],
     keys: 0,
+  });
+});
+
+describe("the guides for the private network", () => {
+  const commandsOf = (name: string, replaced: { readonly [word: string]: string } = {}) =>
+    commandsIn(guides.find((guide) => guide.name === name)?.bytes.toString("utf8") ?? "").map((command) => command.split(" ").map((word) => replaced[word] ?? word));
+
+  test("name the commands of Claude Code as OwnMCP does", () => {
+    const offered: ReadonlyArray<LocalClient> = localClients;
+    const claude = offered.find(({ id }) => id === "claude-code");
+    const commands = [...commandsOf("tailscale.txt"), ...commandsOf("leave-remote.txt")].filter(([program]) => program === "claude");
+    expect<unknown>(commands).toEqual([claude?.commands?.add.http?.("ADDRESS"), ["claude", "mcp", "login", "ownmcp"], claude?.commands?.remove]);
+  });
+
+  test("name the commands of OwnMCP that show the switch and remove one assistant", async () => {
+    const { cli } = await engineAt(signedIn);
+    const answers: unknown[] = [];
+    for (const [program, ...words] of [...commandsOf("tailscale.txt"), ...commandsOf("leave-remote.txt", { ID: A.clientId })]) if (program === "ownmcp") answers.push(await cli(words.join(" ")));
+    const refused = { error: expect.objectContaining({ _tag: "InputInvalid", paths: ["/on"] }) };
+    expect(answers).toEqual([refused, expect.objectContaining({ on: false, state: "unmeasured" }), { profiles: [profile], registrations: [first, second] }, first]);
+    expect(await cli("client list")).toEqual({ profiles: [profile], registrations: [second] });
   });
 });

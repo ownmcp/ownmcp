@@ -279,6 +279,8 @@ export const darwinTree = (options: Payloads = {}): Tree => {
     ["Contents/Resources/guides/leave-client.txt", file(synthetic("darwin leave guide"))],
     ["Contents/Resources/guides/start-fresh.txt", file(synthetic("darwin fresh start guide"))],
     ["Contents/Resources/guides/signed-out.txt", file(synthetic("darwin signed-out guide"))],
+    ["Contents/Resources/guides/tailscale.txt", file(synthetic("darwin private network guide"))],
+    ["Contents/Resources/guides/leave-remote.txt", file(synthetic("darwin removal guide"))],
     ["Contents/Resources/bridge.lock.json", file(options.lock ?? lockFixture)],
     ["Contents/Resources/mappings/whatsapp.mjs", file(mappingFixture)],
   ]);
@@ -298,6 +300,8 @@ export const windowsTree = (options: Payloads = {}): Tree =>
     ["guides/leave-client.txt", file(synthetic("windows leave guide"))],
     ["guides/start-fresh.txt", file(synthetic("windows fresh start guide"))],
     ["guides/signed-out.txt", file(synthetic("windows signed-out guide"))],
+    ["guides/tailscale.txt", file(synthetic("windows private network guide"))],
+    ["guides/leave-remote.txt", file(synthetic("windows removal guide"))],
     ["bridge.lock.json", file(options.lock ?? lockFixture)],
     ["mappings/whatsapp.mjs", file(mappingFixture)],
   ]);
@@ -317,6 +321,8 @@ export const linuxTree = (options: Payloads = {}): Tree =>
     ["usr/lib/ownmcp/guides/leave-client.txt", file(synthetic("linux leave guide"))],
     ["usr/lib/ownmcp/guides/start-fresh.txt", file(synthetic("linux fresh start guide"))],
     ["usr/lib/ownmcp/guides/signed-out.txt", file(synthetic("linux signed-out guide"))],
+    ["usr/lib/ownmcp/guides/tailscale.txt", file(synthetic("linux private network guide"))],
+    ["usr/lib/ownmcp/guides/leave-remote.txt", file(synthetic("linux removal guide"))],
     ["usr/share/applications/ownmcp.desktop", file(synthetic("linux desktop entry"))],
     ["usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png", file(synthetic("linux icon 32"))],
     ["usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png", file(synthetic("linux icon 128"))],
