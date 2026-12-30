@@ -20,11 +20,19 @@ type Fields = Readonly<Record<string, Schema.Json>>;
 
 type Listening = { readonly updates: () => ReadonlyArray<unknown>; readonly isOpen: () => boolean };
 
+type Remote = Listening & { readonly length: () => number };
+
 type Assistant = {
   readonly principal: Grant["principal"];
   readonly ask: (method: string, params?: Fields, meta?: Fields) => Promise<McpReply>;
   readonly listen: (...accounts: ReadonlyArray<string>) => Promise<Listening>;
 };
+
+const reached = (test: () => boolean) =>
+  until(test).then(
+    () => true,
+    () => false,
+  );
 
 const listenMethod = "subscriptions/listen";
 
@@ -74,6 +82,15 @@ const engineWith = async (served: Parameters<typeof servedAt>[0], accounts: Read
   const { id, access, refresh } = await engine.signedIn();
   const local = await engine.local();
   let listens = 0;
+  const listenRemotely = async (...accounts: ReadonlyArray<string>): Promise<Remote> => {
+    const client = await raw(engine.route(), listenMethod, subscribing(accounts), { path: "/mcp", token: access });
+    await client.until(({ text }) => text.includes(acknowledged));
+    return {
+      updates: () => messagesIn(client.state.text).flatMap(({ method, params }) => (method === updated ? [params] : [])),
+      isOpen: () => !client.state.closed && !client.state.text.endsWith("0\r\n\r\n"),
+      length: () => client.state.text.length,
+    };
+  };
   const assistants: Record<Who, Assistant> = {
     profile: {
       principal: stdio("default"),
@@ -89,18 +106,14 @@ const engineWith = async (served: Parameters<typeof servedAt>[0], accounts: Read
     registration: {
       principal: tailscale(registrationOf(id)),
       ask: async (method, params = {}, _meta = {}) => (await rpc(post(engine.route(), method, { ...params, _meta }, { path: "/mcp", token: access, ...(typeof params["uri"] === "string" ? { headers: { "mcp-name": params["uri"] } } : {}) }))).body,
-      listen: async (...accounts) => {
-        const client = await raw(engine.route(), listenMethod, subscribing(accounts), { path: "/mcp", token: access });
-        await client.until(({ text }) => text.includes(acknowledged));
-        return { updates: () => messagesIn(client.state.text).flatMap(({ method, params }) => (method === updated ? [params] : [])), isOpen: () => !client.state.closed && !client.state.text.endsWith("0\r\n\r\n") };
-      },
+      listen: listenRemotely,
     },
   };
   const regrant = ({ principal }: Assistant, fields: Partial<Grant>) => grantOver(engine.target, { ...freshGrant(principal), ...fields }, accounts);
   for (const assistant of Object.values(assistants)) await regrant(assistant, { selection: { kind: "allAccounts", defaultLevel: "readWrite" } });
   await called(assistants.profile, "list_conversations", { account });
   await called(assistants.profile, "list_messages", { account, conversation: "c-1" });
-  return { engine, id, access, refresh, assistants, regrant };
+  return { engine, id, access, refresh, assistants, listenRemotely, regrant };
 };
 
 const seededEngine = () => {
@@ -176,10 +189,10 @@ describe("a listen of an assistant on the feed of an account", () => {
     for (const { updates } of Object.values(listening)) await until(() => updates().length > 0);
     const answer = await engine.pause(account);
     const before = { profile: listening.profile.updates().length, registration: listening.registration.updates().length };
-    await until(() => !listening.registration.isOpen());
+    const isEnded = await reached(() => !listening.registration.isOpen());
     await engine.time.later(31_000);
     await assistants.profile.ask("tools/list");
-    expect({ answer, after: { profile: listening.profile.updates().length, registration: listening.registration.updates().length }, open: listening.profile.isOpen() }).toEqual({ answer: { account, state: "paused" }, after: before, open: true });
+    expect({ answer, isEnded, after: { profile: listening.profile.updates().length, registration: listening.registration.updates().length }, open: listening.profile.isOpen() }).toEqual({ answer: { account, state: "paused" }, isEnded: true, after: before, open: true });
   }, 60_000);
 
   test.each([
@@ -193,8 +206,23 @@ describe("a listen of an assistant on the feed of an account", () => {
     const { status } = await engine.revoke(id, tokenOf(revocable));
     const before = { profile: listening.profile.updates().length, registration: listening.registration.updates().length };
     await engine.time.later(31_000);
-    await until(() => listening.profile.updates().length > before.profile && !listening.registration.isOpen());
-    expect({ status, later: listening.registration.updates().length }).toEqual({ status: 200, later: before.registration });
+    const goesOn = await reached(() => listening.profile.updates().length > before.profile);
+    const isEnded = await reached(() => !listening.registration.isOpen());
+    expect({ status, goesOn, isEnded, later: listening.registration.updates().length }).toEqual({ status: 200, goesOn: true, isEnded: true, later: before.registration });
+  }, 60_000);
+
+  test("gets no further byte when its access token was revoked while it had nothing to hear, and ends with the next change", async () => {
+    const { engine, id, access, assistants, listenRemotely } = await seededEngine();
+    const listening = await listenRemotely("a");
+    await until(() => listening.updates().length > 0);
+    const { _meta } = updateIn(listening.updates()[0]);
+    await readOf(assistants.registration, (await snapshotOf(assistants.registration)).position, _meta);
+    const { status } = await engine.revoke(id, access);
+    const length = listening.length();
+    const isIdle = listening.isOpen();
+    await called(assistants.profile, "list_messages", { account: "a", conversation: "c-2" });
+    const isEnded = await reached(() => !listening.isOpen());
+    expect({ status, isIdle, isEnded, further: listening.length() - length }).toEqual({ status: 200, isIdle: true, isEnded: true, further: 0 });
   }, 60_000);
 
   test("hears of the tools and of the feed in one listen", async () => {
@@ -202,11 +230,11 @@ describe("a listen of an assistant on the feed of an account", () => {
     const client = await raw(engine.route(), listenMethod, { notifications: { toolsListChanged: true, resourceSubscriptions: [uriOf(account)] } }, { path: "/mcp", token: access });
     await client.until(({ text }) => text.includes(updated));
     await regrant(assistants.registration, only(account));
-    await client.until(({ text }) => text.includes("notifications/tools/list_changed"));
+    const hearsTools = await reached(() => client.state.text.includes("notifications/tools/list_changed"));
     const seen = client.state.text.split(updated).length;
     await engine.time.later(31_000);
-    await client.until(({ text }) => text.split(updated).length > seen);
-    expect(client.state.closed).toBe(false);
+    const hearsFeed = await reached(() => client.state.text.split(updated).length > seen);
+    expect({ hearsTools, hearsFeed, isClosed: client.state.closed }).toEqual({ hearsTools: true, hearsFeed: true, isClosed: false });
   }, 60_000);
 
   test("is refused as AssistantOutdated on a connection without a control link, like the two reads", async () => {
@@ -226,7 +254,7 @@ describe("a listen of an assistant on the feed of an account", () => {
     ] as const;
     for (const [at, request] of asked.entries()) {
       await duplex.write(new TextEncoder().encode(requestLines(request).replace(/"id":\d+/u, `"id":${100 + at}`)));
-      await until(() => answers().length > at);
+      await reached(() => answers().length > at);
     }
     expect(answers().map((line) => line.includes("AssistantOutdated"))).toEqual([true, true, true]);
   }, 60_000);

@@ -596,9 +596,9 @@ describe("a change of the rights", () => {
       await Bun.sleep(50);
       const waited = !isSaved;
       Deferred.doneUnsafe(released, Effect.void);
-      const lines = linesOf(answerOf(await reading));
+      const read = await reading;
       await saving;
-      return { waited, lines, next: refusalOf(await readFrom(engine, who, starts[who].position)) };
+      return { waited, lines: Result.isSuccess(read) ? linesOf(read.success) : refusalOf(read), next: refusalOf(await readFrom(engine, who, starts[who].position)) };
     });
     expect(observed).toEqual(both({ waited: true, lines: ["message/m1 one"], next: "EventHistoryExpired" }));
   });
