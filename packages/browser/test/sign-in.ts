@@ -220,18 +220,20 @@ describe("a shown page that opens an app by itself", () => {
 });
 
 describe.skipIf(process.platform !== "linux")("a person who lets Chrome open the program", () => {
-  const opensAnd = (answers: (person: Person, before: number, school: School) => Promise<unknown>) => async (person: Person, school: School) => {
+  const addressOf = ({ id }: School) => `${probeScheme}://token=x?run=${id}`;
+  const accepts = (how: "once" | "always") => async (person: Person, school: School) => {
     const page = await person.page("sign in");
     const before = program.starts(school.id);
-    await page.evaluate(`location.href = "${probeScheme}://token=x?run=${school.id}"`);
-    await answers(person, before, school);
+    await page.opensTheProgram(addressOf(school), how);
+    for (const deadline = Date.now() + 10_000; program.starts(school.id) === before; await Bun.sleep(100)) if (Date.now() > deadline) throw new Error("the program never started");
     await page.sends();
   };
-  const accepts = (how: "once" | "always") =>
-    opensAnd(async (person, before, { id }) => {
-      await person.opensTheProgram(how);
-      for (const deadline = Date.now() + 10_000; program.starts(id) === before; await Bun.sleep(100)) if (Date.now() > deadline) throw new Error("the program never started");
-    });
+  const leadsThere = async (person: Person, school: School) => {
+    const page = await person.page("sign in");
+    await page.evaluate(`location.href = "${addressOf(school)}"`);
+    await Bun.sleep(watchedMs);
+    await page.sends();
+  };
 
   test("starts it, and the attempt goes on without this address and names it nowhere", async () => {
     const { outcome, left, leaked, watched } = await attempt({ plan: waits, unsaved: true, act: accepts("once") }, program);
@@ -246,7 +248,7 @@ describe.skipIf(process.platform !== "linux")("a person who lets Chrome open the
           const { outcome } = await attemptIn(data, { plan: waits, unsaved: true, act }, school, program);
           return { outcome, starts: program.starts(school.id) };
         };
-        return [await outcomeWith(accepts("always")), await outcomeWith(opensAnd(() => Bun.sleep(watchedMs)))];
+        return [await outcomeWith(accepts("always")), await outcomeWith(leadsThere)];
       }),
     );
     expect(observed).toEqual([

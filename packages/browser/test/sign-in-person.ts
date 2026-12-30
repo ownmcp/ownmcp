@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import type { Generation } from "../supervisor.ts";
+import { menuOf } from "./shown-menu.ts";
 
 const Attached = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String }));
 
@@ -7,7 +8,7 @@ const Evaluated = Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Struct
 
 const Targets = Schema.decodeUnknownSync(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String, title: Schema.String })) }));
 
-const Bounds = Schema.decodeUnknownSync(Schema.Struct({ windowId: Schema.Number, bounds: Schema.Struct({ windowState: Schema.optionalKey(Schema.String) }) }));
+const Bounds = Schema.decodeUnknownSync(Schema.Struct({ windowId: Schema.Number, bounds: Schema.Struct({ windowState: Schema.optionalKey(Schema.String), left: Schema.optionalKey(Schema.Number), top: Schema.optionalKey(Schema.Number), width: Schema.optionalKey(Schema.Number), height: Schema.optionalKey(Schema.Number) }) }));
 
 const link = { x: 200, y: 200 };
 
@@ -22,6 +23,8 @@ const menuCommand = ({ letter, title }: (typeof menuEntries)[keyof typeof menuEn
   if (process.platform === "darwin") return ["osascript", "-e", `tell application "System Events"`, "-e", `keystroke "${title}"`, "-e", "delay 0.5", "-e", "key code 36", "-e", "end tell"];
   return ["xdotool", "key", letter];
 };
+
+const white = 0xffffff;
 
 const accepting = { once: ["Tab", "space"], always: ["shift+Tab", "space", "Tab", "Tab", "space"] } as const;
 
@@ -64,13 +67,26 @@ export const personAt = (chrome: Generation) => {
           return false;
         },
         sends: () => evaluate(`document.getElementById("form").submit()`),
+        opensTheProgram: async (address: string, how: keyof typeof accepting) => {
+          const { left = 0, top = 0, width = 0, height = 0 } = (await browserWindow()).bounds;
+          const { colourAt } = await import("./user-windows-linux.ts");
+          const isEmpty = async (expected: boolean) => {
+            for (const deadline = Date.now() + 30_000; (colourAt(left + Math.round(width / 2), top + height - 100) === white) !== expected; await Bun.sleep(50)) if (Date.now() > deadline) throw new Error(expected ? "the page was never drawn" : "Chrome never asked about the program");
+          };
+          await isEmpty(true);
+          await evaluate(`location.href = ${JSON.stringify(address)}`);
+          await isEmpty(false);
+          const child = Bun.spawn(["xdotool", "key", "--delay", "300", ...accepting[how]], { stdin: "ignore", stdout: "ignore", stderr: "inherit", timeout: 20_000 });
+          if ((await child.exited) !== 0) throw new Error("Chrome's question was not answered");
+        },
         chooses: async (entry: keyof typeof menuEntries) => {
           await call("Page.bringToFront", {}, sessionId);
-          const shown = mouse({ button: "right" });
-          await Bun.sleep(1_500);
+          const opened = await menuOf(chrome.pid);
+          const clicked = mouse({ button: "right" });
+          await opened();
           const child = Bun.spawn(menuCommand(menuEntries[entry]), { stdin: "ignore", stdout: "ignore", stderr: "inherit", timeout: 20_000 });
           if ((await child.exited) !== 0) throw new Error(`the menu entry ${entry} was not chosen`);
-          await shown;
+          await clicked;
         },
       };
     }
@@ -78,11 +94,6 @@ export const personAt = (chrome: Generation) => {
 
   return {
     page,
-    opensTheProgram: async (how: keyof typeof accepting) => {
-      await Bun.sleep(1_500);
-      const child = Bun.spawn(["xdotool", "key", "--delay", "300", ...accepting[how]], { stdin: "ignore", stdout: "ignore", stderr: "inherit", timeout: 20_000 });
-      if ((await child.exited) !== 0) throw new Error("Chrome's question was not answered");
-    },
     titles: async () => (await pages()).map(({ title }) => title),
     opens: (url: string) => call("Target.createTarget", { url }),
     leaves: async () => {
