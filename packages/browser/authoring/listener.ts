@@ -279,7 +279,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
       if (!joined.has(page)) return Effect.void;
       const steps = [...[...joined.keys()].map((of) => generation.call("Target.setAutoAttach", joining, of)), generation.call("Runtime.evaluate", { expression: "0" }, page)];
       const released = Effect.andThen(Effect.forEach(steps, (step) => Effect.ignore(step), { concurrency: steps.length, discard: true }), Effect.andThen(caughtUp, briefly(FiberSet.awaitEmpty(work))));
-      return Effect.ignore(Effect.timeout(released, releasedWithin));
+      return Effect.ignore(Effect.timeout(Effect.raceFirst(released, Deferred.await(over)), releasedWithin));
     });
 
     yield* generation.call("Target.setDiscoverTargets", { discover: true, filter: [{ type: "shared_worker" }] }, watcher);
