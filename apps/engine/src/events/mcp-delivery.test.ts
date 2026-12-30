@@ -78,7 +78,7 @@ const following = <A>(use: (context: Followed) => Effect.Effect<A>, overStdio = 
           },
           delivered,
           authority,
-          follow: (account) => (account === feed.account ? follow({ handles, wakes }, account) : Stream.concat(Stream.make(undefined), Stream.never)),
+          follow: (account) => (account === feed.account ? follow({ handles, wakes }, account) : Stream.never),
         })({
           caller: actingAs("default"),
           session,
@@ -233,6 +233,7 @@ describe("the updates of a listen", () => {
     const seen = await following(({ listen, change, handed }) =>
       Effect.gen(function* () {
         const { take } = yield* listen("1", [uri, otherUri]);
+        yield* later(2);
         const pause = yield* change(paused("b"));
         const early = pause.isDone();
         const second = take(otherUri, 900);
