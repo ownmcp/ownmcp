@@ -1,5 +1,6 @@
 export const replacedByBun = [
   "ws",
+  "ws/lib/websocket",
   "undici",
   "node-fetch",
   "isomorphic-fetch",

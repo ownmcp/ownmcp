@@ -21,7 +21,7 @@ describe("the imports of a library", () => {
     ["a named export of a package outside the tree", 'export { a } from "stray";', `${at} imports stray, which leads to nothing in the tree.`],
     ["a package outside the tree in a call", 'await import("stray").catch(() => {});', `${at} imports stray, which leads to nothing in the tree.`],
     ["a package outside the tree in a template without a value", "await import(`stray`);", `${at} imports stray, which leads to nothing in the tree.`],
-    ["a file of the system", 'import "/etc/hostname";', `${at} imports /etc/hostname, which leads to a file outside the tree.`],
+    ["a file of the system", `import ${JSON.stringify(import.meta.path)};`, `${at} imports ${import.meta.path}, which leads to a file outside the tree.`],
     ["an address", 'import "data:text/javascript,1";', `${at} imports data:text/javascript,1, which leads to a file outside the tree.`],
     ["an export that Bun replaces", 'export { a } from "undici";', has("import of a package that Bun replaces", "2:1")],
     ["a call for a package that Bun replaces", 'await import("undici");', has("import of a package that Bun replaces", "2:7")],

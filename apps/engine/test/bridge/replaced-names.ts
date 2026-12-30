@@ -8,7 +8,7 @@ const longest = 40;
 const shape = /^(?:@[a-z0-9-]+\/)?[a-z0-9][a-z0-9.-]*(?:\/[a-z0-9.-]+)*$/;
 
 const binary = Buffer.from(await Bun.file(process.execPath).arrayBuffer());
-const names = new Set<string>();
+const names = new Set([...binary.toString("latin1").matchAll(/[a-z0-9@./-]{2,60}/g)].map(([run]) => run).filter((run) => shape.test(run)));
 for (let at = binary.indexOf(marker); at !== -1; at = binary.indexOf(marker, at + 1)) {
   const zone = binary.toString("latin1", Math.max(0, at - around), at + around);
   for (const { 0: run } of zone.matchAll(/[a-z0-9@./-]+/g))
