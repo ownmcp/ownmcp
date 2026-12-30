@@ -129,7 +129,7 @@ describe("the kinds that an operation returns", () => {
   });
 
   test("are fixed for the chat operations, and the kinds of rows leave message and thread out", () => {
-    expect(chatOperationEntities).toEqual({ history: ["message"], post: [], edit: [], delete: [], fetchMessage: ["message"], download: [], getThread: ["thread"] });
+    expect(chatOperationEntities).toEqual({ history: ["message"], post: [], edit: [], delete: [], fetchMessage: ["message"], download: [], getThread: ["thread"], findPost: [] });
     const { operations } = Schema.decodeUnknownSync(Capabilities)(offering([], [read("courses", ["course", "file"]), read("search", ["message", "course"]), { name: "upload", effect: "write", input: {} }]));
     expect(rowEntities({ operations })).toEqual(["course", "file"]);
   });

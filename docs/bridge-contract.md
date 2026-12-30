@@ -28,7 +28,7 @@ The engine and the worker exchange JSON. Both sides use `Schema.toCodecJson` wit
 A person can turn off an operation for an assistant. The saved data behind it is then closed too, so OwnMCP has to know which kinds of data each operation returns.
 
 - Every read `Operation` has `entities`, a list of kinds such as `course`. It may be empty. A write has none.
-- The kinds of the chat operations are fixed: `history` and `fetchMessage` return `message`, and `getThread` returns `thread`. The other four return none.
+- The kinds of the chat operations are fixed: `history` and `fetchMessage` return `message`, and `getThread` returns `thread`. The other five return none.
 - Each kind that a bridge delivers needs an operation that returns it. `defineBridge` refuses a file where it is missing:
 
 | Change | Kind |
@@ -65,7 +65,7 @@ A sign-in stays valid after a restart. `connect` opens the saved session without
 - `SyncGap` says that changes can be missing. It has a range only if both ends are known.
 - `occurrence` is the provider's id of one event. A bridge leaves it out if the provider has none. Two equal reactions with a removal between them are three events.
 - `AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.
-- `capabilities` in `ThreadInfo` names the operations that this thread allows. If it is missing, the thread allows every operation that `capabilities.json` names.
+- `capabilities` in `ThreadInfo` names the operations that this thread allows. If it is missing, the thread allows every operation that `capabilities.json` names. `findPost` names no thread, so this list does not count for it.
 - `isSelf` of an author or a person comes from the direction of the message or from the id of the account, never from a name. It is null if neither is known. A mention always has it, because a mention has an id.
 - A `MessageEdited` has the new content. Its `timestamp` is the time of the edit.
 - A `ReactionRemoved` without `emoji` removes every reaction of that person to the message.
@@ -121,6 +121,17 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - `Submitted` says that the provider took the write. Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient. With `upTo` the state holds for all earlier messages of the thread too.
 - A bridge links a message to a write by an id, never by equal text, author or time.
 
+### Look up a post
+
+When the outcome of a post is unknown, the engine can ask the provider whether the message is there, with files or without. `findPost` gets the id of the post.
+
+- `Posted` says that the provider has a message for this id. `null` says that the provider answered and has none.
+- A failed or unreadable answer is a `BridgeFailure`, never `null`. So is a time that the bridge cannot read.
+- The lookup can come in a later connection than the post. The answer comes from the provider, so a bridge needs no list of the posts that it sent.
+- `findPost` reads. It never sends the message again.
+- The provider has to know the id of the write, such as in a field for the id of the client. A bridge never looks for an equal text: two posts can have the same one.
+- A bridge whose provider can look up only together with the chat leaves `findPost` out of `capabilities.json`, because the engine has the id alone.
+
 ## Files
 
 The bytes of a file move as a stream in both directions, so neither side holds a whole file in memory. Only a post has files: an `EditRequest` with `files` is refused.
@@ -146,8 +157,9 @@ The bytes of a file move as a stream in both directions, so neither side holds a
 - A bridge can read `content` again from the start, for a provider whose upload has to be repeated before anything is published. The engine checks each reading. A reading fails with `FileStopped` if the file is no longer the stated one, or if the person has ended the upload.
 - A bridge sends the message only after a reading of each file that ended without `FileStopped`. The check comes with the end of the reading, so a bridge waits for it after the last byte too.
 - After a `FileStopped` before the message, the bridge answers `Rejected` with `Transport` and `retry: "retry"`. Once the message may have left, a lost answer is `Unknown`, as for every write.
+- The engine never sends a post again under the same id. When the outcome of a post is unknown, the engine may ask `findPost` for its id, on this connection or a later one. If the bridge does not declare `findPost`, the outcome stays unknown.
 - Posts can overlap in one connection: a second one can start while the files of the first one still move. Each has its own id, its own files and its own outcome.
-- A bridge guards against a second message. If a post with files comes again under the same id within one connection, the bridge answers with the outcome that it knows and sends nothing. A `Rejected` proves that nothing was sent, so after it the bridge can answer the same or send. A bridge does not save these ids.
+- A bridge guards against a second message too. If a post with files comes again under the same id within one connection, the bridge answers with the outcome that it knows and sends nothing. A `Rejected` proves that nothing was sent, so after it the bridge can answer the same or send. A bridge does not save these ids.
 
 ## Session store
 
