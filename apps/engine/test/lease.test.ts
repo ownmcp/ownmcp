@@ -43,11 +43,11 @@ describe("the Chrome lease of an installation without accounts", () => {
     const layouts = ["a", "b"].map((account) => accountLayout(data, account));
     for (const layout of layouts) await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_646, created: "never", profile: layout.profile }));
     let listings = 0;
-    const table = Effect.suspend(() => {
+    const table = Effect.sync((): ReadonlyArray<Row> => {
       listings += 1;
-      return processTable();
+      return [];
     });
-    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services)))));
+    await Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services)))).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
     expect({ listings, records: layouts.map((layout) => existsSync(layout.record)) }).toEqual({ listings: 1, records: [false, false] });
   });
 });
