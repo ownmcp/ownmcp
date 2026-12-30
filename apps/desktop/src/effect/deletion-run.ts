@@ -13,6 +13,25 @@ export const Deletion = Schema.Union([
 
 export type Deletion = typeof Deletion.Type;
 
+export const Deleted = Schema.Struct({ account: Schema.String, label: Schema.String, site: Schema.NullOr(Schema.String) });
+
+type Deleted = typeof Deleted.Type;
+
+const lastDeleted = Effect.runSync(SubscriptionRef.make<Deleted | null>(null));
+
+export const deletedLast = SubscriptionRef.changes(lastDeleted);
+
+export const forgetDeleted = SubscriptionRef.set(lastDeleted, null);
+
+const untold = new Map<string, Deleted>();
+
+const tell = (account: string) =>
+  Effect.suspend(() => {
+    const deleted = untold.get(account);
+    untold.delete(account);
+    return deleted === undefined ? Effect.void : SubscriptionRef.set(lastDeleted, deleted);
+  });
+
 const deletions = Effect.runSync(SubscriptionRef.make<ReadonlyMap<string, Deletion>>(new Map()));
 
 const current = (account: string) => Effect.map(SubscriptionRef.get(deletions), (all) => all.get(account) ?? null);
@@ -40,7 +59,16 @@ const settled = (deletion: Deletion, connected: boolean, asked: number): Deletio
   return explains ? { ...deletion, over: true } : null;
 };
 
-export const settleDeletions = (connected: ReadonlySet<string>, asked: number) => keeping((deletion, account) => settled(deletion, connected.has(account), asked));
+const endsUnlisted = (deletion: Deletion, asked: number) => {
+  if (deletion.step === "answered") return deletion.state === "deleting" && asked > deletion.at;
+  return deletion.step === "stopped" && deletion.during === "deleting" && !deletion.over && (deletion.error._tag === "OutcomeUnknown" || deletion.error._tag === "InputInvalid") && asked > deletion.at;
+};
+
+export const settleDeletions = ({ listed, connected }: { readonly listed: ReadonlySet<string>; readonly connected: ReadonlySet<string> }, asked: number) =>
+  Effect.gen(function* () {
+    for (const [account, deletion] of yield* SubscriptionRef.get(deletions)) if (!listed.has(account) && endsUnlisted(deletion, asked)) yield* tell(account);
+    yield* keeping((deletion, account) => settled(deletion, connected.has(account), asked));
+  });
 
 export const forgetDeletion = (account: string) => keeping((deletion, other) => (other === account && deletion.step !== "deleting" ? null : deletion));
 
@@ -77,18 +105,23 @@ const deleted = (account: string, before: ReadonlyArray<ClassResult>, recordings
     const told = (classes: ReadonlyArray<ClassResult>) => (recordings ? classes : classes.filter(({ name, result }) => name !== "capture" || result !== "erased"));
     yield* Effect.matchEffect(erased(account), {
       onFailure: stoppedDuring(account, "deleting"),
-      onSuccess: ({ state, classes }) => Effect.suspend(() => record(account, { step: "answered", at: performance.now(), state, classes: told(classes) })),
+      onSuccess: ({ state, classes }) =>
+        Effect.andThen(
+          state === "erased" ? tell(account) : Effect.void,
+          Effect.suspend(() => record(account, { step: "answered", at: performance.now(), state, classes: told(classes) })),
+        ),
     });
   });
 
 export class DeleteData extends Command.Service<DeleteData>()("ownmcp/DeleteData", {
-  args: { account: Schema.String, connected: Schema.Boolean, recordings: Schema.Boolean },
+  args: { ...Deleted.fields, connected: Schema.Boolean, recordings: Schema.Boolean },
   success: Schema.Boolean,
 }) {
-  static readonly layer = this.toLayer(({ account, connected, recordings }) =>
+  static readonly layer = this.toLayer(({ account, label, site, connected, recordings }) =>
     Effect.gen(function* () {
       const before = yield* current(account);
       if (before?.step === "removing" || before?.step === "deleting") return false;
+      untold.set(account, { account, label, site });
       const answered = before?.step === "answered" ? before.classes : [];
       const deletes = deleted(account, answered, recordings || answered.some(({ name }) => name === "capture"));
       const run = connected
