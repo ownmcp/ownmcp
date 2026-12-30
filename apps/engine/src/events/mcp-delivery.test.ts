@@ -1,13 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { follow, makeWakes } from "@ownmcp.dev/mirror/changelog";
-import { Deferred, Effect, Exit, Result, Scope, SubscriptionRef } from "effect";
+import type { Principal } from "@ownmcp.dev/contracts/grant";
+import { newFenceToken } from "@ownmcp.dev/protocol/interface";
+import { Deferred, Effect, Exit, Fiber, Result, Scope, Stream, SubscriptionRef } from "effect";
 import { TestClock } from "effect/testing";
 import { handlesAt, makeLog, openFence, runLifetime, seeded, seqs, vaultOf } from "../../../../packages/mirror/test/lifetime-support.ts";
 import { scratch } from "../../../../packages/mirror/test/support.ts";
-import { actingAs, stdio } from "../profiles.ts";
-import { type Carrier, makeAuthority } from "./authority.ts";
+import { actingAs, freshGrant, stdio } from "../profiles.ts";
+import { controlFrame, controlTags, makePairs } from "../control-link.ts";
+import { type Affected, type Carrier, confirmed, confirmWithin, makeAuthority } from "./authority.ts";
 import { makeDelivered } from "./delivered.ts";
 import { besideLink, makeDelivery } from "./mcp-delivery.ts";
+import { stdioCarrier } from "./stdio-carrier.ts";
 import { uriOfFeed } from "./surface.ts";
 
 const refs = [["a", "g1"]] as const;
@@ -16,21 +20,31 @@ const feed = { integration: "shop", account: "a" };
 
 const uri = uriOfFeed(feed);
 
+const otherFeed = { integration: "shop", account: "b" };
+
+const otherUri = uriOfFeed(otherFeed);
+
 const settled = Effect.promise(async () => {
   for (let round = 0; round < 40; round += 1) await new Promise<void>((resolve) => setImmediate(resolve));
 });
 
 const later = (steps: number) => Effect.repeat(Effect.andThen(TestClock.adjust("15 seconds"), settled), { times: steps - 1 });
 
-type Listening = { readonly leave: Effect.Effect<void>; readonly hears: () => boolean };
+type Listening = { readonly leave: Effect.Effect<void>; readonly hears: () => boolean; readonly take: (uri: string, lastByte: number) => boolean };
 
-type Followed = { readonly listen: (subscription: string) => Effect.Effect<Listening>; readonly loseRight: Effect.Effect<void>; readonly readTo: (subscription: string, sequence: number) => void; readonly pause: Effect.Effect<unknown>; readonly published: () => number; readonly closed: () => boolean };
+type Ending = { readonly isDone: () => boolean; readonly names: Effect.Effect<ReadonlyArray<Principal>> };
+
+type Followed = { readonly listen: (subscription: string, uris?: ReadonlyArray<string>) => Effect.Effect<Listening>; readonly loseRight: Effect.Effect<void>; readonly readTo: (subscription: string, sequence: number) => void; readonly change: (affected: Affected) => Effect.Effect<Ending>; readonly handed: (lastByte: number) => void; readonly duringCheck: (work: Effect.Effect<unknown>) => void; readonly close: Effect.Effect<void>; readonly published: () => number; readonly closed: () => boolean };
+
+const paused = (account: string): Affected => ({ _tag: "Paused", account });
 
 const newest = 5;
 
 const rank = { logGeneration: 1, grant: 1 };
 
-const following = <A>(use: (context: Followed) => Effect.Effect<A>) =>
+const endsAtOnce: Effect.Effect<Carrier> = Effect.succeed({ principal: stdio("default"), lost: Deferred.makeUnsafe<void>(), taken: () => undefined, fence: (entry) => Effect.sync(entry.end), cut: Effect.void });
+
+const following = <A>(use: (context: Followed) => Effect.Effect<A>, overStdio = true) =>
   scratch((root) => {
     const log = makeLog();
     return runLifetime(
@@ -43,20 +57,28 @@ const following = <A>(use: (context: Followed) => Effect.Effect<A>) =>
         const wakes = yield* makeWakes;
         const rights = yield* SubscriptionRef.make(true);
         const authority = makeAuthority(() => true);
-        const carrier: Carrier = { principal: stdio("default"), lost: Deferred.makeUnsafe<void>(), taken: () => undefined, fence: (entry) => Effect.sync(entry.end), cut: Effect.void };
+        const command = new TransformStream<Uint8Array, Uint8Array>();
+        const writer = command.writable.getWriter();
+        const pairs = makePairs();
+        const token = newFenceToken();
+        const paired = yield* pairs.data(token);
+        yield* pairs.control(token, { readable: command.readable, write: async () => undefined, destroy: () => undefined }, Effect.never);
+        const carrier = yield* overStdio ? stdioCarrier(authority, stdio("default"), paired, { forceEnd: Effect.void }) : endsAtOnce;
+        let isOpen = true;
+        let check: Effect.Effect<unknown> = Effect.void;
         const delivered = makeDelivered();
         const session = { id: "session", isOneClient: true };
         let published = 0;
         log.events.splice(0);
         const listens = makeDelivery({
           feeds: {
-            followed: () => Effect.map(SubscriptionRef.get(rights), (held) => (held ? [feed] : [])),
-            isBehind: (_caller, _account, reached) => Effect.succeed((reached(rank) ?? 0) < newest),
-            subject: () => Effect.succeed({ ...feed, kinds: new Set(["message"]) }),
+            followed: () => Effect.map(SubscriptionRef.get(rights), (held) => (held ? [feed, otherFeed] : [])),
+            isBehind: (_caller, _account, reached) => Effect.suspend(() => Effect.as(check, (reached(rank) ?? 0) < newest)),
+            subject: (_caller, account) => Effect.suspend(() => (isOpen ? Effect.succeed({ ...feed, account, kinds: new Set(["message"]) }) : Effect.fail({ _tag: "GrantDenied" as const }))),
           },
           delivered,
           authority,
-          follow: (account) => follow({ handles, wakes }, account),
+          follow: (account) => (account === feed.account ? follow({ handles, wakes }, account) : Stream.concat(Stream.make(undefined), Stream.never)),
         })({
           caller: actingAs("default"),
           session,
@@ -65,10 +87,10 @@ const following = <A>(use: (context: Followed) => Effect.Effect<A>) =>
           updates: true,
           publish: () => Effect.sync(() => void (published += 1)),
         });
-        const listen = (subscription: string) =>
+        const listen = (subscription: string, uris: ReadonlyArray<string> = [uri]) =>
           Effect.gen(function* () {
             const scope = yield* Scope.make();
-            const opened = yield* Scope.provide(listens({ subscription, uris: [uri] }), scope);
+            const opened = yield* Scope.provide(listens({ subscription, uris }), scope);
             const updates = Result.getOrThrow(opened);
             yield* updates.acknowledged;
             yield* settled;
@@ -77,13 +99,26 @@ const following = <A>(use: (context: Followed) => Effect.Effect<A>) =>
               leaving?.end();
               return leaving !== undefined;
             };
-            return { hears, leave: Effect.andThen(Scope.close(scope, Exit.void), settled) };
+            const take = (address: string, lastByte: number) => {
+              const leaving = updates.taken(address);
+              leaving?.taken(lastByte);
+              return leaving !== undefined;
+            };
+            return { hears, take, leave: Effect.andThen(Scope.close(scope, Exit.void), settled) };
           });
         return yield* use({
           listen,
           loseRight: Effect.andThen(SubscriptionRef.set(rights, false), settled),
           readTo: (subscription, sequence) => delivered.read(session, feed, subscription, { ...rank, sequence }),
-          pause: authority.change<void, never>(["a"], () => [{ _tag: "Paused", account: "a" }])(Effect.void),
+          change: (affected) =>
+            Effect.gen(function* () {
+              const change = yield* Effect.forkDetach(confirmed(authority.change<void, never>("every", () => [affected])(Effect.void)), { startImmediately: true });
+              yield* settled;
+              return { isDone: () => change.pollUnsafe() !== undefined, names: Effect.map(Fiber.join(change), ({ unconfirmed }) => unconfirmed) };
+            }),
+          handed: (lastByte) => void writer.write(controlFrame(controlTags.handed, lastByte)),
+          duringCheck: (work) => void (check = work),
+          close: Effect.sync(() => void (isOpen = false)),
           published: () => published,
           closed: () => seqs(log, "open", "a").length === seqs(log, "close", "a").length,
         });
@@ -164,15 +199,46 @@ describe("the updates of a listen", () => {
     expect(seen).toEqual({ first: 1, later: 2, heard: [true, false] });
   });
 
-  test("are withheld when the account is paused while one waits", async () => {
-    const heard = await following(({ listen, pause }) =>
-      Effect.gen(function* () {
-        const { hears } = yield* listen("1");
-        yield* pause;
-        yield* settled;
-        return hears();
-      }),
+  test("are withheld once a pause has ended the entry of the one that waits", async () => {
+    const heard = await following(
+      ({ listen, change }) =>
+        Effect.gen(function* () {
+          const { hears } = yield* listen("1");
+          yield* change(paused("a"));
+          return hears();
+        }),
+      false,
     );
     expect(heard).toBe(false);
+  });
+
+  test("hold a pause over stdio until the command has handed the waiting one over", async () => {
+    const seen = await following(({ listen, change, handed }) =>
+      Effect.gen(function* () {
+        const { take } = yield* listen("1");
+        const pause = yield* change(paused("a"));
+        const early = pause.isDone();
+        const leaves = take(uri, 900);
+        yield* settled;
+        const taken = pause.isDone();
+        handed(900);
+        yield* settled;
+        return { early, leaves, taken, done: pause.isDone(), names: yield* pause.names };
+      }),
+    );
+    expect(seen).toEqual({ early: false, leaves: true, taken: false, done: true, names: [] });
+  });
+
+  test("are not sent when the right ends between the check of the listen and the publication", async () => {
+    const seen = await following(({ listen, change, duringCheck, close, published }) =>
+      Effect.gen(function* () {
+        const endings: Array<Ending> = [];
+        duringCheck(Effect.andThen(close, Effect.tap(change({ _tag: "Narrowed", principal: stdio("default"), grant: freshGrant(stdio("default")) }), (ending) => Effect.sync(() => void endings.push(ending)))));
+        const { hears } = yield* listen("1");
+        yield* settled;
+        return { saved: endings.map(({ isDone }) => isDone()), published: published(), heard: hears() };
+      }),
+    );
+    expect(seen).toEqual({ saved: [true], published: 0, heard: false });
   });
 });
