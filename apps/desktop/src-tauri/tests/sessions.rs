@@ -2,13 +2,15 @@
 
 mod shell;
 
+use gtk::prelude::{ContainerExt, GtkWindowExt, WidgetExt};
 use shell::{Rect, Shell, WITHIN, closed_header, the_page_fills_the_client_area_from_its_top, the_pointer_reaches_the_page_at_the_client_origin, x11};
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use zbus::blocking::Connection;
+use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 static ONE_SESSION: Mutex<()> = Mutex::new(());
@@ -25,6 +27,13 @@ const GAP: usize = 2;
 const EDGE: usize = 4;
 const SNAP: f64 = 2.0;
 const SENSITIVE: u64 = 1 << 24;
+const REMOTE: &str = "org.gnome.Mutter.RemoteDesktop";
+const BANNER: (f64, f64) = (640.0, 86.0);
+const BELOW_THE_BANNER: (f64, f64) = (640.0, 500.0);
+const LEFT_BUTTON: i32 = 272;
+const ESCAPE: u32 = 1;
+const A: u32 = 30;
+const IN_FRONT: &str = "the other window is in front";
 
 #[derive(Clone, Copy, Debug)]
 enum Desktop {
@@ -491,4 +500,126 @@ fn mutter_draws_its_title_bar_above_the_webview_and_each_action_works_through_at
 #[test]
 fn kwin_draws_its_title_bar_above_the_webview_and_each_button_and_quick_tiling_works() {
     session(Desktop::Kde);
+}
+
+struct Hand(Proxy<'static>);
+
+impl Hand {
+    fn new() -> Hand {
+        let session = || {
+            let connection = session_bus();
+            let path: OwnedObjectPath = Proxy::new(&connection, REMOTE, "/org/gnome/Mutter/RemoteDesktop", REMOTE)?.call("CreateSession", &())?;
+            let session = Proxy::new_owned(connection, REMOTE, path, format!("{REMOTE}.Session"))?;
+            session.call_method("Start", &())?;
+            zbus::Result::Ok(session)
+        };
+        Hand(session().unwrap_or_else(|error| panic!("GNOME Shell takes no input from the test: {error}")))
+    }
+
+    fn does(&self, method: &str, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) {
+        self.0
+            .call_method(method, body)
+            .unwrap_or_else(|error| panic!("GNOME Shell refuses {method}: {error}"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    fn click(&self, (x, y): (f64, f64)) {
+        self.does("NotifyPointerMotionRelative", &(-5000.0, -5000.0));
+        self.does("NotifyPointerMotionRelative", &(x, y));
+        self.does("NotifyPointerButton", &(LEFT_BUTTON, true));
+        self.does("NotifyPointerButton", &(LEFT_BUTTON, false));
+    }
+
+    fn key(&self, code: u32) {
+        self.does("NotifyKeyboardKeycode", &(code, true));
+        self.does("NotifyKeyboardKeycode", &(code, false));
+    }
+}
+
+struct Other(Child);
+
+impl Drop for Other {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Other {
+    fn start() -> Other {
+        let mut child = std::env::current_exe()
+            .and_then(|test| {
+                Command::new(test)
+                    .args(["--exact", "the_window_of_another_program", "--ignored", "--nocapture"])
+                    .stdout(Stdio::piped())
+                    .spawn()
+            })
+            .unwrap_or_else(|error| panic!("the other program does not start: {error}"));
+        let output = child.stdout.take().unwrap_or_else(|| panic!("the other program has no output"));
+        let other = Other(child);
+        let shown = BufReader::new(output).lines().map_while(Result::ok).any(|line| line.contains(IN_FRONT));
+        assert!(shown, "the other program ended without a window in front");
+        other
+    }
+}
+
+#[test]
+#[ignore = "the other test starts it as a program of its own"]
+fn the_window_of_another_program() {
+    gtk::init().unwrap_or_else(|error| panic!("the other program has no display: {error}"));
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.add(&gtk::Entry::new());
+    window.connect_is_active_notify(|window| {
+        if window.is_active() {
+            let _ = writeln!(std::io::stdout(), "{IN_FRONT}");
+        }
+    });
+    window.maximize();
+    window.show_all();
+    gtk::main();
+}
+
+fn focused(shell: &mut Shell, wanted: bool) -> Result<(), String> {
+    let window: serde_json::Value = shell.answer("state", "state");
+    if window["focused"] == wanted { Ok(()) } else { Err(window.to_string()) }
+}
+
+#[test]
+fn a_press_on_a_notification_brings_the_window_to_the_front_from_behind_another_one_and_from_hidden() {
+    let _one = ONE_SESSION.lock().unwrap_or_else(PoisonError::into_inner);
+    let hand = Hand::new();
+    let mut shell = Shell::launch();
+    shell.wait_for(WITHIN, "a first report of the engine", |seen| {
+        seen.iter().any(|line| line == "accounts in need 0")
+    });
+
+    for (account, hidden) in [("behind", false), ("hidden", true)] {
+        shell.send("focus");
+        poll("window in front at first", || {
+            hand.key(ESCAPE);
+            focused(&mut shell, true)
+        });
+        if hidden {
+            shell.send("hide");
+            shell.until("a hidden window", |window| !window.visible);
+        }
+        let _other = Other::start();
+        hand.click(BELOW_THE_BANNER);
+        hand.key(A);
+        poll("other program in front", || focused(&mut shell, false));
+
+        shell.send(&format!("need {account}=Work"));
+        let page = format!("shown /accounts/{account}");
+        let opened = || shell.seen().iter().any(|line| line.starts_with(&page));
+        poll("page from the notification", || {
+            hand.click(BANNER);
+            let answered = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < answered && !opened() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if opened() { Ok(()) } else { Err(shell.seen().join(", ")) }
+        });
+        poll(&format!("window in front from {account}"), || focused(&mut shell, true));
+        shell.send("need");
+    }
 }

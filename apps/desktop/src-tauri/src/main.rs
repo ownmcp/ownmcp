@@ -271,6 +271,8 @@ const FOCUS_WITHIN: Duration = Duration::from_secs(2);
 struct Presence {
     generation: AtomicU64,
     attempt: Mutex<Option<Attempt>>,
+    #[cfg(target_os = "linux")]
+    press: PressToken,
 }
 
 impl Presence {
@@ -278,6 +280,34 @@ impl Presence {
         self.attempt.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct PressToken(Mutex<Option<(String, Instant)>>);
+
+#[cfg(target_os = "linux")]
+impl PressToken {
+    fn held(&self) -> std::sync::MutexGuard<'_, Option<(String, Instant)>> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn hold(&self, token: Option<String>, now: Instant) {
+        *self.held() = token.map(|token| (token, now));
+    }
+
+    fn take(&self, now: Instant) -> Option<String> {
+        let held = self.held().take();
+        held.and_then(|(token, pressed)| (now.duration_since(pressed) < LINK_WITHIN + FOCUS_WITHIN).then_some(token))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn forget_the_press(app: &AppHandle) {
+    app.state::<Presence>().press.hold(None, Instant::now());
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn forget_the_press(_: &AppHandle) {}
 
 fn engine_program() -> PathBuf {
     let beside = std::env::current_exe()
@@ -403,6 +433,13 @@ fn attempt_focus(app: &AppHandle, started: u64) -> Check {
         let _ = window.unminimize();
     }
     if decision == Check::Focus {
+        #[cfg(target_os = "linux")]
+        if let Some(token) = presence.press.take(Instant::now())
+            && let Ok(window) = window.gtk_window()
+            && let Some(window) = gtk::prelude::WidgetExt::window(&window)
+        {
+            window.set_startup_id(&token);
+        }
         let _ = window.set_focus();
         if let Some(attempt) = attempt.as_mut() {
             attempt.done = true;
@@ -434,6 +471,7 @@ fn present_without_the_link(app: &AppHandle) {
 }
 
 fn show(app: &AppHandle) {
+    forget_the_press(app);
     app.state::<Closing>().opened(|| ());
     app.state::<Background>().0.store(false, Ordering::SeqCst);
     if app.state::<Shown>().0.load(Ordering::SeqCst) {
@@ -462,12 +500,18 @@ fn bring(app: &AppHandle, queued: bool) {
 }
 
 fn go_to(app: &AppHandle, place: Place) {
+    forget_the_press(app);
     app.state::<Background>().0.store(false, Ordering::SeqCst);
     let queued = app.state::<Links>().place(place);
     bring(app, queued);
 }
 
 fn receive(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
+    forget_the_press(app);
+    open_links(app, urls);
+}
+
+fn open_links(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
     app.state::<Background>().0.store(false, Ordering::SeqCst);
     let (queued, closing) = app.state::<Closing>().opened(|| app.state::<Links>().receive(urls));
     bring(app, queued && !closing);
@@ -1339,6 +1383,7 @@ fn main() {
         .manage(need::Held::default())
         .manage(need::Question::default())
         .manage(Shown::default())
+        .manage(Presence::default())
         .manage(Bridge::default())
         .manage(Front(Box::new(may_come_to_front)))
         .manage(Background(AtomicBool::new(background())))
@@ -1359,7 +1404,10 @@ fn main() {
             #[cfg(target_os = "linux")]
             {
                 let handle = app.handle().clone();
-                app.manage(Notices(notice::start(move |link| receive(&handle, [link]))));
+                app.manage(Notices(notice::start(move |notice::Press { link, token }| {
+                    handle.state::<Presence>().press.hold(token, Instant::now());
+                    open_links(&handle, [link]);
+                })));
             }
             #[cfg(windows)]
             app.manage(Notices(toast::start(&app.config().identifier)));
@@ -1368,7 +1416,6 @@ fn main() {
                 let handle = app.handle().clone();
                 app.manage(Notices(center::start(move |link| receive(&handle, [link]))));
             }
-            app.manage(Presence::default());
             app.manage(Phases::new(app.package_info().version.to_string()));
             let supervisor = supervise(app.handle())?;
             app.manage(update::shell(app.handle(), supervisor.clone())?);
@@ -1845,6 +1892,27 @@ mod tests {
                 "{attempt:?} started {started} current {current} visible {visible} minimized {minimized}"
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_token_of_a_press_serves_one_focus_soon_after_it_and_none_after_a_newer_request() {
+        use crate::{FOCUS_WITHIN, LINK_WITHIN, PressToken};
+        let pressed = std::time::Instant::now();
+        let soon = pressed + LINK_WITHIN;
+        let late = pressed + LINK_WITHIN + FOCUS_WITHIN;
+        let press = PressToken::default();
+        let hold = |token: &str| press.hold(Some(token.to_owned()), pressed);
+
+        hold("first");
+        assert_eq!((press.take(soon), press.take(soon)), (Some("first".to_owned()), None));
+
+        hold("second");
+        assert_eq!((press.take(late), press.take(soon)), (None, None));
+
+        hold("third");
+        press.hold(None, soon);
+        assert_eq!(press.take(soon), None);
     }
 
     #[test]
