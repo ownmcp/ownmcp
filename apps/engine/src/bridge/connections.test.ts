@@ -3,11 +3,13 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { HostedExecutor } from "@ownmcp.dev/core/executor";
 import { Admitted } from "@ownmcp.dev/core/journal";
-import { Effect, Exit, type Schema, Scope } from "effect";
+import { Effect, Exit, Result, type Schema, Scope, Stream } from "effect";
 import { chatBridge, savedSession } from "../../../../fixtures/chat/bridge.ts";
 import { startService } from "../../../../fixtures/chat/service.ts";
 import { bridgedEngine } from "../../test/bridge/bridged-engine.ts";
 import { bridge } from "../../test/bridge/library.ts";
+import { pooled } from "../../test/bridge/pooled.ts";
+import { readingRoute } from "../../test/bridge/probe-bridge.ts";
 import { linesOf, settled } from "../../test/bridge/worker.ts";
 import { isolatedEnvironment, scratch, stopPid } from "../../test/harness.ts";
 import { withdrawal } from "../../test/stand-in-registry.ts";
@@ -104,6 +106,22 @@ describe("an account of a bridge in a running engine", () => {
     const before = existsSync(engine.privateFolderOf(account));
     await Effect.runPromise(Effect.andThen(engine.lease.forget(account), engine.lease.forget(site)));
     expect({ before, running: engine.running(), folder: existsSync(engine.privateFolderOf(account)), forgotten, keys: await echoed(engine, account, "keys") }).toEqual({ before: true, running: [], folder: false, forgotten: [site], keys: [] });
+  }, 60_000);
+});
+
+describe("a bridge with two routes", () => {
+  test("sends on the route that its file declares for it, and gets no write on the other one", async () => {
+    const wrote = async (change?: Parameters<typeof pooled>[1]) => {
+      const { pool, notes } = await pooled({}, change);
+      const port = { ...pool, connection: (account: string) => Effect.map(pool.connection(account), (calls) => ({ ...calls, events: Stream.empty })) };
+      const post = hosted(port, "a", (host) => Effect.result(host.write({ operation: "post", input: { thread: "chat-1", content: { text: "An invented text" } }, account: "a", notAfter: Date.now() + 60_000 }).pipe(Effect.provideService(Admitted, { claim: "claim-1", account: "a" }))));
+      const answer = await Effect.runPromise(post);
+      return { answer: Result.isSuccess(answer) ? answer.success : answer.failure, sent: notes().filter((note) => note.startsWith("sent")) };
+    };
+    expect(await Promise.all([wrote(), wrote((account) => ({ ...account, route: readingRoute }))])).toMatchObject([
+      { answer: { request: "claim-1" }, sent: ["sent An invented text"] },
+      { answer: { _tag: "Rejected", error: "RequestDenied" }, sent: [] },
+    ]);
   }, 60_000);
 });
 

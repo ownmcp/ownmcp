@@ -2,7 +2,7 @@ import { appendFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import type { Bridge } from "@ownmcp.dev/bridge-sdk";
 import type { BridgeEvent, BridgeFailure } from "@ownmcp.dev/bridge-sdk/connect";
-import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import { MessageId, RouteId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { WriteOutcome } from "@ownmcp.dev/bridge-sdk/post";
 import { Cause, DateTime, Effect, Option, Queue, Schema, Stream } from "effect";
 import { ChatError } from "effect/chat";
@@ -15,12 +15,15 @@ const Kept = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String, add: S
 const at = DateTime.makeUnsafe("2026-12-01T12:00:00.000Z");
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
+export const readingRoute = RouteId.make("reading");
+
 export const probeBridge = (mark: string): Bridge => {
   const noted = (line: string) => {
     if (mark !== "") appendFileSync(mark, `${line}\n`);
   };
   return {
     ...chatBridge,
+    capabilities: { ...chatBridge.capabilities, routes: [...chatBridge.capabilities.routes, { ...chatBridge.capabilities.routes[0], id: readingRoute }], messaging: [...chatBridge.capabilities.messaging, { capability: "messaging.read", route: readingRoute, self: null }] },
     connect: ({ binding, store, directory }) =>
       Effect.gen(function* () {
         noted(`start ${binding.account}`);
