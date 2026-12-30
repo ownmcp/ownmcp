@@ -194,11 +194,13 @@ const updateCase = async (target: Target, update: () => ReturnType<Target["insta
   await chrome.connect();
   await row("extension: an update leaves the extension connected without a restart of the browser", async () => {
     const before = await chrome.heard();
+    const fileBefore = fs.statSync(target.host, { bigint: true }).ino;
     const updated = await update();
     if (restarts) await until(async () => (await chrome.heard()).slice(before.length).some(isReady), 60_000, "The answer of the new engine");
     const later = await chrome.heard();
     const found = await registered();
-    return verdict(updated.exitCode === 0 && isReady(later.at(-1)) && isOf(found, target.host), `${shown(updated)}, heard ${JSON.stringify(later)}, ${JSON.stringify(found)}`);
+    const replaced = fs.statSync(target.host, { bigint: true }).ino !== fileBefore;
+    return verdict(updated.exitCode === 0 && replaced && isReady(later.at(-1)) && isOf(found, target.host), `${shown(updated)}, program replaced ${replaced}, heard ${JSON.stringify(later)}, ${JSON.stringify(found)}`);
   });
   return chrome;
 };

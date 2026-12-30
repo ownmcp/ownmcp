@@ -5,6 +5,7 @@ import path from "node:path";
 import { cases, run } from "./fixtures/cases.ts";
 import { recordedListing } from "./fixtures/synthetic.ts";
 import { appRoot, parseListing } from "./formats.ts";
+import { required } from "./targets.ts";
 import { minisignProblem, publicKeyOf } from "./verify.ts";
 
 const root = await mkdtemp(path.join(tmpdir(), "release-verify-"));
@@ -58,5 +59,16 @@ describe("recorded 7z 23.01 listings of the unsigned packages from main", () => 
       "ownmcp-engine.exe",
     ]);
     expect(members.at(-1)).toEqual({ name: "ownmcp-engine.exe", type: "file", size: undefined, mode: undefined });
+  });
+});
+
+describe("the Windows setup", () => {
+  test("swaps every program and library of the release in both orders, and ends every program before a removal", async () => {
+    const hooks = await Bun.file(path.join(import.meta.dir, "../apps/desktop/src-tauri/windows/hooks.nsh")).text();
+    const macro = (name: string) => new RegExp(`!macro ${name}\\b[^]*?!macroend`, "u").exec(hooks)?.[0] ?? "";
+    const swapped = (order: string) => [...macro(`EACH_PROGRAM_FILE_APP_${order}`).matchAll(/"([^"]+)"/gu)].map(([, name]) => name).sort();
+    const ended = /!insertmacro END_PROGRAMS "([^"]+)"/u.exec(macro("NSIS_HOOK_PREUNINSTALL"))?.[1]?.split("|").sort();
+    const released = required["windows-x86_64"].map(({ member }) => path.posix.basename(member)).filter((name) => /\.(?:exe|dll|node|dat)$/u.test(name)).sort();
+    expect({ last: swapped("LAST"), first: swapped("FIRST"), ended }).toEqual({ last: released, first: released, ended: released.filter((name) => name.endsWith(".exe")).map((name) => name.slice(0, -4)).sort() });
   });
 });

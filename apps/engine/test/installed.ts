@@ -348,7 +348,7 @@ const updateFlags = () => {
   return { mode, flags: [...(modes[mode] ?? []), "/UPDATE", "/R", "/ARGS"] };
 };
 
-const programsOf = (target: Target) => [target.shell, target.engine, target.command, target.stdio, target.addon, target.unicode.library, target.unicode.data];
+const programsOf = (target: Target) => [target.shell, target.engine, target.command, target.stdio, target.host, target.addon, target.unicode.library, target.unicode.data];
 
 const identities = (files: readonly string[]) => files.map((file) => (fs.existsSync(file) ? String(fs.statSync(file, { bigint: true }).ino) : "missing"));
 
@@ -605,6 +605,33 @@ const loadedUpdateCase = async (target: Target, setup: string, interrupted: read
   for (const pid of await startedShells(target)) await stopPid(pid);
 };
 
+const nativeHostUpdateCase = async (target: Target, setup: string) => {
+  const label = "update while a browser runs the native host";
+  const before = identities(programsOf(target));
+  const host = Bun.spawn([target.host, `chrome-extension://${"a".repeat(32)}/`], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+  tracked(host.pid);
+  await Bun.sleep(2_000);
+  const held = alive(host);
+  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  await row(`${label}: the update replaces every program and library`, async () => {
+    const after = identities(programsOf(target));
+    return verdict(held && updated.exitCode === 0 && before.every((id, index) => id !== after[index] && after[index] !== "missing"), `held ${held}, ${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
+  });
+  const started = await startedShells(target);
+  await row(`${label}: the old native host ends once the new app answers, and the next one runs`, async () => {
+    const [old, next] = [await ended([host]), await run([target.host])];
+    return verdict(started.length === 1 && old && next.exitCode === 1 && next.stderr.includes("names no browser extension"), `shells ${JSON.stringify(started)}, old host end ${endOf(host)}, next ${shown(next)}`);
+  });
+  for (const pid of started) await stopPid(pid);
+  await row(`${label}: no old file is left after the next logon`, async () => {
+    const [left, commands] = [setAside(target), await commandsAtLogon()];
+    for (const command of commands) await logon(command);
+    await until(async () => unfinished(target).length === 0, 15_000, "The removal of the old file").catch(() => undefined);
+    return verdict(unfinished(target).length === 0, `before ${JSON.stringify(left)}, commands ${JSON.stringify(commands)}, after ${JSON.stringify(unfinished(target))}`);
+  });
+  for (const pid of await pidsOf(target.shell)) await stopPid(pid);
+};
+
 const oldFileRemovalCase = async (target: Target) => {
   const folder = path.dirname(target.shell);
   fs.copyFileSync(target.command, `${target.command}.1.old`);
@@ -639,6 +666,7 @@ const updateCase = async (target: Target, setup: string) => {
   await finishedUpdateCase(target, setup, interrupted, "failing setup");
   await heldPutBackCase(target, setup);
   await loadedUpdateCase(target, setup, interrupted);
+  await nativeHostUpdateCase(target, setup);
   await oldFileRemovalCase(target);
 };
 
