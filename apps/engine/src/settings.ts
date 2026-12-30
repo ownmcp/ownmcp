@@ -15,7 +15,7 @@ import { Clock, Context, DateTime, Effect, Layer, Option, Semaphore } from "effe
 import type { SqlClient, SqlError } from "effect/sql";
 import { AccountSource, Recipes } from "./accounts.ts";
 import type { StoreClosed } from "./daemon.ts";
-import { providerIn } from "./offered.ts";
+import { InstalledBridges, installedIn } from "./offered.ts";
 import { DispatchJournal, SettingsFile } from "./platform.ts";
 
 export type RecipeLimits = RecipeDocument["limits"];
@@ -192,11 +192,12 @@ export const layerSettings = Layer.effect(SettingsStores)(
     const journals = yield* DispatchJournal;
     const source = yield* AccountSource;
     const recipes = yield* Recipes;
+    const installed = installedIn(recipes, yield* InstalledBridges);
     const limitsOf = (account: string) =>
       Effect.flatMap(source.known, (known) => {
         const integration = known.find((held) => held.account === account)?.integration;
         if (integration === undefined) return Effect.succeedNone;
-        return Option.match(providerIn(recipes, integration), { onNone: () => Effect.fail(recipes.missing(integration)), onSome: ({ limits }) => Effect.succeedSome(limits) });
+        return Option.match(installed(integration), { onNone: () => Effect.fail(recipes.missing(integration)), onSome: ({ limits }) => Effect.succeedSome(limits) });
       });
     return yield* makeSettings(file, limitsOf, hostZone(), (account, budget, names, at) => journals.use((journal) => journal.balances(account, budget, names, at)));
   }),
