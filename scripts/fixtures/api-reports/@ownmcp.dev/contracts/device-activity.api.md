@@ -41,6 +41,36 @@ export const AccountConnectAttempt: Schema.Struct<{
 }>;
 
 // @public (undocumented)
+export const AccountDeletionAttempt: Schema.Struct<{
+    readonly action: Schema.Literal<"account delete">;
+    readonly target: Schema.String;
+    readonly files: Schema.Literals<readonly ["delete", "keep"]>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
+        readonly held: Schema.$Array<Schema.String>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>;
+
+// @public (undocumented)
 export const ArrivalAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"first sign-in">;
     readonly target: Schema.Struct<{
@@ -473,6 +503,33 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly action: Schema.Literal<"account delete-data">;
     readonly target: Schema.String;
     readonly asked: Schema.$Array<Schema.String>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
+        readonly held: Schema.$Array<Schema.String>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"account delete">;
+    readonly target: Schema.String;
+    readonly files: Schema.Literals<readonly ["delete", "keep"]>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
         readonly held: Schema.$Array<Schema.String>;
@@ -935,6 +992,33 @@ export const DeviceAttempts: Schema.Struct<{
             readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
+        readonly action: Schema.Literal<"account delete">;
+        readonly target: Schema.String;
+        readonly files: Schema.Literals<readonly ["delete", "keep"]>;
+        readonly outcome: Schema.Union<readonly [Schema.Struct<{
+            readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
+            readonly held: Schema.$Array<Schema.String>;
+            readonly kind: Schema.Literal<"returned">;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"failed">;
+            readonly error: Schema.String;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"unknown">;
+        }>]>;
+        readonly id: Schema.String;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"owner">;
+            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"assistant">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
+        }>]>;
+    }>, Schema.Struct<{
         readonly action: Schema.Literal<"capture delete">;
         readonly target: Schema.NullOr<Schema.String>;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
@@ -1355,6 +1439,33 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly action: Schema.Literal<"account delete-data">;
         readonly target: Schema.String;
         readonly asked: Schema.$Array<Schema.String>;
+        readonly outcome: Schema.Union<readonly [Schema.Struct<{
+            readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
+            readonly held: Schema.$Array<Schema.String>;
+            readonly kind: Schema.Literal<"returned">;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"failed">;
+            readonly error: Schema.String;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"unknown">;
+        }>]>;
+        readonly id: Schema.String;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"owner">;
+            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"assistant">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
+        }>]>;
+    }>, Schema.Struct<{
+        readonly action: Schema.Literal<"account delete">;
+        readonly target: Schema.String;
+        readonly files: Schema.Literals<readonly ["delete", "keep"]>;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
             readonly held: Schema.$Array<Schema.String>;

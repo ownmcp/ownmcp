@@ -1,4 +1,5 @@
 import { splitControls } from "@ownmcp.dev/contracts/controls";
+import type { DataDeletion } from "@ownmcp.dev/contracts/account-data";
 import type { AccountConnectRequest, AccountConnectState } from "@ownmcp.dev/contracts/connect";
 import type { AttemptedBy } from "@ownmcp.dev/contracts/device-activity";
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp.dev/contracts/errors";
@@ -12,7 +13,7 @@ import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profil
 import { type Connected, type Disconnected, type LocalDefinition, localClients } from "@ownmcp.dev/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp.dev/core/attempt";
 import { grantDenied } from "@ownmcp.dev/core/grant";
-import { accountEffective, connectAccount, deleteAccount, deleteAccountData, disconnectAccount, openAccountFolder, pauseAccount, resumeAccount, showAccountFiles } from "./account-actions.ts";
+import { accountEffective, connectAccount, deleteAccount, deleteAccountData, disconnectAccount, erasedBefore, openAccountFolder, pauseAccount, resumeAccount, showAccountFiles } from "./account-actions.ts";
 import { accountsRead, inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { deleteCaptures } from "./capture-actions.ts";
@@ -216,6 +217,8 @@ const registrationTurned = (clientId: string, desktopControl: boolean) =>
 
 const changedAccount = endedOrFailed(({ state }: AccountChange) => ({ kind: "returned" as const, state }));
 
+const deletionEnded = endedOrFailed(({ state, classes }: DataDeletion) => ({ kind: "returned" as const, state, held: classes.flatMap(({ name, result }) => (result === "held" ? [name] : [])) }));
+
 const attemptedOn = ({ account, integration, attempt }: AccountConnectRequest) => {
   if (account !== undefined) return { account };
   return integration === undefined ? { attempt } : { integration };
@@ -365,12 +368,16 @@ const handlers = {
   "account delete-data": (request) =>
     recorded(
       deleteAccountData(request),
-      endedOrFailed(({ state, classes }) => ({ kind: "returned" as const, state, held: classes.flatMap(({ name, result }) => (result === "held" ? [name] : [])) })),
+      deletionEnded,
       (outcome) => ({ action: "account delete-data", target: request.account, asked: request.classes, outcome }),
     ),
   "account files": ({ account }) => showAccountFiles(account),
   "account open-folder": ({ account }) => openAccountFolder(account),
-  "account delete": deleteAccount,
+  "account delete": (request) =>
+    Effect.gen(function* () {
+      const { account, files } = request;
+      return (yield* erasedBefore(account)) ?? (yield* recorded(deleteAccount(request), deletionEnded, (outcome) => ({ action: "account delete", target: account, files, outcome })));
+    }),
   "capture delete": (request) =>
     request.account === undefined && request.site === undefined
       ? deleteCaptures(request)

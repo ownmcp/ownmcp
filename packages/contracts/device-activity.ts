@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { DataDeletion } from "./account-data.ts";
+import { DataDeletion, FilesChoice } from "./account-data.ts";
 import { StoreName } from "./errors.ts";
 import { AccountState, NamedRegistration, Principal, Registration } from "./grant.ts";
 import { RouteState } from "./tailscale.ts";
@@ -76,13 +76,11 @@ export const AccountConnectAttempt = Schema.Struct({
   outcome: ended(Schema.Struct({ ...returned, state: Schema.Literals(["opening", "waiting", "checking", "connected", "cancelled"]) })),
 });
 
-export const DeletionAttempt = Schema.Struct({
-  ...attemptFields,
-  action: Schema.Literal("account delete-data"),
-  target: Schema.String,
-  asked: Schema.Array(Schema.String),
-  outcome: ended(Schema.Struct({ ...returned, state: DataDeletion.fields.state, held: Schema.Array(Schema.String) })),
-});
+const deletionOutcome = ended(Schema.Struct({ ...returned, state: DataDeletion.fields.state, held: Schema.Array(Schema.String) }));
+
+export const DeletionAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("account delete-data"), target: Schema.String, asked: Schema.Array(Schema.String), outcome: deletionOutcome });
+
+export const AccountDeletionAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("account delete"), target: Schema.String, files: FilesChoice, outcome: deletionOutcome });
 
 export const CaptureDeletionAttempt = Schema.Struct({
   ...attemptFields,
@@ -127,7 +125,7 @@ export const ArrivalAttempt = Schema.Struct({
 
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, AccountDeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 
