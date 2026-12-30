@@ -53,7 +53,8 @@ export type Journal = {
   readonly finish: (id: string, finish: Finish) => Effect.Effect<void, CatalogError>;
   readonly open: Effect.Effect<ReadonlyArray<Operation>, CatalogError>;
   readonly latestReceipt: (osUser: string, programs: ReadonlyArray<string>, alias: string) => Effect.Effect<Receipt | undefined, CatalogError>;
-  readonly pathsOf: (osUser: string, programs: ReadonlyArray<string>, alias: string) => Effect.Effect<ReadonlyArray<string>, CatalogError>;
+  readonly remember: (osUser: string, program: string, alias: string, path: string) => Effect.Effect<void, CatalogError>;
+  readonly pathsOf: (osUser: string, program: string, alias: string) => Effect.Effect<ReadonlyArray<string>, CatalogError>;
   readonly receipt: (id: string) => Effect.Effect<Receipt | undefined, CatalogError>;
   readonly retire: (id: string) => Effect.Effect<void, CatalogError>;
   readonly unreported: (target: Target) => Effect.Effect<Operation | undefined, CatalogError>;
@@ -100,6 +101,13 @@ const schema = [
     generation TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('applied', 'removed', 'absent')),
     at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS place (
+    os_user TEXT NOT NULL,
+    program TEXT NOT NULL,
+    alias TEXT NOT NULL,
+    path TEXT NOT NULL,
+    PRIMARY KEY (os_user, program, alias, path)
   )`,
 ];
 
@@ -258,7 +266,8 @@ export const openJournal = (file: string, osUser: string): Effect.Effect<Journal
     });
     const openOperations = db.query<OperationRow, []>("SELECT operation.* FROM operation JOIN claim ON claim.operation = operation.id ORDER BY operation.at");
     const latest = db.query<ReceiptRow, [string, string, string]>("SELECT * FROM receipt WHERE os_user = ? AND alias = ? AND program IN (SELECT value FROM json_each(?)) ORDER BY at DESC, rowid DESC LIMIT 1");
-    const targetedPaths = db.query<{ readonly path: string }, [string, string, string]>("SELECT DISTINCT path FROM operation WHERE os_user = ? AND alias = ? AND program IN (SELECT value FROM json_each(?))");
+    const insertPlace = db.query<unknown, [string, string, string, string]>("INSERT OR IGNORE INTO place (os_user, program, alias, path) VALUES (?, ?, ?, ?)");
+    const placePaths = db.query<{ readonly path: string }, [string, string, string]>("SELECT path FROM place WHERE os_user = ? AND program = ? AND alias = ?");
     const unreportedQuery = db.query<OperationRow, [string, string, string, string]>(
       "SELECT * FROM operation WHERE os_user = ? AND scope = ? AND path = ? AND alias = ? AND phase = 'unresolved' AND reported = 0 ORDER BY at DESC LIMIT 1",
     );
@@ -292,7 +301,8 @@ export const openJournal = (file: string, osUser: string): Effect.Effect<Journal
           const row = latest.get(osUser, alias, JSON.stringify(programs));
           return row === null ? undefined : receiptOf(row);
         }),
-      pathsOf: (osUser, programs, alias) => stored(() => targetedPaths.all(osUser, alias, JSON.stringify(programs)).map((row) => row.path)),
+      remember: (osUser, program, alias, file) => stored(() => void insertPlace.run(osUser, program, alias, file)),
+      pathsOf: (osUser, program, alias) => stored(() => placePaths.all(osUser, program, alias).map((row) => row.path)),
       receipt: (id) =>
         stored(() => {
           const row = receiptById.get(id);

@@ -26,6 +26,7 @@ export type Settings = {
   readonly answers: (launch: Launch) => Effect.Effect<boolean>;
   readonly bundle: string;
   readonly vendorWait?: number;
+  readonly formerWait?: number;
   readonly reached?: (point: Point) => Effect.Effect<void>;
   readonly contents?: (file: string) => Promise<Contents>;
 };
@@ -34,6 +35,7 @@ export type Named = { readonly named: ReadonlyArray<string>; readonly unread: bo
 
 export type Configurator = {
   readonly profilesIn: (client: LocalClient) => Effect.Effect<Named>;
+  readonly profilesEverIn: (client: LocalClient) => Effect.Effect<Named, CatalogError>;
   readonly registration: (client: LocalClient, profiles: { readonly chosen: string; readonly find: (profile: string) => Effect.Effect<Option.Option<Pick<ClientProfile, "disconnected">>> }) => Effect.Effect<Registration>;
   readonly connect: (request: { readonly client: LocalClient; readonly profile: string; readonly ready?: Effect.Effect<void, CatalogError> }) => Effect.Effect<Connected, CatalogError>;
   readonly undo: (request: { readonly client: LocalClient; readonly onlyOn?: ReadonlyArray<string> }) => Effect.Effect<Undone, CatalogError>;
@@ -57,6 +59,8 @@ const askedVendor = "vendor";
 const neverRemoved = "";
 
 const vendorWait = 30_000;
+
+const formerWait = 3000;
 
 const fingerprintIn = (seen: Seen) => (seen._tag === "File" ? seen.fingerprint : undefined);
 
@@ -360,12 +364,28 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const profilesIn: Configurator["profilesIn"] = (client) =>
     Effect.gen(function* () {
-      const written = yield* Effect.option(settingsEntryIn(client));
-      const known = yield* Effect.option(journal.pathsOf(osUser, readersOf(system, client), alias));
       const current = destinationOf(client, system, settings.surroundings);
-      const held = yield* elsewhereIn(client, Option.getOrElse(known, () => []).filter((file) => file !== current));
+      if (current !== undefined) yield* Effect.catchCause(journal.remember(osUser, client.id, alias, current), () => Effect.void);
+      const written = yield* Effect.option(settingsEntryIn(client));
+      const held = yield* elsewhereIn(client);
       const named = [Option.getOrUndefined(written), ...held.map(({ entry }) => entry)].map(profileOf).filter((profile) => profile !== undefined);
-      return { named: [...new Set(named)], unread: Option.isNone(written) || Option.isNone(known) || held.some(({ entry }) => entry === undefined) };
+      return { named: [...new Set(named)], unread: Option.isNone(written) || held.some(({ entry }) => entry === undefined) };
+    });
+
+  const formerEntriesIn = (client: LocalClient, file: string) =>
+    Effect.map(Effect.timeoutOption(contentsIn(file), settings.formerWait ?? formerWait), (read): ReadonlyArray<Schema.Json | undefined> => {
+      const contents = Option.getOrUndefined(read);
+      if (contents?._tag === "Absent") return [];
+      return contents?._tag === "Present" ? entriesOf(client, contents.text) : [undefined];
+    });
+
+  const profilesEverIn: Configurator["profilesEverIn"] = (client) =>
+    Effect.gen(function* () {
+      const current = destinationOf(client, system, settings.surroundings);
+      const former = (yield* journal.pathsOf(osUser, client.id, alias)).filter((file) => file !== current);
+      const [now, entries] = yield* Effect.all([profilesIn(client), Effect.forEach(former, (file) => formerEntriesIn(client, file), { concurrency: "unbounded" })], { concurrency: "unbounded" });
+      const earlier = entries.flat();
+      return { named: [...new Set([...now.named, ...earlier.map(profileOf).filter((profile) => profile !== undefined)])], unread: now.unread || earlier.includes(undefined) };
     });
 
   const throughExtension = (client: LocalClient, id: string, wanted: Intended, ready: Effect.Effect<void, CatalogError>): Effect.Effect<Connected, CatalogError> =>
@@ -584,5 +604,5 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const reconcile = Effect.flatMap(journal.open, (operations) => Effect.forEach(operations, (operation) => Effect.catchDefect(reconcileOne(operation), leftOpen(operation)), { discard: true }));
 
-  return { profilesIn, registration, connect, undo, reconcile };
+  return { profilesIn, profilesEverIn, registration, connect, undo, reconcile };
 };

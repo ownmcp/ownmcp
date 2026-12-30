@@ -19,7 +19,7 @@ import { deleteCaptures } from "./capture-actions.ts";
 import { listAccounts, listIntegrations, showIntegrationActions } from "./catalog-actions.ts";
 import { showSetup } from "./client-setup.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
-import { ClientConfigurator, type Configurator, leftBecause, programFor } from "./clients/configurator.ts";
+import { ClientConfigurator, type Configurator, leftBecause, type Named, programFor } from "./clients/configurator.ts";
 import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
@@ -63,11 +63,11 @@ const programOf = (client: LocalDefinition["id"]) => {
   return definition === undefined ? client : programFor(system, definition);
 };
 
-const entriesIn = ({ profilesIn }: Configurator) =>
+const entriesIn = (profilesOf: (client: LocalDefinition) => Effect.Effect<Named, CatalogError>) =>
   Effect.map(
     Effect.forEach(
       localClients.filter(({ id }) => programOf(id) === id),
-      (definition) => Effect.map(profilesIn(definition), (found) => [definition.id, found] as const),
+      (definition) => Effect.map(profilesOf(definition), (found) => [definition.id, found] as const),
     ),
     (read) => ({
       entries: Object.fromEntries(read.map(([program, { named }]) => [program, named])) satisfies Entries,
@@ -356,7 +356,7 @@ const handlers = {
             const program = programOf(client);
             const connecting = (ready: Effect.Effect<void, CatalogError>) =>
               Effect.gen(function* () {
-                const { entries, unread } = yield* entriesIn(configurator);
+                const { entries, unread } = yield* entriesIn(configurator.profilesEverIn);
                 const back = yield* profiles.returningWith(id, program, entries, unread);
                 const { returning } = back;
                 if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo({ id, ...back }));
@@ -381,7 +381,7 @@ const handlers = {
       Effect.gen(function* () {
         yield* definitionOf(client);
         const program = programOf(client);
-        const { entries } = yield* Effect.catch(configured(entriesIn), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed({ entries: {}, unread: [] })));
+        const { entries } = yield* Effect.catch(configured(({ profilesIn }) => entriesIn(profilesIn)), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed({ entries: {}, unread: [] })));
         const profiles = yield* Profiles;
         const removing = (ending: Ended) =>
           Effect.gen(function* () {

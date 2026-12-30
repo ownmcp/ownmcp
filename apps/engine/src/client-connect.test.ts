@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import fs from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
@@ -31,6 +32,7 @@ const served = async <A, E>(file: string, program: (client: Client) => Effect.Ef
   const launched: [string, string][] = [];
   const configurator: Configurator = {
     profilesIn: ({ id }) => Effect.succeed({ named: entries[id] ?? [], unread: false }),
+    profilesEverIn: ({ id }) => Effect.succeed({ named: entries[id] ?? [], unread: false }),
     registration: () => Effect.succeed({ state: "unknown" }),
     connect: ({ client, profile, ready = Effect.void }) => Effect.as(ready, (launched.push([client.id, profile]), { state: "already_configured" as const, destination: "" })),
     undo: () => Effect.succeed({ state: "already_absent", destination: "" }),
@@ -766,6 +768,82 @@ describe("client connect", () => {
       );
       expect({ ...seen, same: (fs.existsSync(file) && fs.readFileSync(file, "utf8")) === before }).toEqual({ again: expected, ended: expected === "applied" ? [] : ["work"], same: true });
     });
+
+    const twoFolders = () => {
+      const where = rootIn("client-connect-folders");
+      for (const id of ["claude-code", "codex-cli"] as const) prepareDirectory(where, definition(id));
+      const moved = fs.mkdtempSync(path.join(where.root, "moved-"));
+      const file = destinationIn(where, definition("codex-cli"));
+      return { where, file, moved: { ...where, surroundings: { ...where.surroundings, variables: { CODEX_HOME: moved } } }, movedFile: path.join(moved, path.basename(file)) };
+    };
+
+    const byHand = (client: Client, file: string, profile: string) => Effect.map(connectsAs(client, "codex-cli", profile), (step) => fs.writeFileSync(file, step.state === "client_managed" ? (step.step.entry ?? "") : ""));
+
+    test.each([
+      ["the new folder", ({ where, file, moved, movedFile }: ReturnType<typeof twoFolders>) => ({ first: where, from: file, last: moved, to: movedFile })],
+      ["the usual folder", ({ where, file, moved, movedFile }: ReturnType<typeof twoFolders>) => ({ first: moved, from: movedFile, last: where, to: file })],
+    ])("asks about the entry in %s, where a person disconnected Codex, once Codex has its first folder again", async (_, folders) => {
+      const { first, from, last, to } = folders(twoFolders());
+      await onDevice(first, (client) => connectsAs(client, "codex-cli", "work"));
+      fs.renameSync(from, to);
+      await onDevice(last, (client) => client["client undo"]({ client: "codex-cli" }));
+      expect(await onDevice(first, (client) => Effect.flip(connectsAs(client, "claude-code", "work")))).toEqual(returning);
+    });
+
+    test("ends the access at a disconnect and asks at a connect when the former folder never answers", async () => {
+      const { where, file, moved } = twoFolders();
+      await onDevice(where, (client) => Effect.andThen(connectsAs(client, "codex-cli", "work"), connectsAs(client, "claude-code", "work")));
+      const contents: NonNullable<Options["contents"]> = (asked) => (asked === file ? new Promise(() => {}) : Promise.resolve({ _tag: "Absent" }));
+      const seen = await onDevice(
+        moved,
+        (client) =>
+          Effect.gen(function* () {
+            yield* client["client undo"]({ client: "claude-code", others: true });
+            const ended = yield* endedIn(client);
+            yield* client["client undo"]({ client: "codex-cli" });
+            return { ended, again: yield* Effect.flip(connectsAs(client, "claude-code", "work")) };
+          }),
+        undefined,
+        { contents, formerWait: 100 },
+      );
+      expect(seen).toEqual({ ended: ["work"], again: unread });
+    });
+
+    test("says that Codex lost its access only when its present settings name the profile", async () => {
+      const { where, file, moved, movedFile } = twoFolders();
+      await onDevice(where, (client) => byHand(client, file, "work"), undefined, { qualified: false });
+      const seen = await onDevice(
+        moved,
+        (client) =>
+          Effect.gen(function* () {
+            yield* byHand(client, movedFile, "codex-cli");
+            yield* connectsAs(client, "claude-code", "work");
+            const { alsoDisconnected = [] } = yield* client["client undo"]({ client: "claude-code" });
+            return { alsoDisconnected, ended: yield* endedIn(client) };
+          }),
+        undefined,
+        { qualified: false },
+      );
+      expect(seen).toEqual({ alsoDisconnected: [], ended: ["work"] });
+    });
+  });
+
+  test("a disconnect ends the access although the list of operations is damaged", async () => {
+    const where = rootIn("client-connect-damaged");
+    prepareDirectory(where, definition("codex-cli"));
+    await onDevice(where, (client) => connectsAs(client, "codex-cli", "work"));
+    const list = path.join(where.data, "clients.sqlite");
+    const db = new Database(list);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    const size = db.query<{ readonly page_size: number }, []>("PRAGMA page_size").get()?.page_size ?? 0;
+    const pages = db.query<{ readonly rootpage: number }, []>("SELECT rootpage FROM sqlite_master WHERE rootpage > 1").all();
+    db.close();
+    const handle = fs.openSync(list, "r+");
+    for (const { rootpage } of pages) fs.writeSync(handle, Buffer.alloc(size, 0xff), 0, size, (rootpage - 1) * size);
+    fs.closeSync(handle);
+    await onDevice(where, (client) => client["client undo"]({ client: "codex-cli" })).catch(() => undefined);
+    const other = { ...where, data: path.join(where.root, "other") };
+    expect(await onDevice(other, endedIn, path.join(where.data, "profiles.json"))).toEqual(["work"]);
   });
 
   test("an assistant that asks for a closed profile learns nothing about it and changes nothing, also when it says yes", async () => {
