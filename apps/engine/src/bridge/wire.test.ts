@@ -11,6 +11,7 @@ const start: FromEngine = {
   placements: ["node_modules/app"],
   binding: { account: "a", route: RouteId.make("r"), generation: 1 },
   folders: { directory: "/private", assets: "/assets" },
+  steps: [],
   lockMillis: 10,
   wasm: [{ placement: "node_modules/app", member: "a.wasm", size: 3 }],
 };

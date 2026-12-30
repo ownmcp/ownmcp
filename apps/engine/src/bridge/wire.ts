@@ -1,5 +1,6 @@
 import { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { Binding } from "@ownmcp.dev/bridge-sdk/identity";
+import { StateMigration } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Data, Result, Schema } from "effect";
 import { CallFailure, EventJson, Offers, OperationName, SessionFailure } from "./calls.ts";
 import { limits } from "./limits.ts";
@@ -13,7 +14,7 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const Folders = Schema.Struct({ directory: Name, assets: Name });
 export type Folders = typeof Folders.Type;
 
-export const workerFaults = ["broken frame", "unknown bridge", "lock held", "lock unknown", "library", "not connected", "signed out", "session"] as const;
+export const workerFaults = ["broken frame", "unknown bridge", "lock held", "lock unknown", "library", "not connected", "signed out", "session", "session format"] as const;
 export type WorkerFault = (typeof workerFaults)[number];
 
 const flow = {
@@ -38,6 +39,7 @@ export const FromEngine = Schema.TaggedUnion({
     folders: Folders,
     site: Schema.optionalKey(SiteAddress),
     isDevelopment: Schema.optionalKey(Schema.Literal(true)),
+    steps: Schema.Array(StateMigration),
     lockMillis: Schema.Int,
     wasm: Schema.Array(Schema.Struct({ placement: Name, member: Name, size: Size })),
   },
@@ -64,6 +66,7 @@ export const FromWorker = Schema.TaggedUnion({
   Read: { ask: Count, keys: Schema.Array(Schema.String) },
   List: { ask: Count, prefix: Schema.String },
   Save: { ask: Count, entries: Entries, remove: Schema.Array(Schema.String), bytes: Schema.Uint8Array },
+  Convert: { ask: Count, entries: Entries, bytes: Schema.Uint8Array },
   Open: { stream: Count, call: Count, file: Count },
   ...flow,
 });

@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Binding } from "@ownmcp.dev/bridge-sdk/identity";
+import type { StateMigration } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Data, Deferred, Duration, Effect, Exit, Queue, Result, Scope } from "effect";
 import { limits as standard, type WorkerLimits } from "./limits.ts";
 import { type BridgeOptions, type Incompatible, type Library, loadLibrary } from "./loader.ts";
@@ -25,6 +26,7 @@ export type WorkerOptions = {
   readonly development?: string;
   readonly workingFolders: string;
   readonly keeper: SessionKeeper;
+  readonly steps?: ReadonlyArray<StateMigration>;
   readonly hears?: (health: Health) => void;
   readonly takes?: (news: BridgeNews) => Effect.Effect<void>;
   readonly program?: { readonly executable: string; readonly args: readonly string[] };
@@ -55,7 +57,7 @@ const emptyFolder = (parent: string) =>
     (folder) => Effect.ignore(Effect.tryPromise(() => fs.rm(folder, { recursive: true, force: true, maxRetries: 10 }))),
   );
 
-const startFrames = function* ({ library: { lock, target }, id, binding, folders, site, development }: WorkerOptions, { root, wasm }: Library, { lockMillis }: WorkerLimits) {
+const startFrames = function* ({ library: { lock, target }, id, binding, folders, site, development, steps = [] }: WorkerOptions, { root, wasm }: Library, { lockMillis }: WorkerLimits) {
   yield engineFrame({
     _tag: "Start",
     id,
@@ -65,6 +67,7 @@ const startFrames = function* ({ library: { lock, target }, id, binding, folders
     folders,
     ...(site === undefined ? {} : { site }),
     ...(development === undefined ? {} : { isDevelopment: true as const }),
+    steps,
     lockMillis,
     wasm: wasm.map(({ placement, member, bytes }) => ({ placement, member, size: bytes.length })),
   });
@@ -97,7 +100,7 @@ const exitOf = ({ exited, kill }: WorkerProcess): Effect.Effect<WorkerEnd> => ex
 const started = (options: WorkerOptions) =>
   Effect.gen(function* () {
     const limits: WorkerLimits = { ...standard, ...options.limits };
-    const { keeper, hears = () => undefined, takes = () => Effect.void } = options;
+    const { keeper, steps = [], hears = () => undefined, takes = () => Effect.void } = options;
     const told = (fact: string) => Effect.logInfo(`bridge worker of account ${options.binding.account} ${fact}`);
     let hasStarted = false;
     const ready = yield* Deferred.make<BridgeCalls, WorkerFailed>();
@@ -120,7 +123,7 @@ const started = (options: WorkerOptions) =>
     const post = (parcel: Parcel) => void Queue.offerUnsafe(outbox, parcel);
     let isEnding = false;
     const broken = yield* Deferred.make<WorkerEnd>();
-    const remote = yield* makeRemote({ platform: options.id, keeper, hears, takes }, post, Effect.asVoid(Deferred.succeed(broken, "session")));
+    const remote = yield* makeRemote({ platform: options.id, keeper, steps, hears, takes }, post, Effect.asVoid(Deferred.succeed(broken, "session")));
     const receiving = endOf(worker, () => isEnding, ({ offers }) => Effect.andThen(told("is ready"), Effect.asVoid(Deferred.succeed(ready, remote.connectionOf(offers)))), remote.receive);
     const tooLate = Effect.sleep(Duration.millis(limits.readyMillis)).pipe(Effect.andThen(Effect.suspend(() => (isEnding || Deferred.isDoneUnsafe(ready) ? Effect.never : Effect.succeed<WorkerEnd>("too late")))));
     yield* Effect.forkScoped(
