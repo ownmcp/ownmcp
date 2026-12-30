@@ -2,12 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
-import type { Grant, GrantSave, Level, Registration } from "@ownmcp.dev/contracts/grant";
+import type { Grant, GrantSave, Level, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import { authorize, type CurrentTool, type Resource } from "@ownmcp.dev/core/grant";
 import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope } from "effect";
 import { type Client, connected } from "../actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../admission-seams.ts";
-import { noEdit } from "../grants.ts";
+import { noEdit, regranted } from "../grants.ts";
 import { type CommitFailure, enrolmentOf, type FixtureOptions, fixtureRecipe, scriptedLease, sourceWith } from "../platform-engine.ts";
 import { scratch } from "../harness.ts";
 import { absentShell } from "../stand-in-registry.ts";
@@ -18,7 +18,7 @@ import { platformOf } from "../../src/engine.ts";
 import { Accounts, PlatformTools } from "../../src/admission.ts";
 import { DeviceActivity } from "../../src/device-activity.ts";
 import { fencedFor } from "../../src/policy.ts";
-import { type ActionCaller, actingAs, type Caller, closedGrant, freshGrant, owner, Principal, stdio, tailscale } from "../../src/profiles.ts";
+import { type ActionCaller, actingAs, type Caller, closedGrant, desktop, freshGrant, owner, Principal, Profiles, stdio, tailscale } from "../../src/profiles.ts";
 import { type RegistrationEntry, Registrations } from "../../src/registrations.ts";
 import { authorizedAmong } from "../../src/settings-actions.ts";
 import { ShellControl } from "../../src/supervised.ts";
@@ -128,6 +128,64 @@ describe("a change of the rights beside a call that is handed off", () => {
     release();
     await within(answer);
     expect(await writes(callerOf("A"))).toBe("Unlisted");
+  });
+});
+
+describe("the grant save of one assistant beside the others", () => {
+  const named: Registration = { issuer: registrations.A.issuer, clientId: "abcdefghijklmnopqrstuv" };
+  const assistants = {
+    "the desktop": { principal: { entry: "desktop" }, caller: desktop },
+    "a profile": { principal: stdio("default"), caller: actingAs("default") },
+    "the profile with the name of a registration": { principal: stdio(named.clientId), caller: actingAs(named.clientId) },
+    "a registration": { principal: tailscale(registrations.A), caller: callerOf("A") },
+    "the registration with the name of a profile": { principal: tailscale(named), caller: { _tag: "Registration", ...named } },
+  } as const satisfies Readonly<Record<string, { readonly principal: GrantPrincipal; readonly caller: Caller }>>;
+  type Name = keyof typeof assistants;
+  const names = Object.keys(assistants) as ReadonlyArray<Name>;
+
+  const allAt = async () => {
+    const engine = await engineAt();
+    const { context, held, issuer, run, exchange, saveOf } = engine;
+    const profiles = Context.get(context, Profiles);
+    const regrant = (grant: Grant): Effect.Effect<unknown, CatalogError> => {
+      const { principal } = grant;
+      if (principal.entry !== "tailscale") return Effect.provideService(regranted(grant), Profiles, profiles);
+      const registration = { issuer: principal.issuer, clientId: principal.clientId };
+      return Effect.flatMap(held.access(registration), ({ revision }) => held.save(registration, saveOf(grant, revision), inventory));
+    };
+    await run(profiles.open(named.clientId, "codex-cli"));
+    await run(regrant(freshGrant({ entry: "desktop" })));
+    await run(issuer.register({ clientId: named.clientId, name: "Claude", redirects: ["http://127.0.0.1/callback"] }));
+    issuedBy(await run(issuer.start(exchange("B", { registration: named }))));
+    const rightsOf = (name: Name) => {
+      const { principal } = assistants[name];
+      return run(principal.entry === "tailscale" ? Effect.all([held.current(principal), held.access(principal)]) : Effect.all([profiles.current(principal), profiles.access(principal)]));
+    };
+    return { ...engine, saved: (name: Name) => run(regrant({ ...freshGrant(assistants[name].principal), selection: { kind: "allAccounts", defaultLevel: "read" } })), rightsOf };
+  };
+
+  test.each(names)("changes the rights of %s alone", async (name) => {
+    const { saved, rightsOf } = await allAt();
+    const read = async () => new Map(await Promise.all(names.map(async (each) => [each, await rightsOf(each)] as const)));
+    const before = await read();
+    await saved(name);
+    const after = await read();
+    expect(names.filter((each) => !Bun.deepEquals(after.get(each), before.get(each)))).toEqual([name]);
+  });
+
+  test.each(names)("waits for a running write of %s alone, and no other save and no other call waits for either", async (name) => {
+    const { saved, handoff, writes } = await allAt();
+    const { answer, release } = await handoff(assistants[name].caller);
+    let own = "waits";
+    const saving = saved(name).then(() => void (own = "saved"));
+    const answered = (other: Name, step: Promise<unknown>) => within(step, 20_000).then(() => [other, "answered"], () => [other, "still waits"]);
+    const others = names.filter((each) => each !== name);
+    const [calls, saves] = await Promise.all([Promise.all(others.map((other) => answered(other, writes(assistants[other].caller)))), Promise.all(others.map((other) => answered(other, saved(other))))]);
+    const during = own;
+    release();
+    await saving;
+    const all = others.map((other) => [other, "answered"]);
+    expect({ calls, saves, during, own, write: await answer }).toEqual({ calls: all, saves: all, during: "waits", own: "saved", write: "allowed" });
   });
 });
 

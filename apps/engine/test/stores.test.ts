@@ -762,7 +762,7 @@ describe("the platform dispatch runs behind the device journal", () => {
         const watched: Journal = { ...journal, handoff: (...args) => Effect.andThen(Deferred.succeed(entered, undefined), journal.handoff(...args)) };
         const origin = makeOrigin(site());
         const binding: WriteBinding = { ...writeBinding, invalidates: [{ entity: "message", key: () => "old" }] };
-        const dispatcher = yield* makeDispatcher<never>(watched, settingsOf(limitsOf(), always), { message_send: binding }, { ...session, account: "a", scope, authorities: region((yield* AuthorityGate).holding, read) }).pipe(
+        const dispatcher = yield* makeDispatcher<never>(watched, settingsOf(limitsOf(), always), { message_send: binding }, { ...session, account: "a", scope, authorities: region((yield* AuthorityGate).holding(grant.principal), read) }).pipe(
           Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
           Effect.provideService(MirrorAnswers, answers),
           Effect.provide(layerDispatch),
