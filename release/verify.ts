@@ -1,8 +1,9 @@
 import { createPublicKey, verify as verifyEd25519 } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { Result, Schema } from "effect";
+import { Option, Result, Schema } from "effect";
 import { type BridgeLock, decodeLock } from "../apps/engine/src/bridge/lock.ts";
+import { companionMarker, productionOrigin, registrationFile } from "../apps/engine/src/companion-origin.ts";
 import { appRoot, codeDirectoryOf, controlFields, type Entry, type Extractor, gunzip, latin1, limits, machineOf, type Payload, peOf, plistDict, sevenZip, unar, unpack, untar } from "./formats.ts";
 import { type Artifact, type Build, decodeManifest, type Manifest } from "./manifest.ts";
 import { isBridgeId } from "./registry/bridge-ids.ts";
@@ -43,6 +44,7 @@ export const minisignProblem = (encoded: string, signed: Uint8Array, key: Public
 const compare = (field: string, actual: unknown, wanted: string) =>
   actual === undefined ? [`${field} is absent.`] : actual === wanted ? [] : [`${field} is ${JSON.stringify(actual)}, and the manifest requires ${wanted}.`];
 
+const companionPattern = /ownmcp-companion:(?:none|chrome-extension:\/\/[a-p]{32}\/)/gu;
 const markerPattern = /ownmcp-build:(?:darwin-aarch64|windows-x86_64|linux-x86_64|development):[A-Za-z0-9._-]{1,64}/gu;
 
 type Mapping = Omit<BridgeLock["mappings"][number], "placements">;
@@ -59,6 +61,8 @@ const layoutOf = (directory: string, shell: string, suffix: string, machine: str
   return { executables: [at(shell), at("ownmcp"), at("ownmcp-stdio"), at("ownmcp-native-host"), at("ownmcp-engine")], engine: at("ownmcp-engine"), machine };
 };
 
+const decodeRegistration = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ allowed_origins: Schema.Array(Schema.String) })));
+
 const fileOf = (payload: Payload, member: string) => {
   const entry = payload.get(member);
   return entry?.type === "file" ? entry : undefined;
@@ -74,11 +78,22 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build, release
   }
   const engine = fileOf(payload, layout.engine);
   if (engine !== undefined) {
-    const markers = [...new Set(latin1(engine.bytes).match(markerPattern))];
-    const wanted = buildMarker(build.target, build.buildId);
-    if (markers.length === 0) problems.push(`${layout.engine} embeds no build identity.`);
-    else if (markers.length > 1) problems.push(`${layout.engine} embeds several build identities: ${markers.join(", ")}.`);
-    else if (markers[0] !== wanted) problems.push(`${layout.engine} embeds ${markers[0]}, and the manifest requires ${wanted}.`);
+    const embedded = latin1(engine.bytes);
+    const marks = [
+      { pattern: markerPattern, wanted: buildMarker(build.target, build.buildId), source: "manifest", one: "build identity", many: "build identities" },
+      { pattern: companionPattern, wanted: companionMarker(productionOrigin), source: "release", one: "mark of its browser extension", many: "marks of a browser extension" },
+    ];
+    for (const { pattern, wanted, source, one, many } of marks) {
+      const found = [...new Set(embedded.match(pattern))];
+      if (found.length === 0) problems.push(`${layout.engine} embeds no ${one}.`);
+      else if (found.length > 1) problems.push(`${layout.engine} embeds several ${many}: ${found.join(", ")}.`);
+      else if (found[0] !== wanted) problems.push(`${layout.engine} embeds ${found[0]}, and the ${source} requires ${wanted}.`);
+    }
+  }
+  for (const [member, entry] of payload) {
+    if (entry.type === "directory" || path.posix.basename(member) !== registrationFile) continue;
+    const named = entry.type === "file" ? Option.getOrUndefined(decodeRegistration(Buffer.from(entry.bytes).toString("utf8")))?.allowed_origins : undefined;
+    if (productionOrigin === undefined || named?.length !== 1 || named[0] !== productionOrigin) problems.push(`${member} opens OwnMCP to ${named?.join(", ") ?? "an unreadable list of extensions"}, and the release requires ${productionOrigin ?? "none"}.`);
   }
   const listed = new Map(build.inventory.map((item) => [item.member, item]));
   const demanded = new Map(release.map((item) => [item.member, item]));

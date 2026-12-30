@@ -19,6 +19,7 @@ const dmg = "OwnMCP_0.1.0_aarch64.dmg";
 const app = "OwnMCP.app.tar.gz";
 const setup = "OwnMCP_0.1.0_x64-setup.exe";
 const deb = "OwnMCP_0.1.0_amd64.deb";
+const testOrigin = `chrome-extension://${"a".repeat(32)}/`;
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 const text = (value: string) => new Uint8Array(Buffer.from(value, "utf8"));
 const macExecutables = ["Contents/MacOS/ownmcp-desktop", "Contents/MacOS/ownmcp", "Contents/MacOS/ownmcp-stdio", "Contents/MacOS/ownmcp-native-host", "Contents/MacOS/ownmcp-engine"];
@@ -408,6 +409,28 @@ export const cases: readonly Case[] = [
     staging: () => stage({ markers: { "windows-x86_64": buildMarker("windows-x86_64", "windows-x86_64.1002") } }),
     expected: () => [`${setup}: ownmcp-new/ownmcp-engine.exe embeds ${buildMarker("windows-x86_64", "windows-x86_64.1002")}, and the manifest requires ${buildMarker("windows-x86_64", buildIds["windows-x86_64"])}.`],
   },
+  ...([
+    ["darwin-aarch64", [dmg, app], "Contents/MacOS/ownmcp-engine"],
+    ["windows-x86_64", [setup], "ownmcp-new/ownmcp-engine.exe"],
+    ["linux-x86_64", [deb], "usr/bin/ownmcp-engine"],
+  ] as const).map(([target, files, engine]) => ({
+    name: `an engine for ${target} that answers the extension of the tests fails`,
+    staging: () => stage({ companions: { [target]: `ownmcp-companion:${testOrigin}` } }),
+    expected: () => files.map((file) => `${file}: ${engine} embeds ownmcp-companion:${testOrigin}, and the release requires ownmcp-companion:none.`),
+  })),
+  {
+    name: "an engine without a mark of its browser extension fails",
+    staging: () => stage({ companions: { "linux-x86_64": "no mark" } }),
+    expected: () => [`${deb}: usr/bin/ownmcp-engine embeds no mark of its browser extension.`],
+  },
+  ...([
+    ["windows-x86_64", setup, "ownmcp-new/dev.ownmcp.companion.json"],
+    ["linux-x86_64", deb, "etc/opt/chrome/native-messaging-hosts/dev.ownmcp.companion.json"],
+  ] as const).map(([target, file, member]) => ({
+    name: `a package for ${target} that registers the extension of the tests fails`,
+    staging: () => stage({ registrations: { [target]: JSON.stringify({ name: "dev.ownmcp.companion", allowed_origins: [testOrigin] }) } }),
+    expected: () => ({ contains: `${file}: ${member} opens OwnMCP to ${testOrigin}, and the release requires none.` }),
+  })),
   {
     name: "an app engine without a build identity fails in both macOS containers",
     staging: () => stage({ markers: { "darwin-aarch64": "no identity" } }),

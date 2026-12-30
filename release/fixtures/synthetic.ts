@@ -221,7 +221,7 @@ export const teamId = "ABCDE12345";
 export const commit = "55df3ef3961bd40e1a473969edfecc89264cfb75";
 export const buildIds: Readonly<Record<Target, string>> = { "darwin-aarch64": "darwin-aarch64.1001", "windows-x86_64": "windows-x86_64.1001", "linux-x86_64": "linux-x86_64.1001" };
 
-const engine = (marker: string) => `engine "${marker}"`;
+const engine = (marks: string) => `engine "${marks}"`;
 const synthetic = (name: string) => block(`synthetic ${name}`, 64);
 
 export type Payloads = {
@@ -232,6 +232,8 @@ export type Payloads = {
   readonly machoCommandsSize?: number;
   readonly signing?: Signing;
   readonly markers?: Partial<Record<Target, string>>;
+  readonly companions?: Partial<Record<Target, string>>;
+  readonly registrations?: Partial<Record<Target, string>>;
   readonly buildIds?: Partial<Record<Target, string>>;
   readonly lock?: Uint8Array;
   readonly debEngineMachine?: number;
@@ -245,7 +247,13 @@ export type Payloads = {
   readonly nsisShellMachine?: number;
 };
 
-const markerOf = (options: Payloads, target: Target) => options.markers?.[target] ?? buildMarker(target, options.buildIds?.[target] ?? buildIds[target]);
+const markerOf = (options: Payloads, target: Target) =>
+  [options.markers?.[target] ?? buildMarker(target, options.buildIds?.[target] ?? buildIds[target]), options.companions?.[target] ?? "ownmcp-companion:none"].join('" "');
+
+const registrationIn = (options: Payloads, target: Target, member: string): [string, Entry][] => {
+  const registered = options.registrations?.[target];
+  return registered === undefined ? [] : [[member, file(text(registered))]];
+};
 
 export const darwinTree = (options: Payloads = {}): Tree => {
   const version = options.plistVersion === undefined ? (options.version ?? "0.1.0") : options.plistVersion;
@@ -303,6 +311,7 @@ export const windowsTree = (options: Payloads = {}): Tree =>
     ["ownmcp-new/guides/signed-out.txt", file(synthetic("windows signed-out guide"))],
     ["ownmcp-new/bridge.lock.json", file(options.lock ?? lockFixture)],
     ["ownmcp-new/mappings/whatsapp.mjs", file(mappingFixture)],
+    ...registrationIn(options, "windows-x86_64", "ownmcp-new/dev.ownmcp.companion.json"),
   ]);
 
 export const linuxTree = (options: Payloads = {}): Tree =>
@@ -327,6 +336,7 @@ export const linuxTree = (options: Payloads = {}): Tree =>
     ["usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png", file(synthetic("linux icon 256"))],
     ["usr/lib/ownmcp/bridge.lock.json", file(options.lock ?? lockFixture)],
     ["usr/lib/ownmcp/mappings/whatsapp.mjs", file(mappingFixture)],
+    ...registrationIn(options, "linux-x86_64", "etc/opt/chrome/native-messaging-hosts/dev.ownmcp.companion.json"),
   ]);
 
 const syntheticPlugin = linuxTree().get(gstPlugin.member);

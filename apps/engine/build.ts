@@ -2,7 +2,7 @@ import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { originNamed } from "./src/companion-origin.ts";
+import { companionMarker, originNamed } from "./src/companion-origin.ts";
 import { type Build, buildIdPattern, buildMarker, type Target } from "./src/version.ts";
 
 const hostTargets: { readonly [host: string]: Target } = { "darwin-arm64": "darwin-aarch64", "win32-x64": "windows-x86_64", "linux-x64": "linux-x86_64" };
@@ -89,10 +89,9 @@ const compile = async (entry: string, outfile: string, flags: readonly string[],
   const work = await mkdtemp(path.join(tmpdir(), "ownmcp-build-"));
   try {
     const metafile = path.join(work, "meta.json");
-    const define = `OWNMCP_BUILD=${JSON.stringify(buildMarker(hostBuild()))}`;
-    const origin = originNamed(process.env.OWNMCP_COMPANION_ORIGIN);
+    const marks = { OWNMCP_BUILD: buildMarker(hostBuild()), OWNMCP_COMPANION: companionMarker(originNamed(process.env.OWNMCP_COMPANION_ORIGIN)) };
     const mirror = path.join(import.meta.dir, "..", "..", "packages", "mirror");
-    const child = Bun.spawn([process.execPath, "build", "--compile", ...flags, "--define", define, ...(origin === undefined ? [] : ["--define", `OWNMCP_COMPANION_ORIGIN=${JSON.stringify(origin)}`]), `--metafile=${metafile}`, "--root", mirror, entry, path.join(mirror, "credential-linux-worker.ts"), "--outfile", outfile], { stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn([process.execPath, "build", "--compile", ...flags, ...Object.entries(marks).flatMap(([name, mark]) => ["--define", `${name}=${JSON.stringify(mark)}`]), `--metafile=${metafile}`, "--root", mirror, entry, path.join(mirror, "credential-linux-worker.ts"), "--outfile", outfile], { stdout: "pipe", stderr: "pipe" });
     const [output, errors, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
     if (exitCode !== 0) throw new Error(`bun build exited with ${exitCode}.\n${output}${errors}`);
     const meta: Metafile = await Bun.file(metafile).json();

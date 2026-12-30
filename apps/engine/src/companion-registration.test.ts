@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
-import { register, registerAndTell, registration, registrationFile } from "./companion-registration.ts";
+import { registrationFile } from "./companion-origin.ts";
+import { register, registerAndTell, registration } from "./companion-registration.ts";
 
 const origin = `chrome-extension://${"a".repeat(32)}/`;
 

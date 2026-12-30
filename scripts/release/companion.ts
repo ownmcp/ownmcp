@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { originNamed } from "../../apps/engine/src/companion-origin.ts";
-import { registration, registrationFile } from "../../apps/engine/src/companion-registration.ts";
+import { originNamed, registrationFile } from "../../apps/engine/src/companion-origin.ts";
+import { registration } from "../../apps/engine/src/companion-registration.ts";
 import type { Target } from "../../apps/engine/src/version.ts";
 
 const hosts: Partial<Record<Target, string>> = { "windows-x86_64": "ownmcp-native-host.exe", "linux-x86_64": "/usr/bin/ownmcp-native-host" };

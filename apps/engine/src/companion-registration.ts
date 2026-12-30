@@ -3,15 +3,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { Effect, Layer, Option, Schema } from "effect";
 import { observe, removeFile, stage, stageOf } from "./clients/files.ts";
-import { companionOrigin, earlierCompanionOrigins } from "./companion-origin.ts";
+import { companionOrigin, earlierCompanionOrigins, registrationFile } from "./companion-origin.ts";
 import { nativeHostBeside } from "./status.ts";
 import { system } from "./system.ts";
 
-const name = "dev.ownmcp.companion";
+const name = path.basename(registrationFile, ".json");
 
 const type = "stdio";
-
-export const registrationFile = `${name}.json`;
 
 export const registration = (host: string, origin: string) => `${JSON.stringify({ name, description: "OwnMCP", path: host, type, allowed_origins: [origin] }, undefined, 2)}\n`;
 
