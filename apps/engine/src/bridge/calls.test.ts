@@ -70,13 +70,15 @@ describe("the calls of a worker", () => {
   });
 
   test("bring a download whole, and end it when nobody reads on", async () => {
-    const { worker: { connection } } = await probe();
+    const { worker: { connection }, notes } = await probe();
     const size = 6 * 1024 * 1024;
     const download = (bytes: number) => connection.download?.({ source: { thread, messageId: MessageId.make("m") }, attachment: { id: "f", name: "f" }, maxBytes: bytes }) ?? Effect.die(new Error("no download"));
     const read = await Effect.runPromise(Effect.scoped(Effect.flatMap(download(size), ({ content, size: stated }) => Effect.map(Stream.runFold(content, () => 0, (sum, part) => sum + part.length), (sum) => ({ sum, stated })))));
     expect(read).toEqual({ sum: size, stated: size });
     const left = await Effect.runPromise(Effect.scoped(Effect.flatMap(download(1024 ** 3), ({ content }) => Stream.runHead(content))));
-    expect({ left: left._tag, after: await Effect.runPromise(ownRead(connection, "echo", "after")) }).toEqual({ left: "Some", after: "after" });
+    const after = await Effect.runPromise(ownRead(connection, "echo", "after"));
+    await settled(() => notes().length === 2);
+    expect({ left: left._tag, after, notes: notes() }).toEqual({ left: "Some", after: "after", notes: ["download over", "download over"] });
   });
 
   test("give a fixed failure for a defect of the library, and the worker goes on", async () => {
@@ -161,6 +163,17 @@ describe("the events of a worker", () => {
       return { before, answer: yield* Fiber.join(flooding), taken };
     });
     expect(await Effect.runPromise(program)).toEqual({ before: ["left 435"], answer: 500, taken: 500 });
+  });
+
+  test("show the health of the account while earlier ones wait", async () => {
+    const { worker: { connection }, heard } = await probe({}, () => Effect.never);
+    const program = Effect.gen(function* () {
+      const flooding = yield* Effect.forkChild(Effect.exit(ownRead(connection, "flood", { events: 64, bytes: 10, limited: true })), { startImmediately: true });
+      yield* Effect.promise(() => settled(() => heard.length > 0, 3_000));
+      yield* Fiber.interrupt(flooding);
+    });
+    await Effect.runPromise(program);
+    expect(heard.map(({ state }) => state)).toEqual(["rate_limited"]);
   });
 
   test("that nobody takes stop no write", async () => {
