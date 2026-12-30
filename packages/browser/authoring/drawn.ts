@@ -36,7 +36,7 @@ const Document = Schema.Struct({
   documentURL: Schema.Number,
   scrollOffsetX: Schema.optionalKey(Schema.Number),
   scrollOffsetY: Schema.optionalKey(Schema.Number),
-  nodes: Schema.Struct({ parentIndex: Numbers, nodeName: Numbers, nodeValue: Numbers, backendNodeId: Numbers, attributes: Lists, textValue: Rare, inputValue: Rare, contentDocumentIndex: Rare }),
+  nodes: Schema.Struct({ parentIndex: Numbers, nodeName: Numbers, nodeValue: Numbers, backendNodeId: Numbers, attributes: Lists, shadowRootType: Rare, textValue: Rare, inputValue: Rare, contentDocumentIndex: Rare }),
   layout: Schema.Struct({ nodeIndex: Numbers, styles: Lists, bounds: Lists, text: Numbers }),
   textBoxes: Schema.Struct({ layoutIndex: Numbers, bounds: Lists }),
 });
@@ -63,6 +63,7 @@ export interface Drawn {
   readonly attribute: (node: number, name: string) => string | undefined;
   readonly value: (node: number) => string | undefined;
   readonly inner: (node: number) => number | undefined;
+  readonly root: (node: number) => string;
 }
 
 const isWhole = ({ nodes, layout, textBoxes }: typeof Document.Type, index: number) =>
@@ -85,7 +86,7 @@ export const documentsOf = (snapshot: unknown, view: View): Effect.Effect<Readon
       const boxOf = ([x = NaN, y = NaN, width = NaN, height = NaN]: ReadonlyArray<number>): Box => ({ x: (x - scrollOffsetX) / view.unit - view.left, y: (y - scrollOffsetY) / view.unit - view.top, width: width / view.unit, height: height / view.unit });
       const lines = Map.groupBy(textBoxes.layoutIndex.map((at, index) => ({ at, box: boxOf(textBoxes.bounds[index] ?? []) })), ({ at }) => at);
       const rare = ({ index, value } = none) => new Map(index.map((node, at) => [node, value[at] ?? -1]));
-      const [inputs, areas, inners] = [rare(nodes.inputValue), rare(nodes.textValue), rare(nodes.contentDocumentIndex)];
+      const [inputs, areas, inners, roots] = [rare(nodes.inputValue), rare(nodes.textValue), rare(nodes.contentDocumentIndex), rare(nodes.shadowRootType)];
       const names = nodes.nodeName.map((name) => said(name).toLowerCase().replace(/^[^:]+:/u, ""));
       return {
         address: said(documentURL),
@@ -109,6 +110,7 @@ export const documentsOf = (snapshot: unknown, view: View): Effect.Effect<Readon
         },
         value: (node) => (inputs.has(node) || areas.has(node) ? said(inputs.get(node) ?? areas.get(node)) : undefined),
         inner: (node) => inners.get(node),
+        root: (node) => said(roots.get(node)),
       };
     });
   });

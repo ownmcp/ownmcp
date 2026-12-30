@@ -8,6 +8,19 @@ export interface Box {
   readonly height: number;
 }
 
+export const spanning = <B extends Box>(first: B, others: ReadonlyArray<Box>): B =>
+  others.reduce<B>((one, other) => {
+    const [x, y] = [Math.min(one.x, other.x), Math.min(one.y, other.y)];
+    return { ...one, x, y, width: Math.max(one.x + one.width, other.x + other.width) - x, height: Math.max(one.y + one.height, other.y + other.height) - y };
+  }, first);
+
+export const isInside = (inner: Box, outers: ReadonlyArray<Box>, slack: number) => {
+  const [first, ...others] = outers;
+  if (first === undefined) return false;
+  const { x, y, width, height } = spanning(first, others);
+  return inner.x >= x - slack && inner.y >= y - slack && inner.x + inner.width <= x + width + slack && inner.y + inner.height <= y + height + slack;
+};
+
 export interface View extends Box {
   readonly left: number;
   readonly top: number;
