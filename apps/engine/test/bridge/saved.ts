@@ -4,9 +4,11 @@ import type { StateFormats } from "@ownmcp.dev/bridge-sdk/state-format";
 import { RecipeVersion } from "@ownmcp.dev/format/registry";
 import { makeCaptures } from "@ownmcp.dev/mirror/capture";
 import { Carrier } from "@ownmcp.dev/mirror/carrier";
-import { Credentials, unavailable } from "@ownmcp.dev/mirror/credential";
+import { Credentials, keyFor, unavailable } from "@ownmcp.dev/mirror/credential";
 import { makeHandles } from "@ownmcp.dev/mirror/lifetime";
+import { mirrorMigrations } from "@ownmcp.dev/mirror/mirror";
 import { volumeGrowth } from "@ownmcp.dev/mirror/storage-authority";
+import { open } from "@ownmcp.dev/mirror/store";
 import { Unicode } from "@ownmcp.dev/mirror/unicode";
 import { type Duration, Effect, Exit, Layer, Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
@@ -19,7 +21,7 @@ import { Bridges, bridgeStops } from "../../src/bridge/stops.ts";
 import { type MirrorServices, openFence, stores } from "../../src/daemon.ts";
 import { makeFiles } from "../../src/files/store.ts";
 import { mirrorLayout } from "../../src/mirror-layout.ts";
-import { fileCredentials, marker, markerId, nativeCarrier, unicode } from "../mirror-start.ts";
+import { fileCredentials, marker, markerId, nativeCarrier, servicesAt, unicode } from "../mirror-start.ts";
 
 type Native = Carrier["Service"];
 
@@ -74,6 +76,20 @@ const planted = (sql: SqlClient.SqlClient, { format, site = "", keys }: Session)
     }),
   );
 
+export const inFile = <A>(root: string, account: string, use: (sql: SqlClient.SqlClient) => Effect.Effect<A, unknown>) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const key = yield* keyFor({ purpose: "mirror", account, generation }, "retained");
+        return yield* use(yield* open({ path: mirrorLayout(root).fileOf(account, generation), key, identity: account, generation: "retained", migrations: mirrorMigrations }));
+      }),
+    ).pipe(Effect.provide(servicesAt(root))),
+  );
+
+const sessionRows = (sql: SqlClient.SqlClient) => Effect.map(sql<Row>`SELECT kind, name, value FROM bridge_session ORDER BY kind, name`, sessionIn);
+
+export const sessionInFile = (root: string, account: string) => inFile(root, account, sessionRows);
+
 export type SavedOptions = { readonly accounts?: ReadonlyArray<string>; readonly carrier?: Native; readonly isClockHeld?: boolean };
 
 export const savedAt = async (root: string, { accounts = ["a"], carrier = nativeCarrier, isClockHeld = false }: SavedOptions = {}) => {
@@ -119,7 +135,7 @@ export const savedAt = async (root: string, { accounts = ["a"], carrier = native
     run,
     handles,
     keeperOf: (account: string, options: Partial<Pick<SavedSession, "site" | "formats">> = {}) => savedKeeper({ borrow: handles.borrow, account, formats: twoFormats, ...options }),
-    sessionOf: (account: string) => inStore(account, (sql) => Effect.map(sql<Row>`SELECT kind, name, value FROM bridge_session ORDER BY kind, name`, sessionIn)),
+    sessionOf: (account: string) => inStore(account, sessionRows),
     plant: (account: string, session: Session) => inStore(account, (sql) => planted(sql, session)),
     say: (account: string) => run(handles.borrow(account, ({ mirror }) => mirror.put(marker(account)))),
     messageOf: (account: string) => run(handles.borrow(account, ({ mirror }) => Effect.map(mirror.get("message", markerId(account)), (row) => row?.body))),
