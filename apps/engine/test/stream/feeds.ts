@@ -143,7 +143,7 @@ export const feedsAt = async (given?: string, recipe = fixtureRecipe, options: F
     disconnect: () => within(SubscriptionRef.set(source, [enrolled("b")])),
     numberOf: (principal: Grant["principal"]) => within(Effect.flatMap(Effect.all([Profiles, Registrations]), ([profiles, held]) => Effect.map(makeGrantAuthority(profiles, held).current(principal), ({ generation }) => generation))),
     signOut: async (who: Who): Promise<void> => {
-      await (who === "profile" ? within(Effect.flatMap(Profiles, ({ disconnect }) => disconnect(ending, Effect.void))) : store.run(store.issuer.close(registrations.A)));
+      await (who === "profile" ? within(Effect.flatMap(Profiles, ({ disconnect }) => disconnect(ending, () => Effect.void))) : store.run(store.issuer.close(registrations.A)));
     },
     signInAgain: async (who: Who): Promise<void> => {
       if (who === "profile") return within(Effect.flatMap(Profiles, ({ open }) => open("default", ending.program)));
