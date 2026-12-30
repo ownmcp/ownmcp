@@ -105,6 +105,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                         readonly size: Schema.optionalKey<Schema.Int>;
                     }>>>;
                 }>;
+                authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
                 occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
                 timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
             }>;
@@ -115,6 +116,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                     readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
                 }>>;
                 messageId: Schema.brand<Schema.NonEmptyString, "MessageId">;
+                authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
                 occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
                 timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
             }>;
@@ -384,6 +386,7 @@ export const Change: Schema.TaggedUnion<{
                 readonly size: Schema.optionalKey<Schema.Int>;
             }>>>;
         }>;
+        authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
         occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
         timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
     }>;
@@ -394,6 +397,7 @@ export const Change: Schema.TaggedUnion<{
             readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
         }>>;
         messageId: Schema.brand<Schema.NonEmptyString, "MessageId">;
+        authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
         occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
         timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
     }>;

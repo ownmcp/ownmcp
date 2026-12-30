@@ -144,7 +144,7 @@ const withOpen = (expected: Json | undefined, actual: Schema.JsonObject, keys: R
 
 const comparableChange = (expected: Json, actual: Schema.JsonObject, { messageIds }: Capabilities): Schema.JsonObject => {
   const kind = actual["_tag"];
-  const named = withOpen(expected, actual, ["occurrence", ...(kind === "MessageEdited" ? [] : ["timestamp"]), ...(kind === "ReactionRemoved" ? ["emoji"] : [])]);
+  const named = withOpen(expected, actual, ["occurrence", "authorId", ...(kind === "MessageEdited" ? [] : ["timestamp"]), ...(kind === "ReactionRemoved" ? ["emoji"] : [])]);
   return kind === "MessageDeleted" && messageIds === "account" && isObject(expected) && named["thread"] === undefined ? withPart(named, "thread", expected["thread"]) : named;
 };
 
