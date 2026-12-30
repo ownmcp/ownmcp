@@ -438,7 +438,7 @@ export const accountDeleteData = action("account delete-data", {
 
 export const accountFiles = action("account files", {
   description:
-    "Returns the folder with the saved files of one account, their number and their size. others says whether the folder holds files that OwnMCP did not save, or unknown while the folder cannot be read. While the deletion of the account waits for its files, deletion names what is left: the whole folder, or the first file that could not be deleted.",
+    "Returns the folder with the saved files of one account, their number and their size. others says whether the folder holds files that OwnMCP did not save, or unknown while the folder cannot be read. While a deletion of the account is open, choice says what it does with the files. While it waits for its files, deletion names what is left: the whole folder, or the first file that could not be deleted.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -461,7 +461,7 @@ export const accountOpenFolder = action("account open-folder", {
 
 export const accountDelete = action("account delete", {
   description:
-    "Deletes everything that OwnMCP saved for one disconnected account. files decides about its saved files, and without it the call is refused. With delete, the folder of the account goes with every file in it, and while the folder or a file cannot be deleted, files in the answer names what is left. With keep, OwnMCP forgets its files, every file stays where it is, and the deletion does not wait for the folder. While a deletion waits for its files, a second call with keep ends the wait. Once OwnMCP has forgotten the files, delete is refused.",
+    "Deletes everything that OwnMCP saved for one disconnected account. files decides about its saved files, and without it the call is refused. With delete, the folder of the account goes with every file in it, and while the folder or a file cannot be deleted, files in the answer names what is left. With keep, OwnMCP forgets its files, every file stays where it is, and the deletion does not wait for the folder. While a deletion waits for its files, a second call with keep ends the wait. After keep, a call with delete is refused.",
   effect: "write",
   audience: "owner",
   mcp: "none",
