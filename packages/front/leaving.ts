@@ -36,6 +36,10 @@ type Asked = { readonly leavings: Array<Leaving>; readonly call: Call; readonly 
 
 export type Asking = { readonly line: string; readonly cancelled: () => void; readonly answered: () => void };
 
+export type Taken = { readonly text: string; readonly bytes: Uint8Array };
+
+const encoder = new TextEncoder();
+
 export const callsOf = () => {
   const label = `ownmcp/${crypto.randomUUID()}`;
   const labelled = new RegExp(`(,?)"${label}":(\\d+)(,?)`, "u");
@@ -88,14 +92,15 @@ export const callsOf = () => {
     return undefined;
   };
 
-  const taken = (message: string): string | undefined => {
+  const taken = (message: string): Taken | undefined => {
     const found = message.includes(label) ? labelled.exec(message) : null;
     const leavings = found === null ? [] : leaves(Number(found[2]));
     if (leavings === undefined) return undefined;
     const text = found === null ? message : `${message.slice(0, found.index)}${found[1] === "" || found[3] === "" ? "" : ","}${message.slice(found.index + found[0].length)}`;
-    written += Buffer.byteLength(text);
+    const bytes = encoder.encode(text);
+    written += bytes.length;
     for (const leaving of leavings) leaving.taken(written);
-    return text;
+    return { text, bytes };
   };
 
   return { ask, callIn, taken };

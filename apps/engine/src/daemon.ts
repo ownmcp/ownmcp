@@ -32,7 +32,7 @@ import { Accounts, PlatformTools } from "./admission.ts";
 import { ownTest } from "./clients/programs.ts";
 import { makePairs, type Paired, UpToDate, upToDate } from "./control-link.ts";
 import { withoutAccount } from "./dispatch.ts";
-import { type Carrier, CurrentCarrier, EventAuthority } from "./events/authority.ts";
+import { type Carrier as Delivery, CurrentCarrier, EventAuthority } from "./events/authority.ts";
 import { stdioCarrier } from "./events/stdio-carrier.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
@@ -304,7 +304,7 @@ type Served = {
   readonly answered: Effect.Effect<void>;
   readonly cut: Effect.Effect<void>;
   readonly current: Effect.Effect<void, ToolResultError>;
-  readonly carrier?: Carrier;
+  readonly carrier?: Delivery;
   readonly onError: (error: Error) => void;
 };
 
@@ -396,7 +396,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
       };
     };
 
-    const frontOfProfile = (profile: string, paired: Paired, carrier: Carrier, onError: Served["onError"]) =>
+    const frontOfProfile = (profile: string, paired: Paired, carrier: Delivery, onError: Served["onError"]) =>
       Effect.map(profiles.connectionOf(profile), (connection) =>
         frontOf({
           caller: { _tag: "Profile", profile },
