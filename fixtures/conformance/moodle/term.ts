@@ -36,6 +36,8 @@ const courses = [biology, drawing];
 
 export const slides = { path: "/61/mod_resource/content/1/week-1.pdf", type: "application/pdf", body: "%PDF-1.4 invented slides of week 1" };
 
+export const measurements = { path: "/65/mod_resource/content/1/cells.json", type: "application/json", body: '{"cells":12,"errorcode":"E7"}' };
+
 export const storedElsewhere = { path: "/62/mod_resource/content/1/microscope.mp4", type: "video/mp4" };
 
 const essay = { id: 31, cmid: 73, name: "Report on the cell" };
@@ -84,6 +86,7 @@ const sectionsOf = (site: string, course: Course) => {
       moduleOf(site, 72, "Film of the microscope", "resource", "content", { contents: [contentOf({ ...fileOf(site, storedElsewhere, 0), isexternalfile: true, repositorytype: "dropbox" })] }),
       moduleOf(site, essay.cmid, essay.name, "assign", "assessment", { instance: essay.id, dates: [{ label: "Due:", timestamp: due, dataid: "duedate" }] }),
       moduleOf(site, 74, "Atlas of cells", "url", "content", { contents: [{ type: "url", filename: "Atlas of cells", filepath: null, filesize: 0, fileurl: "https://atlas.norvale.example/cells", timecreated: null, timemodified: start, sortorder: null, userid: null, author: null, license: null }] }),
+      moduleOf(site, 75, "Measured cells", "resource", "content", { contents: [contentOf(fileOf(site, measurements, measurements.body.length))] }),
     ]),
   ];
 };
@@ -123,6 +126,8 @@ const assignment = {
   introfiles: [],
   introattachments: [],
 };
+
+const exercises = (count: number) => Array.from({ length: count }, (_, at) => ({ ...assignment, id: 1001 + at, cmid: 2001 + at, name: `Exercise ${at + 1}`, duedate: due + (at + 1) * 86_400 }));
 
 const eventOf = (site: string) => ({
   id: 91,
@@ -170,9 +175,21 @@ const eventOf = (site: string) => ({
   url: `${site}/mod/assign/view.php?id=${essay.cmid}`,
 });
 
+const lessonsOf = (site: string, count: number) =>
+  Array.from({ length: count }, (_, at) => {
+    const timesort = due + Math.ceil((at + 1) / 2) * 3600;
+    return { ...eventOf(site), id: 3001 + at, name: `Lesson ${at + 1} opens`, modulename: "lesson", component: "mod_lesson", eventtype: "open", timestart: timesort, timesort };
+  });
+
 const summaryOf = (course: Course) => ({ id: course.id, fullname: course.fullname, shortname: course.shortname, idnumber: "", summary: "", summaryformat: 1, startdate: start, enddate: 0, visible: true, showactivitydates: true, showcompletionconditions: true });
 
 const hasHandedIn = ({ id }: Person) => id === people.ines.id;
+
+const openStatus = {
+  lastattempt: { submissiongroupmemberswhoneedtosubmit: [], submissionsenabled: true, locked: false, graded: false, canedit: true, caneditowner: true, cansubmit: false, extensionduedate: 0, timelimit: 0, blindmarking: false, gradingstatus: "notgraded", usergroups: [] },
+  assignmentdata: { attachments: { intro: [] } },
+  warnings: [],
+};
 
 const statusOf = (site: string, person: Person) => ({
   lastattempt: {
@@ -222,7 +239,7 @@ const statusOf = (site: string, person: Person) => ({
 
 const gradeItem = (more: object) => ({ outcomeid: null, scaleid: null, locked: null, gradehiddenbydate: false, gradeneedsupdate: false, gradeishidden: false, gradeislocked: null, gradeisoverridden: null, grademin: 0, grademax: 100, rangeformatted: "0&ndash;100", feedback: "", feedbackformat: 0, ...more });
 
-const gradesOf = (person: Person, course: Course) => {
+const gradesOf = (person: Person, course: Course, gradeishidden: boolean) => {
   const grade = hasHandedIn(person) && course === biology ? { graderaw: 87, gradedatesubmitted: handedIn, gradedategraded: graded, gradeformatted: "87.00", percentageformatted: "87.00 %" } : { graderaw: null, gradedatesubmitted: null, gradedategraded: null, gradeformatted: "-", percentageformatted: "-" };
   return {
     usergrades: [
@@ -234,7 +251,7 @@ const gradesOf = (person: Person, course: Course) => {
         useridnumber: "",
         maxdepth: 2,
         gradeitems: [
-          ...(course === biology ? [gradeItem({ id: 731, itemname: essay.name, itemtype: "mod", itemmodule: "assign", iteminstance: essay.id, itemnumber: 0, idnumber: "", categoryid: 8, cmid: essay.cmid, weightraw: 1, weightformatted: "100.00 %", ...grade })] : []),
+          ...(course === biology ? [gradeItem({ id: 731, itemname: essay.name, itemtype: "mod", itemmodule: "assign", iteminstance: essay.id, itemnumber: 0, idnumber: "", categoryid: 8, cmid: essay.cmid, weightraw: 1, weightformatted: "100.00 %", gradeishidden, ...grade })] : []),
           gradeItem({ id: 700 + course.id, itemname: null, itemtype: "course", itemmodule: null, iteminstance: 8, itemnumber: null, idnumber: null, categoryid: null, ...grade }),
         ],
       },
@@ -320,7 +337,7 @@ const discussionsOf = (site: string) =>
   }));
 
 export class Refused {
-  constructor(readonly errorcode: "requireloginerror" | "invalidrecord" | "nopermissions" | "nopermissiontoviewgrades") {}
+  constructor(readonly errorcode: "requireloginerror" | "invalidrecord" | "nopermissions" | "nopermissiontoviewgrades" | "invalidparameter") {}
 }
 
 export interface Words {
@@ -328,16 +345,25 @@ export interface Words {
   readonly numbers: (name: string) => ReadonlyArray<number>;
 }
 
-type Operation = (site: string, person: Person, words: Words) => object;
+export interface Term {
+  readonly exercises: number;
+  readonly lessons: number;
+  readonly isGradeHidden: boolean;
+  readonly left: ReadonlySet<string>;
+}
 
-const coursesOf = (person: Person) => courses.filter(({ members }) => members.some((key) => people[key].id === person.id));
+type Operation = (site: string, person: Person, words: Words, term: Term) => object;
 
-const chosen = (person: Person, ids: ReadonlyArray<number>) => {
-  const own = coursesOf(person);
+export const membership = (person: number, course: number) => `${person} in ${course}`;
+
+const coursesOf = (person: Person, { left }: Term) => courses.filter(({ id, members }) => members.some((key) => people[key].id === person.id) && !left.has(membership(person.id, id)));
+
+const chosen = (person: Person, ids: ReadonlyArray<number>, term: Term) => {
+  const own = coursesOf(person, term);
   return { found: ids.length === 0 ? own : own.filter(({ id }) => ids.includes(id)), warnings: ids.filter((id) => !own.some((course) => course.id === id)).map((itemid) => ({ item: "course", itemid, warningcode: "2", message: "User is not enrolled or does not have requested capability" })) };
 };
 
-const enrolledIn = (person: Person, id: number | undefined) => coursesOf(person).find((course) => course.id === id) ?? new Refused(courses.some((course) => course.id === id) ? "requireloginerror" : "invalidrecord");
+const enrolledIn = (person: Person, id: number | undefined, term: Term) => coursesOf(person, term).find((course) => course.id === id) ?? new Refused(courses.some((course) => course.id === id) ? "requireloginerror" : "invalidrecord");
 
 const page = <A>(all: ReadonlyArray<A>, words: Words) => {
   const size = words.number("perpage") ?? 0;
@@ -345,29 +371,39 @@ const page = <A>(all: ReadonlyArray<A>, words: Words) => {
 };
 
 export const operations = {
-  core_enrol_get_users_courses: (_, person, words) =>
-    words.number("userid") === person.id ? coursesOf(person).map((course) => ({ ...summaryOf(course), visible: 1, displayname: course.fullname, format: "topics", showgrades: true, lang: "", enablecompletion: true, category: 3, progress: null, completed: false, marker: 0, lastaccess: start, isfavourite: false, hidden: false, overviewfiles: [], timemodified: start })) : [],
-  core_course_get_contents: (site, person, words) => {
-    const course = enrolledIn(person, words.number("courseid"));
+  core_enrol_get_users_courses: (_, person, words, term) =>
+    words.number("userid") === person.id ? coursesOf(person, term).map((course) => ({ ...summaryOf(course), visible: 1, displayname: course.fullname, format: "topics", showgrades: true, lang: "", enablecompletion: true, category: 3, progress: null, completed: false, marker: 0, lastaccess: start, isfavourite: false, hidden: false, overviewfiles: [], timemodified: start })) : [],
+  core_course_get_contents: (site, person, words, term) => {
+    const course = enrolledIn(person, words.number("courseid"), term);
     return course instanceof Refused ? course : sectionsOf(site, course);
   },
-  core_calendar_get_action_events_by_timesort: (site, person, words) => {
-    const isAsked = due >= (words.number("timesortfrom") ?? 0) && due <= (words.number("timesortto") ?? Infinity);
-    const events = hasHandedIn(person) || !isAsked ? [] : [eventOf(site)];
+  core_calendar_get_action_events_by_timesort: (site, person, words, { lessons }) => {
+    const limit = words.number("limitnum") ?? 20;
+    if (limit < 1 || limit > 50) return new Refused("invalidparameter");
+    const planned = [...(hasHandedIn(person) ? [] : [eventOf(site)]), ...lessonsOf(site, lessons)];
+    const from = planned.findIndex(({ id }) => id === words.number("aftereventid")) + 1;
+    const events = planned
+      .slice(from)
+      .filter(({ timesort }) => timesort >= (words.number("timesortfrom") ?? 0) && timesort <= (words.number("timesortto") ?? Infinity))
+      .slice(0, limit);
     return { events, firstid: events.at(0)?.id ?? null, lastid: events.at(-1)?.id ?? null };
   },
-  mod_assign_get_assignments: (_, person, words) => {
-    const { found, warnings } = chosen(person, words.numbers("courseids"));
-    return { courses: found.map((course) => ({ id: course.id, fullname: course.fullname, shortname: course.shortname, timemodified: start, assignments: course === biology ? [assignment] : [] })), warnings };
+  mod_assign_get_assignments: (_, person, words, term) => {
+    const { found, warnings } = chosen(person, words.numbers("courseids"), term);
+    return { courses: found.map((course) => ({ id: course.id, fullname: course.fullname, shortname: course.shortname, timemodified: start, assignments: course === biology ? [assignment, ...exercises(term.exercises)] : [] })), warnings };
   },
-  mod_assign_get_submission_status: (site, person, words) => (words.number("assignid") === essay.id ? statusOf(site, person) : new Refused("invalidrecord")),
-  gradereport_user_get_grade_items: (_, person, words) => {
-    const course = enrolledIn(person, words.number("courseid"));
+  mod_assign_get_submission_status: (site, person, words, term) => {
+    const asked = words.number("assignid");
+    if (asked === essay.id) return statusOf(site, person);
+    return exercises(term.exercises).some(({ id }) => id === asked) ? openStatus : new Refused("invalidrecord");
+  },
+  gradereport_user_get_grade_items: (_, person, words, term) => {
+    const course = enrolledIn(person, words.number("courseid"), term);
     if (course instanceof Refused) return course;
     const of = words.number("userid") ?? 0;
-    return of === person.id ? gradesOf(person, course) : new Refused(of === 0 ? "nopermissions" : "nopermissiontoviewgrades");
+    return of === person.id ? gradesOf(person, course, term.isGradeHidden) : new Refused(of === 0 ? "nopermissions" : "nopermissiontoviewgrades");
   },
-  mod_forum_get_forums_by_courses: (_, person, words) => (chosen(person, words.numbers("courseids")).found.includes(biology) ? [forum] : []),
+  mod_forum_get_forums_by_courses: (_, person, words, term) => (chosen(person, words.numbers("courseids"), term).found.includes(biology) ? [forum] : []),
   mod_forum_get_forum_discussions: (site, _, words) => (words.number("forumid") === news.id ? { discussions: page(discussionsOf(site), words), warnings: [] } : new Refused("invalidrecord")),
 } as const satisfies Record<string, Operation>;
 
