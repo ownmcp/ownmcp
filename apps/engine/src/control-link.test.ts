@@ -165,7 +165,7 @@ describe("the shim's side of the control link", () => {
     await cut(control);
     const stopped = await output.stopped;
     client.read();
-    await forwarded;
+    await Promise.race([forwarded, settled()]);
     expect({ stopped, taken: client.taken, windows: windows.length }).toEqual({ stopped: reason, taken: [4_096], windows: 0 });
   });
 
