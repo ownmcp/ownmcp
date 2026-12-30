@@ -70,13 +70,13 @@ Var StillAside
 !macroend
 
 !macro COPY_NEW_TEXTS
-  FindFirst $R8 $R9 "$INSTDIR\new\*.*"
+  FindFirst $R8 $R9 "$INSTDIR\ownmcp-new\*.*"
   ${DoUntil} $R9 == ""
     !insertmacro EACH_PROGRAM_FILE_APP_LAST PASS_OVER
     ${If} $R9 != "."
     ${AndIf} $R9 != ".."
       ClearErrors
-      CopyFiles /SILENT "$INSTDIR\new\$R9" "$INSTDIR"
+      CopyFiles /SILENT "$INSTDIR\ownmcp-new\$R9" "$INSTDIR"
       ${If} ${Errors}
         Abort "OwnMCP could not copy the new $R9 to $INSTDIR."
       ${EndIf}
@@ -87,13 +87,13 @@ Var StillAside
 !macroend
 
 !macro FLUSH_NEW file
-  ${If} ${FileExists} "$INSTDIR\new\${file}"
-    !insertmacro FLUSH "$INSTDIR\new\${file}"
+  ${If} ${FileExists} "$INSTDIR\ownmcp-new\${file}"
+    !insertmacro FLUSH "$INSTDIR\ownmcp-new\${file}"
   ${EndIf}
 !macroend
 
 !macro SET_ASIDE file
-  ${If} ${FileExists} "$INSTDIR\new\${file}"
+  ${If} ${FileExists} "$INSTDIR\ownmcp-new\${file}"
   ${AndIf} ${FileExists} "$INSTDIR\${file}"
     !insertmacro TRY_MOVE "$INSTDIR\${file}" "$INSTDIR\${file}.$AsideNumber.old"
     ${If} $R9 != "moved"
@@ -103,8 +103,8 @@ Var StillAside
 !macroend
 
 !macro TAKE_NEW file
-  ${If} ${FileExists} "$INSTDIR\new\${file}"
-    !insertmacro TRY_MOVE "$INSTDIR\new\${file}" "$INSTDIR\${file}"
+  ${If} ${FileExists} "$INSTDIR\ownmcp-new\${file}"
+    !insertmacro TRY_MOVE "$INSTDIR\ownmcp-new\${file}" "$INSTDIR\${file}"
     ${If} $R9 != "moved"
       Abort "OwnMCP could not move the new $INSTDIR\${file} into its place."
     ${EndIf}
@@ -115,7 +115,7 @@ Var StillAside
   ${If} $StillAside == ""
   ${AndIf} ${FileExists} "$INSTDIR\${file}.$AsideNumber.old"
   ${AndIf} ${FileExists} "$INSTDIR\${file}"
-    !insertmacro TRY_MOVE "$INSTDIR\${file}" "$INSTDIR\new\${file}"
+    !insertmacro TRY_MOVE "$INSTDIR\${file}" "$INSTDIR\ownmcp-new\${file}"
     ${If} $R9 != "moved"
       StrCpy $StillAside "${file}"
     ${EndIf}
@@ -134,13 +134,13 @@ Var StillAside
 
 !macro PUT_BACK
   StrCpy $StillAside ""
-  CreateDirectory "$INSTDIR\new"
+  CreateDirectory "$INSTDIR\ownmcp-new"
   !insertmacro EACH_PROGRAM_FILE_APP_FIRST TAKE_OUT
   !insertmacro EACH_PROGRAM_FILE_APP_LAST BRING_BACK
 !macroend
 
 !macro REMOVE_PUT_BACKS
-  FindFirst $R8 $R9 "$INSTDIR\put-back-*.cmd"
+  FindFirst $R8 $R9 "$INSTDIR\ownmcp-put-back-*.cmd"
   ${DoUntil} $R9 == ""
     DeleteRegValue HKCU "${AT_EACH_LOGON}" "OwnMCP $R9"
     System::Call "advapi32::RegFlushKey(p 0x80000001)"
@@ -159,7 +159,7 @@ Var StillAside
 !macroend
 
 !macro WRITE_TAKE_OUT file
-  FileWrite $R9 `if exist ${file}.$AsideNumber.old if exist ${file} move /y ${file} new\ >nul 2>&1$\r$\n`
+  FileWrite $R9 `if exist ${file}.$AsideNumber.old if exist ${file} move /y ${file} ownmcp-new\ >nul 2>&1$\r$\n`
   FileWrite $R9 `if exist ${file}.$AsideNumber.old if exist ${file} goto wait$\r$\n`
 !macroend
 
@@ -168,40 +168,46 @@ Var StillAside
   FileWrite $R9 `if exist ${file}.$AsideNumber.old goto wait$\r$\n`
 !macroend
 
+!macro WRITE_REMOVE_OLD file
+  FileWrite $R9 `if exist ${file}.$AsideNumber.old del ${file}.$AsideNumber.old$\r$\n`
+!macroend
+
 !macro PUT_BACK_AT_LOGON
   ClearErrors
-  FileOpen $R9 "$INSTDIR\put-back-$AsideNumber.cmd" w
+  FileOpen $R9 "$INSTDIR\ownmcp-put-back-$AsideNumber.cmd" w
   FileWrite $R9 `@echo off$\r$\n`
-  FileWrite $R9 `if exist ownmcp-desktop.exe if not exist new\ownmcp-desktop.exe goto done$\r$\n`
+  FileWrite $R9 `if exist ownmcp-desktop.exe if not exist ownmcp-new\ownmcp-desktop.exe goto done$\r$\n`
   FileWrite $R9 `set tries=60$\r$\n`
   FileWrite $R9 `:again$\r$\n`
-  FileWrite $R9 `if not exist new\ md new$\r$\n`
+  FileWrite $R9 `if not exist ownmcp-new\ md ownmcp-new$\r$\n`
   !insertmacro EACH_PROGRAM_FILE_APP_FIRST WRITE_TAKE_OUT
   !insertmacro EACH_PROGRAM_FILE_APP_LAST WRITE_BRING_BACK
   FileWrite $R9 `:done$\r$\n`
-  FileWrite $R9 `rd /s /q new$\r$\n`
-  FileWrite $R9 `del *.$AsideNumber.old$\r$\n`
-  FileWrite $R9 `reg delete "HKCU\${AT_EACH_LOGON}" /v "OwnMCP put-back-$AsideNumber.cmd" /f >nul 2>&1$\r$\n`
-  FileWrite $R9 `del "%~f0" & exit /b 0$\r$\n`
+  FileWrite $R9 `rd /s /q ownmcp-new$\r$\n`
+  !insertmacro EACH_PROGRAM_FILE_APP_LAST WRITE_REMOVE_OLD
+  FileWrite $R9 `reg delete "HKCU\${AT_EACH_LOGON}" /v "OwnMCP ownmcp-put-back-$AsideNumber.cmd" /f >nul 2>&1$\r$\n`
+  FileWrite $R9 `del ownmcp-put-back-$AsideNumber.cmd & exit /b 0$\r$\n`
   FileWrite $R9 `:wait$\r$\n`
   FileWrite $R9 `set /a tries-=1$\r$\n`
   FileWrite $R9 `if %tries% equ 0 exit /b 1$\r$\n`
   FileWrite $R9 `ping -n 2 127.0.0.1 >nul$\r$\n`
   FileWrite $R9 `goto again$\r$\n`
   FileClose $R9
-  WriteRegStr HKCU "${AT_EACH_LOGON}" "OwnMCP put-back-$AsideNumber.cmd" $PutBackCommand
+  WriteRegStr HKCU "${AT_EACH_LOGON}" "OwnMCP ownmcp-put-back-$AsideNumber.cmd" $PutBackCommand
   ${If} ${Errors}
     Abort "OwnMCP could not prepare the way back to the installed version."
   ${EndIf}
-  !insertmacro FLUSH "$INSTDIR\put-back-$AsideNumber.cmd"
+  !insertmacro FLUSH "$INSTDIR\ownmcp-put-back-$AsideNumber.cmd"
   System::Call "advapi32::RegFlushKey(p 0x80000001)"
 !macroend
 
-!macro REMOVE_OLD_FILES
-  FindFirst $R8 $R9 "$INSTDIR\*.old"
+!macro REMOVE_OLD_FILES_OF file
+  FindFirst $R8 $R9 "$INSTDIR\${file}.*.old"
   ${DoUntil} $R9 == ""
     Delete "$INSTDIR\$R9"
-    ${IfNot} ${FileExists} "$INSTDIR\$R9"
+    ${If} ${FileExists} "$INSTDIR\$R9"
+      StrCpy $StillAside "$R9"
+    ${Else}
       DeleteRegValue HKCU "${ONCE_AT_LOGON}" "OwnMCP $R9"
     ${EndIf}
     FindNext $R8 $R9
@@ -209,8 +215,13 @@ Var StillAside
   FindClose $R8
 !macroend
 
-!macro REMOVE_OLD_FILES_AT_LOGON
-  FindFirst $R8 $R9 "$INSTDIR\*.old"
+!macro REMOVE_OLD_FILES
+  StrCpy $StillAside ""
+  !insertmacro EACH_PROGRAM_FILE_APP_LAST REMOVE_OLD_FILES_OF
+!macroend
+
+!macro REMOVE_OLD_FILES_AT_LOGON_OF file
+  FindFirst $R8 $R9 "$INSTDIR\${file}.*.old"
   ${DoUntil} $R9 == ""
     WriteRegStr HKCU "${ONCE_AT_LOGON}" "OwnMCP $R9" `rundll32.exe advpack.dll,DelNodeRunDLL32 "$INSTDIR\$R9"`
     FindNext $R8 $R9
@@ -250,7 +261,7 @@ Function .onInstFailed
     !insertmacro PUT_BACK
     ${If} $StillAside == ""
       !insertmacro REMOVE_PUT_BACKS
-      RMDir /r "$INSTDIR\new"
+      RMDir /r "$INSTDIR\ownmcp-new"
       !insertmacro REMOVE_OLD_FILES
     ${EndIf}
   ${EndIf}
@@ -265,38 +276,42 @@ Function .onInstFailed
   ${EndIf}
 FunctionEnd
 
-!macro NSIS_HOOK_PREINSTALL
-  StrCpy $AsideNumber 1
-  ${While} ${FileExists} "$INSTDIR\*.$AsideNumber.old"
-    ${If} ${FileExists} "$INSTDIR\put-back-$AsideNumber.cmd"
-      ${IfNot} ${FileExists} "$INSTDIR\ownmcp-desktop.exe"
-      ${OrIf} ${FileExists} "$INSTDIR\new\ownmcp-desktop.exe"
-        !insertmacro PUT_BACK
-        ${If} $StillAside != ""
-          Abort "OwnMCP could not put back $INSTDIR\$StillAside because a program still uses it."
-        ${EndIf}
+!macro PUT_BACK_UNFINISHED
+  FindFirst $R8 $R9 "$INSTDIR\ownmcp-put-back-*.cmd"
+  ${DoUntil} $R9 == ""
+    ${IfNot} ${FileExists} "$INSTDIR\ownmcp-desktop.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\ownmcp-new\ownmcp-desktop.exe"
+      StrCpy $AsideNumber $R9 -4 16
+      !insertmacro PUT_BACK
+      ${If} $StillAside != ""
+        Abort "OwnMCP could not put back $INSTDIR\$StillAside because a program still uses it."
       ${EndIf}
     ${EndIf}
-    IntOp $AsideNumber $AsideNumber + 1
-  ${EndWhile}
+    FindNext $R8 $R9
+  ${Loop}
+  FindClose $R8
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro PUT_BACK_UNFINISHED
   !insertmacro REMOVE_PUT_BACKS
-  RMDir /r "$INSTDIR\new"
+  RMDir /r "$INSTDIR\ownmcp-new"
   !insertmacro REMOVE_OLD_FILES
   StrCpy $AsideNumber 1
   ${While} ${FileExists} "$INSTDIR\*.$AsideNumber.old"
     IntOp $AsideNumber $AsideNumber + 1
   ${EndWhile}
-  StrCpy $PutBackCommand `cmd /d /c cd /d "$INSTDIR" && call .\put-back-$AsideNumber.cmd & if exist ownmcp-desktop.exe start .\ownmcp-desktop.exe --background`
+  StrCpy $PutBackCommand `cmd /d /c cd /d "$INSTDIR" && call .\ownmcp-put-back-$AsideNumber.cmd & if exist ownmcp-desktop.exe start .\ownmcp-desktop.exe --background`
   StrLen $R9 $PutBackCommand
   ${If} $R9 > ${LONGEST_COMMAND_AT_LOGON}
     Abort "The name of the folder $INSTDIR is too long. Choose a folder with a shorter name."
   ${EndIf}
-  SetOutPath "$INSTDIR\new"
+  SetOutPath "$INSTDIR\ownmcp-new"
 !macroend
 
 !macro NSIS_HOOK_FILESWRITTEN
   ${If} ${Errors}
-    Abort "OwnMCP could not write every new file to $INSTDIR\new."
+    Abort "OwnMCP could not write every new file to $INSTDIR\ownmcp-new."
   ${EndIf}
   SetOutPath $INSTDIR
   !insertmacro COPY_NEW_TEXTS
@@ -308,19 +323,19 @@ FunctionEnd
   !insertmacro EACH_PROGRAM_FILE_APP_LAST TAKE_NEW
   !insertmacro REMOVE_PUT_BACKS
   StrCpy $AsideNumber ""
-  RMDir /r "$INSTDIR\new"
+  RMDir /r "$INSTDIR\ownmcp-new"
   !insertmacro END_PROGRAMS "ownmcp-desktop|ownmcp-engine"
   StrCpy $R7 0
   ${Do}
     !insertmacro REMOVE_OLD_FILES
     IntOp $R7 $R7 + 1
-    ${IfNot} ${FileExists} "$INSTDIR\*.old"
+    ${If} $StillAside == ""
     ${OrIf} $R7 >= 30
       ${Break}
     ${EndIf}
     Sleep 100
   ${Loop}
-  !insertmacro REMOVE_OLD_FILES_AT_LOGON
+  !insertmacro EACH_PROGRAM_FILE_APP_LAST REMOVE_OLD_FILES_AT_LOGON_OF
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -328,7 +343,7 @@ FunctionEnd
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
     !insertmacro END_PROGRAMS "ownmcp-desktop|ownmcp-engine|ownmcp-stdio|ownmcp"
     !insertmacro REMOVE_OLD_FILES
-    RMDir /r "$INSTDIR\new"
+    RMDir /r "$INSTDIR\ownmcp-new"
     !insertmacro REMOVE_PUT_BACKS
     Delete "$INSTDIR\ownmcp-engine.exe"
     ${If} ${FileExists} "$INSTDIR\ownmcp-engine.exe"
