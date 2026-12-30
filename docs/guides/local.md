@@ -46,6 +46,8 @@ A script can read the state from the exit code of ownmcp account connect:
 - 6: a person has to finish the sign-in in the Chrome window
 - 7: OwnMCP is still working, so follow the attempt again
 
+The code names the state of the sign-in. So --form cancel ends with 5 when it worked, and --form present with 6.
+
 ## 3. Connect an assistant
 
 See which assistants OwnMCP finds on this computer:
