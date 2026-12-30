@@ -33,6 +33,11 @@ describe("the imports of a library", () => {
     ["a call of Function", 'Function("return this")();', `${at} has Function.`],
     ["Function of the global object", 'new globalThis.Function("return this");', `${at} has Function.`],
     ["Function through call", 'Function.call(null, "return this");', `${at} has Function.`],
+    ["Function under another name", "const make = Function;", `${at} has Function.`],
+    ["the constructor of a function", '(() => {}).constructor("return this");', `${at} has Function.`],
+    ["a Worker under another name", 'import { Worker as Thread } from "node:worker_threads";', `${at} has Worker.`],
+    ["node:vm", 'import vm from "node:vm";', `${at} has node:vm.`],
+    ["node:vm through require", 'import { createRequire } from "node:module"; createRequire(import.meta.url)("vm");', `${at} has node:vm.`],
     ["a Worker", 'new Worker("./other.mjs");', `${at} has Worker.`],
     ["a Worker of node:worker_threads", 'import threads from "node:worker_threads"; new threads.Worker("./other.mjs");', `${at} has Worker.`],
     ["a file that is no JavaScript", "const = ;", `${at} is no JavaScript that the release can read.`],
@@ -51,10 +56,11 @@ describe("the imports of a library", () => {
       'import "node:crypto";',
       'import data from "./data.json" with { type: "json" };',
       'export { b } from "./other.js";',
-      'const held = { eval: 1, isFunction: (value) => value instanceof Function, name: Function.prototype.name };',
+      'const held = { eval: 1, isFunction: (value) => value instanceof Function, name: Function.prototype.name, kind: this?.constructor };',
+      "const made = (constructor) => constructor(1);",
       'const words = "import(stray) eval() new Worker() new Function()";',
       "/** @type {import('stray').Stray} */",
-      "export const all = [a, fs, data, held, words, import.meta.url];",
+      "export const all = [a, fs, data, held, made, words, import.meta.url];",
     ].join("\n");
     expect(await importStops([tree({ "index.mjs": text, "data.json": "{}", "other.js": "export const b = 2;" })], [])).toEqual([]);
   });
