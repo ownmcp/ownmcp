@@ -12,7 +12,7 @@ export const TryAgain = <Msg>(
   { trying, onPress, label = copy.again, variant, class: extra }: { readonly trying: boolean; readonly onPress: Msg; readonly label?: string; readonly variant?: ButtonVariants["variant"]; readonly class?: string | undefined },
 ) => Button(h, { variant, size: "sm", class: extra, props: { disabled: trying, focusableWhenDisabled: true }, onPress }).children(label);
 
-type Words<Msg> = { readonly icon: IconData; readonly title: string; readonly text: string | View.Element<Msg>; readonly describes?: DialogParts };
+type Words<Msg> = { readonly icon: IconData; readonly title: string; readonly text: string | View.Content<Msg>; readonly describes?: DialogParts };
 
 const textLine = <Msg>(h: Html.H<Msg>, { text, describes }: Words<Msg>) => {
   const line = h.p.class("text-muted-foreground text-sm leading-5 text-pretty");
