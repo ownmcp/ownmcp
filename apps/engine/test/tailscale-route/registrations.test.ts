@@ -12,6 +12,7 @@ import { type CommitFailure, enrolmentOf, type FixtureOptions, fixtureRecipe, sc
 import { scratch } from "../harness.ts";
 import { absentShell, standInRegistry } from "../stand-in-registry.ts";
 import { Installed, type Known, toolsOf } from "../../src/accounts.ts";
+import { recipeProvider } from "../../src/offered.ts";
 import { layerActionsFor } from "../../src/actions.ts";
 import { installationIn } from "../../src/clients/installation.ts";
 import { platformOf } from "../../src/engine.ts";
@@ -432,7 +433,7 @@ const known: ReadonlyArray<Known> = ["a", "b"].map((name, at) => ({ account: nam
 const installed = Layer.succeed(Installed)({
   known: Effect.succeed(known),
   ever: Effect.succeed(known),
-  integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }),
+  integrationOf: (named) => Option.some(recipeProvider(named, fixtureRecipe, "")),
   formerly: (named) => Option.some({ name: fixtureRecipe.document.name, tools: toolsOf(named, fixtureRecipe) }),
   usable: () => [],
   withoutAccounts: () => [],
