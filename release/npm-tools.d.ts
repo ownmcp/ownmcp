@@ -25,8 +25,27 @@ declare module "@npmcli/arborist" {
     readonly meta: { readonly originalLockfileVersion: number } | null;
   };
 
+  type Allowed = "all" | "root" | "none";
+
+  export type Options = {
+    readonly path: string;
+    readonly registry?: string;
+    readonly cache?: string;
+    readonly installStrategy?: "hoisted" | "nested";
+    readonly lockfileVersion?: 3;
+    readonly strictPeerDeps?: boolean;
+    readonly ignoreScripts?: boolean;
+    readonly audit?: boolean;
+    readonly packageLockOnly?: boolean;
+    readonly allowGit?: Allowed;
+    readonly allowRemote?: Allowed;
+    readonly allowFile?: Allowed;
+    readonly allowDirectory?: Allowed;
+  };
+
   export default class Arborist {
-    constructor(options: { readonly path: string });
+    constructor(options: Options);
+    reify(): Promise<Node>;
     loadVirtual(): Promise<Node>;
     loadActual(): Promise<Node>;
   }

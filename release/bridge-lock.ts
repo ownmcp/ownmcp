@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Arborist, { type Node } from "@npmcli/arborist";
@@ -18,23 +18,22 @@ const platforms: Readonly<Record<Target, Platform>> = {
   "linux-x86_64": { os: "linux", cpu: "x64", libc: "glibc" },
 };
 
-const npmCli = path.join(import.meta.dir, "..", "node_modules", "npm", "bin", "npm-cli.js");
-
-type Variables = Readonly<Record<string, string | undefined>>;
-
 const lockfiles = ["package.json", "package-lock.json"] as const;
 
-export const resolveLockfile = async (folder: string, { registry = npmRegistry, inherited = process.env, environment = {}, temporary = tmpdir() }: { readonly registry?: string; readonly inherited?: Variables; readonly environment?: Variables; readonly temporary?: string } = {}) => {
+const registryAlone = { allowGit: "none", allowRemote: "none", allowFile: "none", allowDirectory: "none" } as const;
+
+const unresolved = (folder: string) => (cause: unknown) => {
+  const source = cause instanceof Error && "package" in cause ? ` (${String(cause.package)})` : "";
+  throw new Error(`${folder} is not resolved: ${cause instanceof Error ? cause.message : String(cause)}${source}`, { cause });
+};
+
+export const resolveLockfile = async (folder: string, { registry = npmRegistry, temporary = tmpdir() }: { readonly registry?: string; readonly temporary?: string } = {}) => {
   const work = await mkdtemp(path.join(await realpath(temporary), "bridge-lockfile-"));
   try {
-    const [project, user, global] = ["project", "user.npmrc", "global.npmrc"].map((name) => path.join(work, name)) as [string, string, string];
-    await Promise.all([mkdir(project), writeFile(user, ""), writeFile(global, "")]);
+    const project = path.join(work, "project");
+    await mkdir(project);
     for (const name of lockfiles) if (existsSync(path.join(folder, name))) await copyFile(path.join(folder, name), path.join(project, name));
-    const flags = ["--package-lock-only", "--install-strategy=hoisted", "--strict-peer-deps", "--ignore-scripts", "--no-audit", "--no-fund", `--registry=${registry}`, `--prefix=${project}`, `--userconfig=${user}`, `--globalconfig=${global}`];
-    const env = { ...Object.fromEntries(Object.entries(inherited).filter(([name]) => !/^npm_config_/iu.test(name))), ...environment };
-    const npm = Bun.spawn([process.execPath, npmCli, "install", ...flags], { cwd: project, env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
-    const [output, exitCode] = await Promise.all([new Response(npm.stderr).text(), npm.exited]);
-    if (exitCode !== 0) throw new Error(`npm ends with ${exitCode} in ${folder}: ${output.trim()}`);
+    await new Arborist({ path: project, registry, cache: path.join(work, "cache"), installStrategy: "hoisted", strictPeerDeps: true, ignoreScripts: true, audit: false, packageLockOnly: true, lockfileVersion: 3, ...registryAlone }).reify().catch(unresolved(folder));
     await copyFile(path.join(project, "package-lock.json"), path.join(folder, "package-lock.json"));
   } finally {
     await rm(work, { recursive: true, force: true });

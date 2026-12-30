@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import Arborist from "@npmcli/arborist";
 import { Result } from "effect";
 import { integrityOf, packageTar, packed } from "../apps/engine/test/bridge/archives.ts";
@@ -32,8 +33,8 @@ const linux: Platform = { os: "linux", cpu: "x64", libc: "glibc" };
 
 describe("the frozen lockfile of LINEJS 3.6.12", () => {
   test("is read with the pinned tools, each placement at its path", async () => {
-    const versions = await Promise.all(["npm", "@npmcli/arborist", "npm-install-checks"].map(async (name) => ((await Bun.file(path.join(import.meta.dir, "..", "node_modules", name, "package.json")).json()) as { version: string }).version));
-    expect(versions).toEqual(["12.2.3", "10.0.5", "9.0.0"]);
+    const versions = await Promise.all(["@npmcli/arborist", "npm-install-checks"].map(async (name) => ((await Bun.file(path.join(import.meta.dir, "..", "node_modules", name, "package.json")).json()) as { version: string }).version));
+    expect(versions).toEqual(["10.0.5", "9.0.0"]);
     const placements = projected(await frozenTree(retained), linux).map(({ location }) => location);
     expect(placements).toHaveLength(21);
     expect(placements.toSorted()).toEqual(pathsOf(lockfile));
@@ -51,7 +52,7 @@ const packumentsOf = (packages: Lockfile["packages"]) =>
     ),
   );
 
-describe("a resolution by npm", () => {
+describe("a resolution", () => {
   const scoped: Lockfile["packages"] = {
     "node_modules/@evex-dev/app": { version: "1.0.0", resolved: `${npmRegistry}/@evex-dev/app/-/app-1.0.0.tgz`, integrity: integrityOf(new Uint8Array()), peerDependencies: { "asked-peer": "1.0.0" } },
     "node_modules/asked-peer": { version: "1.0.0", resolved: `${npmRegistry}/asked-peer/-/asked-peer-1.0.0.tgz`, integrity: integrityOf(new Uint8Array()) },
@@ -75,16 +76,26 @@ describe("a resolution by npm", () => {
   });
   afterAll(() => Promise.all(servers.map((server) => server.stop(true))));
 
-  const resolvedPaths = async (folder: string, options: NonNullable<Parameters<typeof resolveLockfile>[1]>) => {
-    await resolveLockfile(folder, { registry: registry.origin, ...options, environment: { npm_config_cache: path.join(work, "cache"), ...options.environment } });
-    return pathsOf(JSON.parse(await readFile(path.join(folder, "package-lock.json"), "utf8")) as Lockfile);
+  const resolved = async (folder: string, environment: Readonly<Record<string, string>> = {}, temporary = work) => {
+    const before = { ...process.env };
+    Object.assign(process.env, environment);
+    try {
+      await resolveLockfile(folder, { registry: registry.origin, temporary });
+    } finally {
+      for (const name of Object.keys(environment)) {
+        if (before[name] === undefined) delete process.env[name];
+        else process.env[name] = before[name];
+      }
+    }
+    return readFile(path.join(folder, "package-lock.json"), "utf8");
   };
+  const pathsIn = (text: string) => pathsOf(JSON.parse(text) as Lockfile);
 
   test("keeps the hoisted paths when the environment asks for nested ones", async () => {
     const folder = path.join(work, "nested");
     await mkdir(folder);
     await copyFile(path.join(retained, "package.json"), path.join(folder, "package.json"));
-    expect(await resolvedPaths(folder, { environment: { npm_config_install_strategy: "nested" } })).toEqual(pathsOf(lockfile));
+    expect(pathsIn(await resolved(folder, { npm_config_install_strategy: "nested" }))).toEqual(pathsOf(lockfile));
   }, 180_000);
 
   test("reads no npm setting of the user, the project, the process or a folder above", async () => {
@@ -93,22 +104,78 @@ describe("a resolution by npm", () => {
       return new Response(null, { status: 500 });
     });
     const settings = `@evex-dev:registry=${other.origin}\nlegacy-peer-deps=true\n//${registry.host}/:_authToken=synthetic\n`;
-    const [home, folder, above] = ["home", "configured", "above"].map((name) => path.join(work, name)) as [string, string, string];
-    await Promise.all([home, folder, above].map((each) => mkdir(each)));
+    const [home, plain, folder, above] = ["home", "plain", "configured", "above"].map((name) => path.join(work, name)) as [string, string, string, string];
+    const manifest = JSON.stringify({ private: true, dependencies: { "@evex-dev/app": "1.0.0" } });
+    await Promise.all([home, plain, folder, above].map((each) => mkdir(each)));
     await Promise.all([
       writeFile(path.join(home, ".npmrc"), settings),
       writeFile(path.join(folder, ".npmrc"), settings),
       writeFile(path.join(above, ".npmrc"), settings),
       writeFile(path.join(above, "package.json"), JSON.stringify({ private: true, workspaces: ["*/project"] })),
-      writeFile(path.join(folder, "package.json"), JSON.stringify({ private: true, dependencies: { "@evex-dev/app": "1.0.0" } })),
+      ...[plain, folder].map((each) => writeFile(path.join(each, "package.json"), manifest)),
     ]);
     const linked = path.join(work, "linked");
     await symlink(above, linked, "junction");
+    const expected = await resolved(plain);
+    expect(pathsIn(expected)).toEqual(["node_modules/@evex-dev/app", "node_modules/asked-peer"]);
     credentials.length = 0;
-    const inherited = { ...process.env, HOME: home, USERPROFILE: home, npm_config_legacy_peer_deps: "true", NPM_CONFIG_USERCONFIG: path.join(home, ".npmrc") };
-    expect(await resolvedPaths(folder, { inherited, temporary: linked })).toEqual(["node_modules/@evex-dev/app", "node_modules/asked-peer"]);
+    const environment = { HOME: home, USERPROFILE: home, npm_config_legacy_peer_deps: "true", NPM_CONFIG_USERCONFIG: path.join(home, ".npmrc") };
+    expect(await resolved(folder, environment, linked)).toBe(expected);
     expect({ foreign, sent: credentials.filter((credential) => credential !== null), asked: credentials.length > 0 }).toEqual({ foreign: [], sent: [], asked: true });
   }, 180_000);
+
+  const stray = packageTar("stray", "1.0.0");
+  const strayFolder = path.join(work, "stray");
+  const strayArchive = path.join(work, "stray.tgz");
+  beforeAll(async () => {
+    await mkdir(strayFolder);
+    await Promise.all([writeFile(path.join(strayFolder, "package.json"), JSON.stringify({ name: "stray", version: "1.0.0" })), writeFile(strayArchive, packed(stray))]);
+  });
+
+  const stopped = async (name: string, manifest: (origin: string) => Entry, answer: (address: URL) => Response) => {
+    const asked: string[] = [];
+    const other = serve(({ url }) => {
+      asked.push(new URL(url).pathname);
+      return answer(new URL(url));
+    });
+    const folder = path.join(work, name);
+    await mkdir(folder);
+    await writeFile(path.join(folder, "package.json"), JSON.stringify({ private: true, ...manifest(other.origin) }));
+    const reason = await resolveLockfile(folder, { registry: other.origin, temporary: work }).then(() => "resolved", (error: unknown) => (error instanceof Error ? error.message : String(error)));
+    return { reason: reason.replaceAll(other.origin, "<other>"), asked, files: await readdir(folder) };
+  };
+  const strayResponse = () => new Response(packed(stray));
+
+  test.each([
+    ["git", (origin: string) => `git+${origin}/stray.git`],
+    ["remote", (origin: string) => `${origin}/stray.tgz`],
+    ["file", () => pathToFileURL(strayArchive).href],
+    ["directory", () => pathToFileURL(strayFolder).href],
+  ])("stops at a dependency of the type %s before any request", async (type, address) => {
+    const { reason, ...seen } = await stopped(`from-${type}`, (origin) => ({ dependencies: { stray: address(origin) } }), strayResponse);
+    expect(reason).toContain(`is not resolved: Fetching packages of type "${type}" have been disabled (stray@`);
+    expect(seen).toEqual({ asked: [], files: ["package.json"] });
+  }, 60_000);
+
+  test("stops at a package with bundled dependencies before it asks for the archive", async () => {
+    const { reason, ...seen } = await stopped(
+      "bundled",
+      () => ({ dependencies: { stray: "1.0.0" } }),
+      ({ origin, pathname }) =>
+        pathname === "/stray"
+          ? Response.json({ name: "stray", "dist-tags": { latest: "1.0.0" }, versions: { "1.0.0": { name: "stray", version: "1.0.0", dependencies: { inner: "1.0.0" }, bundleDependencies: ["inner"], dist: { tarball: `${origin}/stray.tgz`, integrity: integrityOf(packed(stray)) } } } })
+          : strayResponse(),
+    );
+    expect(reason).toContain('is not resolved: Fetching packages of type "remote" have been disabled (<other>/stray.tgz)');
+    expect(seen).toEqual({ asked: ["/stray"], files: ["package.json"] });
+  }, 60_000);
+
+  test("an optional dependency from another place is absent from the lockfile, and the lock is not written", async () => {
+    const { reason, asked, files } = await stopped("optional", (origin) => ({ optionalDependencies: { stray: `${origin}/stray.tgz` } }), strayResponse);
+    expect({ reason, asked, files: files.toSorted() }).toEqual({ reason: "resolved", asked: [], files: ["package-lock.json", "package.json"] });
+    const tree = await frozenTree(path.join(work, "optional"));
+    expect(() => projected(tree, linux)).toThrow("stray, a dependency of the package.json, is absent from the lockfile.");
+  }, 60_000);
 });
 
 const locked = (version: string, extra: Entry = {}): Entry => ({ version, resolved: `${npmRegistry}/x/-/x-${version}.tgz`, integrity: integrityOf(new Uint8Array()), ...extra });
