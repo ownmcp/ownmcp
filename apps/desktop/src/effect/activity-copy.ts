@@ -168,6 +168,8 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
       return deed("Resumed", "resume", accountOn(names.siteOf(attempt.target)));
     case "account disconnect":
       return deed("Disconnected", "disconnect", accountOn(names.siteOf(attempt.target)));
+    case "account label":
+      return deed("Renamed", "rename", accountOn(names.siteOf(attempt.target)));
     case "account connect":
       return signIn(attempt, names);
     case "account delete-data":

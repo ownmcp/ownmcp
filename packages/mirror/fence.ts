@@ -257,6 +257,8 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
       }),
     );
 
+  const relabelled = (account: string, label: string) => Effect.map(sql`UPDATE identity SET label = ${label} WHERE account = ${account} RETURNING account`, ({ length }) => length > 0);
+
   const candidates = sql<CandidateRow>`SELECT attempt, folder, generation, account, number, former FROM candidate ORDER BY attempt`;
 
   const candidate = (attempt: string) => Effect.map(sql<CandidateRow>`SELECT attempt, folder, generation, account, number, former FROM candidate WHERE attempt = ${attempt}`, ([row]) => row);
@@ -391,7 +393,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, files, fileAdded, fileSaved, fileGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, requestsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
+  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, files, fileAdded, fileSaved, fileGone, identities, forgotten, accountsOf, compared, reproven, relabelled, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, requestsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;

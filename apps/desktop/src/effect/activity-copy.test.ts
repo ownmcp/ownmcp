@@ -68,6 +68,8 @@ describe("an action on this device", () => {
     [{ action: "account pause", target: "alex", outcome: returned("paused") }, "Paused the LinkedIn account", null],
     [{ action: "account pause", target: "alex", outcome: { kind: "failed", error: "StoreLocked" } }, "Tried to pause the LinkedIn account", "Did not finish"],
     [{ action: "account pause", target: "gone", outcome: { kind: "unknown" } }, "Tried to pause an account", "Unclear"],
+    [{ action: "account label", target: "alex", outcome: returned("disconnected") }, "Renamed the LinkedIn account", null],
+    [{ action: "account label", target: "gone", outcome: { kind: "failed", error: "GrantDenied" } }, "Tried to rename an account", "Did not finish"],
     [{ action: "account connect", target: { integration: "linkedin" }, outcome: returned("connected") }, "Connected the LinkedIn account", null],
     [{ action: "account connect", target: { integration: "linkedin" }, outcome: returned("waiting") }, "Started a sign-in to LinkedIn", null],
     [{ action: "account connect", by: { kind: "assistant", profile: "claude" }, target: { integration: "linkedin" }, outcome: returned("cancelled") }, "Tried to start a sign-in to LinkedIn", "Did not finish"],

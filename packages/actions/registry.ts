@@ -1,7 +1,7 @@
 import { DataDeletion, DataDeletionRequest } from "@ownmcp.dev/contracts/account-data";
 import { AttemptId, AttemptRequest, AttemptState, IntentId, JournalStart, WriteList, WritePage, WriteState } from "@ownmcp.dev/contracts/attempt";
 import { CaptureDelete, CaptureDeletion } from "@ownmcp.dev/contracts/capture";
-import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp.dev/contracts/connect";
+import { AccountConnectRequest, AccountConnectState, AccountLabel, AccountSelector } from "@ownmcp.dev/contracts/connect";
 import { DeviceAttemptsShown } from "@ownmcp.dev/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp.dev/contracts/errors";
 import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal, Registration, RegistryShown } from "@ownmcp.dev/contracts/grant";
@@ -410,6 +410,17 @@ export const accountDisconnect = action("account disconnect", {
   error: CatalogError,
 });
 
+export const accountLabel = action("account label", {
+  description:
+    "Renames one account and returns it with its state and its new label of 1 to 60 characters, without the spaces around it. The selector, the stored data, the grants, the limits and the active times stay. A disconnected account can be renamed too. An account that is being deleted keeps its label.",
+  effect: "write",
+  audience: "owner",
+  mcp: "desktopControl",
+  payload: Schema.Struct({ ...AccountRequest.fields, label: AccountLabel }),
+  success: Schema.Struct({ ...AccountChange.fields, label: Schema.String }),
+  error: CatalogError,
+});
+
 const connectExits: { readonly [S in AccountConnectState["state"]]: number } = { connected: 0, cancelled: 5, waiting: 6, opening: 7, checking: 7 };
 
 export const accountConnect = action("account connect", {
@@ -634,7 +645,7 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client remove, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim, storage renew with a store, and tailscale route. first sign-in is no call: it says that an assistant on the private network signed in for the first time. registrations holds the name of every such assistant that this device still has, and is absent while OwnMCP has not been able to read them. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client remove, client connect, client undo, account pause, account resume, account disconnect, account label, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim, storage renew with a store, and tailscale route. first sign-in is no call: it says that an assistant on the private network signed in for the first time. registrations holds the name of every such assistant that this device still has, and is absent while OwnMCP has not been able to read them. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -719,7 +730,7 @@ export const tailscaleRoute = action("tailscale route", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountLabel, accountConnect, accountDeleteData, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

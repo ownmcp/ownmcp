@@ -69,6 +69,8 @@ export const ResumeAttempt = accountAttempt("account resume");
 
 export const DisconnectAttempt = accountAttempt("account disconnect");
 
+export const LabelAttempt = accountAttempt("account label");
+
 export const AccountConnectAttempt = Schema.Struct({
   ...attemptFields,
   action: Schema.Literal("account connect"),
@@ -127,7 +129,7 @@ export const ArrivalAttempt = Schema.Struct({
 
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, LabelAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 

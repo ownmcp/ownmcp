@@ -164,6 +164,7 @@ const deviceKinds: { readonly [A in DeviceAttempt["action"]]: Kind } = {
   "account pause": "pause",
   "account resume": "resume",
   "account disconnect": "account",
+  "account label": "account",
   "account connect": "account",
   "account delete-data": "account",
   "capture delete": "device",
@@ -178,6 +179,7 @@ const accountIn = (attempt: DeviceAttempt) => {
     case "account pause":
     case "account resume":
     case "account disconnect":
+    case "account label":
     case "account delete-data":
     case "capture delete":
       return attempt.target;
