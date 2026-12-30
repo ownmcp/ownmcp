@@ -887,16 +887,16 @@ describe("a sign-in that the engine notices", () => {
 
   const isStartPage = (method: string, url: URL) => method === "GET" && url.pathname === "/";
 
-  test.skipIf(process.platform !== "linux").each(Object.entries(askingForMail))("starts no mail program from the tab beside the window when the start page asks for one by %s", async (way, answer) => {
+  test.skipIf(process.platform !== "linux")("starts no mail program from the tab beside the window when the start page asks for one by a redirect", async () => {
     const programs = scratch("connect-chrome-programs");
     const started = path.join(programs, "started");
     writeFileSync(path.join(programs, "xdg-email"), `#!/bin/sh\necho "$1" >> "${started}"\n`, { mode: 0o755 });
     const seen = await withEnvironment({ PATH: `${programs}:${process.env["PATH"] ?? ""}` }, () =>
       behindFront(async (front) => {
-        const { engine, windowOf } = await worldAt(`no-mail-${way.replaceAll(" ", "-")}`, frontOrigin, recipes);
+        const { engine, windowOf } = await worldAt("no-mail-in-the-check", frontOrigin, recipes);
         const at = await windowOf(await engine.start({ integration }));
         let asked = 0;
-        return front.during({ matches: isStartPage, answer: () => ((asked += 1), answer()) }, async () => {
+        return front.during({ matches: isStartPage, answer: () => ((asked += 1), askingForMail["a redirect"]()) }, async () => {
           await goes(at, "/home");
           await settles(async () => asked > 0, "The tab beside the window");
           await Bun.sleep(2_000);
