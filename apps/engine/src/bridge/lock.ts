@@ -48,10 +48,14 @@ export const mappingPin = {
   sha256: matching(/^[0-9a-f]{64}$/u),
 } as const;
 
-const Mapping = Schema.Struct({
-  ...mappingPin,
-  placements: Schema.NonEmptyArray(Placement).check(Schema.makeFilter((placements) => distinct(placements.map(({ path }) => path.toLowerCase())), { expected: "each path once" })),
-});
+const Mapping = Schema.Union([
+  Schema.Struct({
+    ...mappingPin,
+    library: Schema.Literal(true),
+    placements: Schema.NonEmptyArray(Placement).check(Schema.makeFilter((placements) => distinct(placements.map(({ path }) => path.toLowerCase())), { expected: "each path once" })),
+  }),
+  Schema.Struct({ ...mappingPin, library: Schema.Literal(false), placements: Schema.Tuple([]) }),
+]);
 
 export const BridgeLock = Schema.Struct({
   format: Schema.Literal(lockFormat),
@@ -62,8 +66,11 @@ export type BridgeLock = typeof BridgeLock.Type;
 
 export const decodeLock = Schema.decodeUnknownResult(Schema.fromJsonString(BridgeLock), { onExcessProperty: "error", errors: "all" });
 
-export const placementsOf = (lock: BridgeLock, id: string, target: Target): readonly Placement[] =>
-  lock.mappings.filter((mapping) => mapping.id === id).flatMap(({ placements }) => placements.filter((placement) => placement.targets.includes(target)));
+export const placementsOf = (lock: BridgeLock, id: string, target: Target): readonly Placement[] | undefined => {
+  const mapping = lock.mappings.find((each) => each.id === id);
+  const placements = mapping?.placements.filter((placement: Placement) => placement.targets.includes(target));
+  return mapping?.library === true && placements?.length === 0 ? undefined : placements;
+};
 
 export const digestOfIntegrity = (integrity: string): Result.Result<string, string> => {
   const encoded = /^sha512-([A-Za-z0-9+/]{86}==)$/u.exec(integrity)?.[1];

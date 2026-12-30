@@ -129,6 +129,7 @@ const sessionFailed = (): never => {
 
 const faultOf = (cause: Cause.Cause<unknown>): Fault => {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (error instanceof Fault) return error;
   if (!ChatError.isChatError(error)) return new Fault({ reason: "library" });
   return new Fault({ reason: error.reason._tag === "Unauthenticated" ? "signed out" : "not connected" });
 };
@@ -146,6 +147,7 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
     const connected = Effect.gen(function* () {
       if (!isDevelopment) yield* Effect.sync(() => resolveInside(root, placements));
       const { capabilities, connect } = yield* open({ root, folders, wasm });
+      if (!isDevelopment && (capabilities.library !== undefined) !== placements.length > 0) return yield* new Fault({ reason: "other library" });
       const connection = yield* connect({ binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) }, []);
       yield* serving.serve(connection);
       return yield* Effect.never;

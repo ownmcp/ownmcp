@@ -7,6 +7,7 @@ import { Result, Schema } from "effect";
 import { checkPlatform } from "npm-install-checks";
 import { contentsOf, openArchive } from "../apps/engine/src/bridge/fingerprint.ts";
 import { type BridgeLock, countingRule, decodeLock, digestOfIntegrity, isArchiveAddress, lockFormat, mappingPin, npmRegistry, type Placement } from "../apps/engine/src/bridge/lock.ts";
+import { Capabilities } from "../packages/bridge-sdk/capabilities.ts";
 import { importStops, KnownPlace } from "./bridge-imports.ts";
 import { bridgeIds } from "./registry/bridge-ids.ts";
 import { type Target, targets } from "./targets.ts";
@@ -137,18 +138,26 @@ const treesOf = (packages: readonly Awaited<ReturnType<typeof opened>>[]) => {
   return [...new Map(chosen.map((tree) => [tree.map(({ placement }) => placement.path).join("\n"), tree.flatMap(({ files }) => files)])).values()];
 };
 
-const Bridges = Schema.NonEmptyArray(Schema.Struct({ ...mappingPin, id: Schema.Literals(bridgeIds), packages: Schema.NonEmptyString, known: Schema.optionalKey(Schema.Array(KnownPlace)) }));
-const decodeBridges = Schema.decodeUnknownResult(Schema.fromJsonString(Bridges), { onExcessProperty: "error", errors: "all" });
+const Bridges = Schema.NonEmptyArray(Schema.Struct({ ...mappingPin, id: Schema.Literals(bridgeIds), capabilities: Schema.NonEmptyString, packages: Schema.optionalKey(Schema.NonEmptyString), known: Schema.optionalKey(Schema.Array(KnownPlace)) }));
+const strict = { onExcessProperty: "error", errors: "all" } as const;
+const decodeBridges = Schema.decodeUnknownResult(Schema.fromJsonString(Bridges), strict);
+const decodeCapabilities = Schema.decodeUnknownResult(Schema.fromJsonString(Capabilities), strict);
+
+const readAs = async <A>(file: string, decode: (text: string) => Result.Result<A, { readonly message: string }>) => Result.getOrThrowWith(decode(await Bun.file(file).text()), ({ message }) => new Error(`${file}: ${message}`));
 
 export const lockOf = async (bridgesFile: string, fetchArchive: FetchArchive): Promise<string> => {
-  const bridges = Result.getOrThrowWith(decodeBridges(await Bun.file(bridgesFile).text()), ({ message }) => new Error(`${bridgesFile}: ${message}`));
+  const bridges = await readAs(bridgesFile, decodeBridges);
+  const beside = (file: string) => path.resolve(path.dirname(bridgesFile), file);
   const mappings = await Promise.all(
-    bridges.map(async ({ packages, known = [], ...mapping }) => {
-      const pins = pinsOf(await frozenTree(path.resolve(path.dirname(bridgesFile), packages)));
-      const library = await Promise.all(pins.map((pin) => opened(pin, fetchArchive)));
-      const stops = await importStops(treesOf(library), known);
+    bridges.map(async ({ capabilities, packages, known = [], ...mapping }) => {
+      const { library } = await readAs(beside(capabilities), decodeCapabilities);
+      const pins = packages === undefined ? [] : pinsOf(await frozenTree(beside(packages)));
+      if (library === undefined && packages !== undefined) throw new Error(`${mapping.id} has packages, and its capabilities name no library.`);
+      if (library !== undefined && !pins.some(({ name, version }) => name === library.name && version === library.version)) throw new Error(`The packages of ${mapping.id} lack the library ${library.name} ${library.version} of its capabilities.`);
+      const archives = await Promise.all(pins.map((pin) => opened(pin, fetchArchive)));
+      const stops = await importStops(treesOf(archives), known);
       if (stops.length > 0) throw new Error(`The library of ${mapping.id} is refused:\n${stops.join("\n")}`);
-      return { ...mapping, placements: library.map(({ placement }) => placement) };
+      return { ...mapping, library: library !== undefined, placements: archives.map(({ placement }) => placement) };
     }),
   );
   const text = `${JSON.stringify({ format: lockFormat, counting: countingRule, mappings }, null, 2)}\n`;

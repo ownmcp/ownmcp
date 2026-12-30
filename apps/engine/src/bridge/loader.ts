@@ -75,10 +75,11 @@ export const checkedInPlace = (generations: Generations, folder: string, placeme
 
 export type BridgeOptions = { readonly generations: Generations; readonly lock: BridgeLock; readonly target: Target };
 
-export const loadLibrary = ({ generations, lock, target }: BridgeOptions, id: string): Effect.Effect<Library, Incompatible, Scope.Scope> =>
+export const loadLibrary = ({ generations, lock, target }: BridgeOptions, id: string): Effect.Effect<Library | undefined, Incompatible, Scope.Scope> =>
   Effect.gen(function* () {
     const placements = placementsOf(lock, id, target);
-    if (placements.length === 0) return yield* incompatible("not in the lock");
+    if (placements === undefined) return yield* incompatible("not in the lock");
+    if (placements.length === 0) return undefined;
     const outer = yield* Effect.scope;
     const attempt = (folder: string) =>
       Effect.gen(function* () {

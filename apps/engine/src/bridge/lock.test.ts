@@ -17,13 +17,19 @@ const placement = {
   targets: ["linux-x86_64"],
 };
 const [wasm] = placement.wasm;
-const mapping = { id: "line", version: "1.0.0", repository: "ownmcp-integrations/line", commit: "a".repeat(40), member: "mappings/line.mjs", sha256: "b".repeat(64), placements: [placement] };
+const mapping = { id: "line", version: "1.0.0", repository: "ownmcp-integrations/line", commit: "a".repeat(40), member: "mappings/line.mjs", sha256: "b".repeat(64), library: true, placements: [placement] };
+const { library: _, ...withoutTheWord } = mapping;
 const isLock = (mappings: readonly unknown[], extra: object = {}) => Result.isSuccess(decodeLock(JSON.stringify({ format: "ownmcp-bridge-lock@1", counting: "regular files of the archive", mappings, ...extra })));
 const admits = (change: object) => isLock([{ ...mapping, placements: [{ ...placement, ...change }] }]);
 
 describe("a bridge lock", () => {
   test("is read as written", () => {
     expect(isLock([mapping])).toBe(true);
+  });
+
+  test("has placements exactly for a bridge with a library", () => {
+    const pairs = [{ ...mapping, library: false, placements: [] }, { ...mapping, library: false }, { ...mapping, placements: [] }, withoutTheWord, { ...withoutTheWord, placements: [] }];
+    expect(pairs.map((each) => isLock([each]))).toEqual([true, false, false, false, false]);
   });
 
   test("is refused with a digest of another form", () => {
@@ -47,15 +53,14 @@ describe("a bridge lock", () => {
     expect(paths.map((path) => admits({ path }))).toEqual(paths.map(() => false));
   });
 
-  test("is refused with an unknown field, a repeated bridge, path, target or WASM member, and without a placement", () => {
+  test("is refused with an unknown field, a repeated bridge, path, target or WASM member", () => {
     expect({
       field: isLock([mapping], { packages: [] }),
       bridge: isLock([mapping, mapping]),
       path: isLock([{ ...mapping, placements: [placement, placement] }]),
       target: admits({ targets: ["linux-x86_64", "linux-x86_64"] }),
       wasm: admits({ wasm: [wasm, wasm] }),
-      placements: isLock([{ ...mapping, placements: [] }]),
-    }).toEqual({ field: false, bridge: false, path: false, target: false, wasm: false, placements: false });
+    }).toEqual({ field: false, bridge: false, path: false, target: false, wasm: false });
   });
 });
 

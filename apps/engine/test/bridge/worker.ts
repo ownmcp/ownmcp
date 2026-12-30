@@ -6,11 +6,12 @@ import { memoryKeeper } from "../../src/bridge/session.ts";
 import { type RunningWorker, startWorker, type WorkerOptions } from "../../src/bridge/supervisor.ts";
 import { workerMode } from "../../src/bridge/wire.ts";
 import { scratch, type Environment } from "../harness.ts";
-import { answering, bridge, fetched, optionsOf, type Package, type Release, releaseOf } from "./library.ts";
+import type { BridgeLock } from "../../src/bridge/lock.ts";
+import { answering, bridge, fetched, optionsOf, type Package, releaseOf } from "./library.ts";
 
 export const workerProgram = { executable: process.execPath, args: ["--no-install", path.join(import.meta.dir, "worker-entry.ts"), workerMode] };
 
-export type EntryOptions = { readonly starts?: string; readonly bridge?: "chat" | "probe"; readonly service?: string; readonly mark?: string };
+export type EntryOptions = { readonly starts?: string; readonly bridge?: "chat" | "probe" | "own"; readonly service?: string; readonly mark?: string };
 
 export const programWith = (options: EntryOptions) => ({ ...workerProgram, args: [...workerProgram.args, JSON.stringify(options)] });
 
@@ -30,7 +31,9 @@ const tried = (load) => {
 
 export const appOf = (body: string, files: Package["files"] = {}): Package => ({ path: "node_modules/app", version: "1.0.0", files: { "index.js": body, "answer.wasm": answering(42), ...files } });
 
-export const placeAt = (installation: string, { lock }: Pick<Release, "lock">, options: Partial<WorkerOptions> = {}) => {
+export const packagesAbsent = { required: ["MODULE_NOT_FOUND", "MODULE_NOT_FOUND", "object", "MODULE_NOT_FOUND"], found: [], hasOwnRoot: true };
+
+export const placeAt = (installation: string, { lock }: { readonly lock: BridgeLock }, options: Partial<WorkerOptions> = {}) => {
   const directory = path.join(installation, "accounts", "a");
   const worker: WorkerOptions = {
     library: optionsOf(installation, { lock }),
