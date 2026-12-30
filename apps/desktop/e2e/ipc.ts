@@ -156,7 +156,7 @@ export type MockedShell = {
   readonly listeners: () => number;
   readonly updates: (state: Updates) => void;
   readonly updateCalls: ("install" | "retry")[];
-  refusesUpdates: boolean;
+  updateAnswer: "moves" | "refuses" | "waits";
   readonly restarts: () => readonly number[];
   readonly answer: (index: number, accepted: boolean) => void;
   readonly held: () => number;
@@ -689,7 +689,8 @@ const showUpdates = (state: Updates) => {
 
 const askForUpdate = (call: "install" | "retry", from: readonly Update["kind"][], to: "installing" | "downloading") => {
   window.ownmcpShell.updateCalls.push(call);
-  if (window.ownmcpShell.refusesUpdates) return Promise.reject({ refused: "unavailable" });
+  if (window.ownmcpShell.updateAnswer === "refuses") return Promise.reject({ refused: "unavailable" });
+  if (window.ownmcpShell.updateAnswer === "waits") return new Promise(() => {});
   const { update } = updates;
   if (update.kind !== "none" && from.includes(update.kind)) showUpdates({ ...updates, update: { kind: to, version: update.version } });
   return null;
@@ -877,7 +878,7 @@ window.ownmcpShell = {
   listeners: () => phases.size,
   updates: showUpdates,
   updateCalls: [],
-  refusesUpdates: false,
+  updateAnswer: "moves",
   restarts: () => restarts.map((restart) => restart.episode),
   answer: (index, accepted) => restarts[index]?.settle(accepted),
   held: () => held.length,
