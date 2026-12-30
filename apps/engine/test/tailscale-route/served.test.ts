@@ -96,7 +96,7 @@ describe("the end of one registration", () => {
     const engine = await servedAt();
     await engine.switchOn();
     const { id, access } = await engine.signedIn();
-    const { waiting, release } = await heldGate(engine);
+    const { waiting, release } = await heldGate(engine, id);
     const writing = await engine.calling(access, "send_message", message);
     await waiting(1);
     await engine.action("client remove", { registration: id });

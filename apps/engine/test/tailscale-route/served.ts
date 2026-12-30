@@ -1,5 +1,5 @@
 import type { ActionName, Input } from "@ownmcp.dev/actions/registry";
-import type { Grant, Level, Registration } from "@ownmcp.dev/contracts/grant";
+import type { Grant, Level, Principal, Registration } from "@ownmcp.dev/contracts/grant";
 import type { Executor } from "@ownmcp.dev/core/executor";
 import type { Registry } from "@ownmcp.dev/front/server";
 import { Context, Effect, Exit, Schema, Scope } from "effect";
@@ -183,13 +183,13 @@ export const running = async (engine: Served, access: string) => ({
   writing: await engine.calling(access, "send_message", message),
 });
 
-export const heldGate = async ({ authority }: Pick<Served, "authority">) => {
+export const heldGate = async ({ authority }: Pick<Served, "authority">, clientId: string) => {
   const held = gate();
-  void Effect.runPromise(authority.changing(held.wait));
+  void Effect.runPromise(authority.changing(tailscale(registrationOf(clientId)))(held.wait));
   await held.reached;
   let arrived = 0;
   const { holding } = authority;
-  Object.assign(authority, { holding: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.andThen(Effect.sync(() => void (arrived += 1)), holding(work)) });
+  Object.assign(authority, { holding: (principal: Principal) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.andThen(Effect.sync(() => void (arrived += 1)), holding(principal)(work)) });
   return { waiting: (count: number) => until(() => arrived >= count, 20_000), release: () => held.open() };
 };
 

@@ -1,14 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import type { Principal } from "@ownmcp.dev/contracts/grant";
 import { Deferred, Effect, Fiber } from "effect";
-import { type AuthorityGate, makeGate } from "./gate.ts";
+import { type AuthorityGate, type Line, makeGate } from "./gate.ts";
 
 const settle = Effect.forEach(Array.from({ length: 50 }), () => Effect.yieldNow, { discard: true });
+
+const work: Principal = { entry: "stdio", profile: "work" };
 
 const lane = (gate: AuthorityGate, log: Array<string>) =>
   Effect.fnUntraced(function* (label: string, side: "holding" | "changing") {
     const release = yield* Deferred.make<void>();
     const fiber = yield* Effect.forkChild(
-      gate[side](
+      gate[side](work)(
         Effect.gen(function* () {
           log.push(`${label} in`);
           yield* Deferred.await(release);
@@ -118,5 +121,48 @@ describe("the authority gate", () => {
       afterHolder: ["holder in", "holder out", "change-1 in"],
       all: ["holder in", "holder out", "change-1 in", "change-1 out", "change-2 in", "change-2 out"],
     });
+  });
+
+  test("GT7: no line is left once 1,000 principals held it and changed once, some of them interrupted while they held it or waited", async () => {
+    const lines = new Map<string, Line>();
+    const gate = makeGate(lines);
+    const principals = Array.from({ length: 1000 }, (_, index): Principal => ({ entry: "stdio", profile: `p-${index}` }));
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        const entered = { change: 0, late: 0 };
+        const counted = (label: keyof typeof entered) => Effect.sync(() => void (entered[label] += 1));
+        const held = yield* Effect.forEach(principals, (principal) =>
+          Effect.forEach([gate.holding(principal)(Deferred.await(release)), gate.changing(principal)(counted("change")), gate.holding(principal)(counted("late"))], (side) => Effect.forkChild(side, { startImmediately: true })),
+        );
+        const during = lines.size;
+        yield* Effect.forEach(held, (fibers, index) => {
+          const interrupted = fibers[index % 4];
+          return interrupted === undefined ? Effect.void : Fiber.interrupt(interrupted);
+        });
+        yield* Deferred.succeed(release, undefined);
+        yield* Effect.forEach(held.flat(), Fiber.await);
+        return { during, entered, left: lines.size };
+      }),
+    );
+    expect(seen).toEqual({ during: 1000, entered: { change: 750, late: 750 }, left: 0 });
+  });
+
+  test("GT8: an exclusive request waits for the shared holder also when an earlier exclusive request was interrupted while it waited", async () => {
+    const seen = await run((enter, log) =>
+      Effect.gen(function* () {
+        const holder = yield* enter("holder", "holding");
+        const left = yield* enter("change-1", "changing");
+        yield* settle;
+        yield* Fiber.interrupt(left.fiber);
+        const change = yield* enter("change-2", "changing");
+        yield* settle;
+        const whileHeld = [...log];
+        yield* holder.release;
+        yield* change.release;
+        return { whileHeld, all: log };
+      }),
+    );
+    expect(seen).toEqual({ whileHeld: ["holder in"], all: ["holder in", "holder out", "change-2 in", "change-2 out"] });
   });
 });

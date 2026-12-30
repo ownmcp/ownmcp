@@ -11,7 +11,7 @@ import { Clock, Context, Data, DateTime, Effect, Layer, Option, Schema, Semaphor
 import type { Inventory } from "./accounts.ts";
 import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
-import { type CurrentGrant, GrantGeneration } from "./grant-generation.ts";
+import { type CurrentGrant, GrantGeneration, keyOf } from "./grant-generation.ts";
 import { copyOf, isAbsent, keepCopy, replaceFile } from "./staged-file.ts";
 import { during, idleTurn, quietWithin, type Turn } from "./turn.ts";
 
@@ -74,17 +74,6 @@ export const closedGrant = (principal: GrantPrincipal): Grant => ({ principal, s
 export const freshGrant = (principal: GrantPrincipal): Grant => ({ principal, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] });
 
 export const opensNothing = ({ selection, entries }: Grant) => (selection.kind === "namedAccounts" || selection.defaultLevel === "none") && entries.every(({ level }) => level === "none");
-
-const keyOf = (principal: GrantPrincipal): string => {
-  switch (principal.entry) {
-    case "desktop":
-      return "desktop";
-    case "stdio":
-      return `stdio:${principal.profile}`;
-    case "tailscale":
-      return `tailscale:${principal.issuer}/${principal.clientId}`;
-  }
-};
 
 const holds = (grant: Grant, principal: GrantPrincipal) => keyOf(grant.principal) === keyOf(principal);
 
@@ -216,11 +205,9 @@ const inForce = (state: Held): ReadonlyMap<string, Grant> => {
 const isUnchanged = (before: Grant | undefined, after: Grant | undefined) => before === after || (before !== undefined && after !== undefined && revisionOf(before) === revisionOf(after));
 
 const numbered = ({ grantCounter, grantGenerations, ...state }: Held & Partial<Numbers>, now: number): Numbered => {
-  const principals = [...inForce(state).keys()];
+  const start = grantCounter ?? GrantGeneration.make(now);
   const kept = grantCounter === undefined ? {} : (grantGenerations ?? {});
-  const isComplete = principals.every((principal) => kept[principal] !== undefined);
-  const start = grantCounter === undefined ? GrantGeneration.make(now) : isComplete ? grantCounter : GrantGeneration.make(grantCounter + 1);
-  return { ...state, grantCounter: start, grantGenerations: Object.fromEntries(principals.map((principal) => [principal, kept[principal] ?? start])) };
+  return { ...state, grantCounter: start, grantGenerations: Object.fromEntries([...inForce(state).keys()].map((principal) => [principal, kept[principal] ?? start])) };
 };
 
 const renumbered = (before: Numbered, next: Held): Numbered => {
@@ -614,14 +601,15 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
     },
     access: (principal) =>
       Effect.flatMap(SubscriptionRef.get(held), (state) => (admits(state, principal) ? Effect.succeed(accessOf(grantOf(state, principal) ?? closedGrant(principal))) : Effect.fail(unknownPrincipal(principal)))),
-    save: (request, inventory) =>
-      gate.changing(
+    save: (request, inventory) => {
+      const { principal } = request.grant;
+      return gate.changing(principal)(
         commit((state) => {
-          const { principal } = request.grant;
           if (!admits(state, principal)) return Effect.fail(unknownPrincipal(principal));
           return Effect.map(regrantOf(grantOf(state, principal) ?? closedGrant(principal), request, inventory), (next) => [accessOf(next), { ...state, grants: [...state.grants.filter((other) => !holds(other, principal)), next] }] as const);
         }),
-      ),
+      );
+    },
   };
 };
 
