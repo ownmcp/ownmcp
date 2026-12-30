@@ -1,5 +1,6 @@
 import { Clock, Effect, Schema } from "effect";
 import { SqlClient, SqlError } from "effect/sql";
+import { makeNumbers } from "./changelog.ts";
 import type { Migrations } from "./store.ts";
 import { type AtCommitPoint, type Generation, index, makeGenerations, type RebuildGrowth, slotSchema, slots, unindexed } from "./generation.ts";
 import type { StorageFull } from "./storage-authority.ts";
@@ -151,6 +152,40 @@ export const mirrorMigrations = {
     END`,
   ),
   "0007_answer_digest": run("ALTER TABLE entity ADD COLUMN digest TEXT"),
+  "0008_change_log": run(
+    "ALTER TABLE entity ADD COLUMN seq INTEGER NOT NULL DEFAULT 0 CHECK (seq >= 0 AND (class = 'log' OR seq = 0))",
+    "ALTER TABLE entity ADD COLUMN source TEXT",
+    "ALTER TABLE entity ADD COLUMN source_epoch TEXT",
+    "ALTER TABLE entity ADD COLUMN source_revision INTEGER",
+    "CREATE UNIQUE INDEX entity_seq ON entity (seq) WHERE seq > 0",
+    "CREATE INDEX entity_log ON entity (id, kind) WHERE class = 'log'",
+    "CREATE TABLE change_log (id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER, sequence INTEGER NOT NULL)",
+    "INSERT INTO change_log (id, sequence) VALUES (1, 0)",
+    `CREATE TABLE change_occurrence (
+      seq INTEGER PRIMARY KEY,
+      source TEXT NOT NULL,
+      occurrence TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      id TEXT NOT NULL,
+      removed INTEGER NOT NULL CHECK (removed IN (0, 1)),
+      body TEXT,
+      digest TEXT,
+      projection TEXT NOT NULL CHECK (projection IN ('applied', 'kept')),
+      UNIQUE (source, occurrence)
+    )`,
+    "CREATE INDEX change_occurrence_entity ON change_occurrence (kind, id)",
+    `CREATE TABLE change_gap (
+      seq INTEGER PRIMARY KEY,
+      source TEXT NOT NULL,
+      epoch TEXT NOT NULL,
+      start TEXT,
+      end TEXT,
+      noticed_at INTEGER NOT NULL,
+      kinds TEXT NOT NULL
+    )`,
+    "CREATE UNIQUE INDEX change_gap_identity ON change_gap (source, epoch, json_array(start, end, CASE WHEN start IS NULL OR end IS NULL THEN noticed_at END))",
+    "CREATE TABLE change_checkpoint (source TEXT PRIMARY KEY, epoch TEXT NOT NULL, token TEXT NOT NULL)",
+  ),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
@@ -169,17 +204,19 @@ interface EntityRow extends Verdicted {
   readonly removedAt: number | null;
   readonly conflict: number;
   readonly digest: string | null;
+  readonly seq: number;
 }
 
 const stale = (known: EntityRow | undefined, revision: number) => known !== undefined && (revision < known.revision || (known.removedAt !== null && revision <= known.revision));
 
-const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest";
+const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest, e.seq";
 
 const newStamp = "random() & 9007199254740991";
 
 const reconcileBatch = 500;
 
 export interface MirrorOptions {
+  readonly epoch?: number;
   readonly fence?: Fenced;
   readonly atCommitPoint?: AtCommitPoint;
   readonly beforeRange?: Effect.Effect<void>;
@@ -219,7 +256,8 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       yield* sql.unsafe(`INSERT INTO ${index(slot)} (${index(slot)}) VALUES ('optimize')`);
     }
 
-    yield* transacted(Effect.void);
+    const numbers = makeNumbers(sql);
+    yield* transacted(options.epoch === undefined ? Effect.void : numbers.started(options.epoch));
 
     const { active, indexed, opened, checked, reindexed } = makeGenerations(sql, unicode, transacted, options.growth);
     const judged = (questions: ReadonlyArray<Fenceable | Verdict>): Effect.Effect<ReadonlyArray<Verdict>> =>
@@ -272,31 +310,35 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       written(
         Effect.gen(function* () {
           const { kind, id, retention, revision, body, digest = null } = observation;
-          const known = yield* existing(kind, id);
+          const row = yield* existing(kind, id);
+          const known = row?.retentionClass === "cache" && retention.class === "log" ? undefined : row;
           if (stale(known, revision)) return "stale";
-          if (known !== undefined && known.removedAt === null && known.retentionClass === "log" && retention.class === "cache") return "discarded";
+          if (known?.retentionClass === "log" && retention.class === "cache") return "discarded";
           if (retention.class === "cache" && (retention.maxAgeMs <= 0 || observation.readAt + retention.maxAgeMs <= (yield* now))) {
-            if (known !== undefined && known.removedAt === null) {
+            if (known !== undefined) {
               yield* unindexed(sql, known.entry);
               yield* sql`DELETE FROM entity WHERE entry = ${known.entry}`;
             }
             return "discarded";
           }
-          if (known !== undefined && revision === known.revision && known.retentionClass === retention.class) {
-            if (known.body === body) {
-              yield* sql`UPDATE entity SET read_at = ${observation.readAt}, attribution = ${encodeAttribution(observation.attribution)}, digest = ${digest}, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
-              return "unchanged";
-            }
+          const same = known !== undefined && revision === known.revision;
+          if (same && known.body !== body) {
             yield* sql`UPDATE entity SET conflict = 1, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
             return "conflict";
           }
+          const changed = retention.class === "log" && (known === undefined || known.removedAt !== null || known.body !== body || known.digest !== digest);
+          const seq = changed ? yield* numbers.next : (known?.seq ?? 0);
+          if (same) {
+            yield* sql`UPDATE entity SET read_at = ${observation.readAt}, attribution = ${encodeAttribution(observation.attribution)}, digest = ${digest}, seq = ${seq}, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
+            return "unchanged";
+          }
           const maxAge = retention.class === "cache" ? retention.maxAgeMs : null;
           const [stored] = yield* sql<{ readonly entry: number }>`
-            INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, digest, text, stamp)
-            VALUES (${kind}, ${id}, ${observation.scope}, ${retention.class}, ${maxAge}, ${observation.readAt}, ${encodeAttribution(observation.attribution)}, ${body}, ${Buffer.byteLength(body, "utf8")}, ${revision}, NULL, 0, ${observation.fenceEpoch ?? null}, ${digest}, ${observation.text ?? null}, ${sql.literal(newStamp)})
+            INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, digest, text, seq, stamp)
+            VALUES (${kind}, ${id}, ${observation.scope}, ${retention.class}, ${maxAge}, ${observation.readAt}, ${encodeAttribution(observation.attribution)}, ${body}, ${Buffer.byteLength(body, "utf8")}, ${revision}, NULL, 0, ${observation.fenceEpoch ?? null}, ${digest}, ${observation.text ?? null}, ${seq}, ${sql.literal(newStamp)})
             ON CONFLICT (kind, id) DO UPDATE SET scope = excluded.scope, class = excluded.class, max_age_ms = excluded.max_age_ms, read_at = excluded.read_at,
               attribution = excluded.attribution, body = excluded.body, body_bytes = excluded.body_bytes, revision = excluded.revision, removed_at = NULL, conflict = 0,
-              fence_epoch = excluded.fence_epoch, digest = excluded.digest, text = excluded.text, stamp = excluded.stamp
+              fence_epoch = excluded.fence_epoch, digest = excluded.digest, text = excluded.text, seq = excluded.seq, stamp = excluded.stamp
             RETURNING entry`;
           if (stored === undefined) return yield* Effect.die(new Error("the entity insert returned no entry"));
           yield* indexed(stored.entry, observation.text ?? body);
@@ -310,12 +352,13 @@ export const makeMirror = (options: MirrorOptions = {}) =>
           const known = yield* existing(kind, id);
           if (stale(known, revision)) return "stale";
           const at = yield* now;
+          const seq = known === undefined || known.removedAt === null ? yield* numbers.next : known.seq;
           if (known === undefined) {
-            yield* sql`INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at) VALUES (${kind}, ${id}, ${scope}, 'log', NULL, ${at}, ${encodeAttribution({ author: null })}, '', 0, ${revision}, ${at})`;
+            yield* sql`INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, seq) VALUES (${kind}, ${id}, ${scope}, 'log', NULL, ${at}, ${encodeAttribution({ author: null })}, '', 0, ${revision}, ${at}, ${seq})`;
             return "stored";
           }
           yield* unindexed(sql, known.entry);
-          yield* sql`UPDATE entity SET body = '', body_bytes = 0, revision = ${revision}, removed_at = ${at}, conflict = 0 WHERE entry = ${known.entry}`;
+          yield* sql`UPDATE entity SET class = 'log', max_age_ms = NULL, body = '', body_bytes = 0, text = NULL, digest = NULL, revision = ${revision}, removed_at = ${at}, conflict = 0, seq = ${seq} WHERE entry = ${known.entry}`;
           return "stored";
         }),
       );

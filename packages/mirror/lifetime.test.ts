@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
+import { TestClock } from "effect/testing";
 import { ready } from "./credential.ts";
 import { type ClassEraser, ClassHeld, type ClassOutcome, makeEraser, mirrorClass, ownedParts } from "./erase.ts";
 import type { Fence } from "./fence.ts";
@@ -30,6 +31,7 @@ import {
 import { copyFiles } from "./migrate.ts";
 import { mirrorMigrations } from "./mirror.ts";
 import { makeRotator, published, selectorName, stagedSelectorName } from "./rotation.ts";
+import { logOf } from "./test/mirror-support.ts";
 import { fixedGrowth, hashes, scratch } from "./test/support.ts";
 
 type Refs = ReadonlyArray<readonly [string, string]>;
@@ -146,7 +148,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
         observed({ same: one === two, opens: seqs(log, "open", "a").length }),
       ),
     );
-    expect(await seen).toEqual({ same: true, opens: 1 });
+    expect(await seen).toEqual({ same: true, opens: 2 });
     await ran;
   });
 
@@ -174,7 +176,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
         }),
       () => ({ accounts: [["a", "g1"]] }),
     );
-    expect({ result, opens: seqs(log, "open", "b").length }).toEqual({ result: { again: "success", finished: "success", disconnected: "StoreRetired", retired: "StoreRetired" }, opens: 1 });
+    expect({ result, opens: seqs(log, "open", "b").length }).toEqual({ result: { again: "success", finished: "success", disconnected: "StoreRetired", retired: "StoreRetired" }, opens: 2 });
   });
 
   test("a disconnect retires two held borrowers and a racing read, closes the one connection before it publishes closed, and a reconnect reads the marker and its hit while B keeps working", async () => {
@@ -213,14 +215,14 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result.borrowers).toEqual(["StoreRetired", "StoreRetired", "StoreRetired"]);
     expect([fence < interrupt, interrupt < close, close < published, published < first(log, "open", "a", published)]).toEqual([true, true, true, true]);
     expect(fence).toBeGreaterThanOrEqual(0);
-    expect(liveAtMost(log, "a")).toBe(1);
+    expect(liveAtMost(log, "a")).toBe(2);
     expect(result.status).toBe("closed");
     expect(result.statusAfter).toBe("ready");
     expect(result.reopened).toEqual({ row: true, hits: ["marker-a-g1"] });
     expect(result.heldWrite).toBeUndefined();
     expect(during).toEqual([true]);
     expect(result.sibling.failed).toBe(0);
-    expect(seqs(log, "open", "b").length).toBe(1);
+    expect(seqs(log, "open", "b").length).toBe(2);
   });
 
   test("a borrower whose use finishes during the retirement gets StoreRetired, not its result", async () => {
@@ -560,6 +562,146 @@ describe("mirror handle lifetimes under the admission gate", () => {
   });
 });
 
+describe("the generation of a log", () => {
+  const logged = (handles: Handles) => handles.borrow("a", ({ read }) => logOf(read));
+  const changed = (handles: Handles, id: string) => handles.borrow("a", ({ mirror }) => mirror.put(observation(id, `body of ${id}`)));
+
+  const living = <A>(root: string, fence: Fence, refs: Refs, use: (handles: Handles, log: Log) => Effect.Effect<A, unknown, Provided | Scope.Scope>) =>
+    Effect.suspend(() => {
+      const log = makeLog();
+      return Effect.scoped(Effect.flatMap(handlesAt(root, fence, refs, log), (handles) => use(handles, log)));
+    });
+
+  test("60 s without use, a keychain that locks and opens again, a new connection, a restart and a new key keep the generation, its number and the number of each row", async () => {
+    await scratch(async (root) => {
+      const refs: Refs = [["a", "g1"]];
+      const vault = vaultOf(refs);
+      const outcome = await runLifetime(
+        makeLog(),
+        vault,
+        Effect.gen(function* () {
+          yield* seeded(root, refs);
+          const fence = yield* openFence(root, "fresh");
+          const numbers = (handles: Handles) => handles.borrow("a", ({ read }) => Effect.all({ log: logOf(read), rows: read`SELECT id, seq FROM entity ORDER BY id` }));
+          const epoch = Effect.map(fence.lifetimes, (rows) => rows.find(({ account }) => account === "a")?.epoch);
+          const first = yield* living(root, fence, refs, (handles) =>
+            Effect.gen(function* () {
+              yield* changed(handles, "one");
+              const start = yield* numbers(handles);
+              yield* TestClock.adjust("61 seconds");
+              const idle = yield* numbers(handles);
+              vault.locked.add("a");
+              yield* handles.retire("a", "Locked");
+              vault.locked.delete("a");
+              const unlocked = yield* numbers(handles);
+              yield* handles.retire("a", "Disconnected");
+              yield* handles.connect("a");
+              return { start, idle, unlocked, connected: yield* numbers(handles) };
+            }),
+          );
+          const second = yield* living(root, fence, refs, (handles) =>
+            Effect.gen(function* () {
+              const restarted = yield* numbers(handles);
+              const rotator = makeRotator({
+                handles,
+                fence,
+                migrations: mirrorMigrations,
+                directoryOf: (account) => path.join(root, account),
+                fileOf: (account, generation) => storeFile(root, account, generation),
+                growth: yield* fixedGrowth([root], 2 ** 40),
+                removeCredential: removeCredential(vault),
+              });
+              yield* rotator.rotate("a", "g1", "g2");
+              const rotated = yield* numbers(handles);
+              yield* changed(handles, "two");
+              return { restarted, rotated, next: yield* logged(handles) };
+            }),
+          );
+          return { ...first, ...second, epoch: yield* epoch };
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+      const kept = { log: { generation: 1, sequence: 2 }, rows: [{ id: "marker-a-g1", seq: 1 }, { id: "one", seq: 2 }] };
+      expect(outcome).toEqual({ start: kept, idle: kept, unlocked: kept, connected: kept, restarted: kept, rotated: kept, next: { generation: 1, sequence: 3 }, epoch: 4 });
+    });
+  });
+
+  for (const restart of [false, true]) {
+    test(`the log after a deletion of the data${restart ? ", a restart" : ""} and a new connection has a higher generation`, async () => {
+      await scratch(async (root) => {
+        const refs: Refs = [["a", "g1"]];
+        const vault = vaultOf(refs);
+        const outcome = await runLifetime(
+          makeLog(),
+          vault,
+          Effect.gen(function* () {
+            yield* seeded(root, refs);
+            const fence = yield* openFence(root, "fresh");
+            const connected = (handles: Handles) =>
+              Effect.gen(function* () {
+                const fresh = (yield* fence.lifetimes)[0]?.generation ?? "";
+                vault.keys.set(`a/${fresh}`, new Uint8Array(32).fill(7));
+                yield* seeded(root, [["a", fresh]]);
+                yield* handles.connect("a");
+                yield* changed(handles, "one");
+                return yield* logged(handles);
+              });
+            const first = yield* living(root, fence, refs, (handles) =>
+              Effect.gen(function* () {
+                const before = yield* logged(handles);
+                yield* eraserAt(handles, fence, root, vault).erase("a", [mirrorClass]);
+                return { before, after: restart ? undefined : yield* connected(handles) };
+              }),
+            );
+            if (!restart) return first;
+            const rows = (yield* fence.lifetimes).map(({ account, generation }) => [account, generation] as const);
+            return { ...first, after: yield* living(root, fence, rows, connected) };
+          }),
+        );
+        expect(outcome).toEqual({ before: { generation: 1, sequence: 1 }, after: { generation: 2, sequence: 2 } });
+      });
+    });
+  }
+
+  test("an older copy of a store that comes back keeps the generation and has its own lower number", async () => {
+    await scratch(async (root) => {
+      const refs: Refs = [["a", "g1"]];
+      const file = storeFile(root, "a", "g1");
+      const outcome = await runLifetime(
+        makeLog(),
+        vaultOf(refs),
+        Effect.gen(function* () {
+          yield* seeded(root, refs);
+          const fence = yield* openFence(root, "fresh");
+          const after = (id: string) => living(root, fence, refs, (handles) => Effect.andThen(changed(handles, id), logged(handles)));
+          const older = yield* after("one");
+          yield* Effect.sync(() => copyFileSync(file, `${file}.older`));
+          const newer = yield* after("two");
+          yield* Effect.sync(() => copyFileSync(`${file}.older`, file));
+          return { older, newer, back: yield* living(root, fence, refs, logged) };
+        }),
+      );
+      expect(outcome).toEqual({ older: { generation: 1, sequence: 2 }, newer: { generation: 1, sequence: 3 }, back: { generation: 1, sequence: 2 } });
+    });
+  });
+
+  test("a deletion ends a reader that is in a transaction, closes both connections and removes the files", async () => {
+    const { result, log } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          const ready = yield* Deferred.make<void>();
+          const reading = yield* Effect.forkChild(handles.borrow("a", ({ read }) => read.withTransaction(Effect.andThen(logOf(read), Effect.andThen(Deferred.succeed(ready, undefined), Effect.never)))));
+          yield* Deferred.await(ready);
+          const outcomes = yield* eraserAt(handles, fence, root, vault).erase("a", [mirrorClass]);
+          const [reader] = yield* exits([reading]);
+          return { reader, outcomes, files: readdirSync(path.join(root, "a"), { recursive: true, encoding: "utf8" }).filter((name) => name.includes("mirror.db")) };
+        }),
+      ),
+    );
+    expect(result).toMatchObject({ reader: "StoreRetired", outcomes: [{ name: "mirror", _tag: "Erased" }], files: [] });
+    expect({ opened: seqs(log, "open", "a").length, closed: seqs(log, "close", "a").length }).toEqual({ opened: 2, closed: 2 });
+  });
+});
+
 describe("the erasure seam", () => {
   const child = path.join(import.meta.dir, "test", "erase-child.ts");
   const run = async (root: string, step: string) => {
@@ -627,7 +769,7 @@ describe("the erasure seam", () => {
         store: false,
         credential: ["a/g1"],
       });
-      expect(seqs(log, "open", "a")).toHaveLength(1);
+      expect(seqs(log, "open", "a")).toHaveLength(2);
     });
   }
 
