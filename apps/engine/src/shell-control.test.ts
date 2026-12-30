@@ -36,15 +36,34 @@ const unverified = (id: unknown) => {
 
 const children: Bun.Subprocess[] = [];
 
+type Listening = { readonly engine: Bun.Subprocess; readonly done: Promise<void>; readonly failedWrite: () => unknown };
+
+const shells: Listening[] = [];
+
 const scopes: Scope.Closeable[] = [];
+
+const running = (child: Bun.Subprocess) => child.exitCode === null && child.signalCode === null;
+
+const end = async (child: Bun.Subprocess) => {
+  if (running(child)) child.kill("SIGKILL");
+  await child.exited;
+};
+
+const close = async ({ engine, done, failedWrite }: Listening) => {
+  const failed = failedWrite();
+  if (failed !== undefined) await Promise.race([engine.exited, Bun.sleep(5_000)]);
+  const unheard = failed !== undefined && running(engine);
+  await end(engine);
+  await done;
+  if (unheard) throw new Error("The shell could not write to a running engine.", { cause: failed });
+};
 
 afterEach(async () => {
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void));
-  for (const child of children.splice(0)) {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    await child.exited;
-  }
+  const closed = await Promise.allSettled(shells.splice(0).map(close));
+  await Promise.all(children.splice(0).map(end));
   forget();
+  for (const shell of closed) if (shell.status === "rejected") throw shell.reason;
 });
 
 const pingEvery = 5_000;
@@ -68,9 +87,14 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
   const shown: unknown[] = [];
   const needs: unknown[] = [];
   const held: Request[] = [];
+  let failedWrite: unknown;
   const reply = async (frame: object) => {
-    void child.stdin.write(`${JSON.stringify(frame)}\n`);
-    await child.stdin.flush();
+    try {
+      await child.stdin.write(`${JSON.stringify(frame)}\n`);
+      await child.stdin.flush();
+    } catch (error) {
+      failedWrite ??= error;
+    }
   };
   const answer = async (request: Request) => {
     if (request.method === "@effect/rpc/Ping") return reply({ jsonrpc: "2.0", method: "@effect/rpc/Pong" });
@@ -99,11 +123,14 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
     if (shell.onSet === "unverified") return reply(unverified(request.id));
     return reply({ jsonrpc: "2.0", id: request.id, result: { enabled } });
   };
-  void (async () => {
-    for (let line = await next(); line !== undefined; line = await next()) {
+  const listen = async () => {
+    for (let line = await next(); line !== undefined && failedWrite === undefined; line = await next()) {
       if (line.startsWith("{")) await answer(JSON.parse(line) as Request);
     }
-  })();
+  };
+  const done = listen();
+  done.catch(() => undefined);
+  shells.push({ engine: child, done, failedWrite: () => failedWrite });
   const client = await clientOf(endpointAt(where));
   return { client, received, shown, needs, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited, kill: () => child.kill("SIGKILL") };
 };
