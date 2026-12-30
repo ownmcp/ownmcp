@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, onTestFinished, test } from "bun:test";
 import { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { BridgeEvent } from "@ownmcp.dev/bridge-sdk/connect";
 import { HistoryRequestId } from "@ownmcp.dev/bridge-sdk/history";
@@ -13,8 +13,11 @@ import { type Service, startService } from "../../../../fixtures/chat/service.ts
 import { digestOf, engineWith } from "../../test/bridge/harness.ts";
 import { pooled } from "../../test/bridge/pooled.ts";
 import { bridge as libraryBridge } from "../../test/bridge/library.ts";
+import { savedAt } from "../../test/bridge/saved.ts";
 import { settled } from "../../test/bridge/worker.ts";
+import { scratch } from "../../test/harness.ts";
 import type { StepNews } from "../sign-in-steps.ts";
+import type { BridgeAccount } from "./pool.ts";
 import type { BridgeCalls } from "./remote.ts";
 
 const at = "2026-12-01T10:00:00.000Z";
@@ -35,8 +38,8 @@ const seen: readonly Happening[] = [
 
 const played = <A, E>(run: (service: Service) => Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(Effect.flatMap(startService({ token: "token-1" }), run)));
 
-const poolFor = (service: Service, takes: (event: BridgeEvent) => void = () => undefined) =>
-  Effect.promise(() => pooled({ takes: (_, news) => Effect.sync(() => takes(news)) }, (account) => account, { bridge: "chat", service: new URL(service.reach(new URL("https://chat.invented.example/"))).host }, session));
+const poolFor = (service: Service, takes: (event: BridgeEvent) => void = () => undefined, change: (account: BridgeAccount) => BridgeAccount = (account) => account) =>
+  Effect.promise(() => pooled({ takes: (_, news) => Effect.sync(() => takes(news)) }, change, { bridge: "chat", service: new URL(service.reach(new URL("https://chat.invented.example/"))).host }, session));
 
 const missing = (name: string) => Effect.die(new Error(`no ${name}`));
 
@@ -180,6 +183,30 @@ describe("the invented chat bridge in a worker", () => {
       }),
     );
     expect(outcome).toEqual({ kept: { token: "token-2", keys: ["session"] }, next: ["room-1"], renewals: 1, isReady: true });
+  }, 60_000);
+
+  test("renews a token once for two workers one after the other, with a slow disk between them", async () => {
+    const saved = await savedAt(scratch("chat-saved"));
+    onTestFinished(saved.close);
+    await saved.plant("a", { format: 2, keys: { session: text(session.get("session")) } });
+    const disk = saved.keeperOf("a");
+    const outcome = await played((service) =>
+      Effect.gen(function* () {
+        const keeper = { ...disk, save: (...change: Parameters<typeof disk.save>) => Effect.delay(disk.save(...change), "1 second") };
+        const { pool, use } = yield* poolFor(service, undefined, (account) => ({ ...account, keeper }));
+        yield* use("a", () => lateAnswer(service));
+        yield* Effect.promise(() => settled(() => service.count("/renew") === 1));
+        const ending = yield* Effect.forkChild(pool.renew(["a"]), { startImmediately: true });
+        yield* Effect.sleep(Duration.millis(300));
+        yield* service.play({ _tag: "RenewalAnswered" });
+        yield* Fiber.join(ending);
+        const kept = yield* Effect.promise(() => saved.sessionOf("a"));
+        yield* use("a", () => Effect.void);
+        const isReady = yield* Effect.promise(() => settled(() => Effect.runSync(pool.health("a")).state === "ready"));
+        return { token: tokenIn(new Map([["session", new TextEncoder().encode(String(kept.keys["session"]))]])), names: Object.keys(kept.keys), format: kept.format, renewals: service.count("/renew"), isReady };
+      }),
+    );
+    expect(outcome).toEqual({ token: "token-2", names: ["session"], format: 2, renewals: 1, isReady: true });
   }, 60_000);
 
   test("saves no token after a disconnect", async () => {
