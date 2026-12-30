@@ -283,7 +283,7 @@ describe("the undo of an assistant", () => {
   test("names what each program that ends with it has not confirmed, until one of them connects again", async () => {
     const engine = await engineWith("undo-shared");
     const connect = (profile: string, program: string) => Effect.runPromise(engine.profiles.open(profile, program));
-    const undo = async (client: string) => namedIn(await callAction(engine.target, "client undo", { client, others: true })).map((principal) => ("profile" in principal ? principal.profile : principal.entry)).toSorted();
+    const undo = async (client: "claude-code" | "codex-cli") => namedIn(await callAction(engine.target, "client undo", { client, others: true })).map((principal) => ("profile" in principal ? principal.profile : principal.entry)).toSorted();
     await connect("work", "codex-cli");
     await (await assistantAt(engine.target, "silent", "work")).reads(engine.a);
     const alone = await undo("codex-cli");
