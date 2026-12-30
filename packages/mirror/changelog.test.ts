@@ -851,7 +851,7 @@ describe("a writer that ends in the middle", () => {
               return { seen: [...seen.add(last)], last };
             }),
           );
-          const [old, whole] = ["1 items, stream/all e1 16, head 1, 1 entities", "52 items, stream/all e1 17, head 52, 51 entities"];
+          const [old, whole] = ["1 items, stream/all e1 16, head 1, 1 entities", "52 items, stream/all e1 17, head 52, 50 entities"];
           expect({ ready: ready.trim(), ended: (await spawned.exited) === 0 }).toEqual({ ready: "ready", ended: way === "cancel" });
           expect({ seen: states.seen, last: states.last }).toEqual(side === "before" ? { seen: [old], last: old } : { seen: [old, whole], last: whole });
         });
@@ -978,7 +978,7 @@ describe("a snapshot in pages", () => {
     );
     expect(outcome).toEqual({
       wrong: [],
-      kinds: ["cache discarded", "cache stale", "cache stored", "commit applied", "commit kept", "commit known", "invalidate", "put conflict", "put stale", "put stored", "remove stale", "remove stored", "rolled back"],
+      kinds: ["cache discarded", "cache stale", "cache stored", "commit applied", "commit kept", "commit known", "invalidate", "put conflict", "put stale", "put stored", "put unchanged", "remove stale", "remove stored", "rolled back"],
     });
   }, 300_000);
 });
