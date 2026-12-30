@@ -5,5 +5,6 @@ apps/desktop/src-tauri/tests/update/** binary
 apps/desktop/src/effect/tokens.css text eol=lf
 apps/desktop/src/effect/ui/utils.ts text eol=lf
 apps/desktop/src/effect/fonts/OFL.txt text eol=lf
+docs/bridge-contract.md text eol=lf
 docs/guides/*.md text eol=lf
 fixtures/conformance/whatsapp/*.json text eol=lf
