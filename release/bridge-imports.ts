@@ -7,7 +7,7 @@ import { Schema } from "effect";
 import ts from "typescript";
 import { replacedByBun } from "../apps/engine/src/bridge/replaced.ts";
 
-export const knownKinds = ["import() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "a syntax error"] as const;
+export const knownKinds = ["import() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "node:child_process", "node:cluster", "bun:ffi", "dlopen", "Bun", "BUN_BE_BUN", "BUN_OPTIONS", "a syntax error"] as const;
 type KnownKind = (typeof knownKinds)[number];
 
 export const KnownPlace = Schema.Struct({ file: Schema.NonEmptyString, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), kind: Schema.Literals(knownKinds), places: Schema.Int.check(Schema.isGreaterThan(0)) });
@@ -43,10 +43,31 @@ const nameIn = (node: ts.Node): string | undefined => {
   return isKey(node) || (node.text === "Function" && isTypeCheck(node)) ? undefined : node.text;
 };
 
-const dangerous = ["Worker", "eval", "Function", "_compile"] as const;
+const dangerous = ["Worker", "eval", "Function", "_compile", "dlopen"] as const;
+const modules = ["node:vm", "node:child_process", "node:cluster", "bun:ffi"] as const;
+const variables = ["BUN_BE_BUN", "BUN_OPTIONS"] as const;
+const starting = ["spawn", "spawnSync", "$"];
+
+const isBun = (node: ts.Node | undefined) => node !== undefined && (ts.isIdentifier(node) ? node.text : memberOf(node)) === "Bun";
+
+const dangerOfBun = (node: ts.Node): KnownKind | undefined => {
+  if (ts.isIdentifier(node)) return variables.find((name) => name === node.text);
+  if (ts.isVariableDeclaration(node)) return isBun(node.initializer) ? "Bun" : undefined;
+  if (!(ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) || !isBun(node.expression)) return undefined;
+  const member = memberOf(node);
+  if (member === "FFI") return "bun:ffi";
+  return member !== undefined && starting.includes(member) ? "Bun" : undefined;
+};
+
+const dangerOfText = (node: ts.StringLiteralLike): KnownKind | undefined => {
+  if (node.text === "bun") return ts.isImportDeclaration(node.parent) || ts.isExportDeclaration(node.parent) || ts.isCallExpression(node.parent) ? "Bun" : undefined;
+  return modules.find((name) => name === node.text || name === `node:${node.text}`) ?? variables.find((name) => name === node.text);
+};
 
 const dangerIn = (node: ts.Node): KnownKind | undefined => {
-  if (ts.isStringLiteralLike(node)) return ["vm", "node:vm"].includes(node.text) ? "node:vm" : undefined;
+  if (ts.isStringLiteralLike(node)) return dangerOfText(node);
+  const ofBun = dangerOfBun(node);
+  if (ofBun !== undefined) return ofBun;
   if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && memberOf(node.expression) === "constructor") return "Function";
   const name = nameIn(node);
   return dangerous.find((word) => word === name);
