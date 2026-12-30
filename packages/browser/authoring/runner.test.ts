@@ -1697,6 +1697,23 @@ describe("a tab between two calls", () => {
     expect(seen).toEqual({ during: refused, after: refused, sent: 0, ended: [true, true] });
   });
 
+  test("ends at once when the tab closes while it answers the end of its listening", async () => {
+    const took = await run(
+      Effect.gen(function* () {
+        const browser = yield* makePage;
+        const begun = yield* seated(browser.tab, { root: place() }, ({ runner }) =>
+          Effect.gen(function* () {
+            yield* runner();
+            browser.replies.set("Target.setAutoAttach s", Effect.andThen(browser.publish([event("Target.detachedFromTarget", { sessionId: tab.session })]), Effect.never));
+            return performance.now();
+          }),
+        );
+        return performance.now() - begun;
+      }),
+    );
+    expect(took).toBeLessThan(4900);
+  });
+
   test("a wait whose listening ends is answered at once, as a page that is not settled", async () => {
     const seen = await run(
       Effect.gen(function* () {
