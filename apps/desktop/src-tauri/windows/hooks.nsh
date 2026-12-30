@@ -376,7 +376,7 @@ FunctionEnd
       StrCpy $WasRegistered 1
       DeleteRegKey HKCU "${NATIVE_HOST}"
     ${EndIf}
-    !insertmacro END_PROGRAMS "ownmcp-desktop|ownmcp-engine|ownmcp-stdio|ownmcp-native-host|ownmcp"
+    !insertmacro END_PROGRAMS "ownmcp-desktop|ownmcp-engine|ownmcp-stdio|ownmcp"
     !insertmacro REMOVE_OLD_FILES
     RMDir /r "$INSTDIR\ownmcp-new"
     !insertmacro REMOVE_PUT_BACKS
