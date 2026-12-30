@@ -7,7 +7,7 @@ import { opensAtSite, Paused, patternsOf, type SignInPage, Unread } from "./paus
 import { type Layout, type ProcessTable, reasonOf, removed, signInLayout, signInLayouts } from "./profile.ts";
 import { processTable } from "./processes.ts";
 import { type Answer, SignInEnded, signInRules, unjudged } from "./sign-in-rules.ts";
-import { type Generation, generation, type Options } from "./supervisor.ts";
+import { type Generation, generation, type Options, skipBlankPasswordSignIn } from "./supervisor.ts";
 
 export type { SignInPage };
 
@@ -33,14 +33,17 @@ const lastPage = {
   body: Buffer.from(`<!doctype html><html lang="en"><title>OwnMCP</title><p>You can close this window.</p></html>`).toString("base64"),
 } as const;
 
+const inFolder = (work: () => void) => Effect.try({ try: work, catch: (cause) => new SetupFailed({ setup: "the folder of the sign-in window", detail: reasonOf(cause) }) });
+
 const prepared = (layout: Layout) =>
-  Effect.try({
-    try: () => {
-      const profile = path.join(layout.profile, "Default");
-      mkdirSync(profile, { recursive: true });
+  Effect.gen(function* () {
+    const profile = path.join(layout.profile, "Default");
+    yield* inFolder(() => mkdirSync(layout.profile, { recursive: true }));
+    yield* skipBlankPasswordSignIn(layout);
+    yield* inFolder(() => {
+      mkdirSync(profile);
       writeFileSync(path.join(profile, "Preferences"), withoutPreloading);
-    },
-    catch: (cause) => new SetupFailed({ setup: "the folder of the sign-in window", detail: reasonOf(cause) }),
+    });
   });
 
 const allowedToFront = ({ pid }: Generation) => (process.platform === "win32" ? Effect.promise(async () => (await import("./windows.ts")).allowForeground(pid)) : Effect.void);
