@@ -11,7 +11,8 @@ export const changesOf = (clock?: Clock.Clock) => {
   const replace = async (recipe: CompiledRecipe, before: Effect.Effect<void> = Effect.void) =>
     run((await captured.promise).replace(integration, Effect.as(before, Option.some({ recipe, logo: fixtureLogo }))));
   const withdraw = async (...recipes: ReadonlyArray<CompiledRecipe>) => run((await captured.promise).withdraw(recipes));
-  return { follow, replace, withdraw };
+  const stopBridge = async (id: string) => run((await captured.promise).withdraw([], [id]));
+  return { follow, replace, withdraw, stopBridge };
 };
 
 const { document } = fixtureRecipe;

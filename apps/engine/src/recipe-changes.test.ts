@@ -10,8 +10,8 @@ import { savedNewTools } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureRecipe, fixtureSite, integration, mcpAt, scriptedLease } from "../test/platform-engine.ts";
 import { changesOf, described, renamed, withTool } from "../test/recipe-changes.ts";
-import { answerOf, assistantAt, closeAll, enrolmentWith, gate, grantedIn, joinedIn, startedOn, until } from "../test/registered-accounts.ts";
-import { registryFile } from "./account-registry.ts";
+import { answerOf, assistantAt, closeAll, enrolmentWith, gate, grantedIn, inRegistry, joinedIn, startedOn, until } from "../test/registered-accounts.ts";
+import { freshSelector, registryFile } from "./account-registry.ts";
 
 afterEach(closeAll);
 
@@ -97,6 +97,15 @@ describe("a write whose recipe is replaced by one that renames its limit class",
     const repeats = [resultOf(await engine.byOwner("send_message", message("hello"), "i-1")), resultOf(await engine.byOwner("send_message", message("hello"), "i-1"))];
     expect({ failed: resultOf(cut) !== undefined, before, repeats, mutations: site.mutations() }).toEqual({ failed: true, before: 0, repeats: [{ id: "c-1-m2" }, expect.objectContaining({ outcome: "committed" })], mutations: 1 });
   });
+});
+
+test("a stop of a bridge ends the connections of its accounts alone", async () => {
+  const world = await worldOf("bridge-stop");
+  const [first, second] = [freshSelector(), freshSelector()];
+  await inRegistry(world.root, (registry) => Effect.andThen(registry.enrol(first, "line", "several"), registry.enrol(second, "whatsapp", "several")));
+  const engine = await engineOn(world, fixtureSite().executor);
+  await engine.stopBridge("line");
+  expect(engine.renewals).toEqual([[first]]);
 });
 
 describe("a recipe that is withdrawn", () => {
