@@ -16,9 +16,9 @@ export type BridgeConnections = {
   readonly health: (account: string) => Effect.Effect<Health | undefined>;
 };
 
-export const BridgeConnections = Context.Reference<BridgeConnections>("ownmcp/engine/BridgeConnections", {
-  defaultValue: () => ({ connection: (account) => Effect.fail(new SessionUnavailable({ account })), busy: () => undefined, health: () => Effect.succeed(undefined) }),
-});
+export const noConnections: BridgeConnections = { connection: (account) => Effect.fail(new SessionUnavailable({ account })), busy: () => undefined, health: () => Effect.succeed(undefined) };
+
+export const BridgeConnections = Context.Reference<BridgeConnections>("ownmcp/engine/BridgeConnections", { defaultValue: () => noConnections });
 
 const chatEffects = { history: "read", fetchMessage: "read", getThread: "read", post: "write", edit: "write", delete: "write" } as const satisfies Partial<Record<ChatOperation, "read" | "write">>;
 
