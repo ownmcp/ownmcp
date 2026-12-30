@@ -124,10 +124,11 @@ export const DeletionContent = <Msg>(
     keeps,
     note,
     waits,
+    armed,
     onKeep,
     onOpen,
     onDelete,
-  }: { readonly label: string; readonly site: typeof Site.Type | null; readonly connected: boolean; readonly bytes: Bytes | null; readonly recordings: boolean; readonly files: FilesRead; readonly keeps: boolean; readonly note: FolderNote; readonly waits: boolean; readonly onKeep: (keeps: boolean) => NoInfer<Msg>; readonly onOpen: NoInfer<Msg>; readonly onDelete: (files: FilesChoice) => NoInfer<Msg> },
+  }: { readonly label: string; readonly site: typeof Site.Type | null; readonly connected: boolean; readonly bytes: Bytes | null; readonly recordings: boolean; readonly files: FilesRead; readonly keeps: boolean; readonly note: FolderNote; readonly waits: boolean; readonly armed: boolean; readonly onKeep: (keeps: boolean) => NoInfer<Msg>; readonly onOpen: NoInfer<Msg>; readonly onDelete: (files: FilesChoice) => NoInfer<Msg> },
 ) => {
   const form = connected ? "connected" : "removed";
   const choice = choiceFor(files, keeps);
@@ -154,7 +155,7 @@ export const DeletionContent = <Msg>(
     ),
     DialogFooter(h).children(
       Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).key("cancel").children(accountCopy.cancel),
-      Button(h, { variant: "destructive", size: "sm", props: { disabled: waits || files.step === "reading", focusableWhenDisabled: true }, onPress: onDelete(choice) }).key(choice).children(copy.confirm[form]),
+      Button(h, { variant: "destructive", size: "sm", props: { disabled: waits || !armed || files.step === "reading", focusableWhenDisabled: true }, onPress: onDelete(choice) }).key(choice).children(copy.confirm[form]),
     ),
   );
 };
