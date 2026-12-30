@@ -11,24 +11,23 @@ import { makeGenerations } from "./generation.ts";
 import { BridgeConnections } from "./host.ts";
 import { Development, OwnBridges } from "./own-bridges.ts";
 import { type BridgeAccount, type BridgePool, makePool } from "./pool.ts";
+import { privateFolder } from "./private-folder.ts";
 import { memoryKeeper, SessionClosed, type SessionKeeper } from "./session.ts";
 import { type SavedSession, savedKeeper } from "./session-store.ts";
 import { Bridges, bridgeStops } from "./stops.ts";
 
 const routeBeforeSignIn = RouteId.make("linked");
 
-const nameOf = (folder: string) => Buffer.from(folder, "utf8").toString("hex");
-
 const sideBySide = <A, B, E, F>(browser: Effect.Effect<A, E>, bridge: Effect.Effect<B, F>) => Effect.all([browser, bridge], { concurrency: "unbounded", discard: true });
 
 const portOver = ({ connection, busy, health }: BridgePool): BridgeConnections => ({ connection: (account) => Effect.map(connection(account), (calls) => ({ ...calls, events: Stream.empty })), busy, health });
 
-const leaseOver = (browser: AccountLease["Service"], pool: BridgePool, isOfBridge: (account: string) => Effect.Effect<boolean>, forgetSession: (account: string) => void): AccountLease["Service"] => ({
+const leaseOver = (browser: AccountLease["Service"], pool: BridgePool, isOfBridge: (account: string) => Effect.Effect<boolean>): AccountLease["Service"] => ({
   ...browser,
   rest: (account) => sideBySide(browser.rest(account), pool.rest(account)),
   retire: (account) => sideBySide(browser.retire(account), pool.retire(account)),
   renew: (accounts, change, within) => Effect.uninterruptible(sideBySide(browser.renew(accounts, change, within), pool.renew(accounts, undefined, within))),
-  forget: (account) => Effect.flatMap(isOfBridge(account), (isBridge) => (isBridge ? Effect.tap(pool.forget(account), () => Effect.sync(() => forgetSession(account))) : browser.forget(account))),
+  forget: (account) => Effect.flatMap(isOfBridge(account), (isBridge) => (isBridge ? pool.forget(account) : browser.forget(account))),
 });
 
 const borrowFrom =
@@ -42,7 +41,12 @@ const borrowFrom =
 const withoutFormat: SessionKeeper = { ...memoryKeeper().keeper, opened: Effect.fail(new SessionClosed({ health: { state: "incompatible", symptom: "undeclared_session_format" } })) };
 
 export const layerBridgeList = (installation: string) =>
-  Layer.effect(Bridges)(Effect.map(Effect.all([OwnBridges, folderBridgesIn(installation)]), ([{ lock }, folderBridges]) => bridgeStops(lock.mappings, folderBridges.keys())));
+  Layer.effect(Bridges)(
+    Effect.gen(function* () {
+      const { lock } = yield* OwnBridges;
+      return bridgeStops(lock.mappings, (yield* Development) ? (yield* folderBridgesIn(installation)).keys() : []);
+    }),
+  );
 
 export const withBridges = <R>(installation: string, enrolment: Layer.Layer<AccountSource | Recipes | AccountLease, never, R>) =>
   Layer.fromBuild((memoMap, scope) =>
@@ -57,11 +61,11 @@ export const withBridges = <R>(installation: string, enrolment: Layer.Layer<Acco
       const ends = yield* Scope.fork(scope, "parallel");
       const enrolled = yield* Layer.buildWithMemoMap(enrolment, memoMap, yield* Scope.fork(ends, "sequential"));
       const source = Context.get(enrolled, AccountSource);
-      const signingIn = new Map<string, SessionKeeper>();
+      const signingIn = new WeakMap<object, SessionKeeper>();
 
-      const keptInMemory = (account: string) => {
-        const keeper = signingIn.get(account) ?? memoryKeeper().keeper;
-        signingIn.set(account, keeper);
+      const keptInMemory = (signIn: object) => {
+        const keeper = signingIn.get(signIn) ?? memoryKeeper().keeper;
+        signingIn.set(signIn, keeper);
         return keeper;
       };
 
@@ -79,8 +83,8 @@ export const withBridges = <R>(installation: string, enrolment: Layer.Layer<Acco
           return {
             bridge,
             route: routeBeforeSignIn,
-            folders: { directory: path.join(installation, "bridge-accounts", nameOf(folder)), assets: path.join(development ?? own, "assets") },
-            keeper: readable === undefined ? withoutFormat : connected === undefined ? keptInMemory(account) : savedKeeper({ borrow, account, formats: readable }),
+            folders: { directory: privateFolder(installation, folder), assets: path.join(development ?? own, "assets") },
+            keeper: readable === undefined ? withoutFormat : connected === undefined ? keptInMemory(known) : savedKeeper({ borrow, account, formats: readable }),
             ...(development === undefined ? {} : { development }),
           };
         });
@@ -91,7 +95,7 @@ export const withBridges = <R>(installation: string, enrolment: Layer.Layer<Acco
       );
       const isOfBridge = (account: string) => Effect.map(accountOf(account), (found) => found !== undefined);
       return enrolled.pipe(
-        Context.add(AccountLease, leaseOver(Context.get(enrolled, AccountLease), pool, isOfBridge, (account) => void signingIn.delete(account))),
+        Context.add(AccountLease, leaseOver(Context.get(enrolled, AccountLease), pool, isOfBridge)),
         Context.add(BridgeConnections, portOver(pool)),
       );
     }),
