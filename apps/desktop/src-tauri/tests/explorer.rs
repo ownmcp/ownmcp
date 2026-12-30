@@ -1,12 +1,23 @@
 #![cfg(windows)]
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::channel;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::HANDLE;
+use webview2_com::Microsoft::Web::WebView2::Win32::CreateCoreWebView2EnvironmentWithOptions;
+use webview2_com::{CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler};
+use windows::Win32::Foundation::{E_UNEXPECTED, HANDLE};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG};
+use windows::core::{HSTRING, PCWSTR};
+use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_SUSPEND_RESUME, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetShellWindow, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
@@ -50,7 +61,10 @@ impl Apps {
 impl Drop for Apps {
     fn drop(&mut self) {
         powershell(
-            "Get-CimInstance Win32_Process | Where-Object ExecutablePath -eq $env:OWNMCP_TEST_SHELL | ForEach-Object { taskkill.exe /F /T /PID $_.ProcessId } | Out-Null; exit 0",
+            "Get-CimInstance Win32_Process | Where-Object ExecutablePath -eq $env:OWNMCP_TEST_SHELL | ForEach-Object { taskkill.exe /F /T /PID $_.ProcessId } | Out-Null
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Get-Date) -lt $deadline -and (Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'ownmcp.exe', 'ownmcp-engine.exe' -or ($_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -like '*dev.ownmcp.desktop*') })) { Start-Sleep -Milliseconds 100 }
+            exit 0",
         );
     }
 }
@@ -65,11 +79,23 @@ impl Suspended {
     }
 
     fn process(pid: u32) -> Self {
-        let process = unsafe { OpenProcess(PROCESS_SUSPEND_RESUME, 0, pid) };
+        let process = unsafe { OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
         assert!(!process.is_null(), "process {pid} cannot be opened");
         let suspended = Self(unsafe { OwnedHandle::from_raw_handle(process) });
         assert_eq!(unsafe { NtSuspendProcess(suspended.0.as_raw_handle()) }, 0, "process {pid} cannot be suspended");
         suspended
+    }
+
+    fn has_ended(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) == WAIT_OBJECT_0 }
+    }
+
+    fn end(self) {
+        assert_ne!(
+            unsafe { TerminateProcess(self.0.as_raw_handle(), 1) },
+            0,
+            "the suspended process cannot be ended"
+        );
     }
 }
 
@@ -80,11 +106,15 @@ impl Drop for Suspended {
 }
 
 fn start(arguments: &[&str]) -> Child {
+    start_with_a_window_within(Duration::from_secs(60), arguments)
+}
+
+fn start_with_a_window_within(limit: Duration, arguments: &[&str]) -> Child {
     Command::new(SHELL)
         .args(arguments)
+        .env("OWNMCP_TEST_WINDOW_WITHIN_MS", limit.as_millis().to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
         .spawn()
         .expect("the app starts")
 }
@@ -134,6 +164,15 @@ fn the_app_that_an_assistant_starts_runs_by_itself_and_alone_when_explorer_does_
     drop(apps);
 }
 
+fn wait_for_the_engine_of(app: &mut Child) {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !has_an_engine(app.id()) {
+        assert_eq!(app.try_wait().expect("the app can be awaited"), None, "the app ended without an engine");
+        assert!(Instant::now() < deadline, "the app started no engine");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn wait_until(what: &str, holds: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(90);
     while !holds() {
@@ -151,8 +190,8 @@ fn message_box() -> windows_sys::Win32::Foundation::HWND {
 fn a_start_that_the_running_app_does_not_answer_shows_one_message_box_and_a_background_start_shows_none() {
     let _one = one_app();
     let apps = Apps;
-    let first = start(&["--background"]);
-    wait_until("the engine of the first app", || has_an_engine(first.id()));
+    let mut first = start(&["--background"]);
+    wait_for_the_engine_of(&mut first);
     let hanging = Suspended::process(first.id());
     let code = |arguments: &[&str]| start(arguments).wait().expect("the start can be awaited").code();
 
@@ -172,4 +211,287 @@ fn a_start_that_the_running_app_does_not_answer_shows_one_message_box_and_a_back
     wait_until("the end of the message box", || Apps::arguments() == ["--background"]);
     drop(hanging);
     drop(apps);
+}
+
+fn children_of(parent: u32) -> Vec<(u32, String)> {
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: u32::try_from(size_of::<PROCESSENTRY32W>()).expect("the size of an entry"),
+        ..Default::default()
+    };
+    let mut found = Vec::new();
+    let mut more = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) } != 0;
+    while more {
+        if entry.th32ParentProcessID == parent {
+            let name = String::from_utf16_lossy(&entry.szExeFile);
+            found.push((entry.th32ProcessID, name.split('\0').next().unwrap_or_default().to_owned()));
+        }
+        more = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) } != 0;
+    }
+    found
+}
+
+fn child_of(parent: u32, program: &str) -> Option<u32> {
+    children_of(parent).into_iter().find_map(|(pid, name)| (name == program).then_some(pid))
+}
+
+fn browser_of(app: u32) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        if let Some(browser) = child_of(app, "msedgewebview2.exe") {
+            return browser;
+        }
+        assert!(Instant::now() < deadline, "the app {app} started no browser");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn profile_lock() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("the local data folder")).join("dev.ownmcp.desktop/EBWebView/lockfile")
+}
+
+fn start_whose_browser_holds_the_profile_and_hangs(limit: Duration) -> (Child, Suspended) {
+    wait_until("the end of the browsers before", || !profile_lock().exists());
+    let app = start_with_a_window_within(limit, &["--background"]);
+    let deadline = Instant::now() + limit;
+    while !profile_lock().exists() {
+        assert!(Instant::now() < deadline, "the browser takes no profile");
+    }
+    let browser = Suspended::process(browser_of(app.id()));
+    (app, browser)
+}
+
+fn engines() -> String {
+    powershell("@(Get-Process ownmcp-engine -ErrorAction SilentlyContinue).Count")
+}
+
+fn starts_again_after_its_browser_ends(limit: Duration, wait: Duration) -> bool {
+    let mut app = start_with_a_window_within(limit, &["--background"]);
+    let browser = browser_of(app.id());
+    std::thread::sleep(wait);
+    Suspended::process(browser).end();
+    let deadline = Instant::now() + limit * 2;
+    loop {
+        assert!(Instant::now() < deadline, "the start waits without a browser past its limit of {limit:?}");
+        if let Some(status) = app.try_wait().expect("the start can be awaited") {
+            assert!(matches!(status.code(), Some(0 | 1)), "the start ended with {status}");
+            return status.success();
+        }
+        if has_an_engine(app.id()) {
+            app.kill().expect("the app ends");
+            app.wait().expect("the app can be awaited");
+            wait_until("the end of the engine", || engines() == "0");
+            return false;
+        }
+    }
+}
+
+#[test]
+fn a_start_whose_browser_ends_before_the_window_opens_starts_again_with_its_arguments() {
+    let _one = one_app();
+    let apps = Apps;
+    let limit = Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let mut waits = (100..400).step_by(25).map(Duration::from_millis).cycle();
+    while !waits.next().is_some_and(|wait| starts_again_after_its_browser_ends(limit, wait)) {
+        assert!(Instant::now() < deadline, "no start waited for a browser that had ended");
+    }
+    wait_until("the engine of the new start", || engines() == "1");
+    std::thread::sleep(limit + Duration::from_secs(5));
+    assert_eq!((engines(), Apps::arguments()), ("1".to_owned(), vec!["--background".to_owned()]));
+    drop(apps);
+}
+
+#[test]
+fn a_browser_that_never_answers_stops_the_start_after_one_new_try_and_the_next_start_opens() {
+    let _one = one_app();
+    let apps = Apps;
+    let limit = Duration::from_secs(8);
+    let mut earlier = start(&["--background"]);
+    wait_for_the_engine_of(&mut earlier);
+    let old = browser_of(earlier.id());
+    let browser = Suspended::process(old);
+    earlier.kill().expect("the earlier app ends");
+    earlier.wait().expect("the earlier app can be awaited");
+    wait_until("the end of the earlier engine", || engines() == "0");
+
+    let code = |arguments: &[&str]| start_with_a_window_within(limit, arguments).wait().expect("the start can be awaited").code();
+    assert_eq!(code(&["--background"]), Some(0));
+    wait_until("the end of the start in the background", || Apps::arguments().is_empty());
+    assert!(message_box().is_null(), "the start in the background shows a message box");
+
+    assert_eq!(code(&["ownmcp://settings"]), Some(0));
+    wait_until("the message box", || !message_box().is_null());
+    std::thread::sleep(limit * 2);
+    assert_eq!((engines(), Apps::arguments()), ("0".to_owned(), vec!["--tell-no-answer".to_owned()]));
+    assert_eq!(powershell(&format!("@(Get-Process -Id {old} -ErrorAction SilentlyContinue).Count")), "1");
+
+    drop(browser);
+    let mut next = start(&["--background"]);
+    wait_for_the_engine_of(&mut next);
+    next.kill().expect("the next app ends");
+    next.wait().expect("the next app can be awaited");
+    drop(apps);
+}
+
+#[test]
+fn a_slow_start_whose_window_opens_within_the_limit_runs_on() {
+    let _one = one_app();
+    let apps = Apps;
+    let limit = Duration::from_secs(20);
+    let began = Instant::now();
+    let mut slow = start_with_a_window_within(limit, &["--background"]);
+    let browser = Suspended::process(browser_of(slow.id()));
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(!has_an_engine(slow.id()), "the window opened without its browser");
+    drop(browser);
+    wait_for_the_engine_of(&mut slow);
+    std::thread::sleep((limit + Duration::from_secs(5)).saturating_sub(began.elapsed()));
+    assert_eq!(slow.try_wait().expect("the start can be awaited"), None);
+    assert_eq!((engines(), Apps::arguments()), ("1".to_owned(), vec!["--background".to_owned()]));
+    drop(apps);
+}
+
+const OTHER_PROFILE: &str = "OWNMCP_TEST_OTHER_PROFILE";
+
+struct OtherProgram {
+    program: Child,
+    _folder: tempfile::TempDir,
+}
+
+impl OtherProgram {
+    fn open() -> Self {
+        let folder = tempfile::tempdir().expect("a folder");
+        let copy = folder.path().join("other-program.exe");
+        std::fs::copy(std::env::current_exe().expect("the test program"), &copy).expect("a copy of the test program");
+        let program = Command::new(copy)
+            .args(["--exact", "another_program_with_a_web_view", "--ignored"])
+            .env(OTHER_PROFILE, folder.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("the other program starts");
+        wait_until("the web view of the other program", || folder.path().join("opened").exists());
+        Self { program, _folder: folder }
+    }
+
+    fn browsers(&self) -> Vec<(u32, String)> {
+        let browser = browser_of(self.program.id());
+        let mut browsers = children_of(browser);
+        browsers.push((browser, "msedgewebview2.exe".to_owned()));
+        browsers
+    }
+}
+
+impl Drop for OtherProgram {
+    fn drop(&mut self) {
+        let _ = self.program.kill();
+        let _ = self.program.wait();
+    }
+}
+
+#[test]
+#[ignore = "another test runs it as the program of somebody else"]
+fn another_program_with_a_web_view() {
+    let folder = PathBuf::from(std::env::var_os(OTHER_PROFILE).expect("a folder"));
+    let profile = HSTRING::from(folder.join("profile").as_os_str());
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok().expect("COM");
+    let (created, environment) = channel();
+    CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
+        Box::new(move |handler| {
+            unsafe { CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &profile, None, &handler) }.map_err(webview2_com::Error::WindowsError)
+        }),
+        Box::new(move |result, environment| {
+            result?;
+            created.send(environment).map_err(|_| E_UNEXPECTED.into())
+        }),
+    )
+    .expect("an answer");
+    let environment = environment.recv().ok().flatten().expect("an environment");
+    let (created, controller) = channel();
+    CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
+        Box::new(move |handler| unsafe { environment.CreateCoreWebView2Controller(HWND_MESSAGE, &handler) }.map_err(webview2_com::Error::WindowsError)),
+        Box::new(move |result, controller| {
+            result?;
+            created.send(controller).map_err(|_| E_UNEXPECTED.into())
+        }),
+    )
+    .expect("an answer");
+    let _controller = controller.recv().ok().flatten().expect("a web view");
+    std::fs::write(folder.join("opened"), "").expect("the mark");
+    let mut message = MSG::default();
+    while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
+        unsafe { DispatchMessageW(&message) };
+    }
+}
+
+#[test]
+fn a_second_click_on_a_start_that_hangs_ends_at_once_and_its_link_opens_after_the_browser_of_that_start_ended() {
+    let _one = one_app();
+    let apps = Apps;
+    let (mut hanging, browser) = start_whose_browser_holds_the_profile_and_hangs(Duration::from_secs(25));
+    let mut other = OtherProgram::open();
+    let browsers = other.browsers();
+    let clicked = Instant::now();
+    assert_eq!(start(&["ownmcp://settings"]).wait().expect("the click can be awaited").code(), Some(0));
+    assert!(clicked.elapsed() < Duration::from_secs(5), "the click waited {:?}", clicked.elapsed());
+    assert_eq!(
+        (hanging.try_wait().expect("the start can be awaited"), Apps::arguments()),
+        (None, vec!["--background".to_owned()])
+    );
+
+    assert_eq!(hanging.wait().expect("the start can be awaited").code(), Some(0));
+    assert!(browser.has_ended(), "the browser of the start that hung still runs");
+    wait_until("the engine of the new start", || engines() == "1");
+    assert_eq!(Apps::arguments(), ["ownmcp://settings"]);
+    assert_eq!(other.program.try_wait().expect("the other program can be awaited"), None);
+    let left = other.browsers();
+    assert!(
+        browsers.iter().all(|browser| left.contains(browser)),
+        "of the browsers {browsers:?} of another program {left:?} run"
+    );
+    drop(browser);
+    drop(apps);
+}
+
+fn suspended_while_it_ends(app: &Child) -> Option<Suspended> {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while child_of(app.id(), "ownmcp.exe").is_none() {
+        assert!(Instant::now() < deadline, "the app starts no new one");
+    }
+    let process = unsafe { OpenProcess(PROCESS_SUSPEND_RESUME, 0, app.id()) };
+    if process.is_null() {
+        return None;
+    }
+    let ending = Suspended(unsafe { OwnedHandle::from_raw_handle(process) });
+    (unsafe { NtSuspendProcess(ending.0.as_raw_handle()) } == 0).then_some(ending)
+}
+
+fn an_engine_starts_within(limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        if engines() == "1" {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn a_new_start_opens_while_the_app_before_it_is_still_ending() {
+    let _one = one_app();
+    let deadline = Instant::now() + Duration::from_secs(150);
+    let mut opened = false;
+    while !opened {
+        assert!(Instant::now() < deadline, "no new start opened beside an app that was still ending");
+        let apps = Apps;
+        let (mut hanging, browser) = start_whose_browser_holds_the_profile_and_hangs(Duration::from_secs(10));
+        if let Some(ending) = suspended_while_it_ends(&hanging) {
+            opened = an_engine_starts_within(Duration::from_secs(15)) && hanging.try_wait().expect("the start can be awaited").is_none();
+            drop(ending);
+        }
+        assert_eq!(hanging.wait().expect("the start can be awaited").code(), Some(0));
+        drop(browser);
+        drop(apps);
+    }
 }
