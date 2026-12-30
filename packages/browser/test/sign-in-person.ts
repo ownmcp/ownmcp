@@ -23,6 +23,8 @@ const menuCommand = ({ letter, title }: (typeof menuEntries)[keyof typeof menuEn
   return ["xdotool", "key", letter];
 };
 
+const accepting = { once: ["Tab", "space"], always: ["shift+Tab", "space", "Tab", "Tab", "space"] } as const;
+
 export const personAt = (chrome: Generation) => {
   const call = (method: string, params: object = {}, sessionId?: string) => Effect.runPromise(chrome.call(method, params, sessionId));
 
@@ -75,6 +77,11 @@ export const personAt = (chrome: Generation) => {
 
   return {
     page,
+    opensTheProgram: async (how: keyof typeof accepting) => {
+      await Bun.sleep(1_500);
+      const child = Bun.spawn(["xdotool", "key", "--delay", "300", ...accepting[how]], { stdin: "ignore", stdout: "ignore", stderr: "inherit", timeout: 20_000 });
+      if ((await child.exited) !== 0) throw new Error("Chrome's question was not answered");
+    },
     titles: async () => (await pages()).map(({ title }) => title),
     opens: (url: string) => call("Target.createTarget", { url }),
     leaves: async () => {
