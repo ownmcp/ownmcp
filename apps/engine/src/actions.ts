@@ -68,6 +68,7 @@ const entriesIn = (profilesOf: (client: LocalDefinition) => Effect.Effect<Named,
     Effect.forEach(
       localClients.filter(({ id }) => programOf(id) === id),
       (definition) => Effect.map(profilesOf(definition), (found) => [definition.id, found] as const),
+      { concurrency: "unbounded" },
     ),
     (read) => ({
       entries: Object.fromEntries(read.map(([program, { named }]) => [program, named])) satisfies Entries,
@@ -161,6 +162,8 @@ const removalFrom = (client: string, onlyOn?: ReadonlyArray<string>) =>
     const definition = yield* definitionOf(client);
     return yield* configured(({ undo }) => undo({ client: definition, ...(onlyOn === undefined ? {} : { onlyOn }) }));
   }).pipe(Effect.catch((error) => Effect.succeed({ state: "entry_left" as const, reason: leftBecause(error) })));
+
+const union = (...names: ReadonlyArray<ReadonlyArray<string>>) => [...new Set(names.flat())];
 
 const profileGroup = (id: string, given: boolean) =>
   Effect.gen(function* () {
@@ -356,10 +359,15 @@ const handlers = {
             const program = programOf(client);
             const connecting = (ready: Effect.Effect<void, CatalogError>) =>
               Effect.gen(function* () {
-                const { entries, unread } = yield* entriesIn(configurator.profilesEverIn);
-                const back = yield* profiles.returningWith(id, program, entries, unread);
-                const { returning } = back;
-                if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo({ id, ...back }));
+                const present = yield* entriesIn(configurator.profilesIn);
+                const { returning, unread } = yield* profiles.returningWith(id, program, present.entries, present.unread);
+                if (!others && Option.exists(yield* profiles.find(id), ({ disconnected }) => disconnected === true)) {
+                  const former = yield* entriesIn(configurator.formerProfilesIn);
+                  const earlier = yield* profiles.returningWith(id, program, former.entries, former.unread);
+                  const back = union(returning, earlier.returning);
+                  const unsure = union(unread, earlier.unread).filter((other) => !back.includes(other));
+                  if (back.length + unsure.length > 0) return yield* Effect.fail(returningTo({ id, returning: back, unread: unsure }));
+                }
                 const result = yield* configurator.connect({ client: definition, profile: id, ready });
                 if (result.state === "unresolved" || result.state === "not_supported") return result;
                 return {
