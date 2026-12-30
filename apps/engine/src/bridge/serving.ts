@@ -75,7 +75,8 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
         oneAtATime.withPermit(
           Effect.gen(function* () {
             const { set = new Map<string, Uint8Array>(), remove = [], result } = merge(yield* read(reads));
-            const unread = [...set.keys(), ...remove].find((key) => !reads.includes(key));
+            const known = new Set(reads);
+            const unread = [...set.keys(), ...remove].find((key) => !known.has(key));
             if (unread !== undefined) return yield* new KeyUnread({ key: unread });
             yield* save(set, remove);
             return result;
