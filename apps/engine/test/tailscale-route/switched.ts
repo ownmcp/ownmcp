@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { Face } from "@ownmcp/contracts/device-activity";
 import { RouteShown, type RouteState } from "@ownmcp/contracts/tailscale";
 import type { Executor } from "@ownmcp/core/executor";
 import { Effect, Layer, Option, Schema } from "effect";
@@ -9,6 +10,7 @@ import { ServeHost } from "../../src/tailscale-route/serve/host.ts";
 import { type Driven, RouteDriven } from "../../src/tailscale-route/serve/switch.ts";
 import { listenersOf, scratch, until } from "../harness.ts";
 import { callAction, enrolled, enrolmentOf, type FixtureOptions, fixtureSite, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../platform-engine.ts";
+import { decodeAttempts } from "../registered-accounts.ts";
 import { closeRoutes, onEnd } from "./harness.ts";
 import { moving } from "./issuer.ts";
 import { signInOver } from "./sign-in.ts";
@@ -62,7 +64,8 @@ export const switchedAt = async ({ root = scratch("switched"), tailscale = stand
   onEnd(async () => void (await stop()));
   await daemon.announced;
   const show = async () => shownIn(await callAction(target, "tailscale show", {}));
-  const turn = async (on: boolean) => shownIn(await callAction(target, "tailscale route", { on }));
+  const turn = async (on: boolean, face?: Face) => shownIn(await callAction(target, "tailscale route", { on }, face));
+  const attempts = async () => decodeAttempts(await callAction(target, "activity device", {})).attempts;
   const reaches = async (...states: ReadonlyArray<RouteState>) => {
     for (const from = performance.now(); ; await Bun.sleep(10)) {
       const shown = await show();
@@ -83,5 +86,5 @@ export const switchedAt = async ({ root = scratch("switched"), tailscale = stand
     const shown = await reaches("ready");
     return { shown, ...(await live()) };
   };
-  return { root, target, tailscale, time, logs: daemon.logs, stop, show, turn, reaches, live, ready, action: <Name extends Parameters<typeof callAction>[1]>(name: Name, input: Parameters<typeof callAction<Name>>[2]) => callAction(target, name, input), ...signInOver(() => port) };
+  return { root, target, tailscale, time, logs: daemon.logs, stop, show, turn, attempts, reaches, live, ready, action: <Name extends Parameters<typeof callAction>[1]>(name: Name, input: Parameters<typeof callAction<Name>>[2]) => callAction(target, name, input), ...signInOver(() => port) };
 };

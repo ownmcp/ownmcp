@@ -104,8 +104,8 @@ describe("a route whose list of the sign-ins is lost", () => {
     moveAway(root);
     losses[loss].damage(root);
     const next = await switchedAt({ root, tailscale: engine.tailscale, time: engine.time });
-    const { next: step } = await next.reaches("sign_ins_unavailable", "ready");
-    expect({ isSent: JSON.stringify(step).includes("ownmcp storage check"), stores: await statesOf(next), after: await renewed(next, access) }).toEqual({ isSent: true, stores: { ...allReady, registrations: losses[loss].state }, after: anew });
+    const { command } = await next.reaches("sign_ins_unavailable", "ready");
+    expect({ command, stores: await statesOf(next), after: await renewed(next, access) }).toEqual({ command: "ownmcp storage check", stores: { ...allReady, registrations: losses[loss].state }, after: anew });
   });
 });
 

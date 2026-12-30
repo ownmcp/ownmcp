@@ -10,9 +10,7 @@ import { Schema } from 'effect';
 export const CaptiveNetwork: Schema.Literals<readonly ["unknown", "unchecked"]>;
 
 // @public (undocumented)
-export const nextSteps: {
-    readonly [S in RouteState]: string | null;
-};
+export const nextStepsOn: (system: keyof typeof deviceWords) => { readonly [S in RouteState]: string | null; };
 
 // @public (undocumented)
 export const RouteChange: Schema.Struct<{
@@ -46,6 +44,7 @@ export const RouteShown: Schema.Struct<{
     readonly on: Schema.Boolean;
     readonly state: Schema.Literals<readonly ["off", "off_unsaved", "unmeasured", "needs_app", "not_installed", "not_running", "signed_out", "needs_approval", "tagged", "incomplete", "https_off", "no_permission", "port_taken", "funnel_on", "starting", "ready", "stopping", "unreachable", "connection_unavailable", "sign_ins_pending", "sign_ins_unavailable", "withdrawal_unverified"]>;
     readonly next: Schema.optionalKey<Schema.String>;
+    readonly command: Schema.optionalKey<Schema.String>;
     readonly address: Schema.optionalKey<Schema.String>;
     readonly observation: Schema.optionalKey<Schema.Struct<{
         readonly task: Schema.Literal<"tailscale route">;
@@ -66,6 +65,11 @@ export const RouteState: Schema.Literals<readonly ["off", "off_unsaved", "unmeas
 
 // @public (undocumented)
 export type RouteState = typeof RouteState.Type;
+
+// @public (undocumented)
+export const stepCommands: {
+    readonly [S in RouteState]?: string;
+};
 
 // (No @packageDocumentation comment for this package)
 

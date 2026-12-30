@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { DataDeletion } from "./account-data.ts";
 import { StoreName } from "./errors.ts";
 import { AccountState, Principal, Registration } from "./grant.ts";
+import { RouteState } from "./tailscale.ts";
 
 export const faceHeader = "ownmcp-face";
 
@@ -109,9 +110,17 @@ export const RemovalAttempt = Schema.Struct({
   outcome: ended(Schema.Struct({ kind: Schema.Literal("removed") })),
 });
 
+export const RouteAttempt = Schema.Struct({
+  ...attemptFields,
+  action: Schema.Literal("tailscale route"),
+  target: Schema.Literal("private_network"),
+  wanted: Schema.Boolean,
+  outcome: ended(Schema.Struct({ ...returned, state: RouteState })),
+});
+
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 

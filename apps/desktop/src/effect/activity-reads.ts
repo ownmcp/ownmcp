@@ -169,6 +169,7 @@ const deviceKinds: { readonly [A in DeviceAttempt["action"]]: Kind } = {
   "capture delete": "device",
   "storage reclaim": "device",
   "storage renew": "device",
+  "tailscale route": "device",
 };
 
 const accountIn = (attempt: DeviceAttempt) => {

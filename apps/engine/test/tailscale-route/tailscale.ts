@@ -1,12 +1,13 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { nextSteps, type RouteState } from "@ownmcp/contracts/tailscale";
+import { nextStepsOn, type RouteState } from "@ownmcp/contracts/tailscale";
+import { system } from "../../src/system.ts";
 import { listenersOf, scratch } from "../harness.ts";
 import { host } from "./harness.ts";
 import { type Call, type Command, isLive, type Mappings, mappingsIn, type Mode, type Session, sessionIn } from "./stand-in-state.ts";
 import { owner } from "./sign-in.ts";
 
-export const nextOf = (state: RouteState) => nextSteps[state] ?? undefined;
+export const nextOf = (state: RouteState) => nextStepsOn(system)[state] ?? undefined;
 
 export type StatusChange = {
   readonly BackendState?: string;

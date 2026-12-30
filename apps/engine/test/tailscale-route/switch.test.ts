@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
+import type { Face } from "@ownmcp/contracts/device-activity";
+import type { RouteState } from "@ownmcp/contracts/tailscale";
 import { Effect, Option } from "effect";
 import { productHost } from "../../src/tailscale-route/serve/host.ts";
 import { listenersOf, scratch } from "../harness.ts";
@@ -100,10 +102,12 @@ describe("the switch of the private network route", () => {
       () => "switched",
       (error: unknown) => error,
     );
+    const attempts = (await engine.attempts()).map(({ action, outcome }) => [action, outcome]);
     const off = await engine.turn(false);
     const shown = { on: false, state, next: String(nextOf(state)), captive: "unchecked" as const };
-    expect({ refused, off, shown: await engine.show(), calls: engine.tailscale.calls(), listeners: await listenersLeft() }).toEqual({
+    expect({ refused, attempts, off, shown: await engine.show(), calls: engine.tailscale.calls(), listeners: await listenersLeft() }).toEqual({
       refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/on"], details: [{ origin: "core", text: expect.stringContaining(String(nextOf(state))) }] }),
+      attempts: [["tailscale route", { kind: "failed", error: "InputInvalid" }]],
       off: shown,
       shown,
       calls: [],
@@ -199,6 +203,31 @@ describe("the switch of the private network route", () => {
     const last = engine.turn(false);
     await Promise.all([starting, last]);
     expect({ during, afterOn, afterOff: [(await engine.reaches("off")).on, alive(), tailscale.calls("serve").length], mappings: await mappingsLeft(tailscale) }).toEqual({ during: 0, afterOn: ["ready", 1, 2], afterOff: [false, 0, 3], mappings: {} });
+  });
+
+  test("gives the command that a state asks for beside its next step, and takes it away with the state", async () => {
+    const engine = await switchedAt();
+    const told = async (state: RouteState) => {
+      const { next, command } = await engine.reaches(state);
+      return [next, command];
+    };
+    engine.tailscale.set({ denies: true });
+    await engine.turn(true);
+    const denied = await told("no_permission");
+    engine.tailscale.set({ denies: false });
+    engine.tailscale.background(forwarding("http://127.0.0.1:3000"));
+    await engine.turn(true);
+    const taken = await told("port_taken");
+    engine.tailscale.background({});
+    expect({ denied, taken, ready: await told("ready") }).toEqual({ denied: [nextOf("no_permission"), "sudo tailscale set --operator=$USER"], taken: [nextOf("port_taken"), "tailscale serve status"], ready: [undefined, undefined] });
+  });
+
+  test("leaves one entry in the activity of this device for each turn, with who asked for it and the state that it answered", async () => {
+    const engine = await switchedAt();
+    const answers = [await engine.turn(true, "interface"), await engine.turn(false, "command")];
+    const attempts = (await engine.attempts()).map(({ by, action, target, outcome, ...more }) => ({ by, action, target, outcome, wanted: "wanted" in more && more.wanted }));
+    const turned = (face: Face, wanted: boolean, state: RouteState | undefined) => ({ by: { kind: "owner", face }, action: "tailscale route", target: "private_network", outcome: { kind: "returned", state }, wanted }) as (typeof attempts)[number];
+    expect(attempts).toEqual([turned("command", false, answers[1]?.state), turned("interface", true, answers[0]?.state)]);
   });
 
   test("names no login, prefix, target, code or token in any answer, log line or saved file, and none of the words of tailscale", async () => {

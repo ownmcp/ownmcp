@@ -178,6 +178,8 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
       return deed("Cleared", "clear", "temporary files");
     case "storage renew":
       return deed("Started", "start", renewals[attempt.target]);
+    case "tailscale route":
+      return switched(attempt.wanted, quoted("Tailscale HTTPS"));
   }
 };
 
