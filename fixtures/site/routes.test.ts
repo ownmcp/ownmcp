@@ -82,6 +82,25 @@ describe("fixture site routes", () => {
     expect(await fixture.run(fixture.site.count("limited"))).toEqual({ requests: 4, effects: 0, misdirected: 0 });
   });
 
+  test("holds a stalled answer before or after its beginning until its release, on both origins and by its name", async () => {
+    const { origin, secondOrigin, stall } = fixture.site;
+    const [begun, whole, other] = await Promise.all([stall("begun"), stall("whole"), stall("other")].map(fixture.run));
+    const page = await fetch(`${secondOrigin}/stalled/begun?as=page&begun`);
+    const reader = page.body?.pipeThrough(new TextDecoderStream()).getReader();
+    const first = await reader?.read();
+    let isAnswered = false;
+    const answer = fetch(`${origin}/stalled/whole`).then((response) => {
+      isAnswered = true;
+      return response.text();
+    });
+    await fixture.run(whole!.reached);
+    await fixture.run(other!.release);
+    expect([page.headers.get("content-type"), first?.value?.includes("Begun"), isAnswered, await (await fetch(`${origin}/stalled/other`)).text()]).toEqual(["text/html; charset=utf-8", true, false, "begunended"]);
+    await fixture.run(whole!.release);
+    await fixture.run(begun!.release);
+    expect([await answer, (await reader?.read())?.value]).toEqual(["begunended", "<p>Ended</p></body></html>"]);
+  });
+
   test("redirects with 302, 307 and a chain to the second origin", async () => {
     const { origin, secondOrigin } = fixture.site;
 
