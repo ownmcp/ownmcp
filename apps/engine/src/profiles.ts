@@ -564,14 +564,26 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
                   yield* still;
                   const before = yield* SubscriptionRef.get(held);
                   const closed = !isOpen(before, id);
-                  let done = false;
+                  let [done, saved] = [false, false];
                   const opening = Effect.suspend(() => {
                     if (done) return Effect.void;
                     if (closed) onTrial.add(id);
                     return Effect.tap(open(id, program), () => Effect.sync(() => void (done = true)));
                   });
                   const ready = oneEnding.withPermit(Effect.andThen(still, opening));
-                  const kept = Effect.suspend(() => (onTrial.delete(id) ? commit((state) => Effect.succeed([undefined, { ...state }] as const)) : Effect.void));
+                  const kept = Effect.suspend(() =>
+                    onTrial.has(id)
+                      ? Effect.uninterruptible(
+                          SubscriptionRef.modifyEffect(held, (state) =>
+                            Effect.map(save(state), () => {
+                              onTrial.delete(id);
+                              saved = true;
+                              return [undefined, state] as const;
+                            }),
+                          ),
+                        )
+                      : Effect.void,
+                  );
                   const returned = (state: Held) => returnedTo(before, state, id, program);
                   const wayBack = Effect.flatMap(SubscriptionRef.get(held), (opened) =>
                     commit((state) => Effect.succeed([undefined, returned(state)] as const)).pipe(
@@ -579,7 +591,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
                       Effect.andThen(closed ? dropped(unionOf([program], holdersOf(opened, [id])), [id]) : Effect.void),
                     ),
                   );
-                  const undone = Effect.suspend(() => (done ? oneEnding.withPermit(Effect.uninterruptible(wayBack)) : Effect.void)).pipe(Effect.andThen(Effect.sync(() => void onTrial.delete(id))));
+                  const undone = Effect.suspend(() => (done && !saved ? oneEnding.withPermit(Effect.uninterruptible(wayBack)) : Effect.void)).pipe(Effect.andThen(Effect.sync(() => void onTrial.delete(id))));
                   return yield* Effect.onError(Effect.tap(work(ready), (result) => (connected(result) ? kept : undone)), () => undone);
                 }),
               ),
