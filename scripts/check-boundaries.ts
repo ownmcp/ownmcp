@@ -43,6 +43,7 @@ type Violation =
   | { readonly kind: "licence-unknown"; readonly unit: string }
   | { readonly kind: "spdx-missing"; readonly unit: string }
   | { readonly kind: "spdx-mismatch"; readonly unit: string; readonly declared: string; readonly licence: SpdxId }
+  | { readonly kind: "test-script-missing"; readonly unit: string }
   | { readonly kind: "listing-mismatch"; readonly unit: string; readonly listed: string | undefined; readonly licence: SpdxId | undefined }
   | { readonly kind: "listing-duplicate"; readonly unit: string }
   | { readonly kind: "executing-import"; readonly file: string; readonly specifier: string; readonly target: string }
@@ -146,6 +147,8 @@ type Manifest = {
   readonly license: string | undefined;
   readonly dependencies: readonly string[];
   readonly importTargets: readonly string[];
+  readonly workspaces: readonly string[];
+  readonly testScript: string | undefined;
 };
 
 type Reports = { readonly directory: string; readonly write: boolean };
@@ -201,14 +204,16 @@ const readIfPresent = async (file: string) => {
   return (await handle.exists()) ? handle.text() : undefined;
 };
 
+const entriesOf = (value: unknown) => new Map<string, unknown>(typeof value === "object" && value !== null ? Object.entries(value) : []);
+
 const leavesOf = (value: unknown): string[] =>
   typeof value === "string" ? [value] : typeof value === "object" && value !== null ? Object.values(value).flatMap(leavesOf) : [];
 
 const parseManifest = (text: string): Manifest => {
   const json: unknown = JSON.parse(text);
-  const fields = new Map<string, unknown>(typeof json === "object" && json !== null ? Object.entries(json) : []);
-  const stringField = (key: string) => {
-    const value = fields.get(key);
+  const fields = entriesOf(json);
+  const stringField = (key: string, from = fields) => {
+    const value = from.get(key);
     return typeof value === "string" ? value : undefined;
   };
   const keysOf = (key: string) => {
@@ -220,6 +225,8 @@ const parseManifest = (text: string): Manifest => {
     license: stringField("license"),
     dependencies: dependencyFields.flatMap(keysOf),
     importTargets: leavesOf(fields.get("imports")),
+    workspaces: leavesOf(fields.get("workspaces")),
+    testScript: stringField("test", entriesOf(fields.get("scripts"))),
   };
 };
 
@@ -592,14 +599,20 @@ export const checkBoundaries = async (repository: string, options: Options = {})
   const patchFiles = new Set(Object.values(line.patches).map((patch) => patch.file));
   const files = (await listFiles(root, timeoutMs)).filter((file) => !patchFiles.has(file));
   const units = [...new Set(files.flatMap((file) => unitOf(path.posix.dirname(file)) ?? []))].sort();
+  const workspaceGlobs = parseManifest(await Bun.file(path.join(root, "package.json")).text()).workspaces.map((pattern) => new Bun.Glob(path.posix.join(pattern, "package.json")));
+  const isWorkspace = (file: string) => workspaceGlobs.some((glob) => glob.match(file));
   const manifestFiles = files.filter((file) => {
     const unit = unitOf(path.posix.dirname(file));
-    return path.posix.basename(file) === "package.json" && unit !== undefined && (authorFacing.has(unit) || file === `${unit}/package.json`);
+    return path.posix.basename(file) === "package.json" && unit !== undefined && (authorFacing.has(unit) || file === `${unit}/package.json` || isWorkspace(file));
   });
   const manifests = new Map<string, Manifest>();
   for (const file of manifestFiles) manifests.set(file, parseManifest(await Bun.file(path.join(root, file)).text()));
   const packageManifest = (unit: string) => manifests.get(`${unit}/package.json`);
   const violations: Violation[] = [];
+
+  for (const [file, { testScript }] of manifests) {
+    if (isWorkspace(file) && !testScript) violations.push({ kind: "test-script-missing", unit: path.posix.dirname(file) });
+  }
 
   const licences = new Map<string, SpdxId>();
   for (const unit of units) {
@@ -727,8 +740,6 @@ type LockEntry = { readonly id: string; readonly edges: ReadonlyMap<string, Edge
 type Lock = { readonly workspaces: ReadonlyMap<string, LockEntry>; readonly packages: ReadonlyMap<string, LockEntry>; readonly patched: ReadonlyMap<string, unknown> };
 
 const runtimeFields = ["dependencies", "optionalDependencies", "peerDependencies"] as const;
-
-const entriesOf = (value: unknown) => new Map<string, unknown>(typeof value === "object" && value !== null ? Object.entries(value) : []);
 
 const edgesOf = (meta: unknown) => {
   const fields = entriesOf(meta);
@@ -990,6 +1001,8 @@ export const describeViolation = (violation: Violation): string => {
       return `${violation.unit}: package.json names no SPDX id in "license"`;
     case "spdx-mismatch":
       return `${violation.unit}: package.json names ${violation.declared}, LICENSE holds ${violation.licence}`;
+    case "test-script-missing":
+      return `${violation.unit}: package.json has no "test" script, so bun run test <file> in this folder runs the system command test and no test file. Add "test": "bun test --timeout 60000" to its scripts.`;
     case "listing-mismatch":
       return `LICENSE.md lists ${violation.unit}/ as ${violation.listed ?? "nothing"}, its LICENSE holds ${violation.licence ?? "nothing"}`;
     case "listing-duplicate":
