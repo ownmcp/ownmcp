@@ -113,7 +113,9 @@ mod system {
 
     pub fn open_over(bus: Builder, folder: &Path, until: Instant) -> bool {
         let left = until.saturating_duration_since(Instant::now());
-        bus.method_timeout(left).build().and_then(|bus| show(&bus, folder)).is_ok()
+        bus.method_timeout(left)
+            .build()
+            .is_ok_and(|bus| Instant::now() < until && show(&bus, folder).is_ok())
     }
 
     fn show(bus: &Connection, folder: &Path) -> zbus::Result<()> {
@@ -344,7 +346,7 @@ mod tests {
         enters.recv_timeout(SOON).expect("the file manager gets the first folder");
         assert_eq!(outcome(&folders, &quick), Outcome::Opened);
         assert_eq!(first.recv_timeout(SOON), Ok(Outcome::Failed));
-        assert!(started.elapsed() >= LIMIT);
+        assert!((LIMIT..SOON / 2).contains(&started.elapsed()));
         drop(release);
     }
 
