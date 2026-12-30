@@ -175,18 +175,27 @@ export const tracked = (pid: number) => {
 export const startDaemon = async (engine: string, env: Environment, cwd?: string) => {
   const child = Bun.spawn([engine, "daemon"], { env, ...(cwd === undefined ? {} : { cwd }), stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   tracked(child.pid);
-  const logged = child.stderr.pipeThrough(new TextDecoderStream()).getReader();
-  let log = "";
-  const listening = async () => {
-    while (!log.includes("listening on ")) {
-      const read = await logged.read();
-      if (read.done) throw new Error(`The spawned daemon ended before it listened: ${log}`);
-      log += read.value;
+  const listening = Promise.withResolvers<void>();
+  let stopping = false;
+  const untilEnd = async () => {
+    let log = "";
+    for await (const part of child.stderr.pipeThrough(new TextDecoderStream())) {
+      log += part;
+      if (log.includes("listening on ")) listening.resolve();
     }
+    const exitCode = await child.exited;
+    const ending = `The spawned daemon ended with exit ${exitCode}. Its log: ${log}`;
+    if (!stopping) console.log(ending);
+    listening.reject(new Error(ending));
+    return { exitCode, log };
   };
-  await within(listening(), 10_000, "The spawned daemon's listening line");
-  await until(() => answering(engine, env), 10_000, "The daemon's answer");
-  return { pid: child.pid, stop: () => stopPid(child.pid) };
+  const ended = untilEnd();
+  await within(listening.promise, 10_000, "The spawned daemon's listening line");
+  const stop = () => {
+    stopping = true;
+    return stopPid(child.pid);
+  };
+  return { pid: child.pid, ended, stop };
 };
 
 export type Listing = {
