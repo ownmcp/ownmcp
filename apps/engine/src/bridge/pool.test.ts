@@ -3,14 +3,20 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { DateTime, Duration, Effect, Fiber } from "effect";
+import { DateTime, Duration, Effect, Fiber, type Schema } from "effect";
 import { pooled } from "../../test/bridge/pooled.ts";
+import { bridge, registryOf } from "../../test/bridge/library.ts";
 import { isAlive, settled } from "../../test/bridge/worker.ts";
 import { scratch } from "../../test/harness.ts";
+import { fileFence } from "../fence-file.ts";
+import { bridges } from "./bridges.ts";
+import { isAdmitted } from "./admitted.ts";
+import { fetchLibrary } from "./intake.ts";
 import type { BridgeAccount, PoolOptions } from "./pool.ts";
 import type { BridgeCalls, Health } from "./remote.ts";
+import { bridgeStops } from "./stops.ts";
 
-const read = (name: string, input: string | number = 1) => ({ operations }: BridgeCalls) => {
+const read = (name: string, input: Schema.Json = 1) => ({ operations }: BridgeCalls) => {
   const own = operations?.[name];
   return own?.effect === "read" ? own.run(input) : Effect.die(new Error(`no read ${name}`));
 };
@@ -65,7 +71,7 @@ describe("the worker of an account", () => {
 
 describe("a bridge that may not run", () => {
   const cases: readonly (readonly [string, Partial<PoolOptions>, (account: BridgeAccount) => BridgeAccount, Health["state"]])[] = [
-    ["outside of the admitted ones", { admits: () => false }, (account) => account, "incompatible"],
+    ["outside of the fixed list", { admits: isAdmitted }, (account) => account, "incompatible"],
     ["with a changed library", {}, (account) => ({ ...account, bridge: "other" }), "incompatible"],
     ["from a folder without the switch", {}, (account) => ({ ...account, development: "/nowhere" }), "incompatible"],
     ["that is withdrawn", { isStopped: () => true }, (account) => account, "disconnected"],
@@ -75,11 +81,110 @@ describe("a bridge that may not run", () => {
     expect({ next: await failureOf(use("a", read("echo"))), pids: pids(), health: await healthOf("a") }).toEqual({ next: "SessionUnavailable", pids: [], health: { state, isDue: false } });
   }, 30_000);
 
+  test("is in no list of the engine", () => {
+    expect(Object.keys(bridges).filter((id) => !isAdmitted(id))).toEqual([]);
+  });
+
   test("from a folder runs with the switch", async () => {
     const folder = scratch("folder-bridge");
     writeFileSync(path.join(folder, "bridge.ts"), `import { probeBridge } from ${JSON.stringify(path.join(import.meta.dir, "../../test/bridge/probe-bridge.ts"))};\nexport default probeBridge("");\n`);
     const { use } = await pooled({ isDevelopment: true }, (account) => ({ ...account, development: folder }));
     expect(await Effect.runPromise(use("a", read("echo", 7)))).toBe(7);
+  }, 30_000);
+});
+
+describe("the library of a running worker", () => {
+  test("is checked once for a start and five calls", async () => {
+    const { pool, use, place, healthOf } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const [tree] = await Effect.runPromise(place.worker.library.generations.trees(bridge));
+    writeFileSync(path.join(tree?.folder ?? "", "node_modules", "app", "index.js"), "changed");
+    const answers = [];
+    for (const number of [1, 2, 3, 4, 5]) answers.push(await Effect.runPromise(use("a", read("echo", number))));
+    await Effect.runPromise(pool.retire("a"));
+    expect({ answers, next: await failureOf(use("a", read("echo"))), health: await healthOf("a") }).toEqual({ answers: [1, 2, 3, 4, 5], next: "SessionUnavailable", health: { state: "incompatible", isDue: false } });
+  }, 30_000);
+
+  test("stays when a new tree is published, and the next start takes the new one", async () => {
+    const { pool, use, place, starts } = await pooled();
+    const { library } = place.worker;
+    const held = async () => (await Effect.runPromise(library.generations.trees(bridge))).map(({ state, leases }) => `${state} ${leases}`).toSorted();
+    await Effect.runPromise(use("a", read("echo")));
+    const { registry, stop } = registryOf(place.release.archives);
+    await Effect.runPromise(fetchLibrary({ ...library, registry }, bridge));
+    await stop();
+    const during = { answer: await Effect.runPromise(use("a", read("echo", 2))), starts: starts("a"), trees: await held() };
+    await Effect.runPromise(pool.renew(["a"]));
+    expect({ during, next: await Effect.runPromise(use("a", read("echo", 3))), trees: await held() }).toEqual({ during: { answer: 2, starts: 1, trees: ["selected 0", "unselected 1"] }, next: 3, trees: ["selected 1", "unselected 0"] });
+  }, 30_000);
+});
+
+describe("a private folder that another process holds", () => {
+  test("starts no bridge until it is free", async () => {
+    const { use, directoryOf, starts, healthOf } = await pooled({ limits: { lockMillis: 100 }, restartMillis: 300 });
+    const during = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* fileFence(path.join(directoryOf("a"), "writer.lock"));
+          return yield* Effect.promise(async () => ({ next: await failureOf(use("a", read("echo"))), starts: starts("a"), health: await healthOf("a") }));
+        }),
+      ),
+    );
+    await settled(() => starts("a") === 1);
+    expect({ during, later: await Effect.runPromise(use("a", read("echo", 1))), starts: starts("a") }).toEqual({ during: { next: "SessionUnavailable", starts: 0, health: { state: "disconnected", isDue: true } }, later: 1, starts: 1 });
+  }, 30_000);
+});
+
+describe("the withdrawal of a running bridge", () => {
+  const withdrawable = async () => {
+    const stops = bridgeStops([]);
+    return { stops, ...(await pooled({ isStopped: stops.isStopped })) };
+  };
+
+  test("sends nothing from the moment of the stop, before its worker has ended", async () => {
+    const { stops, use, notes, pids } = await withdrawable();
+    await Effect.runPromise(use("a", read("echo")));
+    stops.set([bridge]);
+    expect({ next: await failureOf(use("a", post("late"))), sent: notes().filter((note) => note.startsWith("sent")), alive: pids().filter(isAlive).length }).toEqual({ next: "SessionUnavailable", sent: [], alive: 1 });
+  }, 30_000);
+
+  test("answers a call that left before, ends the worker, and runs again once the stop is gone", async () => {
+    const { stops, pool, use, notes, pids, starts } = await withdrawable();
+    const program = Effect.gen(function* () {
+      yield* use("a", read("echo"));
+      const slow = yield* Effect.forkChild(use("a", read("slow", 5)), { startImmediately: true });
+      yield* Effect.sleep(Duration.millis(100));
+      yield* pool.renew(["a"], () => stops.set([bridge]));
+      return yield* Fiber.join(slow);
+    });
+    const before = await Effect.runPromise(program);
+    const during = { next: await failureOf(use("a", post("late"))), alive: pids().filter(isAlive), starts: starts("a"), sent: notes().filter((note) => note.startsWith("sent")) };
+    stops.set([]);
+    expect({ before, during, back: await Effect.runPromise(use("a", read("echo", 6))), starts: starts("a") }).toEqual({ before: 5, during: { next: "SessionUnavailable", alive: [], starts: 1, sent: [] }, back: 6, starts: 2 });
+  }, 30_000);
+});
+
+describe("the log of a worker", () => {
+  const canary = "canary-of-a-message";
+
+  test("names its start and its end, and no message, key, exception or account folder", async () => {
+    const { pool, use, starts, logs } = await pooled();
+    await Effect.runPromise(use("a", post(canary)));
+    await Effect.runPromise(use("a", read("add", { key: canary, add: canary })));
+    await Effect.runPromise(use("a", read("flood", { events: 1, bytes: 1 })));
+    await failureOf(use("a", read("throws")));
+    await failureOf(use("a", read("exit")));
+    await settled(() => starts("a") === 2 && logs.length === 5);
+    await Effect.runPromise(pool.retire("a"));
+    expect(logs).toEqual(["started", "is ready", "ended: exited", "started", "is ready", "ended: ended"].map((fact) => `bridge worker of account a ${fact}`));
+  }, 30_000);
+
+  test("names why no process started", async () => {
+    const { use, logs, place } = await pooled();
+    const [tree] = await Effect.runPromise(place.worker.library.generations.trees(bridge));
+    writeFileSync(path.join(tree?.folder ?? "", "node_modules", "app", "index.js"), canary);
+    await failureOf(use("a", read("echo")));
+    expect(logs).toEqual(["bridge worker of account a did not start: changed file"]);
   }, 30_000);
 });
 

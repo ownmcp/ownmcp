@@ -5,6 +5,7 @@ import { type Cooldown, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Result, Scope } from "effect";
 import { FolderKept } from "../dispatch.ts";
 import { leaveWithin } from "../running-calls.ts";
+import { isAdmitted } from "./admitted.ts";
 import { limits as standard } from "./limits.ts";
 import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
 import type { SessionKeeper } from "./session.ts";
@@ -15,14 +16,14 @@ export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; 
 
 export type PoolOptions = Pick<WorkerOptions, "library" | "workingFolders" | "program" | "limits"> & {
   readonly accountOf: (account: string) => Effect.Effect<BridgeAccount | undefined>;
-  readonly admits: (bridge: string) => boolean;
+  readonly admits?: (bridge: string) => boolean;
   readonly isStopped?: (bridge: string) => boolean;
   readonly isDevelopment?: boolean;
   readonly takes?: (binding: Binding, news: BridgeNews) => Effect.Effect<void>;
   readonly restartMillis?: number;
 };
 
-type Slot = { readonly scope: Scope.Closeable; readonly ready: Deferred.Deferred<RunningWorker, SessionUnavailable>; readonly quiet: Latch.Latch; calls: number; worker: RunningWorker | undefined; life: Fiber.Fiber<void> | undefined; isEnding: boolean };
+type Slot = { bridge: string | undefined; readonly scope: Scope.Closeable; readonly ready: Deferred.Deferred<RunningWorker, SessionUnavailable>; readonly quiet: Latch.Latch; calls: number; worker: RunningWorker | undefined; life: Fiber.Fiber<void> | undefined; isEnding: boolean };
 
 type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Latch.Latch | undefined; restart: Fiber.Fiber<void> | undefined };
 
@@ -35,7 +36,7 @@ const verdictOf = (end: WorkerEnd): Verdict => {
 
 const stateOf = (state: Health["state"], until?: number): Health => ({ _tag: "Health", state, ...(until === undefined ? {} : { until: DateTime.makeUnsafe(until) }) });
 
-export const makePool = ({ accountOf, admits, isStopped = () => false, isDevelopment = false, takes = () => Effect.void, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
+export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => false, isDevelopment = false, takes = () => Effect.void, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
   Effect.gen(function* () {
     const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
     const accounts = new Map<string, Held>();
@@ -85,6 +86,7 @@ export const makePool = ({ accountOf, admits, isStopped = () => false, isDevelop
         const plan = yield* accountOf(account);
         if (plan === undefined) return "disconnected";
         const { bridge: id, folders, keeper, site, development } = plan;
+        slot.bridge = id;
         if (development === undefined ? !admits(id) : !isDevelopment) return "incompatible";
         if (isStopped(id)) return "disconnected";
         const now = yield* Clock.currentTimeMillis;
@@ -111,7 +113,7 @@ export const makePool = ({ accountOf, admits, isStopped = () => false, isDevelop
         const now = yield* Clock.currentTimeMillis;
         if (held.slot !== undefined) return held.slot;
         if (isStopping || recent(held, now).length >= standard.startsAtOnce) return yield* unavailable(account);
-        const slot: Slot = { scope: Scope.forkUnsafe(lifetime), ready: Deferred.makeUnsafe(), quiet: Latch.makeUnsafe(true), calls: 0, worker: undefined, life: undefined, isEnding: false };
+        const slot: Slot = { bridge: undefined, scope: Scope.forkUnsafe(lifetime), ready: Deferred.makeUnsafe(), quiet: Latch.makeUnsafe(true), calls: 0, worker: undefined, life: undefined, isEnding: false };
         held.slot = slot;
         slot.life = yield* Effect.forkIn(Effect.flatMap(running(account, held, slot), (verdict) => Effect.andThen(ended(account, held, slot, verdict), Scope.close(slot.scope, Exit.void))), lifetime);
         return slot;
@@ -130,6 +132,7 @@ export const makePool = ({ accountOf, admits, isStopped = () => false, isDevelop
         const worker = yield* Effect.exit(Deferred.await(slot.ready));
         if (slot.isEnding && !isStopping) return yield* entered(account);
         const { connection } = yield* worker;
+        if (slot.bridge !== undefined && isStopped(slot.bridge)) return yield* unavailable(account);
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             slot.calls += 1;
