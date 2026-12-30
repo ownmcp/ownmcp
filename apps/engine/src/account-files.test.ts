@@ -317,6 +317,30 @@ describe("the answer of account delete", () => {
     expect({ answer, deletion, gone: await isGone(world, account), left: existsSync(folder) }).toEqual({ answer: { account, state: "deleting", classes: [...erasedClasses(...every), { name: "file", result: "held", cause: "fileError" }], files: held, kept: false }, deletion: held, gone: true, left: false });
   });
 
+  test("leaves one entry in the activity for a deletion that is sent again, before and after a restart, and one for each call that is refused or changes the choice", async () => {
+    const { root, account, other, away, folder } = await accountsAt("files-activity", { saved: own });
+    const entries = async (at: World) => {
+      const attempts: ReadonlyArray<{ readonly action: string; readonly target: unknown; readonly files?: unknown; readonly outcome: unknown }> = Object(await at.call("activity device", {})).attempts;
+      return attempts.flatMap((entry) => (entry.action === "account delete" ? [[entry.target, entry.files, entry.outcome]] : [])).toReversed();
+    };
+    const world = await disconnectedAt(root, account);
+    await world.call("account delete", { account: other, files: "keep" });
+    renameSync(folder, away);
+    await world.call("account delete", { account, files: "delete" });
+    await world.call("account delete", { account, files: "keep" });
+    await world.call("account delete", { account, files: "keep" });
+    const before = await entries(world);
+    await world.close();
+    const next = await worldAt(root);
+    await next.call("account delete", { account, files: "keep" });
+    const expected = [
+      [other, "keep", { kind: "failed", error: "InputInvalid" }],
+      [account, "delete", { kind: "returned", state: "deleting", held: ["file"] }],
+      [account, "keep", { kind: "returned", state: "erased", held: [] }],
+    ];
+    expect({ before, after: await entries(next) }).toEqual({ before: expected, after: expected });
+  });
+
   test("refuses an account that is connected or that nobody knows, and leaves every file", async () => {
     const { root, account, folder } = await accountsAt("files-connected", { saved: own });
     const world = await worldAt(root);
