@@ -24,6 +24,8 @@ export interface Bridge {
     readonly connect: (host: Host, saved: ReadonlyArray<Checkpoint>) => Effect.Effect<Connection, BridgeFailure, Scope.Scope>;
     // (undocumented)
     readonly signIn: (host: Host, signIn: SignIn) => Effect.Effect<ProvenIdentity, BridgeFailure | WaitEnded, Scope.Scope>;
+    // (undocumented)
+    readonly state?: StateChanges;
 }
 
 export { ChatError }

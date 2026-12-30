@@ -48,6 +48,6 @@
       "delivery": "acknowledged_early"
     }
   ],
-  "state": { "reads": [1], "writes": 1, "migrations": [] },
+  "state": { "reads": [1, 2], "writes": 2, "migrations": [{ "from": 1, "to": 2 }] },
   "install": "shipped"
 }

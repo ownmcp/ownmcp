@@ -7,7 +7,8 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
 2. **Write `signIn`.** Offer the steps with `signIn.offer`, and return what the provider says about the account. Name each page and each app that a step opens under `signIn` in the file.
 3. **Write `connect`.** Return `events` and one function for each operation in the file. Put each open socket and timer into the scope, so that it closes with the account. Start from the checkpoints in `saved`.
    A row holds no content of another kind. Leave the text of a message out of a thread and out of your own rows.
-4. **Keep the session in `host.store`.** Name every key that a change depends on in `reads`.
+4. **Keep the session in `host.store`.** Name every key that a change depends on in `reads`. Keep in `host.directory` only what you can make again from the session.
+   If a newer version of your bridge changes what it saves, raise `writes`, name the step in `migrations`, and pass `state` with `migrate` and `opens`.
 5. **Send once.** Turn off the retries of your library for writes, and answer `Unknown` if you lose the answer.
    Name `findPost` if your provider can say which message belongs to the id of a write. Leave it out if the provider needs the chat too, and never look for an equal text.
 6. **Move files as streams.** `download` answers with `from: 0` whenever it gives the bytes from the start, also if `resume` asks for the rest. Give a `version` only if the provider has one that changes with the bytes. Pass `from` and `size` to `bounded`. Answer with `from` above 0 only together with the `version` of `resume`.
@@ -56,4 +57,4 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
 | `@ownmcp/bridge-sdk/message` | a message in its four states, and `validMentions` |
 | `@ownmcp/bridge-sdk/post` | the writes and what became of them |
 | `@ownmcp/bridge-sdk/session-store` | the saved session |
-| `@ownmcp/bridge-sdk/state-format` | the versions of the saved session, and `migrationPath` |
+| `@ownmcp/bridge-sdk/state-format` | the versions of the saved session, its changes, and `migrationPath` |

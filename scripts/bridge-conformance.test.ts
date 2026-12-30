@@ -9,7 +9,7 @@ import defaultCandidate from "../fixtures/chat/candidate.ts";
 import type { BridgeCase, Candidate, CaseStep } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import type { BridgeEvent, Change, Connection } from "../packages/bridge-sdk/connect.ts";
-import { type Bridge, ChatError } from "../packages/bridge-sdk/index.ts";
+import { type Bridge, ChatError, defineBridge } from "../packages/bridge-sdk/index.ts";
 import { MessageId, Position, RouteId } from "../packages/bridge-sdk/identity.ts";
 import { type DeleteRequest, type WriteOutcome, WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { ceilings } from "../packages/core/dispatcher.ts";
@@ -629,6 +629,12 @@ describe.concurrent("a right bridge passes", () => {
       ].flatMap(([left, feature]) => ["linked", "web"].map((route) => `not declared: Every platform, route ${route}, ${left}: the candidate is without ${feature}`)).toSorted(),
       failures: 0,
     });
+  });
+
+  test("if its session has one format and it needs no state", async () => {
+    const { state: _, ...others } = chatBridge;
+    const plain: Candidate = { ...defaultCandidate, bridge: defineBridge({ ...others, capabilities: { ...JSON.parse(readFileSync(path.join(import.meta.dir, "..", "fixtures", "chat", "capabilities.json"), "utf8")), state: { reads: [2], writes: 2, migrations: [] } } }) };
+    expect(await reportOf(plain, [suiteOf("LINE")])).toEqual(lastly("LINE, route linked: 7 of 7 cases pass, 7 with current evidence", shared));
   });
 
   test("if its only route has another name", async () => {

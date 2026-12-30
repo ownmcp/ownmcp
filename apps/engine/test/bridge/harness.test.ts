@@ -99,6 +99,47 @@ describe("the small engine of the conformance cases", () => {
     expect(readings).toEqual(["whole", "FileStopped"]);
   });
 
+  const asked = (method: string, status: number, redirect: "follow" | "error" | "manual") =>
+    Effect.gen(function* () {
+      const requests: Array<string> = [];
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            port: 0,
+            hostname: "127.0.0.1",
+            fetch: (request) => {
+              const { pathname } = new URL(request.url);
+              requests.push(`${request.method} ${pathname}`);
+              return pathname === "/from" ? new Response(null, { status, headers: { location: "/to" } }) : new Response(null, { status: 204 });
+            },
+          }),
+        ),
+        (listening) => Effect.promise(() => listening.stop(true)),
+      );
+      const stage = yield* candidate.stage({ self: "person-1", starts: "linked", route: "linked" });
+      const hosts: Array<Parameters<typeof chatBridge.connect>[0]> = [];
+      const bridge: typeof chatBridge = { ...chatBridge, connect: (host, checkpoints) => (hosts.push(host), chatBridge.connect(host, checkpoints)) };
+      const engine = yield* engineWith({ bridge, account: "account-1", route: "linked", reach: (address) => (["/from", "/to"].includes(address.pathname) ? `http://127.0.0.1:${server.port}${address.pathname}` : stage.reach(address)), session: stage.session });
+      yield* engine.connect;
+      const answer = yield* Effect.promise(async () =>
+        hosts[0]?.fetch("https://chat.invented.example/from", { method, redirect }).then(
+          (response) => response.status,
+          () => "rejected",
+        ),
+      );
+      return { answer, requests };
+    }).pipe(Effect.scoped);
+
+  test.each([
+    ...[300, 304, 305].map((status) => ["GET", status, "follow", status, ["GET /from"]] as const),
+    ...[301, 302, 303].map((status) => ["POST", status, "follow", 204, ["POST /from", "GET /to"]] as const),
+    ...[307, 308].map((status) => ["POST", status, "follow", 204, ["POST /from", "POST /to"]] as const),
+    ...[301, 302, 303, 307, 308].map((status) => ["POST", status, "error", "rejected", ["POST /from"]] as const),
+    ...[303, 307].map((status) => ["POST", status, "manual", status, ["POST /from"]] as const),
+  ])("treats the answer to a %s with a %i as redirect %s says", async (method, status, redirect, answer, requests) => {
+    expect(await Effect.runPromise(asked(method, status, redirect))).toEqual({ answer, requests: [...requests] });
+  });
+
   test.each([
     ["a start that nobody asked for", { from: 2 }, "from is 2, and only 0 or 3 is right"],
     ["a size that the file does not have", { from: 3, version: "version-1", size: 9 }, "size is 9, and the file has 5 bytes"],
