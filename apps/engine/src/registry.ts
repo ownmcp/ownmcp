@@ -293,7 +293,7 @@ export const followRegistry: RecipeFollower = (changes) =>
         return { next: Option.some(chosen.success), renewed: renews ? accounts : [] } satisfies Decided;
       });
 
-    const off = Effect.uninterruptible(Effect.suspend(() => {
+    const off = Effect.suspend(() => {
       if (current === undefined) return Effect.void;
       const withdrawn = [...ran].flatMap(([recipe, entry]) => (isOff(entry) && !recipes.isWithdrawn(recipe) ? [recipe] : []));
       const stops = bridges.versions.filter(isOff).map(({ id }) => id);
@@ -301,7 +301,7 @@ export const followRegistry: RecipeFollower = (changes) =>
       const isBack = bridges.versions.some(({ id }) => bridges.isStopped(id) && !stops.includes(id));
       bridges.set(stops);
       return Effect.andThen(stopped.length + withdrawn.length > 0 ? changes.withdraw(withdrawn, stopped) : Effect.void, isBack ? recipes.announced : Effect.void);
-    }));
+    });
 
     const settled = (integration: string) => {
       const decided = Effect.gen(function* () {
