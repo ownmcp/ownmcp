@@ -1,9 +1,9 @@
 import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { DateTime } from "effect";
 import type { ExecutorFailure } from "./executor.ts";
-import type { CoolingDown, IntentConflict, LimitReached, Outcome, RepeatInvalid, ShareExpired } from "./journal.ts";
+import type { CoolingDown, IntentConflict, LimitReached, Outcome, RepeatInvalid, RepeatOpen, ShareExpired } from "./journal.ts";
 
-export type JournalRefusal = LimitReached | ShareExpired | CoolingDown | IntentConflict | RepeatInvalid;
+export type JournalRefusal = LimitReached | ShareExpired | CoolingDown | IntentConflict | RepeatInvalid | RepeatOpen;
 
 const instant = (millis: number) => DateTime.makeUnsafe(millis);
 
@@ -19,6 +19,8 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
       return { _tag: "InputInvalid", details: [{ origin: "core", text: "The intent id already names a call with other content." }], reason: "intentConflict" };
     case "RepeatInvalid":
       return { _tag: "InputInvalid", details: [{ origin: "core", text: "The repeated call names no earlier write of this account and action with the same content." }] };
+    case "RepeatOpen":
+      return { _tag: "AttemptOpen", attempt: failure.repeatOf };
     case "ReplyLost":
       return { _tag: "OutcomeUnknown" };
     case "SessionChanged":

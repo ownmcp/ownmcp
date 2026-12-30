@@ -188,6 +188,7 @@ export class ShareExpired extends Schema.TaggedError<ShareExpired>()("ShareExpir
 export class CoolingDown extends Schema.TaggedError<CoolingDown>()("CoolingDown", { ...Cooldown.fields, attempted: Schema.optionalKey(Schema.Literal(true)) }) {}
 export class IntentConflict extends Schema.TaggedError<IntentConflict>()("IntentConflict", { claim: Schema.String }) {}
 export class RepeatInvalid extends Schema.TaggedError<RepeatInvalid>()("RepeatInvalid", { repeatOf: Schema.String }) {}
+export class RepeatOpen extends Schema.TaggedError<RepeatOpen>()("RepeatOpen", { repeatOf: Schema.String }) {}
 export class NotDispatchable extends Schema.TaggedError<NotDispatchable>()("NotDispatchable", { claim: Schema.String, state: Schema.String }) {}
 export class LimitsGone extends Schema.TaggedError<LimitsGone>()("LimitsGone", { claim: Schema.String }) {}
 export class NotSettleable extends Schema.TaggedError<NotSettleable>()("NotSettleable", { claim: Schema.String, state: Schema.String }) {}
@@ -322,6 +323,7 @@ export type Position =
   | { readonly _tag: "Recorded"; readonly receipt: ActionReceipt }
   | { readonly _tag: "Taken"; readonly winner: string }
   | { readonly _tag: "Free" }
+  | { readonly _tag: "RepeatOpen"; readonly attempt: string }
   | { readonly _tag: "Unusable"; readonly reason: "unknownSession" | "endedSession" | "unknownPredecessor" | "predecessorRunning" | "invalidRepeat" };
 
 export type SessionOwner = { readonly account: string; readonly scope: string };
@@ -508,10 +510,12 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }
       if (admission.repeatOf !== undefined) {
         const target = yield* claimById(admission.repeatOf);
-        if (target === undefined || target.state !== "settled" || target.effect !== "write" || target.account !== account || target.scope !== scope || target.operation !== operation || target.identity !== identity) {
+        if (target === undefined || target.state === "released" || target.effect !== "write" || target.account !== account || target.scope !== scope || target.operation !== operation || target.identity !== identity) {
           return yield* new RepeatInvalid({ repeatOf: admission.repeatOf });
         }
+        if (target.state !== "settled") return yield* new RepeatOpen({ repeatOf: target.id });
         const [row] = yield* sql<ClaimRow>`SELECT ${columns} FROM claim WHERE repeat_of = ${admission.repeatOf}`;
+        if (row?.outcome === "maybe_committed") return yield* new RepeatOpen({ repeatOf: row.id });
         return row;
       }
       const [row] = yield* sql<ClaimRow>`SELECT ${columns} FROM claim INDEXED BY claim_identity
@@ -921,7 +925,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }
       if (repeatOf === undefined) return { _tag: "Free" };
       const repeated = yield* actionBy("claim.id", repeatOf, session);
-      if (repeated === undefined || repeated.state !== "settled" || repeated.fingerprint !== fingerprint) return { _tag: "Unusable", reason: "invalidRepeat" };
+      if (repeated === undefined || repeated.fingerprint !== fingerprint) return { _tag: "Unusable", reason: "invalidRepeat" };
+      if (repeated.state !== "settled") return { _tag: "RepeatOpen", attempt: repeated.id };
       const repeat = yield* actionBy("claim.repeat_of", repeatOf, session);
       return repeat === undefined ? { _tag: "Free" } : { _tag: "Recorded", receipt: actionReceiptOf(repeat) };
     });

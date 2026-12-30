@@ -11,6 +11,9 @@ export const AuthorCause: Schema.TaggedUnion<{
     readonly SignedOut: Schema.TaggedStruct<"SignedOut", {}>;
     readonly OriginDenied: Schema.TaggedStruct<"OriginDenied", {}>;
     readonly OutcomeUnknown: Schema.TaggedStruct<"OutcomeUnknown", {}>;
+    readonly AttemptOpen: Schema.TaggedStruct<"AttemptOpen", {
+        readonly attempt: Schema.String;
+    }>;
     readonly GrantDenied: Schema.TaggedStruct<"GrantDenied", {}>;
     readonly AccountPaused: Schema.TaggedStruct<"AccountPaused", {}>;
     readonly StorageFull: Schema.TaggedStruct<"StorageFull", {
@@ -55,6 +58,9 @@ export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
         readonly SignedOut: Schema.TaggedStruct<"SignedOut", {}>;
         readonly OriginDenied: Schema.TaggedStruct<"OriginDenied", {}>;
         readonly OutcomeUnknown: Schema.TaggedStruct<"OutcomeUnknown", {}>;
+        readonly AttemptOpen: Schema.TaggedStruct<"AttemptOpen", {
+            readonly attempt: Schema.String;
+        }>;
         readonly GrantDenied: Schema.TaggedStruct<"GrantDenied", {}>;
         readonly AccountPaused: Schema.TaggedStruct<"AccountPaused", {}>;
         readonly StorageFull: Schema.TaggedStruct<"StorageFull", {
@@ -89,7 +95,7 @@ export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
         readonly SessionEnded: Schema.TaggedStruct<"SessionEnded", {}>;
     }>;
     readonly next: Schema.Struct<{
-        readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
+        readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
         readonly after: Schema.optionalKey<Schema.String>;
         readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
         readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
@@ -162,7 +168,7 @@ export type AuthorKey = typeof AuthorKey.Type;
 
 // @public (undocumented)
 export const AuthorNext: Schema.Struct<{
-    readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
+    readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
     readonly after: Schema.optionalKey<Schema.String>;
     readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
     readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
@@ -187,6 +193,9 @@ export const AuthorReceipt: Schema.Struct<{
         readonly SignedOut: Schema.TaggedStruct<"SignedOut", {}>;
         readonly OriginDenied: Schema.TaggedStruct<"OriginDenied", {}>;
         readonly OutcomeUnknown: Schema.TaggedStruct<"OutcomeUnknown", {}>;
+        readonly AttemptOpen: Schema.TaggedStruct<"AttemptOpen", {
+            readonly attempt: Schema.String;
+        }>;
         readonly GrantDenied: Schema.TaggedStruct<"GrantDenied", {}>;
         readonly AccountPaused: Schema.TaggedStruct<"AccountPaused", {}>;
         readonly StorageFull: Schema.TaggedStruct<"StorageFull", {
@@ -250,7 +259,7 @@ export const AuthorReceipt: Schema.Struct<{
         readonly cut: Schema.Boolean;
     }>>;
     readonly next: Schema.Struct<{
-        readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
+        readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
         readonly after: Schema.optionalKey<Schema.String>;
         readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
         readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;

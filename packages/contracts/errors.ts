@@ -68,6 +68,7 @@ export const CatalogError = Schema.Union([
     AnswerUnreadable: {},
     EngineStopped: {},
     AttemptRejected: {},
+    AttemptOpen: { attempt: Schema.String },
     Redirected: {},
     GrantDenied: {},
     RecipeRemoved: {},
@@ -234,6 +235,12 @@ export const catalog = {
   AttemptRejected: {
     code: "attempt_rejected",
     summary: "The first attempt was refused. This intent id never sends again.",
+    next: () => ({ kind: "ask_before_new_attempt" }),
+  },
+  AttemptOpen: {
+    code: "attempt_open",
+    summary: "An earlier attempt at this write is still open.",
+    details: ({ attempt }) => engineText(`Attempt ${attempt} may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with a new intentId and without repeatOf.`),
     next: () => ({ kind: "ask_before_new_attempt" }),
   },
   Redirected: { code: "redirected", summary: "The site redirected the request.", next: repairIntegration },
