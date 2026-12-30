@@ -803,6 +803,30 @@ describe("which change is newer", () => {
     ]);
   });
 
+  test("a second answer of a revision counts whatever its arrival, until a page has moved the row", async () => {
+    const [less, more, other] = ['{"a":1}', '{"a":1,"b":2}', '{"a":2}'];
+    const heard = (name: string, body: string, at: number) => says(name, body, { at, revision: revised(3) });
+    const read3 = (body: string, at: number): Write => (mirror) => Effect.map(mirror.commit(batch([change(body, { at, revision: revised(3) })])), (committed) => verdictsOf(committed).join());
+    const cases: ReadonlyArray<readonly [string, ReadonlyArray<Write>, string, string]> = [
+      ["a fill by two occurrences", [heard("x", less, 11), heard("y", more, 10)], "applied", `${more} at 11`],
+      ["a fill without an occurrence", [read3(less, 11), read3(more, 10)], "applied", `${more} at 11`],
+      ["a fill by an occurrence alone", [read3(less, 11), heard("y", more, 10)], "applied", `${more} at 11`],
+      ["a fill after an occurrence confirmed a page", [page(5, less), heard("x", less, 11), heard("y", more, 10)], "applied", `${more} at 11`],
+      ["a conflict without an occurrence", [read3(less, 11), read3(other, 10)], "kept", `${less} at 11 in conflict`],
+      ["a conflict after an occurrence confirmed a page", [page(5, less), heard("x", less, 11), heard("y", other, 10)], "kept", `${less} at 11 in conflict`],
+      ["a repeat from before the page", [heard("x", more, 10), page(20, less), heard("y", more, 11)], "kept", `${less} at 20`],
+      ["a repeat from after the page", [heard("x", more, 10), page(20, less), heard("y", more, 25)], "kept", `${less} at 20`],
+      ["a repeat from after the page without an occurrence", [read3(more, 10), page(20, less), read3(more, 25)], "kept", `${less} at 20`],
+      ["the first answer again after two pages", [read3(more, 10), page(15, more), page(20, less), read3(more, 10)], "kept", `${less} at 20`],
+    ];
+    const outcome = [];
+    for (const [name, writes] of cases) {
+      const { verdicts, row } = await after(...writes);
+      outcome.push([name, verdicts.at(-1), row]);
+    }
+    expect(outcome).toEqual(cases.map(([name, , verdict, row]) => [name, verdict, row]));
+  });
+
   test("a page lifts the marker of an occurrence only when its read began after it", async () => {
     const gone = [says("o1", "one", { at: 10 }), says("o2", null, { at: 20 })];
     expect([await after(...gone, page(20, "page")), await after(...gone, page(21, "page"))]).toMatchObject([

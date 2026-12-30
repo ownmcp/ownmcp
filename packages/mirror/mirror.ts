@@ -190,6 +190,7 @@ export const mirrorMigrations = {
   "0009_change_times": run(
     "ALTER TABLE change_occurrence ADD COLUMN arrived_at INTEGER NOT NULL",
     "ALTER TABLE entity ADD COLUMN cleared_at INTEGER",
+    "ALTER TABLE entity ADD COLUMN source_at INTEGER",
     "UPDATE entity SET cleared_at = removed_at WHERE removed_at IS NOT NULL",
   ),
 } satisfies Migrations;
@@ -215,11 +216,12 @@ interface EntityRow extends Verdicted {
   readonly source: string | null;
   readonly sourceEpoch: string | null;
   readonly sourceRevision: number | null;
+  readonly sourceAt: number | null;
 }
 
 const stale = (known: EntityRow | undefined, revision: number) => known !== undefined && (revision < known.revision || (known.removedAt !== null && revision <= known.revision));
 
-const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.cleared_at AS clearedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest, e.seq, e.source, e.source_epoch AS sourceEpoch, e.source_revision AS sourceRevision";
+const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.cleared_at AS clearedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest, e.seq, e.source, e.source_epoch AS sourceEpoch, e.source_revision AS sourceRevision, e.source_at AS sourceAt";
 
 const newStamp = "random() & 9007199254740991";
 
@@ -338,7 +340,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
           return;
         }
         yield* unindexed(sql, known.entry);
-        yield* sql`UPDATE entity SET class = 'log', max_age_ms = NULL, attribution = ${encodeAttribution({ author: null })}, body = '', body_bytes = 0, text = NULL, digest = NULL, revision = ${revision}, removed_at = ${removedAt}, cleared_at = ${removedAt}, conflict = 0, seq = ${seq}, source = NULL, source_epoch = NULL, source_revision = NULL WHERE entry = ${known.entry}`;
+        yield* sql`UPDATE entity SET class = 'log', max_age_ms = NULL, attribution = ${encodeAttribution({ author: null })}, body = '', body_bytes = 0, text = NULL, digest = NULL, revision = ${revision}, removed_at = ${removedAt}, cleared_at = ${removedAt}, conflict = 0, seq = ${seq}, source = NULL, source_epoch = NULL, source_revision = NULL, source_at = NULL WHERE entry = ${known.entry}`;
         yield* sql`UPDATE change_occurrence SET body = NULL, digest = NULL WHERE kind = ${kind} AND id = ${id} AND body IS NOT NULL`;
       });
 
