@@ -112,10 +112,6 @@ export const hashed = async (handle: FileHandle, size: number) => {
 
 const digestOf = (hash: Hash) => hash.copy().digest("hex");
 
-const written = async (handle: FileHandle, bytes: Uint8Array, position: number) => {
-  for (let at = 0; at < bytes.length; ) at += (await handle.write(bytes, at, bytes.length - at, position + at)).bytesWritten;
-};
-
 const prefixOf = (part: Part, { version, committed, sha256 }: FileRow) =>
   Effect.gen(function* () {
     if (version === null || committed === 0) return undefined;
@@ -198,7 +194,11 @@ export const transferred = (options: TransferOptions, request: FileRequest, want
           yield* grew(chunk.length);
           hash.update(chunk);
           if (position === 0) row = yield* saved(fence, { ...row, sha256: digestOf(hash) });
-          yield* io(() => written(handle, chunk, position));
+          let sent = 0;
+          const writing = io(async () => {
+            while (sent < chunk.length) sent += (await handle.write(chunk, sent, chunk.length - sent, position + sent)).bytesWritten;
+          });
+          yield* Effect.tapError(writing, () => (position + sent === 0 ? Effect.ignore(saved(fence, { ...row, sha256: emptyDigest })) : Effect.void));
           position += chunk.length;
           if (position - row.committed >= step && position < row.size) yield* checkpoint;
         }),
