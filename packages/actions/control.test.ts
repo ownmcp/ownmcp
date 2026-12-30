@@ -47,7 +47,7 @@ describe("the control document of the shell", () => {
   test("names the input, the result and the cause of every method as a root in one Draft 7 document", () => {
     expect({ dialect: document.$schema, roots: [...control.requests.keys()].flatMap((method) => Object.values(rootNames(method)).filter((root) => root in document.definitions)) }).toEqual({
       dialect: "http://json-schema.org/draft-07/schema#",
-      roots: ["AutostartShow", "AutostartSet", "RegistryShow", "RegistryRefresh", "AccountsNeed", "AssistantArrived", "FolderOpen"].flatMap((method) => [`${method}Params`, `${method}Result`, `${method}Cause`]),
+      roots: ["AutostartShow", "AutostartSet", "RegistryShow", "RegistryRefresh", "AccountsNeed", "EngineBusy", "AssistantArrived", "FolderOpen"].flatMap((method) => [`${method}Params`, `${method}Result`, `${method}Cause`]),
     });
   });
 

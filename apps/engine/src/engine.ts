@@ -16,6 +16,7 @@ import { layerAccountRegistry, layerRegistered } from "./account-registry.ts";
 import { AccountSource, layerAccounts, Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
+import { layerBusy, layerOccupied } from "./busy.ts";
 import { type Candidates, layerCandidates } from "./candidates.ts";
 import { heldInstallation } from "./clients/installation.ts";
 import { layerClientConfigurator } from "./clients/layer.ts";
@@ -156,12 +157,12 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
   });
 
 export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followRegistry) =>
-  Layer.mergeAll(layerActions, layerPlatformDispatcher, layerNeeds, layerArrivals).pipe(
+  Layer.mergeAll(Layer.provideMerge(layerBusy, layerActions), layerPlatformDispatcher, layerNeeds, layerArrivals).pipe(
     Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json")))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(Layer.provideMerge(layerPlatform(place), layerIssuer(place)), layerCandidates))),
-    Layer.provideMerge(layerAccountRegistry(place.installation)),
+    Layer.provideMerge(Layer.merge(layerAccountRegistry(place.installation), layerOccupied)),
   );
 
 export const fencedDaemon = (

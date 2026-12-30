@@ -30,6 +30,7 @@ import type { Reactivity } from "effect/reactivity";
 import { deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
+import { Occupied } from "./busy.ts";
 import { ownTest } from "./clients/programs.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
@@ -319,6 +320,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
     const accounts = yield* Accounts;
     const platform = yield* PlatformTools;
     const sessions = yield* SessionTransport;
+    const { during } = yield* Occupied;
     const services = yield* Effect.context<ActionServices>();
     const front = { identity: { name: "ownmcp", version, instructions }, catalog };
     yield* Effect.logInfo(mirrorLine(yield* (yield* Mirror).current));
@@ -382,7 +384,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         dispatcher: {
           dispatch: (call) => {
             const work = Effect.tap(dispatcher.dispatch(call).pipe(Effect.provideService(Principal, caller), Effect.provideService(Stopping, Deferred.await(stopping))), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
-            return untilCut(call.tool, cut, provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join));
+            return untilCut(call.tool, cut, provider(call.tool) ? during(work) : Effect.flatMap(Effect.forkDetach(during(connection.during(grantDenied)(work))), Fiber.join));
           },
         },
         onClient: (name) => (Option.contains(name, ownTest) ? Effect.void : served.used(name)),
@@ -460,7 +462,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
           if (Option.isNone(routed)) return duplex.destroy();
           const { route, readable } = routed.value;
-          if (route === "mcp") return yield* serveMcp({ ...duplex, readable }, routed.value);
+          if (route === "mcp") return yield* during(serveMcp({ ...duplex, readable }, routed.value));
           yield* serveRpcUntilStop({ ...duplex, readable });
         }),
       );
