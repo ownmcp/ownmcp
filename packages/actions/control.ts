@@ -31,6 +31,10 @@ const AccountNeeds = Schema.Struct({ accounts: Schema.Array(AccountInNeed), conn
 
 export type AccountNeeds = typeof AccountNeeds.Type;
 
+const AssistantArrival = Schema.Struct({ assistant: Schema.String, link: Schema.String, title: Schema.String, text: Schema.String });
+
+export type AssistantArrival = typeof AssistantArrival.Type;
+
 export const control = RpcGroup.make(
   Rpc.make("autostart.show", { payload: NoParameters, success: Autostart, error: SettingRefused }).annotate(OpenRpc.Description, "Returns whether the desktop app starts at login."),
   Rpc.make("autostart.set", { payload: Autostart, success: Autostart, error: SettingRefused }).annotate(
@@ -45,5 +49,9 @@ export const control = RpcGroup.make(
   Rpc.make("accounts.need", { payload: AccountNeeds, success: Schema.Struct({ held: Schema.Int }) }).annotate(
     OpenRpc.Description,
     "Replaces the list of accounts that need the person, each with its selector, the link to its page, its name on one line and the words to show, says whether any account is connected, and returns how many the shell holds.",
+  ),
+  Rpc.make("assistant.arrived", { payload: AssistantArrival, success: Schema.Struct({ taken: Schema.Boolean }) }).annotate(
+    OpenRpc.Description,
+    "Reports the first sign-in of an assistant once, with its identifier, the link to its page and the words to show, and returns whether the shell passed the words on to the notifications of the system.",
   ),
 ).annotateRpcs(Rpc.ParseOptions, { onExcessProperty: "error" });

@@ -1,4 +1,4 @@
-use crate::need::{Change, link_or_accounts};
+use crate::need::{Change, Notice, link_or_accounts};
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
@@ -8,7 +8,6 @@ use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
     UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use ownmcp_control::generated::AccountInNeed;
 use std::sync::mpsc::{Sender, channel};
 
 type Open = Box<dyn Fn(String) + Send + Sync>;
@@ -73,28 +72,44 @@ fn failed(error: *mut NSError) {
 
 pub fn ask() {
     if is_bundled() {
-        let answered = RcBlock::new(|_: Bool, error: *mut NSError| failed(error));
-        UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &answered);
+        once_allowed(|| {});
     }
+}
+
+fn once_allowed(act: impl Fn() + 'static) {
+    let answered = RcBlock::new(move |allowed: Bool, error: *mut NSError| {
+        failed(error);
+        if allowed.as_bool() {
+            act();
+        }
+    });
+    UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &answered);
 }
 
 fn deliver(change: Change) {
-    let center = UNUserNotificationCenter::currentNotificationCenter();
     if !change.fine.is_empty() {
         let fine: Vec<_> = change.fine.iter().map(|account| NSString::from_str(account)).collect();
-        center.removeDeliveredNotificationsWithIdentifiers(&NSArray::from_retained_slice(&fine));
+        UNUserNotificationCenter::currentNotificationCenter().removeDeliveredNotificationsWithIdentifiers(&NSArray::from_retained_slice(&fine));
     }
-    for need in &change.told {
-        let taken = RcBlock::new(failed);
-        center.addNotificationRequest_withCompletionHandler(&request(need), Some(&taken));
+    for request in change.told.iter().map(request) {
+        if change.asks {
+            once_allowed(move || show(&request));
+        } else {
+            show(&request);
+        }
     }
 }
 
-fn request(need: &AccountInNeed) -> Retained<UNNotificationRequest> {
+fn show(request: &UNNotificationRequest) {
+    let taken = RcBlock::new(failed);
+    UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(request, Some(&taken));
+}
+
+fn request(notice: &Notice) -> Retained<UNNotificationRequest> {
     let content = UNMutableNotificationContent::new();
-    content.setTitle(&NSString::from_str(&need.title));
-    content.setBody(&NSString::from_str(&need.text));
-    let known = NSDictionary::from_slices(&[ns_string!("link")], &[&*NSString::from_str(&need.link)]);
+    content.setTitle(&NSString::from_str(&notice.title));
+    content.setBody(&NSString::from_str(&notice.text));
+    let known = NSDictionary::from_slices(&[ns_string!("link")], &[&*NSString::from_str(&notice.link)]);
     unsafe { content.setUserInfo(&Retained::cast_unchecked::<NSDictionary>(known)) };
-    UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&need.account), &content, None)
+    UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&notice.id), &content, None)
 }

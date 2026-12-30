@@ -38,6 +38,12 @@ impl ownmcp_control::Needs for Off {
     fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>, _: bool) {}
 }
 
+impl ownmcp_control::Arrivals for Off {
+    fn arrived(&self, _: ownmcp_control::generated::AssistantArrivedParams) -> bool {
+        false
+    }
+}
+
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {

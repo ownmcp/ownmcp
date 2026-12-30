@@ -26,7 +26,7 @@ const maxRedirects = 8;
 
 const maxRedirectBytes = 2048;
 
-const unnamed = "An assistant";
+export const unnamed = "An assistant";
 
 const unreadable = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/u;
 

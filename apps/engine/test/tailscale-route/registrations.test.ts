@@ -10,7 +10,7 @@ import { accountsOf, layerNoPlatform } from "../admission-seams.ts";
 import { noEdit } from "../grants.ts";
 import { type CommitFailure, enrolmentOf, type FixtureOptions, fixtureRecipe, scriptedLease, sourceWith } from "../platform-engine.ts";
 import { scratch } from "../harness.ts";
-import { absentShell } from "../stand-in-registry.ts";
+import { absentShell, standInRegistry } from "../stand-in-registry.ts";
 import { Installed, type Known, toolsOf } from "../../src/accounts.ts";
 import { layerActionsFor } from "../../src/actions.ts";
 import { installationIn } from "../../src/clients/installation.ts";
@@ -46,22 +46,21 @@ const eventually = async <A>(read: () => Promise<A>, expected: unknown) => {
 
 const callerOf = (name: "A" | "B") => ({ _tag: "Registration", ...registrations[name] }) as const;
 
-const engineAt = async (options: FixtureOptions = {}) => {
-  const root = scratch("issuer");
+const engineAt = async (options: FixtureOptions = {}, { root = scratch("issuer"), app = absentShell, signsIn = true }: { readonly root?: string; readonly app?: ShellControl; readonly signsIn?: boolean } = {}) => {
   const file = path.join(root, "profiles.json");
   fs.writeFileSync(file, JSON.stringify({ profiles: [{ id: "default", desktopControl: true }], grants: [freshGrant(stdio("default"))] }));
   const { lease } = scriptedLease(() => Effect.die(new Error("No test here reaches a site.")));
   const { promise, resolve } = Promise.withResolvers<Context.Context<Layer.Success<ReturnType<typeof platformOf>>>>();
   const store = await issuerAt(root, options, moving(), (place) =>
     Effect.gen(function* () {
-      const engine = yield* Effect.orDie(Layer.build(platformOf(place, installationIn(root), enrolmentOf(sourceWith([]), lease), () => Effect.void)));
+      const engine = yield* Effect.orDie(Layer.build(platformOf(place, installationIn(root), enrolmentOf(sourceWith([]), lease), () => Effect.void)).pipe(Effect.provideService(ShellControl, app)));
       resolve(Context.merge(engine, yield* Layer.build(platform)));
       return Context.get(engine, IssuerStore);
     }),
   );
   const context = await promise;
   const within = <A, E>(effect: Effect.Effect<A, E, Accounts | PlatformTools>) => Effect.runPromise(Effect.provideContext(effect, context));
-  await store.open("A");
+  await (signsIn ? store.open("A") : store.open());
   const held = Context.get(context, Registrations);
   const writes = (caller: Caller, use: Effect.Effect<void> = Effect.void) =>
     within(
@@ -81,7 +80,7 @@ const engineAt = async (options: FixtureOptions = {}) => {
     const { revision } = await store.run(held.access(registrations.A));
     return store.run(Effect.result(held.save(registrations.A, saveOf(grant, revision), inventory)));
   };
-  return { ...store, file, context, held, writes, handoff, levelled, saveOf, save };
+  return { ...store, root, file, context, held, writes, handoff, levelled, saveOf, save };
 };
 
 describe("a change of the rights beside a call that is handed off", () => {
@@ -354,6 +353,77 @@ describe("the rights of a registration", () => {
     issuedBy(await run(issuer.start(exchange("B"))));
     await stop();
     expect(fs.readFileSync(path.join(path.dirname(file), "activity.json"), "utf8")).toContain(nameOf("B"));
+  });
+});
+
+describe("the desktop app hears of an assistant", () => {
+  const appIn = () => standInRegistry(scratch("arrival-app"));
+  const arrivalOf = (name: "A" | "B", shown = nameOf(name)) => ({
+    assistant: registrations[name].clientId,
+    link: `ownmcp://assistants/${registrations[name].clientId}`,
+    title: "A new assistant signed in",
+    text: `“${shown}” can use all your accounts. Not you? Open this to remove it.`,
+  });
+  const heardBy = (app: ReturnType<typeof appIn>, expected: unknown) => eventually(async () => app.arrivals, expected);
+
+  test("once, at its first sign-in, and at no later sign-in, rotation or restart", async () => {
+    const app = appIn();
+    const { root, issuer, run, exchange, register, entry, rotated, later, stop } = await engineAt({}, { app: app.shell });
+    await heardBy(app, [arrivalOf("A")]);
+    await run(register("B"));
+    const again = async (turn: number) => {
+      const { family, generation = 0 } = (await entry(registrations.A)) ?? {};
+      later(5000);
+      issuedBy(await run(issuer.start(exchange("A", { ...secrets("A", turn), family, generation, code: `secret-code-${turn}` }))));
+    };
+    await rotated("A");
+    await again(2);
+    await run(issuer.close(registrations.A));
+    await again(3);
+    await Bun.sleep(100);
+    expect(app.arrivals).toEqual([arrivalOf("A")]);
+    issuedBy(await run(issuer.start(exchange("B"))));
+    await heardBy(app, [arrivalOf("A"), arrivalOf("B")]);
+    await stop();
+
+    const next = appIn();
+    const restarted = await engineAt({}, { root, app: next.shell, signsIn: false });
+    const { family, generation = 0 } = (await restarted.entry(registrations.A)) ?? {};
+    issuedBy(await restarted.run(restarted.issuer.start(restarted.exchange("A", { ...secrets("A", 4), family, generation, code: "secret-code-4" }))));
+    await Bun.sleep(100);
+    expect([app.arrivals.length, next.arrivals]).toEqual([2, []]);
+  });
+
+  test("after a sign-in whose answer the store lost", async () => {
+    let lose: CommitFailure | undefined;
+    const app = appIn();
+    const { issuer, run, exchange, register } = await engineAt({ commit: () => lose }, { app: app.shell });
+    await run(register("B"));
+    lose = "after";
+    await run(Effect.flip(issuer.start(exchange("B"))));
+    lose = undefined;
+    await heardBy(app, [arrivalOf("A"), arrivalOf("B")]);
+  });
+
+  test("under its name as plain text on one line", async () => {
+    const app = appIn();
+    const { issuer, run, exchange } = await engineAt({}, { app: app.shell });
+    await run(issuer.register({ clientId: registrations.B.clientId, name: " <b>R&D</b>\r\n\u2028\u0007\u202eedoC\u2066 ", redirects: ["http://127.0.0.1/callback"] }));
+    issuedBy(await run(issuer.start(exchange("B"))));
+    await heardBy(app, [arrivalOf("A"), arrivalOf("B", "<b>R&D</b> edoC")]);
+  });
+
+  test.each([
+    ["leaves the app without an answer", (seen: () => void): ShellControl => ({ ...absentShell, present: true, arrived: () => Effect.andThen(Effect.sync(seen), Effect.never) }), 2],
+    ["has no app", (): ShellControl => absentShell, 0],
+  ])("and signs it in at once when the engine %s", async (_, appWith, expected) => {
+    let asked = 0;
+    const { issuer, run, exchange, register, stop } = await engineAt({}, { app: appWith(() => void (asked += 1)) });
+    await run(register("B"));
+    const answer = await within(run(issuer.start(exchange("B"))));
+    await eventually(async () => asked, expected);
+    await within(stop());
+    expect(issuedBy(answer)._tag).toBe("Started");
   });
 });
 
