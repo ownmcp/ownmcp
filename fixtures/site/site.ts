@@ -566,6 +566,7 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOut
         Effect.succeed(HttpServerResponse.text(workerScript, { contentType: "text/javascript", headers: { "service-worker-allowed": "/", "cache-control": "no-store" } })),
       ),
     ),
+    HttpRouter.route("GET", "/*", () => Effect.succeed(HttpServerResponse.setStatus(document("Not found", "<h1>Not found</h1>"), 404))),
   ]);
 
 const framed = (request: HttpServerRequest.HttpServerRequest) => {
