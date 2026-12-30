@@ -198,7 +198,7 @@ describe("an author action in Chrome", () => {
       }),
     );
     const isWhole = name === "a post of 8 MiB";
-    expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
+    expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", name !== "a data: address of 17 MiB"]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
   });
 
   test.each(largePageNames)("counts %s as a document that it does not know, and another tab goes on", async (name) => {
@@ -220,6 +220,25 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual({ told: [["delivered", "newDocument", false], ["delivered", "none", true]], closed: "lost" });
+  });
+
+  test("clicks nothing after a window with a name of 17 MiB opened between two calls, until a look", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk, effects } = yield* at();
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const first = yield* act(click(own));
+            yield* page.evaluate(largePages["a window with a name of 17 MiB"].script);
+            const refused = yield* told(act(click(first.id)));
+            const count = yield* effects;
+            yield* act({ action: "snapshot" });
+            return { refused: [...brief(refused), refused.next.kind], count, next: brief(yield* told(act(click(String(Reflect.get(refused, "id")))))) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ refused: ["notSent", "not-started", "complete", "look_first"], count: 1, next: works });
   });
 
   test("types nothing once a window with a name of 17 MiB opened, and says that it may have acted", async () => {
@@ -1254,21 +1273,20 @@ describe("a tab between two calls in Chrome", () => {
     expect(seen).toEqual({ first: works, isKept: true, next: ["CoolingDown", "not-started"], count: 1 });
   });
 
-  test("answers in another tab after a page has sent 8 MiB", async () => {
+  test("settles after a page has sent 8 MiB between two calls", async () => {
     const seen = await run(
       Effect.gen(function* () {
-        const { site, browser, page, desk } = yield* at("/controls", fresh);
-        const other = yield* opened(browser, site.origin);
+        const { page, desk } = yield* at();
+        const host = yield* echo;
         return yield* desk(({ act }) =>
           Effect.gen(function* () {
-            const posted = yield* Effect.result(page.evaluate(`fetch("/large/1", { method: "POST", body: "x".repeat(8 * 1024 * 1024) }).then((response) => response.status)`));
-            const answered = yield* Effect.result(other.evaluate("1 + 1"));
-            return [posted, answered, yield* told(act({ action: "snapshot" }))].map((answer) => ("success" in answer ? answer.success : "outcome" in answer ? answer.outcome : answer));
+            const posted = yield* page.evaluate(larges["a post of 8 MiB"].script(host));
+            return [posted, yield* settles(act)];
           }),
         );
       }),
     );
-    expect(seen).toEqual([200, 2, "observed"]);
+    expect(seen).toEqual([true, true]);
   });
 
   test("listens again after a crash and a reload, and settles after the crash of a frame", async () => {
