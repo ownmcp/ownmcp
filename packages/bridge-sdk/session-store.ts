@@ -2,11 +2,9 @@ import { type Effect, type Option, Schema } from "effect";
 
 export class WriterRetired extends Schema.TaggedError<WriterRetired>()("WriterRetired", {}) {}
 
-export class SessionLocked extends Schema.TaggedError<SessionLocked>()("SessionLocked", {}) {}
-
 export class KeyUnread extends Schema.TaggedError<KeyUnread>()("KeyUnread", { key: Schema.String }) {}
 
-export type SessionStoreError = WriterRetired | SessionLocked | KeyUnread;
+export type SessionStoreError = WriterRetired | KeyUnread;
 
 export interface SessionChange<A> {
   readonly set?: ReadonlyMap<string, Uint8Array>;

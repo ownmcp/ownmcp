@@ -24,10 +24,6 @@ export interface SessionChange<A> {
 }
 
 // @public (undocumented)
-export class SessionLocked extends SessionLocked_base {
-}
-
-// @public (undocumented)
 export interface SessionStore {
     // (undocumented)
     readonly get: (key: string) => Effect.Effect<Option.Option<Uint8Array>, SessionStoreError>;
@@ -38,7 +34,7 @@ export interface SessionStore {
 }
 
 // @public (undocumented)
-export type SessionStoreError = WriterRetired | SessionLocked | KeyUnread;
+export type SessionStoreError = WriterRetired | KeyUnread;
 
 // @public (undocumented)
 export class WriterRetired extends WriterRetired_base {

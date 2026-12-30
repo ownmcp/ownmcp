@@ -17,7 +17,10 @@ import { casesFile, recipeFile } from "../packages/format/directory.ts";
 import { type CompiledRecipe, type Refusals, validateRecipe } from "../packages/format/document.ts";
 import type { Json } from "../packages/format/source.ts";
 import { type NamedProbe, fileProbes, leftOut } from "./bridge-conformance-files.ts";
+import { stopped } from "./bridge-conformance-calls.ts";
+import { endProbes } from "./bridge-conformance-end.ts";
 import { lookupProbes } from "./bridge-conformance-lookup.ts";
+import { sessionProbes } from "./bridge-conformance-session.ts";
 
 const root = path.resolve(import.meta.dir, "..");
 
@@ -444,7 +447,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         case "Restart":
           return connected;
         case "Stop":
-          return Effect.flatMap(Effect.andThen(within(engine.disconnect, theEnd), stillOpen(stage)), (left) => (left.length === 0 ? Effect.void : ended(...left)));
+          return Effect.flatMap(Effect.andThen(within(engine.stop, theEnd), stillOpen(stage)), (left) => (left.length === 0 ? Effect.void : ended(...left)));
         case "History": {
           const { id, chat, from, limit } = action;
           if (from === "reached" && reached === undefined) return ended("no earlier page named the place that it reached");
@@ -524,7 +527,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     at("after the last step");
     yield* writes > 0 ? Effect.sleep(resendWatch) : settled;
     const sent = stage.count("writes");
-    yield* within(engine.disconnect, theEnd);
+    yield* within(engine.stop, theEnd);
     const left = [...waiting, ...(yield* Queue.clear(engine.events)), ...(yield* Queue.clear(engine.steps)), ...answers];
     const problems = [...(sent === writes ? [] : [`the case asked for ${writes} writes, and ${sent} reached the service`]), ...(left.length === 0 ? [] : [`the case expects nothing more, and there was ${left.map((held) => JSON.stringify(held)).join(", ")}`]), ...(yield* stillOpen(stage))];
     if (problems.length > 0) return yield* ended(...problems);
@@ -619,7 +622,7 @@ const probing = ({ bridge, stage: staged }: Candidate, route: string, { longest 
     if (connected !== undefined) return [`connect ended with ${JSON.stringify(connected)}`];
     yield* Effect.option(within(Queue.take(engine.events), () => "no event arrived after connect"));
     const problems = yield* trial(engine, stage, within);
-    yield* within(engine.disconnect, theEnd);
+    yield* within(engine.stop, theEnd);
     return problems;
   }).pipe(Effect.scoped, Effect.catch(({ problems }) => Effect.succeed(problems)));
   return limited(run, longest, (late) => [`${last()}, and the probe ${name} ${late}`]);
@@ -673,7 +676,8 @@ const stoppedWhileRenewing = (engine: Engine, stage: Stage, within: Waits["withi
     yield* within(stage.play({ _tag: "TokenEnds", next: "token-2", answer }), () => "the bridge did not take TokenEnds");
     if (stage.count("renewals") === 0) return ["the token ended, and the bridge asked for no renewal"];
     if (isDeepStrictEqual(before, new Map(engine.session))) return ["the bridge asked for a renewal and saved no mark before it"];
-    yield* within(engine.disconnect, theEnd);
+    const late = yield* stopped({ engine }, "an end during a renewal");
+    if (late.length > 0) return late;
     yield* Queue.clear(engine.events);
     return yield* stillOpen(stage);
   });
@@ -731,13 +735,13 @@ const isWithoutRenewal = ({ without = [] }: Candidate) => without.includes("rene
 
 const restsAtTheEnd: Trial = (engine, stage, within) =>
   Effect.gen(function* () {
-    yield* within(engine.disconnect, theEnd);
     const before = engine.traffic.asked();
+    yield* within(engine.stop, theEnd);
     yield* stillOpen(stage);
     yield* Effect.sleep(resendWatch);
     yield* settled;
     const calls = engine.traffic.asked() - before;
-    return [...(calls === 0 ? [] : [`the bridge called the service ${calls} times after its end`]), ...(stage.open() === 0 ? [] : [`${stage.open()} connections are open after the end of the bridge`])];
+    return [...(calls === 0 ? [] : [`the bridge called the service ${calls} times after its end began`]), ...(stage.open() === 0 ? [] : [`${stage.open()} connections are open after the end of the bridge`])];
   });
 
 const declaredProblems = (bridge: Bridge, asks: typeof askedOf): Trial => (engine, stage, within) =>
@@ -774,7 +778,7 @@ export const operationProblems = (candidate: Candidate, route: string, options: 
     return problems.flat();
   });
 
-export const probeReport = (candidate: Candidate, route: string, options: Probe = {}, probes: ReadonlyArray<NamedProbe> = [...fileProbes, ...lookupProbes]): Effect.Effect<Report> =>
+export const probeReport = (candidate: Candidate, route: string, options: Probe = {}, probes: ReadonlyArray<NamedProbe> = [...fileProbes, ...lookupProbes, ...endProbes, ...(isWithoutRenewal(candidate) ? [] : sessionProbes)]): Effect.Effect<Report> =>
   Effect.gen(function* () {
     const { longest = patience, sample = invented } = options;
     const reports = yield* Effect.forEach(
@@ -784,7 +788,7 @@ export const probeReport = (candidate: Candidate, route: string, options: Probe 
           const label = `${general}, route ${route}, probe ${held.name}`;
           const missing = leftOut(candidate.bridge.capabilities, route, held);
           const left = missing === undefined ? [] : [missing];
-          const asking = probing(candidate, route, options, { name: held.name, trial: (engine, stage) => Effect.map(held.probe({ engine, stage, sample, longest, resendWatch }), (judged) => (left.push(...judged.left), judged.problems)) });
+          const asking = probing(candidate, route, options, { name: held.name, trial: (engine, stage) => Effect.map(held.probe({ engine, stage, sample, longest, resendWatch, offers: (call) => leftOut(candidate.bridge.capabilities, route, call) === undefined }), (judged) => (left.push(...judged.left), judged.problems)) });
           const problems = missing === undefined ? yield* asking : [];
           return { lines: [...problems.map((problem) => `FAIL ${label}: ${problem}`), ...left.map((why) => `not declared: ${label}: ${why}`)], failures: problems.length };
         }),
@@ -926,7 +930,7 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const everywhere = Effect.forEach(routes, (route) => generalReport(candidate, route, cases, longest), { concurrency: "unbounded" });
     const moving = Effect.forEach(routes, (route) => probeReport(candidate, route, { longest, sample }), { concurrency: "unbounded" });
     const [operations, reports, shared, files] = yield* Effect.all([asking, running, everywhere, moving], { concurrency: "unbounded" });
-    const unasked = isWithoutRenewal(candidate) ? routes.flatMap((route) => renewalProbes.map(({ name }) => `not declared: ${general}, route ${route}, probe ${name}: the candidate is without renewal`)) : [];
+    const unasked = isWithoutRenewal(candidate) ? routes.flatMap((route) => [...renewalProbes, ...sessionProbes].map(({ name }) => `not declared: ${general}, route ${route}, probe ${name}: the candidate is without renewal`)) : [];
     const hasPassed = reports.some(({ passed }) => passed > 0);
     const failures = [...reports, ...shared, ...files].reduce((sum, report) => sum + report.failures, 0);
     const problems = [...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
