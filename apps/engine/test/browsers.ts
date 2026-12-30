@@ -2808,11 +2808,11 @@ describe("a Chrome that stands still", () => {
     expect(observed).toEqual({ answer: away, ended: true, claims: ["not_sent"], before: 0, after: 1, starts: 2 });
   }, 120_000);
 
-  test("is not what one lost command looks like: a message whose preparation gets no answer was not sent after 60 seconds, and the next one of a goes out from the same Chrome", async () => {
+  test("is not what one lost command looks like: a message whose preparation gets no answer was not sent after 60 seconds, the next one of a goes out from the same Chrome, and a pause of a waits for neither", async () => {
     const reached = Promise.withResolvers<void>();
     let lost = false;
     const observed = await withQuestions(
-      async ({ time, watch, whoami, send }, site) => {
+      async ({ lease, time, watch, whoami, send }, site) => {
         await whoami();
         const { stopped } = chromeOf(watch);
         const sent = send();
@@ -2823,7 +2823,8 @@ describe("a Chrome that stands still", () => {
         await send();
         await until(() => time.idle(every), 15_000);
         await Bun.sleep(1_000);
-        return { answer, before, after: await delivered(site), stopped: stopped(), starts: watch.watched().length };
+        const seen = { before, after: await delivered(site), stopped: stopped(), starts: watch.watched().length };
+        return { answer, ...seen, paused: await within(Effect.runPromise(lease.rest("a")), 30_000) };
       },
       (_, chrome) => (method, params, ...rest) => {
         if (lost || !preparing(method, params)) return chrome.call(method, params, ...rest);
@@ -2832,7 +2833,7 @@ describe("a Chrome that stands still", () => {
         return Effect.never;
       },
     );
-    expect(observed).toEqual({ answer: away, before: 0, after: 1, stopped: false, starts: 1 });
+    expect(observed).toEqual({ answer: away, before: 0, after: 1, stopped: false, starts: 1, paused: true });
   }, 120_000);
 
   test("in one page alone lets a read of another origin of a end, and then a new one answers for that page", async () => {
