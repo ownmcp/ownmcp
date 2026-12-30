@@ -17,6 +17,7 @@
     "./controls": "./controls.ts",
     "./device-activity": "./device-activity.ts",
     "./errors": "./errors.ts",
+    "./file": "./file.ts",
     "./grant": "./grant.ts",
     "./labeled-line": "./labeled-line.ts",
     "./need": "./need.ts",
