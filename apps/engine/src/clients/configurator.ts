@@ -4,7 +4,7 @@ import type { ClientProfile } from "@ownmcp.dev/actions/registry";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Context, Duration, Effect, Option, Result, Schema } from "effect";
-import { bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
+import { bundledIn, bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
 import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
 import { asideOf, type Contents, generationAt, identityOf, inodeOf, isRefusal, mayWrite, moveAside, type Observed, observe, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
 import type { Finish, Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
@@ -36,7 +36,7 @@ export type Configurator = {
   readonly profilesIn: (client: LocalClient) => Effect.Effect<Named>;
   readonly registration: (client: LocalClient, profiles: { readonly chosen: string; readonly find: (profile: string) => Effect.Effect<Option.Option<Pick<ClientProfile, "disconnected">>> }) => Effect.Effect<Registration>;
   readonly connect: (request: { readonly client: LocalClient; readonly profile: string; readonly ready?: Effect.Effect<void, CatalogError> }) => Effect.Effect<Connected, CatalogError>;
-  readonly undo: (request: { readonly client: LocalClient }) => Effect.Effect<Undone, CatalogError>;
+  readonly undo: (request: { readonly client: LocalClient; readonly onlyOn?: ReadonlyArray<string> }) => Effect.Effect<Undone, CatalogError>;
   readonly reconcile: Effect.Effect<void, CatalogError>;
 };
 
@@ -474,7 +474,9 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       return yield* verifyAside(client, file, id, receipt);
     });
 
-  const undoing: Configurator["undo"] = ({ client }) =>
+  const isEnding = (onlyOn: ReadonlyArray<string> | undefined, entry: Schema.Json | undefined) => onlyOn === undefined || (startsThis(entry) && onlyOn.some((profile) => profile === profileOf(entry)));
+
+  const undoing: Configurator["undo"] = ({ client, onlyOn }) =>
     Effect.gen(function* () {
       const latest = yield* journal.latestReceipt(osUser, readersOf(system, client), alias);
       const receipt = latest?.state === "absent" ? undefined : latest;
@@ -482,7 +484,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const planned: Planned = { ...target, kind: "undo", program: client.id, installation, fingerprint: receipt?.fingerprint ?? "", target: command, receipt: receipt?.id };
       const id = yield* journal.claim(planned);
       yield* reached("undo:intent");
-      if (hasExtensions(client)) yield* dropBundle(settings.bundle);
+      if (hasExtensions(client) && isEnding(onlyOn, yield* bundledIn(settings.bundle))) yield* dropBundle(settings.bundle);
       const unreported = yield* observedBy(id, journal.unreported(target));
       if (unreported !== undefined) return yield* settle(id, "reported", Effect.succeed(unresolvedOf(unreported, removeStep(client))));
       const seen = yield* observedBy(id, look(client, target.path));
@@ -495,6 +497,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const foreign: CatalogError = { _tag: "ClientRegistrationChanged", ...owned };
       const registered = seen.fingerprint === receipt?.fingerprint;
       if (!registered && !isOwn(seen.entry) && !(receipt === undefined && isWritten(client, seen.entry))) return yield* settle(id, "changed", Effect.fail(foreign));
+      if (!isEnding(onlyOn, seen.entry)) return yield* settle(id, "other_profile", Effect.fail(foreign));
       const whole = receipt?.state === "applied" && seen.generation === receipt.generation ? receipt : undefined;
       if (whole !== undefined && (yield* mayWrite(target.path)) && (yield* settings.qualifies(client, "removal", target.path))) return yield* remove(client, target.path, id, whole);
       const reason = whole === undefined ? "shared_file" : "no_qualified_operation";
@@ -518,8 +521,9 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const here = Result.isFailure(undone) ? leftBecause(undone.failure) : undefined;
       if (Result.isFailure(undone) && here === "failed") return yield* Effect.fail(undone.failure);
       const held = yield* elsewhereIn(request.client);
-      const ours = held.find(({ entry }) => startsThis(entry));
-      const others = [here, ...held.filter(({ entry }) => !startsThis(entry)).map(({ entry }) => (entry === undefined ? "unreadable" : "changed"))];
+      const isOurs = ({ entry }: (typeof held)[number]) => startsThis(entry) && isEnding(request.onlyOn, entry);
+      const ours = held.find(isOurs);
+      const others = [here, ...held.filter((other) => !isOurs(other)).map(({ entry }) => (entry === undefined ? "unreadable" : "changed"))];
       const left = (["unreadable", "changed"] as const).find((reason) => others.includes(reason));
       const beside = left === undefined ? {} : { alsoLeft: left };
       const success = Result.getOrUndefined(undone);

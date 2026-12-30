@@ -2196,7 +2196,7 @@
           },
           "others": {
             "type": "boolean",
-            "description": "Set to true to disconnect the other assistants on the same profile too. Otherwise nothing changes when there is one, and the answer names them."
+            "description": "Set to true to disconnect the other assistants on the same profile too and to remove the entries of OwnMCP from their settings. Otherwise nothing changes when there is one, and the answer names them."
           }
         },
         "required": [
@@ -2233,6 +2233,41 @@
                   "type": "string"
                 }
               },
+              "otherEntries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "client": {
+                      "type": "string"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "gone",
+                        "left",
+                        "extension",
+                        "changed",
+                        "unsure"
+                      ]
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "changed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "client",
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "closedProfile": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
@@ -2267,6 +2302,41 @@
                 "type": "array",
                 "items": {
                   "type": "string"
+                }
+              },
+              "otherEntries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "client": {
+                      "type": "string"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "gone",
+                        "left",
+                        "extension",
+                        "changed",
+                        "unsure"
+                      ]
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "changed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "client",
+                    "entry"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "closedProfile": {
@@ -2368,6 +2438,41 @@
                   "type": "string"
                 }
               },
+              "otherEntries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "client": {
+                      "type": "string"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "gone",
+                        "left",
+                        "extension",
+                        "changed",
+                        "unsure"
+                      ]
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "changed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "client",
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "closedProfile": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
@@ -2467,6 +2572,41 @@
                   "type": "string"
                 }
               },
+              "otherEntries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "client": {
+                      "type": "string"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "gone",
+                        "left",
+                        "extension",
+                        "changed",
+                        "unsure"
+                      ]
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "changed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "client",
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "closedProfile": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
@@ -2506,6 +2646,41 @@
                 "type": "array",
                 "items": {
                   "type": "string"
+                }
+              },
+              "otherEntries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "client": {
+                      "type": "string"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "gone",
+                        "left",
+                        "extension",
+                        "changed",
+                        "unsure"
+                      ]
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "changed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "client",
+                    "entry"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "closedProfile": {
