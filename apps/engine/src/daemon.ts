@@ -13,6 +13,7 @@ import { scheduleMigrations } from "@ownmcp.dev/core/schedule-store";
 import { type Front, openConnection, refuseConnection, useInterval } from "@ownmcp.dev/front/server";
 import { type Captures, makeCaptures } from "@ownmcp.dev/mirror/capture";
 import { type Carrier, CarrierUnavailable } from "@ownmcp.dev/mirror/carrier";
+import { makeWakes } from "@ownmcp.dev/mirror/changelog";
 import { type CredentialRef, Credentials, isMalformed, isUnreadable, keyFor, newKeyFor, removedWith } from "@ownmcp.dev/mirror/credential";
 import { keyringLocked, StoreLocked } from "@ownmcp.dev/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp.dev/mirror/fence";
@@ -23,7 +24,7 @@ import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp.dev/mirror/
 import { create, type Migrations, open, StoreRefused } from "@ownmcp.dev/mirror/store";
 import { type Unicode, UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
 import { readPreface, type Routed } from "@ownmcp.dev/protocol/interface";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, PubSub, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { HttpServerError } from "effect/http";
 import type { Reactivity } from "effect/reactivity";
 import { deletionsAt } from "./account-erasers.ts";
@@ -86,7 +87,7 @@ const renewed = ({ ref, identity, migrations }: StoreKind) => (file: string) =>
   Effect.flatMap(newKeyFor(ref), ({ key, stored }) => create({ path: file, key, identity, migrations, renewing: true, prepared: (sql) => Effect.andThen(markRenewed(sql), stored) }));
 
 export const stores = {
-  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck) => mirrorAcquire(pathOf, mirrorMigrations, growth, fence),
+  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>) => mirrorAcquire(pathOf, mirrorMigrations, growth, fence, wake),
   journal: opened(journalKind),
   settings: opened(settingsKind),
   registrations: opened(registrationsKind),
@@ -112,7 +113,7 @@ export interface MirrorPlace {
 
 export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>;
 
-export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly storage: Storage; readonly captures: Captures; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
+export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly wakes: PubSub.PubSub<string>; readonly storage: Storage; readonly captures: Captures; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
 export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly cause: unknown } | StartedMirror;
 
@@ -205,10 +206,11 @@ const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltSer
         yield* settledAtOpening(fence, registry, (account, generation) => existsSync(layout.fileOf(account, generation)));
         const rows = yield* fence.lifetimes;
         const growth = yield* volumeGrowth([place.installation]);
-        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: tellingLostKeys(place.stores.mirror(layout.fileOf, growth, check)) });
+        const wakes = yield* makeWakes;
+        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: tellingLostKeys(place.stores.mirror(layout.fileOf, growth, check, (account) => Effect.asVoid(PubSub.publish(wakes, account)))) });
         const storage = yield* storageAt(handles, fence, place.installation);
         const captures = yield* makeCaptures({ directory: layout.captures, fence, growth });
-        return { _tag: "Started", fence, handles, storage, captures, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, captures, place.installation, registry) } satisfies StartedMirror;
+        return { _tag: "Started", fence, handles, wakes, storage, captures, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, captures, place.installation, registry) } satisfies StartedMirror;
       }),
       services,
     );
