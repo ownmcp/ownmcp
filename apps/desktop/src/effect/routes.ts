@@ -2,9 +2,14 @@ import { Option, Schema } from "effect";
 import { Route } from "effect/ui";
 import { loadSaved } from "./saved.ts";
 
-const places = {
+export const hasInbox = import.meta.env.MODE !== "production";
+
+const inbox = {
   Inbox: Route.make("/inbox"),
   Message: Route.make("/inbox/:id", { params: { id: Schema.String } }),
+};
+
+const released = {
   Activity: Route.make("/activity"),
   AccountActivity: Route.make("/activity/:account", { params: { account: Schema.String } }),
   Accounts: Route.make("/accounts"),
@@ -26,6 +31,8 @@ const places = {
   OpenApp: Route.make("/app/:id", { params: { id: Schema.String } }),
   NotFound: Route.make("/*"),
 };
+
+const places: typeof inbox & typeof released = hasInbox ? { ...inbox, ...released } : (released as typeof inbox & typeof released);
 
 const Places = Route.union(places);
 
