@@ -6,7 +6,7 @@ import { fencePreface, newFenceToken, preface } from "@ownmcp.dev/protocol/inter
 import type { Executor } from "@ownmcp.dev/core/executor";
 import { Effect, Schema } from "effect";
 import { requestLines, scratch } from "../../test/harness.ts";
-import { callAction, childEnvironment, childTarget, fixtureRecipe, fixtureSite, installationServedAt, integration, platformAt, runDaemon, scriptedLease, testEndpoint, testEngine } from "../../test/platform-engine.ts";
+import { callAction, childEnvironment, childTarget, fixtureRecipe, fixtureSite, installationServedAt, integration, mcpAt, platformAt, runDaemon, scriptedLease, testEndpoint, testEngine } from "../../test/platform-engine.ts";
 import { changesOf, described } from "../../test/recipe-changes.ts";
 import { closeAll, enrolmentWith, gate, joinedIn, until } from "../../test/registered-accounts.ts";
 import { withStoredEvents } from "../../test/stored-event.ts";
@@ -25,6 +25,8 @@ afterEach(async () => {
 
 const assistant = stdio("claude-code");
 
+const other = stdio("default");
+
 const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
 
 const decodeAccounts = Schema.decodeUnknownSync(AccountList);
@@ -41,8 +43,8 @@ const engineWith = async (label: string, { executor = fixtureSite().executor, re
   const root = scratch(`commits-${label}`);
   const accounts = await joinedIn(root, 2);
   const [a = "", b = ""] = accounts;
-  const grant: Grant = { ...freshGrant(assistant), selection: { kind: "namedAccounts" }, entries: accounts.map((account) => ({ kind: "account", account, integration, level: "readWrite", exceptions: [] })) };
-  fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "claude-code", desktopControl: true }], grants: [grant] }));
+  const grantOf = (principal: Principal): Grant => ({ ...freshGrant(principal), selection: { kind: "namedAccounts" }, entries: accounts.map((account) => ({ kind: "account", account, integration, level: "readWrite", exceptions: [] })) });
+  fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: ["claude-code", "default"].map((id) => ({ id, desktopControl: true })), grants: [assistant, other].map(grantOf) }));
   const changes = changesOf();
   const { lease } = scriptedLease(() => Effect.succeed(executor));
   const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith({ ...lease, renew: renew ?? lease.renew }, new Map([[integration, fixtureRecipe]])), undefined, changes.follow, undefined, undefined, withStoredEvents);
@@ -96,10 +98,12 @@ const assistantAt = async (target: Endpoint, link: "confirms" | "silent" | "none
   return { reads, tags, leaves: () => control?.destroy(), text: () => text, hasEnded: () => ended };
 };
 
-const closed = async ({ target, a, b }: Engine) => {
-  const { grant, revision } = decodeAccess(await callAction(target, "client access", { principal: assistant }));
-  return callAction(target, "client grant", { grant: { ...grant, entries: grant.entries.filter((entry) => entry.kind === "account" && entry.account === b) }, expectedRevision: revision, edit: { accepted: [], removed: [{ kind: "account", account: a, integration }] } });
+const closedFor = async ({ target }: Engine, principal: Principal, account: string) => {
+  const { grant, revision } = decodeAccess(await callAction(target, "client access", { principal }));
+  return callAction(target, "client grant", { grant: { ...grant, entries: grant.entries.filter((entry) => entry.kind === "account" && entry.account !== account) }, expectedRevision: revision, edit: { accepted: [], removed: [{ kind: "account", account, integration }] } });
 };
+
+const closed = (engine: Engine) => closedFor(engine, assistant, engine.a);
 
 const changes: ReadonlyArray<readonly [string, (engine: Engine) => Promise<unknown>]> = [
   ["account pause", ({ target, a }) => callAction(target, "account pause", { account: a })],
@@ -138,6 +142,16 @@ describe("a change that takes a stored event away from an open assistant", () =>
       }),
     );
     expect(seen).toEqual(changes.map(([name]) => ({ name, first: [assistant], second: [assistant] })));
+  }, 60_000);
+
+  test("tells another assistant that pauses the account nothing about the one that did not confirm, and names it to the owner", async () => {
+    const engine = await engineWith("paused-by-another");
+    const session = await assistantAt(engine.target, "silent");
+    await session.reads(engine.a);
+    const helper = await mcpAt(engine.target, "default");
+    closers.push(async () => helper.close());
+    const told = (await helper.called("ownmcp_account_pause", { account: engine.a })).result?.["structuredContent"];
+    expect({ told, owner: namedIn(await callAction(engine.target, "account pause", { account: engine.a })) }).toEqual({ told: { account: engine.a, state: "paused" }, owner: [assistant] });
   }, 60_000);
 
   test.skipIf(process.platform === "win32")("names the assistant while its command stands still behind an output that nobody reads, until that command is gone", async () => {
@@ -241,20 +255,24 @@ describe("the undo of an assistant", () => {
 });
 
 describe("a change of a right", () => {
-  test("answers while a write to the site of another account is still out", async () => {
+  test("answers while a write to the site is still out and a new grant waits for that write", async () => {
     const site = fixtureSite();
     const held = gate();
     const engine = await engineWith("write-out", { executor: { ...site.executor, write: (request) => Effect.tap(site.executor.write(request), () => held.wait) } });
     const order: string[] = [];
     const ended = (name: string) => () => void order.push(name);
-    const writing = callAction(engine.target, "tool call", { tool: "send_message", account: engine.a, input: { conversation: "c-1", text: "hello" }, intentId: "i-1" }).then(ended("written"));
+    const writer = await mcpAt(engine.target, "default");
+    closers.push(async () => writer.close());
+    const writing = writer.called("send_message", { account: engine.a, conversation: "c-1", text: "hello", intentId: "i-1" }).then(ended("written"));
     await held.reached;
+    const granting = closedFor(engine, other, engine.b).then(ended("granted"));
+    for (let round = 0; round < 5; round += 1) await callAction(engine.target, "account list", {});
     await callAction(engine.target, "account pause", { account: engine.b }).then(ended("paused"));
     await engine.withdraw(fixtureRecipe).then(ended("withdrawn"));
     await callAction(engine.target, "client undo", { client: "claude-code" }).then(ended("undone"));
     held.open();
-    await writing;
-    expect(order).toEqual(["paused", "withdrawn", "undone", "written"]);
+    await Promise.all([writing, granting]);
+    expect({ first: order.slice(0, 3), then: order.slice(3).sort() }).toEqual({ first: ["paused", "withdrawn", "undone"], then: ["granted", "written"] });
   }, 30_000);
 
   test("answers while a new recipe still waits for the Chrome of its account", async () => {
