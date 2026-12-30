@@ -305,6 +305,14 @@ describe("a school that leads elsewhere or answers with an error", () => {
     expect(await outcomeOf({ plan })).toEqual(ended(outcome));
   });
 
+  test.concurrent.each([
+    ["at once", "/sso"],
+    ["after a page of its own", "/chosen"],
+  ] as const)("a university that leads back by a redirect to another page of the school, %s", async (_, from) => {
+    const elsewhere = ({ served }: { readonly served: string }, { site, provider }: School) => (served === from ? { location: `${site}/my/` } : titled("identity provider", `<script>location.href = "${provider}/chosen"</script>`));
+    expect(await outcomeOf({ plan: { protected: true, pages: { "/my/": () => titled("overview") } }, elsewhere })).toEqual(ended("leadsElsewhere"));
+  });
+
   test.concurrent("a launch page that opens the app itself after the form gives no key, and the program never starts", async () => {
     expect(await beside({ plan: { protected: true, launch: ({ key }) => opensTheApp(key) } })).toEqual(neverStarts("noKey"));
   });
@@ -348,14 +356,15 @@ describe("an answer of the school that nobody can judge", () => {
           },
         }) as Paused);
   const instrumentWith =
-    (kind: "throws" | "unreadable", hits: (one: Paused) => boolean): Case["instrument"] =>
+    (kind: "throws" | "unreadable", hits: (one: Paused) => boolean): NonNullable<Case["instrument"]> =>
     (chrome) => ({
       ...chrome,
       events: Effect.gen(function* () {
+        const passed = (event: Event): Event => (event.skipped !== true && event.params instanceof Paused && hits(event.params) ? { ...event, params: changed(event.params, kind) } : event);
         const heard = yield* chrome.events;
         const events = yield* PubSub.unbounded<Event>();
         const told = yield* PubSub.subscribe(events);
-        yield* Effect.forkScoped(Effect.forever(Effect.flatMap(PubSub.take(heard), (event) => PubSub.publish(events, event.params instanceof Paused && hits(event.params) ? { ...event, params: changed(event.params, kind) } : event))));
+        yield* Effect.forkScoped(Effect.forever(Effect.flatMap(PubSub.take(heard), (event) => PubSub.publish(events, passed(event)))));
         return told;
       }),
     });
