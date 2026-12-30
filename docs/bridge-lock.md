@@ -21,7 +21,9 @@ Bun looks for an imported package in every folder above the library too. A packa
 - `dlopen`, `bun:ffi` and the `loadExtension` of a SQLite database, because they run native code from any path.
 - a syntax error. Octal numbers and escapes of CommonJS are fine.
 
-`write` leaves `require` alone. The process that runs the library answers each `require` from the tree or with `MODULE_NOT_FOUND`.
+`write` leaves a `require` of a written name alone. The process that runs the library answers it from the tree or with `MODULE_NOT_FOUND`.
+
+The check reads the names that the code writes out. A member that is computed itself, such as `globalThis["re" + "quire"]`, passes.
 
 ## Known places
 
