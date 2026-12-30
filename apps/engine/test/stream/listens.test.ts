@@ -12,7 +12,7 @@ import { joinedIn } from "../registered-accounts.ts";
 import { closeRoutes, onEnd, post, raw, rpc, until } from "../tailscale-route/harness.ts";
 import { moving } from "../tailscale-route/issuer.ts";
 import { registrationOf, servedAt } from "../tailscale-route/served.ts";
-import { both, forBoth, type Who } from "./feeds.ts";
+import { both, forBoth, messageReaders, type Who } from "./feeds.ts";
 
 afterEach(closeRoutes);
 
@@ -205,6 +205,17 @@ describe("a listen of an assistant on the feed of an account", () => {
     await engine.time.later(31_000);
     await assistants.profile.ask("tools/list");
     expect({ answer, isEnded, after: { profile: listening.profile.updates().length, registration: listening.registration.updates().length }, open: listening.profile.isOpen() }).toEqual({ answer: { account, state: "paused" }, isEnded: true, after: before, open: true });
+  }, 60_000);
+
+  test("ends over the private network when a grant closes the kinds of an account that it may still read, and gets no further byte", async () => {
+    const { account, assistants, listenRemotely, regrant } = await joinedEngine();
+    const listening = await listenRemotely(account);
+    await until(() => listening.updates().length > 0);
+    await regrant(assistants.registration, { selection: { kind: "namedAccounts" }, entries: [{ kind: "account", account, integration, level: "readWrite", exceptions: messageReaders }] });
+    const length = listening.length();
+    const isEnded = await reached(() => !listening.isOpen());
+    const tools = (await assistants.registration.ask("tools/list")).result?.["tools"];
+    expect({ isEnded, further: listening.length() - length, mayRead: JSON.stringify(tools).includes('"list_conversations"') }).toEqual({ isEnded: true, further: 0, mayRead: true });
   }, 60_000);
 
   test.each([
