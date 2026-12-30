@@ -116,7 +116,7 @@ export interface MirrorPlace {
 
 export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>;
 
-export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly wakes: PubSub.PubSub<string>; readonly storage: Storage; readonly captures: Captures; readonly files: FilesOfAccounts; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
+export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly wakes: PubSub.PubSub<string>; readonly positionSecret: Uint8Array; readonly storage: Storage; readonly captures: Captures; readonly files: FilesOfAccounts; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
 export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly cause: unknown } | StartedMirror;
 
@@ -154,7 +154,11 @@ export const openFence = (installation: string, generation: "fresh" | "retained"
     return makeFence(yield* open({ path: mirrorLayout(installation).fence, key, identity, generation, migrations }));
   });
 
-export const reclaimSecret = Effect.map(keyFor(fenceKind.ref, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update("ownmcp reclaim ids").digest()));
+const secretFor = (use: string) => Effect.map(keyFor(fenceKind.ref, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update(use).digest()));
+
+export const reclaimSecret = secretFor("ownmcp reclaim ids");
+
+export const positionSecret = secretFor("ownmcp event positions");
 
 export const storageAt = (handles: Handles, fence: Fence, installation: string) =>
   Effect.map(reclaimSecret, (secret) => makeStorage({ handles, fence, installation, layout: mirrorLayout(installation), secret }));
@@ -216,7 +220,7 @@ const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltSer
         const captures = yield* makeCaptures({ directory: layout.captures, fence, growth });
         const kept = yield* makeFiles({ media: layout.media, fence, growth, stateOf: () => Effect.succeed("unknown") });
         const files = accountFilesOver(place.fileStore?.(kept) ?? kept, fence);
-        return { _tag: "Started", fence, handles, wakes, storage, captures, files, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, captures, files, kept.recover, place.installation, registry) } satisfies StartedMirror;
+        return { _tag: "Started", fence, handles, wakes, positionSecret: yield* positionSecret, storage, captures, files, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, captures, files, kept.recover, place.installation, registry) } satisfies StartedMirror;
       }),
       services,
     );
