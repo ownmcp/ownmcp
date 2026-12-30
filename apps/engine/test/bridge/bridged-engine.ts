@@ -3,10 +3,10 @@ import path from "node:path";
 import { RegistryShown } from "@ownmcp.dev/contracts/grant";
 import { SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { Effect, Layer, Option, Schema } from "effect";
+import capabilities from "../../../../fixtures/chat/capabilities.json";
 import { freshSelector } from "../../src/account-registry.ts";
 import { BridgeConnections } from "../../src/bridge/host.ts";
 import { Development, OwnBridges } from "../../src/bridge/own-bridges.ts";
-import { memoryKeeper } from "../../src/bridge/session.ts";
 import { Candidates } from "../../src/candidates.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import { productToolbox } from "../../src/product.ts";
@@ -16,12 +16,14 @@ import { enrolmentWith, inRegistry } from "../registered-accounts.ts";
 import { standInRegistry } from "../stand-in-registry.ts";
 import { endsBefore, scratch } from "./folder.ts";
 import { bridge, target } from "./library.ts";
+import { type Session, savedAt, sessionInFile, twoFormats } from "./saved.ts";
 import { appOf, type EntryOptions, isAlive, linesOf, placeOf, programWith } from "./worker.ts";
 
 export type BridgedOptions = {
   readonly integrations?: ReadonlyArray<string>;
   readonly entry?: EntryOptions;
-  readonly saved?: ReadonlyMap<string, Uint8Array>;
+  readonly saved?: Session;
+  readonly formats?: OwnBridges["formats"];
   readonly development?: boolean;
   readonly folders?: Readonly<Record<string, string>>;
   readonly browser?: Partial<AccountLease["Service"]>;
@@ -30,7 +32,7 @@ export type BridgedOptions = {
 
 type Inside = { readonly connections: BridgeConnections; readonly lease: AccountLease["Service"]; readonly candidates: Candidates["Service"] };
 
-export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved = new Map(), development = false, folders = {}, browser = {}, browserEnds = Effect.void }: BridgedOptions = {}) => {
+export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved, formats = { [bridge]: twoFormats }, development = false, folders = {}, browser = {}, browserEnds = Effect.void }: BridgedOptions = {}) => {
   const root = scratch("bridged");
   const { release } = await placeOf([appOf("export default () => null;")], {}, root);
   const notes = scratch("bridged-notes");
@@ -38,10 +40,16 @@ export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved
   for (const [name, source] of Object.entries(folders)) {
     mkdirSync(path.join(root, "folder-bridges", name), { recursive: true });
     writeFileSync(path.join(root, "folder-bridges", name, "bridge.ts"), source);
+    writeFileSync(path.join(root, "folder-bridges", name, "capabilities.json"), JSON.stringify(capabilities));
   }
   const accounts = integrations.map(freshSelector);
   await inRegistry(root, (registry) => Effect.forEach(accounts, (account, at) => registry.enrol(account, integrations[at] ?? bridge, "several")));
   await seedAccounts(root, accounts);
+  if (saved !== undefined) {
+    const disk = await savedAt(root, { accounts });
+    await Promise.all(accounts.map((account) => disk.plant(account, saved)));
+    await disk.close();
+  }
 
   const registry = standInRegistry(path.join(notes, "registry"));
   registry.publish([]);
@@ -51,7 +59,7 @@ export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved
       inside.resolve({ connections: yield* BridgeConnections, lease: Option.getOrThrow(yield* Effect.serviceOption(AccountLease)), candidates: Option.getOrThrow(yield* Effect.serviceOption(Candidates)) });
     }),
   );
-  const own: OwnBridges = { lock: release.lock, target, admits: (id) => id === bridge, program: programWith({ mark, starts, bridge: "probe", ...entry }), openSession: () => memoryKeeper(saved).keeper };
+  const own: OwnBridges = { lock: release.lock, target, admits: (id) => id === bridge, program: programWith({ mark, starts, bridge: "probe", ...entry }), formats };
   const browserLease = { ...scriptedLease((account) => Effect.fail(new SessionUnavailable({ account }))).lease, ...browser };
   const enrolment = Layer.mergeAll(enrolmentWith(browserLease), layerRegistryRecipes(root), Layer.effectDiscard(Effect.addFinalizer(() => browserEnds)));
   const endpoint = testEndpoint(scratch("bridged-endpoint"));
@@ -71,5 +79,5 @@ export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved
   const refresh = async () => Schema.decodeUnknownSync(Schema.toType(RegistryShown))(await callAction(endpoint, "integration refresh", {}));
   const act = (name: "account pause" | "account resume" | "account disconnect", account: string) => callAction(endpoint, name, { account });
   const privateFolderOf = (account: string) => path.join(root, "bridge-accounts", Buffer.from(account).toString("hex"));
-  return { root, accounts, registry, refresh, act, connections, lease, candidates, stop, pids, running, logs: engine.logs, notes: () => linesOf(mark), privateFolderOf };
+  return { root, accounts, registry, refresh, act, connections, lease, candidates, stop, pids, running, logs: engine.logs, sessionOf: (account: string) => sessionInFile(root, account), notes: () => linesOf(mark), privateFolderOf };
 };
