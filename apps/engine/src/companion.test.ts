@@ -105,7 +105,7 @@ const running = <A>(body: (companions: Companions, stop: Effect.Effect<number>) 
     }).pipe(sink === undefined ? (effect) => effect : Effect.provideService(RecordingSink, sink)),
   );
 
-const joined = Effect.fnUntraced(function* (companions: Companions, joining = extension()) {
+const joined = Effect.fnUntraced(function* (companions: Companions, joining: Extension = extension()) {
   yield* companions.take(joining.duplex, origin);
   joining.send(status);
   yield* until(() => joining.heard().length > 0);
@@ -398,7 +398,7 @@ describe("a recording over the port", () => {
         joining.send(stop);
         yield* until(() => joining.heard().length === 3);
         yield* stopEngine;
-        const head = { version: protocolVersion, direction: "toExtension", generation: joining.generation };
+        const head = { version: protocolVersion, direction: "toExtension", generation: joining.generation } as const;
         expect(joining.heard()).toEqual([
           { ...head, tag: "status", kind: "note", serves: servedTags, engine: "ready" },
           { ...head, tag: "recordStart", kind: "answer", id: 1, outcome: { kind: "refused", reason: "unavailable" } },
