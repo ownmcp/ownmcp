@@ -8,15 +8,27 @@ export const lines = ["registry", "updates"] as const;
 const repository = path.join(import.meta.dir, "..", "..");
 
 const step = `
-input() { cat > "$STATE/input"; cat "$STATE/input" >> "$STATE/inputs"; [ "$FAIL" != "$1" ] || { cat "$STATE/input" >&2; exit 1; }; }
+input() { cat > "$STATE/input"; cat "$STATE/input" >> "$STATE/inputs"; }
 done_step() { n=$(($(cat "$STATE/steps") + 1)); echo "$n" > "$STATE/steps"; [ "$n" != "$STOP_AFTER" ] || kill -9 "$PPID"; }
 kept() { if [ "$CHANGED" = "$1" ]; then sed 's/0$/x/; s/[1-9a-f]$/0/; s/x$/1/'; else cat; fi; }
-echo "$(basename "$0") $*" >> "$STATE/calls"
+call="$(basename "$0") $*"
+case "$call " in "\${FAULT_CALL:-none} "*)
+  echo >> "$STATE/matches"
+  if [ -z "$FAULT_NTH" ] || [ "$(wc -l < "$STATE/matches")" -eq "$FAULT_NTH" ]; then
+    echo >> "$STATE/faults"
+    if [ -n "$FAULT_ACTS" ]; then FAULT_CALL= "$0" "$@" > "$STATE/unheard"; else echo "$call" >> "$STATE/calls"; input; fi
+    case "$FAULT_END" in
+    killed) kill -9 $$ ;;
+    says) printf %s "$FAULT_SAYS"; exit 0 ;;
+    *) [ -n "$FAULT_ACTS" ] || cat "$STATE/input" >&2; exit "$FAULT_END" ;;
+    esac
+  fi ;;
+esac
+echo "$call" >> "$STATE/calls"
 `;
 
 const standIns = {
   "vault-run": `
-[ "$DOWN" != vault ] || { echo 'vault-run: daemon_unavailable (the broker is not reachable or not usable)' >&2; exit 10; }
 absent() { echo "vault-run: not_found (no active item matches) $1" >&2; exit 13; }
 item() { id=\${1#bw://}; id=\${id%/password}; [ -d "$STATE/vault/$id" ] || absent "ref=\\"$1\\""; }
 case "$1" in
@@ -28,12 +40,10 @@ find)
     case "$name" in *"$2"*) found=yes; printf '"%s" type=login folder="%s"\\n' "$name" "$(cat "$STATE/vault/$id/folder")"; for part in username password notes uri; do [ ! -f "$STATE/vault/$id/$part" ] || echo "  bw://$id/$part"; done ;; esac
   done
   [ -n "$found" ] || absent "query=\\"$2\\"" ;;
-read)
-  [ "$DOWN" != read-back ] || [ "$(cat "$STATE/steps")" -lt 3 ] || exit 10
-  item "$2"; cat "$STATE/vault/$id/password" ;;
+read) item "$2"; cat "$STATE/vault/$id/password" ;;
 create)
   [ "$2" = --name ] && [ $# = 3 ] || exit 2
-  input create
+  input
   id=$(printf 'a1b2c3d4-0000-4000-8000-%012d' "$(wc -l < "$STATE/calls")")
   mkdir "$STATE/vault/$id"
   printf %s "$3" > "$STATE/vault/$id/name"
@@ -45,7 +55,7 @@ edit)
   item "$2"
   case "$3 $#" in
   "--folder 4") printf %s "$4" > "$STATE/vault/$id/folder" ;;
-  "--password-stdin 3") input edit; [ -s "$STATE/input" ] || exit 1; tr -d '\\n' < "$STATE/input" > "$STATE/vault/$id/password" ;;
+  "--password-stdin 3") input; [ -s "$STATE/input" ] || exit 1; tr -d '\\n' < "$STATE/input" > "$STATE/vault/$id/password" ;;
   *) exit 2 ;;
   esac
   printf 'bw://%s/password\\n"%s" folder="%s"\\n' "$id" "$(cat "$STATE/vault/$id/name")" "$(cat "$STATE/vault/$id/folder")"
@@ -62,7 +72,7 @@ done; return 1; }
 case "$1" in
 find-generic-password) read_words "$@"; search || exit 44; cat "$item/password" ;;
 -i)
-  input add
+  input
   eval "read_words $(cat "$STATE/input")"
   ! search || exit 45
   item="$STATE/keychain/$(wc -l < "$STATE/calls" | tr -d ' ')"
@@ -77,7 +87,7 @@ esac
   gh: `
 case "$1 $2" in
 "api "*) cat "$STATE/github/$2.json" ;;
-"secret set") input secret; cat "$STATE/input" > "$STATE/secrets/$5 $3"; done_step ;;
+"secret set") input; cat "$STATE/input" > "$STATE/secrets/$5 $3"; done_step ;;
 *) exit 2 ;;
 esac
 `,
@@ -91,7 +101,16 @@ export const updaterPair = () => {
 };
 
 type Held = { readonly name: string; readonly folder?: string; readonly text: string; readonly place: string };
-type Options = { readonly stopAfter?: number; readonly changed?: "vault" | "keychain"; readonly fail?: "create" | "add" | "secret"; readonly down?: "vault" | "read-back"; readonly now?: number };
+export type Fault = { readonly call: string; readonly nth?: number; readonly actsFirst?: boolean; readonly end: number | "killed" | { readonly says: string } };
+type Options = { readonly stopAfter?: number; readonly changed?: "vault" | "keychain"; readonly fault?: Fault; readonly now?: number };
+
+const faultWords = ({ call, nth, actsFirst = false, end }: Fault) => ({
+  FAULT_CALL: call,
+  FAULT_NTH: nth === undefined ? "" : String(nth),
+  FAULT_ACTS: actsFirst ? "yes" : "",
+  FAULT_END: typeof end === "object" ? "says" : String(end),
+  FAULT_SAYS: typeof end === "object" ? end.says : "",
+});
 
 const environments = { registry: { repository: "ownmcp-integrations/registry", names: ["registry-publish", "registry-refresh"] }, updates: { repository: "ownmcp/ownmcp", names: ["app-release", "app-refresh"] } } as const;
 
@@ -107,12 +126,14 @@ export const macbookIn = (folder: string) => {
   };
   const standIn = { ...process.env, STATE: state, PATH: `${path.join(state, "bin")}:${process.env["PATH"]}` };
   const shell = (command: string) => Bun.spawn(["sh", "-c", command], { env: standIn, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
-  const keys = async (words: string, { stopAfter = 0, changed, fail, down, now = Date.now() }: Options = {}) => {
+  const keys = async (words: string, { stopAfter = 0, changed, fault, now = Date.now() }: Options = {}) => {
     await writeFile(path.join(state, "steps"), "0\n");
+    for (const file of ["matches", "faults"]) await writeFile(path.join(state, file), "");
     await writeFile(path.join(state, "updater"), updaterPair());
-    const env = { ...standIn, STOP_AFTER: String(stopAfter), CHANGED: changed ?? "", FAIL: fail ?? "", DOWN: down ?? "", CLOCK: String(now) };
+    const env = { ...standIn, STOP_AFTER: String(stopAfter), CHANGED: changed ?? "", CLOCK: String(now), ...(fault === undefined ? {} : faultWords(fault)) };
     const child = Bun.spawn([process.execPath, "--no-install", "--preload", path.join(state, "clock.ts"), path.join(release.registry, "keys.ts"), ...words.split(" ")], { cwd: checkout, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
+    if (fault !== undefined && (await readFile(path.join(state, "faults"), "utf8")) === "") throw new Error(`keys.ts ${words} never reached the fault of ${fault.call}.`);
     return { exitCode, stdout, stderr: stderr.trim(), steps: Number(await readFile(path.join(state, "steps"), "utf8")) };
   };
   const heldIn = async (place: "vault" | "keychain", line: Line): Promise<readonly Held[]> => {
