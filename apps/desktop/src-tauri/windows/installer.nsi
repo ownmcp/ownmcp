@@ -239,7 +239,20 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; 4. Custom page to ask user if he wants to reinstall/uninstall
 ;    only if a previous installation was detected
 !include "pages\reinstall.nsh"
-Page custom PageReinstall PageLeaveReinstall
+Page custom PageReinstallUnlessOlder PageLeaveReinstall
+
+Function PageReinstallUnlessOlder
+  Call FindWixInstall
+  ${If} $WixSearchResult == ""
+    ReadRegStr $ExistingVersion SHCTX "${UNINSTKEY}" "DisplayVersion"
+    ${If} $ExistingVersion != ""
+      nsis_tauri_utils::SemverCompare "${VERSION}" $ExistingVersion
+      Pop $VersionCompareResult
+      ${IfThen} $VersionCompareResult = 1 ${|} Abort ${|}
+    ${EndIf}
+  ${EndIf}
+  Call PageReinstall
+FunctionEnd
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
