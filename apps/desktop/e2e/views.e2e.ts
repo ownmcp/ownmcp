@@ -268,6 +268,15 @@ test("New accounts at No access saves named accounts and keeps each account at i
   await expect(newAccounts(page)).toHaveText("No access");
 });
 
+for (const name of ["Save", "Cancel"])
+  test(`${name} with the keyboard on the page of an assistant leaves the focus on the heading`, async ({ page }) => {
+    await openAssistant(page);
+    await pickNewAccounts(page, "No access");
+    await page.getByRole("button", { name }).press("Enter");
+    await expect(page.getByRole("button", { name })).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  });
+
 test("New actions start off shows only while the grant starts new actions off", async ({ page }) => {
   await openAssistant(page);
   await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");

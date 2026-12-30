@@ -12,6 +12,7 @@ import { accessReads, accountsOf, Changed, changedLine, DraftModel, labelOf, typ
 import { collectiveState, type Group, type SectionLevel, sectionLevel, sectionsOf, setSection } from "../access/sections.ts";
 import { nameOf } from "../assistant-programs.ts";
 import { failureText, places } from "../catalog.ts";
+import { KeepFocus } from "../keep-focus.ts";
 import { readRegistration, RegistrationRead } from "../registration-reads.ts";
 import { principalOf } from "../registration-state.ts";
 import { LoadingLine, StateNotice, UnreadNotice } from "../registration-view.ts";
@@ -173,10 +174,10 @@ export const AssistantIntegrationNoDeps = Html.component({
       OpenedLevel: ({ effect, open }) => $.evolve({ open: open ? effect : null }),
       PickedLevel: ({ effect, allowed }) => (access === null ? $.evolve({ open: null }) : $.evolve({ open: null, access: { ...access, draft: setSection(access.draft, effect, allowed) } })),
       Cycled: ({ names }) => edit((draft, accounts) => cycle(draft, accounts, actionsNamed(names))),
-      Cancelled: () => (access === null ? $ : $.evolve({ access: { ...access, draft: start(access.draft.saved, access.draft.revision, access.draft.checked), changed: [] } })),
+      Cancelled: () => (access === null ? $ : $.evolve({ access: { ...access, draft: start(access.draft.saved, access.draft.revision, access.draft.checked), changed: [] } }).run(KeepFocus.make().pipe(Command.asNoop))),
       SaveRequested: () => (access === null || $.model.saving ? $ : $.evolve({ saving: true }).run(SaveIntegration.make({ payload: payload(access.draft) }))),
       Saved: ({ access: saved }) =>
-        access === null ? $.evolve({ saving: false }) : $.evolve({ saving: false, accessFailure: null, accessUnread: null, access: { ...access, draft: start(saved.grant, saved.revision, access.draft.checked), changed: [] } }),
+        access === null ? $.evolve({ saving: false }) : $.evolve({ saving: false, accessFailure: null, accessUnread: null, access: { ...access, draft: start(saved.grant, saved.revision, access.draft.checked), changed: [] } }).run(KeepFocus.make().pipe(Command.asNoop)),
       SaveRefused: ({ error, snapshot }) =>
         $.evolve({ saving: false, accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess), accessUnread: null, access: snapshot === null ? access : refreshed(snapshot) }),
     });
@@ -322,8 +323,8 @@ export const AssistantIntegrationNoDeps = Html.component({
         editing
           ? h.div.class("flex shrink-0 items-center gap-2").children(
               note === null ? null : h.p.attr("data-slot", "save-note").class("text-muted-foreground mr-2 text-sm leading-5").children(note),
-              Button(h, { variant: "outline", props: { disabled: model.saving }, onPress: IntegrationMessage.Cancelled() }).children("Cancel"),
-              Button(h, { props: { disabled: model.saving }, onPress: IntegrationMessage.SaveRequested() }).children("Save"),
+              Button(h, { variant: "outline", props: { disabled: model.saving, focusableWhenDisabled: true }, onPress: IntegrationMessage.Cancelled() }).children("Cancel"),
+              Button(h, { props: { disabled: model.saving, focusableWhenDisabled: true }, onPress: IntegrationMessage.SaveRequested() }).children("Save"),
             )
           : null,
       ),
@@ -358,4 +359,4 @@ export const AssistantIntegrationNoDeps = Html.component({
   },
 });
 
-export const AssistantIntegration = AssistantIntegrationNoDeps.pipe(Component.provide([SaveIntegration.layer]));
+export const AssistantIntegration = AssistantIntegrationNoDeps.pipe(Component.provide([KeepFocus.layer, SaveIntegration.layer]));
