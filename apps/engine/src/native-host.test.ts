@@ -22,7 +22,9 @@ afterEach(async () => {
 
 const within = <A>(promise: Promise<A>, ms: number, what: string): Promise<A> => Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`${what} did not come within ${ms} ms.`)))]);
 
-type Link = { readonly origin: string; readonly duplex: Duplex; readonly reader: () => ReadableStreamDefaultReader<Uint8Array> };
+type Reader = Pick<ReadableStreamDefaultReader<Uint8Array>, "read">;
+
+type Link = { readonly origin: string; readonly duplex: Duplex; readonly reader: () => Reader };
 
 const standInEngine = async (home: string) => {
   const links: Link[] = [];
@@ -61,7 +63,7 @@ const start = (home: string, args: readonly string[] = [origin], program = proce
   };
 };
 
-const bytesOf = async (reader: ReadableStreamDefaultReader<Uint8Array>, count = Number.POSITIVE_INFINITY) => {
+const bytesOf = async (reader: Reader, count = Number.POSITIVE_INFINITY) => {
   const chunks: Uint8Array[] = [];
   for (let size = 0; size < count; ) {
     const next = await reader.read();
@@ -199,10 +201,12 @@ describe("the native host", () => {
 
   test("ends with its input while it is linked, after the last bytes reached the engine", async () => {
     const { host, link } = await linkedHost();
-    const arrived = bytesOf(link.reader());
-    await host.send(everyByte);
+    const last = framed(4 * mebibyte, 3);
+    await host.send(last);
     host.child.stdin.end();
-    expect({ code: await host.gone(3_000), arrived: (await within(arrived, 3_000, "The end of the link")).equals(Buffer.from(everyByte)) }).toEqual({ code: 0, arrived: true });
+    await Bun.sleep(300);
+    const arrived = await within(bytesOf(link.reader()), 3_000, "The end of the link");
+    expect({ code: await host.gone(3_000), arrived: arrived.equals(last) }).toEqual({ code: 0, arrived: true });
   });
 
   test("ends with its input while nobody reads its output", async () => {
@@ -224,8 +228,8 @@ describe("the native host", () => {
   test("writes the last bytes of the engine before it ends with the link", async () => {
     const { host, link } = await linkedHost();
     const last = framed(3 * mebibyte, 5);
-    await link.duplex.write(last);
-    link.duplex.destroy();
+    void link.duplex.write(last).then(link.duplex.destroy);
+    await Bun.sleep(500);
     expect({ output: Buffer.from(await within(new Response(host.child.stdout).arrayBuffer(), 5_000, "The end of the output")).equals(last), code: await host.gone(3_000) }).toEqual({ output: true, code: 0 });
   });
 
