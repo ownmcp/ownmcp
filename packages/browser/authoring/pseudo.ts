@@ -9,13 +9,14 @@ interface PageElement {
   readonly getRootNode: () => { readonly host?: PageElement };
 }
 
-declare const CSS: { readonly escape: (name: string) => string; readonly highlights: { readonly keys: () => Iterable<string> } };
+declare const CSS: { readonly escape: (name: string) => string; readonly supports: (condition: string) => boolean; readonly highlights: { readonly keys: () => Iterable<string> } };
 
 declare const getComputedStyle: (element: PageElement, pseudo: string) => { readonly textShadow: string; readonly webkitTextStrokeWidth: string };
 
 function pseudoInPage(this: { readonly bare: Bare }, ...elements: ReadonlyArray<PageElement>) {
   const highlights = Array.from(CSS.highlights.keys(), (name) => `::highlight(${CSS.escape(name)})`);
-  const pseudos = ["::first-line", "::selection", "::target-text", ...highlights];
+  const marked = ["::spelling-error", "::grammar-error", "::search-text"].filter((pseudo) => CSS.supports(`selector(${pseudo})`));
+  const pseudos = ["::first-line", "::selection", "::target-text", ...marked, ...highlights];
   const known = new Set<PageElement>();
   for (const first of elements)
     for (let element: PageElement | undefined = first; element !== undefined && !known.has(element); ) {
