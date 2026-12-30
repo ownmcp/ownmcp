@@ -18,6 +18,7 @@ export type Duplex = {
 
 export type Session = {
   readonly streams: ByteStreams;
+  readonly sent: () => number;
   readonly endInput: () => void;
   readonly forceEnd: () => void;
 };
@@ -52,6 +53,7 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
   let inputOpen = true;
   let fenced = false;
   let closing = false;
+  let sent = 0;
   const held = new Set<(error: Error) => void>();
   const fenceError = () => said`The session ended before this write completed.`;
 
@@ -100,6 +102,7 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
 
   const fencedWrite = (chunk: Uint8Array) => {
     if (fenced) return Promise.reject(fenceError());
+    if (!closing) sent += chunk.length;
     return new Promise<void>((resolve, reject) => {
       held.add(reject);
       duplex
@@ -134,11 +137,12 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
     abort: forceEnd,
   });
 
-  return { streams: { readable, writable }, endInput, forceEnd };
+  return { streams: { readable, writable }, sent: () => sent, endInput, forceEnd };
 };
 
 export type SessionHandle = {
   readonly streams: ByteStreams;
+  readonly sent: () => number;
   readonly endInput: Effect.Effect<void>;
   readonly forceEnd: Effect.Effect<void>;
 };
@@ -149,7 +153,7 @@ export class SessionTransport extends Context.Service<SessionTransport, { readon
       open: (duplex) =>
         Effect.context<never>().pipe(
           Effect.flatMap((context) => Effect.acquireRelease(Effect.sync(() => openSession(duplex, grace, sleepOn(context))), (session) => Effect.sync(session.endInput))),
-          Effect.map((session) => ({ streams: session.streams, endInput: Effect.sync(session.endInput), forceEnd: Effect.sync(session.forceEnd) })),
+          Effect.map((session) => ({ streams: session.streams, sent: session.sent, endInput: Effect.sync(session.endInput), forceEnd: Effect.sync(session.forceEnd) })),
         ),
     });
 }
