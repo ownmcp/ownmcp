@@ -48,7 +48,7 @@ const event = (method: string, params: object): Event => ({ method, params, sess
 const makePage = Effect.gen(function* () {
   const feed = yield* makeFeed();
   const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object> };
-  const during: { before: (method: string, index: number) => Effect.Effect<void, Refused>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
+  const during: { before: (method: string, index: number, params: object | undefined) => Effect.Effect<void, Refused>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
   const answered = (value: unknown) => Effect.succeed({ result: { value } });
   const answersTo = (method: string): Effect.Effect<unknown> | undefined => {
@@ -99,14 +99,14 @@ const makePage = Effect.gen(function* () {
       Effect.gen(function* () {
         const method = nameOf(command, params);
         const index = calls.push(method) - 1;
-        yield* during.before(method, index);
+        yield* during.before(method, index, params);
         const reply = yield* answersTo(method) ?? feed.generation.call(command, params, sessionId, within);
         if (acting.has(method)) yield* during.onSend;
         return reply;
       }),
   };
   const place: Tab = { generation, current: Effect.sync(() => Option.map(page.current, (directory) => ({ directory }))), target: tab.target, origin: fixture };
-  return { page, during, calls, tab: place, sent: () => calls.filter((method) => acting.has(method)).length, publish: feed.publish };
+  return { page, during, calls, replies: feed.replies, tab: place, sent: () => calls.filter((method) => acting.has(method)).length, publish: feed.publish };
 });
 
 type Page = Effect.Success<typeof makePage>;
@@ -1178,6 +1178,169 @@ describe("a website that asks for a wait", () => {
       ),
     );
     expect(seen).toEqual(["delivered", "sent", "complete"]);
+  });
+});
+
+describe("a tab between two calls", () => {
+  const asksToWait = answeredWith(429, { "retry-after": "120" });
+
+  const drained = (queues: ReadonlyArray<PubSub.Subscription<Event>>) =>
+    Effect.gen(function* () {
+      for (let turns = 0; turns < 1000; turns += 1) {
+        const left = yield* Effect.forEach(queues, (queue) => PubSub.remaining(queue));
+        if (left.every((size) => size === 0)) return left;
+        yield* Effect.promise(() => setImmediate());
+      }
+      return yield* Effect.forEach(queues, (queue) => PubSub.remaining(queue));
+    });
+
+  test.each([
+    ["the page", tab.session],
+    ["a worker", "of a worker"],
+    ["a service worker", "of a service"],
+    ["a frame of another process", "of a frame"],
+  ] as const)("keeps a wait that the site answers %s with, and the next action stays back until its end", async (_, sessionId) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, journal }) =>
+        Effect.gen(function* () {
+          yield* browser.publish([joining("of a worker", "worker"), joining("of a service", "service_worker"), joining("of a frame", "iframe")]);
+          const first = yield* act(changing.click(own));
+          const before = browser.sent();
+          yield* browser.publish([{ ...asksToWait, sessionId }]);
+          const next = yield* told(act(changing.click(first.id)));
+          return { first: brief(first), next: brief(next), asks: next.next.kind, sent: browser.sent() - before, cools: (yield* Effect.result(journal.cooled(session.account, fixture)))._tag };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ first: ["delivered", "sent", "complete"], next: ["CoolingDown", "not-started"], asks: "wait_until", sent: 0, cools: "Failure" });
+  });
+
+  test("stops the next action with the cause of a store that cannot keep the wait, and with the wait once it can", async () => {
+    let fault: Error | undefined;
+    const seen = await run(
+      at({ intercept: (text) => (fault !== undefined && text.trim().startsWith("INSERT INTO cooldown") ? { when: "before", error: fault } : undefined) }, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          fault = noRoom();
+          yield* browser.publish([asksToWait]);
+          const refused = [brief(yield* told(act(changing.click(own)))), brief(yield* told(act(changing.click(own))))];
+          fault = undefined;
+          return { refused, kept: brief(yield* told(act(changing.click(own)))), sent: browser.sent() };
+        }),
+      ),
+    );
+    const full = ["StorageFull", "diskFull", "not-started"];
+    expect(seen).toEqual({ refused: [full, full], kept: ["CoolingDown", "not-started"], sent: 0 });
+  });
+
+  test.each([
+    ["before anything has left", "press", "paintedInPage", 0, ["notSent", "not-started", "complete", "CoolingDown"]],
+    ["after the field got its focus", "type", "DOM.focus", 1, ["OutcomeUnknown", "unknown", "complete"]],
+  ] as const)("holds the input back when the wait comes behind the marker, %s", async (_, name, moment, left, told) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => (method === moment ? browser.publish([asksToWait]) : Effect.void);
+          const begun = Date.now();
+          const receipt = yield* act(changing[name](own));
+          return { receipt: brief(receipt), next: receipt.next.kind, isLater: (receipt.next.until?.epochMilliseconds ?? 0) >= begun + 120_000, sent: browser.sent() };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ receipt: [...told], next: "wait_until", isLater: true, sent: left });
+  });
+
+  test("holds the input back for a wait that has arrived behind many events that are still being read", async () => {
+    const flood = Array.from({ length: 5000 }, (_, index) => event("Network.dataReceived", { requestId: String(index), dataLength: 1 }));
+    let arrives: Effect.Effect<void> | undefined;
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => (method === "paintedInPage" ? Effect.sync(() => void (arrives = browser.publish([...flood, asksToWait]))) : Effect.void);
+          return { receipt: brief(yield* act(changing.press(own))), sent: browser.sent() };
+        }),
+      ).pipe((program) =>
+        Clock.clockWith((clock) =>
+          Effect.provideService(program, Clock.Clock, {
+            ...clock,
+            currentTimeMillis: Effect.suspend(() => {
+              const now = arrives ?? Effect.void;
+              arrives = undefined;
+              return Effect.andThen(now, clock.currentTimeMillis);
+            }),
+          }),
+        ),
+      ),
+    );
+    expect(seen).toEqual({ receipt: ["notSent", "not-started", "complete", "CoolingDown"], sent: 0 });
+  });
+
+  test("lets no action out while nothing listens, and listens again at the next call", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const browser = yield* makePage;
+        return yield* seated(browser.tab, { root: place() }, ({ runner, session: own }) =>
+          Effect.gen(function* () {
+            browser.during.before = (method, _, params) => (method === "Target.setDiscoverTargets" && JSON.stringify(params).includes("shared_worker") ? Effect.fail(new Refused({ method, detail: "no" })) : Effect.void);
+            const act = yield* runner();
+            const refused = [yield* told(act(changing.click(own))), yield* told(act(snapshot))].map(brief);
+            const sent = browser.sent();
+            browser.during.before = () => Effect.void;
+            const clicked = yield* told(act(changing.click(own)));
+            yield* browser.publish([asksToWait]);
+            return { refused, sent, clicked: brief(clicked), next: brief(yield* told(act(changing.press(idOf(clicked))))) };
+          }),
+        );
+      }),
+    );
+    const refused = ["SessionUnavailable", "not-started"];
+    expect(seen).toEqual({ refused: [refused, refused], sent: 0, clicked: ["delivered", "sent", "complete"], next: ["CoolingDown", "not-started"] });
+  });
+
+  test("keeps no queue of events while no call runs", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const page = yield* makePage;
+        const queues: Array<PubSub.Subscription<Event>> = [];
+        const generation = { ...page.tab.generation, events: Effect.tap(page.tab.generation.events, (queue) => Effect.sync(() => void queues.push(queue))) };
+        const flood = Array.from({ length: 1000 }, (_, index) => event("Network.dataReceived", { requestId: String(index), dataLength: 1 }));
+        return yield* seated({ ...page.tab, generation }, { root: place() }, ({ runner }) => Effect.andThen(runner(), Effect.andThen(page.publish(flood), drained(queues))));
+      }),
+    );
+    expect(seen).toEqual([0, 0]);
+  });
+
+  test("counts the request of a new document until its end, and none that the document before it left open", async () => {
+    const asks = (id: string) => exchange({ id, loader: id, until: "sent", type: "Document" });
+    const seen = await run(
+      at({}, ({ act, browser }) =>
+        Effect.gen(function* () {
+          const settled = Effect.map(act(snapshot), (receipt) => receipt.settled);
+          yield* browser.publish([...exchange({ id: "left open", until: "sent" }), ...asks("l3")]);
+          browser.page.loader = "l3";
+          yield* browser.publish([navigated("l3")]);
+          const loading = yield* settled;
+          yield* browser.publish([event("Network.loadingFinished", { requestId: "l3" })]);
+          return [loading, yield* settled];
+        }),
+      ),
+    );
+    expect(seen).toEqual([false, true]);
+  });
+
+  test("lets a worker run that answers none of its other steps", async () => {
+    const seen = await run(
+      at({}, ({ act, browser }) =>
+        Effect.gen(function* () {
+          const released = yield* Deferred.make<void>();
+          for (const method of ["Network.enable", "Target.setAutoAttach", "Page.enable"]) browser.replies.set(`${method} of a worker`, Effect.never);
+          browser.replies.set("Runtime.runIfWaitingForDebugger of a worker", Effect.as(Deferred.succeed(released, undefined), {}));
+          yield* browser.publish([joining("of a worker", "worker")]);
+          const isReleased = Option.isSome(yield* Effect.timeoutOption(Deferred.await(released), Duration.seconds(10)));
+          return [isReleased, brief(yield* act(snapshot))];
+        }),
+      ),
+    );
+    expect(seen).toEqual([true, ["observed", "sent", "complete"]]);
   });
 });
 

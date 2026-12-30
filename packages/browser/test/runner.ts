@@ -3,8 +3,8 @@ import { BunServices } from "@effect/platform-bun";
 import type { AuthorInput, AuthorTarget } from "@ownmcp/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp/core/executor";
-import { FixtureSite } from "@ownmcp/fixture-site";
-import { Context, Deferred, Duration, Effect, Fiber, Layer, ManagedRuntime, Option, Result, Schema } from "effect";
+import { FixtureSite, type Hold } from "@ownmcp/fixture-site";
+import { Context, Deferred, Duration, Effect, Fiber, Layer, ManagedRuntime, Option, PubSub, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
@@ -12,7 +12,7 @@ import { makeOrigin } from "../../core/test/origin.ts";
 import type { Runner, Tab } from "../authoring/runner.ts";
 import type { Generation } from "../supervisor.ts";
 import { type Desk, makeKeys, noRoom, type Post, refusing, seated, secret, told } from "./author.ts";
-import { data, opened, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
+import { after as heardAfter, data, opened, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
 
 printSamplesAtTheEnd();
 
@@ -88,6 +88,33 @@ const brief = (answer: object) => {
 };
 
 const works = ["delivered", "sent", "complete"];
+
+const isSettled = (act: Runner) => Effect.map(act({ action: "snapshot" }), ({ settled }) => settled);
+
+const settles = (act: Runner) => Effect.map(act({ action: "wait", upTo: 10_000 }), ({ settled }) => settled);
+
+const reaches = (name: string, { reached }: Hold) => Effect.flatMap(Effect.timeoutOption(reached, Duration.seconds(15)), (seen) => (Option.isSome(seen) ? Effect.void : Effect.die(new Error(`The site got no request for ${name}.`))));
+
+const elsewhere = (origin: string) => origin.replace("127.0.0.1", "localhost");
+
+const framed = (page: Page, address: string) => page.evaluate(`new Promise((resolve) => { const frame = Object.assign(document.createElement("iframe"), { onload: () => resolve(1), src: ${JSON.stringify(address)} }); document.body.append(frame); })`);
+
+const Joined = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String }));
+
+const Typed = Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String })) }));
+
+const sessionIn = (browser: Generation, type: string, origin: string) =>
+  Effect.gen(function* () {
+    const { targetInfos } = yield* Effect.flatMap(browser.call("Target.getTargets"), Typed);
+    const targetId = targetInfos.find((info) => info.type === type && info.url.startsWith(origin))?.targetId;
+    return (yield* Effect.flatMap(browser.call("Target.attachToTarget", { targetId, flatten: true }), Joined)).sessionId;
+  });
+
+const crashes = (browser: Generation, session: string) =>
+  Effect.andThen(
+    browser.call("Inspector.enable", {}, session),
+    heardAfter(browser, session, Effect.timeoutOption(Effect.ignore(browser.call("Page.crash", {}, session)), Duration.millis(100)), "Inspector.targetCrashed", () => true, Duration.seconds(20)),
+  );
 
 describe("an author action in Chrome", () => {
   test("runs each of the six with a recording of its own that holds what the action asked for, and the page takes the input as a person's", async () => {
@@ -896,5 +923,287 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual({ next: "wait_until", cools: "Failure" });
+  });
+});
+
+describe("a tab between two calls in Chrome", () => {
+  test("reads as settled only once no request of it is open, also one that an earlier call or the page itself started", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk } = yield* at();
+        const [clicked, between] = [yield* site.stall("clicked"), yield* site.stall("between")];
+        yield* page.evaluate(`document.querySelector("#save").addEventListener("click", () => fetch("/stalled/clicked").then((response) => response.text())); 1`);
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const first = yield* act(click(own));
+            const looked = yield* isSettled(act);
+            yield* clicked.release;
+            const ended = yield* settles(act);
+            yield* page.evaluate(`window.asked = fetch("/stalled/between").then((response) => response.text()); 1`);
+            yield* reaches("between", between);
+            const asked = yield* isSettled(act);
+            yield* between.release;
+            yield* page.evaluate("asked");
+            return [first.settled, looked, ended, asked, yield* isSettled(act)];
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual([false, false, true, false, true]);
+  });
+
+  test("stays open for a stream of a fetch and for an EventSource without an answer, and settles beside one that was answered or that failed", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk } = yield* at();
+        const [stream, late] = [yield* site.stall("stream"), yield* site.stall("late")];
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            yield* page.evaluate(`fetch("/stalled/stream?begun").then((response) => { window.read = response.text(); }).then(() => 1)`);
+            const streaming = yield* isSettled(act);
+            yield* stream.release;
+            const streamed = yield* settles(act);
+            yield* page.evaluate(`window.late = new EventSource("/stalled/late?as=events&begun"); window.unanswered = new EventSource("/stalled/unanswered?as=events"); new Promise((resolve) => { late.onopen = () => resolve(1); })`);
+            const asked = yield* isSettled(act);
+            yield* page.evaluate("unanswered.close()");
+            const answered = yield* settles(act);
+            yield* page.evaluate(`new Promise((resolve) => { new EventSource("/controls/limited?status=500").onerror = () => resolve(1); })`);
+            const failed = yield* settles(act);
+            const isOpen = yield* page.evaluate("late.readyState === EventSource.OPEN");
+            yield* late.release;
+            return { streaming, streamed, asked, answered, failed, isOpen };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ streaming: false, streamed: true, asked: false, answered: true, failed: true, isOpen: true });
+  });
+
+  test("stays open for the script and for a request of a worker, and settles once the worker has ended, beside a shared worker and a service worker", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page, desk } = yield* at("/worker");
+        const [script, own, last, service] = [yield* site.stall("script"), yield* site.stall("own"), yield* site.stall("last"), yield* site.stall("service")];
+        const asking = `window.w = new Worker(URL.createObjectURL(new Blob(["onmessage = ({ data }) => data === 'close' ? close() : fetch(data)"]))); 1`;
+        yield* page.evaluate("navigator.serviceWorker.ready.then(() => 1)");
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            yield* page.evaluate(`window.s = new Worker("/stalled/script?as=script&begun"); 1`);
+            yield* reaches("script", script);
+            const loading = yield* isSettled(act);
+            yield* script.release;
+            const loaded = yield* settles(act);
+            yield* page.evaluate(`${asking}; w.postMessage(location.origin + "/stalled/own"); 1`);
+            yield* reaches("own", own);
+            const asked = yield* isSettled(act);
+            yield* page.evaluate("w.terminate()");
+            const terminated = yield* settles(act);
+            yield* page.evaluate(`${asking}; w.postMessage(location.origin + "/stalled/last"); 1`);
+            yield* reaches("last", last);
+            yield* page.evaluate(`w.postMessage("close"); 1`);
+            const closed = yield* settles(act);
+            yield* page.evaluate(`window.shared = new SharedWorker("/sw.js?shared"); 1`);
+            const session = yield* sessionIn(browser, "service_worker", site.origin);
+            yield* browser.call("Runtime.evaluate", { expression: `fetch("/stalled/service"); 1` }, session);
+            yield* reaches("service", service);
+            return { loading, loaded, asked, terminated, closed, beside: yield* settles(act) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ loading: false, loaded: true, asked: false, terminated: true, closed: true, beside: true });
+  });
+
+  test("stays open for the document and for a request of a frame in another process until it ends, also where the frame moves", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk } = yield* at();
+        const other = elsewhere(site.secondOrigin);
+        const names = ["first", "left", "home", "within"] as const;
+        const stalls = yield* Effect.all(Object.fromEntries(names.map((name) => [name, site.stall(name)])));
+        const ends = (name: (typeof names)[number]) => stalls[name]?.release ?? Effect.die(name);
+        const begins = (name: (typeof names)[number]) => Effect.flatMap(Effect.fromNullishOr(stalls[name]), (stall) => reaches(name, stall));
+        const last = `[...document.querySelectorAll("iframe")].at(-1)`;
+        const asks = (name: (typeof names)[number]) => Effect.andThen(page.evaluate(`${last}.contentWindow.postMessage("/stalled/${name}", "*"); 1`), begins(name));
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            yield* page.evaluate(`document.body.insertAdjacentHTML("beforeend", '<iframe src="${other}/stalled/first?as=page&begun"></iframe>'); 1`);
+            yield* begins("first");
+            const loading = yield* isSettled(act);
+            yield* ends("first");
+            const loaded = yield* settles(act);
+            yield* framed(page, `${other}/obeying`);
+            yield* asks("left");
+            const asked = yield* isSettled(act);
+            yield* page.evaluate(`${last}.src = "/stalled/home?as=page&begun"; 1`);
+            yield* begins("home");
+            const moving = yield* isSettled(act);
+            yield* ends("home");
+            const moved = yield* settles(act);
+            yield* framed(page, `${other}/obeying`);
+            yield* asks("within");
+            yield* page.evaluate(`new Promise((resolve) => { ${last}.onload = () => resolve(1); ${last}.src = "${other}/obeying?again"; })`);
+            const within = yield* settles(act);
+            return { loading, loaded, asked, moving, moved, within };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ loading: false, loaded: true, asked: false, moving: false, moved: true, within: true });
+  });
+
+  test.each([
+    ["a request of a frame in another process", "elsewhere", "request", "remove()"],
+    ["the document of a frame in another process", "elsewhere", "document", "remove()"],
+    ["the document of a frame of the same site", "here", "document", "remove()"],
+    ["the document of a frame that goes on to another one", "here", "document", `src = "/next"`],
+  ] as const)("settles without an end of %s once it is gone", async (_, where, what, leaves) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk } = yield* at();
+        const asked = yield* site.stall("asked");
+        const origin = where === "here" ? site.origin : elsewhere(site.secondOrigin);
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            if (what === "document") yield* page.evaluate(`document.body.insertAdjacentHTML("beforeend", '<iframe src="${origin}/stalled/asked?as=page&begun"></iframe>'); 1`);
+            else yield* Effect.andThen(framed(page, `${origin}/obeying`), page.evaluate(`document.querySelector("iframe").contentWindow.postMessage("/stalled/asked", "*"); 1`));
+            yield* reaches("asked", asked);
+            const open = yield* isSettled(act);
+            yield* page.evaluate(`document.querySelector("iframe").${leaves}; 1`);
+            return [open, yield* settles(act)];
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual([false, true]);
+  });
+
+  test("stays open for a new document until its body has ended", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, desk } = yield* at();
+        const body = yield* site.stall("body");
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const moved = yield* act({ action: "navigate", after: own, address: `${site.origin}/stalled/body?as=page&begun` });
+            const looked = yield* isSettled(act);
+            yield* body.release;
+            return { moved: brief(moved), change: moved.change, settled: [moved.settled, looked, yield* settles(act)] };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ moved: ["navigated", "sent", "complete"], change: "newDocument", settled: [false, false, true] });
+  });
+
+  test.each(["the page", "a worker of it", "a frame in another process", "its service worker"] as const)("keeps a wait that the site answers %s with, so the next click stays back", async (asker) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page, desk, effects } = yield* at();
+        const address = `${site.origin}/controls/limited?after=600`;
+        if (asker === "a frame in another process") yield* framed(page, `${elsewhere(site.secondOrigin)}/obeying`);
+        if (asker === "its service worker") yield* page.evaluate(`navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(() => navigator.serviceWorker.ready).then(() => 1)`);
+        const asks = {
+          "the page": page.evaluate(`fetch("${address}").then(() => 1)`),
+          "a worker of it": page.evaluate(`new Promise((resolve) => { window.w = new Worker(URL.createObjectURL(new Blob(["fetch('${address}').then(() => postMessage(1))"]))); w.onmessage = () => resolve(1); })`),
+          "a frame in another process": page.evaluate(`document.querySelector("iframe").contentWindow.postMessage("${address}", "*"); 1`),
+          "its service worker": Effect.flatMap(sessionIn(browser, "service_worker", site.origin), (session) => browser.call("Runtime.evaluate", { expression: `fetch("${address}").then(() => 1)`, awaitPromise: true }, session)),
+        };
+        return yield* desk(({ act, session: own, journal }) =>
+          Effect.gen(function* () {
+            const first = yield* act(click(own));
+            yield* asks[asker];
+            const isKept = yield* Effect.isSuccess(waitFor("until the wait is kept", Effect.result(journal.cooled(session.account, site.origin)), Result.isFailure, Duration.seconds(10)));
+            const next = yield* told(act(click(first.id)));
+            return { first: brief(first), isKept, next: brief(next), asks: next.next.kind, count: yield* effects };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ first: works, isKept: true, next: ["CoolingDown", "not-started"], asks: "wait_until", count: 1 });
+  });
+
+  test("answers in another tab after a page has sent 8 MiB", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page, desk } = yield* at("/controls", fresh);
+        const other = yield* opened(browser, site.origin);
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            const posted = yield* Effect.result(page.evaluate(`fetch("/large/1", { method: "POST", body: "x".repeat(8 * 1024 * 1024) }).then((response) => response.status)`));
+            const answered = yield* Effect.result(other.evaluate("1 + 1"));
+            return [posted, answered, yield* told(act({ action: "snapshot" }))].map((answer) => ("success" in answer ? answer.success : "outcome" in answer ? answer.outcome : answer));
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual([200, 2, "observed"]);
+  });
+
+  test("listens again after a crash and a reload, and settles after the crash of a frame", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page, desk, effects } = yield* at("/controls", fresh);
+        const asked = yield* site.stall("asked");
+        const other = elsewhere(site.secondOrigin);
+        yield* framed(page, `${other}/obeying`);
+        return yield* desk(({ act, session: own, journal, thaws }) =>
+          Effect.gen(function* () {
+            const first = yield* act(click(own));
+            yield* page.evaluate(`document.querySelector("iframe").contentWindow.postMessage("/stalled/asked", "*"); 1`);
+            yield* reaches("asked", asked);
+            const open = yield* isSettled(act);
+            yield* crashes(browser, yield* sessionIn(browser, "iframe", other));
+            const settled = yield* settles(act);
+            yield* crashes(browser, page.sessionId);
+            yield* browser.call("Page.reload", {}, page.sessionId);
+            yield* page.until(`document.readyState === "complete"`);
+            yield* page.evaluate(`fetch("/controls/limited?after=600").then(() => 1)`);
+            const isKept = yield* Effect.isSuccess(waitFor("until the wait is kept", Effect.result(journal.cooled(session.account, site.origin)), Result.isFailure, Duration.seconds(10)));
+            const next = yield* told(act(click(first.id)));
+            yield* thaws;
+            return { open, settled, isKept, next: brief(next), again: brief(yield* told(act(click(first.id)))), count: yield* effects };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ open: false, settled: true, isKept: true, next: ["CoolingDown", "not-started"], again: works, count: 2 });
+  });
+
+  test("sends nothing to a tab that crashed before it was listened to, and works after a reload", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { browser, page, tab, root, effects } = yield* at("/controls", fresh);
+        yield* crashes(browser, page.sessionId);
+        return yield* seated(tab, { root }, ({ runner, session: own }) =>
+          Effect.gen(function* () {
+            const act = yield* runner();
+            const refused = yield* told(act(click(own)));
+            yield* browser.call("Page.reload", {}, page.sessionId);
+            yield* page.until(`document.readyState === "complete"`);
+            const count = yield* effects;
+            return { refused: brief(refused), count, again: brief(yield* told(act(click(own)))) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ refused: ["SessionUnavailable", "not-started"], count: 0, again: works });
+  });
+
+  test("is listened to for as long as the scope of its runner is open", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { browser, page, desk } = yield* at();
+        const events = yield* browser.events;
+        const heard = Effect.gen(function* () {
+          yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
+          yield* page.evaluate(`fetch("/open/status").then((response) => response.text()).then(() => 1)`);
+          return (yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY)).filter(({ method }) => method === "Network.requestWillBeSent").length;
+        });
+        const during = yield* desk(({ act }) => Effect.andThen(act({ action: "snapshot" }), heard));
+        return [during, yield* heard];
+      }),
+    );
+    expect(seen).toEqual([1, 0]);
   });
 });
