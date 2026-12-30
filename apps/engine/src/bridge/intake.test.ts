@@ -60,7 +60,7 @@ describe("the fetch of a bridge library", () => {
       Effect.sync(() => {
         const [staging = ""] = readdirSync(folder).filter((name) => name.endsWith(".partial"));
         const file = path.join(folder, staging, "node_modules", "part", "index.js");
-        if (!existsSync(file)) writeFileSync(file, "export default 2;");
+        if (staging !== "" && !existsSync(file)) writeFileSync(file, "export default 2;");
       });
     expect(await fetched(installation, next, { at })).toBe("disk");
     expect({ states: await statesOf(installation), used: await used(optionsOf(installation, old)) }).toEqual({ states: ["selected"], used: { version: "1.0.0", answer: 42 } });
