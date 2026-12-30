@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import type { AuthorFailure, AuthorInput, AuthorReceipt, ChangingAction } from "@ownmcp/contracts/authoring";
+import type { AuthorFailure, ChangingAction } from "@ownmcp/contracts/authoring";
 import type { AuthorChain } from "@ownmcp/core/dispatcher";
 import { memoryCustodian } from "@ownmcp/core/redact";
-import { Effect, Result } from "effect";
+import { Effect, Result, type Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
 import type { Authorities } from "../../core/grant.ts";
 import { chainOf, type Intercept, withStore } from "../../core/test/author-chain.ts";
@@ -14,7 +14,7 @@ import { Carrier } from "../../mirror/carrier.ts";
 import { type CredentialRef, credentialId, Credentials, found, missing, ready, removal, unavailable } from "../../mirror/credential.ts";
 import { openFence } from "../../mirror/test/lifetime-support.ts";
 import { carrier, fixedGrowth } from "../../mirror/test/support.ts";
-import { makeRunner, type Opening, type OpenRecording, type RunnerOptions, type Standing, type Tab } from "../authoring/runner.ts";
+import { makeRunner, type Opening, type OpenRecording, type Runner, type RunnerOptions, type Standing, type Tab } from "../authoring/runner.ts";
 import { reconcile, type StoredCaptures } from "../authoring/reconciliation.ts";
 import { makeMarks } from "../authoring/recorder.ts";
 
@@ -98,7 +98,7 @@ export interface Post {
   readonly opens: () => number;
   readonly purposes: ReadonlyArray<Opening["purpose"]>;
   readonly thaws: Effect.Effect<void>;
-  readonly runner: (options?: Partial<RunnerOptions>) => (input: AuthorInput) => Effect.Effect<AuthorReceipt, AuthorFailure>;
+  readonly runner: (options?: Partial<RunnerOptions>) => Effect.Effect<Runner, never, Scope.Scope>;
   readonly entries: (capture: string) => Effect.Effect<ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>, unknown>;
 }
 
@@ -140,7 +140,7 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
           isSessionOpen: (id) => journal.isSessionOpen(session, id),
           cools: (cooldown) => journal.coolDown(session.account, tab.origin, cooldown),
         };
-        return yield* use({
+        return yield* Effect.scoped(use({
           journal,
           chain,
           captures,
@@ -153,7 +153,7 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
           thaws: Effect.orDie(Effect.asVoid(sql`DELETE FROM cooldown`)),
           runner: (options = {}) => makeRunner({ ...base, ...options }),
           entries: (capture) => Effect.map(captures.read(owner, capture), (kept) => kept ?? []),
-        });
+        }));
       }).pipe(Effect.provideService(Credentials, keys.service), Effect.provideService(Carrier, captureFault === undefined ? carrier : failing(captureFault)), Effect.provide(Reactivity.layer)),
     { generation: fresh, ...(intercept === undefined ? {} : { intercept }) },
   );

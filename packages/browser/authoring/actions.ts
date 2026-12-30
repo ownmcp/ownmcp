@@ -1,125 +1,12 @@
-import type { AuthorCause, AuthorKey, AuthorOutcome, AuthorTarget, PageChange } from "@ownmcp/contracts/authoring";
-import { asksToWait, cooldownUntil } from "@ownmcp/core/dispatcher";
-import type { Cooldown } from "@ownmcp/core/executor";
-import { Clock, Duration, Effect, Option, PubSub, Schema } from "effect";
+import type { AuthorCause, AuthorKey, AuthorOutcome, AuthorTarget } from "@ownmcp/contracts/authoring";
+import { Duration, Effect, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
-import type { Event } from "../supervisor.ts";
-import { type Apart, type Bare, type Bound, type Given, originOf, type Tab, type World } from "./binding.ts";
+import type { Apart, Bare, Bound, Given, World } from "./binding.ts";
+import { type Look, looks, type Watch } from "./listener.ts";
 
 const navigationWithin = Duration.seconds(30);
 
 const paintedWithin = Duration.seconds(5);
-
-export const looks = { quiet: 500, longest: 5000, every: Duration.millis(50) } as const;
-
-export interface Look {
-  readonly change: PageChange;
-  readonly loader: string;
-  readonly settled: boolean;
-  readonly addresses: ReadonlyArray<string>;
-  readonly cooldown?: Cooldown;
-}
-
-const Framed = Schema.decodeUnknownOption(Schema.Struct({ frame: Schema.Struct({ id: Schema.String, loaderId: Schema.String }) }));
-const Within = Schema.decodeUnknownOption(Schema.Struct({ frameId: Schema.String, url: Schema.String }));
-const Loading = Schema.decodeUnknownOption(Schema.Struct({ frameId: Schema.String }));
-const Asked = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
-const Answered = Schema.decodeUnknownOption(Schema.Struct({ response: Schema.Struct({ url: Schema.String, status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String) }) }));
-const Detached = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String }));
-
-export const watch = ({ generation, origin }: Tab, bound: Bound) =>
-  Effect.gen(function* () {
-    const events = yield* generation.events;
-    yield* bound.call("Page.enable");
-    yield* bound.call("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 });
-    yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
-
-    const asked = new Set<string>();
-    const addresses: Array<string> = [];
-    let [change, loader, isLoading]: [PageChange, string, boolean] = ["none", bound.loader, false];
-    let cooldown: Cooldown | undefined;
-
-    const isTop = (frame: string | undefined) => frame === bound.frame;
-
-    const hear = (params: unknown) =>
-      Effect.gen(function* () {
-        const response = Option.getOrUndefined(Answered(params))?.response;
-        if (response === undefined || originOf(response.url) !== origin) return;
-        const reply = { status: response.status, headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name.toLowerCase(), value])), body: "" };
-        if (!asksToWait(reply)) return;
-        const told = yield* cooldownUntil(reply);
-        if (cooldown === undefined || told.until > cooldown.until) cooldown = told;
-      });
-
-    const see = ({ method, params, sessionId }: Event) =>
-      Effect.gen(function* () {
-        if (method === "Target.detachedFromTarget" && Option.getOrUndefined(Detached(params))?.sessionId === bound.session) change = "closed";
-        if (method === "Network.responseReceived") yield* hear(params);
-        if (sessionId !== bound.session || change === "closed") return;
-        switch (method) {
-          case "Inspector.targetCrashed":
-          case "Inspector.detached":
-            change = "closed";
-            return;
-          case "Page.frameNavigated": {
-            const frame = Option.getOrUndefined(Framed(params))?.frame;
-            if (!isTop(frame?.id) || frame === undefined || frame.loaderId === loader) return;
-            [change, loader] = ["newDocument", frame.loaderId];
-            asked.clear();
-            return;
-          }
-          case "Page.navigatedWithinDocument": {
-            const moved = Option.getOrUndefined(Within(params));
-            if (moved === undefined || !isTop(moved.frameId)) return;
-            addresses.push(moved.url);
-            if (change === "none") change = "sameDocument";
-            return;
-          }
-          case "Page.frameStartedLoading":
-          case "Page.frameStoppedLoading":
-            if (isTop(Option.getOrUndefined(Loading(params))?.frameId)) isLoading = method === "Page.frameStartedLoading";
-            return;
-          case "Network.requestWillBeSent":
-            Option.map(Asked(params), ({ requestId }) => asked.add(requestId));
-            return;
-          case "Network.loadingFinished":
-          case "Network.loadingFailed":
-            Option.map(Asked(params), ({ requestId }) => asked.delete(requestId));
-            return;
-          default:
-            return;
-        }
-      });
-
-    const caughtUp = Effect.gen(function* () {
-      const seen = yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
-      yield* Effect.forEach(seen, see, { discard: true });
-      return seen.some(({ sessionId }) => sessionId === bound.session);
-    });
-
-    const now = (settled: boolean): Look => ({ change, loader, settled, addresses: [...addresses], ...(cooldown === undefined ? {} : { cooldown }) });
-
-    return {
-      cooldown: Effect.map(caughtUp, () => cooldown),
-      now: Effect.map(caughtUp, () => now(asked.size === 0 && !isLoading)),
-      settled: (longest: number) =>
-        Effect.gen(function* () {
-          const begun = yield* Clock.currentTimeMillis;
-          let quietSince = begun;
-          for (;;) {
-            const isBusy = yield* caughtUp;
-            const at = yield* Clock.currentTimeMillis;
-            if (change === "closed") return now(true);
-            if (isBusy || asked.size > 0 || isLoading) quietSince = at;
-            if (at - quietSince >= looks.quiet) return now(true);
-            if (at - begun >= longest) return now(false);
-            yield* Effect.sleep(looks.every);
-          }
-        }),
-    };
-  });
-
-export type Watch = Effect.Success<ReturnType<typeof watch>>;
 
 interface PageNode {
   readonly localName?: string;
