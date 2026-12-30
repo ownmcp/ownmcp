@@ -12,6 +12,7 @@ pub const INCOMPLETE: i32 = 75;
 pub enum Role {
     Cli,
     Stdio,
+    NativeHost,
 }
 
 impl Role {
@@ -19,6 +20,7 @@ impl Role {
         match self {
             Role::Cli => "cli",
             Role::Stdio => "stdio",
+            Role::NativeHost => "native-host",
         }
     }
 }

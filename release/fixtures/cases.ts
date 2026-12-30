@@ -21,7 +21,7 @@ const setup = "OwnMCP_0.1.0_x64-setup.exe";
 const deb = "ownmcp_0.1.0_amd64.deb";
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 const text = (value: string) => new Uint8Array(Buffer.from(value, "utf8"));
-const macExecutables = ["Contents/MacOS/ownmcp-desktop", "Contents/MacOS/ownmcp", "Contents/MacOS/ownmcp-stdio", "Contents/MacOS/ownmcp-engine"];
+const macExecutables = ["Contents/MacOS/ownmcp-desktop", "Contents/MacOS/ownmcp", "Contents/MacOS/ownmcp-stdio", "Contents/MacOS/ownmcp-native-host", "Contents/MacOS/ownmcp-engine"];
 const macCode = [...macExecutables, "Contents/Frameworks/libownmcp-icu.dylib", "Contents/Frameworks/ownmcp-sqlcipher.node"];
 const bothMacContainers = (problem: (member: string) => string, members: readonly string[] = macExecutables) => [dmg, app].flatMap((file) => members.map((member) => `${file}: ${problem(member)}`));
 
@@ -107,6 +107,7 @@ const plugin = "usr/lib/ownmcp/gstreamer-1.0/libgsttauriasset.so";
 const icon = "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png";
 const desktop = "usr/bin/ownmcp-desktop";
 const stdio = "usr/bin/ownmcp-stdio";
+const nativeHost = "usr/bin/ownmcp-native-host";
 const repair = "Contents/Resources/repair.txt";
 const setupGuide = "usr/lib/ownmcp/guides/local.txt";
 const longer = text("a repair text longer than the listed one, which the extraction holds");
@@ -502,6 +503,11 @@ export const cases: readonly Case[] = [
     name: "a package and inventory without the stdio entry fail the executable check and the release",
     staging: () => withoutLinuxMember(stdio),
     expected: () => [`${deb}: ${stdio} is missing from the payload.`, `${deb}: ${stdio} is missing from the payload.`],
+  },
+  {
+    name: "a package and inventory without the native host fail the executable check and the release",
+    staging: () => withoutLinuxMember(nativeHost),
+    expected: () => [`${deb}: ${nativeHost} is missing from the payload.`, `${deb}: ${nativeHost} is missing from the payload.`],
   },
   {
     name: "a package and inventory without the setup guide fail the release",
