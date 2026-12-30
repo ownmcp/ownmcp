@@ -19,7 +19,7 @@ import { type Fence, fenceMigrations, makeFence } from "@ownmcp.dev/mirror/fence
 import { type HandleKey, type Handles, makeHandles, mirrorAcquire } from "@ownmcp.dev/mirror/lifetime";
 import { type FenceCheck, mirrorMigrations } from "@ownmcp.dev/mirror/mirror";
 import { makeRotator } from "@ownmcp.dev/mirror/rotation";
-import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp.dev/mirror/storage-authority";
+import type { Growth, StorageFull } from "@ownmcp.dev/mirror/storage-authority";
 import { create, type Migrations, open, StoreRefused } from "@ownmcp.dev/mirror/store";
 import { type Unicode, UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
 import { readPreface, type Routed } from "@ownmcp.dev/protocol/interface";
@@ -32,6 +32,7 @@ import { Accounts, PlatformTools } from "./admission.ts";
 import { ownTest } from "./clients/programs.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
+import { holdsFiles, installationGrowth } from "./files/store.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { grantOf, hasDesktopControl } from "./policy.ts";
@@ -170,13 +171,13 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
 
 const hasFence = (installation: string) => Effect.sync(() => lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined);
 
-const hasCaptures = (installation: string) => Effect.sync(() => {
-  const { captures } = mirrorLayout(installation);
-  return existsSync(captures) && readdirSync(captures, { recursive: true, withFileTypes: true }).some((entry) => entry.isFile());
+const hasRecordedFiles = (installation: string) => Effect.sync(() => {
+  const { captures, media } = mirrorLayout(installation);
+  return holdsFiles(media) || (existsSync(captures) && readdirSync(captures, { recursive: true, withFileTypes: true }).some((entry) => entry.isFile()));
 });
 
 export const hasAccounts = ({ known }: Pick<AccountRegistry, "known">, installation: string) =>
-  Effect.flatMap(Effect.match(known, { onFailure: () => true, onSuccess: (rows) => rows.length > 0 }), (held) => (held ? Effect.succeed(true) : hasCaptures(installation)));
+  Effect.flatMap(Effect.match(known, { onFailure: () => true, onSuccess: (rows) => rows.length > 0 }), (held) => (held ? Effect.succeed(true) : hasRecordedFiles(installation)));
 
 const registerMissing = storeMissing("accounts");
 
@@ -204,7 +205,7 @@ const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltSer
         const fence = yield* openFence(place.installation, "retained");
         yield* settledAtOpening(fence, registry, (account, generation) => existsSync(layout.fileOf(account, generation)));
         const rows = yield* fence.lifetimes;
-        const growth = yield* volumeGrowth([place.installation]);
+        const growth = yield* installationGrowth(place.installation);
         const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: tellingLostKeys(place.stores.mirror(layout.fileOf, growth, check)) });
         const storage = yield* storageAt(handles, fence, place.installation);
         const captures = yield* makeCaptures({ directory: layout.captures, fence, growth });

@@ -32,6 +32,11 @@ export const fenceMigrations = {
     yield* sql`CREATE UNIQUE INDEX capture_site ON capture (site) WHERE state <> 'deleting'`;
     yield* sql`ALTER TABLE erasure ADD COLUMN requested TEXT`;
   }),
+  "0006_files": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE file (id TEXT PRIMARY KEY, account TEXT NOT NULL, generation TEXT NOT NULL, source TEXT NOT NULL, version TEXT, class TEXT NOT NULL CHECK (class IN ('retained', 'cache')), type TEXT NOT NULL, size INTEGER NOT NULL, committed INTEGER NOT NULL CHECK (committed BETWEEN 0 AND size), sha256 TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('incomplete', 'publishing', 'ready')), path TEXT NOT NULL, inode TEXT, modified TEXT, progressed INTEGER NOT NULL, CHECK ((state = 'incomplete') = (inode IS NULL)), CHECK ((inode IS NULL) = (modified IS NULL)))`;
+    yield* sql`CREATE UNIQUE INDEX file_unfinished ON file (account, source) WHERE state <> 'ready'`;
+  }),
 } satisfies Migrations;
 
 const Selection = Schema.fromJsonString(Schema.Array(Schema.String));
@@ -105,6 +110,34 @@ export type CaptureRow = typeof CaptureRow.Type;
 const decodeCapture = Schema.decodeUnknownSync(CaptureRow);
 
 export type CaptureOwner = { readonly _tag: "Account"; readonly account: string } | { readonly _tag: "Site"; readonly site: string };
+
+const FileSource = Schema.TaggedUnion({
+  Attachment: { conversation: Schema.String, message: Schema.String, attachment: Schema.String },
+  Entity: { entity: Schema.String, key: Schema.String },
+  Upload: { principal: Schema.String, upload: Schema.String },
+});
+export type FileSource = typeof FileSource.Type;
+
+const FileRow = Schema.Struct({
+  id: Schema.String,
+  account: Schema.String,
+  generation: Schema.String,
+  source: Schema.fromJsonString(FileSource),
+  version: Schema.NullOr(Schema.String),
+  class: Schema.Literals(["retained", "cache"]),
+  type: Schema.String,
+  size: Schema.Number,
+  committed: Schema.Number,
+  sha256: Schema.String,
+  state: Schema.Literals(["incomplete", "publishing", "ready"]),
+  path: Schema.String,
+  inode: Schema.NullOr(Schema.String),
+  modified: Schema.NullOr(Schema.String),
+  progressed: Schema.Number,
+});
+export type FileRow = typeof FileRow.Type;
+const decodeFile = Schema.decodeUnknownSync(FileRow);
+const encodeFile = Schema.encodeSync(FileRow);
 
 export type Unnamed = Removal & Brand.Brand<"Unnamed">;
 
@@ -348,9 +381,17 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const captureGone = ({ kind, id, generation }: CaptureRow) => Effect.asVoid(sql`DELETE FROM capture WHERE kind = ${kind} AND id = ${id} AND generation = ${generation}`);
 
+  const files = Effect.map(sql<object>`SELECT * FROM file ORDER BY id`, (rows) => rows.map((row) => decodeFile(row)));
+
+  const fileAdded = (row: FileRow) => Effect.asVoid(sql`INSERT INTO file ${sql.insert(encodeFile(row))}`);
+
+  const fileSaved = (row: FileRow) => Effect.map(sql`UPDATE file SET ${sql.update(encodeFile(row), ["id"])} WHERE id = ${row.id} RETURNING id`, (rows) => rows.length > 0);
+
+  const fileGone = (id: string) => Effect.asVoid(sql`DELETE FROM file WHERE id = ${id}`);
+
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, requestsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
+  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, files, fileAdded, fileSaved, fileGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, requestsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;
