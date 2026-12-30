@@ -45,6 +45,24 @@ describe("the imports of a library", () => {
     ["node:vm through require", 'import { createRequire } from "node:module"; createRequire(import.meta.url)("vm");', has("node:vm", "2:77")],
     ["a Worker", 'new Worker("./other.mjs");', has("Worker", "2:5")],
     ["a Worker of node:worker_threads", 'import threads from "node:worker_threads"; new threads.Worker("./other.mjs");', has("Worker", "2:56")],
+    ["node:child_process", 'import { fork } from "node:child_process";', has("node:child_process", "2:22")],
+    ["node:child_process through require", 'import { createRequire } from "node:module"; createRequire(import.meta.url)("child_process");', has("node:child_process", "2:77")],
+    ["node:child_process of the process", 'process.getBuiltinModule("child_process");', has("node:child_process", "2:26")],
+    ["node:cluster", 'import cluster from "node:cluster";', has("node:cluster", "2:21")],
+    ["a native file", 'process.dlopen({ exports: {} }, "/native.node");', has("dlopen", "2:9")],
+    ["a native file under another name", "const { dlopen: load } = process;", has("dlopen", "2:9")],
+    ["bun:ffi", 'import { linkSymbols } from "bun:ffi";', has("bun:ffi", "2:29")],
+    ["bun:ffi of Bun", "Bun.FFI.linkSymbols({});", has("bun:ffi", "2:1")],
+    ["a program of Bun", 'Bun.spawn(["a"]);', has("Bun", "2:1")],
+    ["a program of Bun that ends first", 'globalThis.Bun["spawnSync"](["a"]);', has("Bun", "2:1")],
+    ["a shell of Bun", "await Bun.$`a`;", has("Bun", "2:7")],
+    ["Bun under another name", "const { spawn } = globalThis.Bun;", has("Bun", "2:7")],
+    ["the module bun", 'import { $ } from "bun";', has("Bun", "2:19")],
+    ["the module bun that is exported again", 'export { spawn } from "bun";', has("Bun", "2:23")],
+    ["the module bun in a call", 'await import("bun");', has("Bun", "2:14")],
+    ["the variable that makes OwnMCP a plain Bun", 'const env = { BUN_BE_BUN: "1" };', has("BUN_BE_BUN", "2:15")],
+    ["the same variable in quotes", 'process.env["BUN_BE_BUN"] = "1";', has("BUN_BE_BUN", "2:13")],
+    ["the variable with options for Bun", 'process.env.BUN_OPTIONS = "--preload=./a.js";', has("BUN_OPTIONS", "2:13")],
     ["a file that is no JavaScript", "const = ;", has("a syntax error", "2:7")],
   ])("stop at %s, with file and line", async (_, text, stop) => {
     expect(await stopsOf(text)).toContain(stop);
@@ -72,8 +90,11 @@ describe("the imports of a library", () => {
       'const held = { eval: 1, isFunction: (value) => value instanceof Function, name: Function.prototype.name, kind: this?.constructor };',
       "const made = (constructor) => constructor(1);",
       'const words = "import(stray) eval() new Worker() new Function()";',
+      'const isBun = !!globalThis.Bun || "Bun" in globalThis || words === "bun" || Bun.version === "";',
+      "const written = { spawn: 1, fork: (writer) => writer.uint32(10).fork() };",
+      "const found = /a/u.exec(held.name);",
       "/** @type {import('stray').Stray} */",
-      "export const all = [a, fs, data, held, made, words, import.meta.url];",
+      "export const all = [a, fs, data, held, made, words, isBun, written, found, import.meta.url];",
     ].join("\n");
     expect(await importStops([tree({ "index.mjs": text, "data.json": "{}", "other.js": "export const b = 2;" })], [])).toEqual([]);
   });
