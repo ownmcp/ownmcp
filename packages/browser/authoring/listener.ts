@@ -336,6 +336,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
                 yield* caughtUp;
                 const at = yield* Clock.currentTimeMillis;
                 if (view.change === "closed") return seen(true);
+                if (isOver) return seen(false);
                 if (view.isBusy || !(yield* isQuiet)) quietSince = at;
                 view.isBusy = false;
                 if (!view.hasMissed && at - quietSince >= looks.quiet) {
