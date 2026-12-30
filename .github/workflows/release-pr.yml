@@ -1,0 +1,44 @@
+name: release pull request
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - changelog.d/desktop/**
+      - apps/desktop/CHANGELOG.md
+      - .github/workflows/release-pr.yml
+      - scripts/release/version.ts
+  pull_request:
+    paths:
+      - .github/workflows/release-pr.yml
+      - scripts/release/version.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release_pr:
+    name: release pull request
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: stickerdaniel/release-captain/.github/workflows/release-pr.yml@6c8dfd411de3a69aeaf6845142b929b73518e3a4 # v1.1.1
+    with:
+      changelog: apps/desktop/CHANGELOG.md
+      fragment-directory: changelog.d/desktop
+      first-version: 0.1.0
+      prepare: node scripts/release/version.ts
+      release-files: |
+        apps/desktop/src-tauri/tauri.conf.json
+        apps/desktop/package.json
+        apps/engine/package.json
+        apps/desktop/Cargo.toml
+        apps/engine/launcher/Cargo.toml
+        apps/desktop/Cargo.lock
+        apps/engine/launcher/Cargo.lock
+        bun.lock
+      dry-run: ${{ github.event_name == 'pull_request' }}

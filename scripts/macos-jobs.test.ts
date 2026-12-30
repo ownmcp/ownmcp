@@ -7,6 +7,9 @@ import { cacheRequest } from "./tested-trees.ts";
 const workflows = new URL("../.github/workflows/", import.meta.url);
 const packageGate = "${{ !cancelled() && needs.inputs.outputs.macos != 'false' && (github.event_name != 'pull_request' || needs.inputs.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}";
 
+const runnersOf = (called: string) =>
+  called === "./.github/workflows/ci.yml" ? "the runners of ci.yml" : called.startsWith("stickerdaniel/release-captain/.github/workflows/release-pr.yml@") ? "ubuntu-latest" : undefined;
+
 const macosJobs = async () => {
   const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml")).sort();
   const found = await Promise.all(
@@ -16,7 +19,7 @@ const macosJobs = async () => {
       const jobs = field(parsed, "jobs");
       if (!isObject(on) || !("pull_request" in on || "pull_request_target" in on) || !isObject(jobs)) return [];
       return Object.values(jobs).flatMap((job) => {
-        const system = field(job, "runs-on") ?? (field(job, "uses") === "./.github/workflows/ci.yml" ? "the runners of ci.yml" : undefined);
+        const system = field(job, "runs-on") ?? runnersOf(String(field(job, "uses")));
         if (typeof system !== "string" || system.includes("${{")) throw new Error(`${workflow} holds a job without a literal runner.`);
         return system.includes("macos") ? [{ workflow, name: field(job, "name"), needs: field(job, "needs"), if: field(job, "if") }] : [];
       });
@@ -65,7 +68,7 @@ test("only platform.yml calls ci.yml, and only after the job that knows a train 
   const called = await Promise.all(
     names.map(async (workflow) => {
       const jobs = field(Bun.YAML.parse(await Bun.file(new URL(workflow, workflows)).text()), "jobs");
-      return isObject(jobs) ? Object.values(jobs).flatMap((job) => (field(job, "uses") === undefined ? [] : [{ workflow, needs: field(job, "needs"), uses: field(job, "uses"), with: field(job, "with"), permissions: field(job, "permissions") }])) : [];
+      return isObject(jobs) ? Object.values(jobs).flatMap((job) => (!String(field(job, "uses")).startsWith("./") ? [] : [{ workflow, needs: field(job, "needs"), uses: field(job, "uses"), with: field(job, "with"), permissions: field(job, "permissions") }])) : [];
     }),
   );
   const call = (inputs: object) => ({ workflow: "platform.yml", needs: "tested", uses: "./.github/workflows/ci.yml", with: { platform: true, ...inputs }, permissions: { actions: "read", contents: "read" } });
