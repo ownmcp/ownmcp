@@ -98,6 +98,27 @@ export const differences = (expected: Json | undefined, actual: Json | undefined
   return Object.is(expected, actual) ? [] : [`${at}: expected ${shown(expected)}, got ${shown(actual)}`];
 };
 
+const fileAt = (message: Json | undefined, name: Json | undefined) => JSON.stringify([message ?? null, name ?? null]);
+
+const withGivenIds = (expected: Json, actual: Json | undefined, given: Map<string, Schema.JsonObject>): Json => {
+  if (Array.isArray(expected)) return Array.isArray(actual) ? expected.map((held, index) => withGivenIds(held, actual[index], given)) : expected;
+  if (!isObject(expected) || !isObject(actual)) return expected;
+  const { attachments: files } = actual;
+  const idOf = (wanted: Schema.JsonObject, file: Schema.JsonObject, earlier: ReadonlyArray<Json>): Json => {
+    if (earlier.some((held) => isObject(held) && held["id"] === file["id"])) return `another id than ${shown(file["id"])}`;
+    const place = fileAt(expected["id"], wanted["id"]);
+    const known = given.get(place) ?? file;
+    given.set(place, file);
+    return known["id"] ?? null;
+  };
+  return Object.fromEntries(
+    Object.entries(expected).map(([key, held]) => {
+      if (key !== "attachments" || !Array.isArray(held) || !Array.isArray(files)) return [key, withGivenIds(held, actual[key], given)];
+      return [key, held.map((wanted, index) => (isObject(wanted) && isObject(files[index]) ? { ...wanted, id: idOf(wanted, files[index], files.slice(0, index)) } : wanted))];
+    }),
+  );
+};
+
 const withShortThreads = (value: Json, engine: Pick<Engine, "address">): Json => {
   if (Array.isArray(value)) return value.map((held) => withShortThreads(held, engine));
   if (!isObject(value)) return value;
@@ -392,7 +413,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     });
 
     const compare = (expected: Json, actual: Json, at: string) => {
-      const found = differences(expected, actual, at);
+      const found = differences(withGivenIds(expected, actual, attachments), actual, at);
       return found.length === 0 ? Effect.void : ended(...found);
     };
 
@@ -463,7 +484,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         case "GetThread":
           return measured("getThread", engine.getThread(action.chat));
         case "Download": {
-          const attachment = attachments.get(action.file);
+          const attachment = attachments.get(fileAt(action.message, action.file));
           if (attachment === undefined) return ended(`no message brought the file ${action.file}`);
           const source = { thread: engine.address(action.chat), messageId: MessageId.make(action.message) };
           return measured("download", engine.download({ source, attachment: { id: action.file, ...attachment }, maxBytes: action.maxBytes }));
@@ -492,12 +513,6 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
       return within(engine.signedIn, () => "the sign-in did not end");
     });
 
-    const noteFiles = (arrived: Arrived | undefined) => {
-      const message = arrived !== undefined && "change" in arrived ? arrived.change["message"] : undefined;
-      const files = isObject(message) ? message["attachments"] : undefined;
-      for (const file of Array.isArray(files) ? files.filter(isObject) : []) attachments.set(String(file["id"]), file);
-    };
-
     const expectNext = (step: Exclude<CaseStep, { readonly service: Happening } | { readonly engine: EngineAction }>) =>
       Effect.gen(function* () {
         if ("step" in step) {
@@ -513,7 +528,6 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
           return yield* compare({ answer: allowedIn(step.answer, capabilities) }, { answer: allowedIn(comparableAnswer(step.answer, value), capabilities) }, "answer");
         }
         const arrived = yield* nextEvent;
-        noteFiles(arrived);
         if (arrived === undefined) return;
         yield* compare(...comparableArrival(step, arrived, capabilities), "arrived");
       });

@@ -6,13 +6,14 @@ import { digestOf, engineWith } from "../apps/engine/test/bridge/harness.ts";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
 import { digestHeader, sizeHeader } from "../fixtures/chat/service.ts";
-import type { Candidate, Stage } from "../fixtures/chat/case.ts";
-import type { Connection } from "../packages/bridge-sdk/connect.ts";
+import type { BridgeCase, Candidate, Stage } from "../fixtures/chat/case.ts";
+import type { Change, Connection } from "../packages/bridge-sdk/connect.ts";
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
 import { type Bridge, ChatError, type Host } from "../packages/bridge-sdk/index.ts";
-import { bounded, type DownloadRequest, DownloadStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
+import type { Message } from "../packages/bridge-sdk/message.ts";
+import { type Attachment, bounded, type DownloadRequest, DownloadStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
 import { type PostRequest, type WriteOutcome, WriteRequestId } from "../packages/bridge-sdk/post.ts";
-import { casesFolder, conformance, contractFile, probeReport, readContract, readSuites } from "./bridge-conformance.ts";
+import { casesFolder, conformance, contractFile, probeReport, readContract, readSuites, runCase } from "./bridge-conformance.ts";
 import { fileProbes } from "./bridge-conformance-files.ts";
 
 const briefly = Duration.seconds(10);
@@ -474,6 +475,59 @@ describe.concurrent("a file that moves through a bridge", () => {
     const at = "the same request after a lost answer";
     expect(await reportOf(defaultCandidate, name)).toEqual(right);
     expect(await reportOf(forgetful, name)).toEqual(failing(name, `${at}: ${submitted}, and only Unknown is right`, `${at}: the service has 2 messages, and only 1 is right`));
+  });
+});
+
+type Named = (file: Attachment, index: number) => string;
+
+const namingFiles = (named: Named, nameOf = (id: string) => id) => {
+  const inMessage = (message: Message): Message => (message.contentState === "normal" ? { ...message, attachments: message.attachments.map((file, index) => ({ ...file, id: named(file, index) })) } : message);
+  const inChange = (change: Change): Change => (change._tag === "MessageCreated" ? { ...change, message: inMessage(change.message) } : change);
+  return candidateWith({
+    connect: (host, checkpoints) =>
+      Effect.map(chatBridge.connect(host, checkpoints), ({ events, fetchMessage, download, ...connection }) => ({
+        ...connection,
+        events: Stream.map(events, (event) => (event._tag === "Batch" ? { ...event, changes: event.changes.map(inChange) } : event)),
+        ...(fetchMessage === undefined ? {} : { fetchMessage: (thread, id) => Effect.map(fetchMessage(thread, id), inMessage) }),
+        ...(download === undefined ? {} : { download: (request) => download({ ...request, attachment: { ...request.attachment, id: nameOf(request.attachment.id) } }) }),
+      })),
+  });
+};
+
+describe.concurrent("a bridge that gives its files ids of its own", () => {
+  const own = "own-";
+  const ownIds = namingFiles(({ id }) => `${own}${id}`, (id) => (id.startsWith(own) ? id.slice(own.length) : "a file that nobody sent"));
+
+  const files = ["file-1", "file-2"].map((id) => ({ id }));
+  const message = { id: "message-1", thread: "chat-1", timestamp: "2026-12-01T10:00:00.000Z", contentState: "normal", author: { id: "person-2", isSelf: false }, text: "Two invented files", mentions: [], attachments: files };
+  const twice: BridgeCase = {
+    id: "two-files-twice",
+    rule: "Every message has its `thread`, in every state.",
+    self: "person-1",
+    starts: "linked",
+    changeKinds: ["MessageCreated"],
+    steps: [
+      { service: { _tag: "MessageSent", message: { chat: "chat-1", id: "message-1", at: message.timestamp, from: "person-2", mine: false, text: message.text, files } } },
+      { change: { _tag: "MessageCreated", message }, source: "live" },
+      { engine: { _tag: "FetchMessage", chat: "chat-1", message: "message-1" } },
+      { answer: message },
+    ],
+  };
+  const problemsOf = async (candidate: Candidate) => (await Effect.runPromise(runCase(candidate, twice, "linked", briefly))).problems;
+
+  test("passes every probe and every case with a file", async () => {
+    const whatsapp = readSuites(casesFolder).filter(({ platform }) => platform === "WhatsApp");
+    const report = Effect.runPromise(Semaphore.withPermit(places, conformance(ownIds, readContract(readFileSync(contractFile, "utf8")), whatsapp, { only: ["WhatsApp"], now: Date.parse("2026-12-30T00:00:00Z"), longest: briefly })));
+    expect({ probes: await reportOf(ownIds), problems: await problemsOf(ownIds), failures: (await report).failures }).toEqual({ probes: right, problems: [], failures: 0 });
+  });
+
+  test("fails if a file has another id the next time", async () => {
+    let round = 0;
+    expect(await problemsOf(namingFiles(() => `own-${(round += 1)}`))).toEqual(['step 4: answer.answer.attachments[0].id: expected "own-1", got "own-3"', 'step 4: answer.answer.attachments[1].id: expected "own-2", got "own-4"']);
+  });
+
+  test("fails if two files of a message share an id", async () => {
+    expect(await problemsOf(namingFiles(() => "own"))).toEqual(['step 2: arrived.change.message.attachments[1].id: expected "another id than \\"own\\"", got "own"']);
   });
 });
 
