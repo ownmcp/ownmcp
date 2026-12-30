@@ -4,6 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
 import { Schema } from "effect";
+import { registered } from "./chrome-registration.ts";
 import { type Environment, onFinish, row, run, scratch, script, tracked, verdict, within } from "./harness.ts";
 import { shown, type Target, targets } from "./installed-targets.ts";
 
@@ -265,6 +266,11 @@ const negative = async (target: Target) => {
     const found = natives(target);
     return verdict(found.length === 0 && !fs.existsSync(target.addon), `addons ${JSON.stringify(found)}, member present ${fs.existsSync(target.addon)}`);
   });
+  if (process.platform !== "darwin")
+    await row("negative: a package that names no extension registers nothing with Chrome", async () => {
+      const found = await registered();
+      return verdict(found.text === undefined && (process.platform !== "win32" || found.file === ""), JSON.stringify(found));
+    });
   await row("negative: the engine reports the addon absent, typed, at the fixed member path", async () => {
     const { passed, observed } = await refused(target, ["carrier"]);
     return verdict(passed, observed);

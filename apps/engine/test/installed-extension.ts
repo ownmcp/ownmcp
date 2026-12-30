@@ -2,39 +2,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { name, ownPlace, powershell, type Registration, registered, registryKey, writeRegistryValue } from "./chrome-registration.ts";
 import { onFinish, row, run, script, scratch, tracked, until, verdict, within } from "./harness.ts";
 import { launch, long, shown, type Target, targets } from "./installed-targets.ts";
 import { extensionFolder, testExtension, testOrigin } from "./test-extension.ts";
 
-const name = "dev.ownmcp.companion";
-
-const registryKey = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${name}`;
-
-const googleChrome = path.join(os.homedir(), "Library", "Application Support", "Google", "Chrome");
-
-const ownPlace = path.join(googleChrome, "NativeMessagingHosts");
-
 const browsers: Partial<Record<NodeJS.Platform, string>> = { linux: "/opt/google/chrome/chrome", win32: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" };
 
 const edge = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
-
-const powershell = (command: string) => run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], { timeoutMs: long });
-
-const registryValue = async () => (await powershell(`(Get-ItemProperty -LiteralPath 'Registry::HKEY_CURRENT_USER\\Software\\Google\\Chrome\\NativeMessagingHosts\\${name}' -ErrorAction SilentlyContinue).'(default)'`)).stdout.trim();
-
-const writeRegistryValue = (file: string) => run(["reg.exe", "add", registryKey, "/ve", "/t", "REG_SZ", "/d", file, "/f"]);
-
-const registrationFile = async () => {
-  if (process.platform === "win32") return registryValue();
-  return process.platform === "darwin" ? path.join(ownPlace, `${name}.json`) : `/etc/opt/chrome/native-messaging-hosts/${name}.json`;
-};
-
-type Registration = { readonly file: string; readonly text: string | undefined };
-
-const registered = async (): Promise<Registration> => {
-  const file = await registrationFile();
-  return { file, text: file !== "" && fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined };
-};
 
 const isOf = ({ file, text }: Registration, host: string) => {
   if (text === undefined) return false;
@@ -228,7 +203,13 @@ const foreignCase = async (target: Target) => {
     }
     return verdict(seen.every((found) => isDeepStrictEqual(found, { file, text })), JSON.stringify(seen));
   });
-  await run(["reg.exe", "delete", registryKey, "/f"]);
+  await writeRegistryValue("C:\\gone\\registration.json");
+  await target.install();
+  await row("extension: an installation replaces a registration whose file is gone", async () => {
+    const found = await registered();
+    return verdict(isOf(found, target.host), JSON.stringify(found));
+  });
+  await target.remove();
 };
 
 const folderCase = async (target: Target, setup: string) => {
@@ -249,12 +230,22 @@ const heldRemovalCase = async (target: Target) => {
   const reader = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$file = [IO.File]::Open('${target.engine}', 'Open', 'Read', 'Read'); 'open'; Start-Sleep 600`], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
   tracked(reader.pid);
   await within(reader.stdout.getReader().read(), 60_000, "The reader of the engine file");
+  const stopped = () => run([path.join(path.dirname(target.shell), "uninstall.exe"), "/S", `_?=${path.dirname(target.shell)}`], { timeoutMs: long });
   await row("extension: a removal that stops at a held engine keeps the registration", async () => {
     const before = await registered();
-    const removed = await run([path.join(path.dirname(target.shell), "uninstall.exe"), "/S", `_?=${path.dirname(target.shell)}`], { timeoutMs: long });
+    const removed = await stopped();
     const found = await registered();
     return verdict(removed.exitCode !== 0 && isOf(found, target.host) && isDeepStrictEqual(before, found) && fs.existsSync(target.engine), `${shown(removed)}, ${JSON.stringify(found)}`);
   });
+  const file = path.join(scratch("foreign"), `${name}.json`);
+  fs.writeFileSync(file, "{}");
+  await writeRegistryValue(file);
+  await row("extension: a removal that stops at a held engine keeps the registration of another program", async () => {
+    const removed = await stopped();
+    const found = await registered();
+    return verdict(removed.exitCode !== 0 && found.file === file && fs.existsSync(target.engine), `${shown(removed)}, ${JSON.stringify(found)}`);
+  });
+  await run(["reg.exe", "delete", registryKey, "/f"]);
   reader.kill();
   await within(reader.exited, 15_000, "The end of the reader");
 };

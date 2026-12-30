@@ -58,6 +58,13 @@ export const register = ({ chrome, host, origin, earlier = earlierCompanionOrigi
     return "written" as const;
   });
 
+export const registerAndTell = (registering: Registering) =>
+  Effect.gen(function* () {
+    const outcome = yield* register(registering);
+    if (outcome === "in place" || outcome === "left out") return;
+    yield* outcome === "written" ? Effect.logInfo("registered the native host with Chrome") : Effect.logWarning(`The native host is not registered with Chrome: ${outcome}`);
+  }).pipe(Effect.catchCause(() => Effect.logWarning("The native host is not registered with Chrome: a file could not be written")));
+
 const googleChrome = () => path.join(homedir(), "Library", "Application Support", "Google", "Chrome");
 
 export const layerCompanionRegistration = (origin = companionOrigin) =>
@@ -65,8 +72,6 @@ export const layerCompanionRegistration = (origin = companionOrigin) =>
     Effect.gen(function* () {
       const host = nativeHostBeside(process.execPath);
       if (system !== "darwin" || origin === undefined || host === undefined) return;
-      const outcome = yield* register({ chrome: googleChrome(), host, origin });
-      if (outcome === "in place" || outcome === "left out") return;
-      yield* outcome === "written" ? Effect.logInfo("registered the native host with Chrome") : Effect.logWarning(`The native host is not registered with Chrome: ${outcome}`);
-    }).pipe(Effect.catchCause(() => Effect.logWarning("The native host is not registered with Chrome: a file could not be written"))),
+      yield* registerAndTell({ chrome: googleChrome(), host, origin });
+    }),
   );
