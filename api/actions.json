@@ -144,7 +144,8 @@
                       "type": "string",
                       "enum": [
                         "browserSession",
-                        "anonymous"
+                        "anonymous",
+                        "steps"
                       ]
                     }
                   },
@@ -4140,7 +4141,8 @@
                   "type": "string",
                   "enum": [
                     "browserSession",
-                    "anonymous"
+                    "anonymous",
+                    "steps"
                   ]
                 }
               },
@@ -4216,7 +4218,8 @@
                   "type": "string",
                   "enum": [
                     "browserSession",
-                    "anonymous"
+                    "anonymous",
+                    "steps"
                   ]
                 }
               },
