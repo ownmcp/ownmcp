@@ -1,4 +1,5 @@
 import { dlopen, FFIType } from "bun:ffi";
+import { readdirSync, readFileSync } from "node:fs";
 import { Effect } from "effect";
 import { processTable } from "../processes.ts";
 
@@ -19,7 +20,37 @@ const native = (): Control => {
   return { suspend: on("NtSuspendProcess"), resume: on("NtResumeProcess") };
 };
 
-const posix = (): Control => ({ suspend: (pid) => void process.kill(pid, "SIGSTOP"), resume: (pid) => void process.kill(pid, "SIGCONT") });
+const orGone = <A>(read: () => A, gone: A) => {
+  try {
+    return read();
+  } catch {
+    return gone;
+  }
+};
+
+const threadStands = (pid: number, thread: string) => {
+  const stat = orGone(() => readFileSync(`/proc/${pid}/task/${thread}/stat`, "utf8"), ") X");
+  return "TtZX".includes(stat.charAt(stat.lastIndexOf(")") + 2));
+};
+
+const stands = (pid: number) =>
+  process.platform === "linux"
+    ? orGone(() => readdirSync(`/proc/${pid}/task`), []).every((thread) => threadStands(pid, thread))
+    : /^([TZ]|$)/.test(Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)]).stdout.toString().trim());
+
+const standsWithin = 10_000;
+
+const posix = (): Control => ({
+  suspend: (pid) => {
+    process.kill(pid, "SIGSTOP");
+    const deadline = performance.now() + standsWithin;
+    while (!stands(pid)) {
+      if (performance.now() > deadline) throw new Error(`Process ${pid} still runs ${standsWithin} ms after SIGSTOP.`);
+      Bun.sleepSync(1);
+    }
+  },
+  resume: (pid) => void process.kill(pid, "SIGCONT"),
+});
 
 const control = process.platform === "win32" ? native() : posix();
 

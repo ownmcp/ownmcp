@@ -2644,7 +2644,9 @@ describe("a Chrome that stands still", () => {
             try {
               suspend(pid);
               held.push(pid);
-            } catch {}
+            } catch (error) {
+              if (alive(pid)) throw error;
+            }
           }
         }),
         chrome.call(method, params, ...rest),
@@ -2846,7 +2848,8 @@ describe("a Chrome that stands still", () => {
         for (const page of (await processesOf(pid)).pages) {
           try {
             suspend(page);
-          } catch {
+          } catch (error) {
+            if (alive(page)) throw error;
             continue;
           }
           if (!(await answers(made[1]))) return page;
