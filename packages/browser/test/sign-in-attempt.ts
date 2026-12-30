@@ -43,7 +43,7 @@ const allows = (layout: Layout, school: School) => {
   writeFileSync(file, JSON.stringify({ ...(typeof before === "object" ? before : {}), ...allowed(school) }));
 };
 
-const inPlace = <A>({ alone }: Case, work: () => Promise<A>) => Effect.runPromise(places.withPermits(alone === true ? atOnce : 1)(Effect.promise(work)));
+export const inPlace = <A>({ alone }: Pick<Case, "alone">, work: () => Promise<A>) => Effect.runPromise(places.withPermits(alone === true ? atOnce : 1)(Effect.promise(work)));
 
 const executable = Effect.map(locate, (found) => found.executable);
 
