@@ -19,6 +19,8 @@ env:
   BUN_PIN: 1.4.5
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
 
 defaults:
   run:
@@ -38,6 +40,7 @@ jobs:
       macos: ${{ steps.classify.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -84,6 +87,7 @@ jobs:
       BUN_SHA256: b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10
     steps: &package
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           persist-credentials: false
       - name: Verify the checked-out candidate
@@ -496,6 +500,7 @@ jobs:
     timeout-minutes: 20
     steps: &negative
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -536,6 +541,7 @@ jobs:
       DRILL_NEXT: 0.1.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
