@@ -5,7 +5,7 @@ import { MessageId, ThreadAddress } from "@ownmcp.dev/bridge-sdk/identity";
 import { DownloadRequest, DownloadStopped, FileStopped } from "@ownmcp.dev/bridge-sdk/media";
 import { Mention, Message, ReplyTo } from "@ownmcp.dev/bridge-sdk/message";
 import { DeleteRequest, EditRequest, Posted, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { KeyUnread, SessionLocked, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
+import { KeyUnread, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
 import { Schema } from "effect";
 import { ChatError } from "effect/chat";
 
@@ -44,10 +44,10 @@ export type OperationName = typeof OperationName.Type;
 export const Offers = Schema.Struct({ chat: Schema.Array(ChatOperation), own: Schema.Array(Schema.Struct({ name: Schema.String, effect: Schema.Literals(["read", "write"]) })) });
 export type Offers = typeof Offers.Type;
 
-const AnyCallFailure = Schema.Union([ChatError.ChatError, WriterRetired, SessionLocked, KeyUnread, DownloadStopped, FileStopped]);
+const AnyCallFailure = Schema.Union([ChatError.ChatError, WriterRetired, KeyUnread, DownloadStopped, FileStopped]);
 export type CallFailure = typeof AnyCallFailure.Type;
 
-const AnySessionFailure = Schema.Union([WriterRetired, SessionLocked, KeyUnread]);
+const AnySessionFailure = Schema.Union([WriterRetired, KeyUnread]);
 
 export const CallFailure = Schema.toCodecJson(AnyCallFailure);
 export const SessionFailure = Schema.toCodecJson(AnySessionFailure);
