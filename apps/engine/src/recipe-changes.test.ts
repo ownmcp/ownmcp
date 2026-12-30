@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import { LimitShown } from "@ownmcp/contracts/settings";
@@ -94,6 +95,23 @@ test("a stop of a bridge ends the connections of its accounts alone", async () =
   await engine.stopBridge("line");
   expect(engine.renewals).toEqual([[first]]);
 });
+
+test("a stop of a bridge ends the connections of its accounts once, although the list of accounts cannot be read at first", async () => {
+  const world = await worldOf("bridge-stop-unread");
+  const first = freshSelector();
+  await inRegistry(world.root, (registry) => registry.enrol(first, "line", "several"));
+  const engine = await engineOn(world, fixtureSite().executor);
+  const accounts = new Database(registryFile(world.root));
+  accounts.run("ALTER TABLE account RENAME TO away");
+  const paused = await answerOf(actionOver(engine.target, "account pause", { account: first }));
+  await engine.stopBridge("line");
+  const unread = [...engine.renewals];
+  accounts.run("ALTER TABLE away RENAME TO account");
+  accounts.close();
+  await until(async () => engine.renewals.length > 0);
+  await Bun.sleep(1_500);
+  expect({ paused, unread, later: engine.renewals }).toEqual({ paused: "StoreRefused", unread: [], later: [[first]] });
+}, 30_000);
 
 describe("a recipe that is withdrawn", () => {
   const repaired = described("Reads one conversation, repaired.");

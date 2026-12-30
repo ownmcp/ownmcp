@@ -1,6 +1,6 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Context, Effect, Layer, Option, type Scope } from "effect";
+import { Context, Duration, Effect, Layer, Option, Schedule, type Scope } from "effect";
 import { AccountRegistry, type Integration, Recipes } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";
 import { Connects } from "./connect.ts";
@@ -15,6 +15,8 @@ export class RecipeChanges extends Context.Service<
   }
 >()("ownmcp/engine/RecipeChanges") {}
 
+const readEvery = Schedule.spaced(Duration.seconds(5));
+
 export type RecipeFollower = (changes: RecipeChanges["Service"]) => Effect.Effect<void, never, Scope.Scope | DeviceStores | FenceStore | Recipes>;
 
 export const layerRecipeChanges = (follow: RecipeFollower) =>
@@ -25,6 +27,7 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
       const connects = yield* Connects;
       const registry = yield* AccountRegistry;
       const withdrawnAt = new WeakMap<CompiledRecipe, number>();
+      const scope = yield* Effect.scope;
       let turn = 0;
       const accountsOf = (integrations: ReadonlyArray<string>) => Effect.map(registry.known, (rows) => rows.flatMap((row) => (integrations.includes(row.integration) ? [row.account] : [])));
       const installed = (integration: string, next: Integration, begun: number) =>
@@ -53,7 +56,8 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
                 for (const recipe of withdrawn) withdrawnAt.set(recipe, turn);
                 recipes.withdraw(withdrawn);
               });
-              yield* leases.renew(yield* Effect.orElseSucceed(accountsOf([...integrations, ...bridges]), () => []));
+              const accounts = accountsOf([...integrations, ...bridges]);
+              yield* Effect.matchEffect(accounts, { onFailure: () => Effect.forkIn(Effect.flatMap(Effect.retry(accounts, readEvery), (read) => leases.renew(read)), scope), onSuccess: (read) => leases.renew(read) });
               yield* recipes.announced;
               yield* connects.removed;
             }),
