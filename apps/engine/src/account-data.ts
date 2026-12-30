@@ -4,7 +4,7 @@ import type { OwnerSummary } from "@ownmcp.dev/mirror/capture";
 import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
 import type { Step } from "@ownmcp.dev/core/account";
-import { Context, Duration, Effect, Latch, Layer } from "effect";
+import { Context, Duration, Effect, Layer } from "effect";
 import type { ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects } from "./connect.ts";
@@ -34,8 +34,8 @@ export const layerAccountData = Layer.effect(AccountData)(
     const fence = yield* FenceStore;
     const connects = yield* Connects;
     const every = yield* HeldRetry;
+    const { leftover: held } = stores;
     const authority = yield* EventAuthority;
-    const held = yield* Latch.make(false);
     const pending = fence.use((register) => register.pending);
     const unfinished = Effect.map(Effect.all([fence.use((register) => register.erasures), pending, registry.known]), ([asked, open, rows]) =>
       asked.filter((account) => open.some((row) => row.account === account) || rows.some((row) => row.account === account && isDisconnected(row))),
