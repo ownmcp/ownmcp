@@ -174,10 +174,13 @@ describe("a changing action", () => {
   const names = Object.keys(changing) as ReadonlyArray<keyof typeof changing>;
 
   test.each(names.flatMap((name) => [[name, "visible"], [name, "hidden"]] as const))("%s in a %s tab reads as not started when a command before its send fails, and never so once a command that can act has left", async (name, state) => {
-    const ran = (failing: number | undefined) =>
-      run(
-        at({}, ({ act, session: own, browser }) =>
+    const { whole, seen } = await run(
+      at({}, ({ chain, runner }) => {
+        const ran = (failing: number | undefined) =>
           Effect.gen(function* () {
+            const browser = yield* makePage;
+            const own = yield* chain.open("page_click");
+            const act = runner({ tab: browser.tab, session: own });
             browser.page.top = 2000;
             browser.page.isVisible = state === "visible";
             browser.during.before = (method, index) => (index === failing ? Effect.fail(new Refused({ method, detail: "no" })) : Effect.void);
@@ -190,11 +193,10 @@ describe("a changing action", () => {
             const id = idOf(again);
             const next = yield* told(act(changing.press(id)));
             return { first: brief(first), sent, failed, commands, sentAgain: browser.sent() - sent, dispatch: first.dispatch, next: next.dispatch, isSame: idOf(first) === id };
-          }),
-        ),
-      );
-    const whole = await ran(undefined);
-    const seen = await Array.fromAsync(whole.commands.keys(), ran);
+          });
+        return Effect.flatMap(ran(undefined), (whole) => Effect.map(Effect.forEach(whole.commands.keys(), ran), (seen) => ({ whole, seen })));
+      }),
+    );
     expect(seen.map(({ failed }) => failed)).toEqual(whole.commands);
     for (const { dispatch, sent, failed = "", next, sentAgain, first, isSame } of seen) {
       const isActing = acting.has(failed);
