@@ -61,6 +61,7 @@ describe("the frames between the engine and a worker", () => {
     ["a length without room for a message", framed("", "", 3), "malformed"],
     ["a message longer than its frame", framed('{"_tag":"End"}', "", undefined, 99), "malformed"],
     ["a text that is no JSON", framed("{"), "malformed"],
+    ["an empty frame before the last one of a value", Buffer.concat([Buffer.from([0x80, 0, 0, 0]), engineFrame(end)]), "malformed"],
     ["an unknown message", framed('{"_tag":"Other"}'), "malformed"],
     ["an unknown field", framed('{"_tag":"End","more":1}'), "malformed"],
     ["bytes after a message without bytes", framed('{"_tag":"End"}', "x"), "malformed"],

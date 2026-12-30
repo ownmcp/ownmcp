@@ -140,18 +140,19 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
     const { start: { id, root, placements, binding, folders, site, isDevelopment = false, lockMillis }, wasm } = yield* startFrames(input);
     const open = isDevelopment ? folderBridge : Object.hasOwn(bridges, id) ? bridges[id] : undefined;
     if (open === undefined) return yield* new Fault({ reason: "unknown bridge" });
-    yield* lockedFor(folders.directory, Duration.millis(lockMillis));
     const serving = yield* makeServing(id, { write, sessionFailed });
     const ending = yield* Deferred.make<void>();
     yield* Effect.forkScoped(received(input, serving, ending));
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        if (!isDevelopment) yield* Effect.sync(() => resolveInside(root, placements));
-        const { capabilities, connect } = yield* open({ root, folders, wasm });
-        const connection = yield* connect({ binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) }, []);
-        yield* Effect.raceFirst(Effect.andThen(serving.serve(connection), Effect.never), Deferred.await(ending));
-      }),
-    ).pipe(asFault);
+    const connected = Effect.gen(function* () {
+      if (!isDevelopment) yield* Effect.sync(() => resolveInside(root, placements));
+      const { capabilities, connect } = yield* open({ root, folders, wasm });
+      const connection = yield* connect({ binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) }, []);
+      yield* serving.serve(connection);
+      return yield* Effect.never;
+    });
+    const untilEnding = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.raceFirst(Effect.as(effect, true), Effect.as(Deferred.await(ending), false));
+    const isLocked = yield* untilEnding(lockedFor(folders.directory, Duration.millis(lockMillis)));
+    if (isLocked) yield* asFault(Effect.scoped(untilEnding(connected)));
     yield* serving.lastAnswers;
     endWith({ _tag: "Ended" });
   });

@@ -13,7 +13,7 @@ export const limits = {
   busyMillis: 2_000,
   readyMillis: 30_000,
   lockMillis: 10_000,
-  settleMillis: 10_000,
+  settleMillis: 1_000,
   lastAnswersMillis: 500,
   cleanEndMillis: 5_000,
   hardEndMillis: 5_000,

@@ -139,7 +139,7 @@ export const makeDecoder = <A, I>(messages: Schema.Codec<A, I>) => {
         const isLast = header < moreFollows;
         const length = isLast ? header : header - moreFollows;
         if (length > limits.frameBytes || size + length > limits.messageBytes) return broken("too large");
-        if (length < lengthBytes && size === 0) return broken("malformed");
+        if (isLast ? length === 0 || (length < lengthBytes && size === 0) : length !== limits.frameBytes) return broken("malformed");
         if (held.length < lengthBytes + length) break;
         parts.push(Buffer.from(held.subarray(lengthBytes, lengthBytes + length)));
         size += length;
