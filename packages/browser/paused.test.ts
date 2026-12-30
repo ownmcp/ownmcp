@@ -54,6 +54,12 @@ describe("a page of the school", () => {
     expect(after(opening, signedIn)(...paths.map((path) => ({ url: `${school.site}${path}`, follows: true })))).toEqual(["goOn", "end leadsElsewhere", "end leadsElsewhere", "end factorSetup", "end leadsElsewhere", "end leadsElsewhere"]);
   });
 
+  test("is refused after the sign-in, also when another page than the launch address leads to the sign-in page, or the launch address to one beside the site", () => {
+    const shown = { url: login, follows: true };
+    expect(answers(opening, signedIn, { url: `${school.site}/x.php`, location: login }, shown)).toEqual(["goOn", "goOn", "goOn", "end leadsElsewhere"]);
+    expect(answers(opening, signedIn, { url: school.address, location: "/login/index.php", follows: true }, shown)).toEqual(["goOn", "goOn", "goOn", "end leadsElsewhere"]);
+  });
+
   test("leaves the page before it after a click, and its pictures and scripts load", () => {
     expect(after(opening)({ url: `${school.site}/summary.php` }, { url: `${school.site}/theme.css`, type: "Stylesheet" }, { url: `${school.site}/theme.css`, type: "Stylesheet", broke: "Failed" })).toEqual(["stay", "goOn", "goOn"]);
   });
@@ -101,6 +107,11 @@ describe("a redirect of the school", () => {
     expect(leads(address)).toBe(`take ${address}`);
     const hosts = ["https://school.example.", "https://x@school.example", "https://SCHOOL.example", "http://school.example", "http://school.example."];
     expect(hosts.map((host) => answers({ url: `${host}/anything`, location: address })[0])).toEqual(hosts.map(() => `take ${address}`));
+  });
+
+  test("to an app is taken with each status of a redirect, and from a request of a script too", () => {
+    const seen: ReadonlyArray<Seen> = [...[301, 302, 303, 307, 308].map((status) => ({ url: school.address, status })), { url: school.address, type: "Fetch" }];
+    expect(seen.map((one) => answers({ ...one, location: "app://token=x" })[0])).toEqual(seen.map(() => "take app://token=x"));
   });
 
   test("to another app than the named one, to a script, a file or an address that nobody can read ends the attempt", () => {
