@@ -99,6 +99,9 @@ export const resumeAccount = (account: string) => changed(account, resuming(acco
 
 export const disconnectAccount = (account: string) => Effect.andThen(managed(account), givingUp(account, Effect.flatMap(disconnecting(account), (step) => answerOf(account, step))));
 
+export const labelAccount = (account: string, label: string) =>
+  Effect.map(changed(account, Effect.flatMap(AccountData, ({ relabel }) => relabel(account, label))), (change) => ({ ...change, label }));
+
 export const connectAccount = (request: AccountConnectRequest) =>
   Effect.gen(function* () {
     const connects = yield* Connects;

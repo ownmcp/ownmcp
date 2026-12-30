@@ -6,14 +6,14 @@ import { type CatalogError, isToolResultError, type ToolResultError } from "@own
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import type { RouteShown } from "@ownmcp.dev/contracts/tailscale";
 import type { JsonObject, ToolDefinition } from "@ownmcp.dev/core/tool";
-import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptCheck, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, eventRead, feedSnapshot, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
+import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountLabel, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptCheck, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, eventRead, feedSnapshot, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { type Connected, type Disconnected, type LeftReason, type LocalDefinition, localClients, type ManagedReason, type OtherEntry, type Undone } from "@ownmcp.dev/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp.dev/core/attempt";
 import { grantDenied } from "@ownmcp.dev/core/grant";
-import { accountEffective, connectAccount, deleteAccount, deleteAccountData, disconnectAccount, erasedBefore, openAccountFolder, pauseAccount, resumeAccount, showAccountFiles } from "./account-actions.ts";
+import { accountEffective, connectAccount, deleteAccount, deleteAccountData, disconnectAccount, erasedBefore, labelAccount, openAccountFolder, pauseAccount, resumeAccount, showAccountFiles } from "./account-actions.ts";
 import { accountsRead, inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { deleteCaptures } from "./capture-actions.ts";
@@ -453,6 +453,7 @@ const handlers = {
   "account pause": ({ account }) => recorded(fenced(pauseAccount(account)), changedAccount, (outcome) => ({ action: "account pause", target: account, outcome })),
   "account resume": ({ account }) => recorded(resumeAccount(account), changedAccount, (outcome) => ({ action: "account resume", target: account, outcome })),
   "account disconnect": ({ account }) => recorded(fenced(disconnectAccount(account)), changedAccount, (outcome) => ({ action: "account disconnect", target: account, outcome })),
+  "account label": ({ account, label }) => recorded(labelAccount(account, label), changedAccount, (outcome) => ({ action: "account label", target: account, outcome })),
   "account connect": (request) => {
     if (request.form === "follow" || request.form === "present") return connectAccount(request);
     return recorded(connectAccount(request), endedOrFailed(({ state }: AccountConnectState) => ({ kind: "returned" as const, state })), (outcome) => ({ action: "account connect", target: attemptedOn(request), outcome }));
@@ -606,6 +607,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "account pause": toolOf(accountPause, handlers["account pause"]),
   "account resume": toolOf(accountResume, handlers["account resume"]),
   "account disconnect": toolOf(accountDisconnect, handlers["account disconnect"]),
+  "account label": toolOf(accountLabel, handlers["account label"]),
   "account connect": toolOf(accountConnect, handlers["account connect"]),
   "account delete-data": toolOf(accountDeleteData, handlers["account delete-data"]),
   "account files": toolOf(accountFiles, handlers["account files"]),

@@ -4,6 +4,7 @@ import path from "node:path";
 import type { AttemptRecord, AttemptState } from "@ownmcp.dev/contracts/attempt";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Entry, Grant, GrantEdit, Level } from "@ownmcp.dev/contracts/grant";
+import { firstConnection } from "@ownmcp.dev/core/account";
 import { type CurrentTool, listed, type Resource, resourceLevel, scopeOf } from "@ownmcp.dev/core/grant";
 import { DateTime, Effect, Layer, Option, Result, Stream } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
@@ -62,12 +63,32 @@ test("the saved files of an account and the deletion with them are denied to an 
   expect(answers).toEqual(["GrantDenied", "GrantDenied", "GrantDenied"]);
 });
 
+test("account label changes the account for the owner and for an assistant with desktop control, and is denied without desktop control and for an account outside the rights, also when the call reaches the handler", async () => {
+  const [held, hidden] = [{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }] as const;
+  const renamed: Array<string> = [];
+  const naming = Layer.succeed(AccountData)({
+    ...AccountData.defaultValue(),
+    relabel: (account, label) => Effect.sync(() => (renamed.push(`${account} ${label}`), { _tag: "Unchanged" as const, account: firstConnection })),
+  });
+  const named = (caller: ActionCaller, account: string, desktopControl = true) =>
+    served(store(), caller, Layer.mergeAll(layerNoPlatform, knownAs([held, hidden], []), naming), (client) =>
+      Effect.gen(function* () {
+        yield* regranted({ principal: { entry: "stdio", profile: "default" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ ...held, level: "readWrite", exceptions: [] }] });
+        yield* Effect.flatMap(Profiles, ({ setGroup }) => setGroup("default", desktopControl));
+        return yield* Effect.map(Effect.result(client["account label"]({ account, label: "Ann" })), outcome);
+      }),
+    );
+  const answers = [await named(owner, "a2"), await named(actingAs("default"), "a1"), await named(actingAs("default"), "a1", false), await named(actingAs("default"), "a2")];
+  expect({ answers, renamed }).toEqual({ answers: [{ account: "a2", state: "active", label: "Ann" }, { account: "a1", state: "active", label: "Ann" }, "GrantDenied", "GrantDenied"], renamed: ["a2 Ann", "a1 Ann"] });
+});
+
 test("the deletion of saved data and of recordings, and the list of who has some, are denied to an assistant with read and write on the account, also when its call reaches the handler", async () => {
   const held = { kind: "account", account: "a1", integration: "site" } as const;
   const asked: Array<string> = [];
   const erasing = Layer.succeed(AccountData)({
     erase: (account) => Effect.sync(() => (asked.push(account), { _tag: "Done" as const, state: "erased" as const, classes: [] })),
     filesOf: () => Effect.die(new Error("No file is asked for.")),
+    relabel: () => Effect.succeed({ _tag: "Absent" as const }),
     captureOwners: Effect.succeed([]),
     eraseCaptures: (owned) => Effect.sync(() => void asked.push(owned._tag === "Site" ? owned.site : owned.account)),
   });
