@@ -133,7 +133,7 @@ test("a page that nobody can judge ends the attempt, and any other request is re
     const paused = read(params);
     return paused === undefined ? "nothing" : toldOf(signInRules()(paused));
   };
-  const { responseStatusCode: _, ...withoutStatus } = paramsOf({ url: login });
+  const withoutStatus = Object.fromEntries(Object.entries(paramsOf({ url: login })).filter(([name]) => name !== "responseStatusCode"));
   expect([withoutStatus, { ...withoutStatus, resourceType: "Image" }].map(judged)).toEqual(["end badAddress", "refuse"]);
   expect([{ requestId: "held", resourceType: "Document" }, { requestId: "held", resourceType: 7 }, { requestId: "held" }, { requestId: "held", resourceType: "Image" }, {}].map(judged)).toEqual(["end badAddress", "end badAddress", "end badAddress", "refuse", "nothing"]);
 });
