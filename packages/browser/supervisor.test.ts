@@ -347,11 +347,11 @@ describe.skipIf(process.platform === "win32")("leftovers of a killed engine", ()
 
   test("the browser of an engine killed before it recorded the creation time is ended before the next start, which starts a browser that holds the profile", async () => {
     await withData(async (data, layout) => {
-      const engine = Bun.spawn([process.execPath, path.join(import.meta.dir, "test", "engine-child.ts"), standInExecutable(data, "ignores-close"), data, "5000"], { stdin: "ignore", stdout: "ignore", stderr: "inherit" });
+      const engine = Bun.spawn([process.execPath, path.join(import.meta.dir, "test", "engine-child.ts"), standInExecutable(data, "ignores-close"), data, "hold-once-recorded"], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
       let left: ReadonlyArray<number> = [];
       try {
-        for (let waited = 0; (left = await holders(layout)).length === 0 && waited < 20_000; waited += 100) await Bun.sleep(100);
-        await Bun.sleep(300);
+        await engine.stdout.getReader().read();
+        while ((left = await holders(layout)).length < 2 && engine.exitCode === null) await Bun.sleep(100);
         engine.kill("SIGKILL");
         await engine.exited;
         left = await holders(layout);
