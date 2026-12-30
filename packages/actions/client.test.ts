@@ -173,13 +173,15 @@ describe("a client whose engine stands still", () => {
     return { engine, write, read, requests: [first, second] };
   });
 
+  const pass = (seconds: number) => Effect.repeat(TestClock.adjust("1 second"), { times: seconds - 1 });
+
   const onTestClock = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => run(Effect.provide(effect, TestClock.layer()));
 
   test("for 12 s gets the answers of both open calls after that, and sends no request again", async () => {
     const seen = await onTestClock(
       Effect.gen(function* () {
         const { engine, write, read, requests } = yield* twoCalls;
-        yield* TestClock.adjust("12 seconds");
+        yield* pass(12);
         yield* engine.goOn;
         yield* Effect.forEach(requests, (request) => engine.answer(request, success({ autostart: true })));
         return { ended: [yield* Fiber.join(write), yield* Fiber.join(read)], sent: engine.sent.map(({ action }) => action) };
@@ -192,9 +194,9 @@ describe("a client whose engine stands still", () => {
     const seen = await onTestClock(
       Effect.gen(function* () {
         const { engine, write, read } = yield* twoCalls;
-        yield* TestClock.adjust("30 seconds");
+        yield* pass(30);
         const open = [write.pollUnsafe(), read.pollUnsafe()];
-        yield* TestClock.adjust("5 seconds");
+        yield* pass(5);
         return { open, ended: [yield* Fiber.join(write), yield* Fiber.join(read)], sent: engine.sent.length };
       }),
     );
