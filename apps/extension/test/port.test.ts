@@ -3,6 +3,13 @@ import { maxFrameBytes, newGeneration, protocolVersion } from "@ownmcp.dev/proto
 import { Effect } from "effect";
 import { allTags, cutForExtension, desktopOn, flush, latest, pass, popup, ready, site, withWorld } from "./stand-in.ts";
 
+const requestInParts = (generation: string, filling: number) => {
+  const body = new Uint8Array(maxFrameBytes.toExtension).fill(filling).toBase64();
+  const parts = cutForExtension({ version: protocolVersion, direction: "toExtension", generation, tag: "request", kind: "call", id: 1, origin: site, method: "POST", url: "/", headers: {}, cookieHeaders: {}, body, ceiling: 1, timeLimit: 1_000, send: true }, maxFrameBytes.toExtension);
+  expect(parts.length).toBeGreaterThan(1);
+  return { body, parts };
+};
+
 describe("the native port", () => {
   test("sends its status alone until the desktop side is ready", () =>
     withWorld(
@@ -120,14 +127,33 @@ describe("the native port", () => {
         Effect.gen(function* () {
           made.addTab(`${site}/`);
           const desktop = yield* ready(made);
-          const body = new Uint8Array(maxFrameBytes.toExtension).fill(7).toBase64();
-          const whole = { version: protocolVersion, direction: "toExtension", generation: desktop.generation(), tag: "request", kind: "call", id: 1, origin: site, method: "POST", url: "/", headers: {}, cookieHeaders: {}, body, ceiling: 1, timeLimit: 1_000, send: true } as const;
-          const parts = cutForExtension(whole, maxFrameBytes.toExtension);
-          expect(parts.length).toBeGreaterThan(1);
+          const { body, parts } = requestInParts(desktop.generation(), 7);
           for (const part of parts) desktop.native.receive(part);
           yield* flush;
           expect(desktop.outcome(1)).toMatchObject({ kind: "reply" });
           expect(made.documents[0]?.asked[0]?.body).toBe(body);
+        }),
+      (made) => made.patterns.add(`${site}/*`),
+    ));
+
+  test("sends nothing for a request without its last part, also after the next port got one in parts", () =>
+    withWorld(
+      (made) =>
+        Effect.gen(function* () {
+          made.addTab(`${site}/`);
+          const lost = yield* ready(made);
+          for (const part of requestInParts(lost.generation(), 7).parts.slice(0, -1)) lost.native.receive(part);
+          yield* flush;
+          lost.native.drop();
+          yield* pass("1 minute");
+          expect({ ports: made.natives.length, sent: made.sentToSite() }).toEqual({ ports: 2, sent: 0 });
+
+          const desktop = yield* ready(made);
+          const { body, parts } = requestInParts(desktop.generation(), 8);
+          for (const part of parts) desktop.native.receive(part);
+          yield* flush;
+          expect(desktop.outcome(1)).toMatchObject({ kind: "reply" });
+          expect(made.documents.flatMap(({ asked }) => asked).filter(({ send }) => send).map((asked) => asked.body)).toEqual([body]);
         }),
       (made) => made.patterns.add(`${site}/*`),
     ));
