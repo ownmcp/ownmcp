@@ -1,5 +1,5 @@
 import type { Registration } from "@ownmcp/contracts/grant";
-import { Clock, Effect, Exit, Layer, Logger, Scope } from "effect";
+import { Clock, Duration, Effect, Exit, Layer, Logger, Scope } from "effect";
 import { type AccessEnd, type Issuer, makeIssuer, type OnEnd } from "../../src/tailscale-route/issuer/issuer.ts";
 import type { Exchange, OwnerBinding, Started } from "../../src/tailscale-route/issuer/rows.ts";
 import type { MirrorPlace } from "../../src/daemon.ts";
@@ -20,12 +20,28 @@ export const secrets = (name: Name, turn = 0) => ({ access: accessOf(name, turn)
 
 export type Moving = { readonly clock: Clock.Clock; readonly later: (ms: number) => void };
 
-export const moving = (): Moving => {
+export const moving = (heldMs = Number.POSITIVE_INFINITY): Moving => {
   const real = Clock.Clock.defaultValue();
   let now = Date.parse(start);
   const [millis, nanos] = [() => now, () => BigInt(now) * 1_000_000n];
-  const clock: Clock.Clock = { sleep: (duration) => real.sleep(duration), currentTimeMillisUnsafe: millis, currentTimeMillis: Effect.sync(millis), currentTimeNanosUnsafe: nanos, currentTimeNanos: Effect.sync(nanos), monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(), monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()) };
-  return { clock, later: (ms) => void (now += ms) };
+  const sleeping = new Map<() => void, number>();
+  const held = (ms: number) =>
+    Effect.callback<void>((resume) => {
+      const wake = () => resume(Effect.void);
+      sleeping.set(wake, now + ms);
+      return Effect.sync(() => void sleeping.delete(wake));
+    });
+  const sleep = (duration: Duration.Duration) => (Duration.toMillis(duration) < heldMs ? real.sleep(duration) : held(Duration.toMillis(duration)));
+  const clock: Clock.Clock = { sleep, currentTimeMillisUnsafe: millis, currentTimeMillis: Effect.sync(millis), currentTimeNanosUnsafe: nanos, currentTimeNanos: Effect.sync(nanos), monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(), monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()) };
+  const later = (ms: number) => {
+    now += ms;
+    for (const [wake, until] of [...sleeping])
+      if (until <= now) {
+        sleeping.delete(wake);
+        wake();
+      }
+  };
+  return { clock, later };
 };
 
 export const alone = (place: MirrorPlace) => makeIssuer(place, Layer.build(place.journalServices));

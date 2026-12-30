@@ -5,7 +5,8 @@ import { Effect } from "effect";
 import { registrationsFile, registrationsMarker } from "../../src/mirror-layout.ts";
 import { scratch } from "../harness.ts";
 import { enrolled, enrolmentOf, fixtureSite, grantOver, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../platform-engine.ts";
-import { closeRoutes, onEnd, until } from "./harness.ts";
+import { closeRoutes, onEnd, until, within } from "./harness.ts";
+import { moving } from "./issuer.ts";
 import { assistantOf } from "./sdk-client.ts";
 import { answerTo, breakable, claimsOf, conversation, heldGate, heldSite, levelled, message, otherOwner, outcomeOf, read, registrationOf, resultOf, routeOpenedBeside, running, sent, servedAt, silentClient } from "./served.ts";
 import { refusalOf } from "./sign-in.ts";
@@ -143,7 +144,8 @@ describe("the lists of a registration", () => {
 test("the route goes off and on: every path answers 503 at once, a call ends after its grace, a client that reads nothing holds nothing up, and the old tokens and No access on one account stay", async () => {
   const site = heldSite();
   const silent = silentClient();
-  const engine = await servedAt({ toolbox: silent.toolbox, executor: site.executor, accounts: ["a", "b"] });
+  const time = moving(1_000);
+  const engine = await servedAt({ toolbox: silent.toolbox, executor: site.executor, accounts: ["a", "b"], time });
   const first = await engine.switchOn();
   const { id, access, refresh } = await engine.signedIn();
   const grant: Grant = { ...levelled(id, "readWrite"), entries: [{ kind: "account", account: "b", integration, level: "none", exceptions: [] }] };
@@ -152,18 +154,20 @@ test("the route goes off and on: every path answers 503 at once, a call ends aft
   await silent.connect(engine, access);
   const ofA = await running(engine, access);
   await site.reach(1, 1);
-  const from = performance.now();
   const off = first.switchOff();
   await ofA.listening.ended();
   const during = [(await engine.called(access, "whoami", { account: "a" })).status, (await engine.refresh(id, refresh)).status, (await engine.registering()).status];
+  time.later(1_999);
+  await Bun.sleep(1_100);
+  const early = [ofA.reading, ofA.writing].map(({ state }) => state.text.includes('"id":1'));
+  time.later(1);
   const cut = [await answerTo(ofA.reading), await answerTo(ofA.writing)];
-  await off;
-  const took = performance.now() - from;
+  await within(off, 10_000);
   await engine.switchOn();
   site.read.open();
   site.write.open();
   const [open, closed] = [await engine.called(access, "whoami", { account: "a" }), await engine.called(access, "whoami", { account: "b" })];
-  expect({ during, cut, waited: took >= 1_900, inTime: took < 10_000, open: open.status, refreshed: (await engine.refresh(id, refresh)).status, closed: resultOf(closed), access: await engine.action("client access", { principal: grant.principal }) }).toEqual({ during: [503, 503, 503], cut: ["GrantDenied", "OutcomeUnknown"], waited: true, inTime: true, open: 200, refreshed: 200, closed: "GrantDenied", access: saved });
+  expect({ during, early, cut, open: open.status, refreshed: (await engine.refresh(id, refresh)).status, closed: resultOf(closed), access: await engine.action("client access", { principal: grant.principal }) }).toEqual({ during: [503, 503, 503], early: [false, false], cut: ["GrantDenied", "OutcomeUnknown"], open: 200, refreshed: 200, closed: "GrantDenied", access: saved });
 });
 
 test("a refresh token that comes back after a minute ends the listen, and a new sign-in keeps the grant and starts with both switches off", async () => {
@@ -254,15 +258,18 @@ test("a revoked access token ends nothing that runs, and a closed family ends th
 
 test("a write that ends within the grace of a route that goes off gives its own answer", async () => {
   const site = heldSite();
-  const engine = await servedAt({ executor: site.executor });
+  const time = moving(1_000);
+  const engine = await servedAt({ executor: site.executor, time });
   const { switchOff } = await engine.switchOn();
   const { access } = await engine.signedIn();
   const writing = await engine.calling(access, "send_message", message);
   await site.reach(0, 1);
   const off = switchOff();
-  await Bun.sleep(700);
+  const during = await engine.called(access, "whoami", { account: "a" }).then(({ status }) => status, () => "no answer");
+  time.later(1_999);
+  await Bun.sleep(1_100);
   site.write.open();
-  expect(await answerTo(writing)).toEqual(sent);
+  expect({ during, answer: await answerTo(writing) }).toEqual({ during: 503, answer: sent });
   await off;
 });
 

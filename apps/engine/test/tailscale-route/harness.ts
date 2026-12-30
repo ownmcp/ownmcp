@@ -26,16 +26,20 @@ export const registrations: Readonly<Record<Name, Registration>> = {
 
 export const tokenOf = (name: Name) => `secret-token-${name}`;
 
-export const within = <A>(promise: Promise<A>, ms = 5000): Promise<A> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`No result within ${ms} ms.`)), ms);
-  });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+export const until = async (test: () => boolean, turns = 5000) => {
+  for (let turn = 0; !test(); turn += 1, await Bun.sleep(1)) if (turn >= turns) throw new Error(`The state was not reached within ${turns} turns of the event loop.`);
 };
 
-export const until = async (test: () => boolean, ms = 5000) => {
-  for (const from = performance.now(); !test(); await Bun.sleep(2)) if (performance.now() - from > ms) throw new Error(`The state was not reached within ${ms} ms.`);
+export const within = <A>(promise: Promise<A>, turns = 5000): Promise<A> => {
+  let isSettled = false;
+  const settled = promise.finally(() => void (isSettled = true));
+  const late = until(() => isSettled, turns).then(
+    () => settled,
+    () => {
+      throw new Error(`No result within ${turns} turns of the event loop.`);
+    },
+  );
+  return Promise.race([settled, late]);
 };
 
 export const toolOf = (name: string, input: ToolDefinition["input"] = Schema.Struct({})): ToolDefinition => ({
@@ -177,7 +181,7 @@ export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.v
   const registryCount = (name: Name) => listener.registrations().filter(({ clientId }) => clientId === registrations[name].clientId).length;
   const end = (name: Name, { grace = 200, refusals = 500, current = false }: { readonly grace?: number; readonly refusals?: number; readonly current?: boolean } = {}) => {
     if (!current) stale.add(name);
-    return Effect.runPromise(Effect.flatten(listener.end(registrations[name], { grace, refusals })));
+    return Effect.runPromise(Effect.provideService(Effect.flatten(listener.end(registrations[name], { grace, refusals })), Clock.Clock, clock));
   };
   const endListens = (name: Name) => Effect.runPromise(listener.endListens(registrations[name]));
   return { ...listener, stop, verifications: () => verifications, logs, sides, stale, end, endListens, registryCount };
