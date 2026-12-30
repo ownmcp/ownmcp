@@ -1,12 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { readPreface } from "@ownmcp.dev/protocol/interface";
-import { Effect, Exit, Scope } from "effect";
-import { scratch } from "../test/harness.ts";
+import { bytesOf, companionListener } from "../test/companion-listener.ts";
+import { scratch, within } from "../test/harness.ts";
 import { childEnvironment, childTarget, testEngine } from "../test/platform-engine.ts";
-import type { Duplex } from "./session.ts";
-import { Transport } from "./transport.ts";
 
 const origin = `chrome-extension://${"abcdefghijklmnop".repeat(2)}/`;
 
@@ -20,29 +17,10 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
 });
 
-const within = <A>(promise: Promise<A>, ms: number, what: string): Promise<A> => Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`${what} did not come within ${ms} ms.`)))]);
-
-type Reader = { readonly read: () => Promise<{ readonly done: boolean; readonly value?: Uint8Array | undefined }> };
-
-type Link = { readonly origin: string; readonly duplex: Duplex; readonly reader: () => Reader };
-
 const standInEngine = async (home: string) => {
-  const links: Link[] = [];
-  const waiting: ((link: Link) => void)[] = [];
-  const scope = Effect.runSync(Scope.make());
-  const accept = async (duplex: Duplex) => {
-    const routed = await Effect.runPromise(readPreface(duplex.readable));
-    if (routed.route !== "companion") throw new Error(`The host named the route ${routed.route}.`);
-    const link = { origin: routed.origin, duplex, reader: () => routed.readable.getReader() };
-    links.push(link);
-    waiting.shift()?.(link);
-  };
-  await Effect.runPromise(Transport.use((transport) => transport.listen(childTarget(home), (duplex) => void accept(duplex).catch(() => undefined), () => undefined)).pipe(Effect.provide(Transport.layer), Scope.provide(scope)));
-  cleanups.push(async () => {
-    for (const { duplex } of links) duplex.destroy();
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-  });
-  return { links, next: () => within(new Promise<Link>((resolve) => waiting.push(resolve)), 8_000, "The link") };
+  const engine = await companionListener(childTarget(home));
+  cleanups.push(engine.close);
+  return engine;
 };
 
 const start = (home: string, args: readonly string[] = [origin], program = process.execPath) => {
@@ -71,17 +49,6 @@ const start = (home: string, args: readonly string[] = [origin], program = proce
     gone: (ms: number) => within(child.exited, ms, "The end of the host"),
     lives: () => child.exitCode === null && child.signalCode === null,
   };
-};
-
-const bytesOf = async (reader: Reader, count = Number.POSITIVE_INFINITY) => {
-  const chunks: Uint8Array[] = [];
-  for (let size = 0; size < count; ) {
-    const next = await reader.read();
-    if (next.value === undefined) break;
-    chunks.push(next.value);
-    size += next.value.length;
-  }
-  return Buffer.concat(chunks);
 };
 
 const linkedHost = async () => {

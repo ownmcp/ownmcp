@@ -58,7 +58,7 @@ describe("the launchers", () => {
       expect({ exit: built.exitCode, stderr: built.stderr, files: built.exitCode === 0 ? readdirSync(path.join(directory, "dist")).toSorted() : [], isElsewhereUsed: existsSync(elsewhere) }).toEqual({
         exit: 0,
         stderr: "",
-        files: [executable("ownmcp"), executable("ownmcp-stdio")].toSorted(),
+        files: [executable("ownmcp"), executable("ownmcp-stdio"), executable("ownmcp-native-host")].toSorted(),
         isElsewhereUsed: false,
       });
     } finally {
