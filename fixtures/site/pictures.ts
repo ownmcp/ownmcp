@@ -111,8 +111,11 @@ const kept = {
   useApart: `<svg width="20" height="20"><symbol id="mark"><rect width="20" height="20" fill="blue"/></symbol><use href="#mark"/></svg><p class="r">${pictureSecret}</p>`,
   unnamedField: `<input class="kept" value="Blue horse, 9 stairs" name="topic">`,
   smallMarker: `<ul class="kept" style="list-style-image:url('${small}')"><li>one<li>two</ul>`,
+  selectionColour: `<style>::selection { background: lightyellow }</style><p class="r">${pictureSecret}</p><p class="kept">words</p><script>getSelection().selectAllChildren(document.body)</script>`,
   checkbox: `<div style="filter:grayscale(0)"><input type="checkbox" value="${pictureSecret}"></div><p class="kept">words</p>`,
 };
+
+const highlighted = (name: string) => `<script>{ const range = new Range(); range.selectNodeContents(document.querySelector("#chosen")); CSS.highlights.set("${name}", new Highlight(range)) }</script>`;
 
 const refused = {
   shadow: `<div style="text-shadow:0 60px 0 red">${secret}</div>`,
@@ -124,6 +127,12 @@ const refused = {
   filteredField: `<div style="filter:drop-shadow(0 60px 0 red)"><input ${typed} name="password"></div>`,
   reflectedPicture: `<div style="-webkit-box-reflect:below 10px;width:300px"><img src="${large}" alt=""></div>`,
   backdrop: `<svg width="0" height="0"><filter id="moved" x="0" y="0" width="1" height="1"><feOffset dy="60"/></filter></svg><div style="position:fixed;inset:0 0 auto 0;height:200px;backdrop-filter:url(#moved)"></div>${secret}`,
+  firstLineShadow: `<style>p::first-line { text-shadow: 0 60px 0 red }</style><p>${secret}</p>`,
+  selectionShadow: `<style>::selection { text-shadow: 0 60px 0 red; background: none }</style><p id="chosen">${secret}</p><script>getSelection().selectAllChildren(document.querySelector("#chosen"))</script>`,
+  targetTextShadow: `<style>::target-text { text-shadow: 0 60px 0 red }</style><p>${secret}</p>`,
+  highlightShadow: `<style>::highlight(a\\.b) { text-shadow: 0 60px 0 red }</style><p id="chosen">${secret}</p>${highlighted("a.b")}`,
+  slotShadow: `<div id="host">${secret}</div><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML = "<style>p::first-line { text-shadow: 0 60px 0 red }</style><p><slot></slot></p>"</script>`,
+  lyingPage: `<style>p::first-line, ::highlight(a) { text-shadow: 0 60px 0 red }</style><p id="chosen">${secret}</p>${highlighted("a")}<script>window.getComputedStyle = () => ({ textShadow: "none", webkitTextStrokeWidth: "0px" }); Object.defineProperty(CSS, "highlights", { value: new Map() }); HighlightRegistry.prototype.keys = () => [][Symbol.iterator]()</script>`,
   initialLetter: `<style>p::first-letter { initial-letter: 4 }</style><p class="r">${pictureNewKey} <span style="color:aqua">${"words ".repeat(80)}</span></p>`,
   shadowFromAbove: `<div style="position:absolute;top:-60px;text-shadow:0 160px 0 red">${secret}</div>`,
   filterFromAbove: `<div style="position:absolute;top:-60px;filter:drop-shadow(0 160px 0 red)">${secret}</div>`,
@@ -131,11 +140,13 @@ const refused = {
   useOfSymbol: `<svg width="600" height="100"><symbol id="copied"><text x="5" y="40" fill="red">${pictureSecret}</text></symbol><use href="#copied"/></svg>`,
   useOfHidden: `<svg style="display:none"><symbol id="copied"><text x="5" y="40" fill="red">${pictureSecret}</text></symbol></svg><svg width="600" height="100"><use href="#copied"/></svg>`,
   useOfName: `<svg width="600" height="100"><defs><a id="copied" href="/next"><text y="40" fill="red"><tspan x="5">4f9a2b</tspan><tspan>7c1e8d</tspan></text></a></defs><use href="#copied"/></svg>`,
+  useOfTitled: `<svg style="display:none"><symbol id="copied"><text x="5" y="40" fill="red"><tspan>${half}</tspan><title>words</title><tspan>${rest}</tspan></text></symbol></svg><svg width="600" height="100"><use href="#copied"/></svg>`,
+  useOfLink: `<svg width="600" height="100"><a id="copied" href="/next"><text x="5" y="40" fill="red">Bearer</text><text x="100" y="40" fill="red">correcthorse</text></a></svg><svg width="600" height="100"><use href="#copied"/><text y="90">words</text></svg>`,
   useOfDefinition: `<svg width="600" height="100"><defs><text id="copied" x="5" y="40" fill="red"><tspan>${half}</tspan><tspan>${rest}</tspan></text></defs><use href="#copied"/></svg>`,
   use: `<svg width="600" height="100"><text id="copied" x="5" y="40" fill="red">${pictureSecret}</text></svg><svg width="600" height="100"><use href="#copied"/></svg>`,
 };
 
-const moving = `<p id="value" class="r">${pictureSecret}</p><p id="other">words</p><p id="clock">10:00</p><div id="slide" style="position:absolute;left:10px;top:200px"><img src="${large}" alt="" width="60" height="40"></div><div id="late"></div><script>
+const moving = `<style>::highlight(late) { text-shadow: 0 60px 0 red }</style><p id="value" class="r">${pictureSecret}</p><p id="other">words</p><p id="clock">10:00</p><div id="slide" style="position:absolute;left:10px;top:200px"><img src="${large}" alt="" width="60" height="40"></div><div id="late"></div><script>
 const at = (id) => document.querySelector("#" + id);
 const change = {
   nothing: () => {},
@@ -147,6 +158,11 @@ const change = {
   arrives: () => at("late").append(at("slide").firstElementChild.cloneNode()),
   slides: (left) => (at("slide").style.left = left + "px"),
   scrolls: () => scrollTo(0, 40),
+  highlights: () => {
+    const range = new Range();
+    range.selectNodeContents(at("value"));
+    CSS.highlights.set("late", new Highlight(range));
+  },
 };
 </script><div style="height:3000px"></div>`;
 
