@@ -18,7 +18,7 @@ export const openStream = (feed: Feed, account: AccountId, entry: Extract<Entry,
     write: (bytes) => {
       written = new Promise((resolve) => void response.write(bytes, () => resolve()));
     },
-    cut: () => void written.then(() => request.socket.end()),
+    cut: () => void written.then(() => request.socket.destroySoon()),
   });
   response.on("close", () => line.ended());
   response.on("error", () => line.ended());
