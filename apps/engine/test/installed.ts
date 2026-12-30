@@ -374,7 +374,9 @@ const connectedUpdateCase = async (target: Target, setup: string) => {
   const outside = [target.shell, target.engine, target.command, target.stdio].map(sameNamedOutside);
   await row(`${label}: the installed stdio command answers before the update`, answered);
   const before = identities(programsOf(target));
-  const own = ["new", "notes.old", "ownmcp.old"].map((name) => path.join(path.dirname(target.shell), name));
+  const ownFolder = path.join(path.dirname(target.shell), "new");
+  fs.mkdirSync(ownFolder);
+  const own = [path.join(ownFolder, "notes.txt"), ...["notes.old", "ownmcp.old"].map((name) => path.join(path.dirname(target.shell), name))];
   for (const file of own) fs.writeFileSync(file, "kept");
   const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
   await row(`${label}: the update replaces every program and library`, async () => {
@@ -393,7 +395,7 @@ const connectedUpdateCase = async (target: Target, setup: string) => {
     return verdict(unfinished(target).length === 0 && commands.length === 0, `left ${JSON.stringify(unfinished(target))}, at logon ${JSON.stringify(commands)}`);
   });
   await row(`${label}: the update leaves files of other names in the folder of the app`, async () => verdict(own.every((file) => fs.existsSync(file)), `kept ${JSON.stringify(own.filter((file) => fs.existsSync(file)))}`));
-  for (const file of own) fs.rmSync(file, { force: true });
+  for (const file of [...own, ownFolder]) fs.rmSync(file, { recursive: true, force: true });
   for (const program of outside) program.kill();
   for (const pid of started) await stopPid(pid);
 };
