@@ -27,8 +27,10 @@ const copy = {
   kept: "All files in this folder stay.",
   keptSaved: "OwnMCP no longer knows them after this.",
   keptOwn: "Only you can delete them after this.",
+  still: "The files are still in their folder.",
   unseen: "OwnMCP cannot see if this folder has files.",
   unseenStay: "Files in it stay there.",
+  unchecked: "OwnMCP cannot check the files of this account right now. Try again in a moment.",
   notes: { unreachable: "OwnMCP cannot reach this folder.", failed: "This folder did not open." },
   title: {
     folder: (count: number) => (count === 1 ? "The file is not deleted yet" : "The files are not deleted yet"),
@@ -56,7 +58,16 @@ export const namesFiles = (read: FilesRead) => read.step === "read" && read.file
 
 export const choiceFor = (read: FilesRead, keeps: boolean): FilesChoice => (namesFiles(read) && !keeps ? "delete" : "keep");
 
-export const storedChoice = (read: FilesRead): FilesChoice => (read.step === "read" ? (read.files.choice ?? "keep") : "keep");
+export const storedChoice = (read: FilesRead): FilesChoice | null => (read.step === "read" ? (read.files.choice ?? "keep") : null);
+
+export const turnsToDelete = (before: { readonly files: FilesRead; readonly keeps: boolean }, after: { readonly files: FilesRead; readonly keeps: boolean }) =>
+  before.files.step !== "reading" && choiceFor(before.files, before.keeps) === "keep" && choiceFor(after.files, after.keeps) === "delete";
+
+export const uncheckedText = copy.unchecked;
+
+export const FolderButton = <Msg>(h: Html.H<Msg>, note: FolderNote, onPress: NoInfer<Msg>) => Button(h, { variant: "outline", size: "sm", props: { disabled: note === "opening", focusableWhenDisabled: true }, onPress }).children(copy.open);
+
+export const keptText = (note: FolderNote) => (note === "unreachable" || note === "failed" ? { text: null, note: copy.notes[note] } : { text: copy.still, note: null });
 
 export const heldIn = (deletion: Deletion | null, read: FilesRead): FilesHeld | null => {
   const latest = read.step === "read" ? read : null;
@@ -131,13 +142,14 @@ export const HeldContent = <Msg>(
     label,
     site,
     deletion,
-    choice,
+    unchecked,
     leaves,
     onOpen,
     onLeave,
-    onGoOn,
+    onAgain,
+    onAnyway,
     ...opening
-  }: Opening & { readonly label: string; readonly site: typeof Site.Type | null; readonly deletion: Deletion | null; readonly choice: FilesChoice; readonly leaves: boolean; readonly onOpen: NoInfer<Msg>; readonly onLeave: NoInfer<Msg>; readonly onGoOn: (files: FilesChoice) => NoInfer<Msg> },
+  }: Opening & { readonly label: string; readonly site: typeof Site.Type | null; readonly deletion: Deletion | null; readonly unchecked: boolean; readonly leaves: boolean; readonly onOpen: NoInfer<Msg>; readonly onLeave: NoInfer<Msg>; readonly onAgain: NoInfer<Msg>; readonly onAnyway: NoInfer<Msg> },
 ) => {
   const { files, folder } = held;
   const trying = deletion?.step === "deleting";
@@ -146,20 +158,22 @@ export const HeldContent = <Msg>(
   const erased = known === null ? null : erasedText(known.step === "answered" ? known.classes : known.before, (known.total ?? files) - files);
   const title = leaves ? copy.title.leave(files) : copy.title[held.held](files);
   const props = { disabled: waits, focusableWhenDisabled: true };
-  const again = { key: "again", label: copy.again, waits, onPress: onGoOn(choice) };
+  const again = { key: "again", label: copy.again, waits, onPress: onAgain };
+  const checked = (note: string | null) => (unchecked ? copy.unchecked : note);
   const box = () => {
     if (leaves) return Box(h, { title: copy.stay(files), detail: folder, path: true, button: null, note: null, lines: [copy.forgets(files)] });
-    if (held.held === "folder") return Box(h, { title: files === 0 ? copy.folder : saved(files), detail: folder, path: true, button: again, note: null, lines: [trying ? copy.trying : copy.noReach, copy.goesOn] });
-    return Box(h, { title: held.name, detail: copy.more(files, sized(held.bytes)), ...openButton(opening, onOpen), lines: [trying ? copy.trying : copy.refused(files), copy.quit(files)] });
+    if (held.held === "folder") return Box(h, { title: files === 0 ? copy.folder : saved(files), detail: folder, path: true, button: again, note: checked(null), lines: [trying ? copy.trying : copy.noReach, copy.goesOn] });
+    const opens = openButton(opening, onOpen);
+    return Box(h, { title: held.name, detail: copy.more(files, sized(held.bytes)), ...opens, note: checked(opens.note), lines: [trying ? copy.trying : copy.refused(files), copy.quit(files)] });
   };
   const buttons = leaves
     ? [
         Button(h, { size: "sm", element: dialog.close(h.button) }).key("wait").children(copy.wait),
-        Button(h, { variant: "destructive", size: "sm", props, onPress: onGoOn("keep") }).key("anyway").children(copy.anyway),
+        Button(h, { variant: "destructive", size: "sm", props, onPress: onAnyway }).key("anyway").children(copy.anyway),
       ]
     : [
         Button(h, { variant: "outline", size: "sm", class: "mr-auto", props, onPress: onLeave }).key("without").children(copy.without(files)),
-        held.held === "folder" ? Button(h, { size: "sm", element: dialog.close(h.button) }).key("wait").children(copy.wait) : Button(h, { size: "sm", props, onPress: again.onPress }).key("again").children(copy.again),
+        held.held === "folder" ? Button(h, { size: "sm", element: dialog.close(h.button) }).key("wait").children(copy.wait) : Button(h, { size: "sm", props, onPress: onAgain }).key("again").children(copy.again),
       ];
   return DialogContent(
     h,

@@ -19,7 +19,9 @@ export const Deletion = Schema.Union([
 
 export type Deletion = typeof Deletion.Type;
 
-export const Deleted = Schema.Struct({ account: Schema.String, label: Schema.String, site: Schema.NullOr(Schema.String) });
+const named = { account: Schema.String, label: Schema.String, site: Schema.NullOr(Schema.String) };
+
+export const Deleted = Schema.Struct({ ...named, kept: Schema.Boolean });
 
 type Deleted = typeof Deleted.Type;
 
@@ -29,14 +31,27 @@ export const deletedLast = SubscriptionRef.changes(lastDeleted);
 
 export const forgetDeleted = SubscriptionRef.set(lastDeleted, null);
 
-const untold = new Map<string, Deleted>();
+const untold = new Map<string, Omit<Deleted, "kept"> & { readonly files: FilesChoice }>();
 
-const tell = (account: string) =>
+const tell = (account: string, keeps: (files: FilesChoice) => Effect.Effect<boolean>) =>
   Effect.suspend(() => {
     const deleted = untold.get(account);
     untold.delete(account);
-    return deleted === undefined ? Effect.void : SubscriptionRef.set(lastDeleted, deleted);
+    if (deleted === undefined) return Effect.void;
+    const { files, ...which } = deleted;
+    return Effect.flatMap(keeps(files), (kept) => SubscriptionRef.set(lastDeleted, { ...which, kept }));
   });
+
+const erased = (account: string, files: FilesChoice) => Effect.scoped(Effect.flatMap(engine, (client) => client["account delete"]({ account, files })));
+
+const keptOf = (account: string) =>
+  Effect.raceFirst(
+    Effect.orElseSucceed(
+      Effect.map(erased(account, "keep"), ({ kept }) => kept),
+      () => false,
+    ),
+    Effect.as(Effect.sleep(answerWait), false),
+  );
 
 const deletions = Effect.runSync(SubscriptionRef.make<ReadonlyMap<string, Deletion>>(new Map()));
 
@@ -72,7 +87,7 @@ const endsUnlisted = (deletion: Deletion, asked: Turn) => {
 
 export const settleDeletions = ({ listed, connected }: { readonly listed: ReadonlySet<string>; readonly connected: ReadonlySet<string> }, asked: Turn) =>
   Effect.gen(function* () {
-    for (const [account, deletion] of yield* SubscriptionRef.get(deletions)) if (!listed.has(account) && endsUnlisted(deletion, asked)) yield* tell(account);
+    for (const [account, deletion] of yield* SubscriptionRef.get(deletions)) if (!listed.has(account) && endsUnlisted(deletion, asked)) yield* Effect.forkDetach(tell(account, (files) => (files === "keep" ? keptOf(account) : Effect.succeed(false))), { startImmediately: true });
     yield* keeping((deletion, account) => settled(deletion, connected.has(account), asked));
   });
 
@@ -91,8 +106,6 @@ const removed = (account: string) =>
   );
 
 const whileRemoving = (account: string, next: Effect.Effect<void>) => Effect.flatMap(current(account), (now) => (now?.step === "removing" ? next : Effect.void));
-
-const erased = (account: string, files: FilesChoice) => Effect.scoped(Effect.flatMap(engine, (client) => client["account delete"]({ account, files })));
 
 type Sent = Pick<Extract<Deletion, { readonly step: "deleting" }>, "before" | "held" | "total">;
 
@@ -114,23 +127,23 @@ const deleted = (account: string, files: FilesChoice, sent: Sent, recordings: bo
     const told = (classes: ReadonlyArray<ClassResult>) => (recordings ? classes : classes.filter(({ name, result }) => name !== "capture" || result !== "erased"));
     yield* Effect.matchEffect(erased(account, files), {
       onFailure: (error) => stopped(account, error, { ...sent, during: "deleting" }),
-      onSuccess: ({ state, classes, files: held }) =>
+      onSuccess: ({ state, classes, files: held, kept }) =>
         Effect.andThen(
-          state === "erased" ? tell(account) : Effect.void,
+          state === "erased" ? tell(account, () => Effect.succeed(kept)) : Effect.void,
           Effect.suspend(() => record(account, { step: "answered", at: nextTurn(), state, classes: told(classes), held, total: sent.total })),
         ),
     });
   });
 
 export class DeleteData extends Command.Service<DeleteData>()("ownmcp/DeleteData", {
-  args: { ...Deleted.fields, connected: Schema.Boolean, recordings: Schema.Boolean, files: FilesChoice, ...ofFiles },
+  args: { ...named, connected: Schema.Boolean, recordings: Schema.Boolean, files: FilesChoice, ...ofFiles },
   success: Schema.Boolean,
 }) {
   static readonly layer = this.toLayer(({ account, label, site, connected, recordings, files, held, total }) =>
     Effect.gen(function* () {
       const before = yield* current(account);
       if (before?.step === "removing" || before?.step === "deleting") return false;
-      untold.set(account, { account, label, site });
+      untold.set(account, { account, label, site, files });
       const answered = before?.step === "answered" ? before.classes : (before?.before ?? []);
       const sent = { before: answered, held, total };
       const deletes = deleted(account, files, sent, recordings || answered.some(({ name }) => name === "capture"));

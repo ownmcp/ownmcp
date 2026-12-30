@@ -425,7 +425,7 @@ const deletedAccount = (payload: unknown): unknown => {
   deletions.push(payload);
   const { account } = payload;
   const found = access.accounts.find(({ selector }) => selector === account);
-  if (found === undefined) return { refused: unknownAccount(account) };
+  if (found === undefined) return "kept" in deletion && deletion.kept === true ? { account, ...deletion, files: null } : { refused: unknownAccount(account) };
   if (found.state !== "disconnected" && found.state !== "deleting") return refusedDeletion("This account is connected. Disconnect it before you delete its data.", "/account");
   if (files.choice === "keep" && payload.files === "delete") return refusedDeletion("OwnMCP has forgotten the files of this account.", "/files");
   if ("refused" in deletion) return deletion;

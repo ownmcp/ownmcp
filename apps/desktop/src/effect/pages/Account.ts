@@ -10,12 +10,13 @@ import { changeAccount, Site } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
 import { inUse, LackBadge, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
 import { known as knowns, note, now, readAccounts, readAgain, untilLoaded } from "../accounts.ts";
+import { untilArmed } from "../assistant-dialog.ts";
 import { failureText, places } from "../catalog.ts";
 import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
 import { accountLack, canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
 import { CopyButton, CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, seenIn, stepIn, stoppedLine, tells, withActivity } from "../deletion.ts";
-import { heldIn, HeldContent, namesFiles, storedChoice } from "../deletion-files.ts";
+import { choiceFor, heldIn, HeldContent, namesFiles, storedChoice, turnsToDelete, uncheckedText } from "../deletion-files.ts";
 import { DeleteData, Deletion, deletionOf, filesOf, FilesRead, FolderNote, hasRecordings, OpenFolder, readFiles, storedBytes } from "../deletion-run.ts";
 import { Hint } from "../hint.ts";
 import { AtSignIcon } from "../icons.ts";
@@ -58,10 +59,11 @@ const AccountMessage = UiSchema.TaggedEnum({
   ToggledKeep: { keeps: Schema.Boolean },
   ClickedFiles: {},
   ClickedLeave: {},
-  ClickedGoOn: { files: FilesChoice, leaves: Schema.Boolean },
+  ClickedAnyway: {},
   ClickedOpenFolder: {},
   OpenedFolder: { result: FolderOpened.fields.result },
   ReadFiles: { files: Schema.NullOr(FilesRead), focused: Part },
+  Armed: {},
   ClickedAgain: {},
   ReadForAgain: { found: Schema.NullOr(Found), files: FilesRead, known: Known, focused: Part },
   ChangedDeletion: { deletion: Schema.NullOr(Deletion), focused: Part },
@@ -104,6 +106,8 @@ const Model = Schema.Struct({
   folder: FolderNote,
   shows: Schema.Boolean,
   leaves: Schema.Boolean,
+  armed: Schema.Boolean,
+  unchecked: Schema.Boolean,
   copied: Schema.NullOr(Schema.Boolean),
   linked: Schema.NullOr(Schema.Boolean),
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
@@ -250,7 +254,7 @@ export const AccountNoDeps = Html.component({
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, linked: null, deletion: null, bytes: null, recordings: null, files: { step: "reading" as const }, keeps: false, folder: null, shows: false, leaves: false, stores: null }),
+  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, linked: null, deletion: null, bytes: null, recordings: null, files: { step: "reading" as const }, keeps: false, folder: null, shows: false, leaves: false, armed: true, unchecked: false, stores: null }),
   update: ($, message) => {
     const { found: before, unread, refusal, pending } = $.model;
     const refocused = (focused: string | null, change: Partial<Model>) => {
@@ -277,6 +281,12 @@ export const AccountNoDeps = Html.component({
       const total = known ?? (files.step === "read" && files.files.deletion === null ? files.files.files : null);
       return DeleteData.make({ account: $.props.selector, label: account?.label ?? $.props.selector, site: site?.label ?? null, connected, recordings: recordings !== false, files: choice, held: heldBy($.model), total }).pipe(Command.asNoop);
     };
+    const triesAgain = () => {
+      const choice = storedChoice($.model.files);
+      const cleared = { refusal: null, folder: null, unchecked: false };
+      if (!engineDeletes(seenBy($.model))) return $.evolve({ unchecked: false }).run(ReadForAgain.make({ selector: $.props.selector }));
+      return choice === null ? $.evolve({ ...cleared, files: { step: "reading" } }).run(ReadForAgain.make({ selector: $.props.selector })) : $.evolve(cleared).run(deletes(false, choice));
+    };
     return AccountMessage.match(message, {
       Read: ({ found, known, focused }) => show(found, focused, { known, unread: null }),
       Failed: ({ failure, known }) => {
@@ -292,23 +302,29 @@ export const AccountNoDeps = Html.component({
         const account = before?.account ?? null;
         return !$.props.asking || account === null || pending === "disconnect" ? $ : begin(account, "disconnect").emit(named({ ...$.model, pending: "disconnect" }));
       },
-      ClickedDelete: ({ entry, files }) => ($.props.asking && $.model.recordings !== null && $.model.files.step !== "reading" && offersOf($.model).includes(entry) ? $.evolve({ refusal: null }).run(deletes(entry === "removeAndDelete", files)) : $),
+      ClickedDelete: ({ entry, files }) => ($.props.asking && $.model.recordings !== null && $.model.files.step !== "reading" && $.model.armed && offersOf($.model).includes(entry) ? $.evolve({ refusal: null }).run(deletes(entry === "removeAndDelete", files)) : $),
       ToggledKeep: ({ keeps }) => $.evolve({ keeps }),
       ClickedFiles: () => $.evolve({ shows: true, leaves: false, folder: null }),
       ClickedLeave: () => $.evolve({ leaves: true, folder: null }),
-      ClickedGoOn: ({ files, leaves }) => ($.model.shows && engineDeletes(seenBy($.model)) ? $.evolve({ refusal: null, folder: null, shows: !leaves }).run(deletes(false, files)) : $),
+      ClickedAnyway: () => ($.model.shows && engineDeletes(seenBy($.model)) ? $.evolve({ refusal: null, folder: null, unchecked: false, shows: false }).run(deletes(false, "keep")) : $),
       ClickedOpenFolder: () => ($.model.folder === "opening" ? $ : $.evolve({ folder: "opening" }).run(OpenFolder.make({ account: $.props.selector }).pipe(Command.map((result) => AccountMessage.OpenedFolder({ result }))))),
       OpenedFolder: ({ result }) => ($.model.folder === "opening" ? $.evolve({ folder: result }) : $),
       ReadFiles: ({ files: read, focused }) => {
         if (read === null && $.model.files.step !== "reading") return $;
         const files = read ?? { step: "unknown" as const };
-        return refocused(focused, { files, keeps: $.model.keeps && namesFiles(files), shows: $.model.shows && heldBy({ ...$.model, files }) !== null });
+        const keeps = $.model.keeps && namesFiles(files);
+        const armed = choiceFor(files, keeps) === "keep" || ($.model.armed && !turnsToDelete($.model, { files, keeps }));
+        return refocused(focused, { files, keeps, armed, unchecked: $.model.unchecked && files.step !== "read", shows: $.model.shows && heldBy({ ...$.model, files }) !== null });
       },
-      ClickedAgain: () => (engineDeletes(seenBy($.model)) ? $.evolve({ refusal: null }).run(deletes(false, storedChoice($.model.files))) : $.evolve({}).run(ReadForAgain.make({ selector: $.props.selector }))),
+      Armed: () => $.evolve({ armed: true }),
+      ClickedAgain: triesAgain,
       ReadForAgain: ({ found, files, known, focused }) => {
-        const shown = found === null ? $.evolve({}) : show(found, focused, { known, unread: null });
         const next = { ...$.model, found: found ?? before };
-        if (engineDeletes(seenBy(next))) return shown.run(deletes(false, storedChoice(files)));
+        const choice = storedChoice(files);
+        const goesOn = engineDeletes(seenBy(next));
+        const change = { files: files.step === "reading" ? { step: "unknown" as const } : files, unchecked: goesOn && choice === null };
+        const shown = found === null ? $.evolve(change) : show(found, focused, { ...change, known, unread: null });
+        if (goesOn) return choice === null ? shown : shown.run(deletes(false, choice));
         const entry = offersOf(next).find((offered) => offered !== "remove");
         return entry === undefined ? shown : shown.emit(AccountEvents.Asked({ entry }));
       },
@@ -320,7 +336,7 @@ export const AccountNoDeps = Html.component({
       },
       Recorded: ({ recordings }) => $.evolve({ recordings }),
       Sized: ({ bytes }) => $.evolve({ bytes }),
-      Dismissed: () => $.evolve({ shows: false, keeps: false, folder: null }).emit(AccountEvents.Dismissed()),
+      Dismissed: () => $.evolve({ shows: false, keeps: false, folder: null, unchecked: false }).emit(AccountEvents.Dismissed()),
       Waited: () => $.evolve({ late: true }),
       Changed: ({ change, state, failure, found, focused }) => {
         const account = before?.account ?? null;
@@ -352,10 +368,11 @@ export const AccountNoDeps = Html.component({
     ),
     Subscription.make("again", Stream.drain(Stream.fromEffect(readAgain))),
     ...(lackIn(model)?._tag === "Loading" ? [Subscription.make("loading", Stream.drain(Stream.fromEffect(untilLoaded)))] : []),
+    ...(model.armed ? [] : [Subscription.make("arm", Stream.fromEffect(Effect.as(Effect.sleep(untilArmed), AccountMessage.Armed())))]),
     ...(model.pending === "disconnect" && !model.late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],
   view: (h, model) => {
-    const { found, known, unread, refusal, pending, late, deletion, copied, linked, bytes, recordings, files, keeps, folder, shows, leaves, stores } = model;
+    const { found, known, unread, refusal, pending, late, deletion, copied, linked, bytes, recordings, files, keeps, folder, shows, leaves, armed, unchecked, stores } = model;
     const { waiting, asking, entry } = h.props;
     const seen = seenBy(model);
     const { account, state } = seen;
@@ -427,15 +444,15 @@ export const AccountNoDeps = Html.component({
                 ),
               ),
             ),
-        waitingOrFailure(h, { loaded: found !== null, waiting, failure: (explainsList(stores) ? null : unread) ?? refusal?.text ?? stoppedLine(seen) }),
+        waitingOrFailure(h, { loaded: found !== null, waiting, failure: (explainsList(stores) ? null : unread) ?? refusal?.text ?? (unchecked && !(shows && held !== null) ? uncheckedText : stoppedLine(seen)) }),
         use === null || site === null || lack !== null || !accountsOpen(stores) ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
         account === null || state === null
           ? null
           : held !== null
-            ? HeldContent(h, dialog, held, { label: account.label, site, deletion, choice: storedChoice(files), leaves, note: folder, waits: shut || files.step === "reading", onOpen: AccountMessage.ClickedOpenFolder(), onLeave: AccountMessage.ClickedLeave(), onGoOn: (choice) => AccountMessage.ClickedGoOn({ files: choice, leaves }) })
+            ? HeldContent(h, dialog, held, { label: account.label, site, deletion, unchecked, leaves, note: folder, waits: shut || files.step === "reading", onOpen: AccountMessage.ClickedOpenFolder(), onLeave: AccountMessage.ClickedLeave(), onAgain: AccountMessage.ClickedAgain(), onAnyway: AccountMessage.ClickedAnyway() })
           : entry === "remove"
             ? RemovalContent(h, dialog, { label: account.label, site, waits: waiting !== null, onRemove: AccountMessage.ClickedRemove() })
-            : DeletionContent(h, dialog, { label: account.label, site, connected: entry === "removeAndDelete", bytes, recordings: recordings === true, files, keeps, note: folder, waits: waiting !== null || recordings === null, onKeep: (next) => AccountMessage.ToggledKeep({ keeps: next }), onOpen: AccountMessage.ClickedOpenFolder(), onDelete: (choice) => AccountMessage.ClickedDelete({ entry, files: choice }) }),
+            : DeletionContent(h, dialog, { label: account.label, site, connected: entry === "removeAndDelete", bytes, recordings: recordings === true, files, keeps, note: folder, waits: waiting !== null || recordings === null, armed, onKeep: (next) => AccountMessage.ToggledKeep({ keeps: next }), onOpen: AccountMessage.ClickedOpenFolder(), onDelete: (choice) => AccountMessage.ClickedDelete({ entry, files: choice }) }),
       );
     };
     return h.div.class("contents").children(
