@@ -2831,6 +2831,38 @@ describe("the time ceiling", () => {
       );
     expect({ exact: await replied(ceilings.timeMs), over: await replied(ceilings.timeMs + 1) }).toEqual({ exact: { result: { id: "c" } }, over: noAnswer });
   });
+
+  test("a write has 60,000 ms for its preparation and then 60,000 ms for its send, and a longer preparation had no effect, so the next try sends once", async () => {
+    const written = (preparing: Duration.Input) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          const [prepares, sends] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+          let slow = true;
+          const executor: Executor = {
+            prepare: (request) => (slow ? Effect.andThen(Deferred.succeed(prepares, undefined), Effect.andThen(Effect.sleep(preparing), origin.executor.prepare(request))) : origin.executor.prepare(request)),
+            read: origin.executor.read,
+            write: (request) => (slow ? Effect.andThen(Deferred.succeed(sends, undefined), Effect.andThen(Effect.sleep(ceilings.timeMs), origin.executor.write(request))) : origin.executor.write(request)),
+          };
+          const call = callOf(yield* dispatcherOf(journal, executor));
+          const settles = Effect.replicateEffect(Effect.yieldNow, 20, { discard: true });
+          const running = yield* Effect.forkChild(call("message_send", { text: "hello" }));
+          yield* Deferred.await(prepares);
+          yield* settles;
+          yield* TestClock.adjust(ceilings.timeMs);
+          yield* settles;
+          yield* TestClock.adjust((yield* Deferred.isDone(sends)) ? ceilings.timeMs : 1);
+          const outcome = yield* Fiber.join(running);
+          const first = { outcome, claims: yield* claimsOf(journal), mutations: origin.mutations() };
+          slow = false;
+          return { first, next: yield* call("message_send", { text: "hello" }), mutations: origin.mutations() };
+        }),
+      );
+    const sent = { result: { text: "sent" } };
+    const unsent = { first: { outcome: noAnswer, claims: claimed("released", "not_sent"), mutations: 0 }, next: sent, mutations: 1 };
+    expect({ over: await written(ceilings.timeMs + 1), never: await written(Duration.infinity) }).toEqual({ over: unsent, never: unsent });
+    expect((await written(ceilings.timeMs)).first).toEqual({ outcome: sent, claims: claimed("settled", "committed"), mutations: 1 });
+  });
 });
 
 type CommitFailure = "before" | "after";

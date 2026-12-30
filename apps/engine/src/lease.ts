@@ -391,7 +391,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const watched = (executor: AppChromeExecutor, end: Effect.Effect<void>, running: Semaphore.Semaphore, preparing: Semaphore.Semaphore, beside: Scope.Scope, { called, written }: ChromeWatch, sessionId: string): Executor => {
         const ending = <A>(effect: Effect.Effect<A, ExecutorFailure>) => Effect.tapError(effect, (failure) => (failure._tag === "SessionChanged" ? Effect.asVoid(Effect.forkIn(end, beside)) : Effect.void));
         return {
-          prepare: (request) => preparing.withPermit(ending(executor.prepare(request))),
+          prepare: (request) => preparing.withPermit(called(sessionId, ending(executor.prepare(request)))),
           read: (request) => running.withPermit(called(sessionId, ending(executor.read(request)))),
           write: (request) => running.withPermit(called(sessionId, written(sessionId, request, ending(executor.write(request))))),
         };
