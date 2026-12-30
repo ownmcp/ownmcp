@@ -448,6 +448,31 @@ describe("the mirror store", () => {
     });
   });
 
+  for (const returns of [false, true]) {
+    test(`the words of a removed message stay out when the store opens again before the older occurrence arrives${returns ? " and the message came back" : ""}`, async () => {
+      await scratch(async (directory) => {
+        const file = path.join(directory, "a.db");
+        const words = { text: `text ${privateToken}`, digest: `digest ${privateToken}` };
+        await runMirror(
+          Effect.gen(function* () {
+            const { mirror } = yield* mirrorAt(file, "fresh");
+            yield* mirror.put(observation("m1", `body ${privateToken}`, words));
+            yield* mirror.commit(batch([change(null, { at: 2 })]));
+          }),
+        );
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            const { mirror, sql } = yield* mirrorAt(file, "retained");
+            if (returns) yield* mirror.put(observation("m1", "back", { readAt: 5, revision: 5 }));
+            yield* mirror.commit(batch([event("late", `body ${privateToken}`, { at: 3, ...words })]));
+            return { left: yield* columnsWith(sql, privateToken), hits: yield* found(mirror, "text"), row: (yield* entities(sql, { limit: 10 })).items.map(({ body }) => body), last: (yield* newsOf(sql)).at(-1) };
+          }),
+        );
+        expect(outcome).toEqual({ left: [], hits: [], row: [returns ? "back" : null], last: `${returns ? 4 : 3} stream/late kept m1 removed` });
+      });
+    });
+  }
+
   test("a removal without an occurrence forgets the revision of the source, so a later revision stays under it", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(
