@@ -31,22 +31,34 @@ describe("the route preface", () => {
     expect(await routed([new Uint8Array([...preface("rpc"), ...frame])])).toEqual({ route: "rpc", profile: undefined, rest: new TextDecoder().decode(frame) });
   });
 
-  test("binds the profile of an MCP preface of the longest admitted length", async () => {
+  test("binds the longest profile of an MCP preface", async () => {
     const profile = `w${"0".repeat(30)}k`;
     expect(await routed([preface("mcp", profile), frame])).toEqual({ route: "mcp", profile, rest: new TextDecoder().decode(frame) });
   });
 
-  test("binds the profile and the installation of an MCP preface of the longest admitted length", async () => {
+  test("binds the longest profile and the installation of an MCP preface", async () => {
     const profile = `w${"0".repeat(30)}k`;
     const installation = "abcdefghijklmnopqrstuvwxyz";
-    expect({ bytes: preface("mcp", profile, installation).length, routed: await routed([preface("mcp", profile, installation), frame]) }).toEqual({
-      bytes: maxPrefaceBytes,
-      routed: { route: "mcp", profile, installation, rest: new TextDecoder().decode(frame) },
-    });
+    expect(await routed([preface("mcp", profile, installation), frame])).toEqual({ route: "mcp", profile, installation, rest: new TextDecoder().decode(frame) });
   });
 
   test("binds an installation without a profile", async () => {
     expect(await routed([preface("mcp", undefined, "a2345a2345a2345a2345a2345a"), frame])).toEqual({ route: "mcp", profile: undefined, installation: "a2345a2345a2345a2345a2345a", rest: new TextDecoder().decode(frame) });
+  });
+
+  const installation = "a".repeat(26);
+
+  test.each([
+    ["alone", "mcp later=1", { route: "mcp", profile: undefined }],
+    ["on the RPC route", "rpc later=1", { route: "rpc", profile: undefined }],
+    ["after the profile", "mcp work later=1", { route: "mcp", profile: "work" }],
+    ["before the installation", `mcp work later=1 installation=${installation}`, { route: "mcp", profile: "work", installation }],
+    ["after the installation", `mcp work installation=${installation} later=1`, { route: "mcp", profile: "work", installation }],
+    ["with a hyphen in its name and signs in its value", "mcp much-later=~!=/+", { route: "mcp", profile: undefined }],
+    ["twice", "rpc later=1 later=2", { route: "rpc", profile: undefined }],
+    ["that fills the longest line", `rpc later=${"a".repeat(maxPrefaceBytes - "ownmcp rpc later=\n".length)}`, { route: "rpc", profile: undefined }],
+  ])("passes over a named word of a later version %s", async (_, words, named) => {
+    expect(await routed([encoder.encode(`ownmcp ${words}\n`), frame])).toEqual({ ...named, rest: new TextDecoder().decode(frame) });
   });
 
   test.each([
@@ -57,11 +69,22 @@ describe("the route preface", () => {
     ["a line that names no route", [encoder.encode("ownmcp http\n")], "the preface names no route"],
     ["an MCP frame with no preface", [frame], "the preface names no route"],
     ["a connection that ends inside its preface", [preface("rpc").subarray(0, 5)], "the connection ended before its preface ended"],
-    ["a run of bytes without a line feed", [new Uint8Array(maxPrefaceBytes).fill(0x61), encoder.encode("\n")], "the preface is longer than 84 bytes"],
+    ["a run of bytes without a line feed", [new Uint8Array(maxPrefaceBytes).fill(0x61), encoder.encode("\n")], "the preface is longer than 512 bytes"],
     ["a preface that ends with CRLF", [new Uint8Array([0x6f, 0x77, 0x6e, 0x6d, 0x63, 0x70, 0x20, 0x6d, 0x63, 0x70, 0x0d, 0x0a])], "the preface names no route"],
     ["an empty line", [new Uint8Array([0x0a])], "the preface names no route"],
     ["bytes that are not UTF-8", [new Uint8Array([0x6f, 0x77, 0x6e, 0x6d, 0x63, 0x70, 0x20, 0xff, 0xfe, 0x0a])], "the preface names no route"],
-    ["a line of 85 bytes", [encoder.encode(`ownmcp mcp ${"a".repeat(32)} installation=${"a".repeat(27)}\n`)], "the preface is longer than 84 bytes"],
+    ["a line of 513 bytes", [encoder.encode(`ownmcp rpc later=${"a".repeat(maxPrefaceBytes - "ownmcp rpc later=".length)}\n`)], "the preface is longer than 512 bytes"],
+    ["an installation of 27 letters", [encoder.encode(`ownmcp mcp work installation=${"a".repeat(27)}\n`)], "the preface names no route"],
+    ["an installation of 25 letters before a later word", [encoder.encode(`ownmcp mcp work installation=${"a".repeat(25)} later=1\n`)], "the preface names no route"],
+    ["two installations", [encoder.encode(`ownmcp mcp installation=${"a".repeat(26)} installation=${"a".repeat(26)}\n`)], "the preface names no route"],
+    ["an empty installation", [encoder.encode("ownmcp mcp installation=\n")], "the preface names no route"],
+    ["an unknown word without a value", [encoder.encode("ownmcp rpc later=\n")], "the preface names no route"],
+    ["an unknown word without a name", [encoder.encode("ownmcp rpc =1\n")], "the preface names no route"],
+    ["an unknown name with a capital letter", [encoder.encode("ownmcp rpc Later=1\n")], "the preface names no route"],
+    ["an unknown value with a control character", [encoder.encode("ownmcp rpc later=1\t\n")], "the preface names no route"],
+    ["an unknown value outside ASCII", [encoder.encode("ownmcp rpc later=\u00e4\n")], "the preface names no route"],
+    ["a profile after a later word", [encoder.encode("ownmcp mcp later=1 work\n")], "the preface names no route"],
+    ["a later word followed by a space", [encoder.encode("ownmcp rpc later=1 \n")], "the preface names no route"],
     ["a profile on the RPC route", [encoder.encode("ownmcp rpc default\n")], "the preface names no route"],
     ["a profile outside the grammar", [encoder.encode("ownmcp mcp Claude\n")], "the preface names no route"],
     ["a profile that ends in a hyphen", [encoder.encode("ownmcp mcp work-\n")], "the preface names no route"],

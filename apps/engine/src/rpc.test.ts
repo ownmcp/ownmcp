@@ -240,6 +240,18 @@ describe("the engine endpoint", () => {
     expect({ discovered: discovered.result.supportedVersions, status }).toEqual({ discovered: ["2026-07-28"], status: { version } });
   });
 
+  test("serves a command of a later version that adds a word to its first line, on both routes", async () => {
+    const { target } = await running();
+    const mcp = await opened(target);
+    await mcp.write(Buffer.concat([encoder.encode(`ownmcp mcp installation=${installation} later=1\n`), discover]));
+    const discovered = await within(lineWith(mcp, '"id":1'));
+    const rpc = await opened(target);
+    const request = { _tag: "Request", id: "1", tag: "status show", payload: {}, headers: [] };
+    await rpc.write(encoder.encode(`ownmcp rpc later=1\n${JSON.stringify(request)}\n`));
+    const reply = await within(lineWith(rpc, '"_tag":"Exit"'));
+    expect({ versions: discovered.result.supportedVersions, exit: reply.exit._tag }).toEqual({ versions: ["2026-07-28"], exit: "Success" });
+  });
+
   test.each([
     ["a line that names no route", encoder.encode("ownmcp http\n")],
     ["an MCP frame with no preface", discover],

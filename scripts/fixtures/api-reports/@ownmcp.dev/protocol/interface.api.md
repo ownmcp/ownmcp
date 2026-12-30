@@ -9,7 +9,7 @@ import { Schema } from 'effect';
 import { YieldableError } from 'effect/Cause';
 
 // @public (undocumented)
-export const maxPrefaceBytes = 84;
+export const maxPrefaceBytes = 512;
 
 // @public (undocumented)
 export const preface: (route: Route, profile?: string, installation?: string) => Uint8Array;
