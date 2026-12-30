@@ -503,7 +503,7 @@ describe("the writes of this device", () => {
     await engine.stop();
     const write = { attemptId: expect.any(String), tool: "send_message", account: "a", integration, state: "committed", at: expect.anything(), settledAt: expect.anything() };
     expect(unknown).toBe("InputInvalid");
-    expect(answer).toEqual({ writes: [{ entry: "desktop" }, { entry: "stdio", profile: "local" }, { entry: "owner" }, { entry: "stdio", profile: "default" }].map((by) => ({ ...write, by })), cursor: null });
+    expect(answer).toEqual({ writes: [{ entry: "desktop" }, { entry: "stdio", profile: "local" }, { entry: "owner" }, { entry: "stdio", profile: "default" }].map((by) => ({ ...write, by })), cursor: null, registrations: [] });
   });
 });
 

@@ -70,6 +70,24 @@ describe("the record of device changes", () => {
     expect({ loop: [loop.length, loop.some(({ wanted }) => wanted)], rest: value.slice(attemptsPerCaller).map(({ by }) => by) }).toEqual({ loop: [100, false], rest: [assistant("other"), command] });
   });
 
+  test("keeps the newest first sign-ins of all registrations together, and a registration in a loop pushes none of them out", async () => {
+    const issuer = "https://studio.tail1234.ts.net";
+    const clientIdOf = (number: number) => String(number).padStart(22, "0");
+    const { value } = await opened(fresh(), (activity) =>
+      Effect.gen(function* () {
+        for (let number = 0; number <= attemptsPerCaller; number += 1) {
+          const clientId = clientIdOf(number);
+          yield* activity.noted({ kind: "registration", issuer, clientId }, { action: "first sign-in", target: { clientId, name: "Claude" }, outcome: { kind: "signed_in" } });
+        }
+        const looping: AttemptedBy = { kind: "registration", issuer, clientId: clientIdOf(1) };
+        for (let turn = 0; turn <= attemptsPerCaller; turn += 1) yield* autostart(activity, looping, true, Effect.succeed(true));
+        return yield* activity.attempts;
+      }),
+    );
+    const signIns = value.flatMap((attempt) => (attempt.action === "first sign-in" ? [attempt.target.clientId] : []));
+    expect(signIns).toEqual(Array.from({ length: attemptsPerCaller }, (_, at) => clientIdOf(attemptsPerCaller - at)));
+  });
+
   test("keeps the newest attempts of each registration, so one in a loop pushes out neither those of the owner nor those of another registration", async () => {
     const registration = (letter: string): AttemptedBy => ({ kind: "registration", issuer: "https://studio.tail1234.ts.net", clientId: letter.repeat(22) });
     const { value } = await opened(fresh(), (activity) =>
@@ -149,7 +167,7 @@ test("activity device answers the owner, it and activity writes refuse a profile
   const theirs = await answeredAs(actingAs("default"), (client) => Effect.all([Effect.map(Effect.result(client["activity device"]({})), tagOf), Effect.map(Effect.result(client["activity writes"]({})), tagOf)]));
   const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
   expect({ mine: Result.getOrThrow(mine), theirs, listed: tools.map((tool) => tool.definition.name).filter((name) => name.startsWith("ownmcp_activity_")) }).toEqual({
-    mine: { attempts: [] },
+    mine: { attempts: [], registrations: [] },
     theirs: ["GrantDenied", "GrantDenied"],
     listed: ["ownmcp_activity_list"],
   });

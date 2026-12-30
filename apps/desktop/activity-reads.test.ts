@@ -65,9 +65,9 @@ const ofAssistants: Told = {
 
 const read = async ({ writes, changes, attempts }: Told) => {
   engineAnswers({
-    "activity writes": { writes, cursor: null },
+    "activity writes": { writes, cursor: null, registrations: [] },
     "activity list": { changes, cursor: null },
-    "activity device": { attempts },
+    "activity device": { attempts, registrations: [] },
     "account list": { accounts: [{ selector: "alex", label: "alex", integration: "linkedin", executionPlacement: "device", integrationInstalled: true, state: "active" }] },
     "client list": {
       profiles: [

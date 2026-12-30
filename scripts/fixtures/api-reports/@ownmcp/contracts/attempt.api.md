@@ -267,6 +267,11 @@ export const WritePage: Schema.Struct<{
         readonly state: Schema.Literals<readonly ["pending", "not_sent", "maybe_committed", "committed", "rejected"]>;
     }>>;
     readonly cursor: Schema.NullOr<Schema.String>;
+    readonly registrations: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly name: Schema.String;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+    }>>>;
 }>;
 
 // @public (undocumented)

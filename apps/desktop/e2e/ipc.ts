@@ -489,12 +489,12 @@ const listedActivity = (tag: "activity writes" | "activity list" | "activity dev
   const { writes, changes, device, journalSince, refused } = window.ownmcpShell.activity;
   const refusal = refused[channelOf(payload, "cursor") === undefined ? tag : `${tag} further`] ?? refused[tag];
   if (refusal !== undefined) return { refused: refusal };
-  if (tag === "activity device") return { attempts: device };
+  if (tag === "activity device") return { attempts: device, registrations: [] };
   if (tag === "activity writes") {
     const only = channelOf(payload, "account");
     if (only !== undefined && !window.ownmcpShell.access.accounts.some(({ selector }) => selector === only) && !writes.some(({ account }) => account === only)) return { refused: unknownAccount(String(only)) };
     const read = pageAfter(writes.filter(({ account }) => only === undefined || account === only), ({ attemptId }) => attemptId, payload);
-    return "refused" in read ? read : { writes: read.page, cursor: read.cursor, ...(journalSince === null ? {} : { journalSince }) };
+    return "refused" in read ? read : { writes: read.page, cursor: read.cursor, registrations: [], ...(journalSince === null ? {} : { journalSince }) };
   }
   const read = pageAfter(changes[String(channelOf(payload, "account"))] ?? [], ({ change }) => change, payload);
   return "refused" in read ? read : { changes: read.page, cursor: read.cursor };

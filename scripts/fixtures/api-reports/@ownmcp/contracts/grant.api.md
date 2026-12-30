@@ -307,6 +307,16 @@ export const LocalPrincipal: Schema.Union<readonly [Schema.Struct<{
 export type LocalPrincipal = typeof LocalPrincipal.Type;
 
 // @public (undocumented)
+export const NamedRegistration: Schema.Struct<{
+    readonly name: Schema.String;
+    readonly issuer: Schema.String;
+    readonly clientId: Schema.String;
+}>;
+
+// @public (undocumented)
+export type NamedRegistration = typeof NamedRegistration.Type;
+
+// @public (undocumented)
 export const Principal: Schema.Union<readonly [Schema.Struct<{
     readonly entry: Schema.Literal<"stdio">;
     readonly profile: Schema.String;

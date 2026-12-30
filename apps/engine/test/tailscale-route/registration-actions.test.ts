@@ -59,9 +59,12 @@ const { A, B } = registrations;
 
 const principal = tailscale(A);
 
-const entryOf = (name: "A" | "B", registeredAt: string, signedInAt?: string) => ({ ...registrations[name], name: nameOf(name), registeredAt, ...(signedInAt === undefined ? {} : { signedInAt }), desktopControl: false });
+const entryOf = (name: "A" | "B", registeredAt: string, signedIn?: { readonly signedInAt: string; readonly endsAt: string }) => ({ ...registrations[name], name: nameOf(name), registeredAt, ...signedIn, desktopControl: false });
 
-const [first, second] = [entryOf("A", "2026-12-27T10:00:00.000Z", "2026-12-27T10:01:00.000Z"), entryOf("B", "2026-12-27T10:01:00.000Z", "2026-12-27T10:02:00.000Z")];
+const [first, second] = [
+  entryOf("A", "2026-12-27T10:00:00.000Z", { signedInAt: "2026-12-27T10:01:00.000Z", endsAt: "2027-01-26T10:01:00.000Z" }),
+  entryOf("B", "2026-12-27T10:01:00.000Z", { signedInAt: "2026-12-27T10:02:00.000Z", endsAt: "2027-01-26T10:02:00.000Z" }),
+];
 
 const profile = { id: "default", desktopControl: true };
 
@@ -114,7 +117,7 @@ describe("client list", () => {
     });
   });
 
-  test("leaves the registrations out while their store cannot be read, and a local assistant still gets an empty list", async () => {
+  test("leaves the registrations out while their store cannot be read and says why, and a local assistant still gets an empty list", async () => {
     const { cli, cliWith, refusal, localList } = await engineAt(async (store, root) => {
       await signedIn(store);
       await store.stop();
@@ -123,10 +126,12 @@ describe("client list", () => {
     expect({
       local: await localList(),
       owner: await cli("client list"),
+      profilesOnly: await cli("client list", "--profilesOnly", "true"),
+      writes: await cli("activity writes"),
       access: refusal(await cliWith("client access", { principal })),
       group: refusal(await cli("client group", "--registration", A.clientId, "--desktopControl", "false")),
       remove: refusal(await cli("client remove", "--registration", A.clientId)),
-    }).toEqual({ local: { profiles: [usedProfile], registrations: [] }, owner: { profiles: [usedProfile] }, access: ["StoreMissing"], group: ["StoreMissing"], remove: ["StoreMissing"] });
+    }).toEqual({ local: { profiles: [usedProfile], registrations: [] }, owner: { profiles: [usedProfile], registrationsUnread: "lost" }, profilesOnly: { profiles: [usedProfile] }, writes: { writes: [], cursor: null }, access: ["StoreMissing"], group: ["StoreMissing"], remove: ["StoreMissing"] });
   });
 });
 
@@ -207,11 +212,12 @@ describe("the activity of this device", () => {
     await cli("client group", "--registration", A.clientId, "--desktopControl", "false");
     await cli("client remove", "--registration", A.clientId);
     await cli("client remove", "--registration", A.clientId);
-    const { attempts } = Schema.decodeUnknownSync(Schema.Struct({ attempts: Schema.Array(Schema.Record(Schema.String, Schema.Json)) }))(await cli("activity device"));
+    const { attempts, registrations: named } = Schema.decodeUnknownSync(Schema.Struct({ attempts: Schema.Array(Schema.Record(Schema.String, Schema.Json)), registrations: Schema.Json }))(await cli("activity device"));
+    const writes = await cli("activity writes");
     const target = { clientId: A.clientId };
     const switched = { action: "client group", target: A.clientId, registration: true };
     const failed = (error: string) => ({ kind: "failed", error });
-    expect({ attempts: attempts.map(({ id: _id, at: _at, by: _by, ...attempt }) => attempt), naming: logs.filter((line) => line.includes("secret")) }).toEqual({
+    expect({ attempts: attempts.map(({ id: _id, at: _at, by: _by, ...attempt }) => attempt), named, writes, naming: logs.filter((line) => line.includes("secret")) }).toEqual({
       attempts: [
         { action: "client remove", target, outcome: failed("InputInvalid") },
         { action: "client remove", target: { ...target, name: nameOf("A") }, outcome: { kind: "removed" } },
@@ -220,6 +226,8 @@ describe("the activity of this device", () => {
         { action: "client grant", target: principal, outcome: failed("SettingsConflict") },
         { action: "client grant", target: principal, outcome: { kind: "saved" } },
       ],
+      named: [{ ...B, name: nameOf("B") }],
+      writes: { writes: [], cursor: null, registrations: [{ ...B, name: nameOf("B") }] },
       naming: [],
     });
   });
