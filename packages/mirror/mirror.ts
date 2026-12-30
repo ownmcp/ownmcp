@@ -391,7 +391,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
           const { scope, entity, start, end, fenceEpoch, kind } = range;
           if (kind === "searchable") {
             const members = [...new Set(range.members)];
-            const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND scope = ${scope} AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
+            const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND scope = ${scope} AND class = 'log' AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
             if (held?.live !== members.length) return false;
             yield* options.beforeRange ?? Effect.void;
           }

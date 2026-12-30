@@ -453,7 +453,7 @@ describe("a store from before the digest", () => {
               yield* mirror.put(observation("answered", "harbour copy", { retention: cache(60_000), fenceEpoch: 0 }));
               yield* mirror.put(observation("removed", "harbour gone"));
               yield* mirror.remove("message", "removed", "granted", 2);
-              yield* mirror.verified({ scope: "granted", entity: "message", start: 0, end: 10, fenceEpoch: 0, kind: "searchable", members: ["listed", "answered"] });
+              yield* mirror.verified({ scope: "granted", entity: "message", start: 0, end: 10, fenceEpoch: 0, kind: "searchable", members: ["listed"] });
               const held = yield* state(opened);
               yield* sql`ALTER TABLE entity DROP COLUMN digest`;
               yield* sql`DELETE FROM ${sql(migrationsTable)} WHERE migration_id >= 7`;

@@ -767,6 +767,26 @@ describe("the age of a proof", () => {
     });
   });
 
+  test("an interval with a member that expires is not proven, so the search gives no negative before or after its expiry", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", { a1: "quiet" });
+          yield* mirror.put(observation("a2", "cedar", { retention: cache(1_000) }));
+          const range = { scope: "granted", entity: "message", start: 0, end: 100, fenceEpoch: 0, kind: "searchable" } as const;
+          const ask = (query: string) => Effect.map(search({ query, interval: { start: 0, end: 100 }, accounts: [asked] }), seen);
+          const verified = yield* mirror.verified({ ...range, members: ["a1", "a2"] });
+          const before = [yield* ask("cedar"), yield* ask("absent")];
+          yield* TestClock.setTime(5_000);
+          const expired = [yield* ask("cedar"), yield* ask("absent")];
+          return { verified, before, expired, lasting: yield* mirror.verified({ ...range, members: ["a1"] }) };
+        }),
+      );
+      const page = (hits: ReadonlyArray<string>) => ({ hits: [...hits], progress: ["a complete"], negative: false });
+      expect(outcome).toEqual({ verified: false, before: [page(["a2"]), page([])], expired: [page([]), page([])], lasting: true });
+    });
+  });
+
   test("a cursor continued with another age of the proof gets InputInvalid", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(
