@@ -1,13 +1,13 @@
 import type { WritePage } from "@ownmcp.dev/contracts/attempt";
 import type { DeviceAttempt } from "@ownmcp.dev/contracts/device-activity";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
-import type { AccountList, Registration } from "@ownmcp.dev/contracts/grant";
+import type { AccountList, NamedRegistration, Registration } from "@ownmcp.dev/contracts/grant";
 import type { ActivityChange, ActivityPage, LimitRow } from "@ownmcp.dev/contracts/settings";
 import { DateTime, Effect, Result, Schema } from "effect";
 import { engine } from "$lib/shell.ts";
 import { listKnownAccounts, Site } from "./access/contract.ts";
 import { removable } from "./account-state.ts";
-import { activityCopy, changeTold, deviceTold, type Names, writeTold } from "./activity-copy.ts";
+import { activityCopy, changeTold, deviceTold, type Names, quoted, writeTold } from "./activity-copy.ts";
 import { Setting, settingOf } from "./activity-restore.ts";
 import { nameOf } from "./assistant-programs.ts";
 import { failureText, missingAccount, places } from "./catalog.ts";
@@ -26,6 +26,7 @@ export const Row = Schema.Struct({
   account: Schema.NullOr(Schema.String),
   action: Schema.String,
   sentence: Schema.String,
+  named: Schema.NullOr(Schema.String),
   word: Schema.NullOr(Schema.String),
   result: Schema.NullOr(Schema.String),
   ended: Schema.NullOr(Schema.Number),
@@ -46,7 +47,7 @@ export const Known = Schema.Struct({
   sources: Schema.Record(Schema.String, Loaded),
   accounts: Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, integration: Schema.String, connected: Schema.Boolean })),
   sites: Schema.Record(Schema.String, Site),
-  callers: Schema.Record(Schema.String, Schema.Struct({ id: Schema.String, name: Schema.String })),
+  callers: Schema.Record(Schema.String, Schema.Struct({ id: Schema.String, name: Schema.String, named: Schema.NullOr(Schema.String) })),
   unread: Schema.Array(Schema.Struct({ text: Schema.String, closed: Schema.Boolean })),
   stuck: Schema.Boolean,
   since: Schema.NullOr(Schema.Number),
@@ -89,7 +90,7 @@ const asked = <A>(ask: (client: Effect.Success<typeof engine>) => Effect.Effect<
 
 const timeOf = (at: DateTime.Utc) => DateTime.toEpochMillis(at);
 
-type Caller = { readonly key: string; readonly shown: null | "unnamed" | { readonly profile: string } };
+type Caller = { readonly key: string; readonly shown: null | "unnamed" | { readonly profile: string } | { readonly clientId: string } };
 
 const you: Caller = { key: "you", shown: null };
 
@@ -97,7 +98,7 @@ const unknown: Caller = { key: "unknown", shown: "unnamed" };
 
 const assistantOf = (profile: string): Caller => ({ key: `profile ${profile}`, shown: { profile } });
 
-const registrationOf = ({ issuer, clientId }: Registration): Caller => ({ key: `registration ${issuer} ${clientId}`, shown: "unnamed" });
+const registrationOf = ({ issuer, clientId }: Registration): Caller => ({ key: `registration ${issuer} ${clientId}`, shown: { clientId } });
 
 type Listed = WritePage["writes"][number];
 
@@ -203,9 +204,12 @@ const deviceRow = (attempt: DeviceAttempt, names: Names): Row => ({
 
 export const settingsOf = (account: string) => `settings ${account}`;
 
-const listWrites = (journal: { since: number | null }, only: string | null) =>
+type Journal = { since: number | null; registrations: ReadonlyArray<NamedRegistration> };
+
+const listWrites = (journal: Journal, only: string | null) =>
   reading((limit, cursor) =>
-    Effect.map(asked((client) => client["activity writes"]({ limit, ...(only === null ? {} : { account: only }), ...(cursor === undefined ? {} : { cursor }) })), ({ writes, cursor: next, journalSince }) => {
+    Effect.map(asked((client) => client["activity writes"]({ limit, ...(only === null ? {} : { account: only }), ...(cursor === undefined ? {} : { cursor }) })), ({ writes, cursor: next, journalSince, registrations = [] }) => {
+      journal.registrations = registrations;
       journal.since = journalSince === undefined ? null : timeOf(journalSince);
       return { entries: writes.map((write) => ({ ...write, id: write.attemptId })), cursor: next };
     }),
@@ -216,7 +220,7 @@ const listChanges = (account: string) =>
     Effect.map(asked((client) => client["activity list"]({ account, limit, ...(cursor === undefined ? {} : { cursor }) })), ({ changes, cursor: next }: ActivityPage) => ({ entries: changes.map((change) => ({ ...change, id: change.change })), cursor: next })),
   );
 
-const listDevice = Effect.map(asked((client) => client["activity device"]({})), ({ attempts }) => attempts);
+const listDevice = Effect.map(asked((client) => client["activity device"]({})), ({ attempts, registrations = [] }) => ({ attempts, registrations }));
 
 const listProfiles = Effect.map(asked((client) => client["client list"]({ profilesOnly: true })), ({ profiles }) => profiles);
 
@@ -241,10 +245,10 @@ const nothing: Held<Listed & { readonly id: string }> = { entries: [], cursor: n
 
 export const readActivity = ({ depths, further, only }: Reach): Effect.Effect<Known> =>
   Effect.gen(function* () {
-    const journal: { since: number | null } = { since: null };
+    const journal: Journal = { since: null, registrations: [] };
     const [writes, device, accounts, profiles] = [
       yield* Effect.result(Effect.catchIf(anew(listWrites(journal, only), depths["writes"], further === "writes"), (error) => only !== null && missingAccount(error), () => Effect.succeed(nothing))),
-      yield* Effect.result(Effect.map(listDevice, (attempts) => attempts.filter((attempt) => only === null || accountIn(attempt) === only))),
+      yield* Effect.result(Effect.map(listDevice, ({ attempts, registrations }) => ({ attempts: attempts.filter((attempt) => only === null || accountIn(attempt) === only), registrations }))),
       yield* Effect.result(listKnownAccounts),
       yield* Effect.result(listProfiles),
     ];
@@ -259,25 +263,30 @@ export const readActivity = ({ depths, further, only }: Reach): Effect.Effect<Kn
       return name === id && Result.isSuccess(profiles) && !profiles.success.some((profile) => profile.id === id) ? gone : name;
     };
     const headingOf = assistantOr(activityCopy.goneAssistant.heading);
+    const attempts = Result.isSuccess(device) ? device.success.attempts : [];
+    const given = new Map([...journal.registrations, ...(Result.isSuccess(device) ? device.success.registrations : [])].map(({ clientId, name }) => [clientId, name]));
     const callers = [
       ...written.map(writerOf),
       ...settings.flatMap(({ read }) => (Result.isSuccess(read) ? read.success.entries : [])).map(makerOf),
-      ...Result.getOrElse(device, () => []).map(makerOf),
+      ...attempts.map(makerOf),
     ];
     const shownAs = ({ key, shown }: Caller) => {
       if (shown === null) return [];
-      return [[key, shown === "unnamed" ? { id: key, name: activityCopy.unnamedAssistant.heading } : { id: shown.profile, name: headingOf(shown.profile) }] as const];
+      if (shown !== "unnamed" && "profile" in shown) return [[key, { id: shown.profile, name: headingOf(shown.profile), named: null }] as const];
+      const named = shown === "unnamed" ? null : (given.get(shown.clientId) ?? null);
+      return [[key, { id: key, name: named === null ? activityCopy.unnamedAssistant.heading : quoted(named), named }] as const];
     };
     const names: Names = {
       site: siteOf,
       siteOf: (account) => siteOf(known.find(({ selector }) => selector === account)?.integration ?? written.find((write) => write.account === account)?.integration ?? null),
       assistant: assistantOr(activityCopy.goneAssistant.inSentence),
+      registration: (clientId) => given.get(clientId) ?? null,
       program: (id) => nameOf({ id }),
       limit: yield* limitWords(limited),
     };
     const sources: Record<string, Loaded> = {};
     if (Result.isSuccess(writes)) sources["writes"] = { entries: writes.success.entries.map((write) => writeRow(write, names)), cursor: writes.success.cursor };
-    if (Result.isSuccess(device)) sources["device"] = { entries: device.success.map((attempt) => deviceRow(attempt, names)), cursor: null };
+    if (Result.isSuccess(device)) sources["device"] = { entries: attempts.map((attempt) => deviceRow(attempt, names)), cursor: null };
     for (const { account, read } of settings) if (Result.isSuccess(read)) sources[settingsOf(account)] = { entries: read.success.entries.map((change) => changeRow(change, names)), cursor: read.success.cursor };
     const unreadSettings = Result.isFailure(accounts) ? accounts.failure : settings.flatMap(({ read }) => (Result.isFailure(read) ? [read.failure] : []))[0];
     const failures = [

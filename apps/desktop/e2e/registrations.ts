@@ -32,7 +32,8 @@ const local = assistant("claude-code", { usedAt: at({ minutes: 2 }), answeredAt:
 
 export const pathOf = (key: string, site = "") => `/assistants/${idOf(key)}${site}`;
 
-export const open = async (page: Page, registrations: ReadonlyArray<Registered>, { ticks = false, ...options }: Parameters<typeof openAssistants>[1] & { readonly ticks?: boolean } = {}) => {
+export const open = async (page: Page, registrations: ReadonlyArray<Registered>, { ticks = false, seen = registrations.map(({ clientId }) => clientId), ...options }: Parameters<typeof openAssistants>[1] & { readonly ticks?: boolean; readonly seen?: ReadonlyArray<string> } = {}) => {
+  await page.evaluate((seen) => localStorage.setItem("ownmcp.view", JSON.stringify({ location: "/accounts", sidebar: true, apps: {}, intents: [], seen })), seen);
   await (ticks ? page.clock.install({ time: now }) : page.clock.setFixedTime(now));
   const { dialog, listed, opener } = await openAssistants(page, { profiles: [local], setup: [inSettings("claude-code")], registrations, ...options });
   const main = page.locator("[data-location]");
