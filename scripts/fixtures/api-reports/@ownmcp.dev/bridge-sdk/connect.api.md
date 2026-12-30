@@ -4,11 +4,11 @@
 
 ```ts
 
-import { ChatAdapter } from 'effect/chat';
 import { ChatError } from 'effect/chat';
 import { ChatMessage } from 'effect/chat';
 import { Effect } from 'effect';
 import { Schema } from 'effect';
+import { Scope } from 'effect';
 import { Stream } from 'effect';
 import { YieldableError } from 'effect/Cause';
 
@@ -157,7 +157,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                         readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
                     }>>;
                     readonly createdAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
-                    readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"]>>>;
+                    readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]>>>;
                 }>;
                 occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
                 timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
@@ -436,7 +436,7 @@ export const Change: Schema.TaggedUnion<{
                 readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
             }>>;
             readonly createdAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
-            readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"]>>>;
+            readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]>>>;
         }>;
         occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
         timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
@@ -513,13 +513,15 @@ export interface Connection {
     // (undocumented)
     readonly delete?: (request: DeleteRequest) => Effect.Effect<WriteOutcome>;
     // (undocumented)
-    readonly download?: (request: DownloadRequest) => Stream.Stream<Uint8Array, BridgeFailure | DownloadStopped>;
+    readonly download?: (request: DownloadRequest) => Effect.Effect<Download, BridgeFailure | DownloadStopped, Scope.Scope>;
     // (undocumented)
     readonly edit?: (request: EditRequest) => Effect.Effect<WriteOutcome>;
     // (undocumented)
     readonly events: Stream.Stream<BridgeEvent, BridgeFailure>;
     // (undocumented)
     readonly fetchMessage?: (thread: ThreadAddress, messageId: MessageId) => Effect.Effect<Message, BridgeFailure>;
+    // (undocumented)
+    readonly findPost?: (id: WriteRequestId) => Effect.Effect<Posted | null, BridgeFailure>;
     // (undocumented)
     readonly getThread?: (thread: ThreadAddress) => Effect.Effect<ThreadInfo, BridgeFailure>;
     // (undocumented)
@@ -559,7 +561,7 @@ export const ThreadInfo: Schema.Struct<{
         readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
     }>>;
     readonly createdAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
-    readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"]>>>;
+    readonly capabilities: Schema.optionalKey<Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]>>>;
 }>;
 
 // @public (undocumented)

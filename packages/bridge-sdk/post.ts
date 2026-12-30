@@ -1,8 +1,8 @@
 import { Schema } from "effect";
 import { ChatError } from "effect/chat";
 import { MessageId, PersonId, ThreadAddress } from "./identity.ts";
-import type { File } from "./media.ts";
-import type { Mention, ReplyTo } from "./message.ts";
+import type { OutgoingFile } from "./media.ts";
+import { Mention, ReplyTo } from "./message.ts";
 
 export const WriteRequestId = Schema.NonEmptyString.pipe(Schema.brand("WriteRequestId"));
 
@@ -12,7 +12,7 @@ export interface PostContent {
   readonly text: string;
   readonly mentions?: ReadonlyArray<Mention>;
   readonly replyTo?: ReplyTo;
-  readonly files?: ReadonlyArray<File>;
+  readonly files?: ReadonlyArray<OutgoingFile>;
 }
 
 export interface PostRequest {
@@ -21,9 +21,14 @@ export interface PostRequest {
   readonly content: PostContent;
 }
 
-export interface EditRequest extends PostRequest {
-  readonly messageId: MessageId;
-}
+export const EditRequest = Schema.Struct({
+  id: WriteRequestId,
+  thread: ThreadAddress,
+  messageId: MessageId,
+  content: Schema.Struct({ text: Schema.String, mentions: Schema.optionalKey(Schema.Array(Mention)), replyTo: Schema.optionalKey(ReplyTo), files: Schema.optionalKey(Schema.Never) }),
+}).annotate({ identifier: "EditRequest" });
+
+export type EditRequest = typeof EditRequest.Type;
 
 export const DeleteRequest = Schema.Struct({
   id: WriteRequestId,

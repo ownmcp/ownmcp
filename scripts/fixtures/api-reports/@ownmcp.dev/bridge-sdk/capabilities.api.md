@@ -25,7 +25,7 @@ export const Capabilities: Schema.Struct<{
     readonly interfaceMajors: Schema.NonEmptyArray<Schema.Int>;
     readonly descriptor: Schema.Struct<{
         readonly platform: Schema.NonEmptyString;
-        readonly capabilities: Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"]>>;
+        readonly capabilities: Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]>>;
         readonly limits: Schema.optionalKey<Schema.Struct<{
             readonly messageLength: Schema.Int;
             readonly textUnit: Schema.Literals<readonly ["utf8", "utf16", "scalar", "grapheme"]>;
@@ -117,7 +117,7 @@ export const ChangeKind: Schema.Literals<readonly ["MessageCreated", "MessageEdi
 export type ChangeKind = typeof ChangeKind.Type;
 
 // @public (undocumented)
-export const ChatOperation: Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"]>;
+export const ChatOperation: Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]>;
 
 // @public (undocumented)
 export type ChatOperation = typeof ChatOperation.Type;
@@ -131,6 +131,7 @@ export const chatOperationEntities: {
     readonly fetchMessage: readonly ["message"];
     readonly download: readonly [];
     readonly getThread: readonly ["thread"];
+    readonly findPost: readonly [];
 };
 
 // @public (undocumented)
@@ -162,7 +163,7 @@ export type DeliveryRule = typeof DeliveryRule.Type;
 // @public (undocumented)
 export const Descriptor: Schema.Struct<{
     readonly platform: Schema.NonEmptyString;
-    readonly capabilities: Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread"]>>;
+    readonly capabilities: Schema.UniqueArray<Schema.Literals<readonly ["history", "post", "edit", "delete", "fetchMessage", "download", "getThread", "findPost"]>>;
     readonly limits: Schema.optionalKey<Schema.Struct<{
         readonly messageLength: Schema.Int;
         readonly textUnit: Schema.Literals<readonly ["utf8", "utf16", "scalar", "grapheme"]>;
