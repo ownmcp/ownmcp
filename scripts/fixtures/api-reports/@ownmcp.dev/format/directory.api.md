@@ -35,16 +35,13 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                 readonly result: Json_2;
                 readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
             } | {
-                readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved";
+                readonly error: "ResultTooLarge" | "RateLimited" | "OutsideSchedule" | "EventRangeUnavailable" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved" | "EventHistoryExpired";
                 readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
             };
             readonly exchanges: readonly {
                 readonly request: {
                     readonly url: string;
                     readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-                    readonly headers?: {
-                        readonly [x: string]: string;
-                    };
                     readonly body?: {
                         readonly kind: "json";
                         readonly value: Json_2;
@@ -54,6 +51,9 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                             readonly name: string;
                             readonly value: string;
                         }[];
+                    };
+                    readonly headers?: {
+                        readonly [x: string]: string;
                     };
                 };
                 readonly repeat?: {
@@ -99,6 +99,7 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly redirect?: string;
                 };
             }[];
+            readonly continuation?: string;
             readonly binding?: {
                 readonly account?: string;
                 readonly subject?: string;
@@ -110,9 +111,10 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly result: Json_2;
                     readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
                 } | {
-                    readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved";
+                    readonly error: "ResultTooLarge" | "RateLimited" | "OutsideSchedule" | "EventRangeUnavailable" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved" | "EventHistoryExpired";
                     readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
                 };
+                readonly continuation?: string;
                 readonly follow?: true;
                 readonly input?: Json_2;
                 readonly binding?: {
@@ -122,9 +124,7 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly generation?: number;
                 };
                 readonly tool?: string;
-                readonly continuation?: string;
             }[];
-            readonly continuation?: string;
             readonly cookies?: {
                 readonly [x: string]: string;
             };
