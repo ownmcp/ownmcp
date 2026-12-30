@@ -6,7 +6,7 @@ import { StoreLocked } from "./gate.ts";
 import { type FenceCheck, makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
 import type { Growth } from "./storage-authority.ts";
 import { diagnosed } from "./storage-limit.ts";
-import { type Migrations, mirrorStore, open } from "./store.ts";
+import { type Migrations, mirrorStore, open, readOpened } from "./store.ts";
 
 export const Retirement = Schema.Literals(["Disconnected", "Locked", "Shutdown"]);
 export type Retirement = typeof Retirement.Type;
@@ -17,6 +17,7 @@ export class StoreErased extends Schema.TaggedError<StoreErased>()("StoreErased"
 
 export interface Lifetime {
   readonly sql: SqlClient.SqlClient;
+  readonly read: SqlClient.SqlClient;
   readonly mirror: Mirror;
 }
 
@@ -325,12 +326,15 @@ export const mirrorAcquire =
     Effect.gen(function* () {
       const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
       const file = pathOf(key.account, key.generation);
-      const sql = yield* open({ path: file, key: value, identity: key.account, generation: "retained", migrations });
+      const store = { path: file, key: value, identity: key.account, generation: "retained", migrations } as const;
+      const sql = yield* open(store);
+      const read = yield* readOpened(store);
       const storage = { store: mirrorStore(key.account), diagnose: (cause: unknown) => diagnosed(sql, file, cause) };
       const mirror = yield* makeMirror({
+        epoch: key.epoch,
         storage,
         ...(growth === undefined ? {} : { growth: { reserve: growth.reserve, pool: growth.poolOf(file) } }),
         ...(fence === undefined ? {} : { fence: { account: key.account, check: fence } }),
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-      return { sql, mirror } satisfies Lifetime;
+      return { sql, read, mirror } satisfies Lifetime;
     });

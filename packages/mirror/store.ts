@@ -332,7 +332,7 @@ export const migrated = (sql: SqlClient.SqlClient, migrations: Migrations, atReb
     )
     .pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
-const connected = (options: StoreOptions) =>
+const connected = (options: StoreOptions, begin: "BEGIN" | "BEGIN IMMEDIATE" = "BEGIN IMMEDIATE") =>
   Effect.gen(function* () {
     const key = yield* validKey(options.key);
     if (options.generation === "retained" && isEmpty(options.path)) return yield* refused("Damaged", "the store file is empty");
@@ -353,13 +353,20 @@ const connected = (options: StoreOptions) =>
       driver: "sqlcipher",
       compiler: Statement.makeCompilerSqlite(),
       spanAttributes: [["db.system.name", "sqlite"]],
-      beginTransaction: "BEGIN IMMEDIATE",
+      beginTransaction: begin,
       releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
     });
     return { client, judge };
   });
 
 export const opened = (options: StoreOptions) => Effect.map(connected(options), ({ client }) => client);
+
+export const readOpened = (options: StoreOptions) =>
+  Effect.gen(function* () {
+    const { client } = yield* connected(options, "BEGIN");
+    yield* client`PRAGMA query_only = ON`;
+    return client;
+  });
 
 export const open = (options: StoreOptions) =>
   Effect.flatMap(connected(options), ({ client, judge }) => Effect.as(Effect.catch(migrated(client, options.migrations, options.atRebuild), proven(judge)), client));

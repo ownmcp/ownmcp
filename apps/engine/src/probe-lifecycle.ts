@@ -201,7 +201,7 @@ const fixtureAcquire = (root: string) => (key: HandleKey) =>
     const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
     const sql = yield* open({ path: storeFile(root, key.account, key.generation), key: value, identity: key.account, generation: "retained", migrations: mirrorMigrations });
     const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
-    return { sql, mirror } satisfies Lifetime;
+    return { sql, read: sql, mirror } satisfies Lifetime;
   });
 
 const scopeHolder: HolderOf = <E, R>(acquire: (key: HandleKey) => Effect.Effect<Lifetime, E, R | Scope.Scope>) =>

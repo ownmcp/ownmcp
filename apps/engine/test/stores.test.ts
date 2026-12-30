@@ -627,7 +627,7 @@ describe("the device journal keeps its own failure classes", () => {
   };
 
   test("S11: the start reconciles every account's store before it serves", async () => {
-    expect(await plantedRun()).toEqual({ opens: 4, stores: { a: { rows: 0, postings: 0 }, b: { rows: 0, postings: 0 } } });
+    expect(await plantedRun()).toEqual({ opens: 6, stores: { a: { rows: 0, postings: 0 }, b: { rows: 0, postings: 0 } } });
   });
 
   test("S11: a store that cannot open keeps its row and the others are reconciled", async () => {
@@ -854,6 +854,79 @@ describe("a running engine creates the stores of its first account", () => {
       keys: [everyKey, []],
       kept: [["kept zebra"]],
     });
+  });
+
+  const connected = (context: Platform) =>
+    Effect.gen(function* () {
+      const stores = Context.get(context, DeviceStores);
+      yield* stores.create("a", "g1");
+      yield* stores.connect("a", "g1");
+      yield* started(mirrorIn(context)).handles.borrow("a", () => Effect.void);
+    });
+
+  const generationOf = (root: string) => storeRows(root, "a", "SELECT generation FROM change_log")[0]?.[0];
+
+  const failingFence = (root: string, state: { fails: boolean }) =>
+    platformAt(root, {
+      executed: (file, statement) => {
+        if (state.fails && file === mirrorLayout(root).fence && statement.startsWith("UPDATE lifetime SET state = 'fenced'")) throw new Error("The fixture carrier refuses the fence write.");
+      },
+    });
+
+  const lostFile = (root: string) => {
+    const file = mirrorLayout(root).fileOf("a", "g1");
+    for (const name of [file, `${file}-wal`, `${file}-shm`]) rmSync(name, { force: true });
+  };
+
+  test("S31: the first connection of an account makes its store and leaves the account open with the epoch 1", async () => {
+    const root = installation();
+    const lifetimes = await built(beforeAnyAccount(platformAt(root)), (context) =>
+      Effect.gen(function* () {
+        const stores = Context.get(context, DeviceStores);
+        yield* stores.create("a", "g1");
+        const { fence } = started(mirrorIn(context));
+        const created = yield* fence.lifetimes;
+        yield* connected(context);
+        return { created, connected: yield* fence.lifetimes };
+      }),
+    );
+    expect({ ...lifetimes, generation: generationOf(root) }).toEqual({ created: [], connected: [{ account: "a", generation: "g1", epoch: 1, state: "open" }], generation: 1 });
+  });
+
+  for (const fails of [false, true]) {
+    test(`S32: a store that a new connection makes after a disconnect${fails ? " whose fence write failed" : ""} and a lost file begins a log with a higher generation`, async () => {
+      const root = installation();
+      await built(beforeAnyAccount(platformAt(root)), connected);
+      const before = generationOf(root);
+      const state = { fails };
+      const disconnected = await built(failingFence(root, state), (context) =>
+        Effect.gen(function* () {
+          const exit = yield* Effect.exit(Context.get(context, DeviceStores).retire("a"));
+          state.fails = false;
+          lostFile(root);
+          yield* connected(context);
+          return Exit.isSuccess(exit);
+        }),
+      );
+      expect({ before, disconnected, after: generationOf(root) }).toEqual({ before: 1, disconnected: !fails, after: 2 });
+    });
+  }
+
+  test("S33: a new connection whose fence write fails makes no store in the place of a lost one, and the next one makes it with a higher generation", async () => {
+    const root = installation();
+    await built(beforeAnyAccount(platformAt(root)), connected);
+    lostFile(root);
+    const state = { fails: true };
+    const seen = await built(failingFence(root, state), (context) =>
+      Effect.gen(function* () {
+        const refused = yield* refusedTag(Context.get(context, DeviceStores).create("a", "g1"));
+        const made = existsSync(mirrorLayout(root).fileOf("a", "g1"));
+        state.fails = false;
+        yield* connected(context);
+        return { refused, made };
+      }),
+    );
+    expect({ ...seen, after: generationOf(root) }).toEqual({ refused: "StoreLocked", made: false, after: 2 });
   });
 
   for (const point of ["commit", "close"] as const) {
