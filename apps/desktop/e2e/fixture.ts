@@ -39,6 +39,8 @@ export const settle = async (page: Page) => {
   await page.waitForFunction(() => document.getAnimations().length === 0);
 };
 
+export const pauseClock = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+
 export const resize = async (page: Page, size: { width: number; height: number }) => {
   await page.setViewportSize(size);
   await settle(page);
