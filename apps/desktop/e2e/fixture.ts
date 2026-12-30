@@ -50,4 +50,14 @@ export const running = (page: Page, phase = "running") =>
     window.ownmcpShell.phase({ phase: next, since: Date.UTC(2026, 11, 3, 14, 10), episode: 1, version: "0.1.0" });
   }, phase);
 
+export const clipboard = (page: Page, works: boolean) =>
+  page.evaluate((works) => {
+    const copied: string[] = [];
+    Object.assign(window, { copied });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: (text: string) => (works ? Promise.resolve(void copied.push(text)) : Promise.reject(new Error("refused"))) } });
+    if (!works) document.execCommand = () => false;
+  }, works);
+
+export const copiedTexts = (page: Page) => page.evaluate(() => (window as unknown as { readonly copied: readonly string[] }).copied);
+
 export { expect };

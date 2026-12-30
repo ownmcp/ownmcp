@@ -9,5 +9,5 @@ export class CopyText extends Command.Service<CopyText>()("ownmcp/CopyText", { a
   static readonly layer = this.toLayer(({ text }) => Effect.match(Effect.tryPromise(() => navigator.clipboard.writeText(text)), { onFailure: () => false, onSuccess: () => true }));
 }
 
-export const CopyButton = <Msg>(h: Html.H<Msg>, { label, copied, onCopy, variant = "ghost" }: { readonly label: string; readonly copied: boolean | null; readonly onCopy: NoInfer<Msg>; readonly variant?: ButtonVariants["variant"] }) =>
-  Button(h, { variant, size: "icon-sm", onPress: onCopy }).attr("aria-label", label).children(Icon(h, copied === true ? CheckIcon : CopyIcon));
+export const CopyButton = <Msg>(h: Html.H<Msg>, { label, copied, onCopy, variant = "ghost", size = "icon-sm", class: extra, icon }: { readonly label: string; readonly copied: boolean | null; readonly onCopy: NoInfer<Msg>; readonly variant?: ButtonVariants["variant"]; readonly size?: ButtonVariants["size"]; readonly class?: string; readonly icon?: string }) =>
+  Button(h, { variant, size, class: extra, onPress: onCopy }).attr("aria-label", label).children(Icon(h, copied === true ? CheckIcon : CopyIcon, { class: icon }));

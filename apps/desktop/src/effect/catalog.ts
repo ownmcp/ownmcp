@@ -86,6 +86,7 @@ export const places = {
   appAccess: reading("What OwnMCP itself can use did not load."),
   openTool: reading("This tool could not be loaded."),
   storage: reading(""),
+  privateNetwork: { failed: "The state of your private network did not load.", again: "This page loads again by itself." },
   settings: { failed: "The Settings page did not load.", again: "Leave Settings and open it again." },
   openAtLogin: {
     failed: 'Changing "Open at login" did not finish.',
@@ -127,6 +128,11 @@ export const disconnecting = (names: string, several: boolean): Place => ({
   failed: `Disconnecting ${names} did not finish.`,
   again: 'You can select "Disconnect" to try again.',
   look: `${names} may already be disconnected. ${several ? "The list of assistants shows their" : "This page shows its"} real state within a minute.`,
+});
+
+export const turningRoute = (on: boolean, button: string | null): Place => ({
+  failed: `Turning ${on ? "on" : "off"} Tailscale HTTPS did not finish.`,
+  again: button === null ? "Select the switch to try again." : `Select “${button}” once more.`,
 });
 
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });

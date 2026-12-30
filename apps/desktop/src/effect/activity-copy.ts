@@ -181,7 +181,7 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
     case "first sign-in":
       return deed("Signed in", "sign in", "over the private network");
     case "tailscale route":
-      return switched(attempt.wanted, quoted("Tailscale HTTPS"));
+      return switched(attempt.wanted, `${quoted("Tailscale HTTPS")}${attempt.by.kind === "owner" && attempt.by.face === "command" ? " on the command line" : ""}`);
   }
 };
 
