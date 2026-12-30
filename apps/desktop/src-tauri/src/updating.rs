@@ -100,6 +100,9 @@ impl Keeper {
         self.next = now + DAY;
         if checked == Checked::Unanswered {
             self.next = now + HOUR;
+            if matches!(self.row, Row::Downloading { .. }) {
+                self.row = resting(waiting);
+            }
             return;
         }
         self.diary.answered = Some(now);
@@ -461,6 +464,31 @@ mod tests {
                         r#"{"kind":"ready","unreached":true,"version":"0.1.1"}"#.to_owned()
                     ],
                     vec![r#"{"kind":"ready","unreached":false,"version":"0.1.1"}"#.to_owned()]
+                )
+            );
+        });
+    }
+
+    #[test]
+    fn a_version_the_signed_list_does_not_name_yet_is_asked_for_again_after_an_hour() {
+        tauri::async_runtime::block_on(async {
+            let app = app(Host::Nsis, Engine::default(), Native::default()).await;
+            app.rig.listed.store(false, Ordering::SeqCst);
+            app.updating.look().await;
+            let early = taken(&app.rows);
+            app.rig.listed.store(true, Ordering::SeqCst);
+            app.rig.hours.fetch_add(1, Ordering::SeqCst);
+            app.updating.look().await;
+            let [none, downloading, ready] = [
+                r#"{"kind":"none"}"#,
+                r#"{"kind":"downloading","version":"0.1.1"}"#,
+                r#"{"kind":"ready","unreached":false,"version":"0.1.1"}"#,
+            ];
+            assert_eq!(
+                (early, taken(&app.rows)),
+                (
+                    vec![none.to_owned(), downloading.to_owned(), none.to_owned()],
+                    vec![downloading.to_owned(), ready.to_owned()]
                 )
             );
         });
