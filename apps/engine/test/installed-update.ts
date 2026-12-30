@@ -137,9 +137,13 @@ const assistant = (target: Target) => {
 
 const updateFolder = (target: Target) => path.join(target.dataRoots[0] ?? "", "update");
 
+const removed = async (target: Target) => {
+  if (fs.existsSync(target.shell)) await target.remove();
+};
+
 const again = async (target: Target) => {
   await endApps();
-  await target.remove();
+  await removed(target);
   fs.rmSync(updateFolder(target), { recursive: true, force: true });
   const put = await target.install();
   if (put.exitCode !== 0) throw new Error(`${installed} did not install: ${put.stderr}`);
@@ -326,7 +330,7 @@ if (import.meta.main)
     const target = await read(older);
     onFinish(async () => {
       await endApps();
-      await target.remove();
+      await removed(target);
       fs.rmSync(drill, { recursive: true, force: true });
     });
     const feed = serve(packageFile, trusted, foreign, repository);
