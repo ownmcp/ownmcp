@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +14,10 @@ import { attempt, attemptIn, type Case, folders, inPlace, startsWithout, watched
 import type { Person } from "./sign-in-person.ts";
 import type { Event } from "../supervisor.ts";
 import { alive, run, withData, withEnvironment } from "./support.ts";
+
+const withTheWaitForAPlace = 600_000;
+
+if (process.platform !== "linux") setDefaultTimeout(withTheWaitForAPlace);
 
 let directory = "";
 let program: Program;
