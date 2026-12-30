@@ -79,6 +79,7 @@ const heldIn = ({ open, files, bytes }: HeldInStore, folder: string): FilesHeld 
 export const accountFilesOver = (store: FileStore, fence: Pick<Fence, "requestsOf">) => {
   const waiting = new Map<string, FilesHeld>();
   const ended = (account: string) => Effect.sync(() => waiting.delete(account));
+  const surveyed = (account: string) => Effect.orDie(store.survey(account));
   const choiceOf = (account: string) => Effect.map(fence.requestsOf(account), (requests) => choiceIn(requests.flat()));
   const deleting: ClassEraser = {
     name: fileClass,
@@ -86,10 +87,10 @@ export const accountFilesOver = (store: FileStore, fence: Pick<Fence, "requestsO
     erase: ({ account }) =>
       store.erase(account).pipe(
         Effect.tap(() => ended(account)),
-        Effect.tapError((error) => (error._tag === "FilesHeld" ? Effect.map(store.survey(account), ({ folder }) => waiting.set(account, heldIn(error, folder))) : Effect.void)),
+        Effect.tapError((error) => (error._tag === "FilesHeld" ? Effect.map(surveyed(account), ({ folder }) => waiting.set(account, heldIn(error, folder))) : Effect.void)),
         Effect.mapError(({ cause }) => new ClassHeld({ cause })),
       ),
-    present: ({ account }) => Effect.flatMap(Effect.orDie(choiceOf(account)), (choice) => (choice === "keep" ? Effect.succeed(false) : Effect.map(store.survey(account), holdsAny))),
+    present: ({ account }) => Effect.flatMap(Effect.orDie(choiceOf(account)), (choice) => (choice === "keep" ? Effect.succeed(false) : Effect.map(surveyed(account), holdsAny))),
   };
   const keeping: ClassEraser = {
     name: keptClass,
