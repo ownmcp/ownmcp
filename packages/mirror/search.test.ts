@@ -1017,6 +1017,60 @@ describe("an account whose index cannot answer", () => {
     });
   }
 
+  test("an account that fails before its first row was read gives no negative, although the other is complete and both are proven", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar handoff\u0301" });
+          const b = yield* named(directory, "b", { b1: "cedar handoff" });
+          for (const { mirror } of [a, b]) yield* proven(mirror, interval.start, interval.end);
+          const request = { query: "cedar handoff", interval, bytes: 20, accounts: [a.asked, b.asked] };
+          const first = yield* search(request);
+          yield* turned(b.sql, "failed");
+          const last = yield* search({ ...request, ...after(first) });
+          return { first: seen(first), last: seen(last), exhausted: last.exhausted };
+        }),
+      );
+      expect(outcome).toEqual({
+        first: { hits: [], progress: ["a complete", "b partial"], negative: false },
+        last: { hits: [], progress: ["a complete", "b unavailable"], negative: false },
+        exhausted: true,
+      });
+    });
+  });
+
+  test("an account that answers only from the second page on ends the search once its index is rebuilt in the other slot", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const accented = "cedar handoff\u0301";
+          const a = yield* named(directory, "a", { a1: "cedar handoff" });
+          const b = yield* named(directory, "b", { b1: accented, b2: accented, b3: accented });
+          for (const { mirror } of [a, b]) yield* proven(mirror, interval.start, interval.end);
+          yield* a.sql`INSERT INTO search_a (search_a, rowid, text) SELECT 'delete', entry, text FROM search_text_a`;
+          const request = { query: "cedar handoff", interval, accounts: [a.asked, b.asked] };
+          yield* turned(a.sql, "failed");
+          const first = yield* search({ ...request, rows: 1 });
+          yield* turned(a.sql, "validated");
+          const second = yield* search({ ...request, rows: 1, ...after(first) });
+          const checked = yield* a.mirror.checked;
+          const rebuilt = yield* a.mirror.reindexed("b");
+          return { pages: [seen(first), seen(second)], checked, rebuilt, last: yield* answerOf({ ...request, ...after(second) }), fresh: seen(yield* search(request)).hits };
+        }),
+      );
+      expect(outcome).toEqual({
+        pages: [
+          { hits: [], progress: ["a unavailable", "b partial"], negative: false },
+          { hits: [], progress: ["a complete", "b partial"], negative: false },
+        ],
+        checked: false,
+        rebuilt: true,
+        last: { error: "CursorExpired" },
+        fresh: ["a1"],
+      });
+    });
+  });
+
   test("with every account unavailable the page is empty and at its end, names all of them and gives no negative", async () => {
     await scratch(async (directory) => {
       const page = await runMirror(
