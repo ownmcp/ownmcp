@@ -112,6 +112,7 @@ export const makeAuthority = (options: AuthorityOptions) =>
         const peaks = new Map<string, number>();
         for (const { pool, bytes } of request.peak) {
           if (bytes === undefined) return yield* new GrowthDeferred({ operation: request.operation, reason: "UnknownPeak" });
+          if (optional && !pools.has(pool)) return yield* new GrowthDeferred({ operation: request.operation, reason: "UnknownCapacity" });
           poolOf(pool);
           peaks.set(pool, (peaks.get(pool) ?? 0) + bytes);
         }
