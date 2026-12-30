@@ -423,6 +423,21 @@ test.describe("one click", () => {
     await expect(use).toContainText("Your keyring is locked");
   });
 
+  test("shows the account as deleting on the list until its data is gone, and offers no connection there", async ({ page }) => {
+    const { confirm } = await ask(page, "active");
+    await erases(page);
+    await set(page, { holding: ["account delete-data"] });
+    await confirm.click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await page.locator("header").getByRole("link", { name: "Accounts" }).click();
+    const rows = page.locator("[data-location='/accounts']").getByRole("listitem");
+    await expect(rows.getByRole("link")).toHaveText(["LinkedInalex-morganThis deviceDeleting", "LinkedInsam-leeThis devicePaused"]);
+    await expect(rows.first().getByRole("button")).toHaveCount(0);
+    await release(page);
+    await reread(page);
+    await expect(rows.getByRole("link")).toHaveText(["LinkedInsam-leeThis devicePaused"]);
+  });
+
   test("says after 10 seconds that the browser does not answer, and goes on", async ({ page }) => {
     await page.clock.install();
     const { confirm, use, gone } = await ask(page, "active");
