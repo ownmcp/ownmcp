@@ -132,6 +132,7 @@ const sessionFailed = (): never => {
 
 const faultOf = (cause: Cause.Cause<unknown>): Fault => {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (error instanceof Fault) return error;
   if (!ChatError.isChatError(error)) return new Fault({ reason: "library" });
   return new Fault({ reason: error.reason._tag === "Unauthenticated" ? "signed out" : "not connected" });
 };
@@ -146,7 +147,7 @@ const writableOn = (route: Binding["route"], { messaging }: Capabilities, connec
 
 const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) =>
   Effect.gen(function* () {
-    const { start: { id, root, placements, binding, folders, site, isDevelopment = false, lockMillis }, wasm } = yield* startFrames(input);
+    const { start: { id, root, placements, binding, folders, site, isDevelopment = false, steps, lockMillis }, wasm } = yield* startFrames(input);
     const open = isDevelopment ? folderBridge : Object.hasOwn(bridges, id) ? bridges[id] : undefined;
     if (open === undefined) return yield* new Fault({ reason: "unknown bridge" });
     const serving = yield* makeServing(id, { write, sessionFailed });
@@ -154,7 +155,11 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
     yield* Effect.forkScoped(received(input, serving, ending));
     const connected = Effect.gen(function* () {
       if (!isDevelopment) yield* Effect.sync(() => resolveInside(root, placements));
-      const { capabilities, connect } = yield* open({ root, folders, wasm });
+      const { capabilities, connect, state } = yield* open({ root, folders, wasm });
+      if (steps.length > 0) {
+        const isConverted = yield* Effect.mapError(serving.convert(state, steps), () => new Fault({ reason: "session" }));
+        if (!isConverted) return yield* new Fault({ reason: "session format" });
+      }
       const connection = yield* connect({ binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) }, []);
       yield* serving.serve(writableOn(binding.route, capabilities, connection));
       return yield* Effect.never;

@@ -296,7 +296,7 @@ describe("the saved session of a worker", () => {
   test("ends the worker for a change above the limit, and keeps the old value", async () => {
     const { worker: { connection, end }, session } = await probe();
     await Effect.runPromise(ownRead(connection, "add", { key: "k", add: "old" }));
-    const lost = await Effect.runPromise(reasonOf(ownRead(connection, "add", { key: "k", add: "new", size: 65 * 1024 * 1024 })));
+    const lost = await Effect.runPromise(reasonOf(ownRead(connection, "add", { key: "k", add: "new", size: 69 * 1024 * 1024 })));
     expect({ lost, end: await Effect.runPromise(end), kept: new TextDecoder().decode(session().get("k")) }).toEqual({ lost: "Transport", end: "session", kept: "old" });
   });
 

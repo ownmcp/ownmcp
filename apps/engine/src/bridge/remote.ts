@@ -2,6 +2,7 @@ import type { BridgeEvent, BridgeFailure, Connection, ReadOperation, WriteOperat
 import { type Download, DownloadStopped, FileStopped, type OutgoingFile } from "@ownmcp.dev/bridge-sdk/media";
 import type { WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
+import type { StateMigration } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Cause, Data, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
 import { ChatError } from "effect/chat";
 import { type CallFailure, type Offers, type Operation, type OperationName, operations } from "./calls.ts";
@@ -20,6 +21,7 @@ export type Sent = Exclude<FromWorker, { readonly _tag: "Ready" | "Ended" | "Fai
 export type RemoteOptions = {
   readonly platform: string;
   readonly keeper: SessionKeeper;
+  readonly steps: ReadonlyArray<StateMigration>;
   readonly hears: (health: Health) => void;
   readonly takes: (news: BridgeNews) => Effect.Effect<void>;
 };
@@ -28,13 +30,13 @@ class Lost extends Data.TaggedError("Lost")<{}> {}
 
 type Waiting = { readonly answer: Deferred.Deferred<Schema.Json, CallFailure | Lost>; readonly files: ReadonlyArray<OutgoingFile>; readonly size: number; hasLeft: boolean; isAnswered: boolean };
 type Reply = Extract<FromWorker, { readonly _tag: "Answer" | "Refusal" | "Event" }>;
-type Question = Extract<FromWorker, { readonly _tag: "Read" | "List" | "Save" }>;
+type Question = Extract<FromWorker, { readonly _tag: "Read" | "List" | "Save" | "Convert" }>;
 
 const envelopeBytes = 1024;
 
 const isBridgeFailure = (failure: CallFailure): failure is BridgeFailure => !(failure instanceof DownloadStopped || failure instanceof FileStopped);
 
-export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, post: (parcel: Parcel) => void, sessionFailed: Effect.Effect<void>) =>
+export const makeRemote = ({ platform, keeper, steps, hears, takes }: RemoteOptions, post: (parcel: Parcel) => void, sessionFailed: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const replies = yield* Queue.unbounded<Reply, Cause.Done>();
@@ -167,6 +169,8 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
           return Effect.map(keeper.names(question.prefix), (names): FromEngine => ({ _tag: "Names", ask, names }));
         case "Save":
           return Effect.map(keeper.save({ set: unpacked(question), remove: question.remove }, () => !isRetired()), (): FromEngine => ({ _tag: "Saved", ask }));
+        case "Convert":
+          return Effect.map(keeper.replace(steps, unpacked(question), () => !isRetired()), (): FromEngine => ({ _tag: "Saved", ask }));
       }
     };
 
@@ -199,6 +203,7 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
             case "Read":
             case "List":
             case "Save":
+            case "Convert":
               Queue.offerUnsafe(questions, frame);
               return Effect.void;
             case "Open": {
