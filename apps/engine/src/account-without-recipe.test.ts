@@ -80,6 +80,16 @@ describe("an account whose integration is not installed", () => {
     });
   });
 
+  test("a snapshot and a read of its events answer RecipeRemoved to the owner and to an assistant, and the other account gives its snapshot", async () => {
+    const { target, kept, lost, assistant } = await started("feed");
+    const owner = [await answerOf(actionOver(target, "feed snapshot", { account: lost })), await answerOf(actionOver(target, "event read", { account: lost, after: "p1" }))];
+    const asked = [await assistant.outcome("ownmcp_feed_snapshot", { account: lost }), await assistant.outcome("ownmcp_event_read", { account: lost, after: "p1" })];
+    const other = [await answerOf(actionOver(target, "feed snapshot", { account: kept })), await assistant.outcome("ownmcp_feed_snapshot", { account: kept })];
+    const removed = ["RecipeRemoved", "RecipeRemoved"];
+    const whole = expect.objectContaining({ entities: [], notSearched: [], continuation: null });
+    expect({ owner, asked, other }).toEqual({ owner: removed, asked: removed, other: [whole, whole] });
+  });
+
   test("it pauses, resumes and disconnects, also a second time, and the other account stays active", async () => {
     const { target, stateOf, kept, lost } = await started("turns");
     const answers = [];
