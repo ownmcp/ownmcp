@@ -18,7 +18,7 @@ export const errorWindow = 5_000;
 
 const LinesLeftOut = Context.Reference<number>("ownmcp/engine/LinesLeftOut", { defaultValue: () => 1 });
 
-const ConnectionLimit = Context.Reference<() => boolean>("ownmcp/engine/ConnectionLimit", { defaultValue: () => () => true });
+export const ConnectionLimit = Context.Reference<() => boolean>("ownmcp/engine/ConnectionLimit", { defaultValue: () => () => true });
 
 const limiter = (burst: number, owner: string) =>
   Effect.gen(function* () {
