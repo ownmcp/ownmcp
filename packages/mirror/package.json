@@ -10,6 +10,7 @@
   "exports": {
     "./capture": "./capture.ts",
     "./carrier": "./carrier.ts",
+    "./changelog": "./changelog.ts",
     "./credential": "./credential.ts",
     "./erase": "./erase.ts",
     "./fence": "./fence.ts",
