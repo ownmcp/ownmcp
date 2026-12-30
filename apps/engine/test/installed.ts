@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { guides } from "./guides.ts";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
-import { stdioIn } from "./stdio-arguments.ts";
+import { dataIn, entryArguments, stdioIn } from "./stdio-arguments.ts";
 import { launch, long, type Removal, read, type Shell, shown, type Startup, type Target, targets } from "./installed-targets.ts";
 
 const link = "ownmcp://integration/github";
@@ -224,8 +224,8 @@ const deepLinkCase = async (target: Target) => {
   await removal("deep link", target, seeded, target.thorough ?? ordinary(target), checks);
 };
 
-const hold = async (engine: string) => {
-  const shim = Bun.spawn([engine, ...stdioIn(process.env)], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+const hold = async (program: string, input = stdioIn(process.env)) => {
+  const shim = Bun.spawn([program, ...input], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   tracked(shim.pid);
   void shim.stdin.write(requestLines(["server/discover"]));
   void shim.stdin.flush();
@@ -239,7 +239,7 @@ const hold = async (engine: string) => {
     }
     return text.split("\n")[0] ?? "";
   };
-  const line = await settled(within(firstLine(), 15_000, `The discovery reply of ${engine}`));
+  const line = await settled(within(firstLine(), 15_000, `The discovery reply of ${program}`));
   const answered = async () => {
     if (line instanceof Error) return fail(line.message);
     const reply: unknown = JSON.parse(line);
@@ -327,26 +327,317 @@ const heldEngineCase = async (target: Target) => {
 
 const modes: Readonly<Record<string, readonly string[]>> = { quiet: ["/S"], passive: ["/P"], basicUi: [] };
 
-const updateCase = async (target: Target, setup: string) => {
+const powershell = (command: string) => run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], { timeoutMs: long });
+
+const startedShells = async (target: Target) => {
+  const find = `@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${target.shell}' } | ForEach-Object { $_.ProcessId })`;
+  let started: readonly number[] = [];
+  await until(
+    async () => {
+      started = (await powershell(find)).stdout.split(/\s+/).filter((pid) => pid !== "").map(Number);
+      return started.length > 0;
+    },
+    60_000,
+    "The shell started by the update",
+  ).catch(() => undefined);
+  return started;
+};
+
+const updateFlags = () => {
   const mode: string = JSON.parse(read(path.resolve("apps/desktop/src-tauri/tauri.conf.json"))).plugins.updater.windows.installMode;
-  const flags = [...(modes[mode] ?? []), "/UPDATE", "/R", "/ARGS"];
+  return { mode, flags: [...(modes[mode] ?? []), "/UPDATE", "/R", "/ARGS"] };
+};
+
+const programsOf = (target: Target) => [target.shell, target.engine, target.command, target.stdio, target.addon, target.unicode.library, target.unicode.data];
+
+const identities = (files: readonly string[]) => files.map((file) => (fs.existsSync(file) ? String(fs.statSync(file, { bigint: true }).ino) : "missing"));
+
+const setAside = (target: Target) => fs.readdirSync(path.dirname(target.shell)).filter((name) => /\.\d+\.old$/.test(name));
+
+const unfinished = (target: Target) => fs.readdirSync(path.dirname(target.shell)).filter((name) => /\.\d+\.old$/.test(name) || name === "ownmcp-new" || name.startsWith("ownmcp-put-back-"));
+
+const answersAgain = async (target: Target) => {
+  await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 15_000 })).exitCode === 0, 60_000, "The answer of the engine after the update");
+  const { shim, answered } = await hold(target.stdio, entryArguments(dataIn(process.env)));
+  const reply = await answered();
+  void shim.stdin.end();
+  await ended([shim]);
+  return reply;
+};
+
+const atEachLogon = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+const connectedUpdateCase = async (target: Target, setup: string) => {
+  const label = "update with a connected assistant";
+  await launch(target);
+  const { shim, answered } = await hold(target.stdio, entryArguments(dataIn(process.env)));
+  const outside = [target.shell, target.engine, target.command, target.stdio].map(sameNamedOutside);
+  await row(`${label}: the installed stdio command answers before the update`, answered);
+  const before = identities(programsOf(target));
+  const own = ["new", "notes.old", "ownmcp.old"].map((name) => path.join(path.dirname(target.shell), name));
+  for (const file of own) fs.writeFileSync(file, "kept");
+  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  await row(`${label}: the update replaces every program and library`, async () => {
+    const after = identities(programsOf(target));
+    return verdict(updated.exitCode === 0 && before.every((id, index) => id !== after[index] && after[index] !== "missing"), `${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
+  });
+  const started = await startedShells(target);
+  await row(`${label}: the update starts the shell again, and the new version answers discovery`, async () => {
+    const reply = await answersAgain(target);
+    return verdict(started.length === 1 && reply.result === "pass", `shells ${JSON.stringify(started)}, ${reply.observed}`);
+  });
+  await row(`${label}: the stdio command of the old version ends`, async () => verdict(await ended([shim]), `shim end ${endOf(shim)}`));
+  await row(`${label}: the update ends no program of the same name in another folder`, async () => verdict(running(outside), `ends ${JSON.stringify(outside.map(endOf))}`));
+  await row(`${label}: no file of the old version and no command for the next logon stays`, async () => {
+    const commands = await commandsAtLogon();
+    return verdict(unfinished(target).length === 0 && commands.length === 0, `left ${JSON.stringify(unfinished(target))}, at logon ${JSON.stringify(commands)}`);
+  });
+  await row(`${label}: the update leaves files of other names in the folder of the app`, async () => verdict(own.every((file) => fs.existsSync(file)), `kept ${JSON.stringify(own.filter((file) => fs.existsSync(file)))}`));
+  for (const file of own) fs.rmSync(file, { force: true });
+  for (const program of outside) program.kill();
+  for (const pid of started) await stopPid(pid);
+};
+
+const besideUpdate = async (command: string) => {
+  const beside = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  tracked(beside.pid);
+  await within(beside.stdout.getReader().read(), 60_000, `The first line of ${command}`);
+  return beside;
+};
+
+const readersOf = (file: string, sharing: string) => besideUpdate(`$file = [IO.File]::Open('${file}', 'Open', 'Read', '${sharing}'); 'open'; Start-Sleep 600`);
+
+const loaderOf = (file: string) =>
+  besideUpdate(
+    `$kernel = Add-Type -PassThru -Name Kernel -Namespace Beside -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryExW(string file, IntPtr reserved, uint flags);'; if ($kernel::LoadLibraryExW('${file}', [IntPtr]::Zero, 0x20) -ne [IntPtr]::Zero) { 'loaded' }; Start-Sleep 600`,
+  );
+
+const newFile = (target: Target, file: string) => path.join(path.dirname(target.shell), "ownmcp-new", path.basename(file));
+
+const writeBlocker = (file: string) =>
+  besideUpdate(`$null = New-Item -ItemType Directory -Force '${path.dirname(file)}'; $file = [IO.FileStream]::new('${file}', 'Create', 'Write', 'None', 4096, 'DeleteOnClose'); 'open'; Start-Sleep 600`);
+
+const holderOnceThere = (file: string, sharing: string) =>
+  besideUpdate(`'waits'; while ($file -eq $null) { try { $file = [IO.File]::Open('${file}', 'Open', 'Read', '${sharing}') } catch {} }; Start-Sleep 600`);
+
+const commandsAtLogon = async () => (await powershell(`foreach ($key in Get-Item '${atEachLogon}', '${atEachLogon}Once') { $key.GetValueNames() | Where-Object { $_ -like 'OwnMCP *' } | ForEach-Object { $key.GetValue($_) } }`)).stdout.split(/\r?\n/).filter((line) => line !== "");
+
+const logon = async (command: string) => {
+  const ran = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$once = (New-Object -ComObject WScript.Shell).Run('${command.replaceAll("'", "''")}', 0, $true); "ended $once"`], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  return (await new Response(ran.stdout).text()).trim();
+};
+
+const failedUpdateCase = async (target: Target, setup: string, what: string, obstacle: () => Promise<Bun.Subprocess>) => {
+  const label = `update with ${what}`;
+  await launch(target);
+  const before = identities(programsOf(target));
+  const beside = await obstacle();
+  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  await row(`${label}: the setup fails and every program and library of the old version stays`, async () => {
+    const after = identities(programsOf(target));
+    const commands = await commandsAtLogon();
+    const left = unfinished(target).filter((name) => name !== "ownmcp-new");
+    return verdict(updated.exitCode !== 0 && isDeepStrictEqual(before, after) && left.length === 0 && commands.length === 0, `${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, left ${JSON.stringify(left)}, at logon ${JSON.stringify(commands)}`);
+  });
+  const started = await startedShells(target);
+  await row(`${label}: the old version starts again and answers discovery`, async () => {
+    const reply = await answersAgain(target);
+    return verdict(started.length === 1 && reply.result === "pass", `shells ${JSON.stringify(started)}, ${reply.observed}`);
+  });
+  beside.kill();
+  await ended([beside]);
+  for (const pid of started) await stopPid(pid);
+};
+
+const endPrograms = (target: Target) => powershell(`Get-Process ownmcp* | Where-Object { $_.Path -like '${path.dirname(target.shell)}*' } | Stop-Process -Force`);
+
+const nextLogon = async (label: string, target: Target, before: readonly string[]) => {
+  const commands = await commandsAtLogon();
+  const told: string[] = [];
+  for (const command of commands) told.push(await logon(command));
+  await row(`${label}: the next logon brings the old version back`, async () => {
+    const after = identities(programsOf(target));
+    const later = await commandsAtLogon();
+    return verdict(
+      isDeepStrictEqual(before, after) && unfinished(target).length === 0 && later.length === 0,
+      `before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, left ${JSON.stringify(unfinished(target))}, commands ${JSON.stringify(commands)}, ${JSON.stringify(told)}, commands after it ${JSON.stringify(later)}`,
+    );
+  });
+  const started = await startedShells(target);
+  await row(`${label}: the old version starts at that logon and answers discovery`, async () => {
+    const reply = await answersAgain(target);
+    return verdict(started.length === 1 && reply.result === "pass", `shells ${JSON.stringify(started)}, ${reply.observed}`);
+  });
+  for (const pid of started) await stopPid(pid);
+  return commands;
+};
+
+const interruptedUpdateCase = async (target: Target, setup: string, what: string, moved: number, obstacle: () => Promise<Bun.Subprocess>) => {
+  const label = `update that ends ${what}`;
+  await launch(target);
+  const before = identities(programsOf(target));
+  const beside = await obstacle();
+  const updating = Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  tracked(updating.pid);
+  await until(async () => setAside(target).length === moved, 120_000, `The ${moved} old files under their second names`);
+  updating.kill();
+  await ended([updating]);
+  beside.kill();
+  await ended([beside]);
+  await endPrograms(target);
+  await row(`${label}: no app is there that could start with files of the other version`, async () => verdict(!fs.existsSync(target.shell), `files ${JSON.stringify(identities(programsOf(target)))}`));
+  return nextLogon(label, target, before);
+};
+
+const finishedUpdateCase = async (target: Target, setup: string, interrupted: readonly string[], then: "logon" | "failing setup") => {
+  const label = `update that ends right after its last move, then a ${then}`;
+  await launch(target);
+  const before = identities(programsOf(target));
+  const script = path.join(path.dirname(target.shell), "ownmcp-put-back-1.cmd");
+  const beside = await holderOnceThere(script, "ReadWrite");
+  const updating = Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  tracked(updating.pid);
+  await until(async () => setAside(target).length === 7 && fs.existsSync(target.shell), 120_000, "The new app in its place");
+  updating.kill();
+  await ended([updating]);
+  const between = identities(programsOf(target));
+  const [command] = interrupted;
+  const wasArmed = fs.existsSync(script) && command !== undefined && (await powershell(`Set-ItemProperty '${atEachLogon}' -Name 'OwnMCP ownmcp-put-back-1.cmd' -Value '${command.replaceAll("'", "''")}'`)).exitCode === 0;
+  beside.kill();
+  await ended([beside]);
+  await endPrograms(target);
+  if (then === "logon") {
+    await launch(target);
+    for (const command of await commandsAtLogon()) await logon(command);
+  } else {
+    const blocker = await writeBlocker(newFile(target, target.stdio));
+    await run([setup, ...updateFlags().flags], { timeoutMs: long });
+    blocker.kill();
+    await ended([blocker]);
+  }
+  await row(`${label}: the new version stays`, async () => {
+    const after = identities(programsOf(target));
+    const left = unfinished(target).filter((name) => name !== "ownmcp-new");
+    const commands = await commandsAtLogon();
+    return verdict(
+      wasArmed && before.every((id, index) => id !== between[index]) && isDeepStrictEqual(between, after) && left.length === 0 && commands.length === 0,
+      `armed ${wasArmed}, before ${JSON.stringify(before)}, between ${JSON.stringify(between)}, after ${JSON.stringify(after)}, left ${JSON.stringify(left)}, at logon ${JSON.stringify(commands)}`,
+    );
+  });
+  await endPrograms(target);
+  await launch(target);
+  await row(`${label}: the new version answers discovery`, () => answersAgain(target));
+  await endPrograms(target);
+};
+
+const heldPutBackCase = async (target: Target, setup: string) => {
+  const label = "update that cannot put an old file back";
+  await launch(target);
+  const before = identities(programsOf(target));
+  const earlier = `${target.command}.1.old`;
+  fs.copyFileSync(target.command, earlier);
+  const reader = await readersOf(earlier, "Read");
+  const old = `${target.command}.2.old`;
+  const holders = [await holderOnceThere(newFile(target, target.shell), "ReadWrite"), await holderOnceThere(old, "ReadWrite")];
+  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const kept = identities([old]);
+  reader.kill();
+  await ended([reader]);
+  fs.rmSync(earlier);
+  const again = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  await row(`${label}: the setup and a second one fail, keep the old file and leave no app that could start`, async () =>
+    verdict(
+      updated.exitCode !== 0 && again.exitCode !== 0 && isDeepStrictEqual(kept, identities([old])) && before.includes(kept[0] ?? "") && !fs.existsSync(target.shell),
+      `${shown(updated)}, ${shown(again)}, before ${JSON.stringify(before)}, kept ${JSON.stringify(kept)}, files ${JSON.stringify(identities(programsOf(target)))}, left ${JSON.stringify(unfinished(target))}`,
+    ),
+  );
+  const [command = ""] = await commandsAtLogon();
+  const held = logon(command);
+  await Bun.sleep(5_000);
+  await powershell(`Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $_.CommandLine -like '*ownmcp-put-back-2.cmd*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`);
+  await held;
+  await row(`${label}: a logon that ends too early leaves the command for the next one and no app that could start`, async () => {
+    const commands = await commandsAtLogon();
+    return verdict(command !== "" && isDeepStrictEqual(commands, [command]) && !fs.existsSync(target.shell), `before ${command}, after ${JSON.stringify(commands)}, files ${JSON.stringify(identities(programsOf(target)))}`);
+  });
+  for (const holder of holders) holder.kill();
+  await ended(holders);
+  await endPrograms(target);
+  await nextLogon(label, target, before);
+};
+
+const listedCase = async (target: Target) => {
+  const hooks = read(path.resolve("apps/desktop/src-tauri/windows/hooks.nsh"));
+  const listed = ["APP_LAST", "APP_FIRST"].map((order) =>
+    (new RegExp(`!macro EACH_PROGRAM_FILE_${order} action\\r?\\n([^]*?)!macroend`).exec(hooks)?.[1]?.match(/(?<=")[^"]+/g) ?? []).filter((name) => /\.\w+$/.test(name)),
+  );
+  const folder = path.dirname(target.shell);
+  const packaged = fs.readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((name) => /\.(?:exe|dll|node|dat)$/i.test(name) && name !== "uninstall.exe");
+  await row("update: the setup swaps exactly the programs and libraries of the package", async () => verdict(listed.every((names) => isDeepStrictEqual(names.toSorted(), packaged.toSorted())), `listed ${JSON.stringify(listed)}, packaged ${JSON.stringify(packaged)}`));
+};
+
+const loadedUpdateCase = async (target: Target, setup: string, interrupted: readonly string[]) => {
+  const label = "update while a program still runs from a file";
+  const before = identities(programsOf(target));
+  const loader = await loaderOf(target.command);
+  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const after = identities(programsOf(target));
+  const [old, ...others] = setAside(target);
+  const [command, ...more] = await commandsAtLogon();
+  for (const leftover of interrupted) await logon(leftover);
+  await row(`${label}: a leftover command of an earlier update leaves the new version in place`, async () => {
+    const later = identities(programsOf(target));
+    return verdict(interrupted.length === 1 && old !== undefined && setAside(target).includes(old) && isDeepStrictEqual(after, later), `leftover ${JSON.stringify(interrupted)}, after ${JSON.stringify(after)}, later ${JSON.stringify(later)}`);
+  });
+  await row(`${label}: the update replaces every program and library`, async () =>
+    verdict(updated.exitCode === 0 && before.every((id, index) => id !== after[index] && after[index] !== "missing"), `${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`),
+  );
+  await row(`${label}: the next logon removes the one old file`, async () => {
+    if (command === undefined) return fail(`${shown(updated)}, set aside ${JSON.stringify([old, ...others])}, no command for the next logon`);
+    loader.kill();
+    await ended([loader]);
+    const ran = await logon(command);
+    await until(async () => setAside(target).length === 0, 15_000, "The removal of the old file").catch(() => undefined);
+    return verdict(old !== undefined && others.length === 0 && more.length === 0 && setAside(target).length === 0, `${shown(updated)}, set aside ${JSON.stringify([old, ...others])}, command ${command}, ${ran}, left ${JSON.stringify(setAside(target))}`);
+  });
+  for (const pid of await startedShells(target)) await stopPid(pid);
+};
+
+const oldFileRemovalCase = async (target: Target) => {
+  const folder = path.dirname(target.shell);
+  fs.copyFileSync(target.command, `${target.command}.1.old`);
+  const { shim, answered } = await hold(target.stdio, entryArguments(dataIn(process.env)));
+  const reply = await answered();
+  const removed = await target.remove();
+  await row("removal after an update: the folder of the app goes with a connected assistant and an old file in it", async () => verdict(reply.result === "pass" && removed.exitCode === 0 && !fs.existsSync(folder), `${reply.observed}, ${shown(removed)}, left ${JSON.stringify(fs.existsSync(folder) ? fs.readdirSync(folder) : [])}`));
+  await ended([shim]);
+  const installed = await target.install();
+  if (installed.exitCode !== 0) throw new Error(`The install after the removal failed: ${shown(installed)}`);
+};
+
+const updateCase = async (target: Target, setup: string) => {
+  const { mode, flags } = updateFlags();
   await row(`update: the ${mode} update over the installed version shows no window and starts the shell again`, async () => {
     const watch = `$p = Start-Process -FilePath '${setup}' -ArgumentList '${flags.join("','")}' -PassThru; $shown = 0; while (-not $p.HasExited) { $p.Refresh(); if ($p.MainWindowHandle -ne 0) { $shown++ }; Start-Sleep -Milliseconds 50 }; "$($p.ExitCode) $shown"`;
-    const ran = await run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", watch], { timeoutMs: long });
+    const ran = await powershell(watch);
     const [exit, windows] = ran.stdout.trim().split(" ");
-    const find = `@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${target.shell}' } | ForEach-Object { $_.ProcessId })`;
-    let started: readonly number[] = [];
-    await until(
-      async () => {
-        started = (await run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", find])).stdout.split(/\s+/).filter((pid) => pid !== "").map(Number);
-        return started.length > 0;
-      },
-      60_000,
-      "The shell started by the update",
-    ).catch(() => undefined);
+    const started = await startedShells(target);
     for (const pid of started) await stopPid(pid);
     return verdict(exit === "0" && windows === "0" && started.length === 1, `flags ${JSON.stringify(flags)}, installer exit ${exit}, polls with a window ${windows}, shells started ${JSON.stringify(started)}, ${shown(ran)}`);
   });
+  await listedCase(target);
+  await connectedUpdateCase(target, setup);
+  await failedUpdateCase(target, setup, "a file that nobody may rename", () => readersOf(target.stdio, "Read"));
+  await failedUpdateCase(target, setup, "a new file that nobody may write", () => writeBlocker(newFile(target, target.stdio)));
+  await failedUpdateCase(target, setup, "a new file that cannot reach the disk", () => holderOnceThere(newFile(target, target.addon), "Read,Delete"));
+  await failedUpdateCase(target, setup, "a text that nobody may write", () => readersOf(path.join(path.dirname(target.shell), "guides", "local.txt"), "Read"));
+  const interrupted = await interruptedUpdateCase(target, setup, "after its first move", 1, () => readersOf(target.engine, "ReadWrite"));
+  await interruptedUpdateCase(target, setup, "before the new engine is in its place", 7, () => holderOnceThere(newFile(target, target.engine), "ReadWrite"));
+  await finishedUpdateCase(target, setup, interrupted, "logon");
+  await finishedUpdateCase(target, setup, interrupted, "failing setup");
+  await heldPutBackCase(target, setup);
+  await loadedUpdateCase(target, setup, interrupted);
+  await oldFileRemovalCase(target);
 };
 
 await script(async () => {
