@@ -234,8 +234,12 @@ describe("a changing action", () => {
           const skipped = browser.publish([{ method: "Network.requestWillBeSent", sessionId, skipped: true }]);
           browser.during.onSend = skipped;
           const clicked = yield* act(changing.click(own));
-          browser.during.before = (method) => (method === "Runtime.evaluate" ? skipped : Effect.void);
+          const once = Effect.sync(() => {
+            browser.during.before = (method) => (method === "Runtime.evaluate" ? Effect.andThen(Effect.sync(() => void (browser.during.before = () => Effect.void)), skipped) : Effect.void);
+          });
+          yield* once;
           const looked = yield* act(snapshot);
+          yield* once;
           const since = yield* Clock.currentTimeMillis;
           const waited = yield* act({ action: "wait", upTo: 20_000 });
           const isWhole = (yield* Clock.currentTimeMillis) - since >= 20_000;

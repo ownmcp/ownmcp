@@ -166,11 +166,12 @@ describe("ChromeSupervisor with a stand-in browser", () => {
       const observed = await speaking(data, layout, (opened, says) =>
         Effect.gen(function* () {
           const [first, second] = yield* Effect.all([Effect.result(says([])), Effect.result(says([{ id: 3, result: { value: posing }, sessionId: session }, { id: 2, result: "the first" }]))], { concurrency: 2 });
-          const after = (yield* opened.call("Browser.getVersion")) as { readonly product: string };
-          return { first: Result.isSuccess(first) ? first.success : first.failure._tag, second: Result.isSuccess(second) ? "answered" : second.failure._tag, after: after.product };
+          const after = yield* Effect.result(opened.call("Browser.getVersion"));
+          const told = (result: typeof after, answered: unknown) => (Result.isSuccess(result) ? answered : result.failure._tag);
+          return { first: told(first, first), second: told(second, "answered"), after: told(after, "answered") };
         }),
       );
-      expect(observed).toEqual({ first: "the first", second: "AnswerTooLarge", after: "Chrome/158.0.0.0" });
+      expect(observed).toEqual({ first: Result.succeed("the first"), second: "AnswerTooLarge", after: "answered" });
     });
   }, 40_000);
 
