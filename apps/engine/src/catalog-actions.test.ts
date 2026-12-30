@@ -11,6 +11,7 @@ import { type Client, connected } from "../test/actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
 import { Installed, type Known, toolsOf } from "./accounts.ts";
+import { recipeProvider } from "./offered.ts";
 import { layerActionsFor } from "./actions.ts";
 import { showIntegrationActions } from "./catalog-actions.ts";
 import { runTool } from "./catalog-projection.ts";
@@ -60,7 +61,7 @@ const installed = (known: ReadonlyArray<Known>, recipes: Readonly<Record<string,
   Layer.succeed(Installed)({
     known: Effect.succeed(known),
     ever: Effect.succeed(known),
-    integrationOf: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ recipe, logo })),
+    integrationOf: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => recipeProvider(integration, recipe, logo)),
     formerly: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ name: recipe.document.name, tools: toolsOf(integration, recipe) })),
     usable: () => [], withoutAccounts: () => [],
   });

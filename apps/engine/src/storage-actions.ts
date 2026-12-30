@@ -71,7 +71,7 @@ const usedLimits = Effect.gen(function* () {
   const accounts = yield* Effect.orElseSucceed(known, () => []);
   const now = yield* Clock.currentTimeMillis;
   return accounts.flatMap(({ account, integration }) =>
-    Option.match(integrationOf(integration), { onNone: () => [], onSome: ({ recipe }) => usedUpByRenewal(recipe.document.limits, now).map((limit) => ({ account, integration, ...limit })) }),
+    Option.match(integrationOf(integration), { onNone: () => [], onSome: ({ limits }) => usedUpByRenewal(limits, now).map((limit) => ({ account, integration, ...limit })) }),
   );
 });
 

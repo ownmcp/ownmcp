@@ -1,6 +1,5 @@
 import { actionCommands } from "@ownmcp.dev/actions/cli";
 import { InstallationId, ProfileId } from "@ownmcp.dev/contracts/profile";
-import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { actions, nouns } from "@ownmcp.dev/actions/registry";
 import { reasonOf, traceOf } from "@ownmcp.dev/core/log";
 import path from "node:path";
@@ -43,6 +42,7 @@ import { SessionTransport, writeGrace } from "./session.ts";
 import { type FenceStore, layerPlatform } from "./platform.ts";
 import { layerProfiles } from "./profiles.ts";
 import { layerNeeds } from "./need.ts";
+import type { Provider } from "./offered.ts";
 import { layerSavedAccounts } from "./saved-accounts.ts";
 import { layerSettings } from "./settings.ts";
 import { layerRecipeChanges, type RecipeFollower } from "./recipe-changes.ts";
@@ -127,7 +127,7 @@ const registered = (data: string, recipes?: RecipeSource): Enrolment =>
 const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
     const held = yield* toolbox;
-    const added = new Map<string, CompiledRecipe>();
+    const added = new Map<string, Provider>();
     const reported = new Map<string, string>();
     const addNew = Effect.gen(function* () {
       const { tools, refused, refusedViews } = yield* platformDefinitions;
@@ -143,10 +143,10 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
       }
       const served = new Set(tools.map(({ definition }) => definition.name));
       const removed = [...added.keys()].filter((name) => !served.has(name));
-      const fresh = tools.filter(({ recipe, definition }) => added.get(definition.name) !== recipe);
+      const fresh = tools.filter(({ provider, definition }) => added.get(definition.name) !== provider);
       if (removed.length === 0 && fresh.length === 0) return;
       for (const name of removed) added.delete(name);
-      for (const { recipe, definition } of fresh) added.set(definition.name, recipe);
+      for (const { provider, definition } of fresh) added.set(definition.name, provider);
       yield* held.change({ added: yield* Effect.forEach(fresh, ({ definition }) => platformToolOf(definition)), removed });
     });
     yield* addNew;
