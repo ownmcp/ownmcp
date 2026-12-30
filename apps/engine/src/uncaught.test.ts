@@ -8,7 +8,7 @@ import { lines, readyEndpoint } from "../test/engine-lines.ts";
 import { grantOver, integration, mcpAt, seedAccounts, servesFrom, testEndpoint } from "../test/platform-engine.ts";
 import { invalidParameter } from "../test/pipe-failure.ts";
 import { forget, hear } from "../test/process-errors.ts";
-import { type Break, runningAfter, type Setup } from "../test/uncaught-engine.ts";
+import { type Break, refusedDuringWrite, runningAfter, type Setup } from "../test/uncaught-engine.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { stopWithin } from "./engine.ts";
 import { connect } from "./transport.ts";
@@ -94,15 +94,13 @@ test.each([
   ["an exception", "exception"],
   ["a rejection", "rejection"],
 ] as const)("%s that nothing caught lets a running write end, takes no new connection, and ends the engine with exit code 1", async (_, how) => {
-  const { place, engine, broken, sent } = await serving({ writeMs: 2_000 });
+  const { place, engine, broken, sent } = await serving({ writeMs: 2_000, writesUntilRefused: true });
   const write = sent();
   await broken(how, [100]);
-  await Bun.sleep(600);
-  const during = { running: engine.child.exitCode === null, reached: await reached(place.target) };
   const answer = (await write).result?.["structuredContent"];
   const { code, lines } = await engine.ended();
-  expect({ during, answer, code, logged: linesWith(lines, "An error that nothing caught: RangeError at "), stopped: linesWith(lines, "stopping on an error that nothing caught") }).toEqual({
-    during: { running: true, reached: false },
+  expect({ refused: linesWith(lines, refusedDuringWrite), answer, code, logged: linesWith(lines, "An error that nothing caught: RangeError at "), stopped: linesWith(lines, "stopping on an error that nothing caught") }).toEqual({
+    refused: 1,
     answer: { id: "c-1-m2" },
     code: 1,
     logged: 1,
@@ -149,7 +147,6 @@ test("an error that nothing caught during the start ends the engine with exit co
 test.skipIf(process.platform === "win32")("an error of the listening socket after the start is logged, and the engine takes the next connection and stops normally", async () => {
   const { place, engine, broken } = await serving({});
   await broken("socket", [0]);
-  await Bun.sleep(500);
   const next = (await reached(place.target)) ? await answered(place.target) : "refused";
   await engine.child.stdin.end();
   const { code, lines } = await engine.ended();
