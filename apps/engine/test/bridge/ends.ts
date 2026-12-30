@@ -6,7 +6,7 @@ import { Admitted, type Journal } from "@ownmcp.dev/core/journal";
 import { type Dispatcher, makeSession, type Session, type SessionBound, settingsOf, type WriteOperation } from "@ownmcp.dev/core/kernel";
 import { DateTime, Deferred, Duration, Effect, Schema, Stream } from "effect";
 import { makeSession as makeRecipeSession, type WriteBinding } from "../../../../packages/core/dispatcher.ts";
-import { fencedBy, grantedFor, limitsOf, always, session, writeBinding } from "../../../../packages/core/test/dispatch.ts";
+import { fencedBy, grantedFor, limitsOf, always, send, session, writeBinding } from "../../../../packages/core/test/dispatch.ts";
 import { start } from "../../../../packages/core/test/journal-store.ts";
 import { makeOrigin, ok } from "../../../../packages/core/test/origin.ts";
 import type { Enrolled } from "../../src/accounts.ts";
@@ -187,7 +187,7 @@ const recipe: Written = {
       ...writeBinding,
       task: { ...task, write: { ...task.write, decode: (reply, given) => (reply.status === 403 ? Effect.fail(new Rejected({ operation: "message.send", error: "RequestDenied" })) : task.write.decode(reply, given)) } },
     };
-    return Effect.map(makeRecipeSession(journal, settings, bound), (dispatcherOf) => dispatcherOf({ message_send: binding })).pipe(Effect.provideService(ExecutorLease, fixedLease({ ...executor, write })));
+    return Effect.map(makeRecipeSession(journal, settings, bound), (dispatcherOf) => dispatcherOf<typeof send>({ message_send: binding })).pipe(Effect.provideService(ExecutorLease, fixedLease({ ...executor, write })));
   },
 };
 
