@@ -1,12 +1,13 @@
 use ownmcp_control::generated::{
     AccountInNeed, AccountsNeedCause, AccountsNeedParams, AccountsNeedResult, AssistantArrivedCause, AssistantArrivedParams, AssistantArrivedResult,
-    AutostartSetCause, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowParams, AutostartShowResult, FolderOpenCause, FolderOpenParams,
-    FolderOpenResult, FolderOpenResultResult,
+    AutostartSetCause, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowParams, AutostartShowResult, EngineBusyCause, EngineBusyParams,
+    EngineBusyResult, FolderOpenCause, FolderOpenParams, FolderOpenResult, FolderOpenResultResult,
 };
 use ownmcp_control::generated::{
     RegistryRefreshCause, RegistryRefreshParams, RegistryRefreshResult, RegistryShowCause, RegistryShowParams, RegistryShowResult, RegistryState,
+    UpdatesSetCause, UpdatesSetParams, UpdatesSetResult, UpdatesShowCause, UpdatesShowParams, UpdatesShowResult,
 };
-use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry};
+use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry, UpdateSetting, Work};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -29,6 +30,8 @@ struct Entry {
     folder: Option<FolderOpenResultResult>,
     folders: RefCell<Vec<String>>,
     waiting: RefCell<Vec<FolderAnswer>>,
+    work: RefCell<Vec<bool>>,
+    updates: RefCell<Vec<bool>>,
 }
 
 type FolderAnswer = Box<dyn FnOnce(FolderOpenResultResult) + Send>;
@@ -96,6 +99,26 @@ impl Folders for Entry {
     }
 }
 
+impl UpdateSetting for Entry {
+    fn updates(&self) -> bool {
+        self.updates.borrow().last().copied().unwrap_or_else(|| self.enabled.get())
+    }
+
+    fn set_updates(&self, enabled: bool) -> Result<(), String> {
+        if let Some(reason) = &self.refusal {
+            return Err(reason.clone());
+        }
+        self.updates.borrow_mut().push(enabled);
+        Ok(())
+    }
+}
+
+impl Work for Entry {
+    fn busy(&self, busy: bool) {
+        self.work.borrow_mut().push(busy);
+    }
+}
+
 impl Entry {
     fn dispatches(&self) -> usize {
         self.reads.get()
@@ -105,6 +128,8 @@ impl Entry {
             + self.needs.borrow().len()
             + self.arrivals.borrow().len()
             + self.folders.borrow().len()
+            + self.work.borrow().len()
+            + self.updates.borrow().len()
     }
 }
 
@@ -207,7 +232,9 @@ fn the_shell_dispatches_exactly_the_parameters_that_its_draft_7_roots_admit() {
                 entry.refreshes.get(),
                 entry.needs.borrow().clone(),
                 entry.arrivals.borrow().clone(),
-                entry.folders.borrow().clone()
+                entry.folders.borrow().clone(),
+                entry.updates.borrow().iter().map(|enabled| json!({ "enabled": enabled })).collect::<Vec<_>>(),
+                entry.work.borrow().iter().map(|busy| json!({ "busy": busy })).collect::<Vec<_>>()
             ),
             (
                 admitted(&["autostart.show", "autostart.set"]),
@@ -216,7 +243,9 @@ fn the_shell_dispatches_exactly_the_parameters_that_its_draft_7_roots_admit() {
                 admitted(&["registry.refresh"]),
                 vec![case.params.clone(); admitted(&["accounts.need"])],
                 vec![case.params.clone(); admitted(&["assistant.arrived"])],
-                vec![case.params["folder"].as_str().unwrap_or_default().to_owned(); admitted(&["folder.open"])]
+                vec![case.params["folder"].as_str().unwrap_or_default().to_owned(); admitted(&["folder.open"])],
+                vec![case.params.clone(); admitted(&["updates.set"])],
+                vec![case.params.clone(); admitted(&["engine.busy"])]
             ),
             "{} {}",
             case.method,
@@ -425,6 +454,20 @@ fn the_generated_module_reports_where_its_raw_decode_differs_from_the_draft_7_ro
         differs::<FolderOpenParams>("FolderOpenParams", inputs(&admission, folder)),
         differs::<FolderOpenResult>("FolderOpenResult", results(&replies, folder).chain(each(&malformed.result, false))),
         differs::<FolderOpenCause>("FolderOpenCause", each(&malformed.cause, false).chain(each(&accepted.cause, true))),
+        differs::<UpdatesShowParams>("UpdatesShowParams", inputs(&admission, "updates.show")),
+        differs::<UpdatesSetParams>("UpdatesSetParams", inputs(&admission, "updates.set")),
+        differs::<UpdatesShowResult>("UpdatesShowResult", results(&replies, "updates.show").chain(each(&malformed.result, false))),
+        differs::<UpdatesSetResult>("UpdatesSetResult", results(&replies, "updates.set").chain(each(&malformed.result, false))),
+        differs::<UpdatesShowCause>("UpdatesShowCause", each(&malformed.cause, false).chain(each(&accepted.cause, true))),
+        differs::<UpdatesSetCause>(
+            "UpdatesSetCause",
+            causes(&replies, "updates.set")
+                .chain(each(&malformed.cause, false))
+                .chain(each(&accepted.cause, true)),
+        ),
+        differs::<EngineBusyParams>("EngineBusyParams", inputs(&admission, "engine.busy")),
+        differs::<EngineBusyResult>("EngineBusyResult", results(&replies, "engine.busy").chain(each(&malformed.result, false))),
+        differs::<EngineBusyCause>("EngineBusyCause", each(&malformed.cause, false).chain(each(&accepted.cause, true))),
     ]
     .concat();
     let mut diagnostic = std::io::stderr().lock();

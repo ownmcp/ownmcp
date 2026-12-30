@@ -9,8 +9,7 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 
 const SETTINGS: &str = "ownmcp://settings";
-const FIRST_LOOK: Duration = Duration::from_mins(1);
-const BETWEEN_LOOKS: Duration = Duration::from_mins(10);
+const BETWEEN_LOOKS: Duration = Duration::from_mins(1);
 const HOUR: u64 = 3_600_000;
 const DAY: u64 = 24 * HOUR;
 const AFTER_CUTS: [u64; 3] = [HOUR, 4 * HOUR, DAY];
@@ -64,6 +63,7 @@ struct Keeper {
     row: Row,
     next: u64,
     cuts: usize,
+    unreached: Option<u64>,
 }
 
 fn resting(waiting: Option<Waiting>) -> Row {
@@ -89,6 +89,7 @@ impl Keeper {
             row,
             next: now,
             cuts: 0,
+            unreached: None,
         }
     }
 
@@ -136,13 +137,24 @@ impl Keeper {
 
     fn applied(&mut self, version: String, applied: Applied) -> bool {
         self.row = match applied {
-            Applied::HandedOff => return false,
+            Applied::HandedOff | Applied::Busy => return false,
             Applied::Deferred => Row::Ready { version, unreached: true },
             Applied::Unavailable => Row::ByHand { version },
             Applied::StopRefused | Applied::ApplyFailed => Row::NotInstalled { version },
             Applied::NoCandidate | Applied::Damaged | Applied::Withdrawn | Applied::Changed | Applied::Untrusted => Row::None,
         };
         self.row == Row::None
+    }
+
+    fn version(&self) -> Option<String> {
+        match &self.row {
+            Row::Ready { version, .. } | Row::NotInstalled { version } => Some(version.clone()),
+            _ => None,
+        }
+    }
+
+    fn may_reach(&self, now: u64) -> bool {
+        self.unreached.is_none_or(|at| now.abs_diff(at) >= HOUR)
     }
 
     fn notice(&mut self, now: u64) -> Option<Notice> {
@@ -309,10 +321,10 @@ impl<S: Stop, A: Apply, T: Trust> Updating<S, A, T> {
     }
 
     pub async fn keep_looking(&self) {
-        tokio::time::sleep(FIRST_LOOK).await;
         loop {
-            self.look().await;
             tokio::time::sleep(BETWEEN_LOOKS).await;
+            self.look().await;
+            self.install_when_idle().await;
         }
     }
 
@@ -333,10 +345,7 @@ impl<S: Stop, A: Apply, T: Trust> Updating<S, A, T> {
     async fn attempt(&self) {
         self.change(|_, _| ());
         let _turn = self.turn.lock().await;
-        let version = self.change(|keeper, _| match &keeper.row {
-            Row::Ready { version, .. } | Row::NotInstalled { version } => Some(version.clone()),
-            _ => None,
-        });
+        let version = self.change(|keeper, _| keeper.version());
         let Some(version) = version else {
             self.wanted.store(false, Ordering::SeqCst);
             return;
@@ -344,6 +353,26 @@ impl<S: Stop, A: Apply, T: Trust> Updating<S, A, T> {
         let applied = self.updates.apply(Cause::Person).await;
         self.wanted.store(applied == Applied::HandedOff, Ordering::SeqCst);
         if self.change(|keeper, _| keeper.applied(version, applied)) {
+            self.check().await;
+        }
+    }
+
+    pub async fn install_when_idle(&self) {
+        let _turn = self.turn.lock().await;
+        let version = self.change(|keeper, now| keeper.version().filter(|_| keeper.may_reach(now)));
+        let Some(version) = version.filter(|_| self.updates.may_restart() && self.updates.starts_by_itself()) else {
+            return;
+        };
+        let applied = self.updates.apply(Cause::Idle).await;
+        eprintln!("update while idle {applied:?}");
+        let again = self.change(|keeper, now| {
+            if applied == Applied::Deferred {
+                keeper.unreached = Some(now);
+                return false;
+            }
+            keeper.applied(version, applied)
+        });
+        if again {
             self.check().await;
         }
     }
@@ -364,10 +393,10 @@ impl<S: Stop, A: Apply, T: Trust> Updating<S, A, T> {
 mod tests {
     use super::{DAY, Diary, HOUR, Keeper, Row, Updating};
     use crate::comeback::Comeback;
-    use crate::update::tests::{Engine, Mirror, Native, OFFER, Reply, Rig, gated, rig};
+    use crate::update::tests::{Engine, Mirror, Native, OFFER, Reply, Rig, attempted, gated, rig};
     use crate::update::{Applied, Checked, Host, Phase, Waiting};
     use std::collections::HashMap;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tauri::ipc::{Channel, InvokeResponseBody};
@@ -507,6 +536,73 @@ mod tests {
                     vec![r#"{"kind":"ready","unreached":false,"version":"0.1.1"}"#.to_owned()]
                 )
             );
+        });
+    }
+
+    #[test]
+    fn a_ready_version_installs_only_while_idle_and_asks_again_after_an_hour_without_internet() {
+        tauri::async_runtime::block_on(async {
+            let idle = Arc::new(AtomicBool::new(false));
+            let engine = Engine::idling(idle.clone());
+            let failing = Native {
+                fail: true,
+                ..Native::default()
+            };
+            let app = app(Host::Nsis, engine, failing).await;
+            app.updating.look().await;
+            taken(&app.rows);
+            app.updating.install_when_idle().await;
+            idle.store(true, Ordering::SeqCst);
+            app.rig.feed.set(Reply::Unavailable);
+            app.updating.install_when_idle().await;
+            app.rig.feed.set(OFFER);
+            app.updating.install_when_idle().await;
+            let unreached = taken(&app.rows);
+            app.rig.hours.fetch_add(1, Ordering::SeqCst);
+            app.updating.install_when_idle().await;
+            assert_eq!(
+                (unreached, taken(&app.rows)),
+                (Vec::new(), vec![r#"{"kind":"notInstalled","version":"0.1.1"}"#.to_owned()])
+            );
+        });
+    }
+
+    #[test]
+    fn a_busy_engine_puts_no_restart_off() {
+        tauri::async_runtime::block_on(async {
+            let idle = Arc::new(AtomicBool::new(false));
+            let failing = Native {
+                fail: true,
+                ..Native::default()
+            };
+            let app = app(Host::Nsis, Engine::idling(idle.clone()), failing).await;
+            app.updating.look().await;
+            taken(&app.rows);
+            app.rig.feed.set(Reply::Unavailable);
+            app.updating.install_when_idle().await;
+            app.rig.feed.set(OFFER);
+            idle.store(true, Ordering::SeqCst);
+            app.updating.install_when_idle().await;
+            assert_eq!(taken(&app.rows), [r#"{"kind":"notInstalled","version":"0.1.1"}"#]);
+        });
+    }
+
+    #[test]
+    fn an_install_that_fails_while_idle_gets_a_second_attempt_a_day_later_and_no_third() {
+        tauri::async_runtime::block_on(async {
+            let failing = Native {
+                fail: true,
+                ..Native::default()
+            };
+            let app = app(Host::Nsis, Engine::idling(Arc::new(AtomicBool::new(true))), failing).await;
+            app.updating.look().await;
+            let mut attempts = Vec::new();
+            for hours in [0, 23, 1, 24, 24] {
+                app.rig.hours.fetch_add(hours, Ordering::SeqCst);
+                app.updating.install_when_idle().await;
+                attempts.push(attempted(&app.rig.dir));
+            }
+            assert_eq!(attempts, [1, 1, 2, 2, 2]);
         });
     }
 

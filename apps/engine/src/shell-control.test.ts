@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import path from "node:path";
-import type { AutostartAttempt, AutostartOutcome } from "@ownmcp.dev/contracts/device-activity";
+import type { SettingAttempt, SettingOutcome } from "@ownmcp.dev/contracts/device-activity";
 import { Clock, Effect, Exit, Result, Scope } from "effect";
 import { heldClock } from "../test/connect-engine.ts";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
@@ -97,9 +97,15 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
       failedWrite ??= error;
     }
   };
+  let updates = true;
   const answer = async (request: Request) => {
     if (request.method === "@effect/rpc/Ping") return reply({ jsonrpc: "2.0", method: "@effect/rpc/Pong" });
     if (request.method.startsWith("registry.")) return reply({ jsonrpc: "2.0", id: request.id, result: { line: 1, running: false, failure: "offline" } });
+    if (request.method === "updates.show") return reply({ jsonrpc: "2.0", id: request.id, result: { enabled: updates } });
+    if (request.method === "updates.set" && shell.onSet === "apply") {
+      updates = (request.params as { readonly enabled: boolean }).enabled;
+      return reply({ jsonrpc: "2.0", id: request.id, result: { enabled: updates } });
+    }
     if (request.method === "accounts.need") {
       needs.push(request.params);
       return reply(shell.onNeed?.(request.id) ?? { jsonrpc: "2.0", id: request.id, result: { held: 0 } });
@@ -176,20 +182,20 @@ describe("the Start at login setting of a supervised engine", () => {
     const written = await within(Effect.runPromise(shell.client["settings set"]({ autostart: true })));
     shell.change({ enabled: false, onSet: "apply" });
     const read = await within(Effect.runPromise(shell.client["settings show"]({})));
-    expect({ written, read, received: shell.received, shown: shell.shown }).toEqual({ written: { autostart: true }, read: { autostart: false }, received: ["autostart.set", "autostart.show"], shown: [{}] });
+    expect({ written, read, received: shell.received, shown: shell.shown }).toEqual({ written: { autostart: true, updates: true }, read: { autostart: false, updates: true }, received: ["autostart.set", "autostart.show"], shown: [{}] });
   });
 
   test("answers a refused write with SettingRefused, and the next read finds the setting unchanged", async () => {
     const shell = await desktopShell({ enabled: false, onSet: "refuse" });
     const refused = await within(Effect.runPromise(Effect.flip(shell.client["settings set"]({ autostart: true }))));
     const read = await within(Effect.runPromise(shell.client["settings show"]({})));
-    expect({ refused, read }).toEqual({ refused: { _tag: "SettingRefused", setting: "autostart" }, read: { autostart: false } });
+    expect({ refused, read }).toEqual({ refused: { _tag: "SettingRefused", setting: "autostart" }, read: { autostart: false, updates: true } });
   });
 
   test("matches replies that arrive in reverse order to their calls by id", async () => {
     const shell = await desktopShell({ enabled: false, onSet: "reverse" });
     const answers = await within(Effect.runPromise(Effect.all([shell.client["settings show"]({}), shell.client["settings set"]({ autostart: true })], { concurrency: 2 })));
-    expect({ answers, received: [...shell.received].sort() }).toEqual({ answers: [{ autostart: false }, { autostart: true }], received: ["autostart.set", "autostart.show"] });
+    expect({ answers, received: [...shell.received].sort() }).toEqual({ answers: [{ autostart: false, updates: true }, { autostart: true, updates: true }], received: ["autostart.set", "autostart.show"] });
   });
 
   test("answers a write whose reply the shell's exit lost with OutcomeUnknown", async () => {
@@ -198,14 +204,14 @@ describe("the Start at login setting of a supervised engine", () => {
     const exit = await within(shell.exited);
     const next = await desktopShell({ enabled: shell.setting(), onSet: "apply" });
     const read = await within(Effect.runPromise(next.client["settings show"]({})));
-    expect({ lost, exit, read, received: [...shell.received, ...next.received] }).toEqual({ lost: { _tag: "OutcomeUnknown" }, exit: 0, read: { autostart: true }, received: ["autostart.set", "autostart.show"] });
+    expect({ lost, exit, read, received: [...shell.received, ...next.received] }).toEqual({ lost: { _tag: "OutcomeUnknown" }, exit: 0, read: { autostart: true, updates: true }, received: ["autostart.set", "autostart.show"] });
   });
 
   test("answers a write that the system took and the shell could not read back with OutcomeUnknown, and the next read asks the system", async () => {
     const shell = await desktopShell({ enabled: false, onSet: "unverified" });
     const unknown = await within(Effect.runPromise(Effect.flip(shell.client["settings set"]({ autostart: true }))));
     const read = await within(Effect.runPromise(shell.client["settings show"]({})));
-    expect({ unknown, read, received: shell.received }).toEqual({ unknown: { _tag: "OutcomeUnknown" }, read: { autostart: true }, received: ["autostart.set", "autostart.show"] });
+    expect({ unknown, read, received: shell.received }).toEqual({ unknown: { _tag: "OutcomeUnknown" }, read: { autostart: true, updates: true }, received: ["autostart.set", "autostart.show"] });
   });
 
   test("answers a read or a write whose reply lies outside the result and cause schemas with OutcomeUnknown", async () => {
@@ -224,13 +230,35 @@ describe("the Start at login setting of a supervised engine", () => {
   });
 });
 
+describe("the setting for updates", () => {
+  test("changes alone, names itself in a refusal and in the record, and a change that names no setting is refused", async () => {
+    const shell = await desktopShell({ enabled: false, onSet: "apply" }, ownData());
+    const change = (settings: { readonly updates?: boolean }) => within(Effect.runPromise(Effect.result(shell.client["settings set"](settings))));
+    const off = await change({ updates: false });
+    shell.change({ enabled: false, onSet: "refuse" });
+    const refused = await change({ updates: true });
+    const unnamed = await change({});
+    const read = await within(Effect.runPromise(shell.client["settings show"]({})));
+    expect({ off, refused, unnamed: Result.isFailure(unnamed) && unnamed.failure._tag, read, attempts: (await attemptsOf(shell.client)).map((attempt) => [attempt.action, "target" in attempt && attempt.target, "outcome" in attempt && attempt.outcome.kind]) }).toEqual({
+      off: Result.succeed({ autostart: false, updates: false }),
+      refused: Result.fail({ _tag: "SettingRefused", setting: "updates" }),
+      unnamed: "InputInvalid",
+      read: { autostart: false, updates: false },
+      attempts: [
+        ["settings set", "updates", "refused"],
+        ["settings set", "updates", "observed"],
+      ],
+    });
+  });
+});
+
 type Client = Effect.Success<ReturnType<typeof connectRpc>>;
 
 const attemptsOf = async (client: Client) => (await within(Effect.runPromise(client["activity device"]({})))).attempts.map(({ id: _id, at: _at, ...attempt }) => attempt);
 
 const set = (client: Client, autostart: boolean) => within(Effect.runPromise(Effect.result(client["settings set"]({ autostart }))));
 
-const autostartTo = (wanted: boolean, outcome: AutostartOutcome): Omit<AutostartAttempt, "id" | "at"> => ({ by: { kind: "owner", face: null }, action: "settings set", target: "autostart", wanted, outcome });
+const autostartTo = (wanted: boolean, outcome: SettingOutcome): Omit<SettingAttempt, "id" | "at"> => ({ by: { kind: "owner", face: null }, action: "settings set", target: "autostart", wanted, outcome });
 
 describe("the attempts to change Start at login, on an installation without an account", () => {
   test("each hold the wanted value and the outcome: the value read back, refused, or unknown", async () => {

@@ -45,7 +45,7 @@ const testEndpoint = async (): Promise<Endpoint> => {
 };
 
 const engine = Effect.gen(function* () {
-  const settings = yield* Ref.make({ autostart: false });
+  const settings = yield* Ref.make({ autostart: false, updates: true });
   const writes = yield* Ref.make(0);
   const writing = yield* Deferred.make<void>();
   const release = yield* Deferred.make<void>();
@@ -62,7 +62,7 @@ const engine = Effect.gen(function* () {
       Ref.update(writes, (count) => count + 1).pipe(
         Effect.andThen(Deferred.succeed(writing, undefined)),
         Effect.andThen(Deferred.await(release)),
-        Effect.andThen(Ref.setAndGet(settings, input)),
+        Effect.andThen(Ref.updateAndGet(settings, (held) => ({ ...held, ...input }))),
       ),
     "client list": () => Effect.succeed({ profiles: [], registrations: [] }),
     "client group": ({ id = "default", desktopControl }) => Effect.succeed({ id, desktopControl }),
@@ -272,7 +272,7 @@ describe("the engine endpoint", () => {
     expect({ exit: reply.exit._tag, writes: await Effect.runPromise(held.writes), settings: await within(run(client["settings show"]({}))) }).toEqual({
       exit: "Failure",
       writes: 0,
-      settings: { autostart: false },
+      settings: { autostart: false, updates: true },
     });
   });
 
@@ -300,7 +300,7 @@ describe("the engine endpoint", () => {
     await Effect.runPromise(held.release);
     const next = await within(run(connectRpc(target)));
     const settings = await within(run(next["settings show"]({})));
-    expect({ lost, writes: await Effect.runPromise(held.writes), settings }).toEqual({ lost: { _tag: "OutcomeUnknown" }, writes: 1, settings: { autostart: true } });
+    expect({ lost, writes: await Effect.runPromise(held.writes), settings }).toEqual({ lost: { _tag: "OutcomeUnknown" }, writes: 1, settings: { autostart: true, updates: true } });
   });
 
   test("applies a write whose caller stopped whole, and the next read finds it applied", async () => {
@@ -312,7 +312,7 @@ describe("the engine endpoint", () => {
     await within(run(client["status show"]({})));
     await Effect.runPromise(held.release);
     const reader = await within(run(connectRpc(target)));
-    expect(await within(run(reader["settings show"]({})))).toEqual({ autostart: true });
+    expect(await within(run(reader["settings show"]({})))).toEqual({ autostart: true, updates: true });
   });
 
   test("returns an interruption to a caller that stops its write while the handler runs, before the handler ends", async () => {
@@ -325,7 +325,7 @@ describe("the engine endpoint", () => {
     await Effect.runPromise(held.release);
     expect({ interrupted: Exit.isFailure(stopped) && Cause.hasInterruptsOnly(stopped.cause), settingsWhileHeld, writes: await Effect.runPromise(held.writes) }).toEqual({
       interrupted: true,
-      settingsWhileHeld: { autostart: false },
+      settingsWhileHeld: { autostart: false, updates: true },
       writes: 1,
     });
   });
@@ -455,8 +455,8 @@ describe("a daemon that gets a stop signal while a write runs", () => {
       stopped: "Success",
       after: 1_000,
       writes: 1,
-      settings: { autostart: true },
-      replies: [{ _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: { autostart: true } } }],
+      settings: { autostart: true, updates: true },
+      replies: [{ _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: { autostart: true, updates: true } } }],
       logs: [],
     });
   });
@@ -624,7 +624,7 @@ const cutAtReply = (keepLineFeed: boolean) => (duplex: Duplex): Duplex => {
 describe("a reply of the local RPC that the connection cuts after the write ran", () => {
   test.each([
     ["before its line feed", false, { _tag: "OutcomeUnknown" }],
-    ["after its line feed", true, { autostart: true }],
+    ["after its line feed", true, { autostart: true, updates: true }],
   ])("settles the caller %s with the outcome it can know, and the handler ran once", async (_, keepLineFeed, outcome) => {
     const { target, held, run } = await running(cutAtReply(keepLineFeed));
     await Effect.runPromise(held.release);

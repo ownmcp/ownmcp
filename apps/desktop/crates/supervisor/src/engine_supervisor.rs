@@ -732,7 +732,7 @@ impl Worker {
 mod tests {
     use super::{Msg, deliver};
     use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, FolderOpenResultResult, RegistryState};
-    use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry};
+    use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry, UpdateSetting, Work};
     use std::sync::mpsc::{self, TryRecvError};
     use std::time::Duration;
 
@@ -761,6 +761,20 @@ mod tests {
 
     impl Needs for Off {
         fn need(&self, _: Vec<AccountInNeed>, _: bool) {}
+    }
+
+    impl UpdateSetting for Off {
+        fn updates(&self) -> bool {
+            true
+        }
+
+        fn set_updates(&self, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    impl Work for Off {
+        fn busy(&self, _: bool) {}
     }
 
     impl Arrivals for Off {

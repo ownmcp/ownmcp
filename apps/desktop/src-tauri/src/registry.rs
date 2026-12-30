@@ -341,7 +341,7 @@ mod tests {
     use aws_lc_rs::digest::{SHA256, digest as hashed};
     use aws_lc_rs::signature::Ed25519KeyPair;
     use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, FolderOpenResultResult, RegistryState};
-    use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry};
+    use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry, UpdateSetting, Work};
     use ownmcp_supervisor::{Engine, Phase, Supervisor, Timing};
     use ownmcp_trust::Store;
     use serde::de::DeserializeOwned;
@@ -526,6 +526,20 @@ mod tests {
 
     impl Needs for Desktop {
         fn need(&self, _: Vec<AccountInNeed>, _: bool) {}
+    }
+
+    impl UpdateSetting for Desktop {
+        fn updates(&self) -> bool {
+            true
+        }
+
+        fn set_updates(&self, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    impl Work for Desktop {
+        fn busy(&self, _: bool) {}
     }
 
     impl Arrivals for Desktop {

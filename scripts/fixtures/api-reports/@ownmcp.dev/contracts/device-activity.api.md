@@ -82,50 +82,6 @@ export const AttemptedBy: Schema.Union<readonly [Schema.Struct<{
 export type AttemptedBy = typeof AttemptedBy.Type;
 
 // @public (undocumented)
-export const AutostartAttempt: Schema.Struct<{
-    readonly action: Schema.Literal<"settings set">;
-    readonly target: Schema.Union<readonly [Schema.Literal<"autostart">, Schema.brand<Schema.String, "Unlisted">]>;
-    readonly wanted: Schema.Boolean;
-    readonly outcome: Schema.Union<readonly [Schema.Struct<{
-        readonly kind: Schema.Literal<"observed">;
-        readonly value: Schema.Boolean;
-    }>, Schema.Struct<{
-        readonly kind: Schema.Literal<"refused">;
-    }>, Schema.Struct<{
-        readonly kind: Schema.Literal<"unknown">;
-    }>]>;
-    readonly id: Schema.String;
-    readonly at: Schema.DateTimeUtcFromString;
-    readonly by: Schema.Union<readonly [Schema.Struct<{
-        readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
-    }>, Schema.Struct<{
-        readonly kind: Schema.Literal<"assistant">;
-        readonly profile: Schema.String;
-    }>, Schema.Struct<{
-        readonly issuer: Schema.String;
-        readonly clientId: Schema.String;
-        readonly kind: Schema.Literal<"registration">;
-    }>]>;
-}>;
-
-// @public (undocumented)
-export type AutostartAttempt = typeof AutostartAttempt.Type;
-
-// @public (undocumented)
-export const AutostartOutcome: Schema.Union<readonly [Schema.Struct<{
-    readonly kind: Schema.Literal<"observed">;
-    readonly value: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"refused">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"unknown">;
-}>]>;
-
-// @public (undocumented)
-export type AutostartOutcome = typeof AutostartOutcome.Type;
-
-// @public (undocumented)
 export const CaptureDeletionAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"capture delete">;
     readonly target: Schema.NullOr<Schema.String>;
@@ -219,7 +175,7 @@ export const DeletionAttempt: Schema.Struct<{
 // @public (undocumented)
 export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly action: Schema.Literal<"settings set">;
-    readonly target: Schema.Union<readonly [Schema.Literal<"autostart">, Schema.brand<Schema.String, "Unlisted">]>;
+    readonly target: Schema.Union<readonly [Schema.Literals<readonly ["autostart", "updates"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly wanted: Schema.Boolean;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"observed">;
@@ -672,7 +628,7 @@ export type DeviceAttempt = typeof DeviceAttempt.Type;
 export const DeviceAttempts: Schema.Struct<{
     readonly attempts: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
         readonly action: Schema.Literal<"settings set">;
-        readonly target: Schema.Union<readonly [Schema.Literal<"autostart">, Schema.brand<Schema.String, "Unlisted">]>;
+        readonly target: Schema.Union<readonly [Schema.Literals<readonly ["autostart", "updates"]>, Schema.brand<Schema.String, "Unlisted">]>;
         readonly wanted: Schema.Boolean;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"observed">;
@@ -1131,7 +1087,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
     }>>>;
     readonly attempts: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
         readonly action: Schema.Literal<"settings set">;
-        readonly target: Schema.Union<readonly [Schema.Literal<"autostart">, Schema.brand<Schema.String, "Unlisted">]>;
+        readonly target: Schema.Union<readonly [Schema.Literals<readonly ["autostart", "updates"]>, Schema.brand<Schema.String, "Unlisted">]>;
         readonly wanted: Schema.Boolean;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"observed">;
@@ -1689,7 +1645,7 @@ export const isListedAttempt: (attempt: DeviceAttempt) => attempt is ListedAttem
 // @public (undocumented)
 export const ListedAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly action: Schema.Literal<"settings set">;
-    readonly target: Schema.Union<readonly [Schema.Literal<"autostart">, Schema.brand<Schema.String, "Unlisted">]>;
+    readonly target: Schema.Union<readonly [Schema.Literals<readonly ["autostart", "updates"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly wanted: Schema.Boolean;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"observed">;
@@ -2295,6 +2251,50 @@ export const RouteAttempt: Schema.Struct<{
         readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
+
+// @public (undocumented)
+export const SettingAttempt: Schema.Struct<{
+    readonly action: Schema.Literal<"settings set">;
+    readonly target: Schema.Union<readonly [Schema.Literals<readonly ["autostart", "updates"]>, Schema.brand<Schema.String, "Unlisted">]>;
+    readonly wanted: Schema.Boolean;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"observed">;
+        readonly value: Schema.Boolean;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"refused">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>;
+
+// @public (undocumented)
+export type SettingAttempt = typeof SettingAttempt.Type;
+
+// @public (undocumented)
+export const SettingOutcome: Schema.Union<readonly [Schema.Struct<{
+    readonly kind: Schema.Literal<"observed">;
+    readonly value: Schema.Boolean;
+}>, Schema.Struct<{
+    readonly kind: Schema.Literal<"refused">;
+}>, Schema.Struct<{
+    readonly kind: Schema.Literal<"unknown">;
+}>]>;
+
+// @public (undocumented)
+export type SettingOutcome = typeof SettingOutcome.Type;
 
 // @public (undocumented)
 export const UndoAttempt: Schema.Struct<{

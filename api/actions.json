@@ -228,6 +228,9 @@
           "autostart": {
             "type": "boolean"
           },
+          "updates": {
+            "type": "boolean"
+          },
           "effective": {
             "anyOf": [
               {
@@ -278,7 +281,8 @@
           }
         },
         "required": [
-          "autostart"
+          "autostart",
+          "updates"
         ],
         "additionalProperties": false
       }
@@ -292,11 +296,11 @@
         "properties": {
           "autostart": {
             "type": "boolean"
+          },
+          "updates": {
+            "type": "boolean"
           }
         },
-        "required": [
-          "autostart"
-        ],
         "additionalProperties": false
       },
       "output": {
@@ -304,10 +308,14 @@
         "properties": {
           "autostart": {
             "type": "boolean"
+          },
+          "updates": {
+            "type": "boolean"
           }
         },
         "required": [
-          "autostart"
+          "autostart",
+          "updates"
         ],
         "additionalProperties": false
       }
@@ -9119,7 +9127,8 @@
                         {
                           "type": "string",
                           "enum": [
-                            "autostart"
+                            "autostart",
+                            "updates"
                           ]
                         },
                         {
