@@ -1843,7 +1843,7 @@ describe("a tab between two calls", () => {
     expect(seen).toBe(false);
   });
 
-  test("ends within 8 s when each answer of the browser takes 5 s", async () => {
+  test("ends within 12 s when each answer of the browser takes 20 s", async () => {
     const took = await run(
       Effect.gen(function* () {
         const browser = yield* makePage;
@@ -1851,14 +1851,14 @@ describe("a tab between two calls", () => {
           Effect.gen(function* () {
             yield* runner();
             yield* browser.publish([joining("of a worker", "worker")]);
-            browser.during.before = () => Effect.sleep(Duration.seconds(5));
+            browser.during.before = () => Effect.sleep(Duration.seconds(20));
             return performance.now();
           }),
         );
         return performance.now() - begun;
       }),
     );
-    expect(took).toBeLessThan(8000);
+    expect(took).toBeLessThan(12_000);
   });
 });
 
