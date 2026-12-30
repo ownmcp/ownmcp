@@ -695,6 +695,7 @@ describe("the platform tools of a client profile", () => {
     })().catch(() => undefined);
     await within(answered.promise);
     const frames = controlFrames(control.readable);
+    expect((await within(frames.next())).value).toEqual({ tag: controlTags.paired, byte: 0 });
     const marker = frames.next();
     const undoing = callAction(target, "client undo", { client: "claude-code" });
     await within(ended);

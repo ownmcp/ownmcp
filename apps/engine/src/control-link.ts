@@ -9,7 +9,7 @@ export const drainWindow = 1_000;
 
 export const feedUpdatesOnStdio: { readonly [S in System]: boolean } = { darwin: false, linux: false, win32: false };
 
-export const controlTags = { marker: 0x01, handed: 0x02, stop: 0x03, passed: 0x06 } as const;
+export const controlTags = { marker: 0x01, handed: 0x02, stop: 0x03, paired: 0x04, passed: 0x06 } as const;
 
 const frameLength = 9;
 
@@ -138,6 +138,7 @@ export const makePairs = (): Pairs => {
         if (!(yield* Effect.raceFirst(Effect.as(Deferred.await(pair.data), true), given))) return void pairs.delete(token);
         paired = true;
         pair.link = openControl(duplex);
+        void duplex.write(controlFrame(controlTags.paired)).catch(() => undefined);
         Deferred.doneUnsafe(pair.control, Effect.void);
       }).pipe(Effect.ensuring(Effect.sync(() => (paired ? undefined : duplex.destroy()))));
     });
@@ -205,17 +206,20 @@ export const fencedOutput = (write: Handoff, sleep: Sleep) => {
     void tell();
   };
   const follow = async (duplex: Duplex) => {
+    let paired = false;
     link = duplex;
     void tell();
     try {
       for await (const { tag, byte } of controlFrames(duplex.readable)) {
+        paired = true;
         if (tag === controlTags.marker) mark(byte);
         if (tag === controlTags.stop) end("unread");
       }
     } catch {
-      return end("lost");
+      if (paired) return end("lost");
     }
-    end("lost");
+    if (paired) return end("lost");
+    link = undefined;
   };
   return { hand, follow, stopped: stopped.promise };
 };
