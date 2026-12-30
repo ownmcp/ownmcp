@@ -61,6 +61,7 @@ interface View {
 
 const Attached = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String }));
 const Tree = Schema.decodeUnknownEffect(Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String }) }) }));
+const Ready = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value: Schema.String }) }));
 
 const Child = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String, targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String }) }));
 const Left = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String }));
@@ -98,7 +99,8 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     const asked = new Map<string, Asked>();
     const shared = new Set<string>();
     const views = new Set<View>();
-    let [isLoading, isOver] = [false, false];
+    let isLoading: boolean | undefined;
+    let isOver = false;
     yield* Effect.addFinalizer(() => Effect.sync(() => void (isOver = true)));
 
     const under = (of: string): ReadonlyArray<string> => [of, ...[...joined].flatMap(([session, { within }]) => (within === of ? under(session) : []))];
@@ -256,6 +258,8 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     yield* generation.call("Page.enable", {}, page);
     const { frame } = (yield* Effect.flatMap(generation.call("Page.getFrameTree", {}, page), Tree)).frameTree;
     joined.set(page, { within: undefined, root: frame.id, isService: false });
+    const ready = Effect.flatMap(generation.call("Runtime.evaluate", { expression: "document.readyState", throwOnSideEffect: true }, page), Ready);
+    yield* Effect.forkScoped(Effect.map(Effect.option(ready), (answer) => void (isLoading ??= Option.exists(answer, ({ result }) => result.value !== "complete"))), { startImmediately: true });
     yield* generation.call("Network.enable", heardOnly, page);
     yield* Effect.addFinalizer(() => releases);
     yield* generation.call("Target.setAutoAttach", joinsAll, page);
@@ -270,7 +274,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         const view: View = { change: "none", loader: bound.loader, isBusy: false, cooldown: undefined, addresses: [] };
         yield* Effect.acquireRelease(Effect.sync(() => views.add(view)), () => Effect.sync(() => views.delete(view)));
         const seen = (settled: boolean): Look => ({ change: view.change, loader: view.loader, settled, addresses: [...view.addresses], ...(view.cooldown === undefined ? {} : { cooldown: view.cooldown }) });
-        const isQuiet = () => asked.size === 0 && !isLoading;
+        const isQuiet = () => asked.size === 0 && isLoading === false;
         return {
           cooldown: Effect.map(caughtUp, () => view.cooldown),
           uncooled: Effect.flatMap(caughtUp, (): Effect.Effect<void, AuthorCause> => {
