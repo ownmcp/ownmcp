@@ -83,7 +83,7 @@ export default ({ binding, wasm, found }) => ({
   ];
   test.each(failures)("a library that %s gives a fixed reason, and its process is gone", async (_, body, reason) => {
     const starts = path.join(scratch("marks"), "starts");
-    const { worker } = await placeOf([appOf(body)], { ...counted(starts), limits: { readyMillis: 3_000 } });
+    const { worker } = await placeOf([appOf(body)], { ...counted(starts), limits: reason === "too late" ? { readyMillis: 10_000 } : {} });
     const { result, close } = await opened(worker);
     const pids = linesOf(starts).map(Number);
     expect({ result, started: pids.length, alive: pids.filter(isAlive) }).toEqual({ result: reason, started: 1, alive: [] });
