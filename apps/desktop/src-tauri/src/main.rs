@@ -1408,7 +1408,9 @@ fn main() {
             }
         })
         .setup(or_refuse(|app| {
-            install_at_start(app)?;
+            if let Err(error) = install_at_start(app) {
+                eprintln!("UpdateAtStartFailed: {error}");
+            }
             #[cfg(target_os = "linux")]
             accessibility::guard_the_bridge();
             for window in &app.config().app.windows {
