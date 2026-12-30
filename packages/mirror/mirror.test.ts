@@ -411,6 +411,30 @@ describe("the mirror store", () => {
     });
   }
 
+  for (const source of ["stream", "second"]) {
+    for (const [name, gone] of [
+      ["an occurrence", (mirror: Mirror) => mirror.commit(batch([event("o2", null, { at: 2, revision: { epoch: "e1", number: 2 } })]))],
+      ["a removal without an occurrence", (mirror: Mirror) => mirror.remove("message", "m1", "granted", 2)],
+    ] as const) {
+      test(`the words of a message that ${name} removed stay out when an older occurrence of the source ${source} arrives after the message came back`, async () => {
+        await scratch(async (directory) => {
+          const outcome = await runMirror(
+            Effect.gen(function* () {
+              const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+              const said = (occurrence: string, at: number) => event(occurrence, `body ${privateToken}`, { at, revision: { epoch: "e1", number: 1 }, text: `text ${privateToken}`, digest: `digest ${privateToken}` });
+              yield* mirror.commit(batch([said("o1", 1)]));
+              yield* gone(mirror);
+              yield* mirror.put(observation("m1", "back", { readAt: 5, revision: 5 }));
+              yield* mirror.commit({ source, changes: [said("late", 3)] });
+              return { left: yield* columnsWith(sql, privateToken), hits: [yield* found(mirror, "text"), yield* found(mirror, "back")], last: (yield* newsOf(sql)).slice(-2) };
+            }),
+          );
+          expect(outcome).toEqual({ left: [], hits: [[], ["m1"]], last: ["3 updated m1 back", `4 ${source}/late kept m1 removed`] });
+        });
+      });
+    }
+  }
+
   test("a removal without an occurrence forgets the revision of the source, so a later revision stays under it", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(
