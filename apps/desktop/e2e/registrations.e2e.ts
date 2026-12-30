@@ -16,7 +16,7 @@ test.describe("the list of assistants", () => {
     await expect(row("Claude Code")).toContainText("Used 2 minutes ago");
     await expect(loading).toBeVisible();
     await expect(first).toHaveCount(0);
-    expect(await heldReplies(page)).toBe(1);
+    await expect.poll(() => heldReplies(page)).toBe(1);
     await page.clock.pauseAt(Date.parse(now) + 50_000);
     await page.evaluate((tag) => void setTimeout(() => window.ownmcpShell.release(tag), 5_000), whole);
     await page.clock.runFor(4_900);
@@ -222,7 +222,7 @@ test.describe("the dialog that removes older sign-ins", () => {
     await expect.poll(() => removals(page)).toHaveLength(1);
     await expect(press("Remove 2 sign-ins")).toBeDisabled();
     await expect(press("Remove 2 sign-ins")).toBeFocused();
-    expect(await heldReplies(page)).toBe(1);
+    await expect.poll(() => heldReplies(page)).toBe(1);
     await release(page);
     await expect(dialog).toHaveCount(0);
     expect((await removals(page)).toSorted()).toEqual([idOf("codex2"), idOf("codex3")]);
