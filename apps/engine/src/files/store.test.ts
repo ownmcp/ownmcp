@@ -633,6 +633,25 @@ describe("an upload of a principal", () => {
     expect(sizes).toEqual([65536, 65536, 65536, 8192]);
   });
 
+  test("ends when its caller leaves, and the next caller goes on at the confirmed offset", async () => {
+    const root = scratch();
+    const ended = await using(
+      root,
+      ({ files }) =>
+        Effect.gen(function* () {
+          const arrived = Latch.makeUnsafe();
+          const hanging = Stream.concat(bytes(0, 2), Stream.drain(Stream.fromEffect(Effect.andThen(arrived.open, Effect.never))));
+          const caller = yield* Effect.forkChild(files.receive(part("u1", 0), hanging));
+          yield* arrived.await;
+          yield* Fiber.interrupt(caller);
+          return yield* inTime(Effect.map(files.receive(part("u1", 2), bytes(2, 5)), ({ state }) => state));
+        }),
+      noBridge,
+    );
+    expect({ ended, placed: placed(root) }).toEqual({ ended: "ready", placed: { names: ["photo.png"], parts: 0 } });
+    expect(sha256Of(path.join(accountFolder(root), "photo.png"))).toBe(digestOf(photo));
+  });
+
   test("stands beside another open one of the same principal, and an offset that does not fit is refused", async () => {
     const root = scratch();
     const observed = await using(

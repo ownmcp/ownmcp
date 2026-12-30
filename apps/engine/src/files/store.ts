@@ -386,7 +386,8 @@ export const makeFiles = (options: FilesOptions) =>
       };
       const taken: Effect.Effect<FileReference, TransferFailure> = Effect.suspend(() => {
         const held = running.get(keyOf(asked.account, source));
-        return held === undefined ? Effect.flatMap(entered({ ...asked, source, open }), ({ ended }) => Deferred.await(ended)) : Effect.andThen(Effect.exit(Deferred.await(held.ended)), taken);
+        if (held !== undefined) return Effect.andThen(Effect.exit(Deferred.await(held.ended)), taken);
+        return Effect.uninterruptibleMask((restore) => Effect.flatMap(entered({ ...asked, source, open }), ({ ended, fiber }) => Effect.onInterrupt(restore(Deferred.await(ended)), () => Fiber.interrupt(fiber))));
       });
       return taken;
     };
