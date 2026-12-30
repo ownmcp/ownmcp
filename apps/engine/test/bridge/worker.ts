@@ -1,0 +1,103 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { Effect, Exit, Schema, Scope } from "effect";
+import { type RunningWorker, startWorker, type WorkerOptions } from "../../src/bridge/supervisor.ts";
+import { workerMode } from "../../src/bridge/wire.ts";
+import { scratch, type Environment } from "../harness.ts";
+import { answering, bridge, fetched, optionsOf, type Package, type Release, releaseOf } from "./library.ts";
+
+export const workerProgram = { executable: process.execPath, args: ["--no-install", path.join(import.meta.dir, "worker-entry.ts"), workerMode] };
+
+export const withVariables = (variables: Environment, { executable, args }: typeof workerProgram = workerProgram) => ({ executable: process.execPath, args: [path.join(import.meta.dir, "with-variables.ts"), JSON.stringify(variables), executable, ...args] });
+
+export const linesOf = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((line) => line !== "") : []);
+
+export const tried = `
+const tried = (load) => {
+  try {
+    const found = load();
+    return typeof found === "string" ? found : typeof found;
+  } catch (error) {
+    return error.code ?? String(error);
+  }
+};`;
+
+export const appOf = (body: string, files: Package["files"] = {}): Package => ({ path: "node_modules/app", version: "1.0.0", files: { "index.js": body, "answer.wasm": answering(42), ...files } });
+
+export const placeAt = (installation: string, { lock }: Pick<Release, "lock">, options: Partial<WorkerOptions> = {}) => {
+  const directory = path.join(installation, "accounts", "a");
+  const worker: WorkerOptions = {
+    library: optionsOf(installation, { lock }),
+    id: bridge,
+    binding: { account: "a", route: "r", generation: 1 },
+    folders: { directory, assets: path.join(installation, "assets") },
+    workingFolders: path.join(installation, "working"),
+    program: workerProgram,
+    ...options,
+  };
+  const file = (name: string) => path.join(directory, name);
+  const told = (name = "report"): unknown => {
+    const written = existsSync(file(`${name}.json`)) ? readFileSync(file(`${name}.json`), "utf8") : "";
+    return written === "" ? undefined : JSON.parse(written);
+  };
+  return { installation, worker, file, told };
+};
+
+export const placeOf = async (packages: readonly [Package, ...Package[]], options: Partial<WorkerOptions> = {}, installation = scratch("worker")) => {
+  const release = releaseOf(packages);
+  const outcome = await fetched(installation, release);
+  if (outcome !== "fetched") throw new Error(`The library was not fetched: ${outcome}`);
+  return { ...placeAt(installation, release, options), release };
+};
+
+export const opened = async (options: WorkerOptions) => {
+  const scope = Scope.makeUnsafe();
+  const result = await Effect.runPromise(Effect.match(Scope.provide(startWorker(options), scope), { onSuccess: (worker): RunningWorker | string => worker, onFailure: ({ reason }) => reason }));
+  const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
+  return { result, close };
+};
+
+export const outcomeOf = async (options: WorkerOptions) => {
+  const { result, close } = await opened(options);
+  await close();
+  return typeof result === "string" ? result : "ready";
+};
+
+export const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const settled = async (condition: () => boolean, ms = 10_000) => {
+  for (const deadline = performance.now() + ms; performance.now() < deadline && !condition(); ) await Bun.sleep(20);
+  return condition();
+};
+
+const Started = Schema.fromJsonString(Schema.Struct({ pid: Schema.Int }));
+
+export const engineWith = async (packages: Parameters<typeof placeOf>[0]) => {
+  const place = await placeOf(packages);
+  const lockFile = path.join(place.installation, "lock.json");
+  writeFileSync(lockFile, JSON.stringify(place.release.lock));
+  const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "worker-engine.ts"), place.installation, lockFile], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const errors = child.stderr.text();
+  const line = Promise.withResolvers<string>();
+  const printed = (async () => {
+    let text = "";
+    for await (const part of child.stdout.pipeThrough(new TextDecoderStream())) {
+      text += part;
+      if (text.includes("\n")) line.resolve(text);
+    }
+    line.reject(new Error(`The engine ended before its worker was ready: ${await errors}`));
+    return text;
+  })();
+  const stop = async () => {
+    child.kill("SIGKILL");
+    await child.exited;
+  };
+  return { ...place, engine: { output: async () => `${await printed}${await errors}` }, started: line.promise.then(Schema.decodeUnknownSync(Started)), stop };
+};
