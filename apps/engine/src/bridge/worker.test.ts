@@ -91,6 +91,11 @@ export default ({ binding, wasm, found }) => ({
     await close();
   }, 60_000);
 
+  test("without a program of its own runs the engine from its source, which has no such bridge", async () => {
+    const { worker: { program, ...worker } } = await placeOf([appOf(quiet)]);
+    expect({ outcome: await outcomeOf(worker), program: program?.args.length }).toEqual({ outcome: "unknown bridge", program: 3 });
+  }, 60_000);
+
   test("a program that is absent gives a fixed reason", async () => {
     const { worker } = await placeOf([appOf(quiet)], { program: { executable: path.join(scratch("none"), "absent"), args: [] } });
     expect(await outcomeOf(worker)).toBe("not started");
@@ -144,7 +149,7 @@ export const close = async () => { await speak(); return "closed"; };`;
     const { engine, started, stop } = await engineWith([appOf(speaking)]);
     const { pid } = await started;
     await stop();
-    expect({ output: await engine.output(), isGone: await settled(() => !isAlive(pid)) }).toEqual({ output: `${JSON.stringify({ pid })}\n`, isGone: true });
+    expect({ output: await engine.output(), isGone: await settled(() => !isAlive(pid)) }).toEqual({ output: `${JSON.stringify({ pid })}\nbridge worker of account a started 0\nbridge worker of account a is ready 0\n`, isGone: true });
   }, 60_000);
 
   test("straight to the pipe before the start is done is a broken frame", async () => {

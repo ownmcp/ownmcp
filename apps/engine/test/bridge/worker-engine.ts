@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { Effect, Result } from "effect";
+import { Effect, Logger, Result } from "effect";
 import { decodeLock } from "../../src/bridge/lock.ts";
 import { startWorker } from "../../src/bridge/supervisor.ts";
 import { placeAt } from "./worker.ts";
@@ -14,5 +14,5 @@ await Effect.runPromise(
       console.log(JSON.stringify({ pid }));
       return yield* Effect.never;
     }),
-  ),
+  ).pipe(Effect.provide(Logger.layer([Logger.make(({ message, cause }) => console.error(`${String(message)} ${cause.reasons.length}`))]))),
 );
