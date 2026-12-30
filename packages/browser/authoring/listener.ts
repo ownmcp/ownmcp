@@ -57,6 +57,7 @@ interface Asked {
   readonly session: string;
   readonly document: string | undefined;
   readonly isArriving: boolean;
+  readonly until?: number;
 }
 
 interface View {
@@ -162,7 +163,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         if (sessionId === undefined || targetInfo === undefined) return;
         joined.set(sessionId, { within, root: targetInfo.targetId, isService: targetInfo.type === "service_worker" });
         const script = asked.get(targetInfo.targetId);
-        if (script !== undefined) asked.set(targetInfo.targetId, { ...script, session: sessionId });
+        if (script !== undefined) asked.set(targetInfo.targetId, { session: sessionId, document: script.document, isArriving: script.isArriving });
         const steps = [generation.call("Network.enable", heardOnly, sessionId), generation.call("Target.setAutoAttach", joining, sessionId), generation.call("Page.enable", {}, sessionId), generation.call("Runtime.runIfWaitingForDebugger", {}, sessionId)];
         yield* FiberSet.run(work, Effect.forEach(steps, (step) => Effect.ignore(step), { concurrency: steps.length, discard: true }));
       });
@@ -184,11 +185,13 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         asked.delete(targetInfo.targetId);
       });
 
-    const count = (session: string, { method, params }: Event) => {
+    const count = (session: string, { method, params }: Event, at: number) => {
       switch (method) {
         case "Network.requestWillBeSent":
           Option.map(Sent(params), ({ requestId, loaderId, frameId }) => {
-            if (!shared.has(requestId)) asked.set(requestId, { session, document: requestId === loaderId ? frameId : undefined, isArriving: requestId === loaderId });
+            if (shared.has(requestId)) return;
+            const isOfWorker = loaderId === "" && !requestId.includes(".");
+            asked.set(requestId, { session, document: requestId === loaderId ? frameId : undefined, isArriving: requestId === loaderId, ...(isOfWorker ? { until: at + loadsWithin } : {}) });
           });
           return;
         case "Network.responseReceived":
@@ -264,7 +267,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         if (method === "Target.attachedToTarget") return yield* joins(sessionId, params);
         if (from.isService) return;
         if (event.skipped === true) return misses(sessionId, event);
-        count(sessionId, event);
+        count(sessionId, event, yield* Clock.currentTimeMillis);
         if (sessionId !== page) return;
         look(event);
         if (method === "Page.frameNavigated" && Option.isSome(Restored(params))) yield* FiberSet.run(work, Effect.ignore(generation.call("Target.setAutoAttach", joining, page)));
@@ -306,7 +309,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         const view: View = { change: "none", loader: bound.loader, isBusy: false, hasMissed: false, isUnknown: false, cooldown: undefined, addresses: [] };
         yield* Effect.acquireRelease(Effect.sync(() => views.add(view)), () => Effect.sync(() => views.delete(view)));
         const seen = (settled: boolean): Look => ({ change: view.change, loader: view.loader, settled: settled && !view.hasMissed, addresses: [...view.addresses], ...(view.cooldown === undefined ? {} : { cooldown: view.cooldown }) });
-        const isQuiet = Effect.map(Clock.currentTimeMillis, (at) => asked.size === 0 && !isUncounted && !(isLoading ?? at < loadsUntil));
+        const isQuiet = Effect.map(Clock.currentTimeMillis, (at) => [...asked.values()].every(({ until = everything }) => until <= at) && !isUncounted && !(isLoading ?? at < loadsUntil));
         const answersInQuiet = (within: number) =>
           Effect.gen(function* () {
             const asking = yield* Effect.forkChild(Effect.isSuccess(generation.call("Runtime.evaluate", { expression: "0" }, page, Duration.millis(within))));
