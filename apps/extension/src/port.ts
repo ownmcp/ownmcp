@@ -2,6 +2,7 @@ import { cut, decode, decodeValue, isPart, maxFrameBytes, newGeneration, openExt
 import { Clock, Deferred, Duration, Effect, FiberSet, Result } from "effect";
 import type { Access, Released } from "./access.ts";
 import { type Browser, isPosted } from "./browser.ts";
+import type { Desk, Recorder } from "./recorder.ts";
 import { maxOutstanding, type Request, type Serve } from "./request.ts";
 import type { Link } from "./state.ts";
 import type { Update } from "./update.ts";
@@ -10,7 +11,9 @@ export const hostName = "dev.ownmcp.companion";
 
 const ownTags = ["status", "request"];
 
-const neededTags = ["grantOrigin", "recordStart", "recordFrame", "recordStop"];
+const recordingTags = ["recordStart", "recordFrame", "recordStop"];
+
+const neededTags = ["grantOrigin", ...recordingTags];
 
 const knownTags = new Set<string>([...ToDesktop.members, ...ToExtension.members].map(({ fields }) => fields.tag.literal));
 
@@ -23,11 +26,34 @@ const behind = (serves: ReadonlySet<string>): Side | null => {
 
 export type Ended = "closed" | "proven" | "versionUnknown";
 
-type Worker = { readonly browser: Browser; readonly access: Access; readonly update: Update; readonly show: (link: Partial<Link>) => void; readonly serving: () => Serve };
+type Worker = { readonly browser: Browser; readonly access: Access; readonly update: Update; readonly recorder: Recorder; readonly show: (link: Partial<Link>) => void; readonly serving: () => Serve };
+
+type Answer<T extends ToExtension["tag"]> = Extract<ToExtension, { readonly tag: T; readonly kind: "answer" }>["outcome"] | undefined;
+
+const openCalls = <A>() => {
+  const waiting = new Map<number, Deferred.Deferred<A | undefined>>();
+  return {
+    open: (id: number, isSent: () => boolean) => {
+      const answer = Deferred.makeUnsafe<A | undefined>();
+      if (isSent()) waiting.set(id, answer);
+      else Deferred.doneUnsafe(answer, Effect.succeed(undefined));
+      return answer;
+    },
+    answer: (id: number, outcome: A) => {
+      const answer = waiting.get(id);
+      waiting.delete(id);
+      if (answer !== undefined) Deferred.doneUnsafe(answer, Effect.succeed(outcome));
+    },
+    end: () => {
+      for (const answer of waiting.values()) Deferred.doneUnsafe(answer, Effect.succeed(undefined));
+      waiting.clear();
+    },
+  };
+};
 
 type Unaddressed<M> = M extends ToDesktop ? Omit<M, "version" | "direction" | "generation"> : never;
 
-export const openPort = ({ browser, access, update, show, serving }: Worker): Effect.Effect<Ended> =>
+export const openPort = ({ browser, access, update, recorder, show, serving }: Worker): Effect.Effect<Ended> =>
   Effect.gen(function* () {
     const generation = newGeneration();
     const clock = yield* Clock.Clock;
@@ -62,6 +88,30 @@ export const openPort = ({ browser, access, update, show, serving }: Worker): Ef
           return true;
         },
       });
+    };
+
+    const [starts, stops] = [openCalls<Answer<"recordStart">>(), openCalls<Answer<"recordStop">>()];
+    let lastCall = 0;
+    const isServed = () => readySince !== undefined && !Deferred.isDoneUnsafe(ended) && recordingTags.every((tag) => serves.has(tag));
+    const nextCall = () => {
+      lastCall += 1;
+      return lastCall;
+    };
+    const desk: Desk = {
+      start: (recording, origin) => {
+        const id = nextCall();
+        return starts.open(id, () => isServed() && post({ tag: "recordStart", kind: "call", id, recording, origin }));
+      },
+      stop: (recording) => {
+        const id = nextCall();
+        return stops.open(id, () => isServed() && post({ tag: "recordStop", kind: "call", id, recording }));
+      },
+      frame: (note) => isServed() && post({ tag: "recordFrame", kind: "note", ...note }),
+    };
+    const withdraw = () => {
+      recorder.withdraw(desk);
+      starts.end();
+      stops.end();
     };
 
     const tell = ({ origins }: Released) => {
@@ -121,6 +171,8 @@ export const openPort = ({ browser, access, update, show, serving }: Worker): Ef
       }
       const message = received.success;
       if (message?.tag === "request") return take(message);
+      if (message?.tag === "recordStart") return starts.answer(message.id, message.outcome);
+      if (message?.tag === "recordStop") return stops.answer(message.id, message.outcome);
       if (message?.tag !== "status") return;
       serves = new Set(message.serves);
       if (message.engine === "ready") {
@@ -132,11 +184,16 @@ export const openPort = ({ browser, access, update, show, serving }: Worker): Ef
         readySince = undefined;
         run(FiberSet.clear(requests));
       }
+      if (isServed()) recorder.offer(desk);
+      else withdraw();
       show({ connection: message.engine, update: behind(serves) });
     });
 
     yield* access.onChange(tell);
-    yield* Effect.addFinalizer(() => Effect.sync(() => show({ connection: "unavailable" })));
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
+      withdraw();
+      show({ connection: "unavailable" });
+    }));
     post({ tag: "status", kind: "note", serves: ownTags });
     const how = yield* Deferred.await(ended);
     prove();

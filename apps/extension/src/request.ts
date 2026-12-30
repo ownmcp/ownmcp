@@ -3,6 +3,7 @@ import { Clock, Deferred, Effect, Result, Schema, type Scope, Semaphore } from "
 import { type Access, originOf } from "./access.ts";
 import { type Browser, isPosted, type Port, type Tab } from "./browser.ts";
 import { type Asked, endpoint } from "./endpoint.ts";
+import type { Seats } from "./seats.ts";
 import type { OwnTabs } from "./tabs.ts";
 
 export type Request = Extract<ToExtension, { readonly tag: "request" }>;
@@ -80,12 +81,13 @@ const isUsable = (origin: string, isClosed: OwnTabs["isClosed"]) => (tab: Tab): 
 
 export type Serve = (request: Request, arrived: number) => Effect.Effect<RequestOutcome>;
 
-export const openServing = (browser: Browser, access: Access, ports: DocumentPorts, tabs: OwnTabs): Serve => {
+export const openServing = (browser: Browser, access: Access, ports: DocumentPorts, tabs: OwnTabs, seats: Seats): Serve => {
   const running = Semaphore.makeUnsafe(maxRunning);
   const tabOfDocument = new Map<string, number>();
 
   const reach = (origin: string, tab: number, document: string | undefined): Effect.Effect<Found | undefined, never, Scope.Scope> =>
     Effect.gen(function* () {
+      if (!(yield* seats.enter(tab))) return undefined;
       yield* tabs.use(tab);
       const token = crypto.randomUUID();
       const arrival = yield* ports.awaited(token);

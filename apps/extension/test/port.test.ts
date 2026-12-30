@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { maxFrameBytes, newGeneration, protocolVersion } from "@ownmcp.dev/protocol/companion";
 import { Effect } from "effect";
-import { allTags, cutForExtension, desktopOn, flush, latest, pass, popupUrl, extensionId, ready, site, withWorld, type World } from "./stand-in.ts";
-
-const popup = (made: World) => {
-  const opened = made.connect("popup", { id: extensionId, url: popupUrl });
-  return () => opened.sent.at(-1);
-};
+import { allTags, cutForExtension, desktopOn, flush, latest, pass, popup, ready, site, withWorld } from "./stand-in.ts";
 
 describe("the native port", () => {
   test("sends its status alone until the desktop side is ready", () =>
@@ -36,7 +31,7 @@ describe("the native port", () => {
       (made) =>
         Effect.gen(function* () {
           made.addTab(`${site}/`);
-          const [desktop, state] = [latest(made), popup(made)];
+          const [desktop, state] = [latest(made), popup(made).state];
           expect(state()).toMatchObject({ connection: "unavailable" });
           desktop.status("unavailable");
           desktop.request(1);
@@ -60,7 +55,7 @@ describe("the native port", () => {
   test("calls the state unavailable once the port is lost", () =>
     withWorld((made) =>
       Effect.gen(function* () {
-        const state = popup(made);
+        const { state } = popup(made);
         const desktop = yield* ready(made);
         expect(state()).toMatchObject({ connection: "ready" });
         desktop.native.drop();
@@ -73,7 +68,7 @@ describe("the native port", () => {
     withWorld(
       (made) =>
         Effect.gen(function* () {
-          const [desktop, state] = [latest(made), popup(made)];
+          const [desktop, state] = [latest(made), popup(made).state];
           desktop.status("ready", allTags.filter((tag) => tag !== missing));
           yield* flush;
           expect(state()).toMatchObject({ connection: "ready", update: "desktop" });
@@ -86,7 +81,7 @@ describe("the native port", () => {
   test("names the extension as the side to update for a tag that this build does not know, and keeps the port", () =>
     withWorld((made) =>
       Effect.gen(function* () {
-        const [desktop, state] = [latest(made), popup(made)];
+        const [desktop, state] = [latest(made), popup(made).state];
         desktop.status("ready", [...allTags, "tomorrow"]);
         yield* flush;
         expect(state()).toMatchObject({ connection: "ready", update: "extension" });
@@ -95,26 +90,26 @@ describe("the native port", () => {
         expect(desktop.native.isOpen()).toBe(true);
         desktop.status("ready");
         yield* flush;
-        expect(state()).toEqual({ connection: "ready", update: null });
+        expect(state()).toEqual({ connection: "ready", update: null, recording: null });
       }),
     ));
 
   test.each([[protocolVersion + 1, "extension"], [protocolVersion - 1, "desktop"]] as const)("ends the port on version %i, names the %s and waits 25 s", (version, side) =>
     withWorld((made) =>
       Effect.gen(function* () {
-        const state = popup(made);
+        const { state } = popup(made);
         const desktop = yield* ready(made);
         desktop.native.receive({ version, direction: "toExtension", generation: desktop.generation(), tag: "status", kind: "note", serves: [], engine: "ready" });
         yield* flush;
-        expect(state()).toEqual({ connection: "unavailable", update: side });
+        expect(state()).toEqual({ connection: "unavailable", update: side, recording: null });
         expect(desktop.native.isOpen()).toBe(false);
         yield* pass("24 seconds");
         expect(made.natives).toHaveLength(1);
         yield* pass("1 second");
         expect(made.natives).toHaveLength(2);
-        expect(state()).toEqual({ connection: "unavailable", update: side });
+        expect(state()).toEqual({ connection: "unavailable", update: side, recording: null });
         yield* ready(made);
-        expect(state()).toEqual({ connection: "ready", update: null });
+        expect(state()).toEqual({ connection: "ready", update: null, recording: null });
       }),
     ),
   );
@@ -140,7 +135,7 @@ describe("the native port", () => {
   test("discards a message of another generation", () =>
     withWorld((made) =>
       Effect.gen(function* () {
-        const [desktop, state] = [latest(made), popup(made)];
+        const [desktop, state] = [latest(made), popup(made).state];
         desktop.native.receive({ version: protocolVersion, direction: "toExtension", generation: newGeneration(), tag: "status", kind: "note", serves: allTags, engine: "ready" });
         yield* flush;
         expect(state()).toMatchObject({ connection: "unavailable" });

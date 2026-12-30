@@ -97,7 +97,9 @@ export const openOwnTabs = (browser: Browser, run: (effect: Effect.Effect<void>)
       if (id === undefined) return forget(tab);
       if (open.get(tab.origin) !== tab) return yield* remove(id);
       tab.id = id;
-      yield* settle(id, yield* Effect.tryPromise(() => browser.tabs.get(id)));
+      const now = yield* Effect.tryPromise(() => browser.tabs.get(id));
+      if (now.active) tab.activated = true;
+      yield* settle(id, now);
     }).pipe(Effect.catch(() => Effect.sync(() => forget(tab))));
 
   browser.tabs.onUpdated.addListener((id, _change, now) => void run(settle(id, now)));

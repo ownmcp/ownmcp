@@ -225,12 +225,19 @@ describe("the document of a request", () => {
       Effect.gen(function* () {
         made.world.answer = () => undefined;
         const tab = made.addTab(`${site}/`);
+        const early: Array<ReturnType<typeof made.connect>> = [];
+        made.world.onInjected = () => {
+          const page = made.pages.get(tab);
+          if (page !== undefined) early.push(made.connect(crypto.randomUUID(), made.world.senderOf(page)));
+        };
         desktop.request(1);
         yield* flush;
         const page = made.pages.get(tab);
         const sender = page === undefined ? undefined : made.world.senderOf(page);
-        const strangers = [made.connect("popup", sender), made.connect(crypto.randomUUID(), sender), made.connect(made.documents[0]?.port.name ?? "", sender), made.connect("popup", { id: "b".repeat(32), url: popupUrl })];
+        const strangers = [...early, made.connect("popup", sender), made.connect(crypto.randomUUID(), sender), made.connect(made.documents[0]?.port.name ?? "", sender), made.connect("popup", { id: "b".repeat(32), url: popupUrl })];
         yield* flush;
+        expect(made.documents[0]?.asked).toHaveLength(1);
+        expect(strangers).toHaveLength(5);
         expect(strangers.map((stranger) => ({ isOpen: stranger.isOpen(), sent: stranger.sent }))).toEqual(strangers.map(() => ({ isOpen: false, sent: [] })));
         expect(made.connect("popup", { id: extensionId, url: popupUrl }).isOpen()).toBe(true);
       }),
@@ -242,17 +249,13 @@ describe("the port of the document", () => {
     served((made, desktop) =>
       Effect.gen(function* () {
         made.addTab(`${site}/`);
-        const getAll = made.browser.permissions.getAll;
-        made.world.onInjected = () => {
-          queueMicrotask(() => made.documents.at(-1)?.drop());
-        };
+        made.world.onRead = () => made.documents.at(-1)?.drop();
         desktop.request(1);
         yield* flush;
         expect(desktop.outcome(1)).toEqual({ kind: "documentGone" });
         expect(made.sentToSite()).toBe(0);
-        expect(getAll).toBe(made.browser.permissions.getAll);
 
-        made.world.onInjected = () => undefined;
+        made.world.onRead = () => undefined;
         made.world.answer = (_, opened) => {
           queueMicrotask(opened.drop);
           return undefined;

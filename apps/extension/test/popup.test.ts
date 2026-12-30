@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import { lineOf } from "../src/popup/line.ts";
 import { openSurface, type State } from "../src/state.ts";
-import { flush, ready, site, type World, withWorld } from "./stand-in.ts";
+import { flush, mainFrame, ready, site, type World, withWorld } from "./stand-in.ts";
 
 const opened = (made: World) =>
   Effect.gen(function* () {
@@ -75,4 +75,34 @@ test("offers no release on a page without an https address", () =>
       yield* Effect.promise(surface.grant);
       expect(made.world.prompts).toBe(0);
     }),
+  ));
+
+test("starts and stops a recording of the active tab, and names what is missing from it", () =>
+  withWorld(
+    (made) =>
+      Effect.gen(function* () {
+        const tab = made.addTab(`${site}/`);
+        const desktop = yield* ready(made);
+        const { surface, line } = yield* opened(made);
+        surface.startRecording();
+        yield* flush;
+        expect(line()).toEndWith(`The recording of ${site} is starting.`);
+        desktop.send("recordStart", { kind: "answer", id: 1, outcome: { kind: "started" } });
+        yield* flush;
+        expect(line()).toEndWith(`Recording ${site}.`);
+        expect([...made.attached]).toEqual([tab]);
+        made.change(tab, { status: "loading" });
+        made.event(tab, "Network.requestWillBeSent", { requestId: "1", loaderId: "l", frameId: mainFrame, documentURL: "https://other.test/", timestamp: 1, wallTime: 1, request: { url: "https://other.test/", method: "GET", headers: {} } });
+        yield* flush;
+        desktop.send("recordStop", { kind: "answer", id: 2, outcome: { kind: "saved" } });
+        yield* flush;
+        expect(line()).toEndWith("The recording is saved. 1 unfinished request is missing from it.");
+
+        surface.startRecording();
+        yield* flush;
+        surface.stopRecording();
+        yield* flush;
+        expect(line()).toEndWith("No recording started.");
+      }),
+    (made) => made.patterns.add(`${site}/*`),
   ));

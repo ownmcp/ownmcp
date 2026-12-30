@@ -321,6 +321,8 @@ const everyByte = () => HttpServerResponse.uint8Array(Uint8Array.from({ length: 
 
 const strictPage = document("Strict", "<h1>Strict</h1>").pipe(HttpServerResponse.setHeader("content-security-policy", "default-src 'none'; connect-src 'none'"));
 
+const echoed = (session: string) => HttpServerResponse.jsonUnsafe({ session, encoded: encodeURIComponent(`/${session}+`), theme: "dark", count: 1 }, { headers: { "x-echo": session } });
+
 const sandboxedPage = document("Sandboxed", "<h1>Sandboxed</h1>").pipe(HttpServerResponse.setHeader("content-security-policy", "sandbox"));
 
 const seen = (state: State, cookies: CookieJar) =>
@@ -578,6 +580,7 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOut
     HttpRouter.route("*", "/large/:bytes", counted(state, "large", () => Effect.map(pathParam("bytes"), (bytes) => large(count(bytes, 0, largest))))),
     HttpRouter.route("GET", "/packed/:bytes", counted(state, "large", () => Effect.map(pathParam("bytes"), (bytes) => packed(count(bytes, 0, largest))))),
     HttpRouter.route("GET", "/bytes", counted(state, "large", () => Effect.sync(everyByte))),
+    HttpRouter.route("GET", "/echo", counted(state, "status", ({ cookies }) => Effect.succeed(echoed(cookies[sessionCookie] ?? "")))),
     HttpRouter.route("GET", "/sandboxed", counted(state, "page", () => Effect.succeed(sandboxedPage))),
     HttpRouter.route("GET", "/strict", counted(state, "page", () => Effect.succeed(strictPage))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),

@@ -326,8 +326,8 @@ test("releases nothing by a grant for all sites, and tells each release once whe
 
   const wide = await chrome.popup(other);
   expect(await wide.line()).toEndWith(`Chrome allows all sites, and ${second.origin} still has to be released here.`);
-  await wide.evaluate(`document.querySelector("#grant").click()`, { userGesture: true });
-  await until("the release without a question", async () => ((await wide.line()).endsWith(`${second.origin} is released.`) ? true : undefined));
+  await wide.press("grant");
+  await wide.says(`${second.origin} is released.`);
   expect(await connection.request(second.origin, "/api/conversations")).toMatchObject({ kind: "reply", status: 200 });
 }));
 
@@ -373,4 +373,111 @@ test("checks the current document and the address in the page itself", withChrom
   expect(await ask({ ...asked, origin: second.origin, url: "/api/conversations", deadline: Date.now() - 1 })).toEqual({ kind: "expired" });
   expect([await requestsAt(first, "conversations"), await requestsAt(second, "conversations")]).toEqual([0, 0]);
   expect(await ask({ ...asked, origin: second.origin, url: "/api/conversations" })).toMatchObject({ kind: "reply", status: 401 });
+}));
+
+const recording = async (world: World) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  const popup = await chrome.popup(page);
+  await popup.press("start");
+  await connection.started();
+  await popup.says(`Recording ${first.origin}.`);
+  const isAttached = () => chrome.inWorker(`chrome.debugger.getTargets().then((all) => Promise.all(all.filter(({ tabId }) => tabId !== undefined).map(({ tabId }) => chrome.debugger.detach({ tabId }).then(() => true, () => false)))).then((all) => all.includes(true))`);
+  const addresses = () => connection.frames().flatMap(({ params }) => (typeof params["request"] === "object" ? [String((params["request"] as { readonly url: string }).url)] : []));
+  return { page, connection, popup, isAttached, addresses };
+};
+
+const bodiesOf = (connection: Awaited<ReturnType<typeof connected>>) => connection.frames().flatMap(({ body }) => (body === undefined ? [] : [new TextDecoder().decode(Uint8Array.fromBase64(body))]));
+
+test("records a tab up to the last body and sends no value of the session", withChrome(async (world) => {
+  const { page, connection, popup, isAttached } = await recording(world);
+  const { cookies } = await page.call("Network.getCookies");
+  const session = (cookies as ReadonlyArray<{ readonly name: string; readonly value: string }>).find(({ name }) => name === "sid")?.value ?? "";
+  expect(session.length).toBeGreaterThan(8);
+
+  expect(await page.evaluate(`fetch("/echo").then((response) => response.json()).then(({ session }) => session)`)).toBe(session);
+  await popup.press("stop");
+  await until("a call to stop", () => connection.calls("recordStop")[0]);
+  expect(connection.messages.at(-1)?.tag).toBe("recordStop");
+  expect(bodiesOf(connection)).toEqual([`{"session":"[redacted]","encoded":"%2F[redacted]%2B","theme":"dark","count":1}`]);
+  expect(connection.frames().map(({ method }) => method)).toEqual(expect.arrayContaining(["Network.requestWillBeSent", "Network.responseReceived", "Network.loadingFinished"]));
+  expect(connection.wire()).not.toContain(session);
+  expect(connection.wire()).not.toMatch(/"(?:set-)?cookie"/iu);
+  expect(await isAttached()).toBe(false);
+  await connection.saved();
+  await popup.says("The recording is saved.");
+}));
+
+test("records nothing of another origin, reached by an address or by the page cache", withChrome(async (world) => {
+  const { chrome, first, second } = world;
+  const page = await signedIn(world, second.origin);
+  await page.goTo(`${first.origin}/home`);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  const elsewhere = [
+    () => page.evaluate("void history.back()").then(() => page.loaded(`${second.origin}/home`)),
+    () => page.goTo(`${second.origin}/next`),
+  ];
+  for (const [index, leave] of elsewhere.entries()) {
+    await page.goTo(`${first.origin}/home`);
+    const popup = await chrome.popup(page);
+    await popup.press("start");
+    await until("a further call to start", () => connection.calls("recordStart")[index]);
+    await connection.started();
+    await popup.says(`Recording ${first.origin}.`);
+    await leave();
+    await until("a further call to stop", () => connection.calls("recordStop")[index]);
+    await page.evaluate(`fetch("/api/conversations").then(() => 1)`);
+    await Bun.sleep(300);
+    await connection.saved();
+    await popup.close();
+  }
+  expect(JSON.stringify(connection.frames())).not.toContain(second.origin);
+}));
+
+test("ends the recording of a closed tab and of a site whose access is taken back", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const { page, connection, popup, isAttached } = await recording(world);
+  await chrome.inWorker(`chrome.permissions.remove({ origins: ["${first.origin}/*"] })`);
+  await until("a call to stop", () => connection.calls("recordStop")[0]);
+  expect(await isAttached()).toBe(false);
+  await connection.saved();
+  await popup.says("The recording is saved.");
+  await popup.close();
+
+  await chrome.release(page, first.origin);
+  const again = await chrome.popup(page);
+  await again.press("start");
+  await until("a second call to start", () => connection.calls("recordStart")[1]);
+  await connection.started();
+  await again.says(`Recording ${first.origin}.`);
+  await page.close();
+  await until("a second call to stop", () => connection.calls("recordStop")[1]);
+}));
+
+test("lets go of a tab whose recording worker ended", withChrome(async (world) => {
+  const { chrome, desktop } = world;
+  const { page, connection, popup, isAttached } = await recording(world);
+  await chrome.endWorker();
+  await until("the end of the native port", () => (connection.isOpen() ? undefined : true));
+  await popup.close();
+  await page.reload();
+  await desktop.connection(1);
+  await (await chrome.popup(page)).says("The recording ended, and nothing of it was saved.");
+  expect(await isAttached()).toBe(false);
+}));
+
+test("starts no recording for a page of the site", withChrome(async (world) => {
+  const { chrome, first } = world;
+  const page = await signedIn(world, first.origin);
+  const connection = await connected(world);
+  await chrome.release(page, first.origin);
+  const [id] = (await chrome.inWorker(`chrome.tabs.query({}).then((all) => all.filter(({ url }) => url?.startsWith("${first.origin}")).map(({ id }) => id))`)) as ReadonlyArray<number>;
+  await chrome.inWorker(`chrome.scripting.executeScript({ target: { tabId: ${id} }, args: [${id}, "${first.origin}"], func: (tab, origin) => chrome.runtime.connect({ name: "popup" }).postMessage({ command: "startRecording", tab, origin }) })`);
+  await Bun.sleep(500);
+  expect(connection.calls("recordStart")).toEqual([]);
+  await page.evaluate(`fetch("/api/conversations").then(() => 1)`);
+  expect(connection.frames()).toEqual([]);
 }));

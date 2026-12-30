@@ -50,6 +50,8 @@ export const popupUrl = `chrome-extension://${extensionId}/popup/popup.html`;
 
 export const site = "https://site.test";
 
+export const mainFrame = "main-frame";
+
 type Page = Tab & { readonly id: number; readonly document: string };
 
 type Tag = ToExtension["tag"];
@@ -80,11 +82,24 @@ export const makeWorld = () => {
     grantsOnRequest: true,
     onNative: (_native: Link): void => undefined,
     onInjected: (): void | Promise<void> => undefined,
+    onRead: (): void => undefined,
     onCreated: (tab: number): void => load(tab),
     answer: (_asked: Asked, _link: Link): Answered | undefined | Promise<Answered | undefined> => ({ kind: "reply", status: 200, headers: {}, body: "" }),
     senderOf: (page: Page): Port["sender"] => ({ id: extensionId, origin: new URL(page.url ?? "about:blank").origin, url: page.url, tab: { id: page.id }, frameId: 0, documentId: page.document, documentLifecycle: "active" }),
     injectionError: undefined as Error | undefined,
     cached: new Set<string>(),
+    attachError: undefined as Error | undefined,
+    onAttached: (_tab: number): void => undefined,
+    bodyOf: (_request: string): unknown => ({ body: "", base64Encoded: false }),
+  };
+  const attached = new Set<number>();
+  const debugged: Array<{ readonly tab: number; readonly method: string }> = [];
+  const [event, detached] = [emitter<[source: { tabId?: number; sessionId?: string }, method: string, params?: object]>(), emitter<[source: { tabId?: number }, reason: string]>()];
+  const debuggable = (tab: number) => {
+    if (!attached.has(tab)) throw new Error(`Debugger is not attached to the tab with id: ${tab}.`);
+  };
+  const breakOff = (tab: number, reason: string) => {
+    if (attached.delete(tab)) detached.emit({ tabId: tab }, reason);
   };
   const nextId = (() => {
     let id = 0;
@@ -106,12 +121,13 @@ export const makeWorld = () => {
   const load = (id: number, url = pages.get(id)?.pendingUrl) => change(id, { url, pendingUrl: undefined, status: "complete", document: newGeneration() });
   const addTab = (url: string, extra: Partial<Page> = {}) => {
     const id = nextId();
-    pages.set(id, { id, url, status: "complete", discarded: false, frozen: false, lastAccessed: id, document: newGeneration(), ...extra });
+    pages.set(id, { id, url, status: "complete", active: false, discarded: false, frozen: false, lastAccessed: id, document: newGeneration(), ...extra });
     return id;
   };
   const closeTab = (id: number) => {
     if (!pages.delete(id)) return;
     for (const document of documents) if (document.tab === id) document.drop();
+    breakOff(id, "target_closed");
     closed.emit(id);
   };
   const found = (id: number) => {
@@ -152,7 +168,10 @@ export const makeWorld = () => {
       onUpdateAvailable: updateAvailable.event,
     },
     permissions: {
-      getAll: async () => ({ origins: [...patterns] }),
+      getAll: async () => {
+        world.onRead();
+        return { origins: [...patterns] };
+      },
       request: async ({ origins }) => {
         world.prompts += 1;
         if (world.grantsOnRequest) for (const pattern of origins) grant(pattern.slice(0, -2));
@@ -195,7 +214,30 @@ export const makeWorld = () => {
         return [{ documentId: page.document }];
       },
     },
-    debugger: { getTargets: async () => [...pages.values()].map(({ id, url = "" }) => ({ type: "page", tabId: id, url })) },
+    debugger: {
+      getTargets: async () => [...pages.values()].map(({ id, url = "" }) => ({ type: "page", tabId: id, url })),
+      attach: async ({ tabId }) => {
+        found(tabId);
+        if (world.attachError !== undefined) throw world.attachError;
+        attached.add(tabId);
+        debugged.push({ tab: tabId, method: "attach" });
+        world.onAttached(tabId);
+      },
+      detach: async ({ tabId }) => {
+        debuggable(tabId);
+        attached.delete(tabId);
+        debugged.push({ tab: tabId, method: "detach" });
+      },
+      sendCommand: async ({ tabId }, method, params) => {
+        debuggable(tabId);
+        debugged.push({ tab: tabId, method });
+        const page = found(tabId);
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: mainFrame, url: page.url } } };
+        return method === "Network.getResponseBody" ? world.bodyOf(String(params?.["requestId"])) : {};
+      },
+      onEvent: event.event,
+      onDetach: detached.event,
+    },
   };
 
   return {
@@ -213,7 +255,11 @@ export const makeWorld = () => {
     load,
     grant,
     revoke,
-    activate: (tabId: number) => activated.emit({ tabId }),
+    activate: (tabId: number) => {
+      const page = pages.get(tabId);
+      if (page !== undefined) pages.set(tabId, { ...page, active: true });
+      activated.emit({ tabId });
+    },
     navigate: (id: number, url: string) => {
       for (const document of documents) if (document.tab === id) document.drop();
       load(id, url);
@@ -227,6 +273,10 @@ export const makeWorld = () => {
     addedEvent: added.emit,
     removedEvent: removed.emit,
     popups,
+    attached,
+    debugged,
+    cancel: (tab: number) => breakOff(tab, "canceled_by_user"),
+    event: (tab: number, method: string, params: object) => event.emit({ tabId: tab }, method, params),
     sentToSite: () => documents.flatMap(({ asked }) => asked).filter(({ send }) => send).length,
   };
 };
@@ -253,6 +303,11 @@ export const withWorld = <A>(use: (made: World) => Effect.Effect<A, unknown, Sco
       }),
     ).pipe(Effect.provide(TestClock.layer())),
   );
+
+export const popup = (made: World) => {
+  const opened = made.connect("popup", { id: extensionId, url: popupUrl });
+  return { say: opened.receive, state: () => opened.sent.at(-1) };
+};
 
 const toDesktop = (sent: ReadonlyArray<unknown>) => sent.map((message) => Result.getOrThrow(decodeValue("desktop", message)));
 

@@ -3,7 +3,9 @@ import { openAccess } from "./access.ts";
 import type { Browser } from "./browser.ts";
 import { keepConnected } from "./loop.ts";
 import { openPort } from "./port.ts";
+import { openRecorder } from "./recorder.ts";
 import { openDocumentPorts, openServing } from "./request.ts";
+import { openSeats } from "./seats.ts";
 import { openLinkSource } from "./state.ts";
 import { openOwnTabs } from "./tabs.ts";
 import { openUpdate } from "./update.ts";
@@ -17,11 +19,13 @@ export const companion = (browser: Browser): Effect.Effect<never> =>
     const tabs = openOwnTabs(browser, run);
     const update = openUpdate(browser, tabs.closeAll, run);
     const documents = openDocumentPorts();
-    const links = openLinkSource(browser);
+    const seats = openSeats();
+    const links = openLinkSource(browser, (command) => recorder.obey(command));
+    const recorder = openRecorder({ browser, access, seats, update, show: links.show, run });
     browser.runtime.onStartup.addListener(wakeUp);
     browser.runtime.onInstalled.addListener(wakeUp);
     browser.runtime.onConnect.addListener((port) => {
       if (!links.take(port) && !documents.take(port)) port.disconnect();
     });
-    return yield* keepConnected(openPort({ browser, access, update, show: links.show, serving: () => openServing(browser, access, documents, tabs) }));
+    return yield* keepConnected(openPort({ browser, access, update, recorder, show: links.show, serving: () => openServing(browser, access, documents, tabs, seats) }));
   }).pipe(Effect.scoped);

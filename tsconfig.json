@@ -30,5 +30,5 @@
     ]
   },
   "include": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
-  "exclude": ["node_modules", "scratch", "apps/desktop", "apps/extension", "packages/views/index.ts"]
+  "exclude": ["node_modules", "scratch", "apps/desktop", "apps/extension/build.ts", "apps/extension/src", "apps/extension/test", "packages/views/index.ts"]
 }

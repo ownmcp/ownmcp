@@ -15,7 +15,7 @@ type Target = { readonly targetId: string; readonly type: string; readonly url: 
 
 export const extensionIdOf = (folder: string) => [...createHash("sha256").update(folder).digest("hex").slice(0, 32)].map((digit) => String.fromCharCode(97 + Number.parseInt(digit, 16))).join("");
 
-const press = (key: string) => execFileSync("xdotool", ["key", "--clearmodifiers", key]);
+const type = (key: string) => execFileSync("xdotool", ["key", "--clearmodifiers", key]);
 
 export const launchChrome = async (profile: string, folder: string, pins: ReadonlyArray<string>) => {
   const child = spawn(
@@ -119,6 +119,8 @@ export const launchChrome = async (profile: string, folder: string, pins: Readon
   const worker = async () => sessionOn((await targetAt("service worker", ({ type, url }) => type === "service_worker" && url.includes(extension))).targetId);
   const inWorker = async (expression: string) => (await worker()).evaluate(expression);
 
+  const endWorker = async () => call("Target.closeTarget", { targetId: (await targetAt("service worker", ({ type, url }) => type === "service_worker" && url.includes(extension))).targetId });
+
   const popup = async (page: { readonly activate: () => Promise<unknown> }) => {
     await page.activate();
     await until("opened popup", async () => ((await inWorker(`chrome.action.openPopup().then(() => true, () => false)`)) === true ? true : undefined));
@@ -126,7 +128,15 @@ export const launchChrome = async (profile: string, folder: string, pins: Readon
     const session = await sessionOn(targetId);
     const line = async () => String(await session.evaluate(`document.querySelector("#line").textContent`));
     await until("line in the popup", async () => ((await line()) === "" ? undefined : true));
-    return { ...session, line, close: () => call("Target.closeTarget", { targetId }).catch(() => undefined) };
+    const press = async (button: "grant" | "start" | "stop") => {
+      await until(`enabled button ${button}`, async () => ((await session.evaluate(`document.querySelector("#${button}").disabled`)) === false ? true : undefined));
+      await session.evaluate(`document.querySelector("#${button}").click()`, { userGesture: true });
+    };
+    const says = async (text: string) => {
+      const isSaid = until("such a line", async () => ((await line()).includes(text) ? true : undefined));
+      await isSaid.catch(async () => Promise.reject(new Error(`The popup says "${await line()}" and never "${text}".`)));
+    };
+    return { ...session, line, press, says, close: () => call("Target.closeTarget", { targetId }).catch(() => undefined) };
   };
 
   const origins = async () => (await inWorker("chrome.permissions.getAll().then((all) => all.origins)")) as ReadonlyArray<string>;
@@ -134,8 +144,9 @@ export const launchChrome = async (profile: string, folder: string, pins: Readon
   const accepted = async (pattern: string, ask: () => Promise<unknown>) => {
     await ask();
     await Bun.sleep(1_000);
+    if ((await origins()).includes(pattern)) return;
     for (const key of ["Tab", "Return"]) {
-      press(key);
+      type(key);
       await Bun.sleep(300);
     }
     await until(`access to ${pattern}`, async () => ((await origins()).includes(pattern) ? true : undefined));
@@ -143,8 +154,7 @@ export const launchChrome = async (profile: string, folder: string, pins: Readon
 
   const release = async (page: { readonly activate: () => Promise<unknown> }, origin: string) => {
     const opened = await popup(page);
-    await until("enabled button", async () => ((await opened.evaluate(`document.querySelector("#grant").disabled`)) === false ? true : undefined));
-    await accepted(`${origin}/*`, () => opened.evaluate(`document.querySelector("#grant").click()`, { userGesture: true }));
+    await accepted(`${origin}/*`, () => opened.press("grant"));
     await opened.close();
   };
 
@@ -156,6 +166,7 @@ export const launchChrome = async (profile: string, folder: string, pins: Readon
     open,
     pageAt,
     inWorker,
+    endWorker,
     popup,
     origins,
     accepted,

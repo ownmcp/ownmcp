@@ -24,6 +24,7 @@ export type Tab = {
   readonly url?: string | undefined;
   readonly pendingUrl?: string | undefined;
   readonly status?: string | undefined;
+  readonly active: boolean;
   readonly discarded: boolean;
   readonly frozen: boolean;
   readonly lastAccessed: number;
@@ -35,6 +36,8 @@ export type Injection = {
   readonly func: (token: string) => void;
   readonly args: [string];
 };
+
+type Debuggee = { readonly tabId?: number; readonly sessionId?: string };
 
 type Origins = { readonly origins?: string[] };
 
@@ -67,7 +70,14 @@ export type Browser = {
     readonly onRemoved: Listened<(tab: number) => void>;
   };
   readonly scripting: { readonly executeScript: (injection: Injection) => Promise<ReadonlyArray<{ readonly documentId: string }>> };
-  readonly debugger: { readonly getTargets: () => Promise<ReadonlyArray<{ readonly type: string; readonly tabId?: number; readonly url: string }>> };
+  readonly debugger: {
+    readonly getTargets: () => Promise<ReadonlyArray<{ readonly type: string; readonly tabId?: number; readonly url: string }>>;
+    readonly attach: (target: { tabId: number }, version: string) => Promise<void>;
+    readonly detach: (target: { tabId: number }) => Promise<void>;
+    readonly sendCommand: (target: { tabId: number }, method: string, params?: Record<string, unknown>) => Promise<unknown>;
+    readonly onEvent: Listened<(source: Debuggee, method: string, params?: object) => void>;
+    readonly onDetach: Listened<(source: Debuggee) => void>;
+  };
 };
 
 export const isPosted = (port: Port, message: unknown) => {

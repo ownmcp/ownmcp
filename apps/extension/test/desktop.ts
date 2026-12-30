@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import path from "node:path";
-import { cut, decode, frame, frames, maxFrameBytes, maxMessageBytes, openDesktopPort, protocolVersion, type RequestOutcome, type ToDesktop, type ToExtension } from "@ownmcp.dev/protocol/companion";
+import { cut, decode, decodeValue, frame, frames, maxFrameBytes, maxMessageBytes, openDesktopPort, protocolVersion, type RequestOutcome, type ToDesktop, type ToExtension } from "@ownmcp.dev/protocol/companion";
 import { Effect, Result, Stream } from "effect";
 import { hostName } from "../src/port.ts";
 import { allTags } from "./stand-in.ts";
@@ -28,7 +28,7 @@ const connectionOn = (socket: Socket) => {
 
   const send = <T extends Tag>(tag: T, fields: Sent<T>) => {
     transfer += 1;
-    const message = { version: protocolVersion, direction: "toExtension", generation: port.generation() ?? "", tag, ...fields } as ToExtension;
+    const message = Result.getOrThrow(decodeValue("extension", { version: protocolVersion, direction: "toExtension", generation: port.generation() ?? "", tag, ...fields }));
     for (const envelope of Result.getOrThrow(cut(message, maxFrameBytes.toExtension, transfer))) {
       wire.push(JSON.stringify(envelope));
       socket.write(frame(envelope));
@@ -51,6 +51,16 @@ const connectionOn = (socket: Socket) => {
     request: (origin: string, url: string, extra: Partial<Sent<"request">> = {}) => {
       const id = ask(origin, url, extra);
       return until(`an answer to ${url}`, () => outcome(id));
+    },
+    frames: () => messages.filter((message): message is Extract<ToDesktop, { readonly tag: "recordFrame" }> => message.tag === "recordFrame"),
+    calls: (tag: "recordStart" | "recordStop") => messages.filter((message) => message.tag === tag),
+    started: async () => {
+      const { id } = await until("a call to start a recording", () => messages.findLast((message) => message.tag === "recordStart"));
+      send("recordStart", { kind: "answer", id, outcome: { kind: "started" } });
+    },
+    saved: async () => {
+      const { id } = await until("a call to stop a recording", () => messages.findLast((message) => message.tag === "recordStop"));
+      send("recordStop", { kind: "answer", id, outcome: { kind: "saved" } });
     },
     notes: () => messages.flatMap((message) => (message.tag === "grantOrigin" ? [{ origin: message.origin, granted: message.granted }] : [])),
   };
