@@ -190,7 +190,8 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
         yield* Scope.addFinalizer(scope, Effect.sync(leaving.end));
         const response = yield* face.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request), Effect.provideService(CurrentCall, leaving.call), Effect.provideService(CurrentCarrier, leaving.carrier), Scope.provide(scope));
         const source = yield* sourceOf(response, own.listenEnd, leaving.isHeld);
-        if (source === undefined) return response;
+        const { body } = response;
+        if (source === undefined || body._tag === "Empty") return response;
         owned = ownBody(source, {
           admits: () => (own.listenEnd === undefined && !leaving.isHeld()) || standingOf(bearer) === "current",
           isHeld: leaving.isHeld,
@@ -205,7 +206,7 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
           if (request.source.signal.aborted) owned.left();
           else request.source.signal.addEventListener("abort", owned.left, { once: true });
         }
-        return HttpServerResponse.raw(owned.body, { status: response.status, headers: response.headers, contentType: response.body.contentType });
+        return HttpServerResponse.raw(owned.body, { status: response.status, headers: response.headers, contentType: body.contentType });
       });
 
     return {

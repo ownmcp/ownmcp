@@ -375,10 +375,10 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
     const write = (chunk: Uint8Array | string) =>
       Effect.suspend(() => {
         if (broken) return Effect.void;
-        const text = calls.taken(typeof chunk === "string" ? chunk : decoder.decode(chunk));
-        if (text === undefined) return Effect.void;
-        return Effect.tryPromise({ try: () => writer.write(encoder.encode(text)), catch: (cause) => new WriteFailed({ error: toError(cause) }) }).pipe(
-          Effect.andThen(answered(text)),
+        const taken = calls.taken(typeof chunk === "string" ? chunk : decoder.decode(chunk));
+        if (taken === undefined) return Effect.void;
+        return Effect.tryPromise({ try: () => writer.write(taken.bytes), catch: (cause) => new WriteFailed({ error: toError(cause) }) }).pipe(
+          Effect.andThen(answered(taken.text)),
           Effect.catch(({ error }) =>
             Effect.suspend(() => {
               broken = true;

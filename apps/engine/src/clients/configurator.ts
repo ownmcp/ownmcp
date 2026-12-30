@@ -429,7 +429,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     });
 
   const connect: Configurator["connect"] = ({ ready = Effect.void, ...request }) =>
-    Effect.flatMap(settings.unsupported(request.client), (build) => {
+    Effect.flatMap(settings.unsupported(request.client), (build): ReturnType<Configurator["connect"]> => {
       if (build !== undefined) return Effect.succeed({ state: "not_supported" as const, build });
       let asked = false;
       const asking = Effect.suspend(() => {
