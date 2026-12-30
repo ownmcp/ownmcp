@@ -247,6 +247,10 @@ test("the command line names each site with its id, says which one needs no sign
   expect(integrationReport({ integrations: [{ integration: "maple", label: "Maple", logo, auth: "browserSession" }, { integration: "site-open", label: "Fixture site open", logo, auth: "anonymous" }] })).toBe("This version of OwnMCP has these sites:\n\n  Maple (maple)\n  Fixture site open (site-open), needs no sign-in");
 });
 
+test("the command line says which site signs in in steps", () => {
+  expect(integrationReport({ integrations: [{ integration: "chat", label: "Fixture chat", logo: "<svg/>", auth: "steps" }] })).toBe("This version of OwnMCP has these sites:\n\n  Fixture chat (chat), sign-in in steps");
+});
+
 describe("what the command line says about a missing store", () => {
   const lost = ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers"] as const;
   const until = (text: string) => DateTime.makeUnsafe(text);

@@ -161,8 +161,10 @@ export const captureReport = ({ deletion, owners }: CaptureDeletion, { account, 
   return paragraphs(`Not deleted yet: the recordings of ${name}. ${heldBecause[deletion.cause]}`, nextTry);
 };
 
+const signInNote: { readonly [A in IntegrationList["integrations"][number]["auth"]]: string } = { browserSession: "", anonymous: ", needs no sign-in", steps: ", sign-in in steps" };
+
 export const integrationReport = ({ integrations }: IntegrationList) =>
-  integrations.length === 0 ? "This version of OwnMCP has no sites." : paragraphs("This version of OwnMCP has these sites:", integrations.map(({ integration, label, auth }) => `  ${label} (${integration})${auth === "anonymous" ? ", needs no sign-in" : ""}`).join("\n"));
+  integrations.length === 0 ? "This version of OwnMCP has no sites." : paragraphs("This version of OwnMCP has these sites:", integrations.map(({ integration, label, auth }) => `  ${label} (${integration})${signInNote[auth]}`).join("\n"));
 
 const storeFile: { readonly [S in MissingStore["store"]]: string } = { journal: "storage/dispatch.sqlite", settings: "storage/settings.sqlite", accounts: "fence/fence.db", account_list: "accounts.sqlite", registrations: "storage/registrations.sqlite" };
 
