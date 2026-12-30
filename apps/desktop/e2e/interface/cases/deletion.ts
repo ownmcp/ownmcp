@@ -20,14 +20,13 @@ test("a person deletes the data of an account, and a second connection finds onl
   const dialog = await ask(page);
   await expect(dialog).toContainText(`Saved messages and profiles, and the sign-in: ${size} on this device. This cannot be undone.`);
   await dialog.getByRole("button", { name: "Remove and delete data" }).click();
-  await expect(page.getByText("This account is no longer on this device", { exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Account deleted from this device. Ben on Fixture site", exact: true })).toBeVisible();
 
   const { accounts } = await engine.ask("account list", {});
   expect(accounts.map(({ label, state }) => [label, state])).toEqual([["Ada", "active"]]);
   expect((await engine.ask("storage show", {})).accounts.map(({ selector }) => selector)).toEqual([ada]);
   expect(await assistant.call("get_conversation", { account: ben, id: "c-1" })).toMatchObject(refusedAs("GrantDenied"));
 
-  await page.getByRole("link", { name: "Back to Accounts" }).click();
   await expect(page.locator("[data-location]").getByRole("listitem").getByRole("link")).toHaveText(["Fixture siteAdaThis deviceConnected"]);
 });
 
@@ -55,7 +54,7 @@ test("a person who quits before the removal ends finds the account disconnected 
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Delete data on this device", exact: true }).click();
   await page.getByRole("dialog", { name: "Delete the data of this account?" }).getByRole("button", { name: "Delete data" }).click();
-  await expect(page.getByText("This account is no longer on this device", { exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Account deleted from this device. Ben on Fixture site", exact: true })).toBeVisible();
   expect((await engine.ask("account list", {})).accounts.map(({ label }) => label)).toEqual(["Ada"]);
 });
 
@@ -83,7 +82,7 @@ test("a person whose connection breaks during the removal is asked again before 
   expect(await tries(engine)).toBe(0);
   expect(await stateOf(engine, ben)).toBe("disconnected");
   await dialog.getByRole("button", { name: "Delete data" }).click();
-  await expect(page.getByText("This account is no longer on this device", { exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Account deleted from this device. Ben on Fixture site", exact: true })).toBeVisible();
   expect(await stateOf(engine, ben)).toBeUndefined();
 });
 
@@ -147,7 +146,7 @@ test.describe("an account that signs in again elsewhere", () => {
 
     await page.goto(`/accounts/${ben}`);
     await (await ask(page)).getByRole("button", { name: "Remove and delete data" }).click();
-    await expect(page.getByText("This account is no longer on this device", { exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Account deleted from this device. Ben on Fixture site", exact: true })).toBeVisible();
 
     const again = await engine.signIn("Ben");
     expect(again).not.toBe(ben);
@@ -178,6 +177,6 @@ test("a double click on Try again tries once while a file cannot go", async ({ p
 
   await engine.unblock(ben);
   await again.click();
-  await expect(page.getByText("This account is no longer on this device", { exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Account deleted from this device. Ben on Fixture site", exact: true })).toBeVisible();
   expect(await tries(engine)).toBe(3);
 });

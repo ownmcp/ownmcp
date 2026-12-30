@@ -11,7 +11,6 @@ const sam = (state: AccountState) => account("linkedin-2", "sam-lee", "linkedin"
 
 const request = { account: "linkedin-1", classes: [...DataClass.literals] };
 
-const gone = "This account is no longer on this device";
 const retried = "OwnMCP also tries again by itself every 30 seconds.";
 
 const view = (page: Page) => {
@@ -27,7 +26,9 @@ const view = (page: Page) => {
     use: panel.locator("[data-part=use]"),
     data: page.getByRole("region", { name: "Data on this device" }),
     again: page.getByRole("button", { name: "Try again", exact: true }),
-    gone: page.getByText(gone, { exact: true }),
+    gone: page.getByText("This account is no longer on this device", { exact: true }),
+    done: page.getByRole("group", { name: "Account deleted from this device. alex-morgan on LinkedIn", exact: true }),
+    rows: panel.getByRole("listitem"),
     failure: page.getByRole("alert"),
   };
 };
@@ -177,14 +178,14 @@ test.describe("the dialog", () => {
   });
 
   test("names recordings and deletes when that answer stays out", async ({ page }) => {
-    const { more, entry, dialog, confirm, gone } = await open(page, "disconnected");
+    const { more, entry, dialog, confirm, done } = await open(page, "disconnected");
     await set(page, { holding: ["capture delete"] });
     await more.click();
     await entry.click();
     await expect(confirm).toBeEnabled();
     await expect(dialog).toContainText("Saved messages and profiles, recordings, and the sign-in. This cannot be undone.");
     await confirm.click();
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
     expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
   });
 
@@ -308,7 +309,7 @@ for (const key of ["Enter", "Space"]) {
 
 test.describe("one click", () => {
   test("removes the account, deletes both parts of its data and ends with the account gone", async ({ page }) => {
-    const { confirm, badge, use, data, gone, more } = await ask(page, "active");
+    const { confirm, badge, use, data, done, more } = await ask(page, "active");
     await set(page, { holding: ["account disconnect", "account delete-data"] });
     await confirm.click();
     await expect(badge).toHaveText("Removing");
@@ -323,9 +324,9 @@ test.describe("one click", () => {
     await expect(data).toContainText("Saved messages and profilesDeletingSign-in and browserDeleting");
 
     await release(page);
-    await expect(gone).toBeVisible();
-    await expect(page.getByRole("link", { name: "Back to Accounts" })).toBeFocused();
-    await expect(badge).toHaveCount(0);
+    await expect(done).toBeFocused();
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
+    await expect(badge).toHaveText(["Paused"]);
     expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request] });
   });
 
@@ -384,9 +385,9 @@ test.describe("one click", () => {
   });
 
   test("on a disconnected account only deletes", async ({ page }) => {
-    const { confirm, gone } = await ask(page, "disconnected");
+    const { confirm, done } = await ask(page, "disconnected");
     await confirm.click();
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
     expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
   });
 
@@ -403,9 +404,9 @@ test.describe("one click", () => {
   });
 
   test("that arrives twice before the page draws again deletes once", async ({ page }) => {
-    const { confirm, gone } = await ask(page, "active");
+    const { confirm, done } = await ask(page, "active");
     await confirm.evaluate((element: HTMLButtonElement) => [element.click(), element.click()]);
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
     expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request] });
   });
 
@@ -425,7 +426,7 @@ test.describe("one click", () => {
 
   test("says after 10 seconds that the browser does not answer, and goes on", async ({ page }) => {
     await page.clock.install();
-    const { confirm, use, gone } = await ask(page, "active");
+    const { confirm, use, done } = await ask(page, "active");
     await set(page, { holding: ["account disconnect"] });
     await pauseClock(page);
     await confirm.click();
@@ -436,7 +437,7 @@ test.describe("one click", () => {
     await expect(use).toContainText("The browser of this account does not answer. This can take up to a minute, then its data is deleted. This goes on when you leave this page, but do not quit OwnMCP before the data is deleted.");
     await release(page);
     await page.clock.resume();
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
   });
 });
 
@@ -494,7 +495,7 @@ test.describe("data that is still there", () => {
       await expect(more).toHaveCount(0);
       await erases(page);
       await again.click();
-      await expect(view(page).gone).toBeVisible();
+      await expect(view(page).done).toBeVisible();
       expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request, request] });
     });
   }
@@ -565,7 +566,7 @@ test.describe("data that is still there", () => {
   });
 
   test("is not claimed when both parts are deleted and only the account is left to clear", async ({ page }) => {
-    const { confirm, use, data, again, badge, gone } = await ask(page, "disconnected");
+    const { confirm, use, data, again, badge, done } = await ask(page, "disconnected");
     await holds(page);
     await confirm.click();
     await expect(use).toHaveText("The data of this account is deletedYou have nothing left to do. The account leaves the list by itself.");
@@ -574,7 +575,7 @@ test.describe("data that is still there", () => {
     await expect(again).toHaveCount(0);
     await enroll(page, [sam("paused")]);
     await reread(page);
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
   });
 
   test("that another program began to delete takes the details along, and the focus goes to the account", async ({ page }) => {
@@ -623,22 +624,23 @@ test.describe("the answer and the list", () => {
   });
 
   test("an account that is gone stays gone when an older list still has it", async ({ page }) => {
-    const { confirm, gone } = await ask(page, "disconnected");
+    const { confirm, done, rows } = await ask(page, "disconnected");
     await set(page, { holding: ["account list"] });
     const before = await lists(page);
     await reread(page);
     await expect.poll(() => lists(page)).toBeGreaterThan(before);
     await confirm.click();
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
     await release(page);
     await settle(page);
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
+    await expect(rows).toHaveCount(1);
   });
 });
 
 test.describe("a removal that fails", () => {
   test("deletes nothing, keeps the account and says why", async ({ page }) => {
-    const { confirm, badge, failure, more, entry, gone } = await ask(page, "active");
+    const { confirm, badge, failure, more, entry, done } = await ask(page, "active");
     await set(page, { disconnect: { refused: { _tag: "StorageFull", store: "accounts", limit: "volume" } } });
     await confirm.click();
     await expect(failure).toHaveText('Removing alex-morgan did not finish, so nothing was deleted. Your device has no room to save this, so make space first. You can select "Delete data on this device" to try again.');
@@ -648,7 +650,7 @@ test.describe("a removal that fails", () => {
     await more.click();
     await entry.click();
     await confirm.click();
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
     await expect(failure).toHaveCount(0);
   });
 
@@ -662,7 +664,7 @@ test.describe("a removal that fails", () => {
   });
 
   test("without an answer although it arrived says that the data is still there and offers the deletion", async ({ page }) => {
-    const { confirm, badge, use, again, failure, gone } = await ask(page, "active");
+    const { confirm, badge, use, again, failure, done } = await ask(page, "active");
     await set(page, { disconnect: { refused: { _tag: "OutcomeUnknown" } }, holding: ["account disconnect"] });
     await confirm.click();
     await expect.poll(() => heldReplies(page)).toBe(1);
@@ -673,7 +675,7 @@ test.describe("a removal that fails", () => {
     await expect(failure).toHaveCount(0);
     await again.click();
     await confirm.click();
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
     expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request] });
   });
 });
@@ -684,7 +686,7 @@ test.describe("a deletion that fails after the removal", () => {
     ["a missing answer", { _tag: "OutcomeUnknown" }, "OwnMCP did not get an answer. Some of its data may already be deleted. This page shows its real state within a minute."],
   ] as const) {
     test(`because of ${name} shows the account disconnected, and a new try asks and then only deletes`, async ({ page }) => {
-      const { confirm, badge, use, again, more, failure, gone, dialog } = await ask(page, "active");
+      const { confirm, badge, use, again, more, failure, done, dialog } = await ask(page, "active");
       await set(page, { deletion: { refused } });
       await confirm.click();
       await expect(use).toHaveText(`Deleting its data did not finish${help}Try again`);
@@ -699,7 +701,7 @@ test.describe("a deletion that fails after the removal", () => {
       await expect(dialog).toHaveAccessibleName("Delete the data of this account?");
       expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request] });
       await confirm.click();
-      await expect(gone).toBeVisible();
+      await expect(done).toBeVisible();
       expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request, request] });
     });
   }
@@ -721,13 +723,13 @@ test.describe("a deletion that fails after the removal", () => {
   });
 
   test("because OwnMCP already finished it by itself ends with the account gone", async ({ page }) => {
-    const { confirm, again, gone } = await ask(page, "disconnected");
+    const { confirm, again, done } = await ask(page, "disconnected");
     await holds(page, "locked");
     await confirm.click();
     await expect(again).toBeVisible();
     await enroll(page, [sam("paused")]);
     await again.click();
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
   });
 
   test("is forgotten once the person leaves the page", async ({ page }) => {
@@ -742,6 +744,198 @@ test.describe("a deletion that fails after the removal", () => {
   });
 });
 
+const at = (page: Page, location: string) => expect(page.locator("[data-location]")).toHaveAttribute("data-location", location);
+
+const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+
+const crumb = (page: Page) => page.locator("header").getByRole("link", { name: "Accounts", exact: true });
+
+test.describe("after the deletion", () => {
+  test("the list takes the place of the page, its notice names the account and has the focus, and Close gives the focus to the heading", async ({ page }) => {
+    const { confirm, done, rows, gone } = await ask(page, "active");
+    await confirm.click();
+    await at(page, "/accounts");
+    await expect(done).toHaveText("Account deleted from this devicealex-morgan on LinkedIn");
+    await settle(page);
+    await expect(done).toBeFocused();
+    await expect(done.getByRole("button")).toHaveCount(1);
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("sam-lee");
+    await expect(gone).toHaveCount(0);
+    await page.keyboard.press(test.info().project.name.startsWith("webkit") ? "Alt+Tab" : "Tab");
+    await expect(done.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(done).toHaveCount(0);
+    await expect(heading(page)).toBeFocused();
+    await expect(heading(page)).toHaveText("Accounts");
+    await reread(page);
+    await settle(page);
+    await expect(done).toHaveCount(0);
+  });
+
+  test("Back leads to the page before the account", async ({ page }) => {
+    await page.goto("/settings");
+    const { confirm, done } = await ask(page, "active");
+    await confirm.click();
+    await expect(done).toBeVisible();
+    await page.goBack();
+    await at(page, "/settings");
+  });
+
+  test("an older entry of the account still says that it is gone, and stays", async ({ page }) => {
+    const { confirm, done, gone } = await open(page, "active");
+    await crumb(page).click();
+    await page.getByRole("link", { name: /alex-morgan/ }).click();
+    await view(page).more.click();
+    await view(page).entry.click();
+    await confirm.click();
+    await expect(done).toBeVisible();
+    await page.goBack();
+    await at(page, "/accounts");
+    await page.goBack();
+    await at(page, "/accounts/linkedin-1");
+    await expect(gone).toBeVisible();
+    await settle(page);
+    await at(page, "/accounts/linkedin-1");
+  });
+
+  test("a person who left for another page stays there and finds the notice at the next visit to the list, once", async ({ page }) => {
+    const { confirm, badge, done } = await ask(page, "active");
+    await set(page, { holding: ["account delete-data"] });
+    await confirm.click();
+    await expect(badge).toHaveText("Deleting");
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await at(page, "/settings");
+    await release(page);
+    await settle(page);
+    await at(page, "/settings");
+    await page.getByRole("link", { name: "Accounts", exact: true }).click();
+    await settle(page);
+    await expect(done).toBeFocused();
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await at(page, "/settings");
+    await page.getByRole("link", { name: "Accounts", exact: true }).click();
+    await expect(view(page).rows).toHaveCount(1);
+    await expect(done).toHaveCount(0);
+  });
+
+  test("a person who opened another account stays on its page", async ({ page }) => {
+    const { confirm, badge, done } = await ask(page, "active");
+    await set(page, { holding: ["account delete-data"] });
+    await confirm.click();
+    await expect(badge).toHaveText("Deleting");
+    await crumb(page).click();
+    await page.getByRole("link", { name: /sam-lee/ }).click();
+    await release(page);
+    await settle(page);
+    await at(page, "/accounts/linkedin-2");
+    await expect(badge).toHaveText("Paused");
+    await crumb(page).click();
+    await expect(done).toBeVisible();
+  });
+
+  test("a person who is on the list sees the notice there and keeps the focus", async ({ page }) => {
+    const { confirm, badge, done, rows } = await ask(page, "active");
+    await set(page, { holding: ["account delete-data"] });
+    await confirm.click();
+    await expect(badge).toHaveText("Deleting");
+    await enroll(page, [alex("deleting"), sam("paused")]);
+    await crumb(page).click();
+    await expect(rows).toHaveCount(2);
+    await expect(badge).toHaveText(["Deleting", "Paused"]);
+    await enroll(page, [sam("paused")]);
+    const other = page.getByRole("button", { name: "More for sam-lee", exact: true });
+    await other.focus();
+    await release(page);
+    await expect(done).toBeVisible();
+    await expect(rows).toHaveCount(1);
+    await settle(page);
+    await expect(other).toBeFocused();
+    await done.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(done).toHaveCount(0);
+    await settle(page);
+    await expect(rows).toHaveCount(1);
+  });
+
+  test("a dialog on the list that asks about the account closes when the account is gone", async ({ page }) => {
+    const { confirm, badge, done, dialog, rows } = await ask(page, "active");
+    await set(page, { holding: ["account disconnect"] });
+    await confirm.click();
+    await expect(badge).toHaveText("Removing");
+    await enroll(page, [alex("active"), sam("paused")]);
+    await crumb(page).click();
+    await page.getByRole("button", { name: "More for alex-morgan", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Remove account", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await enroll(page, [alex("disconnected"), sam("paused")]);
+    await set(page, { holding: ["account list"] });
+    await release(page, "account disconnect");
+    await expect(done).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await rows.getByRole("button", { name: "More for sam-lee", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Remove account", exact: true })).toBeVisible();
+  });
+
+  test("the notice names the account that was deleted last", async ({ page }) => {
+    const { more, entry, confirm, badge } = await ask(page, "active");
+    await set(page, { holding: ["account delete-data"] });
+    await confirm.click();
+    await expect(badge).toHaveText("Deleting");
+    await crumb(page).click();
+    await page.getByRole("link", { name: /sam-lee/ }).click();
+    await release(page);
+    await settle(page);
+    await at(page, "/accounts/linkedin-2");
+    await more.click();
+    await entry.click();
+    await confirm.click();
+    await at(page, "/accounts");
+    await expect(page.locator("[data-part=done]")).toHaveText("Account deleted from this devicesam-lee on LinkedIn");
+    await expect(page.getByText("Add your first account", { exact: true })).toBeVisible();
+  });
+
+  test("a list that is older than the deletion does not show the account beside its notice", async ({ page }) => {
+    const { confirm, done, rows } = await ask(page, "disconnected");
+    await set(page, { holding: ["account list"] });
+    await confirm.click();
+    await expect(done).toBeVisible();
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("sam-lee");
+    await release(page);
+    await settle(page);
+    await expect(rows).toHaveCount(1);
+  });
+
+  test("another window that deletes the account leaves the page open, and the list has no notice", async ({ page }) => {
+    const { gone } = await open(page, "disconnected");
+    await enroll(page, [sam("paused")]);
+    await reread(page);
+    await expect(gone).toBeVisible();
+    await settle(page);
+    await at(page, "/accounts/linkedin-1");
+    await page.getByRole("link", { name: "Back to Accounts" }).click();
+    await expect(view(page).rows).toHaveCount(1);
+    await expect(page.locator("[data-part=done]")).toHaveCount(0);
+  });
+
+  for (const [name, answer] of [
+    ["is refused", { refused: { _tag: "StorageFull", store: "accounts", limit: "volume" } }],
+    ["leaves a part", { state: "deleting", classes: [part("browser"), part("mirror", "locked")] }],
+  ] as const) {
+    test(`a deletion that ${name} stays on the page of the account`, async ({ page }) => {
+      const { confirm, again, badge } = await ask(page, "disconnected");
+      await set(page, { deletion: answer });
+      await confirm.click();
+      await expect(again).toBeVisible();
+      await settle(page);
+      await at(page, "/accounts/linkedin-1");
+      await crumb(page).click();
+      await expect(badge).toHaveCount(2);
+      await expect(page.locator("[data-part=done]")).toHaveCount(0);
+    });
+  }
+});
+
 const unanswered = async (page: Page) => {
   const { confirm, again } = view(page);
   await set(page, { deletion: { refused: { _tag: "OutcomeUnknown" } } });
@@ -754,7 +948,7 @@ const unanswered = async (page: Page) => {
 
 test.describe("a new try", () => {
   test("on a disconnected account asks first, and Cancel gives the focus back to its button", async ({ page }) => {
-    const { confirm, again, dialog, gone } = await ask(page, "disconnected");
+    const { confirm, again, dialog, done } = await ask(page, "disconnected");
     await set(page, { deletion: { refused: { _tag: "StorageFull", store: "accounts", limit: "volume" } } });
     await confirm.click();
     await again.click();
@@ -766,7 +960,7 @@ test.describe("a new try", () => {
     await erases(page);
     await again.click();
     await confirm.click();
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
     expect(await sent(page)).toEqual({ disconnects: [], deletions: [request, request] });
   });
 
@@ -837,7 +1031,7 @@ test.describe("a new try", () => {
   });
 
   test("starts once for a double click, also when the engine answers in between", async ({ page }) => {
-    const { confirm, again, gone } = await ask(page, "disconnected");
+    const { confirm, again, done } = await ask(page, "disconnected");
     await holds(page, "locked");
     await confirm.click();
     await expect(again).toBeVisible();
@@ -852,7 +1046,7 @@ test.describe("a new try", () => {
     await settle(page);
     await erases(page);
     await again.click();
-    await expect(gone).toBeVisible();
+    await expect(done).toBeVisible();
     expect(await sent(page)).toEqual({ disconnects: [], deletions: [request, request, request] });
   });
 });
