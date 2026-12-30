@@ -1,42 +1,27 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
 import { isolatedEnvironment } from "../test/harness.ts";
+import { lines, readyEndpoint } from "../test/engine-lines.ts";
 import { testEngine } from "../test/platform-engine.ts";
-
-const lines = (stream: ReadableStream<Uint8Array>) => {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buffered = "";
-  return async () => {
-    for (;;) {
-      const end = buffered.indexOf("\n");
-      if (end !== -1) {
-        const line = buffered.slice(0, end);
-        buffered = buffered.slice(end + 1);
-        return line;
-      }
-      const { value, done } = await reader.read();
-      if (done) return undefined;
-      buffered += decoder.decode(value, { stream: true });
-    }
-  };
-};
+import { forget, hear } from "../test/process-errors.ts";
 
 const within = <A>(promise: Promise<A>, ms: number, what: string) =>
   Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`${what} did not happen within ${ms} ms.`)))]);
 
 test("a supervised daemon reports its endpoint, answers each ping and stops when its stdin ends", async () => {
   const env = isolatedEnvironment();
-  const child = Bun.spawn([process.execPath, ...testEngine, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  void hear("engine", child.stderr);
   try {
     await exchange(child, env);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await child.exited;
+    forget();
   }
 });
 
-const exchange = async (child: Bun.Subprocess<"pipe", "pipe", "ignore">, env: Record<string, string>) => {
+const exchange = async (child: Bun.Subprocess<"pipe", "pipe", "pipe">, env: Record<string, string>) => {
   const read = lines(child.stdout);
   const next = async () => {
     for (;;) {
@@ -44,9 +29,8 @@ const exchange = async (child: Bun.Subprocess<"pipe", "pipe", "ignore">, env: Re
       if (line?.startsWith("{") !== true) return line;
     }
   };
-  const ready = await within(read(), 30_000, "The ready line");
-  expect(ready).toStartWith("ready ");
-  if (process.platform === "darwin") expect(ready?.slice("ready ".length)).toStartWith(env.HOME ?? "");
+  const where = await readyEndpoint(read);
+  if (process.platform === "darwin") expect(where).toStartWith(env.HOME ?? "");
   for (const _ of [1, 2]) {
     void child.stdin.write("ping\n");
     await child.stdin.flush();
