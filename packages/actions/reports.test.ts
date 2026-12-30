@@ -276,10 +276,14 @@ describe("what the command line says about a deletion", () => {
   });
 
   test.each([
-    [0, "the folder /data/media/a"],
-    [1, "1 saved file in /data/media/a"],
-    [3, "3 saved files in /data/media/a"],
-  ])("with %i saved files left, names the folder and the app that ends the deletion", (files, left) => {
+    [0, undefined, "the folder /data/media/a"],
+    [1, undefined, "1 saved file in /data/media/a"],
+    [3, "none", "3 saved files in /data/media/a"],
+    [0, "some", "other files in /data/media/a"],
+    [2, "some", "2 saved files and other files in /data/media/a"],
+    [2, "unknown", "2 saved files and maybe other files in /data/media/a"],
+    [0, "unknown", "maybe other files in /data/media/a"],
+  ] as const)("with %i saved files and others %p left, names the folder and the app that ends the deletion", (files, others, left) => {
     expect(
       deletionReport({
         account: "a",
@@ -287,7 +291,7 @@ describe("what the command line says about a deletion", () => {
         classes: [
           { name: "mirror", result: "erased" },
           { name: "browser", result: "retained" },
-          { name: "file", result: "retained", folder: "/data/media/a", files },
+          { name: "file", result: "retained", folder: "/data/media/a", files, ...(others === undefined ? {} : { others }) },
         ],
       }),
     ).toBe(["Deleted: the stored messages.", "Still on this device: the browser folder with its sign-in.", `Still on this device: ${left}. The OwnMCP app ends the deletion: delete the account there, and choose whether its files go or stay.`].join("\n\n"));

@@ -28,6 +28,7 @@ export const AccountDeletion: Schema.Struct<{
         readonly result: Schema.Literals<readonly ["erased", "retained"]>;
         readonly folder: Schema.optionalKey<Schema.String>;
         readonly files: Schema.optionalKey<Schema.Int>;
+        readonly others: Schema.optionalKey<Schema.Literals<readonly ["none", "some", "unknown"]>>;
     }>, Schema.Struct<{
         readonly name: Schema.String;
         readonly result: Schema.Literal<"held">;
@@ -86,6 +87,7 @@ export const ClassResult: Schema.Union<readonly [Schema.Struct<{
     readonly result: Schema.Literals<readonly ["erased", "retained"]>;
     readonly folder: Schema.optionalKey<Schema.String>;
     readonly files: Schema.optionalKey<Schema.Int>;
+    readonly others: Schema.optionalKey<Schema.Literals<readonly ["none", "some", "unknown"]>>;
 }>, Schema.Struct<{
     readonly name: Schema.String;
     readonly result: Schema.Literal<"held">;
@@ -110,6 +112,7 @@ export const DataDeletion: Schema.Struct<{
         readonly result: Schema.Literals<readonly ["erased", "retained"]>;
         readonly folder: Schema.optionalKey<Schema.String>;
         readonly files: Schema.optionalKey<Schema.Int>;
+        readonly others: Schema.optionalKey<Schema.Literals<readonly ["none", "some", "unknown"]>>;
     }>, Schema.Struct<{
         readonly name: Schema.String;
         readonly result: Schema.Literal<"held">;

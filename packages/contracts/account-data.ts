@@ -14,8 +14,10 @@ export type HeldCause = typeof HeldCause.Type;
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
+const OtherFiles = Schema.Literals(["none", "some", "unknown"]);
+
 export const ClassResult = Schema.Union([
-  Schema.Struct({ name: Schema.String, result: Schema.Literals(["erased", "retained"]), folder: Schema.optionalKey(Schema.String), files: Schema.optionalKey(Count) }),
+  Schema.Struct({ name: Schema.String, result: Schema.Literals(["erased", "retained"]), folder: Schema.optionalKey(Schema.String), files: Schema.optionalKey(Count), others: Schema.optionalKey(OtherFiles) }),
   Schema.Struct({ name: Schema.String, result: Schema.Literal("held"), cause: HeldCause }),
 ]);
 
@@ -42,7 +44,7 @@ export const AccountFilesRequest = Schema.Struct({ account: DataDeletionRequest.
 
 export type AccountFilesRequest = typeof AccountFilesRequest.Type;
 
-export const AccountFiles = Schema.Struct({ account: Schema.String, ...inFolder, others: Schema.Literals(["none", "some", "unknown"]), choice: Schema.NullOr(FilesChoice), deletion: Schema.NullOr(FilesHeld) });
+export const AccountFiles = Schema.Struct({ account: Schema.String, ...inFolder, others: OtherFiles, choice: Schema.NullOr(FilesChoice), deletion: Schema.NullOr(FilesHeld) });
 
 export type AccountFiles = typeof AccountFiles.Type;
 

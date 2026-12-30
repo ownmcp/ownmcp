@@ -124,7 +124,7 @@ describe("a file that nobody decided about", () => {
     const next = await worldAt(root, { retry });
     await Bun.sleep(200);
     expect({ answer, files: contentIn(folder), state: await next.stateOf(account), shown: await next.call("account files", { account }) }).toEqual({
-      answer: { account, state: "disconnected", classes: [...erasedClasses(...every), { name: "file", result: "retained", folder, files: 2 }] },
+      answer: { account, state: "disconnected", classes: [...erasedClasses(...every), { name: "file", result: "retained", folder, files: 2, others: "some" }] },
       files: { ...own, ...persons },
       state: "Disconnected",
       shown: { account, folder, files: 2, bytes: 17, others: "some", choice: null, deletion: null },
@@ -142,7 +142,7 @@ describe("a file that nobody decided about", () => {
     const next = await worldAt(root, { retry });
     const over = await until(async () => (await next.pending()).length === 0);
     expect({ first, pending, over, files: contentIn(folder), state: await next.stateOf(account) }).toEqual({
-      first: { account, state: "disconnected", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "fileError" }, { name: "capture", result: "erased" }, { name: "file", result: "retained", folder, files: 0 }] },
+      first: { account, state: "disconnected", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "fileError" }, { name: "capture", result: "erased" }, { name: "file", result: "retained", folder, files: 0, others: "some" }] },
       pending: [...every],
       over: true,
       files: persons,
@@ -155,7 +155,7 @@ describe("a file that nobody decided about", () => {
     const { media } = mirrorLayout(root);
     symlinkSync(path.join(root, "absent-disk"), media, "junction");
     const world = await disconnectedAt(root, account);
-    expect(await world.call("account delete-data", { account, classes: every })).toEqual({ account, state: "disconnected", classes: [...erasedClasses(...every), { name: "file", result: "retained", folder: folderIn(root, account), files: 0 }] });
+    expect(await world.call("account delete-data", { account, classes: every })).toEqual({ account, state: "disconnected", classes: [...erasedClasses(...every), { name: "file", result: "retained", folder: folderIn(root, account), files: 0, others: "unknown" }] });
   });
 });
 
@@ -301,6 +301,44 @@ describe("the stored choice", () => {
       after: "Erased",
       left: false,
     });
+  });
+
+  test.each([
+    ["recorded files", { saved: own }],
+    ["files of the person alone", { placed: persons }],
+  ] as const)("delete is still the choice after the person removed the empty folder and called it again, and the deletion ends by itself: %s", async (_, files) => {
+    const { root, account, folder } = await accountsAt("files-emptied", files);
+    const release = holdMirror(root, account);
+    const world = await disconnectedAt(root, account, { retry });
+    await world.call("account delete", { account, files: "delete" });
+    rmSync(folder, { recursive: true });
+    const again = Object(await world.call("account delete", { account, files: "delete" }));
+    const { choice } = Object(await world.call("account files", { account }));
+    release();
+    expect({ again: again.state, choice, ends: await isGone(world, account) }).toEqual({ again: "deleting", choice: "delete", ends: true });
+  });
+
+  test("delete ends by itself after a restart that made the missing folder for all files again", async () => {
+    const { root, account } = await accountsAt("files-remade");
+    const world = await disconnectedAt(root, account, { retry });
+    rmSync(mirrorLayout(root).media, { recursive: true, force: true });
+    const { state, files } = Object(await world.call("account delete", { account, files: "delete" }));
+    await world.close();
+    const next = await worldAt(root, { retry });
+    expect({ state, held: files?.held, ends: await isGone(next, account) }).toEqual({ state: "deleting", held: "folder", ends: true });
+  });
+
+  test("delete takes the files that the system writes", async () => {
+    const { root, account, folder } = await accountsAt("files-system", { placed: { ".DS_Store": "names", "Thumbs.db": "pictures" } });
+    const world = await disconnectedAt(root, account);
+    const { state } = Object(await world.call("account delete", { account, files: "delete" }));
+    expect({ state, left: contentIn(folder) }).toEqual({ state: "erased", left: {} });
+  });
+
+  test("a file of the person beside the parts is named", async () => {
+    const { root, account } = await accountsAt("files-in-parts", { placed: { ".parts/mine.txt": "mine" } });
+    const world = await disconnectedAt(root, account);
+    expect(await world.call("account files", { account })).toMatchObject({ files: 0, others: "some" });
   });
 
   test("an open delete stays a delete when account delete-data comes in between", async () => {
