@@ -10,7 +10,9 @@ import { Transport } from "../src/transport.ts";
 import { failNextPipes, overwriteLastError } from "./pipe-failure.ts";
 import { enrolled, enrolmentOf, fixtureSite, platformAt, scriptedLease, sourceWith } from "./platform-engine.ts";
 
-export type Setup = { readonly writeMs?: number; readonly within?: number; readonly stopHangs?: true; readonly breaksAtStart?: true };
+export type Setup = { readonly writeMs?: number; readonly within?: number; readonly stopHangs?: true; readonly breaksAtStart?: true; readonly notBefore?: number; readonly notAfter?: number };
+
+export const runningAfter = (ms: number) => `The engine still runs ${ms} ms after the first error.`;
 
 export const Break = Schema.Struct({ how: Schema.Literals(["exception", "rejection", "socket", "pipe"]), after: Schema.Array(Schema.Number) });
 
@@ -31,6 +33,10 @@ const breakTool: EngineTool = {
       for (const ms of after) setTimeout(breaking(how), ms);
       return { value: {} };
     }),
+};
+
+const sinceFirstError = (ms: number | undefined, then: (ms: number) => void) => {
+  if (ms !== undefined) process.once("uncaughtException", () => void setTimeout(then, ms, ms));
 };
 
 if (import.meta.main) {
@@ -57,10 +63,13 @@ if (import.meta.main) {
   const daemon = Effect.updateService(fencedDaemon(toolbox, platformAt(root).place, { target, enrolment: Layer.provideMerge(enrolment, hanging) }), Transport, (transport) =>
     process.platform === "win32" ? { ...transport, listen: (endpoint, accept, report) => transport.listen(endpoint, (duplex) => (accept(duplex), overwriteLastError()), report) } : transport,
   );
-  await runCommand(
+  sinceFirstError(setup.notBefore, (ms) => console.error(runningAfter(ms)));
+  const running = runCommand(
     Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon.pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell)))),
     ["daemon"],
     1_000,
     setup.within,
   );
+  sinceFirstError(setup.notAfter, () => process.exit(3));
+  await running;
 }
