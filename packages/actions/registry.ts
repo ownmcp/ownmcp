@@ -450,7 +450,7 @@ export const captureDelete = action("capture delete", {
 
 export const integrationList = action("integration list", {
   description:
-    "Lists the sites of this version of ownmcp, sorted by name, each with its integration id, its name, its one-colour SVG logo and how a person signs in. With auth browserSession, account connect opens a window for the sign-in. With auth anonymous, the site needs no sign-in, and account connect refuses it. A site is in the list with and without an account. A site whose recipe ownmcp refuses is left out, and a version without sites returns an empty list.",
+    "Lists the sites of this version of ownmcp, sorted by name, each with its integration id, its name, its one-colour SVG logo and how a person signs in. With auth browserSession, account connect opens a window for the sign-in. With auth steps, the sign-in runs in steps, such as a code to scan. With auth anonymous, the site needs no sign-in, and account connect refuses it. A site is in the list with and without an account. A site whose recipe ownmcp refuses is left out, and a version without sites returns an empty list.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
