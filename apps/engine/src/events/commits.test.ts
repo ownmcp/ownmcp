@@ -274,8 +274,10 @@ describe("the undo of an assistant", () => {
     await (await assistantAt(engine.target, "silent", "work")).reads(engine.a);
     const undo = async () => namedIn(await callAction(engine.target, "client undo", { client: "claude-code" }));
     const held = [await undo(), await undo()];
+    await Effect.runPromise(Effect.flatMap(engine.profiles.trying("work", "codex-cli"), (trial) => trial((ready) => ready, () => false)));
+    const afterFailure = await undo();
     await connect("work", "codex-cli");
-    expect({ held, taken: await undo() }).toEqual({ held: [[work], [work]], taken: [] });
+    expect({ held, afterFailure, taken: await undo() }).toEqual({ held: [[work], [work]], afterFailure: [work], taken: [] });
   }, 60_000);
 });
 
