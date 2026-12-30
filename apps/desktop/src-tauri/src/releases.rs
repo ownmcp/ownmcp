@@ -129,6 +129,8 @@ fn refusal(error: &ownmcp_trust::Error) -> Refusal {
         || lists().any(|error| matches!(error, tough::error::Error::Transport { .. }))
     {
         Refusal::Unreachable
+    } else if matches!(error, ownmcp_trust::Error::NoTarget(_)) {
+        Refusal::Unlisted
     } else {
         Refusal::Refused
     }
@@ -196,12 +198,13 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_package_a_cut_download_and_a_full_disk_are_told_apart() {
+    fn a_changed_package_a_cut_download_a_full_disk_and_a_missing_entry_are_told_apart() {
         let full = refusal(&Error::Store(io::ErrorKind::StorageFull.into()));
         let denied = refusal(&Error::Store(io::ErrorKind::PermissionDenied.into()));
+        let unlisted = refusal(&Error::NoTarget("releases/stable/0.2.0".into()));
         assert_eq!(
-            [refused(Package::Changed), refused(Package::Cut), full, denied],
-            [Refusal::Refused, Refusal::Unreachable, Refusal::Full, Refusal::Unreachable]
+            [refused(Package::Changed), refused(Package::Cut), full, denied, unlisted],
+            [Refusal::Refused, Refusal::Unreachable, Refusal::Full, Refusal::Unreachable, Refusal::Unlisted]
         );
     }
 }

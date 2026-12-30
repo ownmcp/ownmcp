@@ -366,6 +366,16 @@ fn a_target_shorter_than_its_signed_length_fails_and_leaves_no_staged_file() {
     assert!(staged.is_empty(), "{staged:?}");
 }
 
+#[test]
+fn a_download_removes_what_a_killed_one_left() {
+    let (directory, store) = store();
+    let staged = directory.path().join("trust/staged");
+    fs::create_dir_all(&staged).expect("the folder of downloads");
+    fs::write(staged.join(".tmpKilled"), b"half a package").expect("a partial file");
+    let selected = run(&store, "current", &request("0.2.0")).expect("the current release verifies");
+    assert_eq!(walk(&staged), [selected.target.path]);
+}
+
 fn walk(directory: &Path) -> Vec<PathBuf> {
     fs::read_dir(directory).map_or_else(
         |_| Vec::new(),

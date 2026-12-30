@@ -143,6 +143,9 @@ impl Store {
 
     pub(crate) fn staging(&self) -> Result<PathBuf, Error> {
         let staging = self.directory.join("staged");
+        if staging.exists() {
+            fs::remove_dir_all(&staging).map_err(Error::Store)?;
+        }
         fs::create_dir_all(&staging).map_err(Error::Store)?;
         Ok(staging)
     }
