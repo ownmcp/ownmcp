@@ -28,8 +28,11 @@ const toBase64 = Schema.encodeSync(Schema.Uint8ArrayFromBase64);
 
 const fromBase64 = Schema.decodeSync(Schema.Uint8ArrayFromBase64);
 
+const isTransfer = Schema.is(PositiveInt);
+
 export const cut = (message: Message, frameLimit: number, transfer: number): Result.Result<ReadonlyArray<Envelope>, EncodeFailure> =>
-  Result.flatMap(encoded(message), ({ message: checked, bytes }): Result.Result<ReadonlyArray<Envelope>, MessageTooLarge> => {
+  Result.flatMap(encoded(message), ({ message: checked, bytes }): Result.Result<ReadonlyArray<Envelope>, MessageInvalid | MessageTooLarge> => {
+    if (!isTransfer(transfer)) return Result.fail(new MessageInvalid({ field: "transfer" }));
     if (bytes.length <= frameLimit) return Result.succeed([checked]);
     const total = bytes.length;
     const part = (index: number, count: number, data: string): Part => ({ version: protocolVersion, direction: checked.direction, generation: checked.generation, kind: "part", transfer, index, count, total, data });
@@ -38,8 +41,6 @@ export const cut = (message: Message, frameLimit: number, transfer: number): Res
     const count = Math.ceil(total / room);
     return Result.succeed(Array.from({ length: count }, (_, index) => part(index, count, toBase64(bytes.subarray(index * room, (index + 1) * room)))));
   });
-
-const isTransfer = Schema.is(PositiveInt);
 
 export const isPart = (value: unknown) => typeof value === "object" && value !== null && "kind" in value && value.kind === "part";
 

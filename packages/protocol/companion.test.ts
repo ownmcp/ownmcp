@@ -18,6 +18,8 @@ import {
   openDesktopPort,
   openExtensionPort,
   openReceiver,
+  type OutcomeOnceDocumentPortHasRequest,
+  type OutcomeOnlyBeforeDocumentPortHasRequest,
   outcomeWhenDocumentPortCloses,
   parse,
   type Part,
@@ -304,7 +306,9 @@ describe("the outcomes of a request", () => {
   });
 
   test("a document port that closes after it got the request leaves open whether the request left", () => {
-    expect([false, true].map((passed) => outcomeWhenDocumentPortCloses(passed)).map((outcome) => [outcome.kind, departureOf(outcome)])).toEqual([
+    const before: OutcomeOnlyBeforeDocumentPortHasRequest = outcomeWhenDocumentPortCloses(false);
+    const after: OutcomeOnceDocumentPortHasRequest = outcomeWhenDocumentPortCloses(true);
+    expect([before, after].map((outcome) => [outcome.kind, departureOf(outcome)])).toEqual([
       ["documentGone", "neverLeft"],
       ["failed", "mayHaveLeft"],
     ]);
@@ -376,7 +380,23 @@ describe("parts", () => {
     const parts = parted(request, 400, 5);
     const receiver = openReceiver("extension", generation);
     for (const total of [12_582_913, Number.MAX_SAFE_INTEGER]) expect(refused(receiver.take({ ...parts[0], total }))).toEqual({ _tag: "MessageTooLarge", limit: 12_582_912, transfer: 5 });
+    expect(got(receiver.take(parts[0]))).toBeUndefined();
+    expect(refused(receiver.take({ ...parts[1], total: 12_582_913 }))).toEqual({ _tag: "MessageTooLarge", limit: 12_582_912, transfer: 5 });
+    expect(refused(receiver.take(parts[1]))).toEqual({ _tag: "TransferDiscarded", transfer: 5, reason: "orphan" });
     expect(got(decode("extension", parts.map((part) => got(receiver.take(part))).at(-1) ?? new Uint8Array()))).toEqual(request);
+  });
+
+  test("a last part that leaves bytes out and an earlier one that fills the total are refused", () => {
+    const parts = parted(request, 400, 5);
+    const [first] = parts;
+    if (first === undefined) throw new Error("the message went whole");
+    const receiver = openReceiver("extension", generation);
+    for (const wrong of [{ ...first, count: 1 }, { ...first, total: Buffer.from(first.data, "base64").length }]) expect(refused(receiver.take(wrong))).toEqual({ _tag: "TransferDiscarded", transfer: 5, reason: "size" });
+    expect(got(decode("extension", parts.map((part) => got(receiver.take(part))).at(-1) ?? new Uint8Array()))).toEqual(request);
+  });
+
+  test("a transfer number that no receiver takes is refused at the sender, for a short message too", () => {
+    for (const transfer of [0, -1, 1.5]) for (const limit of [400, maxFrameBytes.toExtension]) expect(refused(cut(request, limit, transfer))).toEqual({ _tag: "MessageInvalid", field: "transfer" });
   });
 
   test("a character of four bytes arrives equal wherever two parts cut it", () => {
@@ -482,6 +502,24 @@ describe("frames", () => {
       }
     };
     expect({ ...(await readFrames(maxMessageBytes, chunks())), asked }).toEqual({ read: [], ended: { _tag: "FrameTooLarge", limit: 12_582_912 }, asked: 1 });
+  });
+
+  test("a declared length above the bound is refused before its memory", async () => {
+    const original = globalThis.Uint8Array;
+    const prefix = lengthPrefix(maxMessageBytes + 1);
+    let largest = 0;
+    globalThis.Uint8Array = new Proxy(original, {
+      construct: (target, values: [unknown]) => {
+        if (typeof values[0] === "number") largest = Math.max(largest, values[0]);
+        return Reflect.construct(target, values);
+      },
+    });
+    try {
+      expect((await readFrames(maxMessageBytes, [prefix])).ended).toEqual({ _tag: "FrameTooLarge", limit: maxMessageBytes });
+    } finally {
+      globalThis.Uint8Array = original;
+    }
+    expect(largest).toBeLessThan(1_024);
   });
 
   test.each([1_048_576, 12_582_912, 67_108_864])("a frame of %d bytes passes its own bound, and one byte more is refused", async (size) => {

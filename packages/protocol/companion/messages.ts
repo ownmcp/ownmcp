@@ -112,7 +112,9 @@ export type OutcomeOnlyBeforeDocumentPortHasRequest = Extract<RequestOutcome, { 
 
 export type OutcomeOnceDocumentPortHasRequest = Exclude<RequestOutcome, OutcomeOnlyBeforeDocumentPortHasRequest>;
 
-export const outcomeWhenDocumentPortCloses = (documentPortHasRequest: boolean) => ({ kind: documentPortHasRequest ? "failed" : "documentGone" }) as const satisfies RequestOutcome;
+const closedDocumentPort = { true: { kind: "failed" }, false: { kind: "documentGone" } } as const satisfies { readonly true: OutcomeOnceDocumentPortHasRequest; readonly false: OutcomeOnlyBeforeDocumentPortHasRequest };
+
+export const outcomeWhenDocumentPortCloses = <const Has extends boolean>(documentPortHasRequest: Has) => closedDocumentPort[`${documentPortHasRequest}` as const];
 
 export const ToDesktop = Schema.Union([
   Schema.Struct({ ...head("toDesktop", "status", "note"), serves }),
