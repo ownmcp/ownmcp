@@ -1,6 +1,7 @@
 use ownmcp_control::generated::FolderOpenResultResult as Outcome;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
@@ -8,9 +9,45 @@ const WITHIN: Duration = Duration::from_secs(10);
 
 type Opener = dyn Fn(&Path, Instant) -> bool + Send + Sync;
 
+type Tried = Arc<Mutex<HashSet<PathBuf>>>;
+
+struct Attempt {
+    tried: Tried,
+    folder: PathBuf,
+    result: Outcome,
+    outcome: Option<oneshot::Sender<Outcome>>,
+}
+
+impl Attempt {
+    fn begin(tried: &Tried, folder: PathBuf, outcome: oneshot::Sender<Outcome>) -> Option<Attempt> {
+        let free = tried.lock().unwrap_or_else(PoisonError::into_inner).insert(folder.clone());
+        free.then(|| Attempt {
+            tried: tried.clone(),
+            folder,
+            result: Outcome::Failed,
+            outcome: Some(outcome),
+        })
+    }
+
+    fn run(&mut self, until: Instant, open: &Opener) {
+        let read = |folder: &Path| std::fs::read_dir(folder).is_ok();
+        self.result = show(&self.folder, until, read, |folder| open(folder, until));
+    }
+}
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        self.tried.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.folder);
+        if let Some(outcome) = self.outcome.take() {
+            let _ = outcome.send(self.result);
+        }
+    }
+}
+
 pub struct Folders {
     open: Arc<Opener>,
     within: Duration,
+    tried: Tried,
 }
 
 impl Default for Folders {
@@ -21,17 +58,20 @@ impl Default for Folders {
 
 impl Folders {
     fn through(within: Duration, open: impl Fn(&Path, Instant) -> bool + Send + Sync + 'static) -> Folders {
-        Folders { open: Arc::new(open), within }
+        Folders {
+            open: Arc::new(open),
+            within,
+            tried: Tried::default(),
+        }
     }
 
     pub fn open(&self, folder: PathBuf, answer: impl FnOnce(Outcome) + Send + 'static) {
         let (outcome, shown) = oneshot::channel();
         let (open, within) = (self.open.clone(), self.within);
         let until = Instant::now() + within;
-        let _ = std::thread::Builder::new().spawn(move || {
-            let read = |folder: &Path| std::fs::read_dir(folder).is_ok();
-            let _ = outcome.send(show(&folder, until, read, |folder| open(folder, until)));
-        });
+        if let Some(mut attempt) = Attempt::begin(&self.tried, folder, outcome) {
+            let _ = std::thread::Builder::new().spawn(move || attempt.run(until, open.as_ref()));
+        }
         tauri::async_runtime::spawn(async move {
             let shown = tokio::time::timeout(within, shown).await;
             answer(shown.ok().and_then(Result::ok).unwrap_or(Outcome::Failed));
@@ -200,6 +240,7 @@ mod system {
 mod tests {
     use super::{Folders, Outcome, show, system};
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
@@ -305,6 +346,41 @@ mod tests {
         assert_eq!(first.recv_timeout(SOON), Ok(Outcome::Failed));
         assert!(started.elapsed() >= LIMIT);
         drop(release);
+    }
+
+    #[test]
+    fn a_folder_has_one_attempt_at_a_time_and_is_free_again_when_it_ends() {
+        let (_root, folder) = made("Files");
+        let (entered, enters) = channel();
+        let (release, released) = channel::<()>();
+        let (hangs, released) = (AtomicBool::new(true), Mutex::new(released));
+        let folders = Folders::through(SOON, move |_, _| {
+            let _ = entered.send(());
+            if hangs.swap(false, Ordering::Relaxed) {
+                let _ = released.lock().unwrap_or_else(PoisonError::into_inner).recv_timeout(SOON);
+            }
+            true
+        });
+        let started = Instant::now();
+        let first = pressed(&folders, &folder);
+        enters.recv_timeout(SOON).expect("the file manager gets the folder");
+        assert_eq!([(); 3].map(|()| outcome(&folders, &folder)), [Outcome::Failed; 3]);
+        assert!(started.elapsed() < SOON / 2, "a further press waited for the first one");
+        assert_eq!(enters.try_iter().count(), 0);
+        drop(release);
+        assert_eq!(first.recv_timeout(SOON), Ok(Outcome::Opened));
+        assert_eq!(outcome(&folders, &folder), Outcome::Opened);
+    }
+
+    #[test]
+    fn a_folder_is_free_again_after_an_attempt_that_panicked() {
+        let (_root, folder) = made("Files");
+        let panics = AtomicBool::new(true);
+        let folders = Folders::through(SOON, move |_, _| {
+            assert!(!panics.swap(false, Ordering::Relaxed), "the opener panics once");
+            true
+        });
+        assert_eq!([(); 2].map(|()| outcome(&folders, &folder)), [Outcome::Failed, Outcome::Opened]);
     }
 
     #[test]
