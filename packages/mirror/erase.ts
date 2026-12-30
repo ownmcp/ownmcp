@@ -20,6 +20,7 @@ export interface ErasedScope {
 
 export interface ClassEraser {
   readonly name: string;
+  readonly needsChoice?: true;
   readonly erase: (scope: ErasedScope) => Effect.Effect<number, ClassHeld>;
   readonly present: (scope: ErasedScope) => Effect.Effect<boolean, ClassHeld>;
 }
@@ -182,12 +183,12 @@ export const makeEraser = (options: EraseOptions) => {
 
   const generationOf = (account: string) => Effect.map(Effect.orDie(fence.lifetimes), (rows) => rows.find((row) => row.account === account)?.generation ?? freshGeneration());
 
-  const erase = (account: string, selection: ReadonlyArray<string>) =>
+  const erase = (account: string, selection: ReadonlyArray<string>, without: ReadonlyArray<string> = []) =>
     handles.exclusive(account, (release, _reopen, _settle, renew) =>
       Effect.gen(function* () {
         if (yield* rotating(account)) return yield* new StoreRetired({ account, reason: "Disconnected" });
         const generation = yield* generationOf(account);
-        return yield* completed(account, release, renew, fence.intended(account, generation, selection));
+        return yield* completed(account, release, renew, fence.intended(account, generation, selection, without));
       }),
     );
 
@@ -202,5 +203,5 @@ export const makeEraser = (options: EraseOptions) => {
     Effect.forEach(pending, ({ account, generation }) => handles.exclusive(account, (release, _reopen, _settle, renew) => completed(account, release, renew, fence.erasure(account, generation)))),
   );
 
-  return { erase, left, recovered, names: known.map(({ name }) => name) };
+  return { erase, left, recovered, names: known.flatMap(({ name, needsChoice }) => (needsChoice === true ? [] : [name])) };
 };
