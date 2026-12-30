@@ -58,6 +58,8 @@ const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
 
 const recipeBehind = new WeakMap<Provider, CompiledRecipe>();
 
+export const recipeOf = (provider: Provider) => recipeBehind.get(provider);
+
 const recipeSession: Provider["session"] = (device, ...opened) =>
   Effect.map(makeSession(...opened), (dispatcherOf) => {
     const kept = new WeakMap<Provider, { readonly signedIn: string; readonly bindings: ToolBindings }>();
