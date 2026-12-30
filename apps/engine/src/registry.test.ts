@@ -252,6 +252,36 @@ describe("a bridge", () => {
     expect(alone.stopped()).toEqual(stopped);
   });
 
+  test("follows the next list without a network when it moves the range of a withdrawal", async () => {
+    const { registry, started, stored } = deviceWithBridges("bridge-moved");
+    const engine = await started();
+    for (const version of ["1.2.0", "1.3.0"]) {
+      registry.publish([], [withdrawal(version, version, "whatsapp")]);
+      await engine.refresh();
+      await until(async () => stored()?.[0]?.from === version);
+    }
+    await engine.stop();
+    const versions = { former: whatsapp, next: { ...whatsapp, version: RecipeVersion.make("1.3.0") } };
+    const former = await started({ shell: absentShell }, [versions.former]);
+    await former.stop();
+    const next = await started({ shell: absentShell }, [versions.next]);
+    expect({ former: former.stopped(), next: next.stopped() }).toEqual({ former: [], next: ["whatsapp"] });
+  }, 30_000);
+
+  test("keeps the withdrawal of a bridge that only the next app has, also under a new registry line", async () => {
+    const { registry, started, stored } = deviceWithBridges("bridge-foreign");
+    registry.publish([], [withdrawal("2.0.0", "2.0.0", "signal")]);
+    const engine = await started();
+    await engine.refresh();
+    await until(async () => stored() !== undefined);
+    await engine.stop();
+    const signal = [{ id: "signal", version: RecipeVersion.make("2.0.0") }];
+    const same = await started({ shell: absentShell }, signal);
+    await same.stop();
+    const later = await started({ shell: absentShell, line: 2 }, signal);
+    expect({ same: same.stopped(), later: later.stopped() }).toEqual({ same: ["signal"], later: ["signal"] });
+  }, 30_000);
+
   test("stops at once although the disk refuses the change", async () => {
     const { root, registry, started } = deviceWithBridges("bridge-refused");
     mkdirSync(path.join(`${recipeFileIn(root)}.partial`, "inner"), { recursive: true });
