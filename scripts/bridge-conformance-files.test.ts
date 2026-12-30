@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { type AddressInfo, createServer, type Socket } from "node:net";
-import { Duration, Effect, Queue, Semaphore, Stream } from "effect";
+import { Duration, Effect, Queue, Redacted, Semaphore, Stream } from "effect";
 import { digestOf, engineWith, firstOf } from "../apps/engine/test/bridge/harness.ts";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
@@ -519,6 +519,24 @@ describe.concurrent("a bridge that gives its files ids of its own", () => {
     const whatsapp = readSuites(casesFolder).filter(({ platform }) => platform === "WhatsApp");
     const report = Effect.runPromise(Semaphore.withPermit(places, conformance(ownIds, readContract(readFileSync(contractFile, "utf8")), whatsapp, { only: ["WhatsApp"], now: Date.parse("2026-12-30T00:00:00Z"), longest: briefly })));
     expect({ probes: await reportOf(ownIds), problems: await problemsOf(ownIds), failures: (await report).failures }).toEqual({ probes: right, problems: [], failures: 0 });
+  });
+
+  test("gets the locator of its file back in every probe", async () => {
+    const located = candidateWith({
+      connect: (host, checkpoints) =>
+        Effect.map(chatBridge.connect(host, checkpoints), ({ events, download, ...connection }) => {
+          const inChange = (change: Change): Change => {
+            if (change._tag !== "MessageCreated" || change.message.contentState !== "normal") return change;
+            return { ...change, message: { ...change.message, attachments: change.message.attachments.map((file) => ({ ...file, locator: Redacted.make(`place of ${file.id}`) })) } };
+          };
+          return {
+            ...connection,
+            events: Stream.map(events, (event) => (event._tag === "Batch" ? { ...event, changes: event.changes.map(inChange) } : event)),
+            ...(download === undefined ? {} : { download: (request) => download({ ...request, attachment: { ...request.attachment, id: request.attachment.locator === undefined ? "a file without its place" : Redacted.value(request.attachment.locator).slice("place of ".length) } }) }),
+          };
+        }),
+    });
+    expect(await reportOf(located)).toEqual(right);
   });
 
   test("fails if a file has another id the next time", async () => {
