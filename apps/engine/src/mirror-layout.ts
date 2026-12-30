@@ -17,6 +17,7 @@ export const mirrorLayout = (installation: string) => {
     root,
     fence: path.join(installation, "fence", "fence.db"),
     captures: path.join(installation, "capture"),
+    media: path.join(installation, "media"),
     ledger: path.join(installation, "storage", "reclaim"),
     directoryOf: (account: string) => path.join(root, account),
     fileOf: (account: string, generation: string) => path.join(root, account, generation, storeName),
