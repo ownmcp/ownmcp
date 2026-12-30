@@ -195,8 +195,14 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
     if (targetInfo.type === "page" && targetInfo.browserContextId !== undefined) contexts.add(targetInfo.browserContextId);
   };
 
+  const found = async (params: unknown) => {
+    const { type, targetId } = decodeNamed(params).targetInfo;
+    return type === "page" ? call("Target.attachToTarget", { targetId, flatten: true }) : undefined;
+  };
+
   const heard = async ({ method, params, sessionId }: typeof Notice.Type) => {
     if (method === "Target.attachedToTarget" || method === "Target.targetCreated" || method === "Target.targetInfoChanged") named(params);
+    if (method === "Target.targetCreated" && way.reach === "browser") return found(params);
     if (method === "Target.attachedToTarget" && way.reach !== "firstPage") return attached(params);
     if (method === "Target.detachedFromTarget") return detached(decodeDetached(params).sessionId);
     if (method === "Fetch.requestPaused") return answer(params, sessionId);
@@ -244,7 +250,7 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
   const open = async () => {
     await call("Target.setDiscoverTargets", { discover: true });
     if (way.reach === "browser" && way.fetches) await call("Fetch.enable", { patterns: patternsOf(attempt, way) });
-    if (way.reach !== "firstPage") await follow();
+    if (way.reach !== "firstPage" && way.reach !== "browser") await follow();
     const { targetId } = decodeCreated(await call("Target.createTarget", { url: "about:blank", newWindow: true, ...order.window }));
     if (way.reach === "firstPage") {
       const { sessionId } = decodeSession(await call("Target.attachToTarget", { targetId, flatten: true }));
