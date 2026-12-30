@@ -2,7 +2,7 @@ import type { BridgeEvent, BridgeFailure, Connection, ReadOperation, WriteOperat
 import { type Download, DownloadStopped, FileStopped, type OutgoingFile } from "@ownmcp.dev/bridge-sdk/media";
 import type { WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
-import { Cause, Data, Deferred, Effect, Queue, Schema, Stream } from "effect";
+import { Cause, Data, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
 import { ChatError } from "effect/chat";
 import { type CallFailure, type Offers, type Operation, type OperationName, operations } from "./calls.ts";
 import { decoded, failed, notSent, uncertain } from "./failures.ts";
@@ -28,7 +28,6 @@ class Lost extends Data.TaggedError("Lost")<{}> {}
 
 type Waiting = { readonly answer: Deferred.Deferred<Schema.Json, CallFailure | Lost>; readonly files: ReadonlyArray<OutgoingFile>; readonly size: number; hasLeft: boolean; isAnswered: boolean };
 type Reply = Extract<FromWorker, { readonly _tag: "Answer" | "Refusal" | "Event" }>;
-type Drained = { readonly _tag: "Drained"; readonly done: Deferred.Deferred<void> };
 type Question = Extract<FromWorker, { readonly _tag: "Read" | "List" | "Save" }>;
 
 const envelopeBytes = 1024;
@@ -38,12 +37,13 @@ const isBridgeFailure = (failure: CallFailure): failure is BridgeFailure => !(fa
 export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, post: (parcel: Parcel) => void, sessionFailed: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
-    const replies = yield* Queue.unbounded<Reply | Drained>();
-    const questions = yield* Queue.unbounded<Question>();
+    const replies = yield* Queue.unbounded<Reply, Cause.Done>();
+    const questions = yield* Queue.unbounded<Question, Cause.Done>();
     const calls = new Map<number, Waiting>();
     let lastCall = 0;
     let bytes = 0;
     let isOver = false;
+    let isEnding = false;
     const retired = Deferred.makeUnsafe<void>();
     const isRetired = () => Deferred.isDoneUnsafe(retired);
     const send = (message: FromEngine) => post(() => engineFrame(message));
@@ -66,7 +66,7 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
             const call = (lastCall += 1);
             const size = Buffer.byteLength(JSON.stringify(input));
             const waiting: Waiting = { answer: Deferred.makeUnsafe(), files, size, hasLeft: false, isAnswered: false };
-            if (isOver || isFull() || size > limits.messageBytes - envelopeBytes) {
+            if (isOver || isEnding || isFull() || size > limits.messageBytes - envelopeBytes) {
               Deferred.doneUnsafe(waiting.answer, Effect.fail(new Lost()));
               return { call, waiting };
             }
@@ -151,13 +151,12 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
         const reply = yield* Queue.take(replies);
         if (reply._tag === "Answer") yield* settled(reply.call, Effect.succeed(reply.answer));
         else if (reply._tag === "Refusal") yield* settled(reply.call, Effect.fail(reply.failure));
-        else if (reply._tag === "Drained") yield* Deferred.succeed(reply.done, undefined);
         else if (reply.event._tag !== "Health") {
           yield* Effect.catchCause(takes(reply.event), () => Effect.void);
           send({ _tag: "Confirm" });
         }
       }
-    });
+    }).pipe(Effect.ignore);
 
     const answerOf = (question: Question) => {
       const { ask } = question;
@@ -179,10 +178,9 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
         const frame = engineFrame(yield* Effect.catch(reply, (failure) => Effect.succeed<FromEngine>({ _tag: "Refused", ask, failure })));
         post(() => frame);
       }
-    }).pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : sessionFailed)));
+    }).pipe(Effect.ignore, Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : sessionFailed)));
 
-    yield* Effect.forkScoped(replying);
-    yield* Effect.forkScoped(keeping);
+    const working = [yield* Effect.forkScoped(replying), yield* Effect.forkScoped(keeping)];
 
     return {
       connectionOf,
@@ -211,11 +209,10 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
               return flow.receive(frame);
           }
         }),
-      drained: Effect.suspend(() => {
-        const done = Deferred.makeUnsafe<void>();
-        Queue.offerUnsafe(replies, { _tag: "Drained", done });
-        return Effect.raceFirst(Deferred.await(retired), Deferred.await(done));
+      refuse: Effect.sync(() => {
+        isEnding = true;
       }),
+      drained: Effect.raceFirst(Deferred.await(retired), Queue.end(replies).pipe(Effect.andThen(Queue.end(questions)), Effect.andThen(Fiber.awaitAll(working)))),
       retire: Effect.asVoid(Deferred.succeed(retired, undefined)),
       lose: Effect.sync(() => {
         isOver = true;
