@@ -1,5 +1,5 @@
 import { ConnectRequest, Disconnected } from "@ownmcp.dev/actions/clients";
-import { accessEnded, affected, strayEnded } from "@ownmcp.dev/actions/reports";
+import { accessEnded, affected, entriesGone, entriesLeft, namesWithoutEntry, strayEnded } from "@ownmcp.dev/actions/reports";
 import { defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
@@ -31,7 +31,7 @@ const copy = {
   ended: (name: string) => `${name} is disconnected`,
   check: (name: string) => `Check the settings of ${name}`,
   endedOwn: (name: string) => `OwnMCP ended every connection it set up for ${name}.`,
-  gone: "Its settings have no entry for OwnMCP any more.",
+  gone: (name: string, others: ReadonlyArray<string>) => (others.length === 0 ? "Its settings have no entry for OwnMCP any more." : entriesGone([name, ...others])),
   left: "Left over",
   leftText: {
     there: (name: string) => `The entry for OwnMCP in the settings of ${name}.`,
@@ -84,7 +84,7 @@ const leftRows = (name: string, { entry, step, beside }: Left): ReadonlyArray<re
   ...(beside === null ? [] : [[copy.left, copy.leftText[beside](name)] as const]),
 ];
 
-const sideEffects = (client: LocalClientId, result: Disconnected) => [...("destination" in result ? affected(result) : []), ...accessEnded(result.alsoDisconnected), ...strayEnded(client, result.closedProfile)];
+const sideEffects = (client: LocalClientId, result: Disconnected) => [...("destination" in result ? affected(result) : []), ...accessEnded(result), ...entriesLeft(result.otherEntries), ...strayEnded(client, result.closedProfile)];
 
 export const DisconnectDialogNoDeps = Html.component({
   name: "DisconnectDialog",
@@ -142,12 +142,14 @@ export const DisconnectDialogNoDeps = Html.component({
     const ended = (dialog: DialogParts, client: LocalClientId, name: string, screen: Extract<Screen, { readonly kind: "ended" }>) => {
       const { result } = screen;
       const left = leftIn(result);
+      const without = namesWithoutEntry(result.otherEntries);
       const text = left?.step?.step.command === undefined ? null : textOf(left.step.step);
-      const [title, about] = mayHaveAccess(left) ? [copy.check(name), copy.endedOwn(name)] : [copy.ended(name), left === null ? copy.gone : null];
+      const [title, about] = mayHaveAccess(left) ? [copy.check(name), copy.endedOwn(name)] : [copy.ended(name), left === null ? copy.gone(name, without) : null];
       return [
         header(h, dialog, title, about),
         left === null ? null : facts(h, title, leftRows(name, left)),
         text === null ? null : TextBox(h, { label: copy.step, text, unfolded, onToggle: DisconnectMessage.ToggledText() }),
+        left === null || without.length === 0 ? null : statusLine(h, entriesGone(without)),
         ...sideEffects(client, result).map((line) => statusLine(h, line)),
         result.maybeByHand === undefined ? null : LineWithLink(h, { text: copy.byHand, href: AppRoute.Assistant.href({ params: { id: defaultProfile } }), label: copy.show }),
         ...news(name, screen),

@@ -75,6 +75,18 @@ const decodeManifest = Schema.decodeUnknownOption(Manifest);
 
 export const launchIn = (text: string) => Option.getOrUndefined(Option.map(decodeManifest(text), ({ server }) => server.mcp_config));
 
+const manifestStart = 30 + "manifest.json".length;
+
+export const bundledIn = (file: string) =>
+  Effect.sync(() => {
+    try {
+      const bytes = fs.readFileSync(file);
+      return launchIn(bytes.toString("utf8", manifestStart, manifestStart + bytes.readUInt32LE(18)));
+    } catch {
+      return undefined;
+    }
+  });
+
 export type Written = { readonly _tag: "Written" } | { readonly _tag: "Failed" } | StorageFull;
 
 const nextOf = (file: string) => `${file}.new`;
