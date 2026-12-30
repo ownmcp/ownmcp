@@ -2,4 +2,4 @@
 minimumReleaseAge = 259200
 
 [test]
-preload = ["./scripts/match-object.ts"]
+preload = ["./scripts/match-object.ts", "./scripts/end-on-signal.ts"]
