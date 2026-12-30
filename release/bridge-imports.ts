@@ -7,7 +7,7 @@ import { Schema } from "effect";
 import ts from "typescript";
 import { replacedByBun } from "../apps/engine/src/bridge/replaced.ts";
 
-export const knownKinds = ["import() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "node:vm"] as const;
+export const knownKinds = ["import() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "a syntax error"] as const;
 type KnownKind = (typeof knownKinds)[number];
 
 export const KnownPlace = Schema.Struct({ file: Schema.NonEmptyString, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), kind: Schema.Literals(knownKinds), places: Schema.Int.check(Schema.isGreaterThan(0)) });
@@ -15,15 +15,18 @@ export type KnownPlace = typeof KnownPlace.Type;
 
 export type TreeFile = { readonly file: string; readonly bytes: Uint8Array };
 
-type Place = { readonly kind: KnownKind; readonly line: number };
+type Place = { readonly kind: KnownKind; readonly at: string };
 type Import = { readonly name: string; readonly line: number };
-type Read = { readonly places: readonly Place[]; readonly imports: readonly Import[]; readonly broken: number | undefined };
+type Read = { readonly places: readonly Place[]; readonly imports: readonly Import[] };
 
 const isScript = (file: string) => /\.[cm]?js$/u.test(file);
 const isRead = (file: string) => isScript(file) || file.endsWith(".json");
 const isReplaced = (name: string) => replacedByBun.some((replaced) => replaced === name);
 
-const syntaxErrors = (file: string, text: string) => ts.transpileModule(text, { fileName: file, reportDiagnostics: true, compilerOptions: { allowJs: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.Preserve } }).diagnostics ?? [];
+const octalsOfCommonJs = [1121, 1487, 1488, 1489];
+
+const syntaxErrors = (file: string, text: string) =>
+  (ts.transpileModule(text, { fileName: file, reportDiagnostics: true, compilerOptions: { allowJs: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.Preserve } }).diagnostics ?? []).filter(({ code }) => !octalsOfCommonJs.includes(code));
 
 const isKey = (node: ts.Identifier) => (ts.isPropertyAssignment(node.parent) || ts.isMethodDeclaration(node.parent) || ts.isPropertyDeclaration(node.parent)) && node.parent.name === node;
 
@@ -40,7 +43,7 @@ const nameIn = (node: ts.Node): string | undefined => {
   return isKey(node) || (node.text === "Function" && isTypeCheck(node)) ? undefined : node.text;
 };
 
-const dangerous = ["Worker", "eval", "Function"] as const;
+const dangerous = ["Worker", "eval", "Function", "_compile"] as const;
 
 const dangerIn = (node: ts.Node): KnownKind | undefined => {
   if (ts.isStringLiteralLike(node)) return ["vm", "node:vm"].includes(node.text) ? "node:vm" : undefined;
@@ -53,24 +56,27 @@ const read = (file: string, text: string): Read => {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const places: Place[] = [];
   const imports: Import[] = [];
-  const lineOf = (node: ts.Node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const found = (kind: KnownKind, position: number) => {
+    const { line, character } = source.getLineAndCharacterOfPosition(position);
+    places.push({ kind, at: `${line + 1}:${character + 1}` });
+  };
   const imported = (node: ts.Node, name: ts.Expression | undefined) => {
-    const line = lineOf(node);
-    if (name === undefined || !ts.isStringLiteralLike(name)) places.push({ kind: "import() of a computed name", line });
-    else if (isReplaced(name.text)) places.push({ kind: "import of a package that Bun replaces", line });
-    else imports.push({ name: name.text, line });
+    const start = node.getStart(source);
+    if (name === undefined || !ts.isStringLiteralLike(name)) found("import() of a computed name", start);
+    else if (isReplaced(name.text)) found("import of a package that Bun replaces", start);
+    else imports.push({ name: name.text, line: source.getLineAndCharacterOfPosition(start).line + 1 });
   };
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node)) imported(node, node.moduleSpecifier);
     else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) imported(node, node.moduleSpecifier);
     else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) imported(node, node.arguments[0]);
     const danger = dangerIn(node);
-    if (danger !== undefined) places.push({ kind: danger, line: lineOf(node) });
+    if (danger !== undefined) found(danger, node.getStart(source));
     ts.forEachChild(node, visit);
   };
   visit(source);
-  const [first] = syntaxErrors(file, text);
-  return { places, imports, broken: first === undefined ? undefined : source.getLineAndCharacterOfPosition(first.start ?? 0).line + 1 };
+  for (const { start = 0 } of syntaxErrors(file, text)) found("a syntax error", start);
+  return { places, imports };
 };
 
 const leadsTo = (root: string, file: string, name: string): string | undefined => {
@@ -99,9 +105,8 @@ export const importStops = async (trees: readonly (readonly TreeFile[])[], known
       const root = path.join(work, String(index));
       await placed(root, files);
       for (const { file, bytes } of files.filter((each) => isScript(each.file))) {
-        const { places, imports, broken } = scripts.get(file) ?? read(file, new TextDecoder().decode(bytes));
-        scripts.set(file, { places, imports, broken });
-        if (broken !== undefined) stops.add(`${file}:${broken} is no JavaScript that the release can read.`);
+        const { places, imports } = scripts.get(file) ?? read(file, new TextDecoder().decode(bytes));
+        scripts.set(file, { places, imports });
         for (const { name, line } of imports) {
           const target = leadsTo(root, file, name);
           if (target !== undefined) stops.add(`${file}:${line} imports ${name}, which leads to ${target}.`);
@@ -110,7 +115,7 @@ export const importStops = async (trees: readonly (readonly TreeFile[])[], known
         for (const [kind, found] of Map.groupBy(places, (place) => place.kind)) {
           const entry = known.find((each) => each.file === file && each.kind === kind && each.sha256 === sha256 && each.places === found.length);
           if (entry !== undefined) fitting.add(entry);
-          else for (const { line } of found) stops.add(`${file}:${line} has ${kind}.`);
+          else stops.add(`${file} has ${kind}, places: ${found.length}, at ${found.map(({ at }) => at).join(", ")}.`);
         }
       }
     }
