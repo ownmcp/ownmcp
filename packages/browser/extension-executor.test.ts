@@ -55,6 +55,8 @@ const answering = (answer: ReturnType<ExtensionPort["request"]>) => {
   return { port, calls };
 };
 
+const byNow = <E>(fiber: Fiber.Fiber<string | undefined, E>) => Effect.andThen(settles, Effect.suspend(() => (fiber.pollUnsafe() === undefined ? Effect.as(Fiber.interrupt(fiber), "still open") : Fiber.join(fiber))));
+
 const outcomeOf = (work: Effect.Effect<unknown, { readonly _tag: string }>) => Effect.map(Effect.exit(work), ended);
 
 describe("what the answer of the extension means", () => {
@@ -313,7 +315,7 @@ describe("the time and the end of a request", () => {
         yield* settles;
         const early = write.pollUnsafe() !== undefined;
         yield* advance(1);
-        return { early, result: yield* Fiber.join(write), methods: calls.map(({ method }) => method) };
+        return { early, result: yield* byNow(write), methods: calls.map(({ method }) => method) };
       }),
     );
     expect(observed).toEqual({ early: false, result, methods: [proved ? "POST" : "GET"] });
@@ -331,12 +333,10 @@ describe("the time and the end of a request", () => {
         yield* settles;
         const early = write.pollUnsafe() !== undefined;
         yield* advance(1);
-        yield* settles;
-        const inTime = write.pollUnsafe() !== undefined;
-        return { early, inTime, result: yield* Fiber.join(write), sent: sent() };
+        return { early, result: yield* byNow(write), sent: sent() };
       }),
     );
-    expect(observed).toEqual({ early: false, inTime: true, result: "SessionChanged", sent: 72 });
+    expect(observed).toEqual({ early: false, result: "SessionChanged", sent: 72 });
   });
 
   test("a port that ends while a request waits in the line gets nothing more", async () => {
@@ -347,7 +347,7 @@ describe("the time and the end of a request", () => {
         const waiting = yield* read();
         yield* Deferred.succeed(portEnds, undefined);
         yield* answerFirst;
-        return { result: ended(yield* Fiber.join(waiting)), sent: sent() };
+        return { result: yield* byNow(yield* Effect.forkChild(Effect.map(Fiber.join(waiting), ended))), sent: sent() };
       }),
     );
     expect(observed).toEqual({ result: "SessionChanged", sent: 72 });
