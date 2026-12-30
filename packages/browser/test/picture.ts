@@ -235,6 +235,7 @@ const refusals = {
   clipOfText: "use",
   maskOfText: "use",
   markerOfText: "use",
+  useWithPrefix: "use",
   useOfTitled: "use",
   useOfLink: "use",
   useOfDefinition: "use",
