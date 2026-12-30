@@ -437,6 +437,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
   };
   const turns = new Map<string, Turn>();
   const leaving = new Map<string, ReadonlyArray<Turn>>();
+  const closedBy = new Map<string, Set<string>>();
   const oneEnding = Semaphore.makeUnsafe(1);
   const oneConnect = Semaphore.makeUnsafe(1);
   const onTrial = new Set<string>();
@@ -467,6 +468,10 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
       for (const id of ids) turns.set(id, idleTurn());
       for (const program of programs) leaving.set(program, [...(leaving.get(program) ?? []).filter(({ running }) => running > 0), ...ended]);
     });
+  const remembered = (programs: ReadonlyArray<string>, ids: ReadonlyArray<string>) =>
+    Effect.sync(() => {
+      for (const program of programs) closedBy.set(program, new Set([...(closedBy.get(program) ?? []), ...ids]));
+    });
   const quietOf = (program: string) => Effect.suspend(() => Effect.forEach(leaving.get(program) ?? [], ({ quiet }) => quiet.await, { discard: true }));
   const stored = (state: Numbered) => renumbered(state, { ...state, profiles: closedIn(state.profiles, (each) => onTrial.has(each)) });
   const commit = <A, E = never>(update: (state: Held) => Effect.Effect<readonly [A, Held], CatalogError | E>) =>
@@ -489,7 +494,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
   const open: Profiles["open"] = (id, program) =>
     Effect.flatMap(SubscriptionRef.get(held), (state) =>
       isOpen(state, id) && chosenIn(state, program) === id && state.connected?.[program]?.includes(id) === true ? Effect.void : commit((current) => Effect.succeed([undefined, chosenBy(current, id, program)] as const)),
-    );
+    ).pipe(Effect.tap(() => Effect.sync(() => closedBy.forEach((ids) => ids.delete(id)))));
   return {
     all: Effect.map(SubscriptionRef.get(held), ({ profiles }) => profiles),
     find,
@@ -522,7 +527,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
         type Settled = { readonly ended: Ended; readonly given: ReadonlyArray<string>; readonly holders: ReadonlyArray<string> };
         const lost = (exit: Exit.Exit<Settled, CatalogError | ProfileShared>): ReadonlyArray<Affected> => {
           const state = SubscriptionRef.getUnsafe(held);
-          const ids = Exit.isSuccess(exit) ? unionOf(exit.value.given, [chosenIn(state, program)]) : [];
+          const ids = Exit.isSuccess(exit) ? unionOf(exit.value.given, [chosenIn(state, program)], [...(closedBy.get(program) ?? [])]) : [];
           return ids.flatMap((id) => (isDisconnected(state, id) ? [{ _tag: "AssistantEnded", principal: stdio(id), connections: true } as const] : []));
         };
         const settling = authority.change("every", lost)(commit<Settled, ProfileShared>((state) => {
@@ -531,7 +536,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
           const given = unionOf(ended.profiles, connectedTo(state, program), ending.entries[program] ?? []);
           return Effect.succeed([{ ended, given, holders: unionOf([program], ended.others, holdersOf(state, ended.profiles)) }, endedIn(state, program, ended.profiles)] as const);
         }));
-        const end = oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ ended: { profiles, others }, given, holders }) => Effect.andThen(dropped(holders, profiles), counted([program, ...others], given)))));
+        const end = oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ ended: { profiles, others }, given, holders }) => Effect.all([dropped(holders, profiles), counted([program, ...others], given), remembered([program, ...others], given)], { discard: true }))));
         const { others: sharing } = endingIn(yield* SubscriptionRef.get(held), ending);
         const removals = [program, ...(withOthers ? sharing : [])].toSorted();
         const result = yield* removals.reduce(
