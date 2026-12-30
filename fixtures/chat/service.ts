@@ -1,4 +1,5 @@
 import { Effect, Schema, type Scope } from "effect";
+import type { Write } from "./case.ts";
 import { Happening, type Sent } from "./happening.ts";
 
 export const socketOrigin = "wss://chat.invented.example";
@@ -21,7 +22,9 @@ const FromClient = Schema.Union([Hello, Schema.Struct({ took: Schema.Int }), Sch
 
 const decodeClient = Schema.decodeUnknownSync(FromClient);
 
-const decodeWrite = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String, chat: Schema.String }));
+const decodeWrite = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String, chat: Schema.String, id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String), scope: Schema.optionalKey(Schema.Literals(["self", "everyone"])) }));
+
+const operations = { "/send": "post", "/edit": "edit", "/delete": "delete" } as const;
 
 const decodeOlder = Schema.decodeUnknownSync(Schema.Struct({ chat: Schema.String, before: Schema.NullOr(Schema.String), limit: Schema.Int }));
 
@@ -34,6 +37,7 @@ export interface Service {
   readonly play: (happening: Happening) => Effect.Effect<void>;
   readonly count: (path: string) => number;
   readonly calls: () => number;
+  readonly lastWrite: () => Write | undefined;
   readonly atNamedAddress: () => number;
   readonly open: () => number;
 }
@@ -59,6 +63,8 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     let asked: Case<"SecretAsked"> | undefined;
     let nextWrite: Case<"NextWrite"> = { _tag: "NextWrite", ends: "accepted" };
     let renewal: Case<"TokenEnds"> | undefined;
+    let renewalAsked = Promise.withResolvers<void>();
+    let lastWrite: Write | undefined;
     const counts = new Map<string, number>();
     const taken = new Map<number, () => void>();
     const log: Array<{ readonly place: string; readonly happening: Happening }> = [];
@@ -85,8 +91,9 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       for (const happening of missed.splice(0)) void push(happening);
     };
 
-    const write = async (request: Request) => {
-      decodeWrite(await request.json());
+    const write = async (request: Request, operation: Write["operation"]) => {
+      const { chat, id: message, text, scope } = decodeWrite(await request.json());
+      lastWrite = { operation, chat, ...(message === undefined ? {} : { message }), ...(text === undefined ? {} : { text }), ...(scope === undefined ? {} : { scope }) };
       const { ends, id, at, reference } = nextWrite;
       nextWrite = { _tag: "NextWrite", ends: "accepted" };
       if (ends === "refused") return new Response("", { status: 403 });
@@ -117,7 +124,9 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       if (renewal === undefined || given !== token) return new Response("", { status: 401 });
       const { next, answer } = renewal;
       renewal = undefined;
-      if (answer === "lost") return unreadable();
+      renewalAsked.resolve();
+      if (answer === "held") await new Promise<void>((resolve) => request.signal.addEventListener("abort", () => resolve()));
+      if (answer !== "given") return unreadable();
       retired = token;
       token = next;
       return Response.json({ token: next });
@@ -135,7 +144,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
         case "/send":
         case "/edit":
         case "/delete":
-          return write(request);
+          return write(request, operations[url.pathname]);
         case "/older":
           return older(request);
         case "/renew":
@@ -234,10 +243,11 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       }
       if (!online) return isKnownOnlyWhenOnline(happening) ? void missed.push(happening) : undefined;
       if (happening._tag === "SecretAsked") asked = happening;
-      if (happening._tag === "TokenEnds") renewal = happening;
+      if (happening._tag === "TokenEnds") [renewal, renewalAsked] = [happening, Promise.withResolvers<void>()];
       if (happening._tag === "SignedIn") token = happening.token;
       await greeted.promise;
-      await push(happening);
+      const taking = push(happening);
+      await (happening._tag === "TokenEnds" && happening.answer === "held" ? Promise.race([taking, renewalAsked.promise]) : taking);
       if (happening._tag !== "SessionEnded") return;
       const over = socket;
       hungUp();
@@ -249,6 +259,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       play: (happening) => Effect.promise(() => play(happening)),
       count: (path) => counts.get(path) ?? 0,
       calls: () => [...counts.values()].reduce((sum, count) => sum + count, 0),
+      lastWrite: () => lastWrite,
       atNamedAddress: () => atNamedAddress,
       open: () => sockets.size,
     };

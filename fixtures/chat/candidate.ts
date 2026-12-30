@@ -11,10 +11,12 @@ const candidate: Candidate = {
   bridge: chatBridge,
   platforms: "all",
   stage: ({ self, starts }) =>
-    Effect.map(startService({ token: starts === "signed out" ? null : token }), ({ reach, play, count, calls, atNamedAddress }) => ({
+    Effect.map(startService({ token: starts === "signed out" ? null : token }), ({ reach, play, count, calls, lastWrite, open, atNamedAddress }) => ({
       reach,
       play,
       calls,
+      lastWrite,
+      open,
       session: starts === "signed out" ? new Map() : savedSession({ token, who: self }),
       count: (of) => {
         switch (of) {

@@ -6,7 +6,7 @@
       "id": "threema-symbols-on-both-devices",
       "suite": "cases.json",
       "case": "symbols-on-both-devices",
-      "caseSha256": "1ffb148741dcfb02e0f5bfec32c67db3887001fb35d2ea0e4a4418588aa32c31",
+      "caseSha256": "5d89c7db271eb577977be30cd51ebdcab335d7df1c689e24fdfbb701e901028b",
       "expectation": {
         "basis": "`Display` has a code to scan or a text to type.",
         "sha256": "b05e381e74d77b557d0424a6ba82fcd6a560c672deaf9d83ee909b9564ad8809"
@@ -33,7 +33,7 @@
       "id": "threema-ids-with-64-bits",
       "suite": "cases.json",
       "case": "ids-with-64-bits",
-      "caseSha256": "0fc584ac52e3c6e40b2f088525aa1df93420df9e0e767e16bc83b1e6cabc0a2a",
+      "caseSha256": "99364068d6fc8168b2bec1ec3d53f119e41af35e4f391c9ccd0d7d817432615f",
       "expectation": {
         "basis": "The engine and the worker exchange JSON.",
         "sha256": "121c109d903e05de7fb5a52a61e91fc629dd92053166b4c7925868915064020a"
@@ -60,7 +60,7 @@
       "id": "threema-history-starts-with-the-link",
       "suite": "cases.json",
       "case": "history-starts-with-the-link",
-      "caseSha256": "2ad98006d4f2cab286851cad1357e4b3e867d6f1fa7383394e90e7ae68b4e2b3",
+      "caseSha256": "c4b25da550a7a766aaed6fcd551b87b6072e29de76b1d0371219dd49d7a8bad5",
       "expectation": {
         "basis": "`coverage` says which range is complete.",
         "sha256": "832a45be34f9c3610c335353715e54a092b6b7601a5647c4300f157a1e7a5369"

@@ -3,7 +3,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { Cause, Duration, Effect, Option, Queue, Redacted, Result, Schema } from "effect";
 import { type Answered, type Engine, engineWith, interfaceMajor, type Observed } from "../apps/engine/test/bridge/harness.ts";
-import { type BridgeCase, BridgeCases, type Candidate, type CaseStep, type EngineAction, type ExistingCase, expectationOf, problemsOf, shortestSearched, type Stage, stringsIn, textsOf } from "../fixtures/chat/case.ts";
+import { type BridgeCase, BridgeCases, type Candidate, type CaseStep, type EngineAction, type ExistingCase, expectationOf, problemsOf, shortestSearched, type Stage, stringsIn, textsOf, type Write } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import { type ChatOperation, ChatOperation as ChatOperations, Capabilities, rowEntities } from "../packages/bridge-sdk/capabilities.ts";
 import { HistoryRequest } from "../packages/bridge-sdk/history.ts";
@@ -22,6 +22,10 @@ const root = path.resolve(import.meta.dir, "..");
 const command = "test:bridge-conformance";
 
 export const patience = Duration.seconds(30);
+
+export const resendWatch = Duration.seconds(3);
+
+const closingTime = Duration.seconds(5);
 
 const withoutCases = "Moodle";
 
@@ -95,9 +99,24 @@ const withShortThreads = (value: Json, engine: Pick<Engine, "address">): Json =>
   return Object.fromEntries(Object.entries(value).map(([key, held]) => [key, withShortThreads(held, engine)]));
 };
 
+const without = (value: Schema.JsonObject, key: string): Schema.JsonObject => Object.fromEntries(Object.entries(value).filter(([held]) => held !== key));
+
+const ifNamed = (expected: Json | undefined, actual: Json | undefined, key: string): Json | undefined => (!isObject(actual) || (isObject(expected) && expected[key] !== undefined) ? actual : without(actual, key));
+
+const withPart = (value: Schema.JsonObject, key: string, part: Json | undefined): Schema.JsonObject => (part === undefined ? value : { ...value, [key]: part });
+
+const comparableFields = (expected: Json | undefined, actual: Json | undefined): Json | undefined => {
+  if (!Array.isArray(actual)) return actual;
+  return actual.map((field, index) => ifNamed(Array.isArray(expected) ? expected[index] : undefined, field, "label") ?? field);
+};
+
 const comparableStep = (expected: Json, actual: Json): Json => {
   if (!isObject(actual)) return actual;
-  const { place: _, ...step } = actual;
+  const { place: _, ...held } = actual;
+  return comparableCode(expected, withPart(held, "fields", comparableFields(isObject(expected) ? expected["fields"] : undefined, held["fields"])));
+};
+
+const comparableCode = (expected: Json, step: Schema.JsonObject): Json => {
   const [wanted, held] = [isObject(expected) ? expected["code"] : undefined, step["code"]];
   if (!isObject(wanted) || !isObject(held)) return step;
   const code = Object.entries(held).map(([key, value]) => {
@@ -107,27 +126,36 @@ const comparableStep = (expected: Json, actual: Json): Json => {
   return { ...step, code: Object.fromEntries(code) };
 };
 
-const ownPlaces = ["reached", "coverage"] as const;
+const comparableCoverage = (expected: Json, actual: Schema.JsonObject): Schema.JsonObject => {
+  const wanted = isObject(expected) ? expected["coverage"] : undefined;
+  if (wanted === undefined) return without(actual, "coverage");
+  if (wanted === false && actual["coverage"] === undefined) return { ...actual, coverage: false };
+  return wanted === true && actual["coverage"] !== undefined ? { ...actual, coverage: true } : actual;
+};
 
-const comparablePage = (expected: Json, actual: Json): Json => {
+const comparableAnswer = (expected: Json, actual: Json): Json => {
   if (!isObject(expected) || !isObject(actual)) return actual;
-  const present = ownPlaces.filter((key) => expected[key] === true && actual[key] !== undefined);
-  return { ...actual, ...Object.fromEntries(present.map((key) => [key, true])) };
+  if (actual["_tag"] === "Page") return comparableCoverage(expected, expected["reached"] === true && actual["reached"] !== undefined ? { ...actual, reached: true } : actual);
+  return actual["_tag"] === "Rejected" ? withPart(actual, "reason", ifNamed(expected["reason"], actual["reason"], "detail")) : actual;
 };
 
 const namesAll = (expected: Json | undefined, actual: Json | undefined) => Array.isArray(expected) && Array.isArray(actual) && expected.every((kind) => actual.includes(kind));
 
 const comparableEvent = (expected: Json, actual: Schema.JsonObject): Schema.JsonObject => {
+  if (actual["_tag"] === "HistoryDone") return comparableCoverage(expected, actual);
+  if (actual["_tag"] === "Health" && !(isObject(expected) && expected["symptom"] !== undefined)) return without(actual, "symptom");
   const wanted = isObject(expected) ? expected["changeKinds"] : undefined;
   return actual["_tag"] === "SyncGap" && wanted !== undefined && namesAll(wanted, actual["changeKinds"]) ? { ...actual, changeKinds: wanted } : actual;
 };
 
-const allowedHere = (change: Json, { descriptor }: Capabilities): Json => {
-  const info = isObject(change) ? change["info"] : undefined;
-  if (!isObject(change) || !isObject(info) || !Array.isArray(info["capabilities"])) return change;
-  const allowed = info["capabilities"].filter((operation) => descriptor.capabilities.some((declared) => declared === operation)).toSorted();
-  return { ...change, info: { ...info, capabilities: allowed } };
+const allowedIn = (info: Json, { descriptor }: Capabilities): Json => {
+  if (!isObject(info) || info["thread"] === undefined || info["kind"] === undefined) return info;
+  const named = info["capabilities"];
+  const declared = descriptor.capabilities;
+  return { ...info, capabilities: Object.fromEntries(declared.map((operation) => [operation, !Array.isArray(named) || named.includes(operation)])) };
 };
+
+const allowedHere = (change: Json, capabilities: Capabilities): Json => (isObject(change) && change["info"] !== undefined ? { ...change, info: allowedIn(change["info"], capabilities) } : change);
 
 const comparableArrival = (step: Extract<CaseStep, { readonly event: Json } | { readonly change: Json }>, arrived: Arrived, capabilities: Capabilities): readonly [Json, Json] => {
   if ("change" in step) return [{ ...step, change: allowedHere(step.change, capabilities) }, "change" in arrived ? { ...arrived, change: allowedHere(arrived.change, capabilities) } : { ...arrived }];
@@ -220,23 +248,51 @@ export interface CaseVerdict {
 
 const encodeCapabilities = Schema.encodeSync(Capabilities);
 
-const fitted = ({ bridge, platforms }: Candidate, { needs = {} }: BridgeCase): { readonly bridge: Bridge; readonly problems: ReadonlyArray<string> } => {
-  const file: Schema.JsonObject = JSON.parse(JSON.stringify(encodeCapabilities(bridge.capabilities)));
-  if (platforms !== "all") return { bridge, problems: Object.entries(needs).flatMap(([key, value]) => differences(value, file[key], `capabilities.json.${key}`)) };
-  return { bridge: Object.keys(needs).length === 0 ? bridge : defineBridge({ ...bridge, capabilities: { ...file, ...needs } }), problems: [] };
+export const routesOf = ({ messaging }: Capabilities): ReadonlyArray<string> => [...new Set(messaging.map(({ route }) => route))];
+
+const fitted = ({ bridge, platforms }: Candidate, { needs }: BridgeCase, route: string): { readonly bridge: Bridge; readonly problems: ReadonlyArray<string> } => {
+  if (needs === undefined) return { bridge, problems: [] };
+  const { runtime, targets } = needs;
+  const { capabilities } = bridge;
+  if (platforms !== "all") {
+    const own = capabilities.routes.find(({ id }) => id === route)?.targets;
+    return { bridge, problems: [...(runtime === undefined ? [] : differences(runtime, capabilities.runtime, "capabilities.json.runtime")), ...(targets === undefined ? [] : differences(targets, own, `capabilities.json.routes.${route}.targets`))] };
+  }
+  const file: Schema.JsonObject = JSON.parse(JSON.stringify(encodeCapabilities(capabilities)));
+  const routes = capabilities.routes.map((held) => ({ ...held, ...(targets === undefined ? {} : { targets }) }));
+  return { bridge: defineBridge({ ...bridge, capabilities: { ...file, ...(runtime === undefined ? {} : { runtime }), routes } }), problems: [] };
 };
 
-const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: BridgeCase, longest: Duration.Duration) =>
+const writeOf = (action: Extract<EngineAction, { readonly _tag: "Post" | "Edit" | "Delete" }>): Write => {
+  switch (action._tag) {
+    case "Post":
+      return { operation: "post", chat: action.chat, text: action.text };
+    case "Edit":
+      return { operation: "edit", chat: action.chat, message: action.message, text: action.text };
+    case "Delete":
+      return { operation: "delete", chat: action.chat, message: action.message, scope: action.scope };
+  }
+};
+
+const stillOpen = ({ open }: Pick<Stage, "open">) =>
+  Effect.sleep(Duration.millis(10)).pipe(
+    Effect.repeat({ while: () => open() > 0 }),
+    Effect.timeoutOption(closingTime),
+    Effect.map(() => (open() === 0 ? [] : [`${open()} connections stay open after the bridge has ended`])),
+  );
+
+const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: BridgeCase, route: string, longest: Duration.Duration) =>
   Effect.gen(function* () {
     const within = patient(longest);
-    const stage = yield* staged(bridgeCase);
-    const engine = yield* engineWith({ bridge, account: "account-1", route: bridgeCase.route, reach: stage.reach, session: stage.session });
+    const stage = yield* staged({ ...bridgeCase, route });
+    const engine = yield* engineWith({ bridge, account: "account-1", route, reach: stage.reach, session: stage.session });
     const { capabilities } = bridge;
     const texts = textsOf(bridgeCase);
     const answers: Array<Answered> = [];
     const waiting: Array<Arrived> = [];
     const attachments = new Map<string, Schema.JsonObject>();
     let isSigningIn = false;
+    let losesAnswer = false;
     let reached: Json | undefined;
 
     const readable = (seen: Observed) => ("json" in seen ? Effect.succeed(withShortThreads(seen.json, engine)) : ended(`${seen.of} breaks the contract: ${seen.malformed}`));
@@ -261,7 +317,9 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     const connected = Effect.gen(function* () {
       const failed = yield* engine.connect;
       if (failed !== undefined) return yield* ended(`connect ended with ${JSON.stringify(failed)}`);
-      yield* compare({ event: { _tag: "Health", state: "ready" } }, { ...(yield* nextEvent) }, "after connect");
+      const ready = { event: { _tag: "Health", state: "ready" } };
+      const arrived = yield* nextEvent;
+      if (arrived !== undefined) yield* compare(...comparableArrival(ready, arrived, capabilities), "after connect");
     });
 
     const measured = (operation: string, asking: Effect.Effect<Answered>) =>
@@ -272,12 +330,26 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         answers.push(answer);
       });
 
-    const written = (operation: string, asking: Effect.Effect<Answered>) =>
+    const play = (happening: Happening) =>
       Effect.gen(function* () {
+        yield* within(stage.play(happening), `the bridge did not take ${happening._tag}`);
+        if (happening._tag === "NextWrite") losesAnswer = happening.ends === "lost";
+        if (happening._tag === "TokenEnds" && happening.answer === "lost") yield* Effect.sleep(resendWatch);
+      });
+
+    const written = (action: Parameters<typeof writeOf>[0], asking: Effect.Effect<Answered>) =>
+      Effect.gen(function* () {
+        const wanted = writeOf(action);
+        const { operation } = wanted;
         const before = stage.count("writes");
-        answers.push(yield* within(asking, `${operation} did not answer`));
+        const answer = yield* within(asking, `${operation} did not answer`);
+        answers.push(answer);
+        if (losesAnswer) yield* Effect.sleep(resendWatch);
+        losesAnswer = false;
         const sent = stage.count("writes") - before;
         if (sent > 1) return yield* ended(`${operation} reached the service ${sent} times, and a bridge sends once`);
+        if (sent === 1) return yield* compare({ ...wanted }, { ...stage.lastWrite() }, "sent");
+        if ("json" in answer && isObject(answer.json) && answer.json["_tag"] === "Submitted") return yield* ended(`${operation} answered Submitted, and nothing reached the service`);
       });
 
     const known = (value: Json) => Effect.sync(() => void answers.push({ json: value }));
@@ -301,11 +373,11 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
           return measured("history", engine.history(decodeHistory({ id, thread: engine.address(chat), direction: "backward", limit, ...start })));
         }
         case "Post":
-          return written("post", engine.post({ id: WriteRequestId.make(action.id), thread: engine.address(action.chat), content: { text: action.text } }));
+          return written(action, engine.post({ id: WriteRequestId.make(action.id), thread: engine.address(action.chat), content: { text: action.text } }));
         case "Edit":
-          return written("edit", engine.edit({ id: WriteRequestId.make(action.id), thread: engine.address(action.chat), messageId: MessageId.make(action.message), content: { text: action.text } }));
+          return written(action, engine.edit({ id: WriteRequestId.make(action.id), thread: engine.address(action.chat), messageId: MessageId.make(action.message), content: { text: action.text } }));
         case "Delete":
-          return written("delete", engine.delete(decodeDelete({ id: action.id, thread: engine.address(action.chat), messageId: action.message, authorId: action.author, isSelf: action.mine, scope: action.scope })));
+          return written(action, engine.delete(decodeDelete({ id: action.id, thread: engine.address(action.chat), messageId: action.message, authorId: action.author, isSelf: action.mine, scope: action.scope })));
         case "FetchMessage":
           return measured("fetchMessage", engine.fetchMessage(action.chat, MessageId.make(action.message)));
         case "GetThread":
@@ -357,7 +429,8 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
           if ("refused" in answer) return yield* compare({ ...step }, comparableRefusal(step, answer), "answer");
           const value = yield* readable(answer);
           if (isObject(value) && value["_tag"] === "Page") reached = value["reached"];
-          return yield* compare({ ...step }, { answer: "answer" in step ? comparablePage(step.answer, value) : value }, "answer");
+          if ("refused" in step) return yield* compare({ ...step }, { answer: value }, "answer");
+          return yield* compare({ answer: allowedIn(step.answer, capabilities) }, { answer: allowedIn(comparableAnswer(step.answer, value), capabilities) }, "answer");
         }
         const arrived = yield* nextEvent;
         noteFiles(arrived);
@@ -367,24 +440,25 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
 
     if (bridgeCase.starts === "linked") yield* connected;
     for (const [index, step] of bridgeCase.steps.entries()) {
-      const played = "service" in step ? within(stage.play(step.service), `the bridge did not take ${step.service._tag}`) : "engine" in step ? act(step.engine) : expectNext(step);
+      const played = "service" in step ? play(step.service) : "engine" in step ? act(step.engine) : expectNext(step);
       yield* played.pipe(Effect.mapError(({ problems }) => new CaseEnded(problems.map((problem) => `step ${index + 1}: ${problem}`))));
     }
     yield* Effect.sleep(Duration.millis(1));
     yield* engine.disconnect;
     const left = [...waiting, ...(yield* Queue.clear(engine.events)), ...(yield* Queue.clear(engine.steps)), ...answers];
-    if (left.length > 0) return yield* ended(`the case expects nothing more, and there was ${left.map((held) => JSON.stringify(held)).join(", ")}`);
+    const problems = [...(left.length === 0 ? [] : [`the case expects nothing more, and there was ${left.map((held) => JSON.stringify(held)).join(", ")}`]), ...(yield* stillOpen(stage))];
+    if (problems.length > 0) return yield* ended(...problems);
   }).pipe(Effect.scoped);
 
-export const runCase = (candidate: Candidate, bridgeCase: BridgeCase, longest = patience): Effect.Effect<CaseVerdict> => {
+export const runCase = (candidate: Candidate, bridgeCase: BridgeCase, route: string, longest = patience): Effect.Effect<CaseVerdict> => {
   const undeclared = undeclaredIn(bridgeCase, candidate.bridge.capabilities);
   const own = bridgeCase.steps.some((step) => "engine" in step && step.engine._tag === "OwnChat");
-  const recognises = candidate.bridge.capabilities.messaging.some(({ route, self }) => route === bridgeCase.route && self !== null);
+  const recognises = candidate.bridge.capabilities.messaging.some((held) => held.route === route && held.self !== null);
   const missing = [...undeclared, ...(own && !recognises ? ["the chat with oneself"] : [])];
   if (missing.length > 0) return Effect.succeed({ problems: [], undeclared: missing });
-  const { bridge, problems: unfit } = fitted(candidate, bridgeCase);
+  const { bridge, problems: unfit } = fitted(candidate, bridgeCase, route);
   if (unfit.length > 0) return Effect.succeed({ problems: unfit, undeclared: [] });
-  return playedCase(candidate, bridge, bridgeCase, longest).pipe(
+  return playedCase(candidate, bridge, bridgeCase, route, longest).pipe(
     Effect.match({ onSuccess: () => [], onFailure: ({ problems }) => problems }),
     Effect.catchCause((cause) => Effect.succeed([Cause.pretty(cause)])),
     Effect.map((problems) => ({ problems, undeclared: [] })),
@@ -398,6 +472,7 @@ export const refusalsOf = ({ bridge: { capabilities } }: Candidate, suites: Read
   const reads = capabilities.messaging.some(({ capability }) => capability === "messaging.read");
   return [
     ...(capabilities.interfaceMajors.includes(interfaceMajor) ? [] : [`interfaceMajors names ${capabilities.interfaceMajors.join(", ")}, and this contract has the major ${interfaceMajor}`]),
+    ...(needed.length > 0 && routesOf(capabilities).length === 0 ? ["messaging names no route, and a case needs one"] : []),
     ...(reads && !declared.has("MessageCreated") ? ["messaging.read needs MessageCreated in deliveries"] : []),
     ...[...lacking].map(([kind, needs]) => `deliveries lacks ${kind}, which the case ${needs} expects`),
   ];
@@ -419,16 +494,17 @@ const askedOf = (engine: Engine): Readonly<Record<ChatOperation, Effect.Effect<A
 
 const undeclaredName = "an operation that no file names";
 
-export const undeclaredProblems = ({ bridge, stage: staged }: Candidate, asks = askedOf): Effect.Effect<ReadonlyArray<string>> =>
+export const operationProblems = ({ bridge, stage: staged }: Candidate, route: string, asks = askedOf): Effect.Effect<ReadonlyArray<string>> =>
   Effect.gen(function* () {
-    const stage: Stage = yield* staged({ self: "person-1", starts: "linked" });
-    const route = bridge.capabilities.routes[0].id;
+    const stage = yield* staged({ self: "person-1", starts: "linked", route });
     const engine = yield* engineWith({ bridge, account: "account-1", route, reach: stage.reach, session: stage.session });
-    yield* engine.connect;
+    const failed = yield* engine.connect;
+    if (failed !== undefined) return [`connect ended with ${JSON.stringify(failed)}`];
     yield* Effect.timeoutOption(Queue.take(engine.events), patience);
+    const lacking = engine.lacking().map((name) => `capabilities.json names ${name}, and the connection has no function for it`);
     const undeclared = ChatOperations.literals.filter((operation) => !bridge.capabilities.descriptor.capabilities.includes(operation));
     const asked = [...undeclared.map((operation) => [operation, asks(engine)[operation]] as const), [undeclaredName, engine.run(undeclaredName, {})] as const];
-    return (yield* Effect.forEach(asked, ([name, ask]) =>
+    const answered = yield* Effect.forEach(asked, ([name, ask]) =>
       Effect.gen(function* () {
         const before = stage.calls();
         const answer = yield* ask;
@@ -436,7 +512,8 @@ export const undeclaredProblems = ({ bridge, stage: staged }: Candidate, asks = 
         const refused = "refused" in answer ? answer.refused : "an answer";
         return refused === "Unsupported" && calls === 0 ? [] : [`${name} is not in capabilities.json, and it gave ${refused} with ${calls} calls to the service`];
       }),
-    )).flat();
+    );
+    return [...lacking, ...answered.flat()];
   }).pipe(Effect.scoped);
 
 const levels: Readonly<Record<Claims["entries"][number]["source"]["class"], string>> = {
@@ -489,30 +566,37 @@ const suiteReport = (candidate: Candidate, { platform, cases: { cases, sources, 
   Effect.gen(function* () {
     const existing: ReadonlyArray<ExistingCase> = listed ?? [];
     const replayed = yield* recipeCases(existing, recipes);
-    const verdicts = yield* Effect.forEach(cases, (bridgeCase) => Effect.map(runCase(candidate, bridgeCase), (verdict) => ({ bridgeCase, verdict })), { concurrency: 4 });
-    const own = verdicts.map(({ bridgeCase, verdict }) => [bridgeCase.id, { value: jsonOf(bridgeCase), expectation: jsonOf(expectationOf(bridgeCase)), passed: verdict.problems.length === 0 }] as const);
+    const routes = routesOf(candidate.bridge.capabilities);
+    const played = routes.flatMap((route) => cases.map((bridgeCase) => ({ route, bridgeCase })));
+    const verdicts = yield* Effect.forEach(played, ({ route, bridgeCase }) => Effect.map(runCase(candidate, bridgeCase, route), (verdict) => ({ route, bridgeCase, verdict })), { concurrency: 4 });
+    const failed = verdicts.filter(({ verdict }) => verdict.problems.length > 0);
+    const failedIds = new Set(failed.map(({ bridgeCase }) => bridgeCase.id));
+    const own = cases.map((bridgeCase) => [bridgeCase.id, { value: jsonOf(bridgeCase), expectation: jsonOf(expectationOf(bridgeCase)), passed: !failedIds.has(bridgeCase.id) }] as const);
     const held = new Map<string, HeldCase>([...own, ...replayed]);
     const { entries, uncovered } = yield* judgeClaims(held, claims, now, { owner: "platform", command, revisions: new Map(Object.entries(sources)) });
     const levelOf = (id: string) => [...new Set(claims.entries.filter((entry) => entry.case === id).map(({ source }) => levels[source.class]))].join(" and ") || "no evidence";
     const stateOf = (id: string): ReadonlyArray<ClaimVerdict> => entries.filter((entry) => entry.case === id);
-    const failed = verdicts.filter(({ verdict }) => verdict.problems.length > 0);
-    const names = [...cases.map(({ id }) => id), ...existing.map((named) => named.case)];
     const absent = existing.filter((named) => !replayed.has(named.case));
     const broken = existing.filter((named) => replayed.get(named.case)?.passed === false);
-    const unproven = entries.filter(({ state, case: id }) => state === "failed" && ![...failed.map(({ bridgeCase }) => bridgeCase.id), ...[...absent, ...broken].map((named) => named.case)].includes(id));
+    const unproven = entries.filter(({ state, case: id }) => state === "failed" && !failedIds.has(id) && ![...absent, ...broken].some((named) => named.case === id));
     const declined = verdicts.filter(({ verdict }) => verdict.undeclared.length > 0);
     const lines = [
       ...absent.map((named) => `FAIL ${platform}: ${named.recipe} has no case ${named.case}, which stands for "${named.differs}"`),
       ...broken.map((named) => `FAIL ${platform}, recipe ${named.recipe}, case ${named.case}, ${levelOf(named.case)}: the case fails`),
-      ...failed.flatMap(({ bridgeCase: { id, route, rule }, verdict }) => [`FAIL ${platform}, route ${route}, case ${id}, ${levelOf(id)}`, `     rule: ${rule}`, ...verdict.problems.map((problem) => `     ${problem}`)]),
+      ...failed.flatMap(({ route, bridgeCase: { id, rule }, verdict }) => [`FAIL ${platform}, route ${route}, case ${id}, ${levelOf(id)}`, `     rule: ${rule}`, ...verdict.problems.map((problem) => `     ${problem}`)]),
       ...unproven.map(({ id, case: name, reasons }) => `FAIL ${platform}, case ${name}, evidence ${id}: ${reasons.join(", ")}`),
       ...uncovered.map((name) => `FAIL ${platform}, case ${name}: no evidence entry names it`),
-      ...declined.map(({ bridgeCase: { id }, verdict }) => `not declared: ${platform}, case ${id}: capabilities.json leaves out ${verdict.undeclared.join(", ")}`),
+      ...declined.map(({ route, bridgeCase: { id }, verdict }) => `not declared: ${platform}, route ${route}, case ${id}: capabilities.json leaves out ${verdict.undeclared.join(", ")}`),
       ...entries.filter(({ state }) => state === "expired").map(({ id, case: name, reviewBy = "", reasons }) => `expired: ${platform}, case ${name}, evidence ${id}: ${reasons.join(", ") || `the review was due by ${reviewBy}`}`),
     ];
-    const passed = names.length - failed.length - declined.length - absent.length - broken.length;
-    const current = names.filter((id) => stateOf(id).some(({ state }) => state === "current")).length;
-    return { lines: [...lines, `${platform}: ${passed} of ${names.length} cases pass, ${current} with current evidence`], failures: absent.length + broken.length + failed.length + unproven.length + uncovered.length };
+    const currentOf = (names: ReadonlyArray<string>) => names.filter((id) => stateOf(id).some(({ state }) => state === "current")).length;
+    const countOf = (of: string, passed: number, names: ReadonlyArray<string>) => (names.length === 0 ? [] : [{ passed, line: `${of}: ${passed} of ${names.length} cases pass, ${currentOf(names)} with current evidence` }]);
+    const ids = cases.map(({ id }) => id);
+    const counts = [
+      ...routes.flatMap((route) => countOf(`${platform}, route ${route}`, cases.length - [...failed, ...declined].filter((held) => held.route === route).length, ids)),
+      ...countOf(platform, existing.length - absent.length - broken.length, existing.map((named) => named.case)),
+    ];
+    return { lines: [...lines, ...counts.map(({ line }) => line)], passed: counts.reduce((sum, { passed }) => sum + passed, 0), failures: absent.length + broken.length + failed.length + unproven.length + uncovered.length };
   });
 
 export const conformance = (candidate: Candidate, contract: Contract, held: ReadonlyArray<Suite>, { only, now }: { readonly only?: ReadonlyArray<string>; readonly now: number }): Effect.Effect<Report> =>
@@ -520,14 +604,17 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const wanted = only ?? candidate.platforms;
     const suites = held.filter(({ platform }) => wanted === "all" || wanted.includes(platform));
     const unknown = wanted === "all" ? [] : wanted.filter((platform) => !contract.platforms.has(platform));
-    const refused = [...unknown.map((platform) => `the contract names no platform ${platform}`), ...refusalsOf(candidate, suites)];
+    const refused = [...unknown.map((platform) => `the contract names no platform ${platform}`), ...(suites.length === 0 && unknown.length === 0 ? ["no platform with cases is chosen"] : []), ...refusalsOf(candidate, suites)];
     if (refused.length > 0) return { lines: [...refused.map((problem) => `REFUSED ${problem}`), "No case ran."], failures: refused.length };
     const uncovered = coverageProblems(contract, suites, wanted);
-    const undeclared = yield* undeclaredProblems(candidate);
+    const operations = yield* Effect.forEach(routesOf(candidate.bridge.capabilities), (route) => Effect.map(operationProblems(candidate, route), (problems) => problems.map((problem) => `route ${route}: ${problem}`)));
     const reports = yield* Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now));
+    const hasPassed = reports.some(({ passed }) => passed > 0);
+    const failures = reports.reduce((sum, report) => sum + report.failures, 0);
+    const problems = [...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
     return {
-      lines: [...reports.flatMap(({ lines }) => lines), ...[...uncovered, ...undeclared].map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`],
-      failures: reports.reduce((sum, { failures }) => sum + failures, 0) + uncovered.length + undeclared.length,
+      lines: [...reports.flatMap(({ lines }) => lines), ...problems.map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`],
+      failures: failures + problems.length,
     };
   });
 

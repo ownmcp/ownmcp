@@ -6,7 +6,6 @@
   "cases": [
     {
       "id": "symbols-on-both-devices",
-      "route": "linked",
       "rule": "`Display` has a code to scan or a text to type.",
       "differs": "The person compares symbols on both devices.",
       "self": "INVENTD1",
@@ -24,7 +23,6 @@
     },
     {
       "id": "ids-with-64-bits",
-      "route": "linked",
       "rule": "The engine and the worker exchange JSON.",
       "differs": "Ids have 64 bits.",
       "self": "INVENTD1",
@@ -49,7 +47,6 @@
     },
     {
       "id": "history-starts-with-the-link",
-      "route": "linked",
       "rule": "`coverage` says which range is complete.",
       "differs": "The history starts with the link.",
       "self": "INVENTD1",

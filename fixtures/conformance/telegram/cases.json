@@ -6,7 +6,6 @@
   "cases": [
     {
       "id": "code-then-password",
-      "route": "linked",
       "rule": "`Input` asks for something new. `Unlock` asks for the secret of a session that is already there.",
       "differs": "A code can be followed by a password.",
       "self": "1001",
@@ -19,9 +18,9 @@
         { "service": { "_tag": "CodeShown", "scan": "tg://login?token=invented-2", "until": "2026-12-01T10:02:30.000Z" } },
         { "step": { "_tag": "Display", "code": { "qr": "tg://login?token=invented-2" }, "expiresAt": "2026-12-01T10:02:30.000Z" } },
         { "service": { "_tag": "SecretAsked", "secret": "password", "accepts": "an invented password" } },
-        { "step": { "_tag": "Input", "fields": [{ "name": "password", "label": "password", "secret": true }] } },
+        { "step": { "_tag": "Input", "fields": [{ "name": "password", "secret": true }] } },
         { "engine": { "_tag": "Answer", "fields": { "password": "a wrong one" } } },
-        { "step": { "_tag": "Input", "fields": [{ "name": "password", "label": "password", "secret": true }], "refused": true } },
+        { "step": { "_tag": "Input", "fields": [{ "name": "password", "secret": true }], "refused": true } },
         { "engine": { "_tag": "Answer", "fields": { "password": "an invented password" } } },
         { "service": { "_tag": "SignedIn", "space": "telegram", "who": "1001", "name": "Ada Example", "token": "token-1" } },
         { "answer": { "authority": "telegram", "subject": "1001", "displayName": "Ada Example" } }
@@ -29,7 +28,6 @@
     },
     {
       "id": "deletion-without-a-chat",
-      "route": "linked",
       "rule": "A bridge can leave the thread out only if `messageIds` in `capabilities.json` is `account`",
       "differs": "A deletion in a private chat names the message and no chat.",
       "self": "1001",
@@ -48,7 +46,6 @@
     },
     {
       "id": "deletion-in-a-channel",
-      "route": "linked",
       "rule": "The bridge writes the channel into the id of a channel message, such as `channel:9/5`, so that `5` means one message alone.",
       "self": "1001",
       "starts": "linked",
@@ -74,7 +71,6 @@
     },
     {
       "id": "repaired-after-an-absence",
-      "route": "linked",
       "rule": "`checkpoint` names a place from which the provider can repeat everything after it.",
       "differs": "A long absence needs a repair, or leaves a gap.",
       "self": "1001",
@@ -101,7 +97,6 @@
     },
     {
       "id": "gap-after-a-long-absence",
-      "route": "linked",
       "rule": "`SyncGap` says that changes can be missing. It has a range only if both ends are known.",
       "differs": "A long absence needs a repair, or leaves a gap.",
       "self": "1001",
@@ -120,6 +115,61 @@
         { "service": { "_tag": "ConnectionBack" } },
         { "event": { "_tag": "Health", "state": "ready" } },
         { "event": { "_tag": "SyncGap", "source": "repair", "changeKinds": ["MessageCreated"] } }
+      ]
+    },
+    {
+      "id": "goes-on-after-a-restart",
+      "rule": "`connect` also gets the last checkpoint that the engine saved for each scope, and goes on from there.",
+      "self": "1001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "MessageSent", "place": "101", "message": { "chat": "2002", "id": "5", "at": "2026-12-01T10:00:00.000Z", "from": "2002", "mine": false, "text": "The seeds have arrived" } } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "5", "thread": "2002", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "2002", "isSelf": false }, "text": "The seeds have arrived", "mentions": [], "attachments": [] } },
+          "source": "live",
+          "repeatable": true
+        },
+        { "engine": { "_tag": "Restart" } },
+        { "service": { "_tag": "MessageSent", "place": "102", "message": { "chat": "2002", "id": "6", "at": "2026-12-01T12:00:00.000Z", "from": "2002", "mine": false, "text": "The beans came one hour later" } } },
+        {
+          "change": { "_tag": "MessageCreated", "message": { "id": "6", "thread": "2002", "timestamp": "2026-12-01T12:00:00.000Z", "contentState": "normal", "author": { "id": "2002", "isSelf": false }, "text": "The beans came one hour later", "mentions": [], "attachments": [] } },
+          "source": "live",
+          "repeatable": true
+        },
+        { "engine": { "_tag": "Messages" } },
+        { "answer": [["5"], ["6"]] }
+      ]
+    },
+    {
+      "id": "own-message-edited",
+      "rule": "`post`, `edit`, `delete` and a write of `operations` have the id of the engine, and they never fail with an error.",
+      "self": "1001",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted" } },
+        { "engine": { "_tag": "Edit", "id": "write-1", "chat": "2002", "message": "7", "text": "The seeds arrive on Monday" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1" } },
+        { "engine": { "_tag": "Count", "of": "writes" } },
+        { "answer": 1 }
+      ]
+    },
+    {
+      "id": "own-message-deleted-here-or-for-everyone",
+      "rule": "`DeleteRequest` has the author of the message as far as OwnMCP knows it, because a provider can ask for it.",
+      "self": "1001",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted" } },
+        { "engine": { "_tag": "Delete", "id": "write-1", "chat": "2002", "message": "7", "author": "1001", "mine": true, "scope": "self" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1" } },
+        { "service": { "_tag": "NextWrite", "ends": "accepted" } },
+        { "engine": { "_tag": "Delete", "id": "write-2", "chat": "2002", "message": "8", "author": "1001", "mine": true, "scope": "everyone" } },
+        { "answer": { "_tag": "Submitted", "request": "write-2" } },
+        { "engine": { "_tag": "Count", "of": "writes" } },
+        { "answer": 2 }
       ]
     }
   ]

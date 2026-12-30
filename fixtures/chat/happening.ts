@@ -58,7 +58,7 @@ export const Happening = Schema.TaggedUnion({
   ConnectionBack: {},
   SessionEnded: { why: Schema.Literals(["replaced", "signed_out", "locked", "outdated"]) },
   Paused: { until: Schema.optionalKey(At) },
-  TokenEnds: { next: Id, answer: Schema.Literals(["given", "lost"]) },
+  TokenEnds: { next: Id, answer: Schema.Literals(["given", "lost", "held"]) },
   NextWrite: { ends: Schema.Literals(["accepted", "refused", "paused", "lost"]), id: Schema.optionalKey(Id), at: Schema.optionalKey(At), reference: Schema.optionalKey(Id) },
   FileHeld: { id: Id, host: Id, outside: Schema.optionalKey(Schema.Literal(true)), content: Schema.String },
   AnswerHeld: { operation: Id, answer: Schema.Json },

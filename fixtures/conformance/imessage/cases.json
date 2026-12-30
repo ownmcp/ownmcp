@@ -6,13 +6,12 @@
   "cases": [
     {
       "id": "one-system-alone",
-      "route": "linked",
       "rule": "E-mail over IMAP, Signal with its own program and iMessage with its local files need one more port.",
       "differs": "It exists on macOS alone.",
       "self": "mailto:ada@example.com",
       "starts": "linked",
       "changeKinds": ["MessageCreated"],
-      "needs": { "routes": [{ "id": "linked", "targets": ["darwin-arm64"] }] },
+      "needs": { "targets": ["darwin-arm64"] },
       "steps": [
         { "service": { "_tag": "MessageSent", "event": "row-41", "message": { "chat": "iMessage;-;bo@example.com", "id": "00000000-0000-4000-8000-000000000002", "at": "2026-12-01T10:01:00.000Z", "from": "mailto:bo@example.com", "mine": false, "text": "It is about the tomatoes" } } },
         {
@@ -27,8 +26,7 @@
     },
     {
       "id": "one-message-in-two-envelopes",
-      "route": "linked",
-      "rule": "`occurrence` is the provider's id of one event.",
+      "rule": "`AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.",
       "differs": "One message can arrive in several envelopes.",
       "self": "mailto:ada@example.com",
       "starts": "linked",
@@ -54,42 +52,41 @@
           },
           "source": "live"
         },
-        {
-          "service": { "_tag": "MessageSent", "event": "row-42", "message": { "chat": "iMessage;-;bo@example.com", "id": "00000000-0000-4000-8000-000000000001", "at": "2026-12-01T10:00:00.000Z", "from": "mailto:bo@example.com", "mine": false, "text": "Read this: https://garden.example/tomatoes" } }
-        },
+        { "service": { "_tag": "MessageSent", "event": "row-42", "message": { "chat": "iMessage;-;bo@example.com", "id": "00000000-0000-4000-8000-000000000002", "at": "2026-12-01T10:00:01.000Z", "from": "mailto:bo@example.com", "mine": false, "text": "https://garden.example/tomatoes" } } },
         {
           "change": {
             "_tag": "MessageCreated",
             "occurrence": "row-42",
             "message": {
-              "id": "00000000-0000-4000-8000-000000000001",
+              "id": "00000000-0000-4000-8000-000000000002",
               "thread": "iMessage;-;bo@example.com",
-              "timestamp": "2026-12-01T10:00:00.000Z",
+              "timestamp": "2026-12-01T10:00:01.000Z",
               "contentState": "normal",
               "author": { "id": "mailto:bo@example.com", "isSelf": false },
-              "text": "Read this: https://garden.example/tomatoes",
+              "text": "https://garden.example/tomatoes",
               "mentions": [],
               "attachments": []
             }
           },
           "source": "live"
         },
-        { "service": { "_tag": "MessageSent", "event": "row-43", "message": { "chat": "iMessage;-;bo@example.com", "id": "00000000-0000-4000-8000-000000000002", "at": "2026-12-01T10:01:00.000Z", "from": "mailto:bo@example.com", "mine": false, "text": "It is about the tomatoes" } } },
+        { "service": { "_tag": "SameAs", "kind": "message", "old": "00000000-0000-4000-8000-000000000002", "now": "00000000-0000-4000-8000-000000000001", "learned": "event" } },
+        { "event": { "_tag": "AliasFound", "alias": { "kind": "message", "from": "00000000-0000-4000-8000-000000000002", "to": "00000000-0000-4000-8000-000000000001", "evidence": "event" } } },
+        { "service": { "_tag": "MessageSent", "event": "row-43", "message": { "chat": "iMessage;-;bo@example.com", "id": "00000000-0000-4000-8000-000000000003", "at": "2026-12-01T10:01:00.000Z", "from": "mailto:bo@example.com", "mine": false, "text": "It is about the tomatoes" } } },
         {
           "change": {
             "_tag": "MessageCreated",
             "occurrence": "row-43",
-            "message": { "id": "00000000-0000-4000-8000-000000000002", "thread": "iMessage;-;bo@example.com", "timestamp": "2026-12-01T10:01:00.000Z", "contentState": "normal", "author": { "id": "mailto:bo@example.com", "isSelf": false }, "text": "It is about the tomatoes", "mentions": [], "attachments": [] }
+            "message": { "id": "00000000-0000-4000-8000-000000000003", "thread": "iMessage;-;bo@example.com", "timestamp": "2026-12-01T10:01:00.000Z", "contentState": "normal", "author": { "id": "mailto:bo@example.com", "isSelf": false }, "text": "It is about the tomatoes", "mentions": [], "attachments": [] }
           },
           "source": "live"
         },
         { "engine": { "_tag": "Messages" } },
-        { "answer": [["00000000-0000-4000-8000-000000000001", "row-41", "row-42"], ["00000000-0000-4000-8000-000000000002", "row-43"]] }
+        { "answer": [["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "row-41", "row-42"], ["00000000-0000-4000-8000-000000000003", "row-43"]] }
       ]
     },
     {
       "id": "receipt-of-one-address",
-      "route": "linked",
       "rule": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
       "differs": "A receipt belongs to one address of the person.",
       "self": "mailto:ada@example.com",

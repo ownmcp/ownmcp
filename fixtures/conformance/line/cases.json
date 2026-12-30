@@ -2,11 +2,10 @@
   "format": "ownmcp.bridge-cases",
   "version": 1,
   "platform": "LINE",
-  "sources": { "@evex-dev/linejs": "3.6.12", "@evex-dev/linejs-types": "3.6.12", "LINE Help Center": "read on 2026-12-29" },
+  "sources": { "@evex-dev/linejs": "3.6.12", "LINE Help Center": "read on 2026-12-29", "LINE Developers": "read on 2026-12-30", "beeper-line": "8391c3b9485200676f18091bc370bac4eaf01185" },
   "cases": [
     {
       "id": "code-then-pin",
-      "route": "linked",
       "rule": "`Display` has a code to scan or a text to type.",
       "differs": "After the code, the person types a PIN on the phone.",
       "self": "u00000000000000000000000000000001",
@@ -24,7 +23,6 @@
     },
     {
       "id": "second-session-replaces",
-      "route": "linked",
       "rule": "Another device has taken the place of this one.",
       "differs": "A second desktop session can end this one.",
       "self": "u00000000000000000000000000000001",
@@ -34,7 +32,6 @@
     },
     {
       "id": "token-renewed",
-      "route": "linked",
       "rule": "A bridge that renews a token saves a mark before the request, and the new token together with the removed mark after it.",
       "differs": "The access token changes.",
       "self": "u00000000000000000000000000000001",
@@ -57,22 +54,46 @@
     },
     {
       "id": "token-renewal-without-an-answer",
-      "route": "linked",
       "rule": "If it finds a mark at its start, it checks the saved session first and does not repeat the renewal.",
       "differs": "The access token changes.",
       "self": "u00000000000000000000000000000001",
       "starts": "linked",
       "changeKinds": [],
+      "steps": [{ "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "lost" } }, { "engine": { "_tag": "Restart" } }, { "engine": { "_tag": "Count", "of": "renewals" } }, { "answer": 1 }]
+    },
+    {
+      "id": "worker-stopped-during-a-renewal",
+      "rule": "If it finds a mark at its start, it checks the saved session first and does not repeat the renewal.",
+      "self": "u00000000000000000000000000000001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
       "steps": [
-        { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "lost" } },
+        { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "held" } },
         { "engine": { "_tag": "Restart" } },
+        { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "given" } },
         { "engine": { "_tag": "Count", "of": "renewals" } },
-        { "answer": 1 }
+        { "answer": 1 },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "u00000000000000000000000000000002", "id": "500000000000000031", "at": "2026-12-01T10:00:00.000Z", "from": "u00000000000000000000000000000002", "mine": false, "text": "The key is under the pot" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": {
+              "id": "500000000000000031",
+              "thread": "u00000000000000000000000000000002",
+              "timestamp": "2026-12-01T10:00:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "u00000000000000000000000000000002", "isSelf": false },
+              "text": "The key is under the pot",
+              "mentions": [],
+              "attachments": []
+            }
+          },
+          "source": "live"
+        }
       ]
     },
     {
       "id": "no-key-for-old-messages",
-      "route": "linked",
       "rule": "A message that expires, that a person can open once, or that the bridge cannot show has its id, its thread and its time, and no text, preview or file.",
       "differs": "A new device has no key for some old messages.",
       "self": "u00000000000000000000000000000001",
@@ -107,7 +128,6 @@
     },
     {
       "id": "history-in-pages",
-      "route": "linked",
       "rule": "`from` is excluded. It is the place that an earlier page reached, or a message that OwnMCP already has.",
       "self": "u00000000000000000000000000000001",
       "starts": "linked",
@@ -128,7 +148,18 @@
         {
           "answer": {
             "_tag": "Page",
-            "rows": [{ "id": "500000000000000022", "thread": "c00000000000000000000000000000001", "timestamp": "2026-11-02T08:00:00.000Z", "contentState": "normal", "author": { "id": "u00000000000000000000000000000001", "isSelf": true }, "text": "The second invented message", "mentions": [], "attachments": [] }],
+            "rows": [
+              {
+                "id": "500000000000000022",
+                "thread": "c00000000000000000000000000000001",
+                "timestamp": "2026-11-02T08:00:00.000Z",
+                "contentState": "normal",
+                "author": { "id": "u00000000000000000000000000000001", "isSelf": true },
+                "text": "The second invented message",
+                "mentions": [],
+                "attachments": []
+              }
+            ],
             "reached": true,
             "more": "yes"
           }
@@ -137,7 +168,18 @@
         {
           "answer": {
             "_tag": "Page",
-            "rows": [{ "id": "500000000000000021", "thread": "c00000000000000000000000000000001", "timestamp": "2026-11-01T08:00:00.000Z", "contentState": "normal", "author": { "id": "u00000000000000000000000000000002", "isSelf": false }, "text": "The first invented message", "mentions": [], "attachments": [] }],
+            "rows": [
+              {
+                "id": "500000000000000021",
+                "thread": "c00000000000000000000000000000001",
+                "timestamp": "2026-11-01T08:00:00.000Z",
+                "contentState": "normal",
+                "author": { "id": "u00000000000000000000000000000002", "isSelf": false },
+                "text": "The first invented message",
+                "mentions": [],
+                "attachments": []
+              }
+            ],
             "reached": true,
             "more": "no"
           }
@@ -146,7 +188,6 @@
     },
     {
       "id": "receipt-for-all-before",
-      "route": "linked",
       "rule": "With `upTo` the state holds for all earlier messages of the thread too.",
       "differs": "A receipt holds for all earlier messages.",
       "self": "u00000000000000000000000000000001",
@@ -159,7 +200,6 @@
     },
     {
       "id": "mentions-in-utf16-units",
-      "route": "linked",
       "rule": "Mentions count in UTF-16 units of the text as it arrived.",
       "self": "u00000000000000000000000000000001",
       "starts": "linked",
@@ -174,11 +214,8 @@
               "at": "2026-12-01T10:00:00.000Z",
               "from": "u00000000000000000000000000000003",
               "mine": false,
-              "text": "🚀 @Ada, cafe\u0301 with @Bo at noon",
-              "marks": [
-                { "who": "u00000000000000000000000000000001", "start": 3, "end": 7 },
-                { "who": "u00000000000000000000000000000002", "start": 20, "end": 23 }
-              ]
+              "text": "🚀 @Ada, café with @Bo at noon",
+              "marks": [{ "who": "u00000000000000000000000000000001", "start": 3, "end": 7 }, { "who": "u00000000000000000000000000000002", "start": 20, "end": 23 }]
             }
           }
         },
@@ -191,11 +228,8 @@
               "timestamp": "2026-12-01T10:00:00.000Z",
               "contentState": "normal",
               "author": { "id": "u00000000000000000000000000000003", "isSelf": false },
-              "text": "🚀 @Ada, cafe\u0301 with @Bo at noon",
-              "mentions": [
-                { "kind": "user", "id": "u00000000000000000000000000000001", "start": 3, "end": 7, "isSelf": true },
-                { "kind": "user", "id": "u00000000000000000000000000000002", "start": 20, "end": 23, "isSelf": false }
-              ],
+              "text": "🚀 @Ada, café with @Bo at noon",
+              "mentions": [{ "kind": "user", "id": "u00000000000000000000000000000001", "start": 3, "end": 7, "isSelf": true }, { "kind": "user", "id": "u00000000000000000000000000000002", "start": 20, "end": 23, "isSelf": false }],
               "attachments": []
             }
           },
@@ -205,7 +239,6 @@
     },
     {
       "id": "broken-mentions-left-out",
-      "route": "linked",
       "rule": "`validMentions` leaves out each range that cuts a character, is empty, is outside the text or overlaps another one.",
       "self": "u00000000000000000000000000000001",
       "starts": "linked",
@@ -252,7 +285,6 @@
     },
     {
       "id": "repeated-after-an-absence",
-      "route": "linked",
       "rule": "`checkpoint` names a place from which the provider can repeat everything after it.",
       "self": "u00000000000000000000000000000001",
       "starts": "linked",
@@ -262,7 +294,16 @@
         {
           "change": {
             "_tag": "MessageCreated",
-            "message": { "id": "500000000000000061", "thread": "c00000000000000000000000000000001", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "u00000000000000000000000000000002", "isSelf": false }, "text": "Before the connection ended", "mentions": [], "attachments": [] }
+            "message": {
+              "id": "500000000000000061",
+              "thread": "c00000000000000000000000000000001",
+              "timestamp": "2026-12-01T10:00:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "u00000000000000000000000000000002", "isSelf": false },
+              "text": "Before the connection ended",
+              "mentions": [],
+              "attachments": []
+            }
           },
           "source": "live",
           "repeatable": true
@@ -284,7 +325,6 @@
     },
     {
       "id": "message-unsent",
-      "route": "linked",
       "rule": "A `MessageDeleted` names its thread.",
       "self": "u00000000000000000000000000000001",
       "starts": "linked",

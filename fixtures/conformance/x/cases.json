@@ -6,7 +6,6 @@
   "cases": [
     {
       "id": "pin-unlocks-the-session",
-      "route": "linked",
       "rule": "If a session needs a new sign-in or a PIN, the bridge reports `signed_out` or `locked`, and the engine asks the person.",
       "differs": "An encrypted chat needs a PIN on this device.",
       "self": "1700000000000000001",
@@ -17,9 +16,9 @@
         { "event": { "_tag": "Health", "state": "locked" } },
         { "engine": { "_tag": "SignIn" } },
         { "service": { "_tag": "SecretAsked", "secret": "PIN", "accepts": "4711", "unlocks": true } },
-        { "step": { "_tag": "Unlock", "fields": [{ "name": "PIN", "label": "PIN", "secret": true }] } },
+        { "step": { "_tag": "Unlock", "fields": [{ "name": "PIN", "secret": true }] } },
         { "engine": { "_tag": "Answer", "fields": { "PIN": "0000" } } },
-        { "step": { "_tag": "Unlock", "fields": [{ "name": "PIN", "label": "PIN", "secret": true }], "refused": true } },
+        { "step": { "_tag": "Unlock", "fields": [{ "name": "PIN", "secret": true }], "refused": true } },
         { "engine": { "_tag": "Answer", "fields": { "PIN": "4711" } } },
         { "service": { "_tag": "SignedIn", "space": "x", "who": "1700000000000000001", "token": "token-1" } },
         { "answer": { "authority": "x", "subject": "1700000000000000001" } },
@@ -28,7 +27,6 @@
     },
     {
       "id": "keys-only-with-the-pin",
-      "route": "linked",
       "rule": "A message that expires, that a person can open once, or that the bridge cannot show has its id, its thread and its time, and no text, preview or file.",
       "differs": "Its keys come back only with that PIN.",
       "self": "1700000000000000001",
@@ -61,7 +59,7 @@
         { "event": { "_tag": "Health", "state": "locked" } },
         { "engine": { "_tag": "SignIn" } },
         { "service": { "_tag": "SecretAsked", "secret": "PIN", "accepts": "4711", "unlocks": true } },
-        { "step": { "_tag": "Unlock", "fields": [{ "name": "PIN", "label": "PIN", "secret": true }] } },
+        { "step": { "_tag": "Unlock", "fields": [{ "name": "PIN", "secret": true }] } },
         { "engine": { "_tag": "Answer", "fields": { "PIN": "4711" } } },
         { "service": { "_tag": "SignedIn", "space": "x", "who": "1700000000000000001", "token": "token-1" } },
         { "answer": { "authority": "x", "subject": "1700000000000000001" } },

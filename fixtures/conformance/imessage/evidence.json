@@ -6,10 +6,10 @@
       "id": "imessage-one-system-alone",
       "suite": "cases.json",
       "case": "one-system-alone",
-      "caseSha256": "6ba8b237961a63a9c6f50866b41692fec371d9e7ce6606110718ed5a832814cb",
+      "caseSha256": "3c7ded3f7e5b8a9c9bd14e67f166cbd8ca1674a7bf76bd39455786a3f93da810",
       "expectation": {
         "basis": "E-mail over IMAP, Signal with its own program and iMessage with its local files need one more port.",
-        "sha256": "d5aef039972ee8f716bb84ddd93eef74e421ceafb2d80c0dadb3b6c2f4f2bf87"
+        "sha256": "95b9a481e48c5f0983216ff088d6992abcca721eef51a1245c5beb91bbba4937"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",
@@ -41,10 +41,10 @@
       "id": "imessage-one-message-in-two-envelopes",
       "suite": "cases.json",
       "case": "one-message-in-two-envelopes",
-      "caseSha256": "d26a6038aff9cf2ab98fed2d88c3e47aa9a2ca9e266cb1707e9f618abd42038a",
+      "caseSha256": "b25c3e4b9f5232ce6074a43b21bcc52fe7ef52ac2c9523d698c8b820b5ea838b",
       "expectation": {
-        "basis": "`occurrence` is the provider's id of one event.",
-        "sha256": "fbb88575487ce1c4a27cd9d0933bd970da19d5cd3ca466123aa15db833f9a775"
+        "basis": "`AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.",
+        "sha256": "2839619fb04eda9e5be7149bd2f0ccae273688f0e11aff54dcf107059d1965bb"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",
@@ -58,8 +58,8 @@
           "provider": "imsg",
           "surface": "docs/json.md",
           "sourceRevision": "b10e2f7ada92f2cf82608b3282db15abad74980f",
-          "field": "URL preview coalescing: two rows, a guid each, one message",
-          "readAt": "2026-12-29T00:00:00Z",
+          "field": "URL preview coalescing: two rows with a guid each stand for one message",
+          "readAt": "2026-12-30T00:00:00Z",
           "reviewBy": "2027-03-29T00:00:00Z"
         }
       ]
@@ -68,7 +68,7 @@
       "id": "imessage-receipt-of-one-address",
       "suite": "cases.json",
       "case": "receipt-of-one-address",
-      "caseSha256": "28110ee85f5e8543d4126e635fce76aace85b790ea54450a183176891b845c9a",
+      "caseSha256": "ba7cb9c5383114b83f4f8ac6e25850652466e57344898b0a3493ac18c3cf1770",
       "expectation": {
         "basis": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
         "sha256": "8bc94457ec58b936e54c77390fca663166423d71b13bdbc135503017566cfacb"

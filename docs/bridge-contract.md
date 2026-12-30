@@ -65,6 +65,7 @@ A sign-in stays valid after a restart. `connect` opens the saved session without
 - `SyncGap` says that changes can be missing. It has a range only if both ends are known.
 - `occurrence` is the provider's id of one event. A bridge leaves it out if the provider has none. Two equal reactions with a removal between them are three events.
 - `AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.
+- `capabilities` in `ThreadInfo` names the operations that this thread allows. If it is missing, the thread allows every operation that `capabilities.json` names.
 - `isSelf` of an author or a person comes from the direction of the message or from the id of the account, never from a name. It is null if neither is known. A mention always has it, because a mention has an id.
 - A `MessageEdited` has the new content. Its `timestamp` is the time of the edit.
 - A `ReactionRemoved` without `emoji` removes every reaction of that person to the message.
@@ -178,7 +179,7 @@ What the engine has to do, because the package cannot:
 
 ## How the platforms fit
 
-Read from the published code and documents of each platform between 24 November and 25 December 2026. A row is proven once a case in `fixtures/conformance/` has it. The cases of Moodle come with its own bridge, and every other platform has its cases there.
+Read from the published code and documents of each platform between 24 November and 30 December 2026. A row is proven once a case in `fixtures/conformance/` has it. The cases of Moodle come with its own bridge, and every other platform has its cases there.
 
 | Platform | What differs from a plain chat | Where the contract has it |
 | --- | --- | --- |

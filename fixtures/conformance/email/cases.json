@@ -6,7 +6,6 @@
   "cases": [
     {
       "id": "mailbox-renumbered",
-      "route": "linked",
       "rule": "`after` is the checkpoint before it, or null at the start of an epoch.",
       "differs": "A server can renumber a mailbox.",
       "self": "ada@example.com",
@@ -43,7 +42,6 @@
     },
     {
       "id": "one-recipient-refused",
-      "route": "linked",
       "rule": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
       "differs": "It can take a mail for one recipient and refuse another.",
       "self": "ada@example.com",
@@ -62,7 +60,6 @@
     },
     {
       "id": "accepted-and-not-delivered",
-      "route": "linked",
       "rule": "`Submitted` says that the provider took the write. Later facts are events",
       "differs": "An accepted mail is not a delivered one.",
       "self": "ada@example.com",

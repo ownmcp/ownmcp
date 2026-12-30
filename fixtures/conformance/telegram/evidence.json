@@ -6,10 +6,10 @@
       "id": "telegram-code-then-password",
       "suite": "cases.json",
       "case": "code-then-password",
-      "caseSha256": "39334f86a6dbc22652a441dfde3595233453b73d3e143a07f537173e32a34008",
+      "caseSha256": "325d7e8b2228501a706d725ac81888391beda77a53fc66e87af0e05067dde53d",
       "expectation": {
         "basis": "`Input` asks for something new. `Unlock` asks for the secret of a session that is already there.",
-        "sha256": "b23f681c05a30a394fc1193b43a0a7c30585c4c4a993ca1747f9c61e58906558"
+        "sha256": "b26fa2fc3f55d45c26a08d8a780b9c69edd0ac69bcae8e689d65c607d0539ee2"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",
@@ -49,7 +49,7 @@
       "id": "telegram-deletion-without-a-chat",
       "suite": "cases.json",
       "case": "deletion-without-a-chat",
-      "caseSha256": "1bc802322450e7cb46b8072b3c92d1f262562bb87bd1780ec5c4fae992d60209",
+      "caseSha256": "c58a27785917e5f7d99c79356bfaebd5783605f39650e0b9811b3bdf9db0be38",
       "expectation": {
         "basis": "A bridge can leave the thread out only if `messageIds` in `capabilities.json` is `account`",
         "sha256": "ea9750bb30019c24ea1e3233ffac5ca73953a2969cdcb4c4c3e6496bff25dff0"
@@ -76,7 +76,7 @@
       "id": "telegram-deletion-in-a-channel",
       "suite": "cases.json",
       "case": "deletion-in-a-channel",
-      "caseSha256": "99dde61ce564d5d94bd6906a14c62b6f490686820128144cc31bbd67403f040b",
+      "caseSha256": "8465d2bb25bb55c918abb11748da6d63780dbf1c52239f76972bd7f131d2b5ba",
       "expectation": {
         "basis": "The bridge writes the channel into the id of a channel message, such as `channel:9/5`, so that `5` means one message alone.",
         "sha256": "388cfd1de5c228f12d74bb8fd144deb1472ceb112ea2fcbb9de4beb2029f5397"
@@ -103,7 +103,7 @@
       "id": "telegram-repaired-after-an-absence",
       "suite": "cases.json",
       "case": "repaired-after-an-absence",
-      "caseSha256": "d2429fa805a995066cc509798597de5062d376c8df9565a52547e584ca7ef018",
+      "caseSha256": "3279336d12e829c12ba94aaefb331e01c56336b5af7e5a56faa09b76d2155c4a",
       "expectation": {
         "basis": "`checkpoint` names a place from which the provider can repeat everything after it.",
         "sha256": "62c628367ef89081348e1aa91be853e743fbc5a78457c3d71d4e18d653cb4e18"
@@ -130,7 +130,7 @@
       "id": "telegram-gap-after-a-long-absence",
       "suite": "cases.json",
       "case": "gap-after-a-long-absence",
-      "caseSha256": "b4a7796ea724e0b71d4733ed08c6c0067536a0be52330b64d9554c07cb400e90",
+      "caseSha256": "4d31e8bd9119c2a12d57b46ea9bf21ede981286f1fc201d3e7e3bea83ee81051",
       "expectation": {
         "basis": "`SyncGap` says that changes can be missing. It has a range only if both ends are known.",
         "sha256": "c6d42a0089ba16c56b8c787a6cac5fa7f6ed728f229cf500b9bc80531772ba88"
@@ -149,6 +149,87 @@
           "sourceRevision": "read on 2026-12-29",
           "field": "updates.differenceTooLong",
           "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "telegram-goes-on-after-a-restart",
+      "suite": "cases.json",
+      "case": "goes-on-after-a-restart",
+      "caseSha256": "7b19eea496070c6a3e968a7d5a464edc061fd08cb0471cd430dd10713f491195",
+      "expectation": {
+        "basis": "`connect` also gets the last checkpoint that the engine saved for each scope, and goes on from there.",
+        "sha256": "477eee81fc0d80d2c9d15d323339c886c5d2a008ef070c475a26ab0869812fb5"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://core.telegram.org/api/updates"
+      },
+      "assertions": [
+        {
+          "provider": "Telegram API",
+          "surface": "https://core.telegram.org/api/updates",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "the stored pts, and updates.getDifference after a start",
+          "readAt": "2026-12-30T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "telegram-own-message-edited",
+      "suite": "cases.json",
+      "case": "own-message-edited",
+      "caseSha256": "b43efd30a8cf547ce72b5d242b23c8e4b04829314fc01585bbf90c5b8fcf75f5",
+      "expectation": {
+        "basis": "`post`, `edit`, `delete` and a write of `operations` have the id of the engine, and they never fail with an error.",
+        "sha256": "1cdc6d25488d203b400e5ab1f8f6593b267f58f4750b861d12b6845e42b9fe71"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://core.telegram.org/method/messages.editMessage"
+      },
+      "assertions": [
+        {
+          "provider": "Telegram API",
+          "surface": "https://core.telegram.org/method/messages.editMessage",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "peer, id, message",
+          "readAt": "2026-12-30T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "telegram-own-message-deleted-here-or-for-everyone",
+      "suite": "cases.json",
+      "case": "own-message-deleted-here-or-for-everyone",
+      "caseSha256": "83b9244871a18db99510d097ce6dd3fd8e5d39b2fa3b3df97ce2f87b453faabd",
+      "expectation": {
+        "basis": "`DeleteRequest` has the author of the message as far as OwnMCP knows it, because a provider can ask for it.",
+        "sha256": "04c8d3f0c001bddd1bbc7d3bbbe97712dc1559af18a1f669396276c2bc50e433"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://core.telegram.org/method/messages.deleteMessages"
+      },
+      "assertions": [
+        {
+          "provider": "Telegram API",
+          "surface": "https://core.telegram.org/method/messages.deleteMessages",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "id, revoke",
+          "readAt": "2026-12-30T00:00:00Z",
           "reviewBy": "2027-03-29T00:00:00Z"
         }
       ]

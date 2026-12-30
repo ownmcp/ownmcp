@@ -6,7 +6,6 @@
   "cases": [
     {
       "id": "program-of-its-own",
-      "route": "linked",
       "rule": "E-mail over IMAP, Signal with its own program and iMessage with its local files need one more port.",
       "differs": "It is a program of its own.",
       "self": "00000000-0000-4000-8000-00000000000a",
@@ -35,7 +34,6 @@
     },
     {
       "id": "message-known-by-author-and-time",
-      "route": "linked",
       "rule": "A bridge links a message to a write by an id, never by equal text, author or time.",
       "differs": "A message is known by its author and its time.",
       "self": "00000000-0000-4000-8000-00000000000a",
@@ -86,7 +84,6 @@
     },
     {
       "id": "state-for-each-recipient",
-      "route": "linked",
       "rule": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
       "differs": "Each recipient has a state.",
       "self": "00000000-0000-4000-8000-00000000000a",
@@ -107,7 +104,6 @@
     },
     {
       "id": "history-starts-with-the-link",
-      "route": "linked",
       "rule": "`coverage` says which range is complete.",
       "differs": "The history starts with the link, unless the person brings the chats along.",
       "self": "00000000-0000-4000-8000-00000000000a",
@@ -160,7 +156,6 @@
     },
     {
       "id": "chats-brought-along",
-      "route": "linked",
       "rule": "Messages that a provider sends after a new link have no request.",
       "differs": "The history starts with the link, unless the person brings the chats along.",
       "self": "00000000-0000-4000-8000-00000000000a",

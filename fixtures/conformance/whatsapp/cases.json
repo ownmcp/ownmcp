@@ -6,7 +6,6 @@
   "cases": [
     {
       "id": "code-replaced-twice",
-      "route": "linked",
       "rule": "A new offer replaces the one before it, and that one ends with `replaced`.",
       "differs": "A code is replaced several times before it is scanned.",
       "self": "12025550101@s.whatsapp.net",
@@ -26,7 +25,6 @@
     },
     {
       "id": "history-in-pushed-parts",
-      "route": "linked",
       "rule": "Messages that a provider sends after a new link have no request.",
       "differs": "Older messages arrive in pushed parts.",
       "self": "12025550101@s.whatsapp.net",
@@ -56,12 +54,7 @@
           },
           "source": "history"
         },
-        {
-          "service": {
-            "_tag": "HistoryPushed",
-            "messages": [{ "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000001", "at": "2026-11-01T08:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "The first invented message" }]
-          }
-        },
+        { "service": { "_tag": "HistoryPushed", "messages": [{ "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000001", "at": "2026-11-01T08:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "The first invented message" }] } },
         {
           "change": {
             "_tag": "MessageCreated",
@@ -75,7 +68,6 @@
     },
     {
       "id": "older-messages-on-request",
-      "route": "linked",
       "rule": "`history` answers with a `Page`, or with `Pending` if the rows come later as events.",
       "differs": "Older messages arrive in pushed parts.",
       "self": "12025550101@s.whatsapp.net",
@@ -85,13 +77,7 @@
         { "service": { "_tag": "HistoryHeld", "chat": "12025550102@s.whatsapp.net", "messages": [], "later": true } },
         { "engine": { "_tag": "History", "id": "history-1", "chat": "12025550102@s.whatsapp.net", "from": { "id": "3A0000000000000002", "at": "2026-11-02T08:00:00.000Z", "mine": true }, "limit": 50 } },
         { "answer": { "_tag": "Pending", "request": "history-1" } },
-        {
-          "service": {
-            "_tag": "HistoryPushed",
-            "request": "history-1",
-            "messages": [{ "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000001", "at": "2026-11-01T08:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "An older invented message" }]
-          }
-        },
+        { "service": { "_tag": "HistoryPushed", "request": "history-1", "messages": [{ "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000001", "at": "2026-11-01T08:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "An older invented message" }] } },
         {
           "change": {
             "_tag": "MessageCreated",
@@ -106,7 +92,6 @@
     },
     {
       "id": "phone-id-and-hidden-id",
-      "route": "linked",
       "rule": "`AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.",
       "differs": "A person has a phone id and a hidden id.",
       "self": "12025550101@s.whatsapp.net",
@@ -127,7 +112,16 @@
         {
           "change": {
             "_tag": "MessageCreated",
-            "message": { "id": "3A0000000000000012", "thread": "120363000000000001@g.us", "timestamp": "2026-12-01T10:01:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "name": "Bo Example", "isSelf": false }, "text": "Sent under the phone id", "mentions": [], "attachments": [] }
+            "message": {
+              "id": "3A0000000000000012",
+              "thread": "120363000000000001@g.us",
+              "timestamp": "2026-12-01T10:01:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "12025550102@s.whatsapp.net", "name": "Bo Example", "isSelf": false },
+              "text": "Sent under the phone id",
+              "mentions": [],
+              "attachments": []
+            }
           },
           "source": "live"
         },
@@ -137,7 +131,6 @@
     },
     {
       "id": "own-chat-under-both-ids",
-      "route": "linked",
       "rule": "`AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -159,7 +152,6 @@
     },
     {
       "id": "confirmed-before-saved",
-      "route": "linked",
       "rule": "A bridge without such a place declares `acknowledged_early` and sends no checkpoint.",
       "differs": "The library confirms a message before OwnMCP has saved it.",
       "self": "12025550101@s.whatsapp.net",
@@ -187,7 +179,6 @@
     },
     {
       "id": "file-from-a-named-host",
-      "route": "linked",
       "rule": "`https://*.cdn.example.com` is every server under that name, for hosts that a server names later.",
       "differs": "The server names the hosts for files.",
       "self": "12025550101@s.whatsapp.net",
@@ -225,7 +216,6 @@
     },
     {
       "id": "file-host-outside-the-family",
-      "route": "linked",
       "rule": "`fetch` rejects a refused address with `RequestRefused`, and `webSocket` throws it.",
       "differs": "The server names the hosts for files.",
       "self": "12025550101@s.whatsapp.net",
@@ -237,7 +227,16 @@
         {
           "change": {
             "_tag": "MessageCreated",
-            "message": { "id": "3A0000000000000051", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false }, "text": "A drawing on another server", "mentions": [], "attachments": [{ "id": "file-1" }] }
+            "message": {
+              "id": "3A0000000000000051",
+              "thread": "12025550102@s.whatsapp.net",
+              "timestamp": "2026-12-01T10:00:00.000Z",
+              "contentState": "normal",
+              "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false },
+              "text": "A drawing on another server",
+              "mentions": [],
+              "attachments": [{ "id": "file-1" }]
+            }
           },
           "source": "live"
         },
@@ -249,7 +248,6 @@
     },
     {
       "id": "chat-emptied",
-      "route": "linked",
       "rule": "`ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -263,7 +261,6 @@
     },
     {
       "id": "chat-deleted",
-      "route": "linked",
       "rule": "Both hold for the messages up to `lastMessageAt`, or for all that arrived before if it is missing.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -283,7 +280,6 @@
     },
     {
       "id": "hidden-content-keeps-its-thread",
-      "route": "linked",
       "rule": "Every message has its `thread`, in every state.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -297,7 +293,9 @@
           },
           "source": "live"
         },
-        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000072", "at": "2026-12-01T10:01:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "This one goes away by itself", "hides": "timer", "until": "2026-12-08T10:01:00.000Z" } } },
+        {
+          "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000072", "at": "2026-12-01T10:01:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "This one goes away by itself", "hides": "timer", "until": "2026-12-08T10:01:00.000Z" } }
+        },
         { "change": { "_tag": "MessageCreated", "message": { "id": "3A0000000000000072", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:01:00.000Z", "contentState": "expiring", "expiresAt": "2026-12-08T10:01:00.000Z" } }, "source": "live" },
         { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000073", "at": "2026-12-01T10:02:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "hides": "once" } } },
         { "change": { "_tag": "MessageCreated", "message": { "id": "3A0000000000000073", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:02:00.000Z", "contentState": "view_once" } }, "source": "live" },
@@ -307,7 +305,6 @@
     },
     {
       "id": "receipts-per-recipient",
-      "route": "linked",
       "rule": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -325,7 +322,6 @@
     },
     {
       "id": "reaction-taken-back-and-repeated",
-      "route": "linked",
       "rule": "Two equal reactions with a removal between them are three events.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -345,7 +341,6 @@
     },
     {
       "id": "message-edited-and-deleted",
-      "route": "linked",
       "rule": "A `MessageEdited` has the new content. Its `timestamp` is the time of the edit.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -359,7 +354,6 @@
     },
     {
       "id": "write-refused-or-without-an-answer",
-      "route": "linked",
       "rule": "`Rejected` needs a proof that nothing was sent. A lost or unreadable answer is `Unknown`.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -377,7 +371,6 @@
     },
     {
       "id": "connection-lost-and-back",
-      "route": "linked",
       "rule": "It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -399,7 +392,6 @@
     },
     {
       "id": "library-too-old",
-      "route": "linked",
       "rule": "The provider asks for a newer version of the library.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -408,7 +400,6 @@
     },
     {
       "id": "device-removed-on-the-phone",
-      "route": "linked",
       "rule": "If a session needs a new sign-in or a PIN, the bridge reports `signed_out` or `locked`, and the engine asks the person.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
@@ -417,7 +408,6 @@
     },
     {
       "id": "passkey-asked",
-      "route": "linked",
       "rule": "No step has it yet: the sign-in fails with `Unauthenticated` and the detail `passkey`.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "signed out",
@@ -426,7 +416,6 @@
     },
     {
       "id": "group-inside-a-community",
-      "route": "linked",
       "rule": "A row holds no content of another kind.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",

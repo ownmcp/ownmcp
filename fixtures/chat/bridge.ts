@@ -89,7 +89,7 @@ const signIn = (host: Host, attempt: SignIn): Effect.Effect<ProvenIdentity, Brid
           return yield* failure("signIn", new ChatError.Unauthenticated({ detail: happening.why }));
         case "SignedIn": {
           const { space, who, name, token } = happening;
-          yield* host.store.transact([sessionKey], () => ({ set: savedSession({ token, who }), result: undefined }));
+          yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token, who }), remove: [renewalKey], result: undefined }));
           yield* send({ took: number });
           return { authority: space, subject: who, ...(name === undefined ? {} : { displayName: name }) };
         }
@@ -244,7 +244,8 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       });
 
     const renewed = Effect.gen(function* () {
-      yield* host.store.transact([renewalKey], () => ({ set: new Map([[renewalKey, new Uint8Array([1])]]), result: undefined }));
+      const isMarked = yield* host.store.transact([renewalKey], (marks) => (marks.has(renewalKey) ? { result: true } : { set: new Map([[renewalKey, new Uint8Array([1])]]), result: false }));
+      if (isMarked) return;
       const answer = yield* Effect.option(read("renew", Schema.Struct({ token: Schema.String }), "/renew", { token }));
       if (Option.isNone(answer)) return;
       yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token: answer.value.token, who }), remove: [renewalKey], result: undefined }));
@@ -265,7 +266,6 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         if (Option.isNone(taken)) return "lost" as const;
         const frame = taken.value;
         if ("welcome" in frame) {
-          yield* host.store.transact([renewalKey], () => ({ remove: [renewalKey], result: undefined }));
           isUp = true;
           yield* report({ _tag: "Health", state: "ready" });
           if (after !== null && after.numbering !== frame.numbering) {

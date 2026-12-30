@@ -1,5 +1,5 @@
 import type { Bridge } from "@ownmcp/bridge-sdk";
-import { ChangeKind } from "@ownmcp/bridge-sdk/capabilities";
+import { ChangeKind, Target } from "@ownmcp/bridge-sdk/capabilities";
 import { BatchSource } from "@ownmcp/bridge-sdk/connect";
 import { type Effect, Schema, type Scope } from "effect";
 import { Happening, type Sent } from "./happening.ts";
@@ -44,15 +44,18 @@ export const CaseStep = Schema.Union([
 
 export type CaseStep = typeof CaseStep.Type;
 
+export const Needs = Schema.Struct({ runtime: Schema.optionalKey(Schema.Literal("process")), targets: Schema.optionalKey(Schema.NonEmptyArray(Target)) }).annotate({ identifier: "Needs" });
+
+export type Needs = typeof Needs.Type;
+
 export const BridgeCase = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u)),
-  route: Id,
   rule: Id,
   differs: Schema.optionalKey(Id),
   self: Id,
   starts: Schema.Literals(["signed out", "linked", "locked"]),
   changeKinds: Schema.UniqueArray(ChangeKind),
-  needs: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+  needs: Schema.optionalKey(Needs),
   steps: Schema.NonEmptyArray(CaseStep),
 }).annotate({ identifier: "BridgeCase" });
 
@@ -75,23 +78,33 @@ export const BridgeCases = Schema.Struct({
 
 export type BridgeCases = typeof BridgeCases.Type;
 
+export interface Write {
+  readonly operation: "post" | "edit" | "delete";
+  readonly chat: string;
+  readonly message?: string;
+  readonly text?: string;
+  readonly scope?: "self" | "everyone";
+}
+
 export interface Stage {
   readonly reach: (address: URL) => string;
   readonly session: ReadonlyMap<string, Uint8Array>;
   readonly play: (happening: Happening) => Effect.Effect<void>;
   readonly count: (of: "renewals" | "writes" | "connections to a named address") => number;
   readonly calls: () => number;
+  readonly lastWrite: () => Write | undefined;
+  readonly open: () => number;
 }
 
 export interface Candidate {
   readonly bridge: Bridge;
   readonly platforms: "all" | ReadonlyArray<string>;
-  readonly stage: (start: Pick<BridgeCase, "self" | "starts">) => Effect.Effect<Stage, never, Scope.Scope>;
+  readonly stage: (start: Pick<BridgeCase, "self" | "starts"> & { readonly route: string }) => Effect.Effect<Stage, never, Scope.Scope>;
 }
 
 const isExpectation = (step: CaseStep) => !("service" in step) && !("engine" in step);
 
-export const expectationOf = ({ needs, steps }: BridgeCase): ReadonlyArray<CaseStep | { readonly needs: Schema.JsonObject }> => [...(needs === undefined ? [] : [{ needs }]), ...steps.filter(isExpectation)];
+export const expectationOf = ({ needs, steps }: BridgeCase): ReadonlyArray<CaseStep | { readonly needs: Needs }> => [...(needs === undefined ? [] : [{ needs }]), ...steps.filter(isExpectation)];
 
 const messagesOf = (happening: Happening): ReadonlyArray<Sent> => {
   switch (happening._tag) {

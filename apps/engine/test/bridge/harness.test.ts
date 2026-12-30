@@ -12,7 +12,7 @@ const reacted = (event: string, sign: string | null): Happening => ({ _tag: "Rea
 
 const live = (known: Known, account: string, route: string, happenings: ReadonlyArray<Happening>) =>
   Effect.gen(function* () {
-    const stage = yield* candidate.stage({ self: "person-1", starts: "linked" });
+    const stage = yield* candidate.stage({ self: "person-1", starts: "linked", route: "linked" });
     const engine = yield* engineWith({ bridge: chatBridge, account, route, reach: stage.reach, session: stage.session, known });
     expect(yield* engine.connect).toBeUndefined();
     yield* Queue.take(engine.events);
@@ -40,6 +40,15 @@ describe("the small engine of the conformance cases", () => {
     expect([seen("account-1", "linked"), seen("account-2", "linked"), seen("account-1", "local")]).toEqual([{ people: [["person-2", "person-3"]], reactions: ["event-1"] }, { ...apart }, { ...apart }]);
   });
 
+  test("holds two ids of one message as one, and only in their thread", async () => {
+    const known = openKnown();
+    const alias: Happening = { _tag: "SameAs", kind: "message", old: "message-2", now: "message-1", learned: "event" };
+    const row = (event: string, message: Sent): Happening => ({ _tag: "MessageSent", event, message });
+    const elsewhere = { ...sentBy("person-2", "message-1"), chat: "chat-2" };
+    await Effect.runPromise(live(known, "account-1", "linked", [row("row-1", sentBy("person-2", "message-1")), row("row-2", sentBy("person-2", "message-2")), row("row-3", elsewhere), alias, row("row-4", sentBy("person-2", "message-3"))]));
+    expect(known.messages({ account: "account-1", route: "linked" })).toEqual([["message-1", "message-2", "row-1", "row-2"], ["message-1", "row-3"], ["message-3", "row-4"]]);
+  });
+
   test("counts a reaction, its removal and an equal one after it as three, and a repeated event once", async () => {
     const known = openKnown();
     await Effect.runPromise(live(known, "account-1", "linked", [reacted("event-1", "👍"), reacted("event-2", null), reacted("event-3", "👍"), reacted("event-3", "👍")]));
@@ -49,7 +58,7 @@ describe("the small engine of the conformance cases", () => {
   test("lets a bridge that lost its place write nothing more into the session", async () => {
     const seen = await Effect.runPromise(
       Effect.gen(function* () {
-        const stage = yield* candidate.stage({ self: "person-1", starts: "linked" });
+        const stage = yield* candidate.stage({ self: "person-1", starts: "linked", route: "linked" });
         const stores: Array<Parameters<typeof chatBridge.connect>[0]["store"]> = [];
         const bridge: typeof chatBridge = { ...chatBridge, connect: (host, checkpoints) => (stores.push(host.store), chatBridge.connect(host, checkpoints)) };
         const engine = yield* engineWith({ bridge, account: "account-1", route: "linked", reach: stage.reach, session: stage.session });

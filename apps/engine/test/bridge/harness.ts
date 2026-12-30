@@ -108,10 +108,10 @@ export interface Known {
 }
 
 export const openKnown = (): Known => {
-  const accounts = new Map<string, { readonly people: Array<Set<string>>; readonly threads: Array<Set<string>>; readonly reactions: Set<string>; readonly messages: Map<string, { readonly id: string; readonly occurrences: Set<string> }> }>();
+  const accounts = new Map<string, { readonly people: Array<Set<string>>; readonly threads: Array<Set<string>>; readonly reactions: Set<string>; readonly messages: Map<string, { readonly thread: string; readonly id: string; readonly occurrences: Set<string> }>; readonly sameMessages: Array<Set<string>> }>();
   const heldAt = ({ account, route }: AccountRoute) => {
     const key = at(account, route);
-    const held = accounts.get(key) ?? { people: [], threads: [], reactions: new Set(), messages: new Map() };
+    const held = accounts.get(key) ?? { people: [], threads: [], reactions: new Set(), messages: new Map(), sameMessages: [] };
     accounts.set(key, held);
     return held;
   };
@@ -129,7 +129,7 @@ export const openKnown = (): Known => {
       case "MessageCreated": {
         const { id, thread } = change.message;
         const key = at(thread.id, id);
-        const message = messages.get(key) ?? { id, occurrences: new Set() };
+        const message = messages.get(key) ?? { thread: thread.id, id, occurrences: new Set() };
         messages.set(key, message);
         if (change.occurrence !== undefined) message.occurrences.add(change.occurrence);
         join(threads, thread.id);
@@ -154,14 +154,25 @@ export const openKnown = (): Known => {
   return {
     take: (binding, event) => {
       if (event._tag === "Batch") for (const change of event.changes) seen(binding, change);
-      if (event._tag !== "AliasFound" || event.alias.kind === "message") return;
-      const { people, threads } = heldAt(binding);
-      join(event.alias.kind === "person" ? people : threads, event.alias.from, event.alias.to);
+      if (event._tag !== "AliasFound") return;
+      const { people, threads, sameMessages } = heldAt(binding);
+      join({ person: people, thread: threads, message: sameMessages }[event.alias.kind], event.alias.from, event.alias.to);
     },
     people: (binding) => sorted(heldAt(binding).people),
     reactions: (binding) => [...heldAt(binding).reactions].toSorted(),
     ownChat: (binding, subject) => sorted(heldAt(binding).threads).find((group) => group.includes(subject)),
-    messages: (binding) => [...heldAt(binding).messages.values()].map(({ id, occurrences }) => [id, ...occurrences]),
+    messages: (binding) => {
+      const { messages, sameMessages } = heldAt(binding);
+      const joined = new Map<string, { readonly ids: Array<string>; readonly occurrences: Array<string> }>();
+      for (const { thread, id, occurrences } of messages.values()) {
+        const key = at(thread, ...(sameMessages.find((ids) => ids.has(id)) ?? [id]));
+        const held = joined.get(key) ?? { ids: [], occurrences: [] };
+        joined.set(key, held);
+        held.ids.push(id);
+        held.occurrences.push(...occurrences);
+      }
+      return [...joined.values()].map(({ ids, occurrences }) => [...ids, ...occurrences]);
+    },
   };
 };
 
@@ -228,6 +239,7 @@ export interface Engine {
   readonly signedIn: Effect.Effect<Answered>;
   readonly answer: (fields: Readonly<Record<string, Redacted.Redacted<string>>>) => Effect.Effect<boolean>;
   readonly connect: Effect.Effect<Answered | undefined>;
+  readonly lacking: () => ReadonlyArray<string>;
   readonly disconnect: Effect.Effect<void>;
   readonly address: (thread: string) => ThreadAddress;
   readonly history: (request: HistoryRequest) => Effect.Effect<Answered>;
@@ -338,6 +350,13 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
       return undefined;
     });
 
+    const lacking = () => {
+      const connection = open?.connection;
+      const chat = capabilities.descriptor.capabilities.filter((operation) => connection?.[operation] === undefined);
+      const own = capabilities.operations.filter(({ name, effect }) => connection?.operations?.[name]?.effect !== effect);
+      return [...chat, ...own.map(({ name }) => name)];
+    };
+
     const declares = (operation: ChatOperation) => capabilities.descriptor.capabilities.includes(operation);
 
     const asked = <A>(op: string, isDeclared: boolean, use: (connection: Connection) => Effect.Effect<A, BridgeFailure> | undefined, schema: Schema.Codec<unknown, unknown>): Effect.Effect<Answered> =>
@@ -367,6 +386,7 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
       signedIn: Effect.suspend(() => Deferred.await(proven)),
       answer: (fields) => Effect.suspend(() => (offered === undefined ? Effect.succeed(false) : Deferred.succeed(offered.answer, fields))),
       connect,
+      lacking,
       disconnect,
       address,
       history: (request) => asked("history", declares("history"), (connection) => connection.history?.(request), HistoryAnswer),

@@ -10,6 +10,19 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
 4. **Keep the session in `host.store`.** Name every key that a change depends on in `reads`.
 5. **Send once.** Turn off the retries of your library for writes, and answer `Unknown` if you lose the answer.
 6. **Pass it to `defineBridge`,** which reads the file and refuses a wrong one.
+7. **Run the shared cases against it.** Do this in a checkout of [`ownmcp/ownmcp`](https://github.com/ownmcp/ownmcp), because this package has neither the command nor `fixtures/chat/`:
+
+   ```sh
+   bun run test:bridge-conformance --bridge <file>
+   ```
+
+   The file has a `Candidate` as its default export, whose type is in `fixtures/chat/case.ts`:
+   - `bridge` is what `defineBridge` returned.
+   - `platforms` names the platforms whose cases it has to pass, such as `["Signal"]`.
+   - `stage` starts an invented service for one case. It plays what the case says that the service does, and it counts what reaches it.
+
+   Each case runs on every route that `messaging` names. After a lost answer the check waits 3 seconds for a second send.
+   [`fixtures/chat/capabilities.json`](https://github.com/ownmcp/ownmcp/blob/main/fixtures/chat/capabilities.json) is a whole file as an example, with every required field.
 
 | Import | What it has |
 | --- | --- |
