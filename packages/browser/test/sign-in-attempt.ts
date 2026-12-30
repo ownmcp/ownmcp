@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { inspect } from "node:util";
-import { Cause, Effect, Exit, Logger, Option, Redacted, Semaphore } from "effect";
+import { Cause, Effect, Exit, Logger, Option, Redacted } from "effect";
 import { type Asked, type Plan, probeScheme, type Reply, type School, withSchool } from "../../../fixtures/site/school.ts";
 import { locate } from "../locator.ts";
 import { type Layout, legacyLayout, signInLayouts } from "../profile.ts";
@@ -13,17 +13,12 @@ import { hearsAll, run, withData } from "./support.ts";
 
 export const watchedMs = 10_000;
 
-const atOnce = process.platform === "linux" ? 4 : 2;
-
-const places = Semaphore.makeUnsafe(atOnce);
-
 export type Case = {
   readonly plan?: Plan;
   readonly elsewhere?: (asked: Asked, school: School) => Reply | Promise<Reply>;
   readonly act?: (person: Person, school: School) => Promise<unknown>;
   readonly page?: (school: School) => Partial<SignInPage>;
   readonly unsaved?: true;
-  readonly alone?: true;
   readonly secrets?: (school: School) => ReadonlyArray<string>;
   readonly opened?: (raise: () => Promise<void>) => Promise<unknown>;
   readonly instrument?: (chrome: Generation, school: School) => Generation;
@@ -42,8 +37,6 @@ const allows = (layout: Layout, school: School) => {
   const before: unknown = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   writeFileSync(file, JSON.stringify({ ...(typeof before === "object" ? before : {}), ...allowed(school) }));
 };
-
-export const inPlace = <A>({ alone }: Pick<Case, "alone">, work: () => Promise<A>) => Effect.runPromise(places.withPermits(alone === true ? atOnce : 1)(Effect.promise(work)));
 
 const executable = Effect.map(locate, (found) => found.executable);
 
@@ -96,39 +89,35 @@ export const attemptIn = async (data: string, one: Case, school: School, program
 };
 
 export const attempt = (one: Case, program: Program) =>
-  inPlace(one, () =>
-    withSchool(
-      one.plan ?? {},
-      (school) =>
-        withData(async (data) => {
-          const { result, starts, calls } = await attemptIn(data, one, school, program);
-          return { ...result, seen: school.seen, school, calls, watched: Bun.sleep(watchedMs).then(starts) };
-        }),
-      one.elsewhere,
-    ),
+  withSchool(
+    one.plan ?? {},
+    (school) =>
+      withData(async (data) => {
+        const { result, starts, calls } = await attemptIn(data, one, school, program);
+        return { ...result, seen: school.seen, school, calls, watched: Bun.sleep(watchedMs).then(starts) };
+      }),
+    one.elsewhere,
   );
 
 export const startsWithout = (one: Case, program: Program) =>
-  inPlace(one, () =>
-    withSchool(
-      one.plan ?? {},
-      (school) =>
-        withData((data, layout) =>
-          run(
-            Effect.scoped(
-              Effect.gen(function* () {
-                yield* Effect.sync(() => allows(layout, school));
-                const chrome = yield* generation({ executable: yield* executable, layout: legacyLayout(data), admission: Effect.void });
-                yield* chrome.call("Target.createTarget", { url: school.launch, newWindow: true });
-                return yield* Effect.promise(async () => {
-                  const acting = one.act?.(personAt(chrome), school).catch((error: unknown) => String(error));
-                  for (const deadline = Date.now() + 40_000; program.starts(school.id) === 0 && Date.now() < deadline; ) await Bun.sleep(100);
-                  return program.starts(school.id) > 0 ? "started" : `never started, ${(await Promise.race([acting, Bun.sleep(100)])) ?? "the person did everything"}`;
-                });
-              }),
-            ),
+  withSchool(
+    one.plan ?? {},
+    (school) =>
+      withData((data, layout) =>
+        run(
+          Effect.scoped(
+            Effect.gen(function* () {
+              yield* Effect.sync(() => allows(layout, school));
+              const chrome = yield* generation({ executable: yield* executable, layout: legacyLayout(data), admission: Effect.void });
+              yield* chrome.call("Target.createTarget", { url: school.launch, newWindow: true });
+              return yield* Effect.promise(async () => {
+                const acting = one.act?.(personAt(chrome), school).catch((error: unknown) => String(error));
+                for (const deadline = Date.now() + 40_000; program.starts(school.id) === 0 && Date.now() < deadline; ) await Bun.sleep(100);
+                return program.starts(school.id) > 0 ? "started" : `never started, ${(await Promise.race([acting, Bun.sleep(100)])) ?? "the person did everything"}`;
+              });
+            }),
           ),
         ),
-      one.elsewhere,
-    ),
+      ),
+    one.elsewhere,
   );

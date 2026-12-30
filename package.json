@@ -25,7 +25,7 @@
     "check:style-keys": "bun packages/views/generate-style-keys.ts --check",
     "check:view-tokens": "bun scripts/generate-view-tokens.ts --check",
     "e2e:bridge": "bun apps/engine/test/bridge/packed.ts",
-    "e2e:browser": "bun test --timeout 300000 ./packages/browser/test/installed.ts ./packages/browser/test/sign-in.ts",
+    "e2e:browser": "bun test --timeout 300000 --max-concurrency 4 ./packages/browser/test/installed.ts ./packages/browser/test/sign-in.ts",
     "e2e:agent-setup": "bun apps/engine/test/agent-setup.ts",
     "e2e:command": "bun apps/engine/test/installed-command.ts",
     "e2e:connect-client": "bun test --timeout 120000 ./apps/engine/test/connect-client.ts",
