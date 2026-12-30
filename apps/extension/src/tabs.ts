@@ -84,9 +84,10 @@ export const openOwnTabs = ({ browser, access, memory, run }: Around): OwnTabs =
       (now) => now.filter((tab): tab is Tab & { readonly id: number } => tab.id !== undefined && !tab.active && marks.includes(tab.lastAccessed)),
     );
 
-  const isShut = (tab: OwnTab) =>
+  const isDone = (tab: OwnTab) =>
     Effect.gen(function* () {
       const [found] = tab.mark === undefined ? [] : yield* untouched([tab.mark]);
+      if (tab.users > 0) return true;
       if (found === undefined || tab.activated) {
         release(tab);
         return true;
@@ -98,7 +99,7 @@ export const openOwnTabs = ({ browser, access, memory, run }: Around): OwnTabs =
   const close = (tab: OwnTab) =>
     Effect.gen(function* () {
       leave(tab);
-      while (!(yield* isShut(tab))) yield* Effect.sleep(betweenTries);
+      while (!(yield* isDone(tab))) yield* Effect.sleep(betweenTries);
     });
 
   const drop = (tab: OwnTab) => {
@@ -208,7 +209,7 @@ export const openOwnTabs = ({ browser, access, memory, run }: Around): OwnTabs =
         all(),
         (tab) => {
           leave(tab);
-          return isShut(tab);
+          return isDone(tab);
         },
         { concurrency: "unbounded", discard: true },
       ),

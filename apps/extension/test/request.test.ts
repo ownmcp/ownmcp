@@ -713,6 +713,25 @@ describe("the tab that the extension opens", () => {
       ),
     );
 
+    test("stays open while a request runs in the document that it names, and closes after it", () =>
+      served((made, desktop) =>
+        Effect.gen(function* () {
+          yield* refused(made, desktop);
+          made.world.answer = () => undefined;
+          desktop.request(2, { method: "POST", document: documentOf(desktop.outcome(1)) ?? "" });
+          yield* flush;
+          expect(made.sentToSite()).toBe(2);
+          allow(made);
+          yield* pass("5 seconds");
+          expect(desktop.outcome(2)).toBeUndefined();
+          expect([...made.pages.keys()]).toEqual(made.created);
+          made.documents[1]?.receive({ kind: "reply", status: 200, headers: {}, body: "" });
+          yield* flush;
+          expect(desktop.outcome(2)).toMatchObject({ kind: "reply" });
+          expect(made.pages.size).toBe(0);
+        }),
+      ));
+
     test("holds no request back that it cannot serve", () =>
       served((made, desktop) =>
         Effect.gen(function* () {
