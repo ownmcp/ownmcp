@@ -3,26 +3,30 @@ export type Way = {
   readonly stage: "Request" | "Response";
   readonly types: "documents" | "all";
   readonly pattern: "host" | "launchAddress";
-  readonly reach: "everySession" | "browserSession" | "firstPage";
+  readonly reach: "browser" | "everySession" | "browserSession" | "firstPage";
   readonly decides: boolean;
   readonly pageRules: boolean;
   readonly bypassesServiceWorkers: boolean;
+  readonly refusesWorkers: boolean;
   readonly preloads: boolean;
 };
 
 export const wayOne: Way = {
   fetches: true,
   stage: "Response",
-  types: "documents",
+  types: "all",
   pattern: "host",
-  reach: "everySession",
+  reach: "browser",
   decides: true,
   pageRules: true,
-  bypassesServiceWorkers: true,
+  bypassesServiceWorkers: false,
+  refusesWorkers: true,
   preloads: false,
 };
 
-export const withoutInterception: Way = { ...wayOne, fetches: false, bypassesServiceWorkers: false };
+export const pageByPage: Way = { ...wayOne, types: "documents", reach: "everySession", bypassesServiceWorkers: true, refusesWorkers: false };
+
+export const withoutInterception: Way = { ...wayOne, fetches: false, refusesWorkers: false };
 
 export type Attempt = {
   readonly site: string;
@@ -35,6 +39,7 @@ export type Attempt = {
 export type Answer = {
   readonly asked: string;
   readonly document: boolean;
+  readonly workerScript: boolean;
   readonly status: number | undefined;
   readonly location: string | undefined;
   readonly redirected: boolean;
@@ -43,7 +48,7 @@ export type Answer = {
 export type Decision =
   | { readonly act: "goesOn"; readonly why: "otherHost" | "noAnswer" | "noDocument" | "redirect" | "signedIn" | "secondFactor" | "signInPage" | "noPageRules" }
   | { readonly act: "takes"; readonly why: "appScheme"; readonly address: string }
-  | { readonly act: "fails"; readonly why: "location" | "place" | "time" }
+  | { readonly act: "fails"; readonly why: "location" | "place" | "time" | "worker" }
   | { readonly act: "stays"; readonly why: "place" | "time" };
 
 const redirects = new Set([301, 302, 303, 307, 308]);
@@ -70,8 +75,10 @@ const located = (attempt: Attempt, asked: URL, location: string): Decision => {
 };
 
 export const decide = (attempt: Attempt, signedIn: boolean, pageRules: boolean, answer: Answer): Decision => {
+  if (!URL.canParse(answer.asked)) return { act: "fails", why: "location" };
   const asked = new URL(answer.asked);
   if (![attempt.site, attempt.siteHttp].some((site) => hostOf(new URL(site)) === hostOf(asked))) return { act: "goesOn", why: "otherHost" };
+  if (answer.workerScript) return { act: "fails", why: "worker" };
   if (answer.status === undefined) return { act: "goesOn", why: "noAnswer" };
   if (answer.location !== undefined && redirects.has(answer.status)) return located(attempt, asked, answer.location);
   if (!answer.document) return { act: "goesOn", why: "noDocument" };

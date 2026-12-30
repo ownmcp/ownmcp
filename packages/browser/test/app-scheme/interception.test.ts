@@ -11,11 +11,11 @@ const attempt: Attempt = {
 
 const launch = `${attempt.site}${attempt.launchPath}?passport=own`;
 
-const answered = (asked: string, more: Partial<Answer> = {}) => decide(attempt, false, true, { asked, document: true, status: 200, location: undefined, redirected: false, ...more });
+const answered = (asked: string, more: Partial<Answer> = {}) => decide(attempt, false, true, { asked, document: true, workerScript: false, status: 200, location: undefined, redirected: false, ...more });
 
 const redirected = (location: string, asked = launch) => answered(asked, { status: 302, location });
 
-const shown = (path: string, signedIn = false) => decide(attempt, signedIn, true, { asked: `${attempt.site}${path}`, document: true, status: 200, location: undefined, redirected: false }).act === "goesOn";
+const shown = (path: string, signedIn = false) => decide(attempt, signedIn, true, { asked: `${attempt.site}${path}`, document: true, workerScript: false, status: 200, location: undefined, redirected: false }).act === "goesOn";
 
 describe("a redirect of the school", () => {
   test("to any app scheme is taken with the address as it stands in the header", () => {
@@ -61,12 +61,16 @@ describe("a page of the school", () => {
   });
 });
 
+test("the script of a service worker is refused at the school alone", () => {
+  const asked = ["https://school.test:7443/sw.js", "http://school.test.:7080/moodle/login/sw.js", "https://idp.test/sw.js"];
+  expect(asked.map((address) => answered(address, { document: false, workerScript: true }).act)).toEqual(["fails", "fails", "goesOn"]);
+});
+
 test("the patterns cover both protocols, a name in front of the host and a dot behind it", () => {
   expect(patternsOf({ ...attempt, site: "https://school.test:7443", siteHttp: "http://school.test" }, wayOne)).toEqual(
     ["https://school.test:7443/*", "https://*@school.test:7443/*", "https://school.test.:7443/*", "https://*@school.test.:7443/*", "http://school.test/*", "http://*@school.test/*", "http://school.test./*", "http://*@school.test./*"].map((urlPattern) => ({
       urlPattern,
       requestStage: "Response",
-      resourceType: "Document",
     })),
   );
 });

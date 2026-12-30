@@ -1,7 +1,7 @@
 import { type Answered, firstPart, type Held, launchPath, type Lead, type Origins, type Own, type RedirectStatus, secondFactorPath, type Visit } from "../../../../fixtures/site/app-scheme.ts";
-import { type Decision, type Way, wayOne, withoutInterception } from "./interception.ts";
+import { type Decision, pageByPage, type Way, wayOne, withoutInterception } from "./interception.ts";
 import type { Scheme } from "./programs.ts";
-import { probePage, type Step } from "./run.ts";
+import { type How, probePage, type Step } from "./run.ts";
 
 export type Observed = {
   readonly held: Held;
@@ -27,6 +27,7 @@ export type Case = {
   readonly faults: ReadonlyArray<Fault>;
   readonly unmet: (observed: Observed) => ReadonlyArray<string>;
   readonly holds?: true;
+  readonly alone?: true;
   readonly losesClick?: true;
   readonly unsaved?: true;
   readonly searches?: true;
@@ -72,6 +73,8 @@ const signIn: Step = { at: "sign in", type: typed, click: "button" };
 const university: Step = { at: "university", type: typed, click: "button" };
 
 const clickStart: Step = { at: "start", click: "button" };
+
+const middleClick: Step = { at: "start", click: "footer", how: "middle" };
 
 const spellings = {
   "/%6Caunch.php": "/admin/tool/mobile/%6Caunch.php",
@@ -148,7 +151,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
       runs: 10,
       losesClick: true,
       visit: { click: ({ passport }) => `window.open("${launch}?passport=${passport}")` },
-      faults: [{ name: "Fetch.enable on the first page alone", way: { ...wayOne, reach: "firstPage" } }],
+      faults: [{ name: "Fetch.enable on the first page alone", way: { ...pageByPage, reach: "firstPage" } }],
     },
     {
       ...base,
@@ -158,7 +161,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
       losesClick: true,
       begin: outer,
       steps: [{ at: "outer", click: "button" }],
-      faults: [{ name: "auto-attach on the session of the browser alone", way: { ...wayOne, reach: "browserSession" } }],
+      faults: [{ name: "auto-attach on the session of the browser alone", way: { ...pageByPage, reach: "browserSession" } }],
     },
     {
       ...base,
@@ -244,20 +247,59 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
         ...missing({ "the sign-in page was shown": did(observed, "goesOn", "signInPage"), "its worker ran": visited(observed, "/login/worked"), "the typed name arrived": typedAt(observed, "/login/index.php", typed) }),
       ],
     },
-    ...(["302", "200"] as const).map(
-      (status): Case => ({
-        ...base,
-        id: "8d",
-        variation: `service worker, ${status}`,
-        runs: 5,
-        visit: { click: goTo(launch, status === "200" ? "&confirmed=1" : "") },
-        begin: ({ id }) => `${origins.school}/login/controlled.php?run=${id}`,
-        awaits: status === "200" ? "confirmed" : "key",
-        settlesOn: status === "200" ? "start" : probePage,
-        faults: [{ name: "Network.setBypassServiceWorker left out", way: { ...wayOne, bypassesServiceWorkers: false } }],
-        unmet: status === "200" ? launchStays : takesOwn,
+    ...(["302", "200"] as const).flatMap((status) =>
+      (["same tab", "new tab"] as const).map((where): Case => {
+        const shows = status === "200";
+        const address = ({ passport }: Own) => `${launch}?passport=${passport}${shows ? "&confirmed=1" : ""}`;
+        return {
+          ...base,
+          id: "8d",
+          variation: `service worker, ${status}, ${where}`,
+          runs: 5,
+          visit: { click: (person) => `location.href="${address(person)}"`, link: address },
+          begin: ({ id }) => `${origins.school}/login/controlled.php?run=${id}`,
+          steps: [where === "same tab" ? clickStart : middleClick],
+          awaits: shows ? "confirmed" : "key",
+          settlesOn: shows ? "start" : probePage,
+          faults: [{ name: "the script of the service worker goes on", way: { ...wayOne, refusesWorkers: false, types: shows ? "all" : "documents" } }],
+          unmet: (observed) => [...(shows ? launchStays(observed) : takesOwn(observed)), ...missing({ "the script of the service worker was refused": did(observed, "fails", "worker") })],
+        };
       }),
     ),
+    ...(Object.entries({ "middle click": "middle", "Ctrl click": "withControl", "Shift click": "withShift", "menu, new tab": "menuTab", "menu, Incognito window": "menuIncognito" }) as ReadonlyArray<[string, How]>).map(
+      ([variation, how]): Case => ({
+        ...base,
+        id: "13",
+        variation,
+        runs: 5,
+        visit: { click: own, link: ({ passport }) => `${launch}?passport=${passport}` },
+        steps: [{ ...middleClick, how }],
+        faults: [{ name: "Fetch.enable on each page", way: pageByPage }],
+        ...(how === "menuTab" || how === "menuIncognito" ? { alone: true } : {}),
+      }),
+    ),
+    {
+      ...base,
+      id: "13",
+      variation: "middle click, a provider that shows no page",
+      runs: 5,
+      visit: { click: own, link: ({ id }) => `${origins.second}/hop?run=${id}` },
+      steps: [middleClick],
+      faults: [{ name: "Fetch.enable on each page", way: pageByPage }],
+    },
+    {
+      ...base,
+      id: "13",
+      variation: "middle click, 200",
+      runs: 5,
+      visit: { click: own, link: ({ passport }) => `${launch}?passport=${passport}&confirmed=1` },
+      steps: [middleClick],
+      awaits: "confirmed",
+      settlesOn: "start",
+      control: withoutPages,
+      faults: [{ name: "Fetch.enable on each page", way: pageByPage }],
+      unmet: launchStays,
+    },
     {
       ...base,
       id: "8e",

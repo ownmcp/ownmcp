@@ -8,9 +8,12 @@ import { processTable } from "../../processes.ts";
 import { legacyLayout, profileReleased, writeRecord } from "../../profile.ts";
 import { stopBrowser } from "../../supervisor.ts";
 import { run } from "../support.ts";
+import { chooseInMenu } from "./menu.ts";
 import { type Attempt, decide, type Decision, patternsOf, type Way } from "./interception.ts";
 
-export type Step = { readonly at: string; readonly after?: Decision["act"]; readonly waitsForWord?: true; readonly type?: string; readonly click?: Place };
+export type How = "middle" | "withControl" | "withShift" | "menuTab" | "menuIncognito";
+
+export type Step = { readonly at: string; readonly after?: Decision["act"]; readonly waitsForWord?: true; readonly type?: string; readonly click?: Place; readonly how?: How };
 
 export type Order = {
   readonly directory: string;
@@ -52,7 +55,7 @@ const decodeRequested = Schema.decodeUnknownSync(Schema.Struct({ type: Schema.op
 const decodePaused = Schema.decodeUnknownSync(
   Schema.Struct({
     requestId: Schema.String,
-    request: Schema.Struct({ url: Schema.String }),
+    request: Schema.Struct({ url: Schema.String, headers: Schema.Record(Schema.String, Schema.String) }),
     resourceType: Schema.String,
     responseStatusCode: Schema.optionalKey(Schema.Number),
     responseHeaders: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String }))),
@@ -126,9 +129,10 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
       Effect.runSync(Effect.ignore(launched.send(nulFrame({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }))));
     });
 
-  const follow = (sessionId?: string) => call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId);
+  const follow = (sessionId?: string) => call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: way.reach !== "browser", flatten: true }, sessionId);
 
   const guard = async (sessionId: string) => {
+    if (way.reach === "browser") return;
     if (way.fetches) await call("Fetch.enable", { patterns: patternsOf(attempt, way) }, sessionId);
     if (way.fetches || order.namesRequests) await call("Network.enable", {}, sessionId);
     if (way.bypassesServiceWorkers) await call("Network.setBypassServiceWorker", { bypass: true }, sessionId);
@@ -140,7 +144,7 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
     try {
       if (shows) {
         await guard(sessionId);
-        if (way.reach === "everySession") await follow(sessionId);
+        if (way.reach === "everySession" || way.reach === "browser") await follow(sessionId);
       }
     } finally {
       if (waitingForDebugger) await call("Runtime.runIfWaitingForDebugger", {}, sessionId);
@@ -158,6 +162,7 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
     const decision = decide(attempt, signedIn, way.pageRules, {
       asked: request.url,
       document: paused.resourceType === "Document",
+      workerScript: way.refusesWorkers && Object.entries(request.headers).some(([name, value]) => name.toLowerCase() === "service-worker" && value === "script"),
       status: paused.responseStatusCode,
       location: paused.responseHeaders?.find(({ name }) => name.toLowerCase() === "location")?.value,
       redirected: paused.redirectedRequestId !== undefined,
@@ -165,7 +170,7 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
     if (order.holds && decision.act === "takes") return tell({ tells: "holds" });
     if (decision.why === "signedIn") signedIn = true;
     acts.push(decision.act);
-    if (decision.why !== "otherHost") tell({ tells: "acted", act: decision.act, why: decision.why, path: new URL(request.url).pathname });
+    if (decision.why !== "otherHost" && decision.why !== "noDocument") tell({ tells: "acted", act: decision.act, why: decision.why, path: new URL(request.url).pathname });
     if (decision.act === "goesOn") return call("Fetch.continueRequest", { requestId }, sessionId);
     if (decision.act === "fails") return call("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, sessionId);
     if (decision.act === "stays") return call("Fetch.fulfillRequest", { requestId, responseCode: 204 }, sessionId);
@@ -236,6 +241,7 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
 
   const open = async () => {
     await call("Target.setDiscoverTargets", { discover: true });
+    if (way.reach === "browser" && way.fetches) await call("Fetch.enable", { patterns: patternsOf(attempt, way) });
     if (way.reach !== "firstPage") await follow();
     const { targetId } = decodeCreated(await call("Target.createTarget", { url: "about:blank", newWindow: true, ...order.window }));
     if (way.reach === "firstPage") {
@@ -261,10 +267,14 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
     return undefined;
   };
 
-  const click = async (place: Place, sessionId: string) => {
+  const click = async (place: Place, sessionId: string, how?: How) => {
     const { x, y } = places[place];
+    const button = how === "middle" ? "middle" : how === "menuTab" || how === "menuIncognito" ? "right" : "left";
+    const modifiers = how === "withShift" ? 8 : how !== "withControl" ? 0 : process.platform === "darwin" ? 4 : 2;
+    if (button === "right") await call("Page.bringToFront", {}, sessionId, 3_000).catch(() => undefined);
     await call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sessionId, 3_000).catch(() => undefined);
-    for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, sessionId, 3_000).catch(() => undefined);
+    for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x, y, button, modifiers, clickCount: 1 }, sessionId, 3_000).catch(() => undefined);
+    if (how === "menuTab" || how === "menuIncognito") await chooseInMenu(how);
   };
 
   const walk = async () => {
@@ -283,7 +293,7 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
       }
       clickedAt = Date.now();
       const lost = order.losesLastClick && index === order.steps.length - 1;
-      if (step.click !== undefined && !lost) await click(step.click, sessionId);
+      if (step.click !== undefined && !lost) await click(step.click, sessionId, step.how);
     }
     return tell({ tells: "stepped", clickedAt });
   };

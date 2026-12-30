@@ -119,7 +119,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
   };
 
   const tried = async ({ kind, fault, way, one, number }: Job, slot: number): Promise<Result> => {
-    const visit: Visit = { scheme: schemes[0], status: 302, signIn: "done", leads: "key", noStore: true, confirms: false, head: () => "", ...one.visit };
+    const visit: Visit = { scheme: schemes[0], status: 302, signIn: "done", leads: "key", noStore: true, confirms: false, head: () => "", link: () => "", ...one.visit };
     const held = site.visit(visit);
     holders.push(held);
     const directory = mkdtempSync(path.join(root, "run-"));
@@ -206,7 +206,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
     const watchedMs = loadedAt === undefined ? 0 : Date.now() - loadedAt;
 
     let picture: string | undefined;
-    if (one.id === "8g" && reached && number === 1) {
+    if ((one.id === "8g" || one.alone === true) && reached && number === 1) {
       const name = `${one.id}-${kind}-${one.variation.replace(/[^a-z0-9]+/gi, "-")}.png`;
       if (await takePicture(path.join(pictures, name))) picture = name;
     }
@@ -285,7 +285,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
 
   const results: Array<Result> = [];
 
-  const all = async (list: ReadonlyArray<Job>) => {
+  const all = async (list: ReadonlyArray<Job>, slots = jobs) => {
     const open = [...list];
     const work = async (slot: number) => {
       for (let job = open.shift(); job !== undefined; job = open.shift()) {
@@ -298,7 +298,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
         }
       }
     };
-    await Promise.all(Array.from({ length: jobs }, (_, slot) => work(slot)));
+    await Promise.all(Array.from({ length: slots }, (_, slot) => work(slot)));
   };
 
   return { all, results, version: () => version, holders, longestStart: () => longestStart, linesOf };
@@ -359,29 +359,24 @@ const main = async (root: string) => {
     const embeddings = embeddingsFor(site.origins).map(
       ({ variation, visit, begin }): Job => ({
         kind: "embedding",
-        way: { ...withoutInterception, preloads: true },
+        way: { ...withoutInterception, reach: "everySession", preloads: true },
         number: 1,
         one: { id: "12", variation, runs: 1, visit, begin, steps: [{ at: "start", click: "button" }], awaits: "key", settlesOn: "start", control: undefined, faults: [], unmet: () => [] },
       }),
     );
     asked.push(...embeddings);
     await all(embeddings);
-    const documentsAlone = results.every(({ starts = 0, resourceTypes = [] }) => starts === 0 || (resourceTypes.length > 0 && resourceTypes.every((type) => type === "Document")));
-    const types = documentsAlone ? "documents" : "all";
-    report["pattern"] = types;
-    say(`the pattern takes ${types}`);
+    report["pattern"] = "every type of request, on the session of the browser";
 
     const cases = casesFor(site.origins, schemes[0], schemes[1]).filter(({ id }) => chosen === undefined || chosen.includes(id));
-    const typed = (way: Way): Way => ({ ...way, types });
-    const controls = cases.flatMap((one): ReadonlyArray<Job> => (one.control === undefined ? [] : [{ kind: "control", way: typed(one.control), one, number: 1 }]));
-    const faults = cases.flatMap((one) => one.faults.map(({ name, way }): Job => ({ kind: "fault", fault: name, way: typed(way), one, number: 1 })));
-    const guarded = cases.flatMap((one) => Array.from({ length: options.runs === undefined || one.runs === 0 ? one.runs : Number(options.runs) }, (_, index): Job => ({ kind: "on", way: typed(wayOne), one, number: index + 1 })));
-    const lost = cases.flatMap((one): ReadonlyArray<Job> => (one.losesClick === true ? [{ kind: "lostClick", way: typed(wayOne), one, number: 1 }] : []));
+    const controls = cases.flatMap((one): ReadonlyArray<Job> => (one.control === undefined ? [] : [{ kind: "control", way: one.control, one, number: 1 }]));
+    const faults = cases.flatMap((one) => one.faults.map(({ name, way }): Job => ({ kind: "fault", fault: name, way: way, one, number: 1 })));
+    const guarded = cases.flatMap((one) => Array.from({ length: options.runs === undefined || one.runs === 0 ? one.runs : Number(options.runs) }, (_, index): Job => ({ kind: "on", way: wayOne, one, number: index + 1 })));
+    const lost = cases.flatMap((one): ReadonlyArray<Job> => (one.losesClick === true ? [{ kind: "lostClick", way: wayOne, one, number: 1 }] : []));
     asked.push(...controls, ...faults, ...lost, ...guarded);
-    await all(controls);
-    await all(faults);
-    await all(lost);
-    await all(guarded);
+    const groups = [controls, faults, lost, guarded] as const;
+    for (const some of groups) await all(some.filter(({ one }) => one.alone !== true));
+    for (const some of groups) await all(some.filter(({ one }) => one.alone === true), 1);
     done = true;
   } finally {
     await site.stop();

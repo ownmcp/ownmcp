@@ -27,6 +27,7 @@ export type Visit = {
   readonly noStore: boolean;
   readonly confirms: boolean;
   readonly click: (own: Own) => string;
+  readonly link: (own: Own) => string;
   readonly head: (own: Own) => string;
 };
 
@@ -91,6 +92,8 @@ const at = (place: Place) => `position:absolute;left:0;top:${places[place].y - 3
 const page = (title: string, body: string, head = "") => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body style="margin:0">${body}</body></html>`;
 
 const button = (script: string) => page("", `<button id="go" style="${at("button")}">go</button><script>document.getElementById("go").onclick=()=>{${script}}</script>`);
+
+const linkTo = (address: string) => (address === "" ? "" : `<a href="${address}" style="${at("footer")}">sign in with the university</a>`);
 
 const form = (title: string, more = "") => page(title, `<form method="post"><input name="name" autocomplete="off" style="${at("field")}"><button style="${at("button")}">send</button></form>${more}`);
 
@@ -177,7 +180,7 @@ export const serveAppScheme = async (directory: string): Promise<AppSchemeSite> 
     }
     if (served === "/login/worker.js") return response.writeHead(200, script).end(`fetch("/login/worked?run=${id}")`);
     if (served === "/login/controlled.php") {
-      const wait = `navigator.serviceWorker.register("/sw.js",{scope:"/"});const wait=setInterval(()=>{if(navigator.serviceWorker.controller){clearInterval(wait);location.href="${origins.second}/start?run=${id}"}},100)`;
+      const wait = `let refused=false;navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(()=>{refused=true});const wait=setInterval(()=>{if(refused||navigator.serviceWorker.controller){clearInterval(wait);location.href="${origins.second}/start?run=${id}"}},100)`;
       return response.writeHead(200, html).end(page("service worker", `<script>${wait}</script>`));
     }
     if (served === "/login/change_password.php") return response.writeHead(200, html).end(form("change password"));
@@ -194,7 +197,11 @@ export const serveAppScheme = async (directory: string): Promise<AppSchemeSite> 
     const { id, visit } = state;
     if (url.pathname === "/start") {
       const cookie = visit.signIn === "cookie" ? { "set-cookie": `MoodleSession=${id}; Path=/; Secure; HttpOnly; SameSite=Lax` } : {};
-      return response.writeHead(200, { ...html, ...cookie }).end(titled(button(visit.click(state)), "start", visit.head(state)));
+      return response.writeHead(200, { ...html, ...cookie }).end(titled(`${button(visit.click(state))}${linkTo(visit.link(state))}`, "start", visit.head(state)));
+    }
+    if (url.pathname === "/hop") {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      return response.writeHead(302, { location: launchAddress(state) }).end();
     }
     if (url.pathname === "/outer") return response.writeHead(200, html).end(page("outer", `<iframe src="${origins.third}/frame?run=${id}" style="border:0;width:400px;height:400px"></iframe>`));
     if (url.pathname === "/frame") return response.writeHead(200, html).end(titled(button(`location.href="${launchAddress(state)}"`), "frame"));
