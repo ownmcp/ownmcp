@@ -17,7 +17,7 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
-        - 'stickerdaniel/pr-guardrails@51403b5506f33dfceb572e310614ace0f6af5460'
+        - 'stickerdaniel/pr-guardrails@2e1667f81c9b32c5dfd78e2f81bb8a973822143e'
     '.github/workflows/coherence.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
@@ -28,13 +28,13 @@ workflows:
         - 'actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec'
         - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
     '.github/workflows/labels.yml':
-        - 'stickerdaniel/pr-guardrails@51403b5506f33dfceb572e310614ace0f6af5460'
+        - 'stickerdaniel/pr-guardrails@2e1667f81c9b32c5dfd78e2f81bb8a973822143e'
     '.github/workflows/main-packages.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
     '.github/workflows/metadata.yml':
         - 'stickerdaniel/post-no-bills@440399ebbd4e79b12b0c18716549dfb75ed5b4a8'
-        - 'stickerdaniel/pr-guardrails@51403b5506f33dfceb572e310614ace0f6af5460'
+        - 'stickerdaniel/pr-guardrails@2e1667f81c9b32c5dfd78e2f81bb8a973822143e'
     '.github/workflows/newest-assistants.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
@@ -51,6 +51,7 @@ workflows:
     '.github/workflows/registry.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
+    '.github/workflows/release-pr.yml': []
     '.github/workflows/release.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
@@ -58,7 +59,7 @@ workflows:
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
     '.github/workflows/rendered-media.yml':
-        - 'stickerdaniel/pr-guardrails@51403b5506f33dfceb572e310614ace0f6af5460'
+        - 'stickerdaniel/pr-guardrails@2e1667f81c9b32c5dfd78e2f81bb8a973822143e'
     '.github/workflows/required.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
@@ -111,11 +112,8 @@ dependencies:
         commit: 'sha1-440399ebbd4e79b12b0c18716549dfb75ed5b4a8'
         owner_id: 63877413
         repo_id: 1391769035
-    'stickerdaniel/pr-guardrails@51403b5506f33dfceb572e310614ace0f6af5460':
-        ref: 'main'
-        commit: 'sha1-51403b5506f33dfceb572e310614ace0f6af5460'
+    'stickerdaniel/pr-guardrails@2e1667f81c9b32c5dfd78e2f81bb8a973822143e':
+        ref: 'v2.0.0'
+        commit: 'sha1-2e1667f81c9b32c5dfd78e2f81bb8a973822143e'
         owner_id: 63877413
         repo_id: 1475934446
-        uses:
-            - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-            - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'

@@ -926,11 +926,12 @@ jobs:
           echo "$LOCK_SHA256  $RUNNER_TEMP/gh-actions-lock" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/gh-actions-lock"
           "$RUNNER_TEMP/gh-actions-lock" --no-narrow --verify
-      - uses: stickerdaniel/pr-guardrails@51403b5506f33dfceb572e310614ace0f6af5460 # main
+      - uses: stickerdaniel/pr-guardrails@2e1667f81c9b32c5dfd78e2f81bb8a973822143e # v2.0.0
         with:
           check: workflow-lint
           workflow-exceptions: >-
             [{"path": ".github/workflows/labels.yml", "job": "labels", "event": "pull_request_target", "permissions": {"pull-requests": "write"}},
+             {"path": ".github/workflows/release-pr.yml", "job": "release_pr", "event": "pull_request", "permissions": {"contents": "write", "pull-requests": "write"}},
              {"path": ".github/workflows/changelog.yml", "job": "changelog", "event": "pull_request_target", "permissions": {}, "checkout": true},
              {"path": ".github/workflows/required.yml", "job": "required", "event": "workflow_run", "permissions": {"statuses": "write"}, "checkout": true},
              {"path": ".github/workflows/required.yml", "job": "members", "event": "workflow_run", "permissions": {"statuses": "write"}, "checkout": true},

@@ -9,6 +9,8 @@
 /scripts/mac-requests.ts @stickerdaniel
 /scripts/macos-jobs.test.ts @stickerdaniel
 /scripts/required.ts @stickerdaniel
+/scripts/changelog.ts @stickerdaniel
+/release/cleared.json @stickerdaniel
 /scripts/tested-trees.ts @stickerdaniel
 /scripts/train.ts @stickerdaniel
 /scripts/train-merges.ts @stickerdaniel

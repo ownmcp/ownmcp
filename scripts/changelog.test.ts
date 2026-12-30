@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { type Blob, type Change, check, entryErrors, evaluate, fold, type Fragment, loadPull, membersOnTrain, mergeReads, releaseNotes, type Snapshot } from "./changelog.ts";
+import { type Blob, type Change, check, entryErrors, evaluate, loadPull, membersOnTrain, mergeReads, newestClearance, type Snapshot } from "./changelog.ts";
 import { field, type Get, type Post } from "./github.ts";
 
 const root = path.join(import.meta.dir, "..");
@@ -97,7 +97,7 @@ describe("the changelog check", () => {
 
   test("keeps a fragment until the version bump of its package", () => {
     const files: Item[] = [{ path: "changelog.d/desktop/79.fix.md", status: "D" }];
-    expect(checkWith({ number: 81, title: "docs(changelog): Tidy up", files })).toEqual(["changelog.d/desktop/79.fix.md: keep the fragment until the version bump of desktop folds it."]);
+    expect(checkWith({ number: 81, title: "docs(changelog): Tidy up", files })).toEqual(["changelog.d/desktop/79.fix.md: keep the fragment until a release of desktop lists it."]);
     expect(checkWith({ number: 81, title: "chore(release): Release 0.2.0", files, bumped: new Set(["desktop"]) })).toEqual([]);
   });
 
@@ -122,9 +122,9 @@ describe("the changelog check", () => {
 
 describe("the changelog entries", () => {
   test("pass at 90 characters without the credit and fail at 91", () => {
-    const credit = " ([#5](https://github.com/ownmcp/ownmcp/pull/5) by @stickerdaniel)";
-    expect(entryErrors("CHANGELOG.md", `### Fixed\n\n- ${sentence(90)}${credit}\n`)).toEqual([]);
-    expect(entryErrors("CHANGELOG.md", `### Fixed\n\n- ${sentence(91)}${credit}\n`)).toHaveLength(1);
+    const credit = " ([#5](https://github.com/ownmcp/ownmcp/pull/5))";
+    expect(entryErrors("CHANGELOG.md", `### Bug Fixes\n\n- ${sentence(90)}${credit}\n`)).toEqual([]);
+    expect(entryErrors("CHANGELOG.md", `### Bug Fixes\n\n- ${sentence(91)}${credit}\n`)).toHaveLength(1);
   });
 
   test.each([
@@ -135,9 +135,10 @@ describe("the changelog entries", () => {
     ["a lazy continuation", `- ${sentence(60)}\n${sentence(31)}\n`, "on one line"],
     ["a lazy continuation in brackets", `- ${sentence(60)}\n[More detail] ${sentence(31)}\n`, "on one line"],
     ["a second paragraph", `- ${sentence(60)}\n\n  ${sentence(31)}\n`, "on one line"],
-    ["a link definition without a blank line before it", `- ${sentence(60)}\n[0.2.0]: https://github.com/ownmcp/ownmcp/releases/tag/v0.2.0\n`, "on one line"],
+    ["a release without a date", "## 0.2.0\n", "write the heading"],
+    ["a release with the version in brackets", "## [0.2.0] - 2026-12-20\n", "write the heading"],
   ])("refuse %s", (_, text, message) => {
-    expect(entryErrors("CHANGELOG.md", `### Fixed\n\n${text}`).join("\n")).toContain(message);
+    expect(entryErrors("CHANGELOG.md", `### Bug Fixes\n\n${text}`).join("\n")).toContain(message);
   });
 
   test("of the repository each fit on one line", () => {
@@ -146,91 +147,6 @@ describe("the changelog entries", () => {
 });
 
 const header = "# Changelog\n\nThis file lists the changes.\n";
-const fragments: readonly Fragment[] = [
-  { number: 72, type: "fix", text: "The view closes its stream.\n" },
-  { number: 70, type: "feat", text: "The tray names each account.\n" },
-  { number: 71, type: "fix", text: "The engine keeps its lock.\n" },
-];
-const authors = new Map([
-  [70, "stickerdaniel"],
-  [71, "renovate[bot]"],
-  [72, "stickerdaniel"],
-]);
-
-describe("the fold", () => {
-  const first = fold({ name: "desktop", changelog: header, fragments, version: "0.1.0", date: "2026-12-05", authors });
-
-  test("writes the first release with its groups, links and authors", () => {
-    expect(first).toBe(
-      [
-        header,
-        "## [0.1.0] - 2026-12-05",
-        "",
-        "### Added",
-        "",
-        "- The tray names each account. ([#70](https://github.com/ownmcp/ownmcp/pull/70) by @stickerdaniel)",
-        "",
-        "### Fixed",
-        "",
-        "- The engine keeps its lock. ([#71](https://github.com/ownmcp/ownmcp/pull/71) by @renovate[bot])",
-        "- The view closes its stream. ([#72](https://github.com/ownmcp/ownmcp/pull/72) by @stickerdaniel)",
-        "",
-        "[0.1.0]: https://github.com/ownmcp/ownmcp/releases/tag/v0.1.0",
-        "",
-      ].join("\n"),
-    );
-  });
-
-  test("puts the next release above the last one with a compare link", () => {
-    const second = fold({ name: "desktop", changelog: first, fragments: [{ number: 73, type: "perf", text: "Search answers in 20 ms.\n" }], version: "0.2.0", date: "2026-12-20", authors: new Map([[73, "stickerdaniel"]]) });
-    expect(second.indexOf("## [0.2.0] - 2026-12-20")).toBeLessThan(second.indexOf("## [0.1.0]"));
-    expect(second).toContain("### Performance\n\n- Search answers in 20 ms. ([#73](https://github.com/ownmcp/ownmcp/pull/73) by @stickerdaniel)\n\n## [0.1.0]");
-    expect(second).toEndWith("[0.2.0]: https://github.com/ownmcp/ownmcp/compare/v0.1.0...v0.2.0\n[0.1.0]: https://github.com/ownmcp/ownmcp/releases/tag/v0.1.0\n");
-  });
-
-  test.each([
-    ["an older version", { version: "0.0.9" }, "is not newer"],
-    ["the same version", { version: "0.1.0" }, "already holds"],
-    ["no fragment", { version: "0.2.0", fragments: [] }, "holds no fragment"],
-    ["an unknown author", { version: "0.2.0", authors: new Map() }, "No author"],
-    ["two fragments of one pull request", { version: "0.2.0", fragments: [...fragments, { number: 70, type: "fix" as const, text: "The tray names each account.\n" }] }, "more than one fragment"],
-  ])("refuses %s", (_, change, message) => {
-    expect(() => fold({ name: "desktop", changelog: first, fragments, date: "2026-12-20", authors, ...change })).toThrow(message);
-  });
-
-  test("gives release notes with the fixes behind a count when another group is beside them", () => {
-    expect(releaseNotes("CHANGELOG.md", first, "0.1.0")).toBe(
-      [
-        "### Added",
-        "",
-        "- The tray names each account. ([#70](https://github.com/ownmcp/ownmcp/pull/70) by @stickerdaniel)",
-        "",
-        "<details>",
-        "<summary><b>Fixed (2)</b></summary>",
-        "",
-        "- The engine keeps its lock. ([#71](https://github.com/ownmcp/ownmcp/pull/71) by @renovate[bot])",
-        "- The view closes its stream. ([#72](https://github.com/ownmcp/ownmcp/pull/72) by @stickerdaniel)",
-        "",
-        "</details>",
-        "",
-      ].join("\n"),
-    );
-  });
-
-  test("gives a lone fixed group open", () => {
-    const fixes = fold({ name: "desktop", changelog: header, fragments: fragments.filter(({ type }) => type === "fix"), version: "0.1.0", date: "2026-12-05", authors });
-    expect(releaseNotes("CHANGELOG.md", fixes, "0.1.0")).toStartWith("### Fixed\n\n- The engine keeps its lock.");
-  });
-
-  test("refuses notes with an entry outside a group", () => {
-    expect(() => releaseNotes("CHANGELOG.md", `${header}\n## [0.2.0] - 2026-12-20\n\n- Unrelated change.\n`, "0.2.0")).toThrow("under a ### heading");
-  });
-
-  test("refuses notes for a version without a section", () => {
-    expect(() => releaseNotes("CHANGELOG.md", first, "0.2.0")).toThrow("holds no section");
-  });
-});
-
 const start: Readonly<Record<string, string>> = { "apps/desktop/src-tauri/tauri.conf.json": '{"version":"0.1.0"}\n', "apps/desktop/CHANGELOG.md": header };
 const snapshot = (files: Readonly<Record<string, string>>): Map<string, Blob> => new Map(Object.entries(files).map(([file, text]) => [file, { mode: "100644", text }]));
 
@@ -247,7 +163,7 @@ const pull = (title: string, edits: readonly Edit[], base: Readonly<Record<strin
     head.set(file, { mode, text });
     return { path: file, status };
   });
-  return evaluate({ number: 80, title, files, base: before, after: head, members });
+  return evaluate({ number: 80, title, files, base: before, after: head, clearance: before.get("release/cleared.json"), members });
 };
 
 describe("the evaluation of a pull request", () => {
@@ -272,65 +188,101 @@ describe("the evaluation of a pull request", () => {
     expect(pull("fix(engine): Keep the lock", [engine, { ...own, mode: "100755" }]).errors.join("\n")).toContain("make the fragment a regular file");
   });
 
-  const slow = "Sending a change stays fast when your history of calls is long.\n";
-  const rename = (from: string, to: string, text = slow, base: Readonly<Record<string, string>> = {}) =>
-    pull("chore(changelog): Fold performance entries as fixes", [{ path: from }, { path: to, text }], { [from]: slow, ...base }).errors;
-
-  test("passes the rename of a performance entry to a fix", () => {
-    expect([209, 210, 470, 664].flatMap((number) => rename(`changelog.d/desktop/${number}.perf.md`, `changelog.d/desktop/${number}.fix.md`))).toEqual([]);
-  });
-
-  test.each([
-    ["another entry", "changelog.d/desktop/79.perf.md", "changelog.d/desktop/79.fix.md", slow, {}],
-    ["another type", "changelog.d/desktop/470.perf.md", "changelog.d/desktop/470.feat.md", slow, {}],
-    ["another text", "changelog.d/desktop/470.perf.md", "changelog.d/desktop/470.fix.md", "Sending is fast.\n", {}],
-    ["another number", "changelog.d/desktop/470.perf.md", "changelog.d/desktop/471.fix.md", slow, {}],
-    ["a taken name", "changelog.d/desktop/470.perf.md", "changelog.d/desktop/470.fix.md", slow, { "changelog.d/desktop/470.fix.md": slow }],
-  ])("refuses the rename of a performance entry to %s", (_, from, to, text, base) => {
-    expect(rename(from, to, text, base).join("\n")).toContain(`${from}: keep the fragment until the version bump`);
-  });
-
-  test("refuses a performance entry that stays beside its fix", () => {
-    const copy = "changelog.d/desktop/470.fix.md";
-    expect(pull("chore(changelog): Fold performance entries as fixes", [{ path: copy, text: slow }], { "changelog.d/desktop/470.perf.md": slow }).errors).toEqual([`${copy}: name the fragment for this pull request, 80.`]);
-  });
-
   const pending = { "changelog.d/desktop/79.fix.md": "The engine keeps its lock.\n" };
-  const folded = `${header}\n## [0.1.0] - 2026-12-05\n\n### Fixed\n\n- The engine keeps its lock. ([#79](https://github.com/ownmcp/ownmcp/pull/79) by @stickerdaniel)\n\n[0.1.0]: https://github.com/ownmcp/ownmcp/releases/tag/v0.1.0\n`;
+  const entry79 = "- The engine keeps its lock. ([#79](https://github.com/ownmcp/ownmcp/pull/79))";
+  const section = (version: string, groups = `### Bug Fixes\n\n${entry79}\n`) => `## ${version} (2026-12-05)\n\n${groups}`;
   const fold79 = { path: "changelog.d/desktop/79.fix.md" };
-  const bump = { path: "apps/desktop/src-tauri/tauri.conf.json", text: '{"version":"0.2.0"}\n' };
-  const changelog = (text: string) => ({ path: "apps/desktop/CHANGELOG.md", text });
+  const bump = (version: string) => ({ path: "apps/desktop/src-tauri/tauri.conf.json", text: `{"version":"${version}"}\n` });
+  const changelog = (...sections: readonly string[]) => ({ path: "apps/desktop/CHANGELOG.md", text: [header, ...sections].join("\n") });
+  const clearance = (...sections: readonly string[]) => ({ "release/cleared.json": JSON.stringify(newestClearance("CHANGELOG.md", changelog(...sections).text)) });
+  const release = (version: string, groups?: string, base: Readonly<Record<string, string>> = {}) =>
+    pull(`chore(release): Release v${version}`, [fold79, bump(version), changelog(section(version, groups))], { ...pending, ...clearance(section(version, groups)), ...base }).errors;
 
-  test("passes the first release that folds every fragment", () => {
-    expect(pull("chore(release): Release 0.1.0", [fold79, changelog(folded)], pending)).toEqual({ errors: [], needed: [] });
+  test("passes the first release that lists every fragment", () => {
+    expect(pull("chore(release): Release v0.1.0", [fold79, changelog(section("0.1.0"))], { ...pending, ...clearance(section("0.1.0")) })).toEqual({ errors: [], needed: [] });
   });
 
-  test("fails a version bump that leaves fragments unfolded", () => {
-    const errors = pull("chore(release): Release 0.2.0", [bump], pending).errors.join("\n");
+  test("passes the next release above the last one", () => {
+    const last = section("0.1.0", "### Features\n\n- The tray names each account. ([#70](https://github.com/ownmcp/ownmcp/pull/70))\n");
+    const both = [section("0.2.0"), last];
+    expect(pull("chore(release): Release v0.2.0", [fold79, bump("0.2.0"), changelog(...both)], { ...pending, ...clearance(...both), "apps/desktop/CHANGELOG.md": changelog(last).text }).errors).toEqual([]);
+  });
+
+  test("fails a release that main has not cleared", () => {
+    expect(release("0.1.0", undefined, { "release/cleared.json": '{"version":null,"sha256":null}' })).toEqual([expect.stringContaining("The release 0.1.0 is not cleared. release/cleared.json on main holds no release")]);
+  });
+
+  test("fails a release that clears itself", () => {
+    const files = [fold79, changelog(section("0.1.0")), { path: "release/cleared.json", text: clearance(section("0.1.0"))["release/cleared.json"] }];
+    expect(pull("chore(release): Release v0.1.0", files, { ...pending, "release/cleared.json": '{"version":null,"sha256":null}' }).errors).toEqual([expect.stringContaining("is not cleared")]);
+    expect(pull("chore(release): Release v0.1.0", files, pending).errors).toEqual([expect.stringContaining("is not cleared")]);
+  });
+
+  test("fails a cleared release that gained an entry", () => {
+    const entry81 = "- The tray names each account. ([#81](https://github.com/ownmcp/ownmcp/pull/81))";
+    const files = [fold79, { path: "changelog.d/desktop/81.fix.md" }, changelog(section("0.1.0", `### Bug Fixes\n\n${entry79}\n${entry81}\n`))];
+    expect(pull("chore(release): Release v0.1.0", files, { ...pending, "changelog.d/desktop/81.fix.md": "The tray names each account.\n", ...clearance(section("0.1.0")) }).errors).toEqual([expect.stringContaining("is not cleared")]);
+  });
+
+  test("fails a release of another version than the manifest", () => {
+    expect(pull("docs(changelog): Add a section", [changelog(section("0.2.0"))], clearance(section("0.2.0"))).errors).toEqual(["apps/desktop/CHANGELOG.md: the section 0.2.0 differs from the version 0.1.0 in apps/desktop/src-tauri/tauri.conf.json."]);
+  });
+
+  test("fails a change of a cleared section until main clears the new text", () => {
+    const edited = changelog(section("0.1.0", `### Bug Fixes\n\n${entry79}\n- Another change. ([#81](https://github.com/ownmcp/ownmcp/pull/81))\n`));
+    const landed = { "apps/desktop/CHANGELOG.md": changelog(section("0.1.0")).text, ...clearance(section("0.1.0")) };
+    expect(pull("docs(changelog): Tidy up", [edited], landed).errors).toEqual([expect.stringContaining("The release 0.1.0 is not cleared.")]);
+    expect(pull("docs(changelog): Tidy up", [edited], { ...landed, "release/cleared.json": JSON.stringify(newestClearance("CHANGELOG.md", edited.text)) }).errors).toEqual([]);
+  });
+
+  test("fails a second section of a landed release", () => {
+    const landed = { "apps/desktop/CHANGELOG.md": changelog(section("0.1.0")).text, ...clearance(section("0.1.0")) };
+    expect(pull("docs(changelog): Tidy up", [changelog(section("0.1.0"), section("0.1.0"))], landed).errors).toEqual(["apps/desktop/CHANGELOG.md holds more than one section ## 0.1.0."]);
+  });
+
+  test.each(["apps/desktop/CHANGELOG.md", "apps/desktop/src-tauri/tauri.conf.json", "release/cleared.json"])("fails a symbolic link in place of %s, and its removal", (file) => {
+    const base: Readonly<Record<string, string>> = { ...start, ...clearance(section("0.1.0")) };
+    const text = base[file] ?? "";
+    expect(pull("docs(changelog): Tidy up", [{ path: file, text, mode: "120000" }], base).errors).toContain(`${file} must stay a regular file.`);
+    expect(pull("docs(changelog): Tidy up", [{ path: file }], base).errors).toContain(`${file} must stay a regular file.`);
+  });
+
+  test("refuses a clearance without a SHA-256", () => {
+    expect(() => pull("chore(release): Clear v0.1.0", [{ path: "release/cleared.json", text: '{"version":"0.1.0"}' }])).toThrow("needs a version and the SHA-256");
+  });
+
+  test("fails a version bump that leaves fragments unlisted", () => {
+    const errors = pull("chore(release): Release v0.2.0", [bump("0.2.0")], pending).errors.join("\n");
     expect(errors).toContain("leaves 79.fix.md in changelog.d/desktop");
-    expect(errors).toContain("holds no section ## [0.2.0]");
+    expect(errors).toContain("holds no section ## 0.2.0");
   });
 
-  test("counts a fragment that main gained after the bump branched", () => {
-    const errors = pull("chore(release): Release 0.2.0", [fold79, bump, changelog(`${header}\n## [0.2.0] - 2026-12-05\n\n### Fixed\n\n- The engine keeps its lock. ([#79](https://github.com/ownmcp/ownmcp/pull/79) by @stickerdaniel)\n`)], { ...pending, "changelog.d/desktop/81.feat.md": "The tray names each account.\n" }).errors.join("\n");
+  test("counts a fragment that main gained after the release branched", () => {
+    const errors = release("0.2.0", undefined, { "changelog.d/desktop/81.feat.md": "The tray names each account.\n" }).join("\n");
     expect(errors).toContain("leaves 81.feat.md in changelog.d/desktop");
-    expect(errors).toContain("lacks the entry of pull request 81 under Added");
+    expect(errors).toContain("lacks the entry of pull request 81 under Features");
   });
 
-  const entry79 = "- The engine keeps its lock. ([#79](https://github.com/ownmcp/ownmcp/pull/79) by @stickerdaniel)";
   test.each([
-    ["the same group", `### Fixed\n\n${entry79}\n${entry79}\n`],
-    ["another group", `### Added\n\n${entry79}\n\n### Fixed\n\n${entry79}\n`],
-    ["a second credit", `### Fixed\n\n${entry79} ([#78](https://github.com/ownmcp/ownmcp/pull/78) by @stickerdaniel)\n`],
-    ["a repeated credit", `### Fixed\n\n${entry79} ([#79](https://github.com/ownmcp/ownmcp/pull/79) by @stickerdaniel)\n`],
-    ["an entry of a pull request without a fragment", `### Fixed\n\n${entry79}\n- Another change. ([#78](https://github.com/ownmcp/ownmcp/pull/78) by @stickerdaniel)\n`],
-  ])("fails a version bump that adds an entry in %s", (_, groups) => {
-    expect(pull("chore(release): Release 0.2.0", [fold79, bump, changelog(`${header}\n## [0.2.0] - 2026-12-05\n\n${groups}`)], pending).errors.join("\n")).toContain("matches no fragment that this bump folds");
+    ["the same group", `### Bug Fixes\n\n${entry79}\n${entry79}\n`],
+    ["another group", `### Features\n\n${entry79}\n\n### Bug Fixes\n\n${entry79}\n`],
+    ["a second credit", `### Bug Fixes\n\n${entry79} ([#78](https://github.com/ownmcp/ownmcp/pull/78))\n`],
+    ["an author", `### Bug Fixes\n\n${entry79.slice(0, -1)} by @stickerdaniel)\n`],
+    ["an entry of a pull request without a fragment", `### Bug Fixes\n\n${entry79}\n- Another change. ([#78](https://github.com/ownmcp/ownmcp/pull/78))\n`],
+  ])("fails a release that adds an entry in %s", (_, groups) => {
+    expect(release("0.2.0", groups).join("\n")).toContain("matches no fragment that this release lists");
   });
 
-  test("fails a version bump that drops a fragment for another entry", () => {
-    const errors = pull("chore(release): Release 0.2.0", [fold79, bump, changelog(`${header}\n## [0.2.0] - 2026-12-05\n\n### Fixed\n\n- Unrelated change. ([#80](https://github.com/ownmcp/ownmcp/pull/80) by @stickerdaniel)\n`)], pending).errors;
-    expect(errors.join("\n")).toContain("lacks the entry of pull request 79 under Fixed");
+  test("fails a release that drops a fragment for another entry", () => {
+    expect(release("0.2.0", "### Bug Fixes\n\n- Unrelated change. ([#80](https://github.com/ownmcp/ownmcp/pull/80))\n").join("\n")).toContain("lacks the entry of pull request 79 under Bug Fixes");
+  });
+
+  test("fails a release with an entry outside a group", () => {
+    expect(release("0.2.0", "- Unrelated change.\n").join("\n")).toContain("under a ### heading");
+  });
+
+  test("fails two sections of one release", () => {
+    expect(pull("chore(release): Release v0.1.0", [fold79, changelog(section("0.1.0"), section("0.1.0"))], { ...pending, ...clearance(section("0.1.0")) }).errors.join("\n")).toContain("more than one section ## 0.1.0");
   });
 
   test("fails a manifest without valid JSON", () => {
@@ -338,7 +290,7 @@ describe("the evaluation of a pull request", () => {
   });
 
   test("fails a hand-written entry over 90 characters", () => {
-    expect(pull("docs(changelog): Reword an entry", [changelog(`${header}\n## [0.1.0] - 2026-12-05\n\n### Fixed\n\n- ${sentence(91)}\n`)]).errors.join("\n")).toContain("has 91 characters");
+    expect(pull("docs(changelog): Reword an entry", [changelog(section("0.1.0", `### Bug Fixes\n\n- ${sentence(91)}\n`))]).errors.join("\n")).toContain("has 91 characters");
   });
 });
 
@@ -359,6 +311,7 @@ type Fake = { readonly pulls?: readonly unknown[]; readonly cut?: readonly strin
 const github = ({ pulls = [openPull], cut = [], refused = false, ...overrides }: Fake & Readonly<Record<string, unknown>> = {}) => {
   const responses: Readonly<Record<string, unknown>> = {
     "repos/ownmcp/ownmcp/git/commits/merge": mergeCommit(["main", "head"]),
+    "repos/ownmcp/ownmcp/git/ref/heads/main": { ref: "refs/heads/main", object: { type: "commit", sha: "main" } },
     "repos/ownmcp/ownmcp/git/trees/main?recursive=1": treeOf([
       { path: "apps", sha: "t1", mode: "040000", type: "tree" },
       { path: "apps/desktop/src-tauri/tauri.conf.json", sha: "m1" },
@@ -426,6 +379,20 @@ describe("the test merge from GitHub", () => {
     expect(after.get("apps/desktop/src-tauri/tauri.conf.json")).toEqual({ mode: "100644", text: '{"version":"0.1.0"}\n' });
   });
 
+  test("takes the clearance from the newest main, although the test merge has an older one", async () => {
+    const clearedOn = (sha: string) => treeOf([{ path: "release/cleared.json", sha }]);
+    const { load } = github({
+      "repos/ownmcp/ownmcp/git/ref/heads/main": { ref: "refs/heads/main", object: { type: "commit", sha: "tip" } },
+      "repos/ownmcp/ownmcp/git/trees/main?recursive=1": clearedOn("none"),
+      "repos/ownmcp/ownmcp/git/trees/merge?recursive=1": clearedOn("own"),
+      "repos/ownmcp/ownmcp/git/trees/tip?recursive=1": clearedOn("new"),
+      "repos/ownmcp/ownmcp/git/blobs/none": blobOf("none", "main when GitHub merged"),
+      "repos/ownmcp/ownmcp/git/blobs/own": blobOf("own", "the pull request"),
+      "repos/ownmcp/ownmcp/git/blobs/new": blobOf("new", "main now"),
+    });
+    expect((await load()).clearance?.text).toBe("main now");
+  });
+
   test("reads 339 fragments with fewer than 10 requests", async () => {
     const texts = Array.from({ length: 339 }, (_, index) => ({ number: index + 100, sha: `s${index}`, text: `The engine keeps lock ${index}.\n` }));
     const tree = treeOf(texts.map(({ number, sha }) => ({ path: `changelog.d/desktop/${number}.fix.md`, sha })));
@@ -449,7 +416,7 @@ describe("the test merge from GitHub", () => {
 
   test("keeps the change of main in a manifest that the pull request edits elsewhere", async () => {
     const manifest = (version: string, name: string) => `{\n  "productName": "${name}",\n  "version": "${version}"\n}\n`;
-    const folded = `${header}\n## [0.2.0] - 2026-12-05\n\n### Fixed\n\n- The engine keeps its lock. ([#79](https://github.com/ownmcp/ownmcp/pull/79) by @stickerdaniel)\n`;
+    const folded = `${header}\n## 0.2.0 (2026-12-05)\n\n### Bug Fixes\n\n- The engine keeps its lock. ([#79](https://github.com/ownmcp/ownmcp/pull/79))\n`;
     const { load } = github({
       pulls: [{ ...openPull, title: "chore(desktop): Rename the product" }],
       "repos/ownmcp/ownmcp/git/trees/main?recursive=1": treeOf([
