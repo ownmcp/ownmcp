@@ -573,6 +573,34 @@ describe("an author session", () => {
     );
     expect(seen).toEqual({ open: [true, false, false, false], ended: [false, true] });
   });
+
+  test("gives back its actions whose recording has no end yet, with their owner and their attempt, also after the session ended", async () => {
+    const owners = [{ account: "a", scope: scopeOf(owner) }, { account: "b", scope: "other" }];
+    const seen = await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              for (const own of owners) {
+                const chain = yield* journal.openSession(own);
+                for (const [after, id] of [[chain, `${own.account}-first`], [`${own.account}-first`, `${own.account}-second`]] as const) {
+                  yield* journal.markAction(id, { ...own, session: chain, after, tool: "page_click", fingerprint: id }, { origin: "https://fixture.test", capture: `capture-of-${id}`, invalidates: [] });
+                  yield* journal.settle(id, { outcome: "maybe_committed" }, "outcomeUnknown");
+                }
+                yield* journal.captureEnded(own, `${own.account}-first`, "complete");
+                yield* journal.endSession(own, chain);
+              }
+              return yield* journal.pendingCaptures;
+            }),
+          fresh,
+        ),
+      ),
+    );
+    expect(seen.toSorted((one, other) => one.receipt.id.localeCompare(other.receipt.id))).toEqual(
+      owners.map((own) => ({ owner: own, receipt: { id: `${own.account}-second`, after: `${own.account}-first`, attempt: { state: "maybe_committed", retry: "check_first" }, capture: { id: `capture-of-${own.account}-second`, disposition: "pending" } } })),
+    );
+  });
 });
 
 describe("dispatch marker and fences", () => {

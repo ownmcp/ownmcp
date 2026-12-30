@@ -537,6 +537,58 @@ test("a recording names its browser first and how its action ended last, and a d
   expect(seen.unknown).toEqual([true, true]);
 });
 
+const unknown = { dispatch: "unknown", outcome: "OutcomeUnknown" } as const;
+
+test("a recording without an outcome gets the one that its action has, once, also after 30 days, and says what it holds", async () => {
+  const seen = await within(({ captures, restarted }) =>
+    Effect.gen(function* () {
+      const ended = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const recording = yield* captures.open(account);
+          yield* recording.request(request());
+          yield* recording.request(request({ reference: 2 }));
+          yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 0, closed: "ended" });
+          const open = captures.isOpen(recording.id);
+          yield* recording.end;
+          return { id: recording.id, open: [open, captures.isOpen(recording.id)] };
+        }),
+      );
+      const cut = yield* Effect.scoped(Effect.map(Effect.tap(captures.open(account), ({ request: asks }) => asks(request())), ({ id }) => id));
+      const later = yield* restarted;
+      const answers = [yield* later.settled(account, cut, unknown), yield* later.settled(account, cut, { dispatch: "sent" }), yield* later.settled(account, "never", unknown)];
+      const kept = ((yield* later.read(account, cut)) ?? []).map(({ kind, detail }) => [kind, kind === "outcome" ? detail : undefined]);
+      const sizes = (yield* later.list(account)).map(({ bytes }) => bytes);
+      yield* TestClock.adjust(31 * day);
+      return { open: ended.open, answers, kept, grew: (sizes[1] ?? 0) > (sizes[0] ?? 0) / 2, old: yield* later.settled(account, ended.id, unknown) };
+    }),
+  );
+  expect(seen).toEqual({
+    open: [true, false],
+    answers: [{ ended: false }, { ended: false }, undefined],
+    kept: [["request", undefined], ["outcome", unknown]],
+    grew: true,
+    old: { ended: true, hops: 2, sockets: { sent: 3, received: 1 } },
+  });
+});
+
+test("a recording that left entries out gives back no count of its requests", async () => {
+  const seen = await within(({ captures }) =>
+    Effect.gen(function* () {
+      const id = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const recording = yield* captures.open(account);
+          yield* recording.request(request({ headers: json({ cookie: "h".repeat(captureLimits.capture) }) }));
+          yield* recording.observed({ sockets: { sent: 0, received: 0 }, excluded: 0, closed: "ended" });
+          yield* recording.end;
+          return recording.id;
+        }),
+      );
+      return yield* captures.settled(account, id, unknown);
+    }),
+  );
+  expect(seen).toEqual({ ended: true, sockets: { sent: 0, received: 0 } });
+});
+
 test("a recording that is full to its last entry still says how its action ended", async () => {
   const seen = await within(({ captures }) =>
     Effect.gen(function* () {

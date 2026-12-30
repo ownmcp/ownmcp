@@ -943,10 +943,16 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
+  const pendingCaptures = Effect.map(
+    sql<ActionRow & SessionOwner>`SELECT claim.id, claim.state, claim.outcome, claim.repeat_of, claim.attempt, author_action.after, author_action.fingerprint, author_action.capture, author_action.disposition, author_session.account, author_session.scope
+      FROM author_action JOIN claim ON claim.id = author_action.claim JOIN author_session ON author_session.id = author_action.session WHERE author_action.disposition = 'pending' ORDER BY claim.created_at`,
+    (rows) => rows.map((row) => ({ owner: { account: row.account, scope: row.scope }, receipt: actionReceiptOf(row) })),
+  );
+
   const captureEnded = ({ account, scope }: SessionOwner, id: string, disposition: CaptureDisposition) =>
     Effect.asVoid(sql`UPDATE author_action SET disposition = ${disposition} WHERE claim = ${id} AND disposition = 'pending' AND session IN (SELECT id FROM author_session WHERE account = ${account} AND scope = ${scope})`);
 
-  return { openSession, endSession, isSessionOpen, chainPosition, receiptOf, markAction, captureEnded, admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { openSession, endSession, isSessionOpen, chainPosition, receiptOf, markAction, pendingCaptures, captureEnded, admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

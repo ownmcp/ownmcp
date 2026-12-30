@@ -15,6 +15,7 @@ import { type CredentialRef, credentialId, Credentials, found, missing, ready, r
 import { openFence } from "../../mirror/test/lifetime-support.ts";
 import { carrier, fixedGrowth } from "../../mirror/test/support.ts";
 import { makeRunner, type Opening, type OpenRecording, type RunnerOptions, type Standing, type Tab } from "../authoring/runner.ts";
+import { reconcile, type StoredCaptures } from "../authoring/reconciliation.ts";
 import { makeMarks } from "../authoring/recorder.ts";
 
 export const every: ReadonlySet<ChangingAction> = new Set(["navigate", "click", "type", "press"]);
@@ -90,6 +91,8 @@ export interface Post {
   readonly journal: Journal;
   readonly chain: AuthorChain;
   readonly captures: Captures;
+  readonly stored: StoredCaptures;
+  readonly reconciled: ReturnType<typeof reconcile>;
   readonly session: string;
   readonly live: { rights: Authorities; standing: Standing };
   readonly opens: () => number;
@@ -115,6 +118,7 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
         const live: Post["live"] = { rights, standing: "signedIn" };
         const chain = yield* chainOf(journal, { ...session, authorities: fencedBy(Effect.sync(() => live.rights)) });
         const own = chainOfSession ?? (yield* chain.open("page_click"));
+        const stored: StoredCaptures = { isOpen: captures.isOpen, settled: ({ account }, id, ending) => captures.settled({ _tag: "Account", account }, id, ending) };
         const purposes: Array<Opening["purpose"]> = [];
         const base: RunnerOptions = {
           chain,
@@ -140,6 +144,8 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
           journal,
           chain,
           captures,
+          stored,
+          reconciled: reconcile(journal, stored),
           session: own,
           live,
           opens: () => purposes.length,
