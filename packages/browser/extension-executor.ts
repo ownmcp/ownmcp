@@ -54,6 +54,8 @@ export type ExtensionLine = {
   readonly bind: (binding: ExtensionBinding) => AccountExecutor<"companion">;
 };
 
+type Guarded = Watched & Pick<SessionRequest, "notAfter">;
+
 type Sending = {
   readonly request: SessionRequest;
   readonly body: Uint8Array | undefined;
@@ -127,9 +129,9 @@ const lineOver = (port: ExtensionPort, places: Semaphore.Semaphore): ExtensionLi
       return answered;
     });
 
-  const probed = (probe: ExtensionProbe, document: string | undefined, watched: Watched) =>
+  const probed = (probe: ExtensionProbe, document: string | undefined, { notAfter, ...watched }: Guarded) =>
     Effect.gen(function* () {
-      const request = probe.proof.request();
+      const request = { ...probe.proof.request(), ...(notAfter === undefined ? {} : { notAfter }) };
       const { operation } = request;
       const changed = new SessionChanged({ account: probe.account });
       const answered = yield* Effect.catchTag(asked(probe, { request, body: yield* bodyOf(request), send: true, mayWrite: false, document, watched }), "ReplyLost", () => Effect.fail(changed));
@@ -162,7 +164,7 @@ const lineOver = (port: ExtensionPort, places: Semaphore.Semaphore): ExtensionLi
     const changed = new SessionChanged({ account });
     let unused: ProbeReply | undefined = picked;
 
-    const proved = (watched: Watched) => Effect.flatMap(probed(binding, document, watched), ({ reply, proof }) => (proves(identity, proof) ? Effect.succeed(reply) : Effect.fail(changed)));
+    const proved = (watched: Guarded) => Effect.flatMap(probed(binding, document, watched), ({ reply, proof }) => (proves(identity, proof) ? Effect.succeed(reply) : Effect.fail(changed)));
 
     const fromPick = Effect.sync(() => {
       const first = unused;
