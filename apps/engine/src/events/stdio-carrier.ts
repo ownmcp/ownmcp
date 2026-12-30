@@ -17,16 +17,17 @@ export const stdioCarrier = (authority: EventAuthority, principal: Principal, pa
         if (link === undefined) entry.end();
         else link.reached(lastByte, entry.end);
       },
-      fence: ({ subject, lastByte }) =>
-        Effect.gen(function* () {
+      fence: ({ subject, lastByte }) => {
+        isAwaited ||= subject === undefined;
+        return Effect.gen(function* () {
           if (subject !== undefined) {
             const byte = yield* Deferred.await(lastByte);
             return paired.current()?.mark(byte);
           }
-          isAwaited = true;
           const link = paired.current() ?? (yield* paired.link);
           if (link === undefined) Deferred.doneUnsafe(lost, Exit.void);
-        }),
+        });
+      },
       cut: Effect.andThen(forceEnd, Effect.suspend(() => paired.current()?.stop ?? Effect.void)),
     };
     const over = Effect.sync(() => authority.over(carrier));
