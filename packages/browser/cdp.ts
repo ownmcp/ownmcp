@@ -16,7 +16,8 @@ const commands = {
   "Network.getCookies": Schema.Struct({ cookies: Schema.Array(Schema.Struct({ name: Schema.String, httpOnly: Schema.Boolean })) }),
   "Target.getTargetInfo": Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, subtype: Schema.optionalKey(Schema.String) }) }),
   "Target.createTarget": Schema.Struct({ targetId: Schema.String }),
-  "Target.getTargets": Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ type: Schema.String })) }),
+  "Target.getTargets": Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String })) }),
+  "Target.activateTarget": Schema.Struct({}),
   "Fetch.enable": Schema.Struct({}),
   "Fetch.continueResponse": Schema.Struct({}),
   "Fetch.fulfillRequest": Schema.Struct({}),
@@ -33,6 +34,7 @@ type Params = {
   readonly "Target.getTargetInfo": { readonly targetId: string };
   readonly "Target.createTarget": { readonly url: string; readonly newWindow: true };
   readonly "Target.getTargets": Record<string, never>;
+  readonly "Target.activateTarget": { readonly targetId: string };
   readonly "Fetch.enable": { readonly patterns: ReadonlyArray<{ readonly urlPattern: string; readonly requestStage: "Response" }> };
   readonly "Fetch.continueResponse": { readonly requestId: string };
   readonly "Fetch.fulfillRequest": { readonly requestId: string; readonly responseCode: number; readonly responseHeaders?: ReadonlyArray<{ readonly name: string; readonly value: string }>; readonly body?: string };
