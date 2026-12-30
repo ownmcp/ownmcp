@@ -55,6 +55,7 @@ type Result = {
   readonly outcome?: string;
   readonly resourceTypes?: ReadonlyArray<string>;
   readonly shown: ReadonlyArray<string>;
+  readonly contexts: number;
   readonly chromeAfterTheKill?: "ended" | "stayed";
   readonly keyIn?: { readonly profileWhileOpen: Found; readonly profileAfterTheEnd: Found; readonly targets: boolean; readonly output: boolean; readonly otherFiles: Found };
   readonly picture?: string;
@@ -229,7 +230,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
     const looked = tells("looked").at(-1);
     const taken = tells("took").at(-1)?.address;
     const acts = tells("acted");
-    const observed: Observed = { held, origins, taken, acts, shown: looked?.shown ?? [], titles: looked?.titles ?? [] };
+    const observed: Observed = { held, origins, taken, acts, shown: looked?.shown ?? [], titles: looked?.titles ?? [], contexts: looked?.contexts ?? 0 };
     const trigger = awaited();
     const verdict = verdictOf({
       starts: count,
@@ -272,6 +273,7 @@ const probing = (site: AppSchemeSite, programs: Programs, executable: string, ro
       ...(taken === undefined ? {} : { outcome: outcomeOf(taken, origins.school, held.passport) }),
       ...(kind === "embedding" ? { resourceTypes: tells("requested").map(({ type }) => type) } : {}),
       shown: observed.shown,
+      contexts: observed.contexts,
       ...(killed ? { chromeAfterTheKill: left === 0 ? "ended" : "stayed" } : {}),
       ...(whileOpen === undefined || afterTheEnd === undefined || others === undefined
         ? {}

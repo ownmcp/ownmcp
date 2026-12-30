@@ -39,12 +39,12 @@ export type Told =
   | { readonly tells: "waits" }
   | { readonly tells: "stepped"; readonly clickedAt: number }
   | { readonly tells: "stuck"; readonly at: string }
-  | { readonly tells: "looked"; readonly shown: ReadonlyArray<string>; readonly names: ReadonlyArray<string>; readonly titles: ReadonlyArray<string>; readonly errors: ReadonlyArray<string>; readonly slowestAnswerMs: number }
+  | { readonly tells: "looked"; readonly shown: ReadonlyArray<string>; readonly names: ReadonlyArray<string>; readonly titles: ReadonlyArray<string>; readonly contexts: number; readonly errors: ReadonlyArray<string>; readonly slowestAnswerMs: number }
   | { readonly tells: "ended" };
 
 export type Asked = { readonly asks: "run"; readonly order: Order } | { readonly asks: "look" } | { readonly asks: "goOn" } | { readonly asks: "end" };
 
-const Info = Schema.Struct({ targetId: Schema.String, type: Schema.String, title: Schema.String, url: Schema.String });
+const Info = Schema.Struct({ targetId: Schema.String, type: Schema.String, title: Schema.String, url: Schema.String, browserContextId: Schema.optionalKey(Schema.String) });
 const Reply = Schema.Struct({ id: Schema.Number, result: Schema.optionalKey(Schema.Unknown), error: Schema.optionalKey(Schema.Struct({ message: Schema.String })) });
 const Notice = Schema.Struct({ method: Schema.String, params: Schema.optionalKey(Schema.Unknown), sessionId: Schema.optionalKey(Schema.String) });
 const decodeMessage = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Union([Reply, Notice])));
@@ -100,6 +100,7 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
   const ready = new Map<string, string>();
   const names = new Set<string>();
   const titles = new Set<string>();
+  const contexts = new Set<string>();
   const errors = new Set<string>();
   const acts: Array<Decision["act"]> = [];
   let last = 0;
@@ -191,6 +192,7 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
     const { targetInfo } = decodeNamed(params);
     names.add(targetInfo.title).add(targetInfo.url);
     titles.add(targetInfo.title);
+    if (targetInfo.type === "page" && targetInfo.browserContextId !== undefined) contexts.add(targetInfo.browserContextId);
   };
 
   const heard = async ({ method, params, sessionId }: typeof Notice.Type) => {
@@ -309,7 +311,7 @@ const sessionsOf = (launched: Launched, order: Order, word: Promise<void>) => {
     look: async () => {
       looks = true;
       const shown = [...(await showing()).map(({ title }) => title), ...(await framed().catch(() => []))];
-      tell({ tells: "looked", shown, names: [...names], titles: [...titles], errors: [...errors], slowestAnswerMs });
+      tell({ tells: "looked", shown, names: [...names], titles: [...titles], contexts: contexts.size, errors: [...errors], slowestAnswerMs });
     },
   };
 };

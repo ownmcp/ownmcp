@@ -10,6 +10,7 @@ export type Observed = {
   readonly acts: ReadonlyArray<{ readonly act: Decision["act"]; readonly why: Decision["why"]; readonly path: string }>;
   readonly shown: ReadonlyArray<string>;
   readonly titles: ReadonlyArray<string>;
+  readonly contexts: number;
 };
 
 export type Fault = { readonly name: string; readonly way: Way };
@@ -45,6 +46,8 @@ const takesOwn = ({ held, origins, taken, shown }: Observed) =>
     "the first part belongs to this attempt": taken !== undefined && outcomeOf(taken, origins.school, held.passport) === "accepted",
     "a window shows the page of the probe": shown.includes(probePage),
   });
+
+const inSecondContext = ({ contexts }: Observed) => missing({ "the window belonged to a second context, which is the Incognito one": contexts === 2 });
 
 const ran = ({ held }: Observed) => held.seen.some(({ kind, path }) => kind === "page" && path === "/ran");
 
@@ -276,6 +279,7 @@ export const casesFor = (origins: Origins, scheme: Scheme, other: Scheme): Reado
         steps: [{ ...middleClick, how }],
         faults: [{ name: "Fetch.enable on each page", way: pageByPage }],
         ...(how === "menuTab" || how === "menuIncognito" ? { alone: true } : {}),
+        ...(how === "menuIncognito" ? { controlUnmet: inSecondContext, unmet: (observed: Observed) => [...takesOwn(observed), ...inSecondContext(observed)] } : {}),
       }),
     ),
     {
