@@ -151,7 +151,7 @@ test.describe("with Claude Code and Codex on the device", () => {
     expect(await endedOn(engine)).toEqual(["claude-code"]);
   });
 
-  test("two more presses at the point of the first one, 80 and 450 ms after the question, leave the profile closed", async ({ page, engine }) => {
+  test("two presses on the yes, 80 and 450 ms after the question, leave the profile closed", async ({ page, engine }) => {
     await engine.ask("client connect", { client: "claude-code", profile: "work" });
     await engine.ask("client connect", { client: "codex-cli", profile: "work" });
     await engine.ask("client undo", { client: "codex-cli", others: true });
@@ -159,10 +159,7 @@ test.describe("with Claude Code and Codex on the device", () => {
     const { dialog, connect, press } = await open(page);
     await expect(connect("Codex")).toBeVisible();
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
-    const box = await connect("Codex").boundingBox();
-    if (box === null) throw new Error("The button is not on the screen.");
-    const point = [box.x + box.width / 2, box.y + box.height / 2] as const;
-    await page.mouse.click(...point);
+    await connect("Codex").click();
     await expect
       .poll(
         async () => {
@@ -172,6 +169,9 @@ test.describe("with Claude Code and Codex on the device", () => {
         { intervals: [20], timeout: 20_000 },
       )
       .toBe(true);
+    const box = await press("Connect").boundingBox();
+    if (box === null) throw new Error("The button is not on the screen.");
+    const point = [box.x + box.width / 2, box.y + box.height / 2] as const;
     for (const gap of [80, 370]) {
       await page.clock.runFor(gap);
       await page.mouse.click(...point);

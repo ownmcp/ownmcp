@@ -1,7 +1,7 @@
-import { AccountState, type Grant } from "@ownmcp.dev/contracts/grant";
+import { AccountState, type Grant, type Principal } from "@ownmcp.dev/contracts/grant";
 import { Effect, Schema } from "effect";
 import type { Html } from "effect/ui/html";
-import { readAccess, stdio } from "./access/contract.ts";
+import { readAccess } from "./access/contract.ts";
 import { levelOf } from "./access/draft.ts";
 import { firstOf, removable } from "./account-state.ts";
 import { readInTurn } from "./accounts.ts";
@@ -24,10 +24,10 @@ export const Use = Schema.Struct({ hasAccounts: Schema.Boolean, sites: Schema.Ar
 
 export type Use = typeof Use.Type;
 
-export const useOf = (profile: string) =>
+export const useOf = (principal: Principal) =>
   Effect.gen(function* () {
     const known = yield* readInTurn;
-    const { grant } = yield* readAccess(stdio(profile));
+    const { grant } = yield* readAccess(principal);
     return { hasAccounts: known.accounts.some(({ state }) => removable(state)), sites: usedSites(grant, known) };
   });
 
