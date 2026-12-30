@@ -3,6 +3,7 @@ import { errorMeta } from "@ownmcp/contracts/errors";
 import { maxOpenRequests } from "@ownmcp/front/server";
 import { Deferred, Effect, Exit, Schema } from "effect";
 import { maxOpenListens } from "../../src/tailscale-route/registries.ts";
+import { heldClock } from "../connect-engine.ts";
 import { call, change, closeRoutes, listed, listen, type Name, openRoute, raw, type Route, rpc, silentListen, tokenOf, toolOf, until } from "./harness.ts";
 
 afterEach(closeRoutes);
@@ -257,4 +258,44 @@ test("a client that goes away during its call frees its place", async () => {
   const before = route.sides.A.calls.includes("quick");
   first?.socket.destroy();
   expect({ before, status: await waiting.status() }).toEqual({ before: false, status: 200 });
+});
+
+describe("a call that tells its client every 15 seconds that it runs", () => {
+  const progress = "notifications/progress";
+  const told = (text: string) => text.split(progress).length - 1;
+  const watched = (route: Route, name: Name = "A") => raw(route, "tools/call", { name: "held", arguments: {}, _meta: { progressToken: 1 } }, { token: tokenOf(name) });
+
+  test("tells it to its own registration alone, although the other one chose the same id and token", async () => {
+    const { clock, due, pass } = heldClock();
+    const route = await openRoute({ clock });
+    const first = await watched(route);
+    await route.sides.A.started(1);
+    await until(() => due(15) === 1);
+    await pass(16);
+    await first.until(({ text }) => told(text) === 1);
+    const second = await watched(route, "B");
+    await route.sides.B.started(1);
+    await until(() => due(15) === 2);
+    await pass(16);
+    await Promise.all([first.until(({ text }) => told(text) >= 2), second.until(({ text }) => told(text) >= 1)]);
+    for (const { release } of Object.values(route.sides)) release("held");
+    await Promise.all([first, second].map(({ until: seen }) => seen(({ text }) => text.endsWith("0\r\n\r\n"))));
+    expect([first, second].map(({ state: { text } }) => told(text))).toEqual([2, 1]);
+  });
+
+  test("frees its place when the client goes away", async () => {
+    const { clock, due, pass } = heldClock();
+    const route = await openRoute({ clock });
+    const leaving = await watched(route);
+    await until(() => due(15) === 1);
+    await Promise.all(Array.from({ length: maxOpenRequests - 1 }, () => held(route)));
+    await route.sides.A.started(maxOpenRequests);
+    await pass(16);
+    await leaving.until(({ text }) => text.includes(progress));
+    const waiting = await held(route, "A", "quick");
+    await settled();
+    const before = route.sides.A.calls.includes("quick");
+    leaving.socket.destroy();
+    expect({ before, status: await waiting.status() }).toEqual({ before: false, status: 200 });
+  });
 });

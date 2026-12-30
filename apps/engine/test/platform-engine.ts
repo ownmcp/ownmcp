@@ -637,7 +637,7 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
   if (duplex === "absent") throw new Error("The daemon does not listen.");
   await duplex.write(preface("mcp", profile, installationServedAt(target)));
   const waiting = new Map<number, (reply: McpReply) => void>();
-  const notices: Array<string> = [];
+  const notices: Array<{ readonly method: string; readonly params?: unknown }> = [];
   const reader = duplex.readable.getReader();
   const decoder = new TextDecoder();
   const ended = (async () => {
@@ -645,20 +645,20 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
     for (let read = await reader.read(); !read.done; read = await reader.read()) {
       held += decoder.decode(read.value, { stream: true });
       for (let end = held.indexOf("\n"); end !== -1; end = held.indexOf("\n")) {
-        const message: McpReply | { readonly method: string } = JSON.parse(held.slice(0, end));
+        const message: McpReply | (typeof notices)[number] = JSON.parse(held.slice(0, end));
         held = held.slice(end + 1);
         if (!("method" in message)) waiting.get(message.id)?.(message);
-        else notices.push(message.method);
+        else notices.push(message);
       }
     }
   })().catch(() => undefined);
   let next = 0;
   const notify = (method: string, params: { readonly [key: string]: unknown }) => void duplex.write(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`));
-  const request = (method: string, params: { readonly [key: string]: unknown } = {}) =>
+  const request = (method: string, { _meta = {}, ...params }: { readonly [key: string]: unknown; readonly _meta?: object } = {}) =>
     new Promise<McpReply>((resolve) => {
       next += 1;
       waiting.set(next, resolve);
-      void duplex.write(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id: next, method, params: { ...params, _meta: { ...mcpMeta, "io.modelcontextprotocol/clientCapabilities": capabilities } } })}\n`));
+      void duplex.write(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id: next, method, params: { ...params, _meta: { ...mcpMeta, "io.modelcontextprotocol/clientCapabilities": capabilities, ..._meta } } })}\n`));
     });
   const tools = async () => {
     const { result } = await request("tools/list");
@@ -673,8 +673,9 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
   };
   const called = (name: string, args: { readonly [key: string]: Schema.Json }) => request("tools/call", { name, arguments: args });
   const listen = () => void request("subscriptions/listen", { notifications: { toolsListChanged: true } });
-  const changes = () => notices.filter((method) => method === "notifications/tools/list_changed").length;
-  return { request, notify, tools, listed, accountSchemaOf, called, listen, changes, notices: (): ReadonlyArray<string> => [...notices], ended, close: () => duplex.destroy() };
+  const told = (kind: string) => notices.filter(({ method }) => method === kind);
+  const changes = () => told("notifications/tools/list_changed").length;
+  return { request, notify, tools, listed, accountSchemaOf, called, listen, changes, told, notices: (): ReadonlyArray<string> => notices.map(({ method }) => method), ended, close: () => duplex.destroy() };
 };
 
 export const testEngineOf = (program: string): readonly string[] => [...withOwnEndpoint, program];

@@ -185,13 +185,13 @@ export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.v
 
 const version = "2026-07-28";
 
-export const message = (id: number | string, method: string, params: Readonly<Record<string, unknown>> = {}) => ({
+export const message = (id: number | string, method: string, { _meta = {}, ...params }: Readonly<Record<string, unknown>> & { readonly _meta?: object } = {}) => ({
   jsonrpc: "2.0",
   id,
   method,
   params: {
     ...params,
-    _meta: { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": { name: "fixture-client", version: "1.0.0" } },
+    _meta: { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": { name: "fixture-client", version: "1.0.0" }, ..._meta },
   },
 });
 
