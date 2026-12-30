@@ -161,6 +161,18 @@ describe("a resolution", () => {
     expect(() => projected(tree, linux)).toThrow("shared, a dependency of node_modules/second, does not fit node_modules/shared (INVALID).");
   }, 60_000);
 
+  test("takes the newest version that runs with npm 12.2.3", async () => {
+    const { reason } = await stopped("engines", () => ({ dependencies: { tool: "^1.0.0" } }), published({ tool: { "1.0.0": {}, "1.1.0": { engines: { npm: ">=12.2.3" } }, "1.2.0": { engines: { npm: "<12" } } } }));
+    const { packages } = JSON.parse(await readFile(path.join(work, "engines", "package-lock.json"), "utf8")) as Lockfile;
+    expect({ reason, version: packages["node_modules/tool"]?.["version"] }).toEqual({ reason: "resolved", version: "1.1.0" });
+  }, 60_000);
+
+  test("asks again after the registry answered 503 once", async () => {
+    const answers = [new Response(null, { status: 503 })];
+    const { reason, asked, files } = await stopped("unavailable", () => ({ dependencies: { tool: "1.0.0" } }), (address) => answers.pop() ?? published({ tool: { "1.0.0": {} } })(address));
+    expect({ reason, asked, files: files.toSorted() }).toEqual({ reason: "resolved", asked: ["/tool", "/tool"], files: ["package-lock.json", "package.json"] });
+  }, 60_000);
+
   test("stops at a package below a dependency whose peer has another version", async () => {
     const { reason, files } = await stopped(
       "peer-conflict",
