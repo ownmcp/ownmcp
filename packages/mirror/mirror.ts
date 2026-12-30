@@ -193,6 +193,7 @@ export const mirrorMigrations = {
     "ALTER TABLE entity ADD COLUMN source_at INTEGER",
     "UPDATE entity SET cleared_at = removed_at WHERE removed_at IS NOT NULL",
   ),
+  "0011_bridge_session": run("CREATE TABLE bridge_session (kind TEXT NOT NULL CHECK (kind IN ('format', 'site', 'key')), name TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (kind, name), CHECK (kind = 'key' OR name = ''))"),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
