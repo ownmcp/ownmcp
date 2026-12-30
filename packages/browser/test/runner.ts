@@ -979,6 +979,25 @@ describe("a tab between two calls in Chrome", () => {
     expect(seen).toEqual({ streaming: false, streamed: true, asked: false, answered: true, failed: true, isOpen: true });
   });
 
+  test("stays open for a page that was loading before it was listened to", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk } = yield* at();
+        const body = yield* site.stall("body");
+        yield* page.evaluate(`setTimeout(() => location.assign("/stalled/body?as=page&begun"), 0); 1`);
+        yield* page.until(`location.pathname === "/stalled/body" && document.querySelector("h1") !== null`);
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            const loading = yield* isSettled(act);
+            yield* body.release;
+            return [loading, yield* settles(act)];
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual([false, true]);
+  });
+
   test("settles beside a sound that goes on loading", async () => {
     const seen = await run(
       Effect.gen(function* () {

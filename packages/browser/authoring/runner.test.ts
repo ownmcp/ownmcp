@@ -1379,6 +1379,26 @@ describe("a tab between two calls", () => {
     expect(steps).toEqual(["starts", "runs", "leaves", "leaves"]);
   });
 
+  test("begins without the state of a page that does not tell it, and stays open until the page has loaded", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const browser = yield* makePage;
+        browser.during.before = (method) => (method === "Runtime.evaluate" ? Effect.never : Effect.void);
+        return yield* seated(browser.tab, { root: place() }, ({ runner }) =>
+          Effect.gen(function* () {
+            const act = yield* Effect.timeout(runner(), Duration.seconds(10));
+            browser.during.before = () => Effect.void;
+            const settled = Effect.map(act(snapshot), (receipt) => receipt.settled);
+            const before = yield* settled;
+            yield* browser.publish([event("Page.frameStoppedLoading", { frameId: tab.frame })]);
+            return [before, yield* settled];
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual([false, true]);
+  });
+
   test("ends within 8 s when each answer of the browser takes 5 s", async () => {
     const took = await run(
       Effect.gen(function* () {
