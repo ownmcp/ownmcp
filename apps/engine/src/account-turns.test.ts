@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { firstConnection, type Step } from "@ownmcp.dev/core/account";
 import { AccountPaused, ConnectionReplaced } from "@ownmcp.dev/core/executor";
-import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Result, type Scope } from "effect";
+import { Context, Deferred, Duration, Effect, Exit, Fiber, Latch, Layer, Result, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { scriptedLease } from "../test/platform-engine.ts";
 import { layerAccountTurns } from "./account-lifecycle.ts";
@@ -35,7 +35,7 @@ const turnsOver = (apply: Apply, { rest = nothing, chrome = nothing, store = not
     Layer.succeed(AccountRegistry)({ ...unreadRegistry, apply }),
     Layer.succeed(EventAuthority)(authority),
     Layer.succeed(AccountLease)({ ...lease, rest, retire: chrome }),
-    Layer.succeed(DeviceStores)({ ensure: Effect.void, openRegister: Effect.void, resume: Effect.void, create: () => Effect.void, admit: () => Effect.void, connect: () => Effect.void, remove: () => Effect.void, retire: store, erase: () => Effect.die(new Error("No data goes here.")), filesOf: () => Effect.die(new Error("No file goes here.")), finish: () => Effect.succeed(true), look: Effect.succeed([]), captureOwners: Effect.succeed([]), eraseCaptures: () => Effect.die(new Error("No recording goes here.")), finishCaptures: Effect.succeed(true), unfinishedCaptures: Effect.never, renew: () => Effect.void }),
+    Layer.succeed(DeviceStores)({ ensure: Effect.void, openRegister: Effect.void, resume: Effect.void, create: () => Effect.void, admit: () => Effect.void, connect: () => Effect.void, remove: () => Effect.void, retire: store, endSession: () => Effect.void, leftover: Latch.makeUnsafe(false), erase: () => Effect.die(new Error("No data goes here.")), filesOf: () => Effect.die(new Error("No file goes here.")), finish: () => Effect.succeed(true), look: Effect.succeed([]), captureOwners: Effect.succeed([]), eraseCaptures: () => Effect.die(new Error("No recording goes here.")), finishCaptures: Effect.succeed(true), unfinishedCaptures: Effect.never, renew: () => Effect.void }),
   );
   return Effect.map(Layer.build(layerAccountTurns.pipe(Layer.provide(services))), (context) => Context.get(context, AccountTurns));
 };
