@@ -21,6 +21,13 @@ export const networkCopy = {
   signInText: "On your private network, this device uses your Tailscale identity to sign in your assistant without contacting OwnMCP's servers.",
   copyAddress: "Copy the address",
   copyCommand: "Copy the command",
+  setUp: "Set up an assistant",
+  setUpReady: "Add the address on the other computer",
+  setUpLater: "Possible once the address is ready",
+  connected: "Connected",
+  assistants: "Assistants on your private network",
+  guide: "Guide",
+  guideText: "What Tailscale needs, and who can reach your accounts",
 } as const;
 
 export const detailsCopy = {
@@ -33,6 +40,8 @@ export const detailsCopy = {
   networks: "Network",
   network: "This network",
 } as const;
+
+export const guideAddress = "https://ownmcp.dev/en/docs#tailscale";
 
 const titles: { readonly [S in RouteState]: string } = {
   off: "Off",

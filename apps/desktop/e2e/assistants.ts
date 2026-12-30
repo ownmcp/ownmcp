@@ -6,7 +6,7 @@ import type { MockedShell } from "./ipc.ts";
 
 export type Client = Detected["client"];
 
-type Assistants = Partial<Pick<MockedShell, "profiles" | "registrations" | "registrationsUnread" | "keptRegistrations" | "stores" | "found" | "setup" | "connects" | "undoes" | "opensClaude" | "holding" | "grants" | "interrupting">>;
+type Assistants = Partial<Pick<MockedShell, "profiles" | "registrations" | "registrationsUnread" | "keptRegistrations" | "stores" | "found" | "setup" | "connects" | "undoes" | "opensClaude" | "holding" | "grants" | "interrupting" | "route">>;
 
 export const foundHere = (...clients: ReadonlyArray<Client>): ReadonlyArray<Detected> => clients.map((client) => ({ client, status: "found", signal: "executable" }));
 
@@ -40,11 +40,15 @@ export const openAssistants = async (page: Page, { accounts = alex, path = "/ass
   await running(page);
   const dialog = page.getByRole("dialog");
   const main = page.locator("[data-location]");
+  const found = dialog.getByRole("region", { name: "Found on this device", exact: true });
   return {
     dialog,
+    found,
+    elsewhere: dialog.getByRole("region", { name: "On another computer", exact: true }),
+    setUp: dialog.getByRole("button", { name: "Set up Claude Code on another computer", exact: true }),
     opener: page.getByRole("button", { name: "Connect assistant", exact: true }),
     listed: main.getByRole("listitem"),
-    row: (name: string) => dialog.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) }),
+    row: (name: string) => found.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) }),
     connect: (name: string) => dialog.getByRole("button", { name: `Connect ${name}`, exact: true }),
     press: (name: string) => dialog.locator("[data-slot=dialog-footer]").getByRole("button", { name, exact: true }),
   };

@@ -32,12 +32,17 @@ export const openPage = async (page: Page, path: string, route: Partial<MockedSh
 
 export const networkView = (page: Page) => {
   const panel = page.locator("[data-location]");
+  const toggle = page.getByRole("switch", { name: "Tailscale HTTPS", exact: true });
+  const route = panel.locator("div.divide-y").filter({ has: toggle });
   return {
     panel,
-    toggle: page.getByRole("switch", { name: "Tailscale HTTPS", exact: true }),
+    toggle,
     state: panel.getByRole("status").filter({ has: page.locator("p.font-medium") }),
-    buttons: panel.getByRole("button"),
-    button: (name: string) => panel.getByRole("button", { name, exact: true }),
+    buttons: route.getByRole("button"),
+    button: (name: string) => route.getByRole("button", { name, exact: true }),
+    setUp: panel.getByRole("region", { name: "Set up an assistant", exact: true }),
+    connected: panel.getByRole("region", { name: "Connected", exact: true }),
+    guide: panel.getByRole("region", { name: "Guide", exact: true }),
     alert: panel.getByRole("alert"),
   };
 };

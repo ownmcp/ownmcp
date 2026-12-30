@@ -1,22 +1,18 @@
 import type { ClientRegistration, RegistrationsUnread } from "@ownmcp/actions/registry";
 import { String as Text } from "effect";
 import type { Html } from "effect/ui/html";
-import { keyStore, thisDevice, windows } from "$lib/platform.ts";
+import { thisDevice } from "$lib/platform.ts";
 import { Notice } from "./locked.ts";
 import { ProgramLogo } from "./logo.ts";
 import { panel, row, texts } from "./panel.ts";
 import { signedInLine, stateOf } from "./registration-state.ts";
+import { loadingText, wordsOf } from "./registration-words.ts";
 import { StoresNotice } from "./stores-notice.ts";
 import { InfoIcon, LockIcon } from "./ui/icons.ts";
-
-const tried = "OwnMCP tries again by itself.";
 
 const again = "To use it again, sign in to OwnMCP in the assistant. If you do not need it any more, remove it.";
 
 const copy = {
-  loading: "Looking for assistants on your private network. This can take a few seconds.",
-  locked: { title: "The assistants on your private network are locked", text: `Unlock the ${keyStore} of ${thisDevice}. ${tried}` },
-  unknown: { title: "OwnMCP cannot open the list of assistants", text: tried },
   ended: { title: "This sign-in ended", text: `Nobody used it for 30 days. ${again}` },
   signedOut: { title: "This assistant signed out", text: again },
   disconnected: {
@@ -35,11 +31,11 @@ export const NeutralLogo = <Msg>(h: Html.H<Msg>) => ProgramLogo(h, { id: "" });
 
 export const quoted = <Msg>(h: Html.H<Msg>, name: string) => h.span.children("“", h.bdi.children(name), "”");
 
-export const LoadingLine = <Msg>(h: Html.H<Msg>) => h.p.key("loading").attr("role", "status").class("text-muted-foreground text-sm").children(copy.loading);
+export const LoadingLine = <Msg>(h: Html.H<Msg>) => h.p.key("loading").attr("role", "status").class("text-muted-foreground text-sm").children(loadingText);
 
 export const UnreadNotice = <Msg>(h: Html.H<Msg>, { unread, waits }: { readonly unread: RegistrationsUnread; readonly waits: boolean }) => {
   if (unread === "lost") return StoresNotice(h, { key: "stores", props: { waits, accounts: [], sites: [], onAccount: false, hidesAssistants: true } });
-  return Notice(h, { role: "status", icon: unread === "locked" ? LockIcon : InfoIcon, ...(unread === "locked" && !windows ? copy.locked : copy.unknown) }).key("unread");
+  return Notice(h, { role: "status", icon: unread === "locked" ? LockIcon : InfoIcon, ...wordsOf(unread) }).key("unread");
 };
 
 export const StateNotice = <Msg>(h: Html.H<Msg>, registration: ClientRegistration, now: number) => {

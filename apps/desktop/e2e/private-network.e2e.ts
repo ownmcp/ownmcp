@@ -4,6 +4,7 @@ import { enter, heldReplies, release, set } from "./accounts.ts";
 import { clipboard, copiedTexts, expect, resize, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 import { address, inState, networkView, observed, openPage, routeTurns, setRoute } from "./network.ts";
+import { registered } from "./registrations.ts";
 
 const place = "Shows up here when it is ready";
 
@@ -326,6 +327,102 @@ test.describe("the page Connection details", () => {
     await setRoute(page, { shown: inState("starting", { observation: observed("status", "not_running", "2026-12-28T14:59:00.000Z") }) });
     await expect(page.getByText("Tailscale is not running", { exact: true })).toBeVisible();
     await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
+  });
+});
+
+test.describe("the rows under the switch", () => {
+  const whole = "whole client list";
+
+  const list = (page: Page, change: Partial<Pick<MockedShell, "registrations" | "registrationsUnread" | "interrupting" | "holding">>) => page.evaluate((change) => void Object.assign(window.ownmcpShell, change), change);
+
+  const openWith = async (page: Page, change: Parameters<typeof list>[1], state: RouteState = "off") => {
+    await page.goto("/settings/private-network");
+    await list(page, change);
+    await setRoute(page, { shown: inState(state) });
+    await running(page);
+    const view = networkView(page);
+    await expect(view.toggle).toBeVisible();
+    return view;
+  };
+
+  const three = ["one", "two", "three"].map((key) => registered(key, "Codex"));
+
+  const loading = "Looking for assistants on your private network. This can take a few seconds.";
+
+  for (const { state } of states) {
+    test(`offer to set up Claude Code only with an address: ${state}`, async ({ page }) => {
+      const { setUp } = await openWith(page, {}, state);
+      const about = state === "ready" ? "Add the address on the other computer" : state === "unmeasured" ? "Not available on this system yet" : "Possible once the address is ready";
+      await expect(setUp).toHaveText(`Set up an assistantClaude Code${about}`);
+      await expect(setUp.getByRole("button")).toHaveCount(state === "ready" ? 1 : 0);
+    });
+  }
+
+  test("move focus to the state when the row to set up goes away", async ({ page }) => {
+    const { setUp, panel } = await openWith(page, {}, "ready");
+    await setUp.getByRole("button").focus();
+    await setRoute(page, { shown: inState("not_running") });
+    await expect(setUp.getByRole("button")).toHaveCount(0);
+    await expect(panel.locator(":focus")).toContainText("Tailscale is not running");
+  });
+
+  test("say None yet only after the list was read and is empty", async ({ page }) => {
+    const { connected } = await openWith(page, { holding: [whole] });
+    await expect(connected.getByRole("status")).toHaveText(loading);
+    await settle(page);
+    await expect(connected).not.toContainText("None yet");
+    await release(page, whole);
+    await expect(connected).toHaveText("ConnectedAssistants on your private networkNone yet");
+    await expect(connected.getByRole("link")).toHaveCount(0);
+  });
+
+  for (const [name, change, link] of [
+    ["the number of assistants", { registrations: three }, "Assistants on your private network 3"],
+    ["Locked", { registrationsUnread: "locked" }, "Assistants on your private network Locked"],
+    ["that the list cannot be opened", { registrationsUnread: "unknown" }, "Assistants on your private network OwnMCP cannot open the list of assistants"],
+    ["that a lost list did not load", { registrationsUnread: "lost" }, "Assistants on your private network The assistants on your private network did not load."],
+  ] as const) {
+    test(`say ${name} and lead to Assistants`, async ({ page }) => {
+      const { connected } = await openWith(page, change);
+      await expect(connected).not.toContainText("None yet");
+      await expect(connected.getByRole("link")).toHaveAccessibleName(link);
+      await connected.getByRole("link").click();
+      await expect(page.getByRole("heading", { level: 1, name: "Assistants" })).toBeFocused();
+    });
+  }
+
+  test("say why the list did not load, and recover on focus", async ({ page }) => {
+    const { connected } = await openWith(page, { interrupting: ["client list"] });
+    await expect(connected.getByRole("status")).toContainText("Your list of assistants did not load.");
+    await expect(connected).not.toContainText("None yet");
+    await list(page, { interrupting: [], registrations: three });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(connected.getByRole("link")).toHaveAccessibleName("Assistants on your private network 3");
+  });
+
+  test("copy the address of the guide, say where to paste it, and keep that through a new state", async ({ page }) => {
+    const { guide, state } = await openWith(page, {});
+    const copy = guide.getByRole("button");
+    await expect(guide.getByRole("status")).toHaveText("What Tailscale needs, and who can reach your accounts");
+    await expect(copy).toHaveAccessibleName("Copy link");
+    await expect(copy).toHaveAccessibleDescription("Guide");
+    await clipboard(page, true);
+    await copy.press("Enter");
+    await expect(copy).toHaveAccessibleName("Copied");
+    await expect(copy).toBeFocused();
+    await expect(guide.getByRole("status")).toHaveText("Paste the link in your browser.");
+    expect(await copiedTexts(page)).toEqual(["https://ownmcp.dev/en/docs#tailscale"]);
+    await setRoute(page, { shown: inState("starting") });
+    await expect(state).toContainText("Starting");
+    await expect(copy).toHaveAccessibleName("Copied");
+    await expect(copy).toBeFocused();
+  });
+
+  test("name the address of the guide when copying fails", async ({ page }) => {
+    const { guide } = await openWith(page, {});
+    await clipboard(page, false);
+    await guide.getByRole("button").click();
+    await expect(guide.getByRole("status")).toHaveText("Copying did not work. Type ownmcp.dev/en/docs#tailscale in your browser.");
   });
 });
 
