@@ -15,8 +15,8 @@ mod source {
     } else {
         include_bytes!("../../../../release/tuf/root.json")
     };
-    pub const METADATA: &str = "";
-    pub const TARGETS: &str = "";
+    pub const METADATA: &str = if super::FIXTURE_ROOT { "" } else { "https://ownmcp.dev/updates/metadata/" };
+    pub const TARGETS: &str = if super::FIXTURE_ROOT { "" } else { "https://ownmcp.dev/updates/targets/" };
 }
 
 #[cfg(feature = "update-drill")]

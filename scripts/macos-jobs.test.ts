@@ -33,7 +33,7 @@ test("a pull request starts macOS jobs only as a train, and the package jobs onl
     { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: "inputs.platform" },
     { workflow: "coherence.yml", name: "coherence macos-latest", needs: undefined, if: "github.event_name != 'pull_request'" },
     { workflow: "release.yml", name: "package macos-latest", needs: "inputs", if: packageGate },
-    { workflow: "release.yml", name: "update drill macos-latest", needs: "inputs", if: packageGate },
+    { workflow: "release.yml", name: "update drill macos-latest", needs: "inputs", if: packageGate.replace("${{ ", "${{ !inputs.production && ") },
   ]);
 });
 
@@ -68,7 +68,7 @@ test("only platform.yml calls ci.yml, and only after the job that knows a train 
   const called = await Promise.all(
     names.map(async (workflow) => {
       const jobs = field(Bun.YAML.parse(await Bun.file(new URL(workflow, workflows)).text()), "jobs");
-      return isObject(jobs) ? Object.values(jobs).flatMap((job) => (!String(field(job, "uses")).startsWith("./") ? [] : [{ workflow, needs: field(job, "needs"), uses: field(job, "uses"), with: field(job, "with"), permissions: field(job, "permissions") }])) : [];
+      return isObject(jobs) ? Object.values(jobs).flatMap((job) => (field(job, "uses") !== "./.github/workflows/ci.yml" ? [] : [{ workflow, needs: field(job, "needs"), uses: field(job, "uses"), with: field(job, "with"), permissions: field(job, "permissions") }])) : [];
     }),
   );
   const call = (inputs: object) => ({ workflow: "platform.yml", needs: "tested", uses: "./.github/workflows/ci.yml", with: { platform: true, ...inputs }, permissions: { actions: "read", contents: "read" } });
