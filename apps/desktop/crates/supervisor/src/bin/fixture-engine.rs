@@ -116,6 +116,8 @@ fn close_stdout() -> bool {
     unsafe { CloseHandle(GetStdHandle(STD_OUTPUT_HANDLE)) != 0 }
 }
 
+const REQUEST: &str = r#"{"jsonrpc":"2.0","id":1,"method":"autostart.show","params":{}}"#;
+
 const REQUEST_AND_CUT_REQUEST: &str = concat!(
     r#"{"jsonrpc":"2.0","id":1,"method":"autostart.show","params":{}}"#,
     "\n",
@@ -169,8 +171,11 @@ fn main() {
     if mode == "slow" {
         std::thread::sleep(Duration::from_secs(1));
     }
-    if mode != "unready" {
-        say(&format!("ready {}", state.join("engine.sock").display()));
+    let ready = format!("ready {}", state.join("engine.sock").display());
+    match mode.as_str() {
+        "unready" => {}
+        "asking" => say(&format!("{ready}\n{REQUEST}")),
+        _ => say(&ready),
     }
     match mode.as_str() {
         "crash" => std::process::exit(3),
