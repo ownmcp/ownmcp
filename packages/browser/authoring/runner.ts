@@ -364,7 +364,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
               };
               const inTime = Effect.flatMap(Clock.currentTimeMillis, (now) => (now < notAfter ? Effect.void : Effect.fail<AuthorCause>({ _tag: "StoreLocked", cause: "locked" })));
               const proven = Effect.suspend(() => (isProven ? Effect.void : Effect.andThen(stands, Effect.sync(() => void (isProven = true)))));
-              const check = Effect.all([proven, bound.check, live.isOpen, inTime, watching.uncooled], { discard: true });
+              const check = Effect.all([proven, bound.check, live.isOpen, inTime, watching.check], { discard: true });
               const preparing: Handoff["preparing"] = (work) => Effect.andThen(live.begins, work);
               const acting: Handoff["acting"] = (method, params, within) =>
                 preparing(
@@ -433,7 +433,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         if (!(yield* Effect.mapError(isSessionOpen(session), (error) => refused(causeOf(error))))) return yield* refuse({ _tag: "SessionEnded" });
         const bound = yield* Effect.mapError(restore(bind(tab)), refused);
         const live = yield* Effect.mapError(recording(input, bound, restore), refused);
-        let [hasLooked, heard]: [boolean, Heard] = [false, Effect.undefined];
+        let [hasLooked, heard, looked]: [boolean, Heard, Effect.Effect<void>] = [false, Effect.undefined, Effect.void];
 
         const waited = (first: World, target: AuthorTarget, until: number, seen: Effect.Effect<Look>) =>
           Effect.gen(function* () {
@@ -457,7 +457,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           const target = input.action === "wait" && input.target !== undefined ? { ...input.target } : {};
           yield* live.names({ kind: input.action, target: yield* redacted.fields(target) });
           const watching = yield* listener.watch(bound);
-          heard = watching.cooldown;
+          [heard, looked] = [watching.cooldown, watching.looked];
           const world = yield* worldOf(bound);
           yield* bound.check;
           yield* live.isOpen;
@@ -488,6 +488,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         );
         const { disposition, holds } = yield* ends(Exit.isSuccess(judged) ? { dispatch: "sent", outcome: judged.value.outcome } : stoppedBy(judged, hasLooked ? "sent" : "not-started"));
         const { outcome, look, loader, structure } = yield* judged;
+        yield* looked;
         return {
           id: crypto.randomUUID(),
           page: yield* bound.pageOf(loader),
