@@ -2,11 +2,14 @@ import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { preface } from "@ownmcp.dev/protocol/interface";
+import { fencePreface, newFenceToken, preface } from "@ownmcp.dev/protocol/interface";
 import { Effect, Fiber, Layer, Option, Schema } from "effect";
 import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";
 import { installation, own } from "../test/own-installation.ts";
+import { scratch } from "../test/harness.ts";
+import { childEnvironment, childTarget, testEngine } from "../test/platform-engine.ts";
 import { layerActions } from "./actions.ts";
+import { UpToDate } from "./control-link.ts";
 import { daemon } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
 import { type Duplex, endMarker, SessionTransport } from "./session.ts";
@@ -30,6 +33,11 @@ const slowTool = (started: () => void) =>
 const largeTool = engineTool(
   { name: "large", description: "Answers with the number of characters it is asked for.", input: Schema.Struct({ bytes: Schema.Number }), output: Schema.Struct({ text: Schema.String }), annotations: { readOnlyHint: true } },
   ({ bytes }) => Effect.succeed({ text: "x".repeat(bytes) }),
+);
+
+const storedTool = engineTool(
+  { name: "stored", description: "Answers only a current connection.", input: Schema.Struct({}), output: Schema.Struct({ stored: Schema.Boolean }), annotations: { readOnlyHint: true } },
+  () => Effect.as(Effect.flatten(UpToDate), { stored: true }),
 );
 
 const encoder = new TextEncoder();
@@ -60,20 +68,20 @@ const testEndpoint = async (): Promise<Endpoint> => {
   return socketIn(directory);
 };
 
-const connected = async (target: Endpoint): Promise<Duplex> => {
+const connected = async (target: Endpoint, first = preface("mcp", undefined, installation)): Promise<Duplex> => {
   for (const deadline = Date.now() + 5_000; Date.now() < deadline; await Bun.sleep(20)) {
     const duplex = await Effect.runPromise(connect(target));
     if (duplex === "absent") continue;
-    await duplex.write(preface("mcp", undefined, installation));
+    await duplex.write(first);
     return duplex;
   }
   throw new Error(`No engine answered on ${target.path}.`);
 };
 
-const running = async (sessionGrace = grace) => {
-  const target = await testEndpoint();
+const running = async (sessionGrace = grace, at?: Endpoint) => {
+  const target = at ?? (await testEndpoint());
   const called = Promise.withResolvers<void>();
-  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool] }), own, target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(sessionGrace), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))));
+  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool, storedTool] }), own, target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(sessionGrace), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise };
 };
@@ -187,6 +195,10 @@ const readPaced = async (target: Endpoint, request: Uint8Array, stopAfter = 0) =
 
 const endOfInput = Uint8Array.of(endMarker);
 
+const storedRequest = frame({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "stored", arguments: {}, _meta } });
+
+const given = expect.objectContaining({ id: 2, result: expect.objectContaining({ structuredContent: { stored: true } }) });
+
 describe("a connection to the daemon", () => {
   test(`gives a whole response and the end marker to a client that takes ${quantum / 1024} KiB every ${pause} ms after the buffered bytes`, async () => {
     const { target } = await running(pacedGrace);
@@ -262,4 +274,39 @@ describe("a connection to the daemon", () => {
     for (const chunk of [...opening, endOfInput]) await next.write(chunk);
     expect({ ended: cut.ended, complete: cut.text.length > largeText, next: (await within(read(next))).ended }).toEqual({ ended: false, complete: false, next: true });
   });
+
+  test("tells an assistant without a control link that its connection is out of date", async () => {
+    const { target } = await running();
+    const duplex = await connected(target);
+    for (const chunk of [...opening, storedRequest, endOfInput]) await duplex.write(chunk);
+    expect(JSON.stringify(await within(received(duplex)))).toContain("AssistantOutdated (assistant_outdated): This assistant's connection to OwnMCP is not up to date, so it gets no stored data.");
+  });
+
+  test("answers a call that arrives before the control link of its connection", async () => {
+    const { target } = await running();
+    const token = newFenceToken();
+    const duplex = await connected(target, preface("mcp", undefined, installation, token));
+    for (const chunk of [...opening, storedRequest]) await duplex.write(chunk);
+    const reader = duplex.readable.getReader();
+    const discovered = await within(reader.read());
+    reader.releaseLock();
+    const control = await connected(target, fencePreface(token));
+    cleanups.push(async () => control.destroy());
+    await duplex.write(endOfInput);
+    expect({ discovered: discovered.done, messages: await within(received(duplex)) }).toEqual({ discovered: false, messages: expect.arrayContaining([given]) });
+  });
+
+  test("answers such a call through the stdio command of the same version", async () => {
+    const home = scratch("paired-shim");
+    const target = childTarget(home);
+    await running(grace, target);
+    await connected(target).then((probe) => probe.destroy());
+    const shim = Bun.spawn([process.execPath, ...testEngine, "stdio", "--installation", installation], { env: childEnvironment(home), stdin: new Blob([...opening, storedRequest]), stdout: "pipe", stderr: "pipe" });
+    cleanups.push(async () => {
+      shim.kill("SIGKILL");
+      await shim.exited;
+    });
+    const [text, error, exitCode] = await within(Promise.all([new Response(shim.stdout).text(), new Response(shim.stderr).text(), shim.exited]), 60_000);
+    expect({ messages: parsed(text), error, exitCode }).toEqual({ messages: expect.arrayContaining([given]), error: "", exitCode: 0 });
+  }, 60_000);
 });
