@@ -158,12 +158,12 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
 
 export type ScriptedBrowser = ReturnType<typeof scriptedBrowser>;
 
-export const heldClock = (heldMs = 10_000) => {
+export const heldClock = (heldMs = 10_000, standsAt?: number) => {
   const real = Clock.Clock.defaultValue();
   const sleeping = new Set<{ readonly until: number; readonly wake: () => void }>();
   let offset = 0;
-  const millis = () => real.currentTimeMillisUnsafe() + offset;
-  const nanos = () => real.currentTimeNanosUnsafe() + BigInt(offset) * 1_000_000n;
+  const millis = () => (standsAt ?? real.currentTimeMillisUnsafe()) + offset;
+  const nanos = () => (standsAt === undefined ? real.currentTimeNanosUnsafe() : BigInt(standsAt) * 1_000_000n) + BigInt(offset) * 1_000_000n;
   const clock: Clock.Clock = {
     currentTimeMillisUnsafe: millis,
     currentTimeMillis: Effect.sync(millis),
@@ -192,6 +192,8 @@ export const heldClock = (heldMs = 10_000) => {
   const due = (seconds: number) => [...sleeping].filter(({ until }) => until <= millis() + seconds * 1_000).length;
   return { clock, pass, due };
 };
+
+export const standingClock = () => heldClock(undefined, Date.now());
 
 export type Reply = AccountConnectState | { readonly error: string; readonly reason?: string | undefined; readonly paths?: ReadonlyArray<string> | undefined };
 
