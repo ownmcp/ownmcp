@@ -1,0 +1,54 @@
+import { type Network, RequestRefused, type WebSocketOptions } from "@ownmcp.dev/bridge-sdk";
+import { allowsRequest, type Capabilities, type SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
+
+const redirectsFollowed = 20;
+
+const ownedByTheEngine = /^(?:host|content-length|transfer-encoding|connection|upgrade|expect|te|trailer|sec-websocket-.*)$/iu;
+
+const describesTheBody = ["content-type", "content-encoding", "content-language", "content-location"];
+
+export type Reach = (address: URL) => string;
+
+type Sent = { readonly method: string; readonly address: string; readonly body: Exclude<RequestInit["body"], undefined> };
+
+const headersOf = (given: ConstructorParameters<typeof Headers>[0], host: string) => {
+  const headers = new Headers(given);
+  for (const name of [...headers.keys()].filter((name) => ownedByTheEngine.test(name))) headers.delete(name);
+  headers.set("host", host);
+  return headers;
+};
+
+const nextOf = ({ method, body }: Sent, status: number, address: string): Sent => ((status === 303 && method !== "HEAD") || (method === "POST" && status < 303) ? { method: "GET", body: null, address } : { method, body, address });
+
+export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: SiteAddress | undefined, reach: Reach = ({ href }) => href): Network => {
+  const allowed = (method: string, address: string) => {
+    if (!allowsRequest(requests, { method, address, ...(site === undefined ? {} : { site }) })) throw new RequestRefused({ origin: URL.canParse(address) ? new URL(address).origin : "null" });
+    return new URL(address);
+  };
+
+  return {
+    fetch: async (input, { method, headers, body, signal, redirect } = {}) => {
+      const request = input instanceof Request ? input : undefined;
+      const given = new Headers(headers ?? request?.headers);
+      const limit = signal ?? request?.signal ?? null;
+      const mode = redirect ?? request?.redirect ?? "follow";
+      let next: Sent = { method: (method ?? request?.method ?? "GET").toUpperCase(), address: request?.url ?? String(input), body: body ?? request?.body ?? null };
+      for (let followed = 0; ; followed += 1) {
+        const url = allowed(next.method, next.address);
+        const response = await fetch(reach(url), { method: next.method, headers: headersOf(given, url.host), redirect: "manual", signal: limit, ...(next.body === null ? {} : { body: next.body }) });
+        const location = response.headers.get("location");
+        if (response.status < 300 || response.status > 399 || location === null || mode === "manual" || !URL.canParse(location, url.href)) return response;
+        const target = new URL(location, url);
+        const following = nextOf(next, response.status, target.href);
+        if (target.origin !== url.origin || followed === redirectsFollowed || following.body instanceof ReadableStream) return response;
+        await response.body?.cancel();
+        if (following.body === null) for (const name of describesTheBody) given.delete(name);
+        next = following;
+      }
+    },
+    webSocket: (address, { protocols, headers }: WebSocketOptions = {}) => {
+      const url = allowed("GET", address);
+      return new WebSocket(reach(url), { headers: Object.fromEntries(headersOf(headers, url.host)), ...(protocols === undefined ? {} : { protocols: [...protocols] }) });
+    },
+  };
+};
