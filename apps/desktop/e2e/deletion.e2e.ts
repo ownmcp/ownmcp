@@ -867,10 +867,15 @@ test.describe("after the deletion", () => {
   });
 
   test("the notice names the account that was deleted last", async ({ page }) => {
-    const { more, entry, confirm, done } = await ask(page, "active");
+    const { more, entry, confirm, badge } = await ask(page, "active");
+    await set(page, { holding: ["account delete-data"] });
     await confirm.click();
-    await expect(done).toBeVisible();
+    await expect(badge).toHaveText("Deleting");
+    await crumb(page).click();
     await page.getByRole("link", { name: /sam-lee/ }).click();
+    await release(page);
+    await settle(page);
+    await at(page, "/accounts/linkedin-2");
     await more.click();
     await entry.click();
     await confirm.click();
