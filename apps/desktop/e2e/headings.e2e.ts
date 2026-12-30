@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
-import { expect, resize, settle, test } from "./fixture.ts";
+import { account, enroll } from "./accounts.ts";
+import { expect, resize, running, settle, test } from "./fixture.ts";
 
 const pages = [
   { path: "/inbox", name: "Inbox" },
@@ -44,6 +45,28 @@ test("a sidebar link moves focus to the heading of the page it opens", async ({ 
   await page.getByRole("link", { name: "Assistants" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Assistants" })).toBeFocused();
 });
+
+for (const to of ["Accounts", "Settings"]) {
+  test(`a person who leaves an account for ${to} and moves the focus at once keeps it there`, async ({ page }) => {
+    await page.goto("/accounts/linkedin-1");
+    await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "active")]);
+    await running(page);
+    await expect(page.getByRole("button", { name: "More", exact: true })).toBeVisible();
+    await page.evaluate(() => {
+      document.addEventListener("focusin", function moves({ target }) {
+        if (!(target instanceof HTMLHeadingElement)) return;
+        document.removeEventListener("focusin", moves);
+        setTimeout(() => document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.focus());
+      });
+    });
+    await page.getByRole("link", { name: to, exact: true }).first().press("Enter");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(to);
+    const opener = page.getByRole("button", { name: "Sidebar" });
+    await expect(opener).toBeFocused();
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 500)));
+    await expect(opener).toBeFocused();
+  });
+}
 
 test("the opening page leaves focus on the button a person has already reached, and Enter presses it", async ({ page }) => {
   await page.addInitScript(() => {
