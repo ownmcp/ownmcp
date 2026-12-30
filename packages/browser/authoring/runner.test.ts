@@ -17,6 +17,7 @@ import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
 import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
 import { looks as settling } from "./actions.ts";
+import { reconcile } from "./reconciliation.ts";
 import type { Tab } from "./runner.ts";
 
 let base = "";
@@ -46,7 +47,7 @@ const event = (method: string, params: object): Event => ({ method, params, sess
 
 const makePage = Effect.gen(function* () {
   const feed = yield* makeFeed();
-  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object> };
+  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object> };
   const during: { before: (method: string, index: number) => Effect.Effect<void, Refused>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
   const answered = (value: unknown) => Effect.succeed({ result: { value } });
@@ -63,7 +64,7 @@ const makePage = Effect.gen(function* () {
       case "findInPage":
         return answered(page.matches);
       case "fieldInPage":
-        return answered({ role: "textbox", isEditable: page.editable });
+        return answered({ role: "textbox", isEditable: page.editable, isPassword: page.password });
       case "pointInPage":
         return answered(page.top < 800 ? { x: 20, y: page.top + 10, left: 0, top: 0 } : "outside");
       case "scrollInPage":
@@ -78,7 +79,7 @@ const makePage = Effect.gen(function* () {
         return answered(page.focus);
       case "DOM.describeNode":
         return Effect.succeed({ node: {} });
-      case "visibleInPage":
+      case "frontInPage":
         return answered(page.isVisible);
       case "paintedInPage":
         return answered(true);
@@ -115,8 +116,7 @@ type Scene = Post & { readonly browser: Page; readonly act: ReturnType<Post["run
 const at = <A, E>(desk: Partial<Desk>, use: (scene: Scene) => Effect.Effect<A, E>) =>
   Effect.flatMap(makePage, (browser) => seated(browser.tab, { root: place(), ...desk }, (post) => use({ ...post, browser, act: post.runner() })));
 
-const withoutIdling = (live: Clock.Clock): Clock.Clock => {
-  let ahead = 0;
+const withoutIdling = (live: Clock.Clock, ahead: number): Clock.Clock => {
   const millis = () => live.currentTimeMillisUnsafe() + ahead;
   const nanos = () => live.currentTimeNanosUnsafe() + BigInt(ahead) * 1_000_000n;
   const monotonic = () => live.monotonicTimeNanosUnsafe() + BigInt(ahead) * 1_000_000n;
@@ -131,7 +131,7 @@ const withoutIdling = (live: Clock.Clock): Clock.Clock => {
   };
 };
 
-const run = <A, E>(program: Effect.Effect<A, E>) => Effect.runPromise(Clock.clockWith((live) => Effect.provideService(program, Clock.Clock, withoutIdling(live))));
+const run = <A, E>(program: Effect.Effect<A, E>, ahead = 0) => Effect.runPromise(Clock.clockWith((live) => Effect.provideService(program, Clock.Clock, withoutIdling(live, ahead))));
 
 const click = (after: string, selector = "#save") => ({ action: "click", after, target: { selector } }) as const;
 
@@ -230,6 +230,29 @@ describe("a changing action", () => {
     expect(seen.receipts.every((receipt) => Schema.is(AuthorReceipt)(receipt))).toBe(true);
   });
 
+  test("leaves a recording with its browser, its purpose and its end without a call that starts one, as each look does", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, captures, entries, purposes }) =>
+        Effect.gen(function* () {
+          const receipts = [];
+          let after = own;
+          for (const input of Object.values(changing)) {
+            const receipt = yield* act(input(after));
+            after = receipt.id;
+            receipts.push(receipt);
+          }
+          receipts.push(yield* act(snapshot), yield* act({ action: "wait", upTo: 1, target: { selector: "#save" } }));
+          const kept = yield* Effect.forEach(yield* captures.list(owner), ({ id }) => entries(id));
+          return { purposes, receipts, kept: kept.map((list) => list.map(({ kind }) => kind)), first: kept.map((list) => list[0]?.detail), last: kept.map((list) => list.at(-1)?.detail) };
+        }),
+      ),
+    );
+    expect(seen.kept).toEqual(["navigate", "click", "type", "press", "snapshot", "wait"].map((kind) => ["source", kind, "observed", "outcome"]));
+    expect(seen.first).toEqual(Array.from({ length: 6 }, () => ({ browser: "ownChrome" })));
+    expect(seen.last).toEqual(seen.receipts.map(({ dispatch, outcome }) => ({ dispatch, outcome })));
+    expect(seen.purposes).toEqual(["externalMutation", "externalMutation", "externalMutation", "externalMutation", "observation", "observation"]);
+  });
+
   test("outside the qualified set sends no command and leaves the chain alone, with a used predecessor and with a fresh one", async () => {
     const seen = await run(
       at({}, ({ act, runner, session: own, browser }) =>
@@ -316,7 +339,7 @@ describe("a changing action", () => {
     ]);
   });
 
-  test("keeps its result when its recording is lost after the send, and its repeat gets the same receipt with the store offline, after later actions and after a restart", async () => {
+  test("keeps its result when a full disk cuts its recording after the send, its repeat gets the same receipt with the store offline, after later actions and after a restart, and the next start adds the outcome", async () => {
     const root = place();
     const keys = makeKeys();
     let fault: Error | undefined;
@@ -336,10 +359,26 @@ describe("a changing action", () => {
         }),
       ),
     );
-    expect([brief(lost.first), lost.fresh, lost.next, lost.touched]).toEqual([["delivered", "sent", "lost"], ["CaptureUnavailable", "diskFull", "not-started"], ["delivered", "sent", "complete"], [0, 0]]);
+    expect([brief(lost.first), lost.fresh, lost.next, lost.touched]).toEqual([["delivered", "sent", "pending"], ["CaptureUnavailable", "diskFull", "not-started"], ["delivered", "sent", "complete"], [0, 0]]);
     expect([idOf(lost.again), brief(lost.again)]).toEqual([lost.first.id, brief(lost.first)]);
-    const restarted = await run(Effect.flatMap(makePage, (browser) => seated(browser.tab, { root, keys }, ({ runner }) => Effect.map(runner()(changing.click(lost.own)), (receipt) => ({ receipt, calls: browser.calls })), lost.own)));
+    const restarted = await run(
+      Effect.flatMap(makePage, (browser) =>
+        seated(
+          browser.tab,
+          { root, keys },
+          ({ runner, reconciled, entries }) =>
+            Effect.gen(function* () {
+              const receipt = yield* runner()(changing.click(lost.own));
+              keys.state.service = "open";
+              const settled = yield* reconciled;
+              return { receipt, calls: browser.calls, settled, last: (yield* entries(receipt.capture.id)).at(-1) };
+            }),
+          lost.own,
+        ),
+      ),
+    );
     expect([restarted.receipt.id, brief(restarted.receipt), restarted.calls]).toEqual([lost.first.id, brief(lost.first), []]);
+    expect([restarted.settled, restarted.last]).toMatchObject([[{ id: lost.first.capture.id, disposition: "lost" }], { kind: "outcome", detail: { dispatch: "sent", outcome: "delivered" } }]);
   });
 
   test("says pending when the store cannot tell whether the recording is whole, and when the journal cannot keep its end", async () => {
@@ -469,6 +508,73 @@ describe("a changing action", () => {
     expect(seen).toEqual({ again: ["OutcomeUnknown", "unknown", "complete"], sent: 1 });
   });
 
+  test.each(["an equal", "a different"])("that loses its place to %s one says in its recording that nothing left and which receipt won", async (which) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, captures, entries }) =>
+        Effect.gen(function* () {
+          const both = yield* Deferred.make<void>();
+          let waiting = 0;
+          browser.during.before = (method) =>
+            Effect.suspend(() => {
+              if (method !== "pointInPage" || waiting > 1) return Effect.void;
+              waiting += 1;
+              return waiting === 2 ? Effect.asVoid(Deferred.succeed(both, undefined)) : Deferred.await(both);
+            });
+          yield* Effect.all([told(act(changing.click(own))), told(act(changing.click(own, which === "an equal" ? "#save" : "#remove")))], { concurrency: 2 });
+          browser.during.before = () => Effect.void;
+          const winner = yield* act(changing.click(own)).pipe(Effect.catch(() => act(changing.click(own, "#remove"))));
+          const kept = yield* Effect.forEach(yield* captures.list(owner), ({ id, ended }) => Effect.map(entries(id), (list) => ({ isWinner: id === winner.capture.id, ended: ended !== null, last: list.at(-1) })));
+          return { winner: winner.id, sent: browser.sent(), kept: kept.toSorted((one, other) => Number(other.isWinner) - Number(one.isWinner)) };
+        }),
+      ),
+    );
+    expect(seen.sent).toBe(2);
+    expect(seen.kept).toMatchObject([
+      { isWinner: true, ended: true, last: { kind: "outcome", detail: { dispatch: "sent", outcome: "delivered" } } },
+      { isWinner: false, ended: true, last: { kind: "outcome", detail: { dispatch: "not-started", cause: { _tag: "PredecessorTaken", winner: seen.winner } } } },
+    ]);
+  });
+
+  test.each([
+    ["while its recorder starts", "Target.attachToBrowserTarget", { dispatch: "not-started" }],
+    ["before its marker", "pointInPage", { dispatch: "not-started" }],
+    ["during its send", "Input.dispatchMouseEvent", { dispatch: "unknown", outcome: "OutcomeUnknown" }],
+  ] as const)("whose caller goes away %s says so in its recording, which has an end", async (_, held, ending) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, captures, entries, chain }) =>
+        Effect.gen(function* () {
+          const reached = yield* Deferred.make<void>();
+          browser.during.before = (method) => (method === held ? Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) : Effect.void);
+          const cut = yield* Effect.forkChild(act(changing.click(own)));
+          yield* Deferred.await(reached);
+          yield* Fiber.interrupt(cut);
+          const kept = yield* Effect.forEach(yield* captures.list(owner), ({ id, ended }) => Effect.map(entries(id), (list) => [ended !== null, list.at(-1)?.kind, list.at(-1)?.detail]));
+          return { kept, position: (yield* chain.lookup({ session: own, after: own, tool: "page_click", command: {} }))._tag };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ kept: [[true, "outcome", ending]], position: ending.dispatch === "not-started" ? "Free" : "Taken" });
+  });
+
+  test("that is refused after its recording opened, before its marker or after it, names the cause there", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, captures, entries }) =>
+        Effect.gen(function* () {
+          browser.page.matches = 0;
+          yield* told(act(changing.click(own)));
+          browser.page.matches = 1;
+          browser.page.under = "other";
+          yield* act(changing.click(own));
+          return yield* Effect.forEach(yield* captures.list(owner), ({ id }) => Effect.map(entries(id), (list) => list.at(-1)?.detail));
+        }),
+      ),
+    );
+    expect(seen).toEqual([
+      { dispatch: "not-started", cause: { _tag: "TargetMissing", found: 0 } },
+      { dispatch: "not-started", outcome: "notSent", cause: { _tag: "TargetCovered" } },
+    ]);
+  });
+
   test("asks for no further step of an unknown predecessor, a foreign session or an ended one, and sends nothing", async () => {
     const seen = await run(
       at({}, ({ act, runner, chain, session: own, browser }) =>
@@ -481,6 +587,146 @@ describe("a changing action", () => {
       ),
     );
     expect(seen).toEqual({ answers: [["PredecessorUnknown", "not-started"], ["SessionEnded", "not-started"], ["SessionEnded", "not-started"]], calls: [] });
+  });
+});
+
+describe("the recordings that a stop left open", () => {
+  const restarted = <A, E>(desk: Desk, own: string, use: (post: Post) => Effect.Effect<A, E>, ahead = 0) => run(Effect.flatMap(makePage, (browser) => seated(browser.tab, desk, use, own)), ahead);
+
+  const kindsOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>) => entries.map(({ kind, detail }) => (kind === "outcome" ? detail : kind));
+
+  const dispositionOf = ({ journal }: Pick<Post, "journal">, own: string, id: string) => Effect.map(journal.receiptOf(own, id), (receipt) => receipt?.capture.disposition);
+
+  const unknown = { dispatch: "unknown", outcome: "OutcomeUnknown" };
+
+  test("say after a crash behind the send that the outcome is unknown, and read lost in the journal", async () => {
+    const [root, keys] = [place(), makeKeys()];
+    let isGone = false;
+    const refuses = (text: string) => (isGone && !/^(?:SELECT|PRAGMA|WITH)/u.test(text.trim()) ? refusing(10, "disk I/O error") : undefined);
+    const own = await run(
+      at(
+        {
+          root,
+          keys,
+          captureFault: refuses,
+          intercept: (text) => {
+            const error = refuses(text);
+            return error === undefined ? undefined : { when: "before", error };
+          },
+        },
+        ({ act, session: opened, browser }) =>
+          Effect.gen(function* () {
+            browser.during.onSend = Effect.sync(() => void (isGone = true));
+            yield* told(act(changing.click(opened)));
+            return opened;
+          }),
+      ),
+    );
+    const seen = await restarted({ root, keys }, own, (post) =>
+      Effect.gen(function* () {
+        const [cut] = yield* post.captures.list(owner);
+        const id = cut?.id ?? "";
+        const before = kindsOf(yield* post.entries(id));
+        const receipt = yield* post.runner()(changing.click(own));
+        const waiting = yield* dispositionOf(post, own, receipt.id);
+        const reconciled = yield* post.reconciled;
+        return { ended: cut?.ended, before, waiting, isSame: reconciled[0]?.id === id, reconciled: reconciled.map(({ id: _, ...rest }) => rest), after: kindsOf(yield* post.entries(id)), kept: yield* dispositionOf(post, own, receipt.id), again: yield* post.reconciled };
+      }),
+    );
+    expect(seen).toEqual({ ended: null, before: ["source", "click"], waiting: "pending", isSame: true, reconciled: [{ disposition: "lost" }], after: ["source", "click", unknown], kept: "lost", again: [] });
+  });
+
+  const unnoted = async () => {
+    const [root, keys] = [place(), makeKeys()];
+    const kept = await run(
+      at({ root, keys, intercept: (text) => (text.startsWith("UPDATE author_action SET disposition") ? { when: "before", error: refusing(10, "disk I/O error") } : undefined) }, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.onSend = browser.publish(exchange({ id: "asked", url: `${fixture}/api` }));
+          return { own, receipt: yield* act(changing.press(own)) };
+        }),
+      ),
+    );
+    expect([brief(kept.receipt), kept.receipt.capture.holds?.hops]).toEqual([["delivered", "sent", "pending"], 2]);
+    return { ...kept, desk: { root, keys }, counted: { id: kept.receipt.capture.id, hops: 2, sockets: { sent: 0, received: 0 } } };
+  };
+
+  test("read complete with what they hold when only their note is missing, also 31 days later, and keep their own outcome", async () => {
+    const { own, receipt, desk, counted } = await unnoted();
+    const seen = await restarted(desk, own, (post) => Effect.map(Effect.all([post.reconciled, dispositionOf(post, own, receipt.id)]), (answers) => answers), 31 * 24 * 60 * 60 * 1000);
+    expect(seen).toEqual([[{ ...counted, disposition: "complete" }], "complete"]);
+    const entries = await restarted(desk, own, (post) => post.entries(receipt.capture.id));
+    expect(kindsOf(entries)).toEqual(["source", "press", "request", "request", "observed", { dispatch: "sent", outcome: "delivered" }]);
+  });
+
+  test("stay pending while their store does not open, and are asked again at the next start", async () => {
+    const { own, receipt, desk, counted } = await unnoted();
+    const answers = (post: Post) => Effect.all([post.reconciled, dispositionOf(post, own, receipt.id)]);
+    desk.keys.state.service = "ItemLocked";
+    const locked = await restarted(desk, own, answers);
+    desk.keys.state.service = "open";
+    expect([locked, await restarted(desk, own, answers)]).toEqual([
+      [[{ id: counted.id, disposition: "pending" }], "pending"],
+      [[{ ...counted, disposition: "complete" }], "complete"],
+    ]);
+  });
+
+  test("read lost without a count when they were deleted", async () => {
+    const { own, receipt, desk, counted } = await unnoted();
+    const seen = await restarted(desk, own, (post) => Effect.andThen(post.captures.erase(owner), Effect.all([post.reconciled, dispositionOf(post, own, receipt.id)])));
+    expect(seen).toEqual([[{ id: counted.id, disposition: "lost" }], "lost"]);
+  });
+
+  const latch = Effect.gen(function* () {
+    const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    return { holds: Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(released)), reached: Deferred.await(reached), releases: Deferred.succeed(released, undefined) };
+  });
+
+  test.each(["during its send", "after its outcome", "between the end of its recording and the note of it"])("leave out an action that is held %s, which ends complete", async (when) => {
+    const seen = await run(
+      at({}, (post) =>
+        Effect.gen(function* () {
+          const { runner, chain, session: own, browser, reconciled, captures, entries } = post;
+          const { holds, reached, releases } = yield* latch;
+          if (when === "during its send") browser.during.onSend = holds;
+          const act = runner({
+            chain: {
+              ...chain,
+              dispatch: (action, mark) => Effect.tap(chain.dispatch(action, mark), () => (when === "after its outcome" ? holds : Effect.void)),
+              captureEnded: (id, disposition) => Effect.andThen(when.startsWith("between") ? holds : Effect.void, chain.captureEnded(id, disposition)),
+            },
+          });
+          const acting = yield* Effect.forkChild(act(changing.click(own)));
+          yield* reached;
+          const [held] = yield* captures.list(owner);
+          yield* reconciled;
+          yield* releases;
+          const receipt = yield* Fiber.join(acting);
+          return { ended: held?.ended !== null, receipt: brief(receipt), kept: yield* dispositionOf(post, own, receipt.id), ends: kindsOf(yield* entries(receipt.capture.id)).slice(2) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ ended: when.startsWith("between"), receipt: ["delivered", "sent", "complete"], kept: "complete", ends: ["observed", { dispatch: "sent", outcome: "delivered" }] });
+  });
+
+  test("leave out an action whose recording ends while they are read", async () => {
+    const seen = await run(
+      at({}, (post) =>
+        Effect.gen(function* () {
+          const { runner, chain, session: own, browser, journal, stored } = post;
+          const [sending, noting] = [yield* latch, yield* latch];
+          browser.during.onSend = sending.holds;
+          const act = runner({ chain: { ...chain, captureEnded: (id, disposition) => Effect.andThen(noting.holds, chain.captureEnded(id, disposition)) } });
+          const acting = yield* Effect.forkChild(act(changing.click(own)));
+          yield* sending.reached;
+          yield* reconcile(journal, { ...stored, settled: (...asked) => Effect.tap(stored.settled(...asked), () => Effect.andThen(sending.releases, noting.reached)) });
+          yield* sending.releases;
+          yield* noting.releases;
+          const receipt = yield* Fiber.join(acting);
+          return [receipt.capture.disposition, yield* dispositionOf(post, own, receipt.id)];
+        }),
+      ),
+    );
+    expect(seen).toEqual(["complete", "complete"]);
   });
 });
 
@@ -608,6 +854,43 @@ describe("the binding of an action", () => {
     expect(seen).toEqual({ answers: [refused, refused, ["OutcomeUnknown", "unknown", "complete"]], before: 0, sent: ["DOM.focus"] });
   });
 
+  test("types into no password field and presses no space there, before its marker, and another field takes the same place", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.page.password = true;
+          const typed = yield* told(act(changing.type(own)));
+          browser.page.password = false;
+          browser.page.focus = "password";
+          const spaced = yield* told(act({ action: "press", after: own, key: "Space" }));
+          const before = browser.sent();
+          const entered = yield* told(act(changing.press(own)));
+          browser.page.focus = "own";
+          return { refused: [typed, spaced], before, works: [entered, yield* told(act(changing.type(idOf(entered))))].map(brief) };
+        }),
+      ),
+    );
+    const refused = { refused: { _tag: "PasswordField" }, dispatch: "not-started", next: { kind: "ask_the_user" } } as const;
+    expect(seen).toEqual({ refused: [refused, refused], before: 0, works: [["delivered", "sent", "complete"], ["delivered", "sent", "complete"]] });
+  });
+
+  test.each([
+    ["text", changing.type, "DOM.focus", ["OutcomeUnknown", "unknown", "complete", "PasswordField"], ["DOM.focus"]],
+    ["space", (after: string) => ({ action: "press", after, key: "Space" }) as const, "paintedInPage", ["notSent", "not-started", "complete", "PasswordField"], []],
+  ] as const)("keeps a %s back when the focus moves into a password field after its marker, and names that in its answer and its recording", async (_, input, moving, answer, commands) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, entries }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => Effect.sync(() => void (method === moving ? (browser.page.focus = "password") : undefined));
+          const first = yield* act(input(own));
+          return { first, sent: browser.calls.filter((method) => acting.has(method)), last: (yield* entries(first.capture.id)).at(-1)?.detail };
+        }),
+      ),
+    );
+    const { id, dispatch, outcome } = seen.first;
+    expect([brief(seen.first), seen.first.next, seen.sent, seen.last]).toEqual([answer, { kind: "ask_the_user", after: id }, commands, { dispatch, outcome, cause: { _tag: "PasswordField" } }]);
+  });
+
   test("holds a key back until the page painted a frame", async () => {
     const seen = await run(
       at({}, ({ act, session: own, browser }) =>
@@ -709,12 +992,16 @@ describe("the binding of an action", () => {
   test("hands no result of a look to a caller whose right went during it", async () => {
     let isAllowed = true;
     const seen = await run(
-      at({}, ({ runner, browser }) => {
-        browser.during.before = (method) => Effect.sync(() => void (method === "readInPage" ? (isAllowed = false) : undefined));
-        return told(runner({ allows: () => Effect.sync(() => isAllowed) })({ action: "snapshot" }));
-      }),
+      at({}, ({ runner, browser, captures, entries }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => Effect.sync(() => void (method === "readInPage" ? (isAllowed = false) : undefined));
+          const looked = brief(yield* told(runner({ allows: () => Effect.sync(() => isAllowed) })({ action: "snapshot" })));
+          const kept = yield* Effect.forEach(yield* captures.list(owner), ({ id }) => entries(id));
+          return { looked, ends: kept.map((list) => list.at(-1)?.detail) };
+        }),
+      ),
     );
-    expect(brief(seen)).toEqual(["GrantDenied", "sent"]);
+    expect(seen).toEqual({ looked: ["GrantDenied", "sent"], ends: [{ dispatch: "sent", cause: { _tag: "GrantDenied" } }] });
   });
 
   test("names how many elements fit a target, and sends nothing for none, for two, for one that is hidden and for a field that takes no text", async () => {
@@ -907,7 +1194,7 @@ describe("the text of a page", () => {
           for (const target of [{ selector: `[data-key="${opaque}"]` }, { role: "button", name: `Copy ${opaque}` }] as const) {
             const clicked = yield* act({ action: "click", after, target });
             after = clicked.id;
-            targets.push((yield* entries(clicked.capture.id))[0]?.detail);
+            targets.push((yield* entries(clicked.capture.id)).find(({ kind }) => kind === "click")?.detail);
           }
           return { pairs, targets };
         }),

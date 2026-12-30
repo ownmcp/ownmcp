@@ -189,7 +189,7 @@ interface Held {
   active?: PageElement;
 }
 
-declare const document: PageRoot & { readonly visibilityState: string; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
+declare const document: PageRoot & { readonly visibilityState: string; readonly hasFocus: () => boolean; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
 declare const getComputedStyle: (element: PageElement) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string; readonly overflow: string };
 declare const innerWidth: number;
 declare const innerHeight: number;
@@ -240,10 +240,12 @@ function findInPage(this: Held, target: AuthorTarget): number {
   return found.length;
 }
 
-function fieldInPage(this: Held) {
+const passwordField = ":is(input[type=password i], [autocomplete~=current-password i], [autocomplete~=new-password i])";
+
+function fieldInPage(this: Held, password: string) {
   const takesText = ":read-write:not([type=date], [type=time], [type=datetime-local], [type=month], [type=week], [aria-disabled=true], [aria-readonly=true])";
   const found = this.found === undefined ? undefined : this.bare(this.found);
-  return { role: found?.getAttribute("role")?.slice(0, 64) ?? "textbox", isEditable: found?.matches(takesText) === true };
+  return { role: found?.getAttribute("role")?.slice(0, 64) ?? "textbox", isEditable: found?.matches(takesText) === true, isPassword: found?.matches(password) === true };
 }
 
 function pointInPage(this: Held) {
@@ -316,7 +318,7 @@ function hitInPage(this: Held, node: PageNode) {
   return "other";
 }
 
-function focusInPage(this: Held, root: PageRoot = document) {
+function focusInPage(this: Held, password: string, root: PageRoot = document) {
   for (let active = root.activeElement; active !== null; ) {
     const { contentWindow, contentDocument, localName, shadowRoot, attributes }: PageElement = this.bare(active);
     if ((contentWindow != null && contentDocument === null) || localName === "embed" || localName === "fencedframe") return "foreign";
@@ -325,7 +327,8 @@ function focusInPage(this: Held, root: PageRoot = document) {
       this.active = active;
       let size = 0;
       for (const { value } of attributes) size += value.length;
-      return size > 1_000_000 ? "foreign" : "own";
+      if (size > 1_000_000) return "foreign";
+      return this.bare(active).matches(password) ? "password" : "own";
     }
     active = inner;
   }
@@ -338,8 +341,8 @@ function scrollInPage(this: Held) {
   return true;
 }
 
-function visibleInPage() {
-  return document.visibilityState === "visible";
+function frontInPage() {
+  return document.visibilityState === "visible" && document.hasFocus();
 }
 
 function paintedInPage() {
@@ -348,7 +351,7 @@ function paintedInPage() {
 
 export const find = (world: World, target: AuthorTarget) => Effect.andThen(target.selector === undefined ? world.named : Effect.void, world.ask(findInPage, Schema.Number, [{ value: target }]));
 
-export const fieldOf = (world: World) => world.ask(fieldInPage, Schema.Struct({ role: Schema.String, isEditable: Schema.Boolean }));
+export const fieldOf = (world: World) => world.ask(fieldInPage, Schema.Struct({ role: Schema.String, isEditable: Schema.Boolean, isPassword: Schema.Boolean }), [{ value: passwordField }]);
 
 const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number, left: Schema.Number, top: Schema.Number });
 
@@ -371,22 +374,27 @@ const aim = ({ bound, world }: Pick<Handoff, "bound" | "world">) =>
 
 const Described = Schema.decodeUnknownEffect(Schema.Struct({ node: Schema.Struct({ shadowRoots: Schema.optionalKey(Schema.Array(Schema.Struct({ backendNodeId: Schema.Number, shadowRootType: Schema.optionalKey(Schema.String) }))) }) }));
 
-const focused = ({ bound, world }: Pick<Handoff, "bound" | "world">) =>
+export const focusOf = ({ bound, world }: Pick<Handoff, "bound" | "world">) =>
   Effect.gen(function* () {
-    let root: ReadonlyArray<Given> = [];
+    let [root, held]: [ReadonlyArray<Given>, "own" | "password"] = [[], "own"];
     for (;;) {
-      const place = yield* world.ask(focusInPage, Schema.Literals(["own", "foreign", "nowhere"]), root);
-      if (place === "foreign") return yield* Effect.fail<AuthorCause>({ _tag: "OriginDenied" });
-      if (place === "nowhere") return;
+      const place = yield* world.ask(focusInPage, Schema.Literals(["own", "password", "foreign", "nowhere"]), [{ value: passwordField }, ...root]);
+      if (place === "foreign") return place;
+      if (place === "nowhere") return held;
+      held = place;
       const { node } = yield* Effect.flatMap(bound.call("DOM.describeNode", yield* world.held("active")), Described);
       const closed = node.shadowRoots?.find(({ shadowRootType }) => shadowRootType === "closed");
       const inner = closed === undefined ? undefined : yield* world.node(closed.backendNodeId);
-      if (inner === undefined) return;
+      if (inner === undefined) return held;
       root = [inner];
     }
   });
 
-export const isVisible = (world: World) => world.ask(visibleInPage, Schema.Boolean);
+const focused = (handoff: Pick<Handoff, "bound" | "world">) => Effect.flatMap(focusOf(handoff), (place) => (place === "foreign" ? Effect.fail<AuthorCause>({ _tag: "OriginDenied" }) : Effect.succeed(place)));
+
+export const password: AuthorCause = { _tag: "PasswordField" };
+
+export const isInFront = (world: World) => world.ask(frontInPage, Schema.Boolean);
 
 const painted = (world: World) => world.ask(paintedInPage, Schema.Boolean, [], paintedWithin);
 
@@ -464,7 +472,7 @@ export const type = ({ bound, world, check, acting }: Handoff, text: string) =>
     yield* focused({ bound, world });
     yield* check;
     yield* acting("DOM.focus", field);
-    yield* focused({ bound, world });
+    if ((yield* focused({ bound, world })) === "password") return yield* Effect.fail(password);
     yield* check;
     yield* acting("Input.insertText", { text });
     return delivered;
@@ -475,7 +483,7 @@ export const press = ({ bound, world, check, acting }: Handoff, pressed: AuthorK
     const { key, code, number, text } = keyOf[pressed];
     const shared = { key, code, windowsVirtualKeyCode: number, nativeVirtualKeyCode: number };
     yield* painted(world);
-    yield* focused({ bound, world });
+    if ((yield* focused({ bound, world })) === "password" && pressed === "Space") return yield* Effect.fail(password);
     yield* check;
     yield* acting("Input.dispatchKeyEvent", { type: text === undefined ? "rawKeyDown" : "keyDown", ...shared, ...(text === undefined ? {} : { text, unmodifiedText: text }) });
     yield* acting("Input.dispatchKeyEvent", { type: "keyUp", ...shared });
