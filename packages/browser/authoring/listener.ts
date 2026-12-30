@@ -8,7 +8,7 @@ import { type Bound, type Lost, originOf, type Tab } from "./binding.ts";
 
 export const looks = { quiet: 500, longest: 5000, every: Duration.millis(50) } as const;
 
-const joinedWithin = Duration.seconds(1);
+const answeredWithin = Duration.seconds(1);
 
 const heardOnly = { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 } as const;
 
@@ -80,10 +80,12 @@ const longer = (one: Cooldown | undefined, other: Cooldown) => (one === undefine
 
 const everything = Number.POSITIVE_INFINITY;
 
+const briefly = <A, E, R>(answer: Effect.Effect<A, E, R>) => Effect.ignore(Effect.timeout(answer, answeredWithin));
+
 const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown) => Effect.Effect<void>): Effect.Effect<Listening, BrowserFailure | Schema.SchemaError, Scope.Scope> =>
   Effect.gen(function* () {
     const attached = (method: string, params: object = {}) =>
-      Effect.acquireRelease(Effect.flatMap(generation.call(method, params), Attached), ({ sessionId }) => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId })));
+      Effect.acquireRelease(Effect.flatMap(generation.call(method, params), Attached), ({ sessionId }) => briefly(generation.call("Target.detachFromTarget", { sessionId })));
     const { sessionId: watcher } = yield* attached("Target.attachToBrowserTarget");
     const { sessionId: page } = yield* attached("Target.attachToTarget", { targetId: target, flatten: true });
     const [events, arrivals] = [yield* generation.events, yield* generation.events];
@@ -116,7 +118,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
 
     const closes = () => shows((view) => void (view.change = "closed"));
 
-    const leaves = (session: string) => {
+    const drops = (session: string) => {
       const left = joined.get(session);
       if (left === undefined) return;
       for (const gone of ends(session, left.within)) joined.delete(gone);
@@ -225,7 +227,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     const see = (event: Event): Effect.Effect<void> =>
       Effect.gen(function* () {
         const { method, params, sessionId = "" } = event;
-        if (method === "Target.detachedFromTarget") return leaves(Option.getOrUndefined(Left(params))?.sessionId ?? "");
+        if (method === "Target.detachedFromTarget") return drops(Option.getOrUndefined(Left(params))?.sessionId ?? "");
         if (sessionId === watcher) return void list(params);
         if (method === "Network.responseReceived") yield* hear(params);
         const from = joined.get(sessionId);
@@ -240,16 +242,24 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
       Effect.uninterruptible(Effect.suspend(() => (isOver ? Effect.void : Effect.flatMap(PubSub.takeUpTo(events, everything), Effect.forEach(see, { discard: true }))))),
     );
 
+    const releases = Effect.gen(function* () {
+      const steps = [...[...joined.keys()].map((of) => generation.call("Target.setAutoAttach", { ...joinsAll, waitForDebuggerOnStart: false }, of)), generation.call("Runtime.evaluate", { expression: "0" }, page)];
+      yield* Effect.forEach(steps, briefly, { concurrency: steps.length, discard: true });
+      yield* caughtUp;
+      yield* briefly(FiberSet.awaitEmpty(work));
+    });
+
     yield* generation.call("Target.setDiscoverTargets", { discover: true, filter: [{ type: "shared_worker" }] }, watcher);
     yield* generation.call("Page.enable", {}, page);
     const { frame } = (yield* Effect.flatMap(generation.call("Page.getFrameTree", {}, page), Tree)).frameTree;
     joined.set(page, { within: undefined, root: frame.id, isService: false });
     yield* generation.call("Network.enable", heardOnly, page);
+    yield* Effect.addFinalizer(() => releases);
     yield* generation.call("Target.setAutoAttach", joinsAll, page);
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(PubSub.takeBetween(arrivals, 1, everything), caughtUp)));
     yield* Effect.forkScoped(Effect.andThen(generation.ended, Deferred.succeed(over, undefined)));
     yield* caughtUp;
-    yield* Effect.timeoutOption(FiberSet.awaitEmpty(work), joinedWithin);
+    yield* Effect.timeoutOption(FiberSet.awaitEmpty(work), answeredWithin);
 
     const watch = (bound: Bound) =>
       Effect.gen(function* () {

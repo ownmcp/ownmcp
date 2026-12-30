@@ -1206,4 +1206,16 @@ describe("a tab between two calls in Chrome", () => {
     );
     expect(seen).toEqual([1, 0]);
   });
+
+  test("lets every worker run that starts while the scope of its runner closes", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        const starts = `window.ran = 0; window.all = Array.from({ length: 30 }, () => Object.assign(new Worker(URL.createObjectURL(new Blob(["postMessage(1)"]))), { onmessage: () => ran++ })); 1`;
+        yield* desk(({ act }) => Effect.andThen(act({ action: "snapshot" }), page.evaluate(starts)));
+        return yield* Effect.isSuccess(page.until("ran === 30"));
+      }),
+    );
+    expect(seen).toBe(true);
+  });
 });
