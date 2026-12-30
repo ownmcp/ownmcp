@@ -16,6 +16,8 @@ import { layerAccountRegistry, layerRegistered } from "./account-registry.ts";
 import { AccountSource, layerAccounts, Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
+import { withBridges } from "./bridge/connections.ts";
+import { Development } from "./bridge/own-bridges.ts";
 import { type Candidates, layerCandidates } from "./candidates.ts";
 import { heldInstallation } from "./clients/installation.ts";
 import { layerClientConfigurator } from "./clients/layer.ts";
@@ -160,7 +162,7 @@ export const platformOf = (place: MirrorPlace, installation: OwnInstallation, en
     Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json")))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
-    Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(Layer.provideMerge(layerPlatform(place), layerIssuer(place)), layerCandidates))),
+    Layer.provideMerge(Layer.provideMerge(withBridges(place.installation, enrolment), Layer.merge(Layer.provideMerge(layerPlatform(place), layerIssuer(place)), layerCandidates))),
     Layer.provideMerge(layerAccountRegistry(place.installation)),
   );
 
@@ -184,12 +186,12 @@ const probeOver = (toolbox: ProductToolbox, daemonLayer: Layer.Layer<never>) => 
 const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands, recipes?: RecipeSource) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
-      Command.make("daemon", { supervised: Flag.Boolean("supervised").pipe(Flag.withDefault(false)) }, ({ supervised }) =>
+      Command.make("daemon", { supervised: Flag.Boolean("supervised").pipe(Flag.withDefault(false)), dev: Flag.Boolean("dev").pipe(Flag.withDescription("Run the bridges in the folder folder-bridges of the data directory"), Flag.withDefault(false)) }, ({ supervised, dev }) =>
         Effect.flatMap(dataDirectory, (data) =>
           supervised
             ? underSupervisor(fencedDaemon(toolbox, installedMirror(data), { daemonLayer, ...(recipes === undefined ? {} : { recipes }) }))
             : fencedDaemon(toolbox, installedMirror(data), { daemonLayer, ...(recipes === undefined ? {} : { recipes }) }),
-        ),
+        ).pipe(Effect.provideService(Development, dev)),
       ),
       Command.make(
         "stdio",
