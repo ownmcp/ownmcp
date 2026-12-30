@@ -155,7 +155,7 @@ describe("the shim's side of the control link", () => {
 
   test.each([
     ["a stop", (control: ReturnType<typeof peer>) => control.say(controlTags.stop), "unread"],
-    ["the end of the control link", (control: ReturnType<typeof peer>) => control.leave(), "lost"],
+    ["the end of a paired control link", (control: ReturnType<typeof peer>) => control.say(controlTags.paired).then(control.leave), "lost"],
   ] as const)("ends at once on %s, and starts no further piece", async (_, cut, reason) => {
     const client = heldClient();
     const { output, control, windows } = shimOver(client);
@@ -166,6 +166,16 @@ describe("the shim's side of the control link", () => {
     client.read();
     await forwarded;
     expect({ stopped, taken: client.taken, windows: windows.length }).toEqual({ stopped: reason, taken: [4_096], windows: 0 });
+  });
+
+  test("goes on without the control link when the engine closes it before it is paired", async () => {
+    const client = heldClient();
+    client.read();
+    const { output, control } = shimOver(client);
+    await control.leave();
+    await settled();
+    await output.hand(notifications(1));
+    expect({ taken: client.taken, ended: await Promise.race([output.stopped, settled().then(() => "open")]) }).toEqual({ taken: [560], ended: "open" });
   });
 
   test("leaves the control link open after a stop, so that only the end of its process closes it", async () => {
@@ -319,7 +329,7 @@ describe("the pairing of the data link and the control link", () => {
           yield* upToDate(paired);
           paired.current()?.mark(7);
           yield* flushed;
-          expect({ first: first.destroyed(), second: second.destroyed(), marked: first.frames }).toEqual({ first: false, second: true, marked: [{ tag: controlTags.marker, byte: 7 }] });
+          expect({ first: first.destroyed(), second: second.destroyed(), marked: first.frames }).toEqual({ first: false, second: true, marked: [{ tag: controlTags.paired, byte: 0 }, { tag: controlTags.marker, byte: 7 }] });
         }),
       ),
     ));

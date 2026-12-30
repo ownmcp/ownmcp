@@ -94,12 +94,15 @@ const drained = (descriptor: number) => {
 };
 
 describe("the stdio command and its two links", () => {
-  const linked = async (stdout: "pipe" | number = "pipe", preload: readonly string[] = []) => {
+  const linked = async <Output extends "pipe" | number>(stdout: Output, preload: readonly string[] = [], onControl: (duplex: Duplex) => void = () => undefined) => {
     const home = scratch("two-links");
     const scope = Scope.makeUnsafe();
     const [data, control] = [Promise.withResolvers<{ readonly fence: string | undefined; readonly duplex: Duplex }>(), Promise.withResolvers<{ readonly fence: string | undefined; readonly duplex: Duplex }>()];
     const accept = (duplex: Duplex) =>
-      void Effect.runPromise(readPreface(duplex.readable)).then(({ route, fence, readable }) => (route === "fence" ? control : data).resolve({ fence, duplex: { ...duplex, readable } }), data.reject);
+      void Effect.runPromise(readPreface(duplex.readable)).then(({ route, fence, readable }) => {
+        if (route === "fence") onControl(duplex);
+        (route === "fence" ? control : data).resolve({ fence, duplex: { ...duplex, readable } });
+      }, data.reject);
     await Effect.runPromise(Transport.use((transport) => transport.listen(childTarget(home), accept, data.reject)).pipe(Effect.provide(Transport.layer), Scope.provide(scope)));
     cleanups.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
     const shim = Bun.spawn([process.execPath, ...preload, ...testEngine, "stdio", "--installation", installation], { env: childEnvironment(home), stdin: "pipe", stdout, stderr: "pipe" });
@@ -111,8 +114,7 @@ describe("the stdio command and its two links", () => {
   };
 
   test("names one token on both links, writes what arrives and ends as before at the end marker", async () => {
-    const { shim, data, control } = await linked();
-    if (typeof shim.stdout === "number" || shim.stdout === undefined) throw new Error("The output is no pipe.");
+    const { shim, data, control } = await linked("pipe");
     await data.duplex.write(Uint8Array.of(...json, endMarker));
     const [stdout, exitCode] = await Promise.all([new Response(shim.stdout).text(), shim.exited]);
     expect({ token: data.fence, stdout, exitCode }).toEqual({ token: expect.stringMatching(/^[0-9a-f]{32}$/u), stdout: new TextDecoder().decode(json), exitCode: 0 });
@@ -121,12 +123,37 @@ describe("the stdio command and its two links", () => {
 
   test.each([
     ["a stop", (control: Duplex) => control.write(controlFrame(controlTags.stop)), "OutputUnread"],
-    ["the end of the control link", async (control: Duplex) => control.destroy(), "EndpointUnavailable"],
+    [
+      "the end of its paired control link",
+      async (control: Duplex) => {
+        await control.write(controlFrame(controlTags.paired));
+        control.destroy();
+      },
+      "EndpointUnavailable",
+    ],
   ] as const)("ends with an error on %s while its data link and its input are open", async (_, cut, error) => {
-    const { shim, control } = await linked();
+    const { shim, control } = await linked("pipe");
     await cut(control.duplex);
     const [stderr, exitCode] = await Promise.all([new Response(shim.stderr).text(), shim.exited]);
     expect({ error: stderr.includes(error), failed: exitCode !== 0, stderr }).toEqual({ error: true, failed: true, stderr });
+  }, 60_000);
+
+  test("serves its session to the end with an engine that refuses the control link", async () => {
+    const { shim, data } = await linked("pipe", [], (control) => control.destroy());
+    const requests = data.duplex.readable.getReader();
+    const answers = shim.stdout.getReader();
+    const rounds = 50;
+    let answered = 0;
+    for (; answered < rounds; answered += 1) {
+      shim.stdin.write(json);
+      await shim.stdin.flush();
+      const request = await requests.read();
+      if (request.done) break;
+      await data.duplex.write(request.value);
+      if ((await answers.read()).done) break;
+    }
+    await data.duplex.write(Uint8Array.of(endMarker)).catch(() => undefined);
+    expect({ answered, exitCode: await shim.exited }).toEqual({ answered: rounds, exitCode: 0 });
   }, 60_000);
 
   test.skipIf(process.platform === "win32")("hands nothing over after its control link has closed on a stop, although its end takes a while", async () => {
