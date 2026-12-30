@@ -28,6 +28,7 @@ class Lost extends Data.TaggedError("Lost")<{}> {}
 
 type Waiting = { readonly answer: Deferred.Deferred<Schema.Json, CallFailure | Lost>; readonly files: ReadonlyArray<OutgoingFile>; readonly size: number; hasLeft: boolean; isAnswered: boolean };
 type Reply = Extract<FromWorker, { readonly _tag: "Answer" | "Refusal" | "Event" }>;
+type Drained = { readonly _tag: "Drained"; readonly done: Deferred.Deferred<void> };
 type Question = Extract<FromWorker, { readonly _tag: "Read" | "List" | "Save" }>;
 
 const envelopeBytes = 1024;
@@ -37,7 +38,7 @@ const isBridgeFailure = (failure: CallFailure): failure is BridgeFailure => !(fa
 export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, post: (parcel: Parcel) => void, sessionFailed: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
-    const replies = yield* Queue.unbounded<Reply>();
+    const replies = yield* Queue.unbounded<Reply | Drained>();
     const questions = yield* Queue.unbounded<Question>();
     const calls = new Map<number, Waiting>();
     let lastCall = 0;
@@ -149,6 +150,7 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
         const reply = yield* Queue.take(replies);
         if (reply._tag === "Answer") yield* settled(reply.call, Effect.succeed(reply.answer));
         else if (reply._tag === "Refusal") yield* settled(reply.call, Effect.fail(reply.failure));
+        else if (reply._tag === "Drained") yield* Deferred.succeed(reply.done, undefined);
         else if (reply.event._tag !== "Health") {
           yield* Effect.catchCause(takes(reply.event), () => Effect.void);
           send({ _tag: "Confirm" });
@@ -173,7 +175,8 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
         const question = yield* Queue.take(questions);
         const { ask } = question;
         const reply = isRetired ? Effect.fail(new WriterRetired()) : answerOf(question);
-        send(yield* Effect.catch(reply, (failure) => Effect.succeed<FromEngine>({ _tag: "Refused", ask, failure })));
+        const frame = engineFrame(yield* Effect.catch(reply, (failure) => Effect.succeed<FromEngine>({ _tag: "Refused", ask, failure })));
+        post(() => frame);
       }
     }).pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : sessionFailed)));
 
@@ -207,6 +210,12 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
               return flow.receive(frame);
           }
         }),
+      drained: Effect.suspend(() => {
+        if (isRetired) return Effect.void;
+        const done = Deferred.makeUnsafe<void>();
+        Queue.offerUnsafe(replies, { _tag: "Drained", done });
+        return Deferred.await(done);
+      }),
       retire: Effect.sync(() => {
         isRetired = true;
       }),

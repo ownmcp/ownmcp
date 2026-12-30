@@ -8,6 +8,8 @@ const ownedByTheEngine = /^(?:host|content-length|transfer-encoding|connection|u
 const forFetch: ReadonlySet<string> = new Set(["https:", "http:"]);
 const forSockets: ReadonlySet<string> = new Set(["wss:", "ws:"]);
 
+const redirects: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+
 const describesTheBody = ["content-type", "content-encoding", "content-language", "content-location"];
 
 export type Reach = (address: URL) => string;
@@ -39,8 +41,13 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
       for (let followed = 0; ; followed += 1) {
         const url = allowed(next.method, next.address, forFetch);
         const response = await fetch(reach(url), { method: next.method, headers: headersOf(given, url.host), redirect: "manual", signal: limit, ...(next.body === null ? {} : { body: next.body }) });
+        if (!redirects.has(response.status) || mode === "manual") return response;
+        if (mode === "error") {
+          await response.body?.cancel();
+          throw new TypeError("The address answers with a redirect.");
+        }
         const location = response.headers.get("location");
-        if (response.status < 300 || response.status > 399 || location === null || mode === "manual" || !URL.canParse(location, url.href)) return response;
+        if (location === null || !URL.canParse(location, url.href)) return response;
         const target = new URL(location, url);
         const following = nextOf(next, response.status, target.href);
         if (target.origin !== url.origin || followed === redirectsFollowed || following.body instanceof ReadableStream) return response;
