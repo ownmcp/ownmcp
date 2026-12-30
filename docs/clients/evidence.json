@@ -1520,6 +1520,65 @@
         }
       },
       "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "observedOn": "2026-12-30",
+      "build": "2.1.358",
+      "system": "linux",
+      "route": "deviceHttp",
+      "settings": "--strict-mcp-config with an --mcp-config file that has OwnMCP alone",
+      "observations": {
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "server/discover"
+        },
+        "markedWrite": {
+          "outcome": "passed",
+          "detail": "one write reached the fixture site, and Claude Code got the result. Claude Code ends a call that has no answer after 60 s: in 5 of 5 writes without an answer from the site, the model got only \"The operation timed out.\""
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "observedOn": "2026-12-30",
+      "build": "0.180.0",
+      "system": "linux",
+      "route": "deviceHttp",
+      "settings": "CODEX_HOME in a fresh folder, stock features",
+      "observations": {
+        "firstMethod": {
+          "revision": "2025-06-18",
+          "detail": "initialize, answered with status 400"
+        },
+        "list": {
+          "outcome": "failed",
+          "detail": "zero tools"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "observedOn": "2026-12-30",
+      "build": "0.180.0",
+      "system": "linux",
+      "route": "deviceHttp",
+      "settings": "CODEX_HOME in a fresh folder, mcp_2026_07_28 = true under features, which Codex calls under development",
+      "observations": {
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "server/discover"
+        },
+        "markedWrite": {
+          "detail": "no write with an answer from the site was tried. In 2 of 2 writes without one, Codex waited for the answer of OwnMCP, OutcomeUnknown after 60.3 s and 64.6 s"
+        }
+      },
+      "features": {}
     }
   ]
 }
