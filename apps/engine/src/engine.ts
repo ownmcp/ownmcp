@@ -20,7 +20,7 @@ import type { AdmissionServices } from "./admission.ts";
 import { type Candidates, layerCandidates } from "./candidates.ts";
 import { heldInstallation } from "./clients/installation.ts";
 import { layerClientConfigurator } from "./clients/layer.ts";
-import { callEngine } from "./cli.ts";
+import { callEngine, pastOpening } from "./cli.ts";
 import { layerConnects } from "./connect.ts";
 import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, type RouteDriver, stores } from "./daemon.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
@@ -99,7 +99,7 @@ const builtIns = CliConfig.layer({ builtIns: [GlobalFlag.Help, versionFlag] });
 
 type ProductToolbox = Effect.Effect<Toolbox, never, AdmissionServices>;
 
-export const productCommands = actionCommands(actions, callEngine(actions), nouns);
+export const productCommands = actionCommands(actions, pastOpening(callEngine(actions)), nouns);
 
 type Commands = typeof productCommands;
 
@@ -202,7 +202,7 @@ const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<
 
 const publicCommand = (commands: Commands | ReturnType<typeof probedCommands>) => Command.make("ownmcp").pipe(Command.withSubcommands([...commands, recipe]), Command.provideEffect(Console.Console, escapingConsole));
 
-const probedCommands = (folder: string) => actionCommands(actions, callProbe(folder)(actions), nouns);
+const probedCommands = (folder: string) => actionCommands(actions, pastOpening(callProbe(folder)(actions)), nouns);
 
 const reported = (daemon: boolean) => (cause: Cause.Cause<unknown>) => {
   if (Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))) return Effect.void;
