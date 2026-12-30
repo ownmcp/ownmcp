@@ -11,8 +11,10 @@ import { known as knowns, note, now, readAccounts, readAgain } from "../accounts
 import { failureText, places, resuming } from "../catalog.ts";
 import { connectCopy, rowText, stepWord } from "../connect-copy.ts";
 import { accountLack, canTryAgain, holderOf, isRunning, Known, type SignIn, signInFor, Target, targetOf } from "../connecting.ts";
+import { Deleted, deletedLast, forgetDeleted } from "../deletion-run.ts";
 import { AtSignIcon } from "../icons.ts";
 import { type Lack, onlySite, siteIn } from "../integration-state.ts";
+import { DoneNotice } from "../locked.ts";
 import { Logo } from "../logo.ts";
 import { AccountMenu, menuStep, RemovalContent, RemovalStep } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
@@ -49,6 +51,8 @@ const AccountsMessage = UiSchema.TaggedEnum({
   Removed: { account: Schema.String, failure: Schema.NullOr(Schema.String), known: Known },
   FocusedRow: {},
   SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)) },
+  SawDeleted: { deleted: Schema.NullOr(Deleted) },
+  ClosedDeleted: {},
 });
 
 const Model = Schema.Struct({
@@ -59,6 +63,7 @@ const Model = Schema.Struct({
   step: RemovalStep,
   removing: Schema.Array(Schema.String),
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
+  deleted: Schema.NullOr(Deleted),
 });
 
 type Model = typeof Model.Type;
@@ -96,6 +101,20 @@ class RemoveAccount extends Command.Service<RemoveAccount>()("ownmcp/RemoveAccou
     }),
   );
 }
+
+class CloseDeleted extends Command.Service<CloseDeleted>()("ownmcp/CloseDeleted", { args: {}, success: Schema.Boolean }) {
+  static readonly layer = this.toLayer(() => Effect.as(Effect.andThen(Effect.sync(() => document.querySelector("h1")?.focus()), forgetDeleted), true));
+}
+
+const FocusDeleted = Mount.make("ownmcp/FocusDeleted", {}, (notice: HTMLElement) =>
+  Effect.sync(() => {
+    const held = document.activeElement;
+    if (held === null || held === document.body || held.matches("h1")) notice.focus();
+    return Component.noop;
+  }),
+);
+
+const withoutDeleted = (known: Known | null, deleted: Model["deleted"]) => (known === null || known.accounts === null || deleted === null ? known : { ...known, accounts: known.accounts.filter(({ selector }) => selector !== deleted.account) });
 
 const Row = Html.ref("Accounts.row", "a");
 
@@ -170,7 +189,7 @@ export const AccountsNoDeps = Html.component({
   model: Model,
   message: AccountsMessage,
 }).make({
-  init: () => ({ known: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [], stores: null }),
+  init: () => ({ known: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [], stores: null, deleted: null }),
   update: ($, message) => {
     const { refusal, pending, asked, step, removing } = $.model;
     const listed = (known: Known, focused: Focused, change: Partial<Model>) => {
@@ -209,15 +228,19 @@ export const AccountsNoDeps = Html.component({
         }),
       FocusedRow: () => $,
       SawStores: ({ stores }) => $.evolve({ stores }),
+      SawDeleted: ({ deleted }) => $.evolve({ deleted }),
+      ClosedDeleted: () => $.evolve({}).run(CloseDeleted.make().pipe(Command.asNoop)),
     });
   },
   subscriptions: () => [
     Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => AccountsMessage.SawStores({ stores }))),
     Subscription.make("known", Stream.map(knowns, (known) => AccountsMessage.Changed({ known, focused: focusedPart() }))),
+    Subscription.make("deleted", Stream.ensuring(Stream.map(deletedLast, (deleted) => AccountsMessage.SawDeleted({ deleted })), forgetDeleted)),
     Subscription.make("again", Stream.drain(Stream.fromEffect(readAgain))),
   ],
-  view: (h, { known, refusal, pending, asked, step, removing, stores }) => {
+  view: (h, { known: read, refusal, pending, asked, step, removing, stores, deleted }) => {
     const { waiting } = h.props;
+    const known = withoutDeleted(read, deleted);
     const accounts = known?.accounts ?? null;
     const chosen = accounts?.find(({ selector }) => selector === asked);
     const shown = known === null ? [] : lines(known);
@@ -320,10 +343,17 @@ export const AccountsNoDeps = Html.component({
         );
       },
     });
+    const which = deleted === null ? "" : deleted.site === null ? deleted.label : accountCopy.removeWhich(deleted.label, deleted.site);
+    const done =
+      deleted === null
+        ? null
+        : h.div.key(`deleted ${deleted.account}`).onMount(FocusDeleted()).attrs({ role: "group", "aria-label": `${accountCopy.deleted}. ${which}`, tabindex: "-1" }).class("outline-none").children(
+            DoneNotice(h, { title: accountCopy.deleted, text: which })(Button(h, { variant: "ghost", size: "icon-sm", onPress: AccountsMessage.ClosedDeleted() }).attr("aria-label", accountCopy.close).children(Icon(h, XIcon))),
+          );
     const connected = (accounts ?? []).filter(({ state }) => removable(state)).map(({ selector }) => selector);
     const sites = (known?.sites ?? []).filter(({ integration }) => accounts?.some((held) => held.integration === integration) === true).map(({ label }) => label);
-    return h.div.class("contents").children(StoresNotice(h, { key: "stores", props: { waits: waiting !== null, accounts: connected, sites, onAccount: false } }), page);
+    return h.div.class("contents").children(StoresNotice(h, { key: "stores", props: { waits: waiting !== null, accounts: connected, sites, onAccount: false } }), done, page);
   },
 });
 
-export const Accounts = AccountsNoDeps.pipe(Component.provide([ResumeAccount.layer, RemoveAccount.layer]));
+export const Accounts = AccountsNoDeps.pipe(Component.provide([CloseDeleted.layer, ResumeAccount.layer, RemoveAccount.layer]));

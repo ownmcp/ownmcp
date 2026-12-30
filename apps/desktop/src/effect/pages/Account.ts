@@ -246,7 +246,8 @@ export const AccountNoDeps = Html.component({
     };
     const begin = (account: AccountList["accounts"][number], change: typeof Change.Type) =>
       $.evolve({ pending: change, late: false, refusal: null }).run(ChangeAccount.make({ account: account.selector, label: account.label, change }));
-    const deletes = (connected: boolean) => DeleteData.make({ account: $.props.selector, connected, recordings: $.model.recordings !== false }).pipe(Command.asNoop);
+    const deletes = (connected: boolean, { account, site } = before ?? { account: null, site: null }) =>
+      DeleteData.make({ account: $.props.selector, label: account?.label ?? $.props.selector, site: site?.label ?? null, connected, recordings: $.model.recordings !== false }).pipe(Command.asNoop);
     return AccountMessage.match(message, {
       Read: ({ found, known, focused }) => show(found, focused, { known, unread: null }),
       Failed: ({ failure, known }) => {
