@@ -20,23 +20,26 @@ export const screenOf = (disconnection: Disconnection | null): Screen => {
   return before === null ? { ...now, kind: "ask" } : { ...now, kind: "ended", result: before };
 };
 
-type Entry = "there" | "extension" | "maybe" | "other" | "changed" | "unreadable" | "failed";
+type Entry = "there" | "maybe" | "other" | "changed" | "unreadable" | "failed";
 
-export type Left = { readonly entry: Entry; readonly beside: UncertainReason | null; readonly also: ReadonlyArray<AlsoThere>; readonly step: { readonly step: Step; readonly destination: string } | null; readonly again: boolean };
+export type Left = { readonly entry: Entry | null; readonly beside: UncertainReason | null; readonly also: ReadonlyArray<AlsoThere>; readonly step: { readonly step: Step; readonly destination: string } | null; readonly again: boolean };
 
 const seenAs = { absent: "maybe", own_fingerprint: "there", foreign_entry: "other", unreadable: "unreadable" } as const satisfies { readonly [kind in ObservedKind]: Entry };
 
 const unsure: ReadonlySet<Entry> = new Set<Entry>(["changed", "other", "unreadable"]);
 
-export const mayHaveAccess = (left: Left | null) => left !== null && (left.beside !== null || unsure.has(left.entry));
+export const mayHaveAccess = (left: Left | null) => left !== null && (left.beside !== null || (left.entry !== null && unsure.has(left.entry)));
 
 export const leftIn = (result: Disconnected): Left | null => {
   switch (result.state) {
     case "removed":
     case "already_absent":
       return null;
-    case "client_managed":
-      return { entry: result.reason === "extension" ? "extension" : "there", beside: result.alsoLeft ?? null, also: result.alsoThere ?? [], step: { step: result.step, destination: result.destination }, again: false };
+    case "client_managed": {
+      const { alsoLeft: beside = null, alsoThere: also = [], destination, reason, step } = result;
+      if (reason === "extension") return { entry: null, beside, also: [{ destination, reason, step }, ...also], step: null, again: false };
+      return { entry: "there", beside, also, step: { step, destination }, again: false };
+    }
     case "unresolved":
       return { entry: seenAs[result.observed], beside: result.alsoLeft ?? null, also: result.alsoThere ?? [], step: null, again: true };
     case "entry_left":

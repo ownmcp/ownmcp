@@ -60,16 +60,16 @@ const uninstalling = (name: string) => `To remove it, open Settings in ${name}, 
 const entryStays = {
   gone: () => [],
   left: (name: string, _: string, destination?: string) => [`The settings of ${name} still have an entry for OwnMCP${destination === undefined ? "" : ` in ${destination}`}. Remove it there.`],
-  extension: (name: string) => [`${name} still has the extension OwnMCP. ${uninstalling(name)}`],
+  extension: (name: string, _: string, destination?: string) => [`${name} still has the extension OwnMCP${destination === undefined ? "" : ` in ${destination}`}. ${uninstalling(name)}`],
   changed: (name: string, places: string) => [`OwnMCP left an entry in the ${places} of ${name} as it is, because it was changed or names another profile. Check the ${places} of ${name}. ${name} may still have access.`],
   unsure: (name: string, places: string) => [`OwnMCP may still be in the ${places} of ${name}. Check them. If they name another profile, ${name} may still have access.`],
 } satisfies { readonly [entry in OtherEntry["entry"]]: (name: string, places: string, destination?: string) => ReadonlyArray<string> };
 
 const placesOf = (client: string) => (Object.values(localClients.find(({ id }) => id === client)?.systems ?? {}).some(({ extensions }) => extensions !== undefined) ? "settings and extensions" : "settings");
 
-export const entriesLeft = (entries: ReadonlyArray<OtherEntry> = []) => [
-  ...new Set(entries.flatMap(({ client, entry, destination, changed = [] }) => [...entryStays[entry](nameOf(client), placesOf(client), destination), ...(destination === undefined ? [] : affected({ destination, changed }))])),
-];
+const textsOf = ({ client, entry, destination, changed = [] }: OtherEntry) => [...entryStays[entry](nameOf(client), placesOf(client), destination), ...(destination === undefined ? [] : affected({ destination, changed }))];
+
+export const entriesLeft = (entries: ReadonlyArray<OtherEntry> = []) => [...new Set(entries.map(({ client }) => client))].flatMap((client) => [...new Set(entries.filter((entry) => entry.client === client).flatMap(textsOf))]);
 
 export const strayEnded = (client: string, profile: string | undefined) => (profile === undefined ? [] : [`The settings of ${nameOf(client)} named the ${profile} profile, so OwnMCP ended the access of that profile too.`]);
 
@@ -126,7 +126,7 @@ const undoing = (result: Disconnected, name: string) => {
     case "already_absent":
       return `${ended} ${result.destination} has no entry for OwnMCP.`;
     case "client_managed":
-      if (result.reason === "extension") return paragraphs(`${ended} It still has the extension OwnMCP.`, uninstalling(name), ...alsoThere(name, result.alsoThere));
+      if (result.reason === "extension") return paragraphs(`${ended} It still has the extension OwnMCP in ${result.destination}.`, uninstalling(name), ...alsoThere(name, result.alsoThere));
       return paragraphs(`${ended} Its settings still have the entry for OwnMCP.`, removal(result.step, result.destination), ...alsoThere(name, result.alsoThere), result.step.after);
     case "unresolved":
       if (result.observed === "foreign_entry") return paragraphs(toCheck(`The settings of ${name} have another entry with the name ownmcp. OwnMCP left it as it is.`, "starts OwnMCP with"), unfinished(result), ...alsoThere(name, result.alsoThere));
