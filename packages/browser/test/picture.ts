@@ -7,11 +7,12 @@ import { BunServices } from "@effect/platform-bun";
 import { FixtureSite, layerWith, pictureBodies, pictureSecret } from "@ownmcp.dev/fixture-site";
 import { Effect, Exit, Layer, ManagedRuntime, Option, Schema, Scope } from "effect";
 import { type Area, areasOver, readingOf } from "../authoring/areas.ts";
-import { bind, worldOf } from "../authoring/binding.ts";
+import { bind, type World, worldOf } from "../authoring/binding.ts";
 import { snapshotAsked } from "../authoring/drawn.ts";
 import { makeMarks } from "../authoring/marks.ts";
 import type { Compared } from "../authoring/matching.ts";
 import { type MaskedPicture, maskedPicture } from "../authoring/pixels.ts";
+import { withoutPseudo } from "../authoring/pseudo.ts";
 import { type Copied, makeRedacted, structureOf } from "../authoring/snapshot.ts";
 import { type Box, clipOf, type View } from "../authoring/view.ts";
 import { locate } from "../locator.ts";
@@ -64,13 +65,9 @@ const looking = (screen: Screen) =>
     const page = yield* opened(browser, site.origin);
     const compared = yield* comparing;
     const call = (method: string, params: object = {}) => browser.call(method, params, page.sessionId);
-    const named = (copied: Copied) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const bound = yield* bind({ generation: browser, current: Effect.succeed(Option.some(browser)), target: page.targetId, origin: site.origin });
-          return (yield* structureOf(yield* worldOf(bound), copied))?.elements.map(({ name = "" }) => name) ?? [];
-        }),
-      );
+    const inWorld = <A, E>(use: (world: World) => Effect.Effect<A, E>) =>
+      Effect.scoped(Effect.flatMap(Effect.flatMap(bind({ generation: browser, current: Effect.succeed(Option.some(browser)), target: page.targetId, origin: site.origin }), worldOf), use));
+    const named = (world: World, copied: Copied) => Effect.map(structureOf(world, copied), (structure) => structure?.elements.map(({ name = "" }) => name) ?? []);
     return {
       call,
       page,
@@ -79,13 +76,17 @@ const looking = (screen: Screen) =>
           yield* page.evaluate(`location.href = ${JSON.stringify(`/picture/${name}`)}`);
           yield* page.until(`location.pathname === ${JSON.stringify(`/picture/${name}`)} && document.readyState === "complete"`);
         }),
-      hidden: Effect.gen(function* () {
-        const [names, copies] = [yield* named(written), yield* named(compared.page)];
-        return names.filter((name, index) => name !== copies[index]);
-      }),
+      hidden: inWorld((world) =>
+        Effect.gen(function* () {
+          const [names, copies] = [yield* named(world, written), yield* named(world, compared.page)];
+          return names.filter((name, index) => name !== copies[index]);
+        }),
+      ),
       read: Effect.gen(function* () {
         const metrics = yield* call("Page.getLayoutMetrics");
-        return yield* readingOf({ metrics, snapshot: yield* call("DOMSnapshot.captureSnapshot", snapshotAsked) }, compared);
+        const reading = yield* readingOf({ metrics, snapshot: yield* call("DOMSnapshot.captureSnapshot", snapshotAsked) }, compared);
+        yield* inWorld((world) => withoutPseudo(world, reading));
+        return reading;
       }),
       shoot: (view: View) => Effect.map(Effect.flatMap(call("Page.captureScreenshot", { format: "png", clip: clipOf(view) }), Shot), (shot) => shot.data),
     };
@@ -215,6 +216,12 @@ const refusals = {
   filteredField: "filter",
   reflectedPicture: "reflection",
   backdrop: "backdrop",
+  firstLineShadow: "shadow",
+  selectionShadow: "shadow",
+  targetTextShadow: "shadow",
+  highlightShadow: "shadow",
+  slotShadow: "shadow",
+  lyingPage: "shadow",
   initialLetter: "initial-letter",
   shadowFromAbove: "shadow",
   filterFromAbove: "filter",
@@ -222,6 +229,8 @@ const refusals = {
   useOfSymbol: "use",
   useOfHidden: "use",
   useOfName: "use",
+  useOfTitled: "use",
+  useOfLink: "use",
   useOfDefinition: "use",
   use: "use",
 } satisfies Record<keyof typeof pictureBodies.refused, string>;
@@ -309,6 +318,19 @@ describe("two readings of a page", () => {
       }),
     );
     expect(verdicts).toEqual({ "nothing()": "are equal", "ticks()": "are equal", "slides(230)": "are equal", "shows()": "differ", "swaps()": "differ", "shifts()": "differ", "hides()": "differ", "arrives()": "differ", "scrolls()": "differ" });
+  });
+
+  test("end without a picture when a highlight with a shadow begins between them", async () => {
+    const reasons = await onChrome(({ page, read, show }) =>
+      Effect.gen(function* () {
+        yield* show("moving");
+        const reason = Effect.match(read, { onFailure: (failure) => (failure._tag === "NoPicture" ? failure.reason : failure._tag), onSuccess: () => "a reading" });
+        const before = yield* reason;
+        yield* page.evaluate("void change.highlights()");
+        return [before, yield* reason];
+      }),
+    );
+    expect(reasons).toEqual(["a reading", "shadow"]);
   });
 
   test("mask a picture that moves on its whole way", async () => {
