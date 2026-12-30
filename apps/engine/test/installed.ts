@@ -486,7 +486,7 @@ const interruptedUpdateCase = async (target: Target, setup: string, what: string
     updating.kill();
     await ended([updating]);
   };
-  await (isByHand ? withPages(setup, cut) : cut(Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" })));
+  await (isByHand ? withPages([setup], cut) : cut(Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" })));
   beside.kill();
   await ended([beside]);
   await endPrograms(target);
@@ -626,7 +626,7 @@ const setupByHandCase = async (target: Target, setup: string) => {
   ]) {
     if (listed !== undefined) await listAs(listed);
     const before = identities(programsOf(target));
-    const { exitCode, pages, stderr } = await withPages(setup);
+    const { exitCode, pages, stderr } = await withPages([setup]);
     const shells = await startedShells(target);
     await row(`${label}: the setup over ${over}, replaces every program and starts the app`, async () => {
       const after = identities(programsOf(target));
@@ -646,7 +646,7 @@ const setupByHandCase = async (target: Target, setup: string) => {
     data: fs.readdirSync(data, { recursive: true, encoding: "utf8" }).filter((name) => !name.startsWith("EBWebView")).toSorted().map((name) => [name, fs.statSync(path.join(data, name)).mtimeMs]),
   });
   const before = state();
-  const byHand = await withPages(setup);
+  const byHand = await withPages([setup]);
   const silent = await run([setup, "/S"], { timeoutMs: long });
   await row(`${label}: the setup over a newer version says so, by hand and silent, and changes no program and no data`, async () => {
     const after = state();
@@ -701,6 +701,10 @@ const longFolderCase = async (target: Target, setup: string) => {
     const installed = await run([setup, "/S", `/D=${refused}`], { timeoutMs: long });
     const files = fs.existsSync(refused) ? fs.readdirSync(refused, { recursive: true }) : [];
     return verdict(installed.exitCode !== 0 && files.length === 0, `${shown(installed)}, files ${JSON.stringify(files)}`);
+  });
+  await row(`folder of ${refused.length} characters: the first installation by hand says so before the name of the folder`, async () => {
+    const { exitCode, pages, stderr } = await withPages([setup, `/D=${refused}`]);
+    return verdict(exitCode !== 0 && pages.at(-1) === `This folder name is too long. Choose a shorter one: ${refused}`, `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}`);
   });
   await row(`folder of ${fits.length} characters: the first installation and an update after it pass, as every later version has to`, async () => {
     const installed = await run([setup, "/S", `/D=${fits}`], { timeoutMs: long });

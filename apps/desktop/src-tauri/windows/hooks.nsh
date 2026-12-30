@@ -59,7 +59,7 @@ Var StillAside
     ${EndIf}
   ${Loop}
   ${If} $R9 != "flushed"
-    Abort "OwnMCP could not write ${path} to the disk."
+    Abort "OwnMCP could not write to the disk: ${path}"
   ${EndIf}
 !macroend
 
@@ -97,7 +97,7 @@ Var StillAside
   ${AndIf} ${FileExists} "$INSTDIR\${file}"
     !insertmacro TRY_MOVE "$INSTDIR\${file}" "$INSTDIR\${file}.$AsideNumber.old"
     ${If} $R9 != "moved"
-      Abort "OwnMCP could not replace $INSTDIR\${file} because a program still uses it."
+      Abort "A program still uses OwnMCP. Close it, then try again: $INSTDIR\${file}"
     ${EndIf}
   ${EndIf}
 !macroend
@@ -106,7 +106,7 @@ Var StillAside
   ${If} ${FileExists} "$INSTDIR\ownmcp-new\${file}"
     !insertmacro TRY_MOVE "$INSTDIR\ownmcp-new\${file}" "$INSTDIR\${file}"
     ${If} $R9 != "moved"
-      Abort "OwnMCP could not move the new $INSTDIR\${file} into its place."
+      Abort "OwnMCP could not move a new file into its place: $INSTDIR\${file}"
     ${EndIf}
   ${EndIf}
 !macroend
@@ -284,7 +284,7 @@ FunctionEnd
       StrCpy $AsideNumber $R9 -4 16
       !insertmacro PUT_BACK
       ${If} $StillAside != ""
-        Abort "OwnMCP could not put back $INSTDIR\$StillAside because a program still uses it."
+        Abort "A program still uses OwnMCP. Close it, then try again: $INSTDIR\$StillAside"
       ${EndIf}
     ${EndIf}
     FindNext $R8 $R9
@@ -304,7 +304,7 @@ FunctionEnd
   StrCpy $PutBackCommand `cmd /d /c cd /d "$INSTDIR" && call .\ownmcp-put-back-$AsideNumber.cmd & if exist ownmcp-desktop.exe start .\ownmcp-desktop.exe --background`
   StrLen $R9 $PutBackCommand
   ${If} $R9 > ${LONGEST_COMMAND_AT_LOGON}
-    Abort "The name of the folder $INSTDIR is too long. Choose a folder with a shorter name."
+    Abort "This folder name is too long. Choose a shorter one: $INSTDIR"
   ${EndIf}
   SetOutPath "$INSTDIR\ownmcp-new"
 !macroend
@@ -347,7 +347,7 @@ FunctionEnd
     !insertmacro REMOVE_PUT_BACKS
     Delete "$INSTDIR\ownmcp-engine.exe"
     ${If} ${FileExists} "$INSTDIR\ownmcp-engine.exe"
-      Abort "OwnMCP could not remove $INSTDIR\ownmcp-engine.exe because a process still uses it."
+      Abort "A program still uses OwnMCP. Close it, then try again: $INSTDIR\ownmcp-engine.exe"
     ${EndIf}
     StrCpy $R7 0
     ${Do}
