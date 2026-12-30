@@ -859,6 +859,62 @@ fn an_account_in_need_marks_the_tray_and_opens_its_page_from_one_notification() 
     drop(silent);
 }
 
+fn arrival(label: &str) -> Asked {
+    Asked::Shown {
+        icon: "ownmcp".to_owned(),
+        title: "A new assistant signed in".to_owned(),
+        text: format!("“{label}” can use all your accounts. Not you? Open this to remove it."),
+        actions: vec!["default".to_owned(), "Open OwnMCP".to_owned()],
+    }
+}
+
+#[test]
+fn a_new_assistant_is_reported_in_front_and_behind_and_its_notification_opens_its_link() {
+    let mut desk = desk();
+    let service = Notifications::default();
+    let connection = service.connected();
+    serve(&connection);
+    let shows = |asked: &[Asked]| until(FOCUS, &format!("notifications {asked:?}"), || (service.list() == asked).then_some(()));
+    desk.line(COLD_START, 0, |line| line == "accounts in need 0");
+    desk.line(COLD_START, 0, |line| line == "shown /accounts" || line.starts_with("shown /accounts "));
+
+    assert!(!desk.viewable(), "the window is open before the first arrival");
+    desk.drive("arrive assistants=Claude Code (ownmcp)");
+    shows(&[arrival("Claude Code (ownmcp)")]);
+    assert!(!desk.viewable(), "a notification mapped the window");
+    desk.yield_focus();
+    let before = desk.seen().len();
+    signal(&connection, "ActionInvoked", (1_u32, "default"));
+    desk.line(FOCUS, before, |line| line == "shown /assistants" || line.starts_with("shown /assistants "));
+    desk.forward("window in front after the press on the arrival");
+
+    until(FOCUS, "focus in the shell", || desk.focused().then_some(()));
+    desk.drive("need a1=Work");
+    desk.drive("arrive settings/access=<b>R&D</b>");
+    let both = [arrival("Claude Code (ownmcp)"), arrival("&lt;b&gt;R&amp;D&lt;/b&gt;")];
+    shows(&both);
+    desk.drive("need");
+    let before = desk.seen().len();
+    signal(&connection, "ActionInvoked", (2_u32, "default"));
+    desk.line(FOCUS, before, |line| {
+        line == "shown /settings/access" || line.starts_with("shown /settings/access ")
+    });
+    shows(&both);
+
+    signal(&connection, "NotificationClosed", (1_u32, 2_u32));
+    desk.drive("arrive assistants=Codex");
+    until(FOCUS, "third arrival", || (service.list().last() == Some(&arrival("Codex"))).then_some(()));
+    desk.drive("quit");
+    until(Duration::from_secs(15), "shell exit after Quit", || desk.shell.child.try_wait().ok().flatten());
+    let mut rest = service.list().split_off(3);
+    rest.sort_by_key(|asked| format!("{asked:?}"));
+    assert_eq!(
+        rest,
+        [Asked::Closed(2), Asked::Closed(3)],
+        "a notification outlived the app that answers its press"
+    );
+}
+
 #[test]
 fn a_notification_belongs_to_the_service_that_showed_it_and_goes_with_the_app() {
     let mut desk = desk();

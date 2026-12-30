@@ -55,6 +55,12 @@ impl ownmcp_control::Needs for Entry {
     fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>, _: bool) {}
 }
 
+impl ownmcp_control::Arrivals for Entry {
+    fn arrived(&self, _: ownmcp_control::generated::AssistantArrivedParams) -> bool {
+        false
+    }
+}
+
 static ONE_ENGINE: Mutex<()> = Mutex::new(());
 
 struct Desktop {
