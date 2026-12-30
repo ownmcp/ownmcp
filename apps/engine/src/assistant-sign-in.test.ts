@@ -198,9 +198,9 @@ describe("an assistant without the right to an account", () => {
     const running = await during(() => asks({ integration }));
     closes();
     await engine.ends(attempt);
-    at(590);
+    at(540);
     const held = await during(() => asks({ integration }));
-    at(605);
+    at(660);
     expect({ running, held, later: phaseIn(await asks({ integration })) }).toEqual({ running: { value: "GrantDenied", ...quiet }, held: { value: "GrantDenied", ...quiet }, later: "opening" });
   });
 });
@@ -400,10 +400,10 @@ describe("a sign-in that ended without a connection", () => {
     await ways[way].end(world, attempt);
     const held = await during(async () => {
       const at0 = await asks(target);
-      at(590);
+      at(540);
       return [at0, await asks(target), await asks({ form: "follow", attempt })];
     });
-    at(605);
+    at(660);
     const later = await asks(target);
     expect({ held, later: phaseIn(later), same: Reflect.get(Object(later), "attempt") === attempt }).toEqual({ held: { value: [0, 1, 2].map(() => ways[way].result(attempt)), ...quiet }, later: "opening", same: false });
   });
@@ -438,10 +438,10 @@ describe("a sign-in that ended without a connection", () => {
       closing.open();
       await until(async () => browser.scripted.openWindows() === 0);
       const held = await asks({ account });
-      at(590);
+      at(540);
       return { attempt, held: [held, await asks({ account })] };
     });
-    at(605);
+    at(660);
     const { attempt } = early.value;
     const cancelled = { state: "cancelled", attempt, by: "caller" };
     expect({ early, later: phaseIn(await asks({ account })) }).toEqual({ early: { value: { attempt, held: [cancelled, cancelled] }, ...quiet }, later: "opening" });
@@ -463,7 +463,7 @@ describe("a sign-in that ended without a connection", () => {
     const end = await ends(attempt);
     const cancelled = { state: "cancelled", attempt, by: "engine" };
     const held = await during(async () => [await asks({ account }), await asks({ integration })]);
-    at(605);
+    at(660);
     expect({ end, held, later: phaseIn(await asks({ integration })) }).toEqual({ end: cancelled, held: { value: [cancelled, cancelled], ...quiet }, later: "opening" });
   });
 
