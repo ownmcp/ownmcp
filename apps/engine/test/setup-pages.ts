@@ -1,7 +1,7 @@
 import { run, tracked } from "./harness.ts";
 import { long } from "./installed-targets.ts";
 
-const windows = `
+const windows = `$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -14,6 +14,7 @@ public static class Setup {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
   [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr window, int index);
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
   [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr first, IntPtr second, uint flags, uint wait, out IntPtr result);
@@ -30,10 +31,10 @@ public static class Setup {
     GetWindowTextW(window, text, 200);
     return text.ToString();
   }
-  static string Message(IntPtr window) {
+  static string Text(IntPtr control) {
     var text = new StringBuilder(1000);
     IntPtr result;
-    SendMessageTimeoutW(GetDlgItem(window, 0xFFFF), 0x000D, (IntPtr)1000, text, 2, 1000, out result);
+    SendMessageTimeoutW(control, 0x000D, (IntPtr)1000, text, 2, 1000, out result);
     return text.Replace("\\r", "").Replace("\\n", " ").ToString();
   }
   static List<string> Choices(IntPtr window) {
@@ -47,13 +48,41 @@ public static class Setup {
     }, IntPtr.Zero);
     return choices;
   }
+  static string Reason(IntPtr window) {
+    var reason = "";
+    if (IsWindowEnabled(GetDlgItem(window, 1)) || !IsWindowEnabled(GetDlgItem(window, 2))) return reason;
+    EnumChildWindows(window, (child, none) => {
+      if (GetDlgCtrlID(child) == 1006 && IsWindowVisible(child)) reason = Text(child);
+      return true;
+    }, IntPtr.Zero);
+    return reason;
+  }
+  public static string Shown() {
+    var shown = new List<string>();
+    EnumWindows((window, none) => {
+      if (!IsWindowVisible(window) || !IsOf(window, "#32770") || !Title(window).StartsWith("OwnMCP")) return true;
+      shown.Add(Title(window) + (IsWindowEnabled(window) ? "" : " (closed)"));
+      EnumChildWindows(window, (child, alsoNone) => {
+        if (IsWindowVisible(child)) shown.Add(Text(child) + (IsWindowEnabled(child) ? "" : " (closed)"));
+        return true;
+      }, IntPtr.Zero);
+      return true;
+    }, IntPtr.Zero);
+    return shown.Count == 0 ? "no window" : string.Join(" / ", shown);
+  }
   public static string[] Look() {
     var seen = new List<string>();
     EnumWindows((window, none) => {
       if (!IsWindowVisible(window) || !IsWindowEnabled(window) || !IsOf(window, "#32770") || !Title(window).StartsWith("OwnMCP")) return true;
       if (GetDlgItem(window, 1028) == IntPtr.Zero) {
-        seen.Add(Message(window));
+        seen.Add(Text(GetDlgItem(window, 0xFFFF)));
         PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        return true;
+      }
+      var reason = Reason(window);
+      if (reason != "") {
+        seen.Add(reason);
+        PostMessageW(GetDlgItem(window, 2), 0x00F5, IntPtr.Zero, IntPtr.Zero);
         return true;
       }
       seen.Add((Title(window) + " " + string.Join(" ", Choices(window))).Trim());
@@ -67,12 +96,28 @@ public static class Setup {
 '@
 `;
 
-export const withPages = async (setup: string, work: (setup: Bun.Subprocess) => Promise<unknown> = (started) => started.exited) => {
-  const started = Bun.spawn([setup], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+const longestOnePage = 120;
+
+export const withPages = async (command: readonly string[], work: (setup: Bun.Subprocess) => Promise<unknown> = (started) => started.exited) => {
+  const started = Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   tracked(started.pid);
-  const look = `${windows}$seen = @{}; while (Get-Process -Id ${started.pid} -ErrorAction SilentlyContinue) { foreach ($page in [Setup]::Look()) { if (-not $seen[$page]) { $seen[$page] = $true; $page } }; Start-Sleep -Milliseconds 300 }`;
-  const looking = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", look], { timeoutMs: long });
+  const look = `${windows}$seen = @{}; $shown = ''; $since = Get-Date
+while (Get-Process -Id ${started.pid} -ErrorAction SilentlyContinue) {
+  foreach ($page in [Setup]::Look()) { if (-not $seen[$page]) { $seen[$page] = $true; $page } }
+  $now = [Setup]::Shown()
+  if ($now -ne $shown) { $shown = $now; $since = Get-Date }
+  if (((Get-Date) - $since).TotalSeconds -gt ${longestOnePage}) {
+    [Console]::Error.WriteLine("The setup stayed ${longestOnePage} s on: $shown")
+    exit 3
+  }
+  Start-Sleep -Milliseconds 300
+}`;
+  const looking = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", look], { timeoutMs: long }).then((looked) => {
+    if (looked.exitCode !== 0) started.kill();
+    return looked;
+  });
   await work(started);
   const looked = await looking;
+  if (looked.exitCode !== 0) throw new Error(`The pages of the setup have no end: exit ${looked.exitCode}, pages ${JSON.stringify(looked.stdout)}, ${looked.stderr}`);
   return { exitCode: await started.exited, pages: looked.stdout.split(/\r?\n/).filter((line) => line !== ""), stderr: looked.stderr };
 };
