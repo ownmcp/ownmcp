@@ -9,6 +9,7 @@ import { Cookies, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, Ht
 import { selfSigned } from "./certificate.ts";
 import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
+import { picturePage } from "./pictures.ts";
 import type { Ports } from "./ports.ts";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import { isHandshake, openSocket, refuse } from "./socket.ts";
@@ -52,6 +53,7 @@ export const streamChunk = 65_536;
 export const streamChunks = 128;
 const listEpoch = 1;
 
+export { pictureBodies, pictureNewKey, pictureSecret } from "./pictures.ts";
 export { fixedPorts } from "./ports.ts";
 
 export interface CsrfOptions {
@@ -293,6 +295,8 @@ document.querySelector("#note").addEventListener("input", raise("noted"));
 document.addEventListener("keydown", raise("pressed"));
 </script>`,
 );
+
+const pictured = (page: string | undefined) => (page === undefined ? failure(404, "not-found") : HttpServerResponse.html(page));
 
 const raising = (state: State, counter: Counter) => counted(state, "controls", () => Effect.map(state.raise(counter), (raised) => HttpServerResponse.jsonUnsafe({ raised }, { headers: uncached })));
 
@@ -584,6 +588,7 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOut
     HttpRouter.route("GET", "/typing/path/:text", counted(state, "typing", () => Effect.map(pathParam("text"), asked))),
     HttpRouter.route("POST", "/typing/json", counted(state, "typing", (request) => Effect.map(bodyOf(request), (body) => asked(Option.getOrUndefined(decodeTyped(body))?.text)))),
     HttpRouter.route("POST", "/typing/form", counted(state, "typing", (request) => Effect.map(bodyOf(request), (body) => asked(new URLSearchParams(body).get("q"))))),
+    HttpRouter.route("GET", "/picture/:name", counted(state, "page", () => Effect.map(pathParam("name"), (name) => pictured(picturePage(name, secondOrigin))))),
     HttpRouter.route("GET", "/controls", counted(state, "page", () => Effect.succeed(controlsPage))),
     HttpRouter.route("POST", "/controls/saved", raising(state, "saved")),
     HttpRouter.route("POST", "/controls/noted", raising(state, "noted")),
