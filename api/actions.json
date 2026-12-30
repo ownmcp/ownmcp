@@ -14421,6 +14421,10 @@
                                   ]
                                 },
                                 {
+                                  "type": "string",
+                                  "description": "A name that a newer version of OwnMCP added"
+                                },
+                                {
                                   "type": "null"
                                 }
                               ]

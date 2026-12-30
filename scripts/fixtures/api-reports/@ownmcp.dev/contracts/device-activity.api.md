@@ -425,6 +425,31 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
+    readonly action: Schema.Literal<"account label">;
+    readonly target: Schema.String;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
     readonly action: Schema.Literal<"account connect">;
     readonly target: Schema.Union<readonly [Schema.Struct<{
         readonly integration: Schema.String;
@@ -881,6 +906,31 @@ export const DeviceAttempts: Schema.Struct<{
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"account disconnect">;
+        readonly target: Schema.String;
+        readonly outcome: Schema.Union<readonly [Schema.Struct<{
+            readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
+            readonly kind: Schema.Literal<"returned">;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"failed">;
+            readonly error: Schema.String;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"unknown">;
+        }>]>;
+        readonly id: Schema.String;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"owner">;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"assistant">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
+        }>]>;
+    }>, Schema.Struct<{
+        readonly action: Schema.Literal<"account label">;
         readonly target: Schema.String;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
@@ -1391,6 +1441,31 @@ export const DeviceAttemptsShown: Schema.Struct<{
             readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
+        readonly action: Schema.Literal<"account label">;
+        readonly target: Schema.String;
+        readonly outcome: Schema.Union<readonly [Schema.Struct<{
+            readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
+            readonly kind: Schema.Literal<"returned">;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"failed">;
+            readonly error: Schema.String;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"unknown">;
+        }>]>;
+        readonly id: Schema.String;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"owner">;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"assistant">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
+        }>]>;
+    }>, Schema.Struct<{
         readonly action: Schema.Literal<"account connect">;
         readonly target: Schema.Union<readonly [Schema.Struct<{
             readonly integration: Schema.String;
@@ -1754,6 +1829,34 @@ export const GroupAttempt: Schema.Struct<{
 export const isListedAttempt: (attempt: DeviceAttempt) => attempt is ListedAttempt;
 
 // @public (undocumented)
+export const LabelAttempt: Schema.Struct<{
+    readonly action: Schema.Literal<"account label">;
+    readonly target: Schema.String;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>;
+
+// @public (undocumented)
 export const ListedAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly action: Schema.Literal<"settings set">;
     readonly target: Schema.Union<readonly [Schema.Literals<readonly ["autostart", "updates"]>, Schema.brand<Schema.String, "Unlisted">]>;
@@ -1952,6 +2055,31 @@ export const ListedAttempt: Schema.Union<readonly [Schema.Struct<{
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"account disconnect">;
+    readonly target: Schema.String;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"account label">;
     readonly target: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
