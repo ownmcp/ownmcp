@@ -25,7 +25,7 @@ import { PlatformDispatcher } from "./dispatch.ts";
 import { productToolNames } from "./product.ts";
 import { regranted } from "../test/grants.ts";
 import { connectionFor, fencedFor, principalFor } from "./policy.ts";
-import { type ActionCaller, actingAs, actionCaller, type Caller, closedGrant, desktop, owner, Principal, Profiles, stdio } from "./profiles.ts";
+import { type ActionCaller, actingAs, actionCaller, type Caller, closedGrant, desktop, freshGrant, owner, Principal, Profiles, stdio } from "./profiles.ts";
 
 type Holds<T extends true> = T;
 type Branched<C> = [C] extends [Parameters<typeof principalFor>[0]] ? true : false;
@@ -346,6 +346,48 @@ describe("the policy of a caller", () => {
         }),
     );
     expect(observed).toEqual({ inProof: true, inReply: true, log: ["proof", "message.send", "reply", "setter"], mutations: 1, outcome: { error: "OutcomeUnknown" } });
+  });
+});
+
+describe("a grant save beside a slow write", () => {
+  const [A, B] = [actingAs(defaultProfile), actingAs("other")];
+  const reading = (profile: string): Grant => ({ ...freshGrant(stdio(profile)), selection: { kind: "allAccounts", defaultLevel: "read" } });
+
+  type Beside = { readonly call: (label: string, caller: Caller) => Effect.Effect<unknown>; readonly save: (label: string, grant: Grant) => Effect.Effect<unknown> };
+
+  test.each<readonly [string, (beside: Beside) => Effect.Effect<unknown>, ReadonlyArray<string>, ReadonlyArray<string>]>([
+    ["a call of another assistant passes a save that waits for the write", ({ call, save }) => Effect.andThen(save("save for A", reading(defaultProfile)), call("call of B", B)), ["call of B: readWrite"], ["write of A: readWrite", "save for A"]],
+    ["the save for another assistant does not wait", ({ save }) => save("save for B", reading("other")), ["save for B"], ["write of A: readWrite"]],
+    ["the save for the same assistant waits, and its next call waits for the save and has the new grant", ({ call, save }) => Effect.andThen(save("save for A", reading(defaultProfile)), call("next call of A", A)), [], ["write of A: readWrite", "save for A", "next call of A: read"]],
+    ["the owner passes a save that waits for the write", ({ call, save }) => Effect.andThen(save("save for A", reading(defaultProfile)), call("call of the owner", owner)), ["call of the owner: no grant"], ["write of A: readWrite", "save for A"]],
+  ])("%s", async (_, steps, whileItRuns, afterIt) => {
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Profiles.use((profiles) => profiles.open("other", "codex-cli"));
+        for (const profile of [defaultProfile, "other"]) yield* regranted(freshGrant(stdio(profile)));
+        const log: Array<string> = [];
+        const fibers: Array<Fiber.Fiber<unknown, unknown>> = [];
+        const started = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.andThen(Effect.map(Effect.forkChild(work, { startImmediately: true }), (fiber) => void fibers.push(fiber)), settle);
+        const called = (label: string, caller: Caller, inside: Effect.Effect<void> = Effect.void) =>
+          started(
+            Effect.flatMap(fencedFor(caller), (fenced) =>
+              fenced((current) => {
+                const level = !("grant" in current) ? "no grant" : current.grant.selection.kind === "allAccounts" ? current.grant.selection.defaultLevel : "closed";
+                return Effect.andThen(inside, Effect.sync(() => void log.push(`${label}: ${level}`)));
+              }),
+            ).pipe(Effect.provide(platform())),
+          );
+        const write = held();
+        yield* called("write of A", A, write.wait);
+        yield* write.reached;
+        yield* steps({ call: called, save: (label, grant) => started(Effect.andThen(regranted(grant), Effect.sync(() => void log.push(label)))) });
+        const whileItRuns = [...log];
+        yield* write.open;
+        yield* Effect.forEach(fibers, Fiber.join);
+        return { whileItRuns, afterIt: log.slice(whileItRuns.length).sort() };
+      }),
+    );
+    expect(seen).toEqual({ whileItRuns: [...whileItRuns], afterIt: [...afterIt].sort() });
   });
 });
 
