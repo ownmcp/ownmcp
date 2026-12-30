@@ -30,8 +30,8 @@ export const toolchainProblems = (toolchain: Toolchain) => [
 
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 
-const output = (command: readonly string[]) => {
-  const ran = Bun.spawnSync([...command], { stdout: "pipe", stderr: "pipe" });
+const output = (command: readonly string[], env = process.env) => {
+  const ran = Bun.spawnSync([...command], { env, stdout: "pipe", stderr: "pipe" });
   return ran.exitCode === 0 ? ran.stdout.toString().trim() : undefined;
 };
 
@@ -65,8 +65,9 @@ export const refusalProblems = ({ exitCode, installed }: Refusal) => [
 ];
 
 export const refusalOf = (setup: string, programs: string): Refusal => {
-  const ran = Bun.spawnSync([setup, "/S"], { env: { ...process.env, __COMPAT_LAYER: "WIN8RTM" } });
-  return { exitCode: ran.exitCode, installed: existsSync(path.join(programs, "OwnMCP")) };
+  const script = "$env:__COMPAT_LAYER = 'WIN8RTM'; (Start-Process -FilePath $env:OWNMCP_SETUP -ArgumentList '/S' -Wait -PassThru).ExitCode";
+  const ended = output(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], { ...process.env, OWNMCP_SETUP: path.resolve(setup) });
+  return { exitCode: ended === undefined || ended === "" ? null : Number(ended), installed: existsSync(path.join(programs, "OwnMCP")) };
 };
 
 if (import.meta.main) {
