@@ -43,6 +43,8 @@ describe("an ownmcp link", () => {
     expect(linkPath("ownmcp://settings", noListedTools)).toBe("/settings");
     expect(linkPath("ownmcp://settings/", noListedTools)).toBe("/settings");
     expect(linkPath("ownmcp://settings/storage", noListedTools)).toBe("/settings/storage");
+    expect(linkPath("ownmcp://settings/private-network", noListedTools)).toBe("/settings/private-network");
+    expect(linkPath("ownmcp://settings/connection-details", noListedTools)).toBe("/settings/connection-details");
     expect(linkPath("ownmcp://settings/storage?x=1", noListedTools)).toBeUndefined();
     expect(linkPath("ownmcp://integration/mail", noListedTools)).toBe("/integration/mail");
     expect(linkPath("ownmcp://tool/mail/send?to=a%40b.example&body=hello", installed)).toBe("/tool/mail/send?to=a%40b.example&body=hello");

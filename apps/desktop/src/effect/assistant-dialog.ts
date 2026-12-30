@@ -71,8 +71,8 @@ export const TextBox = <Msg>(h: Html.H<Msg>, { text, ...fold }: Omit<Fold<Msg>, 
       .children(...text.split(/(?<=[/\\])/u).flatMap((part) => [part, h.wbr])),
   );
 
-export const copyLine = <Msg>(h: Html.H<Msg>, copied: boolean | null) =>
-  h.p.attr("role", "status").class(copied === false ? "text-muted-foreground text-sm leading-5" : "sr-only").children(copied === null ? null : copied ? copy.copied : copy.uncopied);
+export const copyLine = <Msg>(h: Html.H<Msg>, copied: boolean | null, extra?: string) =>
+  h.p.attr("role", "status").class(copied === false ? cn("text-muted-foreground text-sm leading-5", extra) : "sr-only").children(copied === null ? null : copied ? copy.copied : copy.uncopied);
 
 export const CopyTextButton = <Msg>(h: Html.H<Msg>, { copied, onCopy }: { readonly copied: boolean | null; readonly onCopy: NoInfer<Msg> }) =>
   Button(h, { size: "sm", onPress: onCopy }).children(Icon(h, copied === true ? CheckIcon : CopyIcon), copy.copy);
