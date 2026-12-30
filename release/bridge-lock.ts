@@ -20,7 +20,7 @@ const platforms: Readonly<Record<Target, Platform>> = {
 
 const lockfiles = ["package.json", "package-lock.json"] as const;
 
-const asNpmResolves = { packageLockOnly: true, save: true, installStrategy: "hoisted", strictPeerDeps: true, ignoreScripts: true, ignoreExtension: true, audit: false } as const;
+const asNpmResolves = { npmVersion: "12.2.3", retry: { retries: 2, factor: 10, minTimeout: 10_000, maxTimeout: 60_000 }, packageLockOnly: true, save: true, installStrategy: "hoisted", strictPeerDeps: true, ignoreScripts: true, ignoreExtension: true, audit: false } as const;
 
 const registryAlone = { allowGit: "none", allowRemote: "none", allowFile: "none", allowDirectory: "none" } as const;
 
