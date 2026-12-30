@@ -63,7 +63,7 @@ describe("a mapping that outlives its tailscale serve", () => {
   test("after Tailscale was removed says that nothing forwards to OwnMCP any more", async () => {
     const { again } = await leftBehind(false);
     const { state, next } = await (await again({ host: { ...soon, command: Effect.succeed(Option.none()) } })).show();
-    expect({ state, next }).toEqual({ state: "withdrawal_unverified", next: expect.stringContaining("If Tailscale is no longer installed, nothing forwards to OwnMCP") });
+    expect({ state, next }).toEqual({ state: "withdrawal_unverified", next: expect.stringContaining("If Tailscale is no longer installed, you can leave this as it is.") });
   });
 
   test.each([
@@ -127,7 +127,7 @@ describe("a mapping that outlives its tailscale serve", () => {
     delete state.read;
     await second.reaches("ready");
     await second.live();
-    expect({ pending: [pending.state, pending.next], still: still.state, served, after: await second.list(access) }).toEqual({ pending: ["sign_ins_pending", nextOf("sign_ins_pending")], still: "sign_ins_pending", served: 0, after: 401 });
+    expect({ pending: [pending.state, pending.next, pending.command], still: still.state, served, after: await second.list(access) }).toEqual({ pending: ["sign_ins_pending", nextOf("sign_ins_pending"), "ownmcp storage check"], still: "sign_ins_pending", served: 0, after: 401 });
   });
 });
 

@@ -575,6 +575,32 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
         readonly clientId: Schema.String;
         readonly kind: Schema.Literal<"registration">;
     }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"tailscale route">;
+    readonly target: Schema.Literal<"private_network">;
+    readonly wanted: Schema.Boolean;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["off", "off_unsaved", "unmeasured", "needs_app", "not_installed", "not_running", "signed_out", "needs_approval", "tagged", "incomplete", "https_off", "no_permission", "port_taken", "funnel_on", "starting", "ready", "stopping", "unreachable", "connection_unavailable", "sign_ins_pending", "sign_ins_unavailable", "withdrawal_unverified"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
 }>]>;
 
 // @public (undocumented)
@@ -965,6 +991,32 @@ export const DeviceAttempts: Schema.Struct<{
             readonly clientId: Schema.String;
             readonly kind: Schema.Literal<"registration">;
         }>]>;
+    }>, Schema.Struct<{
+        readonly action: Schema.Literal<"tailscale route">;
+        readonly target: Schema.Literal<"private_network">;
+        readonly wanted: Schema.Boolean;
+        readonly outcome: Schema.Union<readonly [Schema.Struct<{
+            readonly state: Schema.Literals<readonly ["off", "off_unsaved", "unmeasured", "needs_app", "not_installed", "not_running", "signed_out", "needs_approval", "tagged", "incomplete", "https_off", "no_permission", "port_taken", "funnel_on", "starting", "ready", "stopping", "unreachable", "connection_unavailable", "sign_ins_pending", "sign_ins_unavailable", "withdrawal_unverified"]>;
+            readonly kind: Schema.Literal<"returned">;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"failed">;
+            readonly error: Schema.String;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"unknown">;
+        }>]>;
+        readonly id: Schema.String;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"owner">;
+            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"assistant">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
+        }>]>;
     }>]>>;
 }>;
 
@@ -1198,6 +1250,35 @@ export const ResumeAttempt: Schema.Struct<{
     readonly target: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>;
+
+// @public (undocumented)
+export const RouteAttempt: Schema.Struct<{
+    readonly action: Schema.Literal<"tailscale route">;
+    readonly target: Schema.Literal<"private_network">;
+    readonly wanted: Schema.Boolean;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["off", "off_unsaved", "unmeasured", "needs_app", "not_installed", "not_running", "signed_out", "needs_approval", "tagged", "incomplete", "https_off", "no_permission", "port_taken", "funnel_on", "starting", "ready", "stopping", "unreachable", "connection_unavailable", "sign_ins_pending", "sign_ins_unavailable", "withdrawal_unverified"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;

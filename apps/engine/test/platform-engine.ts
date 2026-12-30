@@ -1,3 +1,4 @@
+import type { Face } from "@ownmcp/contracts/device-activity";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -262,13 +263,13 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
   return { logs, announced: announced.promise, exit, stop };
 };
 
-export const callAction = <Name extends ActionName>(target: Endpoint, name: Name, input: Input<Name>) =>
+export const callAction = <Name extends ActionName>(target: Endpoint, name: Name, input: Input<Name>, face?: Face) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const duplex = yield* connect(target);
         if (duplex === "absent") return yield* Effect.die(new Error("The daemon does not listen."));
-        const call = yield* callerOver(duplex, actions);
+        const call = yield* callerOver(duplex, actions, face);
         return yield* call(name, input);
       }),
     ),

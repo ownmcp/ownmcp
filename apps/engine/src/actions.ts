@@ -3,6 +3,7 @@ import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contrac
 import type { AttemptedBy } from "@ownmcp/contracts/device-activity";
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp/contracts/grant";
+import type { RouteShown } from "@ownmcp/contracts/tailscale";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
@@ -415,7 +416,12 @@ const handlers = {
     return store === undefined ? renewStorage(request) : recorded(renewStorage(request), endedOrFailed(() => ({ kind: "renewed" as const })), (outcome) => ({ action: "storage renew", target: store, outcome }));
   },
   "tailscale show": () => ofOwner(Effect.flatMap(RouteSwitch, ({ shown }) => shown)),
-  "tailscale route": ({ on }) => ofOwner(Effect.flatMap(RouteSwitch, ({ turn }) => turn(on))),
+  "tailscale route": ({ on }) =>
+    recorded(
+      ofOwner(Effect.flatMap(RouteSwitch, ({ turn }) => turn(on))),
+      endedOrFailed(({ state }: RouteShown) => ({ kind: "returned" as const, state })),
+      (outcome) => ({ action: "tailscale route", target: "private_network", wanted: on, outcome }),
+    ),
 } satisfies Handlers;
 
 export const layerActionsFor = (caller: ActionCaller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites).pipe(Layer.provide(Layer.succeed(Principal)(caller)));

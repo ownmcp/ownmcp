@@ -34,14 +34,16 @@ describe.skipIf(!sealable)("a switch-off that cannot be saved", () => {
       (error: unknown) => error,
     );
     const shown = await engine.show();
+    const outcomes = (await engine.attempts()).slice(0, 3).map(({ outcome }) => outcome);
     const before = savedOn(root);
     unsealed();
     const later = await engine.reaches("off");
     const unsaved = [false, "off_unsaved", nextOf("off_unsaved")];
-    expect({ told: [first, second, shown].map((each) => [each.on, each.state, each.next]), closed, on, before, later: later.on, after: savedOn(root) }).toEqual({
+    expect({ told: [first, second, shown].map((each) => [each.on, each.state, each.next]), closed, on, outcomes, before, later: later.on, after: savedOn(root) }).toEqual({
       told: [unsaved, unsaved, unsaved],
       closed: { address: "refused", listeners: [], mappings: {} },
       on: expect.objectContaining({ _tag: "NotSaved" }),
+      outcomes: [{ kind: "failed", error: "NotSaved" }, { kind: "returned", state: "off_unsaved" }, { kind: "returned", state: "off_unsaved" }],
       before: true,
       later: false,
       after: false,

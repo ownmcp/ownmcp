@@ -14272,6 +14272,201 @@
                     "outcome"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "owner"
+                              ]
+                            },
+                            "face": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "interface",
+                                    "command"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "face"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "profile": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale route"
+                      ]
+                    },
+                    "target": {
+                      "type": "string",
+                      "enum": [
+                        "private_network"
+                      ]
+                    },
+                    "wanted": {
+                      "type": "boolean"
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "returned"
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "off",
+                                "off_unsaved",
+                                "unmeasured",
+                                "needs_app",
+                                "not_installed",
+                                "not_running",
+                                "signed_out",
+                                "needs_approval",
+                                "tagged",
+                                "incomplete",
+                                "https_off",
+                                "no_permission",
+                                "port_taken",
+                                "funnel_on",
+                                "starting",
+                                "ready",
+                                "stopping",
+                                "unreachable",
+                                "connection_unavailable",
+                                "sign_ins_pending",
+                                "sign_ins_unavailable",
+                                "withdrawal_unverified"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "failed"
+                              ]
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "by",
+                    "action",
+                    "target",
+                    "wanted",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             }
@@ -15468,6 +15663,9 @@
           "next": {
             "type": "string"
           },
+          "command": {
+            "type": "string"
+          },
           "address": {
             "type": "string"
           },
@@ -15611,6 +15809,9 @@
             ]
           },
           "next": {
+            "type": "string"
+          },
+          "command": {
             "type": "string"
           },
           "address": {
