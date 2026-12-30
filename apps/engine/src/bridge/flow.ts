@@ -7,7 +7,7 @@ type Taking = Queue.Queue<Uint8Array, CallFailure | Cause.Done>;
 
 const piecesOf = (chunk: Uint8Array) => Array.from({ length: Math.ceil(chunk.length / limits.pieceBytes) }, (_, index) => chunk.subarray(index * limits.pieceBytes, (index + 1) * limits.pieceBytes));
 
-export const makeFlow = (send: (frame: FlowFrame) => void, turn: Effect.Effect<void> = Effect.void) => {
+export const makeFlow = (send: (frame: FlowFrame) => void) => {
   const giving = new Map<number, { readonly window: Semaphore.Semaphore; readonly closed: Deferred.Deferred<void> }>();
   const taking = new Map<number, Taking>();
 
@@ -15,7 +15,7 @@ export const makeFlow = (send: (frame: FlowFrame) => void, turn: Effect.Effect<v
     Effect.suspend(() => {
       const [window, closed] = [Semaphore.makeUnsafe(limits.piecesAtOnce), Deferred.makeUnsafe<void>()];
       giving.set(stream, { window, closed });
-      const piece = (bytes: Uint8Array) => window.take(1).pipe(Effect.andThen(turn), Effect.andThen(Effect.sync(() => send({ _tag: "Part", stream, bytes }))));
+      const piece = (bytes: Uint8Array) => Effect.andThen(window.take(1), Effect.sync(() => send({ _tag: "Part", stream, bytes })));
       const given = Effect.matchCause(Stream.runForEach(content, (chunk) => Effect.forEach(piecesOf(chunk), piece, { discard: true })), {
         onSuccess: () => send({ _tag: "Over", stream }),
         onFailure: (cause) => send({ _tag: "Over", stream, failure: Option.getOrElse(Cause.findErrorOption(cause), () => broken) }),
