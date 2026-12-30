@@ -3,6 +3,7 @@ import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { AccountList, AccountState, IntegrationList, RegistryShown } from "@ownmcp.dev/contracts/grant";
 import { needsPerson } from "@ownmcp.dev/contracts/need";
 import { DateTime, Schema } from "effect";
+import { firstTurn, Turn } from "$lib/turn.ts";
 import { removable } from "./account-state.ts";
 import { type Lack, lackOf, listState, onlySite } from "./integration-state.ts";
 
@@ -41,7 +42,7 @@ const Sites = IntegrationList.fields.integrations;
 
 export const Known = Schema.Struct({
   accounts: Schema.NullOr(Accounts),
-  asked: Schema.Number,
+  asked: Turn,
   sites: Schema.NullOr(Sites),
   registry: Schema.NullOr(Schema.toType(RegistryShown)),
   version: Schema.NullOr(Schema.String),
@@ -58,11 +59,11 @@ export const Known = Schema.Struct({
 
 export type Known = typeof Known.Type;
 
-export type Listed = { readonly accounts: typeof Accounts.Type; readonly asked: number; readonly attempts: ReadonlyArray<RunningConnect>; readonly sites: typeof Sites.Type | null };
+export type Listed = { readonly accounts: typeof Accounts.Type; readonly asked: Turn; readonly attempts: ReadonlyArray<RunningConnect>; readonly sites: typeof Sites.Type | null };
 
 export type FollowEnd = { readonly _tag: "Answer"; readonly answer: AccountConnectState } | { readonly _tag: "Failure"; readonly error: CatalogError };
 
-export const nothingKnown: Known = { accounts: null, asked: 0, sites: null, registry: null, version: null, checking: null, checked: null, unread: null, signIns: [], over: [], begins: 0, behind: false, screen: null, left: { opener: "", account: null } };
+export const nothingKnown: Known = { accounts: null, asked: firstTurn, sites: null, registry: null, version: null, checking: null, checked: null, unread: null, signIns: [], over: [], begins: 0, behind: false, screen: null, left: { opener: "", account: null } };
 
 export type Started = Target & { readonly began: number };
 
