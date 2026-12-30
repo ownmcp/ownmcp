@@ -664,6 +664,21 @@ const setupByHandCase = async (target: Target, setup: string) => {
   await listAs(version);
 };
 
+const engineAloneUpdateCase = async (target: Target, setup: string) => {
+  const label = "update while the engine runs without the app";
+  const engine = Bun.spawn([target.engine, "daemon"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  tracked(engine.pid);
+  await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 15_000 })).exitCode === 0, 60_000, "The engine without the app");
+  const wasRunning = running([engine]);
+  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  await row(`${label}: the old engine ends, and no old file stays`, async () =>
+    verdict(wasRunning && updated.exitCode === 0 && (await ended([engine])) && unfinished(target).length === 0, `ran before ${wasRunning}, ${shown(updated)}, engine end ${endOf(engine)}, left ${JSON.stringify(unfinished(target))}`),
+  );
+  const shells = await startedShells(target);
+  await row(`${label}: the new version answers discovery`, () => answersAgain(target));
+  for (const pid of shells) await stopPid(pid);
+};
+
 const oldFileRemovalCase = async (target: Target) => {
   const folder = path.dirname(target.shell);
   fs.copyFileSync(target.command, `${target.command}.1.old`);
@@ -699,6 +714,7 @@ const updateCase = async (target: Target, setup: string) => {
   await heldPutBackCase(target, setup);
   await loadedUpdateCase(target, setup, interrupted);
   await setupByHandCase(target, setup);
+  await engineAloneUpdateCase(target, setup);
   await oldFileRemovalCase(target);
 };
 
