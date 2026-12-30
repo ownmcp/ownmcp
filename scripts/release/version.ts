@@ -10,11 +10,11 @@ const tomlVersion = replaced(/^(version = ")[^"]+(")/mu);
 
 const crates: Edit = (text, version) =>
   text
-    .split("\n\n")
-    .map((block) => (block.includes("[[package]]") && !block.includes("\nsource = ") ? tomlVersion(block, version) : block))
-    .join("\n\n");
+    .split(/^(?=\[\[package\]\])/mu)
+    .map((block) => (block.startsWith("[[package]]") && !/^source = /mu.test(block) ? tomlVersion(block, version) : block))
+    .join("");
 
-const workspaces = replaced(/^( {4}"apps\/(?:desktop|engine)": \{\n {6}"name": "[^"]+",\n {6}"version": ")[^"]+(")/gmu);
+const workspaces = replaced(/^( {4}"apps\/(?:desktop|engine)": \{\r?\n {6}"name": "[^"]+",\r?\n {6}"version": ")[^"]+(")/gmu);
 
 export const files: Readonly<Record<string, Edit>> = {
   "apps/desktop/src-tauri/tauri.conf.json": jsonVersion,

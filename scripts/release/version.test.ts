@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { field } from "../github.ts";
@@ -14,8 +14,12 @@ const packages = (file: string): readonly unknown[] => {
   return Array.isArray(found) ? found : [];
 };
 
-test("a release has one version in every manifest and lockfile, and no other line changes", () => {
-  for (const file of Object.keys(files)) cpSync(path.join(root, file), path.join(copy, file), { recursive: true });
+test.each(["\n", "\r\n"])("a release has one version in every manifest and lockfile, and no other line changes, with lines that end in %j", (end) => {
+  const originals = Object.keys(files).map((file) => [file, readFileSync(path.join(root, file), "utf8").replace(/\r?\n/gu, end)] as const);
+  for (const [file, text] of originals) {
+    mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });
+    writeFileSync(path.join(copy, file), text);
+  }
   writeVersion(copy, "9.8.7");
 
   const json = ["apps/desktop/src-tauri/tauri.conf.json", "apps/desktop/package.json", "apps/engine/package.json"].map((file) => field(JSON.parse(readFileSync(path.join(copy, file), "utf8")), "version"));
@@ -27,9 +31,10 @@ test("a release has one version in every manifest and lockfile, and no other lin
   expect(own.map((entry) => [field(entry, "name"), field(entry, "version")])).toEqual(["ownmcp", "ownmcp-control", "ownmcp-control-generate", "ownmcp-supervisor", "ownmcp-trust", "ownmcp-launcher"].map((name) => [name, "9.8.7"]));
   expect(readFileSync(path.join(copy, "bun.lock"), "utf8").match(/"version": "9\.8\.7"/gu)).toHaveLength(2);
 
-  const changed = Object.keys(files).map((file) => {
-    const [before, after] = [root, copy].map((folder) => readFileSync(path.join(folder, file), "utf8").split("\n"));
-    return [file, after?.filter((line, index) => line !== before?.[index]).length];
+  const changed = originals.map(([file, text]) => {
+    const before = text.split("\n");
+    const after = readFileSync(path.join(copy, file), "utf8").split("\n");
+    return [file, after.filter((line, index) => line !== before[index]).length];
   });
   expect(changed.filter(([, lines]) => lines !== 1)).toEqual([
     ["apps/desktop/Cargo.lock", 5],
