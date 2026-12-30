@@ -16,8 +16,9 @@ import { scratch } from "../../test/harness.ts";
 import { fileCredentials, keyFile, markerIn, servicesAt } from "../../test/mirror-start.ts";
 import { settled } from "../../test/bridge/worker.ts";
 import { integration, scriptedLease } from "../../test/platform-engine.ts";
-import { connect, type Engine, engineAt, markerBody, type Seams } from "../../test/saved-accounts.ts";
+import { connect, type Engine, engineAt, inFenceFile, markerBody, type Seams } from "../../test/saved-accounts.ts";
 import { browserClass, captureClass } from "../account-erasers.ts";
+import { stores } from "../daemon.ts";
 import { AccountLease } from "../dispatch.ts";
 import { mirrorLayout } from "../mirror-layout.ts";
 import { savedKeeper } from "./session-store.ts";
@@ -122,6 +123,34 @@ describe("the deletion of the sign-in of an account of a bridge", () => {
     });
   }, 30_000);
 
+  test("is held while a reader still sees it", async () => {
+    const { root, engine, account } = await disconnected("session-read");
+    const answer = await inFile(root, account, (sql) =>
+      Effect.gen(function* () {
+        yield* sql`BEGIN`;
+        yield* sql`SELECT count(*) FROM bridge_session`;
+        const during = yield* Effect.promise(() => engine.erase(account, [browserClass]));
+        yield* sql`COMMIT`;
+        return during;
+      }),
+    );
+    const isGone = await until(async () => (await rowsIn(root, account)) === 0);
+    expect({ answer, isGone }).toMatchObject({ answer: { classes: [{ name: "browser", result: "held", cause: "inUse" }, { name: "mirror", result: "retained" }] }, isGone: true });
+  }, 60_000);
+
+  test("takes the one in a replaced store with it", async () => {
+    const root = scratch("session-replaced-store");
+    const saved = await savedAt(root);
+    onTestFinished(saved.close);
+    const replaced = "invented-replaced";
+    await Effect.runPromise(stores.created.mirror(replaced, generation)(mirrorLayout(root).fileOf(replaced, generation)).pipe(Effect.provide(servicesAt(root))));
+    await signedIn(root, replaced);
+    inFenceFile(root, `INSERT INTO removal (folder, account, store, generation) VALUES ('invented-folder', 'a', '${replaced}', '${generation}')`);
+    const { erase } = await saved.deletions();
+    await saved.run(erase("a", [browserClass]));
+    expect(await rowsIn(root, replaced)).toBe(0);
+  }, 30_000);
+
   test("that a kill cut short is done at the next start", async () => {
     const root = scratch("session-erase-kill");
     const first = await savedAt(root);
@@ -184,6 +213,23 @@ describe("a disconnect of an account of a bridge", () => {
     );
     expect(seen).toEqual({ before: { rows: 3, open: 1 }, left: 0, starts: 1, isClosed: true, requests: 0, rows: [0, 3], states: ["Disconnected", "Active"], message: markerBody(a) });
   }, 60_000);
+
+  test("whose deletion cannot be written down fails, and deletes the session within the same run", async () => {
+    const root = scratch("session-unwritten");
+    let isFull = false;
+    const executed = (file: string, statement: string) => {
+      if (!isFull || file !== mirrorLayout(root).fence || !statement.includes("INSERT INTO erasure")) return;
+      isFull = false;
+      throw new Error("The disk is full.");
+    };
+    const engine = await started(root, {}, { fixture: { executed } });
+    const account = await connect(root, engine, "alice");
+    await signedIn(root, account);
+    isFull = true;
+    const answer = await engine.run(Effect.match(engine.turns.disconnect(account), { onSuccess: () => "disconnected", onFailure: ({ _tag }) => _tag }));
+    const isGone = await until(async () => (await rowsIn(root, account)) === 0);
+    expect({ answer, isGone, state: await stateIn(engine, account) }).toEqual({ answer: "StoreLocked", isGone: true, state: "Disconnected" });
+  }, 30_000);
 
   test("deletes also what its worker saved last", async () => {
     const root = scratch("session-last-save");
