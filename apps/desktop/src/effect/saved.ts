@@ -10,6 +10,7 @@ export const SavedView = Schema.Struct({
   apps: Schema.Record(Schema.String, Schema.Boolean),
   width: Schema.optional(Schema.Number),
   intents: Schema.Array(Intent),
+  seen: Schema.optional(Schema.Array(Schema.String)),
 });
 
 export type SavedView = typeof SavedView.Type;

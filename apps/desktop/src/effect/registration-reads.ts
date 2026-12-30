@@ -4,6 +4,7 @@ import { Effect, Fiber, Result, Schema } from "effect";
 import { Command } from "effect/ui";
 import { engine } from "$lib/shell.ts";
 import { missingRegistration } from "./catalog.ts";
+import { nextRead, noteListed, noteOpened } from "./registration-seen.ts";
 
 export const Unread = Schema.Struct({ unread: RegistrationsUnread });
 
@@ -13,9 +14,14 @@ export type RegistrationRead = typeof RegistrationRead.Type;
 
 type Registrations = typeof Unread.Type | { readonly registrations: ReadonlyArray<ClientRegistration> };
 
-export const readRegistrations = Effect.scoped(
+const listRegistrations = Effect.scoped(
   Effect.flatMap(engine, (client) => Effect.map(client["client list"]({}), ({ registrations, registrationsUnread = "unknown" }): Registrations => (registrations === undefined ? { unread: registrationsUnread } : { registrations }))),
 );
+
+export const readRegistrations = Effect.suspend(() => {
+  const read = nextRead();
+  return Effect.tap(listRegistrations, (answer) => ("unread" in answer ? Effect.void : noteListed(answer.registrations.map(({ clientId }) => clientId), read)));
+});
 
 const unknown: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "OwnMCP holds no access for this assistant." }], paths: ["/registration"] };
 
@@ -25,6 +31,9 @@ export const readRegistration = (clientId: string) =>
     const registration = read.registrations.find((held) => held.clientId === clientId);
     return registration === undefined ? Effect.fail(unknown) : Effect.succeed({ registration });
   });
+
+export const openRegistration = (clientId: string) =>
+  Effect.flatMap(readRegistration(clientId), (read) => Effect.map("unread" in read ? Effect.succeed(false) : noteOpened(clientId), (isNew) => ({ read, isNew })));
 
 export const Removal = Schema.Struct({ removed: Schema.Array(Schema.String), kept: Schema.Array(Schema.String), error: Schema.NullOr(CatalogError) });
 

@@ -204,6 +204,71 @@ test("an assistant has the name and the logo of its program, and one that is gon
   expect(logos[2]).toBe(logos[3]);
 });
 
+const remote = { issuer: "https://macbook-pro.tail7f3k.ts.net", clientId: "claude".padEnd(22, "0") };
+
+const register = (page: Page, name: string, unread: MockedShell["registrationsUnread"] = null) =>
+  page.evaluate(
+    ({ remote, name, unread }) => {
+      window.ownmcpShell.registrations = [{ ...remote, name, registeredAt: "2026-12-03T18:12:00.000Z", signedInAt: "2026-12-03T18:12:00.000Z", desktopControl: false }];
+      window.ownmcpShell.registrationsUnread = unread;
+    },
+    { remote, name, unread },
+  );
+
+const arrival = { id: "d-1", at: at(14, 31), by: { kind: "registration", ...remote }, action: "first sign-in", target: { clientId: remote.clientId, name: "Claude Code (ownmcp)" }, outcome: { kind: "signed_in" } } as const;
+
+const overNetwork = { writes: [write("w-2", at(14, 33), "committed", { by: { entry: "tailscale", ...remote } }), write("w-1", at(18, 12, 1), "committed", { by: { entry: "tailscale", ...remote, clientId: "gone".padEnd(22, "0") } })], device: [arrival] };
+
+test("an assistant on the private network stands under its quoted name with its first sign-in, and one that is gone under none", async ({ page }) => {
+  await open(page, overNetwork);
+  await register(page, "Claude Code (ownmcp)");
+  await reread(page);
+  await expect(headings(page)).toHaveText(["“Claude Code (ownmcp)”, today", "An assistant, yesterday"]);
+  await expect(headings(page).locator("bdi")).toHaveText(["Claude Code (ownmcp)"]);
+  await expect(rows(page)).toHaveText([/Used “Send message” on LinkedIn$/u, /Signed in over the private network$/u, /Used “Send message” on LinkedIn$/u]);
+  const logos = await headings(page).locator("[data-slot=integration-logo]").evaluateAll((held) => held.map((logo) => getComputedStyle(logo).getPropertyValue("--logo")));
+  expect(new Set(logos).size).toBe(1);
+  await details(page, "Signed in over the private network").press("Enter");
+  await expect(rows(page).nth(1).locator("dl")).toHaveText("Actionfirst sign-inResultDone");
+});
+
+test("an assistant on the private network has no name while the names were never read", async ({ page }) => {
+  await open(page, {});
+  await register(page, "Claude Code (ownmcp)", "locked");
+  await change(page, { ...overNetwork, device: [arrival, { id: "d-2", at: at(14, 0), by: { kind: "owner", face: "interface" }, action: "client grant", target: { entry: "tailscale", ...remote }, outcome: { kind: "saved" } }] });
+  await reread(page);
+  await expect(headings(page)).toHaveText(["An assistant, today", "You, today", "An assistant, yesterday"]);
+  await expect(rows(page).nth(2)).toHaveText(/Changed what an assistant can use$/u);
+  await register(page, "Claude Code (ownmcp)");
+  await reread(page);
+  await expect(headings(page).first()).toHaveText("“Claude Code (ownmcp)”, today");
+  await expect(rows(page).nth(2).locator("bdi")).toHaveText("Claude Code (ownmcp)");
+  await expect(details(page, "Changed what “Claude Code (ownmcp)” can use")).toBeVisible();
+});
+
+test("a removed assistant keeps its name in the entry of its removal", async ({ page }) => {
+  const removal = (id: string, time: string, target: { readonly clientId: string; readonly name?: string }) => ({ id, at: time, by: { kind: "owner", face: "interface" }, action: "client remove", target, outcome: { kind: "removed" } }) as const;
+  await open(page, { device: [removal("d-2", at(11, 12), { clientId: remote.clientId, name: "Codex" }), removal("d-1", at(11, 5), { clientId: remote.clientId })] });
+  await expect(rows(page)).toHaveText([/Removed “Codex”$/u, /Removed an assistant$/u]);
+  await expect(rows(page).locator("bdi")).toHaveText(["Codex"]);
+});
+
+test("a long name leaves the day of its heading in the window, on one line", async ({ page }) => {
+  await open(page, overNetwork);
+  await register(page, "Research helper with a very long name ".repeat(8).trim());
+  await reread(page);
+  const heading = headings(page).first();
+  for (const width of [1120, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    await settle(page);
+    const day = heading.getByText(", today", { exact: true });
+    await expect(day).toBeInViewport({ ratio: 1 });
+    expect(await day.evaluate((shown) => shown.scrollWidth - shown.clientWidth)).toBe(0);
+    expect((await heading.boundingBox())?.height).toBeLessThanOrEqual(20);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  }
+});
+
 test("today turns into yesterday at midnight on the open page", async ({ page }) => {
   await open(page, { writes: [write("w-1", at(14, 12))] });
   await expect(headings(page)).toHaveText(["Claude, today"]);
@@ -249,10 +314,12 @@ test("only the current value of a connected account has the button", async ({ pa
 for (const [what, by, more, said] of [
   ["a new value", { kind: "assistant", profile: "claude" }, { values: { before: 6, after: 15 } }, "Claude changed this limit to 15 a day"],
   ["the same restore", { kind: "assistant", profile: "claude" }, { action: "restore", reverses: "c-1", values: { before: 6, after: 10 } }, "Claude changed this limit to 10 a day"],
+  ["a new value of an assistant on the private network", { kind: "registration", ...remote }, { values: { before: 6, after: 15 } }, "“Claude Code (ownmcp)” changed this limit to 15 a day"],
   ["a new value of an assistant that is gone", { kind: "assistant", profile: "k3v9x2" }, { values: { before: 6, after: 15 } }, "An assistant that is no longer on this device changed this limit to 15 a day"],
 ] as const)
   test(`${what} came first, so nothing changes, and the entry says who did it`, async ({ page }) => {
     await open(page, { changes: { alex: [lowered] } });
+    await register(page, "Claude Code (ownmcp)");
     const button = restoreOf(page, "Changed the LinkedIn limit for Messages from 10 to 6 a day");
     await expect(button).toBeVisible();
     await change(page, { changes: { alex: [{ ...limitChange("c-2", at(14, 30), 6, 15), by, ...more }, { ...lowered, isHead: false }] } });
