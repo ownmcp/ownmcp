@@ -2594,8 +2594,8 @@ describe("a Chrome that stands still", () => {
 
   const standing = async <A>(pids: ReadonlyArray<number>, use: () => Promise<A>) => {
     if (pids.length === 0) throw new Error("No process was found to stop.");
-    for (const pid of pids) suspend(pid);
     try {
+      for (const pid of pids) suspend(pid);
       return await use();
     } finally {
       goesOn(pids);
@@ -2644,7 +2644,9 @@ describe("a Chrome that stands still", () => {
             try {
               suspend(pid);
               held.push(pid);
-            } catch {}
+            } catch (error) {
+              if (alive(pid)) throw error;
+            }
           }
         }),
         chrome.call(method, params, ...rest),
@@ -2846,7 +2848,8 @@ describe("a Chrome that stands still", () => {
         for (const page of (await processesOf(pid)).pages) {
           try {
             suspend(page);
-          } catch {
+          } catch (error) {
+            if (alive(page)) throw error;
             continue;
           }
           if (!(await answers(made[1]))) return page;
