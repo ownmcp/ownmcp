@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { type ClassResult, DataClass, type HeldCause } from "@ownmcp/contracts/account-data";
+import type { ClassResult, HeldCause } from "@ownmcp/contracts/account-data";
 import type { AccountState } from "@ownmcp/contracts/grant";
 import { account, closeSlowly, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
@@ -9,7 +9,7 @@ const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "link
 
 const sam = (state: AccountState) => account("linkedin-2", "sam-lee", "linkedin", state);
 
-const request = { account: "linkedin-1", classes: [...DataClass.literals] };
+const request = { account: "linkedin-1", files: "keep" };
 
 const gone = "This account is no longer on this device";
 const retried = "OwnMCP also tries again by itself every 30 seconds.";
@@ -293,6 +293,7 @@ for (const key of ["Enter", "Space"]) {
   ] as const) {
     test(`a second ${key} on Delete data while its dialog closes sends nothing after ${name}`, async ({ page }) => {
       const { confirm, again } = await ask(page, "disconnected");
+      await expect(confirm).toBeEnabled();
       await settle(page);
       await set(page, { deletion: answer });
       await closeSlowly(page);
@@ -309,7 +310,7 @@ for (const key of ["Enter", "Space"]) {
 test.describe("one click", () => {
   test("removes the account, deletes both parts of its data and ends with the account gone", async ({ page }) => {
     const { confirm, badge, use, data, gone, more } = await ask(page, "active");
-    await set(page, { holding: ["account disconnect", "account delete-data"] });
+    await set(page, { holding: ["account disconnect", "account delete"] });
     await confirm.click();
     await expect(badge).toHaveText("Removing");
     await expect(use).toBeFocused();
@@ -335,7 +336,7 @@ test.describe("one click", () => {
   ] as const) {
     test(`on a disconnected account ${name}, while it deletes and once it answered`, async ({ page }) => {
       const { more, entry, confirm, data, use } = await open(page, "disconnected");
-      await set(page, { recorded, holding: ["account delete-data"], deletion: { state: "deleting", classes: [part("browser"), part("mirror", "locked"), { name: "capture", result: "erased" }] } });
+      await set(page, { recorded, holding: ["account delete"], deletion: { state: "deleting", classes: [part("browser"), part("mirror", "locked"), { name: "capture", result: "erased" }] } });
       await more.click();
       await entry.click();
       await confirm.click();
@@ -356,7 +357,7 @@ test.describe("one click", () => {
     test(`on a new try after a restart shows ${name}`, async ({ page }) => {
       await page.goto("/accounts/linkedin-1");
       await enroll(page, [alex("deleting")]);
-      await set(page, { recorded, holding: ["account delete-data"] });
+      await set(page, { recorded, holding: ["account delete"] });
       await running(page);
       const { again, data } = view(page);
       await expect(again).toBeVisible();
@@ -373,7 +374,7 @@ test.describe("one click", () => {
   test("on a new try shows recordings while nobody can tell yet whether the account has some", async ({ page }) => {
     await page.goto("/accounts/linkedin-1");
     await enroll(page, [alex("deleting")]);
-    await set(page, { holding: ["capture delete", "account delete-data"] });
+    await set(page, { holding: ["capture delete", "account delete"] });
     await running(page);
     const { again, data } = view(page);
     await expect.poll(() => heldReplies(page)).toBe(1);
@@ -404,6 +405,7 @@ test.describe("one click", () => {
 
   test("that arrives twice before the page draws again deletes once", async ({ page }) => {
     const { confirm, gone } = await ask(page, "active");
+    await expect(confirm).toBeEnabled();
     await confirm.evaluate((element: HTMLButtonElement) => [element.click(), element.click()]);
     await expect(gone).toBeVisible();
     expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request] });
@@ -450,7 +452,7 @@ test.describe("the limits, the active times and the hint", () => {
     await more.click();
     await entry.click();
     await holds(page, "locked");
-    await set(page, { holding: ["account disconnect", "account delete-data"] });
+    await set(page, { holding: ["account disconnect", "account delete"] });
     await page.evaluate(() => {
       new MutationObserver(() => {
         const word = document.querySelector("[data-location] [data-slot=badge]")?.textContent;
@@ -542,7 +544,7 @@ test.describe("data that is still there", () => {
     await holds(page, "locked");
     await confirm.click();
     await expect(again).toBeVisible();
-    await set(page, { holding: ["account delete-data"] });
+    await set(page, { holding: ["account delete"] });
     await again.dblclick();
     await expect(data).toHaveText("Data on this deviceSaved messages and profilesDeletingSign-in and browserDeleted");
     await expect(use).toBeFocused();
