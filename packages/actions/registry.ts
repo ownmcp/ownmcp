@@ -50,6 +50,10 @@ type Reported = (result: unknown, request: unknown) => string | undefined;
 
 const ActionReport = Context.Reference<Reported>("ownmcp/actions/ActionReport", { defaultValue: () => () => undefined });
 
+export type Exits<Result> = { readonly reply: (result: Result) => number; readonly failure: number };
+
+const ActionExits = Context.Reference<Exits<unknown> | undefined>("ownmcp/actions/ActionExits", { defaultValue: () => undefined });
+
 type Word<Text extends string> = Text extends "" | `${string} ${string}` ? never : Text;
 
 export type ActionNameForm<Name extends string> = Name extends "schema"
@@ -77,6 +81,7 @@ export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top
   readonly cli?: false;
   readonly revisionRead?: SettingsRead;
   readonly report?: (result: Success["Type"], request: Payload["Type"]) => string;
+  readonly exits?: Exits<Success["Type"]>;
 };
 
 const strict = { onExcessProperty: "error" } as const;
@@ -87,9 +92,14 @@ const reporting = <Payload extends Schema.Top, Success extends Schema.Top>(paylo
   return (result, request) => (isResult(result) && isRequest(request) ? report(result, request) : undefined);
 };
 
+const exiting = <Success extends Schema.Top>(success: Success, { reply, failure }: Exits<Success["Type"]>): Exits<unknown> => {
+  const isResult = Schema.is(success);
+  return { reply: (result) => (isResult(result) ? reply(result) : failure), failure };
+};
+
 export const action = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top & { readonly Type: CatalogError }>(
   name: Name & ActionNameForm<Name>,
-  { description, effect, audience, mcp, payload, success, error, journaled, envelope, cli, revisionRead, report }: ActionOptions<Payload, Success, Error>,
+  { description, effect, audience, mcp, payload, success, error, journaled, envelope, cli, revisionRead, report, exits }: ActionOptions<Payload, Success, Error>,
 ) =>
   Rpc.make(name, { payload, success, error })
     .annotate(OpenRpc.Description, description)
@@ -102,9 +112,12 @@ export const action = <const Name extends string, Payload extends Schema.Top, Su
     .annotate(CommandPath, name.split(" "))
     .annotate(RevisionRead, revisionRead)
     .annotate(ActionReport, report === undefined ? () => undefined : reporting(payload, success, report))
+    .annotate(ActionExits, exits === undefined ? undefined : exiting(success, exits))
     .annotate(Rpc.ParseOptions, strict);
 
 export const reportOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionReport);
+
+export const exitsOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionExits);
 
 export const revisionReadOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, RevisionRead);
 
@@ -397,6 +410,8 @@ export const accountDisconnect = action("account disconnect", {
   error: CatalogError,
 });
 
+const connectExits: { readonly [S in AccountConnectState["state"]]: number } = { connected: 0, cancelled: 5, waiting: 6, opening: 7, checking: 7 };
+
 export const accountConnect = action("account connect", {
   description:
     "Connects an account of one site, or repairs the sign-in of one account, through a sign-in window at the device. The form start, or no form, takes integration and an optional label of 1 to 60 characters for a new account, or account for a repair, and returns the attempt. While an attempt for the same site or account runs, start returns that attempt. The forms follow, present and cancel take attempt. follow returns the state: opening, waiting until the window closes, checking, connected or cancelled. finish automatic means the window closes by itself after the sign-in, close_window that the person has to close it. With the state that the caller knows, opening, waiting or checking, it waits up to 25 seconds until state, finish or cooldown is another one. cooldown is a wait that the site asked for: if the window closes before until, the attempt fails with Cooldown. During a wait, start fails with Cooldown. connected names the account that signed in: after a start that returned a running attempt, this can be another account than the one asked for. A failed attempt answers with its error. present brings the window to the front. cancel ends the attempt. A result can be read for 10 minutes after the end. An assistant has the forms start and follow, and the person signs in in the window on this device. After a closed window, a cancel or a failed sign-in, start opens no new window for an assistant for 10 minutes and returns that result again. connected leaves out an account that the user has not allowed for the assistant. If a site already has a connected account that the user has not allowed for the assistant, start is refused.",
@@ -406,6 +421,7 @@ export const accountConnect = action("account connect", {
   payload: AccountConnectRequest,
   success: AccountConnectState,
   error: CatalogError,
+  exits: { reply: ({ state }) => connectExits[state], failure: 1 },
 });
 
 export const accountDeleteData = action("account delete-data", {
