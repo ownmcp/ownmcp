@@ -22,7 +22,7 @@ export type AccountTurns = {
   readonly busy: (account: string) => boolean;
 };
 
-export type Ends = { readonly rest: (account: string) => Effect.Effect<void>; readonly retire: (account: string) => Effect.Effect<void>; readonly fork: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<Fiber.Fiber<A, E>> };
+export type Ends = { readonly rest: (account: string) => Effect.Effect<void>; readonly retire: (account: string) => Effect.Effect<void, CatalogError>; readonly fork: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<Fiber.Fiber<A, E>> };
 
 const leaveWithin = Duration.seconds(5);
 
@@ -74,12 +74,10 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
     disconnect: (account, permitted = Effect.void) =>
       Effect.suspend(() => {
         const turn = turnOf(account);
-        const leaving = Effect.andThen(
-          Effect.andThen(Effect.timeoutOption(turn.quiet.await, leaveWithin), retire(account)),
-          Effect.sync(() => {
-            turn.closed = false;
-          }),
-        );
+        const reopened = Effect.sync(() => {
+          turn.closed = false;
+        });
+        const leaving = Effect.andThen(Effect.timeoutOption(turn.quiet.await, leaveWithin), retire(account)).pipe(Effect.tapError(() => reopened), Effect.andThen(reopened));
         const work = Effect.tap(Effect.uninterruptible(marked(account, turn, "Disconnect")), (step) => (step._tag === "Moved" || step._tag === "Unchanged" ? leaving : Effect.void));
         return Effect.flatMap(fork(turn.changing.withPermit(Effect.andThen(permitted, work))), Fiber.join);
       }),
