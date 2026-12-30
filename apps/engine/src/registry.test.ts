@@ -190,7 +190,7 @@ describe("a bridge", () => {
         });
       return { ...(await start({ bridges, follow, ...options })), stopped, ended, announced };
     };
-    const stored = () => JSON.parse(readFileSync(recipeFileIn(root), "utf8")).bridges;
+    const stored = () => JSON.parse(readFileSync(recipeFileIn(root), "utf8")).withdrawn;
     return { root, registry, started, stored };
   };
 
@@ -212,10 +212,10 @@ describe("a bridge", () => {
     registry.publish([], [withdrawal("1.2.0", "1.2.0", "whatsapp")]);
     await engine.refresh();
     await engine.refresh();
-    const rows = await until(async () => JSON.stringify(stored() ?? []).includes("true")) && stored();
+    await until(async () => stored() !== undefined);
     await engine.stop();
     const alone = await started({ shell: absentShell });
-    expect({ ended: engine.ended, rows, alone: alone.stopped() }).toEqual({ ended: [{ bridges: ["whatsapp"], stopped: ["whatsapp"] }], rows: [{ ...whatsapp, withdrawn: true }, { ...line, withdrawn: false }], alone: ["whatsapp"] });
+    expect({ ended: engine.ended, alone: alone.stopped() }).toEqual({ ended: [{ bridges: ["whatsapp"], stopped: ["whatsapp"] }], alone: ["whatsapp"] });
   });
 
   test("runs again when the next list leaves the entry out, also after a restart, and keeps its stop while a check fails", async () => {
@@ -225,26 +225,31 @@ describe("a bridge", () => {
     await engine.refresh();
     registry.damage([]);
     await engine.refresh();
-    const failed = engine.stopped();
+    const failed = { stopped: engine.stopped(), stored: stored().length };
     registry.publish([]);
     await engine.refresh();
     const back = engine.stopped();
     const heard = await until(async () => engine.announced.at(-1)?.length === 0 && engine.announced.some((ids) => ids.length > 0));
-    await until(async () => !JSON.stringify(stored()).includes("true"));
+    await until(async () => stored().length === 0);
     await engine.stop();
     const alone = await started({ shell: absentShell });
-    expect({ failed, back, heard, alone: alone.stopped() }).toEqual({ failed: ["whatsapp"], back: [], heard: true, alone: [] });
+    expect({ failed, back, heard, alone: alone.stopped() }).toEqual({ failed: { stopped: ["whatsapp"], stored: 1 }, back: [], heard: true, alone: [] });
   });
 
-  test("runs in a newer version of the app that the stored stop does not name", async () => {
-    const { registry, started, stored } = deviceWithBridges("bridge-newer");
-    registry.publish([], [withdrawal("1.2.0", "1.2.0", "whatsapp")]);
+  test.each([
+    ["a newer version that is withdrawn too", { id: "whatsapp", version: "1.3.0" }, ["whatsapp"]],
+    ["an older version that is withdrawn too", { id: "whatsapp", version: "1.1.0" }, ["whatsapp"]],
+    ["a newer version that is not withdrawn", { id: "whatsapp", version: "1.4.0" }, []],
+    ["a withdrawn bridge that the former app did not have", { id: "signal", version: "2.0.0" }, ["signal"]],
+  ])("follows the known withdrawals after a change of the app without a network: %s", async (_, { id, version: next }, stopped) => {
+    const { registry, started, stored } = deviceWithBridges("bridge-app");
+    registry.publish([], [withdrawal("1.1.0", "1.3.0", "whatsapp"), withdrawal("2.0.0", "2.0.0", "signal")]);
     const engine = await started();
     await engine.refresh();
-    await until(async () => JSON.stringify(stored() ?? []).includes("true"));
+    await until(async () => stored() !== undefined);
     await engine.stop();
-    const alone = await started({ shell: absentShell }, [{ ...whatsapp, version: RecipeVersion.make("1.2.1") }]);
-    expect(alone.stopped()).toEqual([]);
+    const alone = await started({ shell: absentShell }, [{ id, version: RecipeVersion.make(next) }]);
+    expect(alone.stopped()).toEqual(stopped);
   });
 
   test("stops at once although the disk refuses the change", async () => {
