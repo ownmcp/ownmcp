@@ -392,14 +392,14 @@ test.describe("a folder that cannot be reached", () => {
     await expect(body).toContainText(`1 saved file${folder}Try again`);
     await button("Delete without the file").click();
     await expect(dialog).toHaveAccessibleName("Delete this account without its file?");
-    await expect(body).toHaveText(`1 saved file stays${folder}OwnMCP no longer knows it after this. Only you can delete it then.`);
+    await expect(body).toHaveText(`OwnMCP will not delete 1 saved file${folder}OwnMCP no longer knows it after this. If it still exists, only you can delete it.`);
   });
 
   test("with files of the person alone gives no number", async ({ page }) => {
     const { body, button } = await press(page, { ...none, others: "some" }, { ...folderHeld, files: 0, bytes: 0 });
     await expect(body).toContainText(`Folder of this account${folder}Try again`);
     await button("Delete without the files").click();
-    await expect(body).toContainText(`Files in this folder stay${folder}`);
+    await expect(body).toContainText(`OwnMCP will not delete files in this folder${folder}`);
   });
 
   test("names under Deleted only what the engine reports as deleted", async ({ page }) => {
@@ -495,7 +495,7 @@ test.describe("a file that cannot be deleted", () => {
     await expect(dialog).toHaveAccessibleName("3 files are not deleted yet");
     await expect(body).toHaveText(`${name}and 2 more, 7 MBOpen folderYour device did not let OwnMCP delete them.Quit programs that may use them, then try again.DeletedThe other 211 files, saved messages and profiles, and the sign-in.`);
     await button("Delete without the files").click();
-    await expect(body).toContainText(`3 saved files stay${folder}`);
+    await expect(body).toContainText(`3 saved files stay${folder}OwnMCP no longer knows them after this. Only you can delete them then.`);
   });
 
   for (const [count, box, title, rest, stays] of [
@@ -550,7 +550,7 @@ test.describe("the way out", () => {
     await settle(page);
     await button("Delete without the files").dblclick();
     await expect(dialog).toHaveAccessibleName("Delete this account without its files?");
-    await expect(body).toHaveText(`214 saved files stay${folder}OwnMCP no longer knows them after this. Only you can delete them then.`);
+    await expect(body).toHaveText(`OwnMCP will not delete 214 saved files${folder}OwnMCP no longer knows them after this. If they still exist, only you can delete them.`);
     await expect(dialog).toBeFocused();
     await page.keyboard.press("Enter");
     await settle(page);
