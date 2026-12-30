@@ -7,7 +7,7 @@ import { Schema } from "effect";
 import ts from "typescript";
 import { replacedByBun } from "../apps/engine/src/bridge/replaced.ts";
 
-export const knownKinds = ["import() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function"] as const;
+export const knownKinds = ["import() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "node:vm"] as const;
 type KnownKind = (typeof knownKinds)[number];
 
 export const KnownPlace = Schema.Struct({ file: Schema.NonEmptyString, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), kind: Schema.Literals(knownKinds), places: Schema.Int.check(Schema.isGreaterThan(0)) });
@@ -27,16 +27,27 @@ const syntaxErrors = (file: string, text: string) => ts.transpileModule(text, { 
 
 const isKey = (node: ts.Identifier) => (ts.isPropertyAssignment(node.parent) || ts.isMethodDeclaration(node.parent) || ts.isPropertyDeclaration(node.parent)) && node.parent.name === node;
 
-const textOf = (node: ts.Node | undefined): string | undefined => {
-  if (node === undefined) return undefined;
-  if (ts.isParenthesizedExpression(node)) return textOf(node.expression);
-  if (ts.isIdentifier(node)) return node.text;
+const isTypeCheck = (node: ts.Identifier) =>
+  (ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && node.parent.right === node) || (ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && node.parent.name.text === "prototype");
+
+const memberOf = (node: ts.Node): string | undefined => {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
   return ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
 };
 
-const calledFunction = (callee: ts.Expression) =>
-  textOf(callee) === "Function" || (ts.isPropertyAccessExpression(callee) && ["apply", "bind", "call"].includes(callee.name.text) && textOf(callee.expression) === "Function");
+const nameIn = (node: ts.Node): string | undefined => {
+  if (!ts.isIdentifier(node)) return ts.isElementAccessExpression(node) ? memberOf(node) : undefined;
+  return isKey(node) || (node.text === "Function" && isTypeCheck(node)) ? undefined : node.text;
+};
+
+const dangerous = ["Worker", "eval", "Function"] as const;
+
+const dangerIn = (node: ts.Node): KnownKind | undefined => {
+  if (ts.isStringLiteralLike(node)) return ["vm", "node:vm"].includes(node.text) ? "node:vm" : undefined;
+  if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && memberOf(node.expression) === "constructor") return "Function";
+  const name = nameIn(node);
+  return dangerous.find((word) => word === name);
+};
 
 const read = (file: string, text: string): Read => {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -53,9 +64,8 @@ const read = (file: string, text: string): Read => {
     if (ts.isImportDeclaration(node)) imported(node, node.moduleSpecifier);
     else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) imported(node, node.moduleSpecifier);
     else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) imported(node, node.arguments[0]);
-    else if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && calledFunction(node.expression)) places.push({ kind: "Function", line: lineOf(node) });
-    else if (ts.isNewExpression(node) && textOf(node.expression) === "Worker") places.push({ kind: "Worker", line: lineOf(node) });
-    if ((ts.isIdentifier(node) && node.text === "eval" && !isKey(node)) || (ts.isElementAccessExpression(node) && textOf(node) === "eval")) places.push({ kind: "eval", line: lineOf(node) });
+    const danger = dangerIn(node);
+    if (danger !== undefined) places.push({ kind: danger, line: lineOf(node) });
     ts.forEachChild(node, visit);
   };
   visit(source);
