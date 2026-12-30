@@ -3,7 +3,7 @@ import { catalog, CatalogError, type Detail, invalidInputFor, pointerOf, reasons
 import { Console, Context, Effect, FileSystem, Option, Result, Runtime, Schema, Stdio, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { OpenRpc, type RpcGroup } from "effect/rpc";
-import { CommandPath, type Declared, entriesOf, isEnvelope, isJournaledAction, reportOf, revisionReadOf } from "./registry.ts";
+import { CommandPath, type Declared, entriesOf, exitsOf, isEnvelope, isJournaledAction, reportOf, revisionReadOf } from "./registry.ts";
 
 export type Call<E, R> = (name: string, input: unknown, controls: Controls) => Effect.Effect<unknown, CatalogError | E, R>;
 
@@ -11,6 +11,13 @@ export class ActionFailed extends Schema.TaggedError<ActionFailed>()("ActionFail
   override readonly [Runtime.errorReported] = false;
   override get [Runtime.errorExitCode]() {
     return this.error._tag === "DesktopAppNotRunning" ? 3 : 1;
+  }
+}
+
+class ActionExit extends Schema.TaggedError<ActionExit>()("ActionExit", { code: Schema.Int }) {
+  override readonly [Runtime.errorReported] = false;
+  override get [Runtime.errorExitCode]() {
+    return this.code;
   }
 }
 
@@ -134,6 +141,7 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
   const enveloped = isEnvelope(rpc);
   const fields = scalarFields(rpc).filter(({ name }) => !enveloped || name !== "intentId");
   const reported = reportOf(rpc);
+  const exits = exitsOf(rpc);
   const decodeInput = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema), strict);
   const encodeOutput = Schema.encodeEffect(Schema.toCodecJson(rpc.successSchema));
   const jsonFlag = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the result as one line of JSON."));
@@ -160,11 +168,14 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
       const encoded = yield* encodeOutput(result).pipe(Effect.mapError(() => new ActionFailed({ error: { _tag: "OutcomeUnknown" } })));
       const report = reported(result, decoded);
       yield* Console.log(json || report === undefined ? shown(encoded, json) : report);
+      return exits?.reply(result) ?? 0;
     }).pipe(
       Effect.tapError((failure) => {
         if (json) return Console.log(JSON.stringify({ error: machineError(failure) }));
         return failure instanceof ActionFailed ? Console.error(failureText(failure.error)) : Effect.void;
       }),
+      Effect.mapError((failure) => (exits !== undefined && failure instanceof ActionFailed ? new ActionExit({ code: exits.failure }) : failure)),
+      Effect.flatMap((code) => (code === 0 ? Effect.void : Effect.fail(new ActionExit({ code })))),
     );
   const journaled = isJournaledAction(rpc);
   const command =
