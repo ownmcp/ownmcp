@@ -340,6 +340,17 @@ describe("what a reader of the log gets", () => {
     expect(outcome).toEqual({ single: ["o0", "o1", "o2", "o3", "o4"].map((name) => `stream/${name}`), found: ["1006 event"], short: true, snapshot: ["m0", "m1", "m2", "m3", "m4", "z"] });
   });
 
+  test("a reader for one kind gets no update of another kind", async () => {
+    const outcome = await onLog(({ mirror, read: reading }) =>
+      Effect.gen(function* () {
+        yield* mirror.put(observation("m1", "message"));
+        yield* mirror.put(observation("p1", "Pat", { kind: "person" }));
+        return yield* newsOf(reading, 0, ["person"]);
+      }),
+    );
+    expect(outcome).toEqual(["2 updated person:p1 Pat"]);
+  });
+
   test("a read stops at the number it was asked for, and a position above the head stays where it is", async () => {
     const outcome = await onLog(({ mirror, read: reading }) =>
       Effect.gen(function* () {
@@ -390,6 +401,14 @@ describe("a batch of occurrences", () => {
       }),
     );
     expect(outcome).toEqual({ written: [["applied", "known"], ["known"]], news: ["1 stream/o1 applied m1 first"], hints: [1] });
+  });
+
+  test("an occurrence brings its author and its scope to the entity", async () => {
+    const attribution = { author: { id: "author-2", name: "Pat" } };
+    const outcome = await onLog(({ mirror }) =>
+      Effect.andThen(mirror.commit(batch([{ occurrence: "o1", kind: "message", id: "m1", scope: "elsewhere", arrivedAt: 10, removed: false, body: "first", attribution }])), mirror.get("message", "m1")),
+    );
+    expect(outcome).toMatchObject({ body: "first", scope: "elsewhere", attribution });
   });
 
   test("a batch of known occurrences moves the checkpoint, takes no number and gives no hint", async () => {
@@ -757,13 +776,19 @@ describe("which change is newer", () => {
 
   test("an event with the content of a newer page leaves its revision, so an older event and an older removal are kept", async () => {
     const confirmed = [page(100, "five"), says("o5", "five", { at: 90, revision: revised(5) })];
-    const earlier = says("s3", "three", { at: 10, revision: revised(3) }, "second");
     const older = [says("o4", "four", { at: 110, revision: revised(4) }), says("o4", null, { at: 110, revision: revised(4) })] as const;
-    expect([await after(...confirmed, older[0]), await after(...confirmed, older[1]), await after(earlier, ...confirmed, older[0])]).toMatchObject([
+    expect([await after(...confirmed, older[0]), await after(...confirmed, older[1])]).toMatchObject([
       { verdicts: ["stored", "applied", "kept"], row: "five at 100" },
       { verdicts: ["stored", "applied", "kept"], row: "five at 100" },
-      { verdicts: ["applied", "stored", "applied", "kept"], row: "five at 100" },
     ]);
+  });
+
+  test("a second source that confirms a row leaves the revision of the first one, so an older event of the first one is kept", async () => {
+    expect(await after(says("b7", "seven", { at: 100, revision: revised(7) }), says("a5", "seven", { at: 90, revision: revised(5) }, "second"), says("b6", "six", { at: 110, revision: revised(6) }))).toMatchObject({ verdicts: ["applied", "applied", "kept"], row: "seven at 100" });
+  });
+
+  test("the revisions of two sources are not compared, and the later arrival applies", async () => {
+    expect(await after(says("a9", "nine", { at: 10, revision: revised(9) }), says("b1", "one", { at: 20, revision: revised(1) }, "second"))).toMatchObject({ verdicts: ["applied", "applied"], row: "one at 20" });
   });
 
   test("a revision that comes again after a page leaves the body of the page, without a conflict", async () => {
@@ -863,6 +888,18 @@ describe("two answers at one revision", () => {
       expect(await beside(body, digest)).toMatchObject({ written: ["kept"], row: { ...unchanged, conflict: 1 } });
     });
   }
+
+  test("a fill leaves the conflict of the row as it is", async () => {
+    const outcome = await onLog(({ mirror }) =>
+      Effect.gen(function* () {
+        const bodies = [{ a: 1 }, { a: 2 }, { a: 1, b: 2 }];
+        const written = yield* Effect.forEach(bodies, (body, index) => Effect.map(mirror.commit(batch([event(`o${index}`, JSON.stringify(body), { at: index, revision })])), verdictsOf));
+        const row = yield* mirror.get("message", "m1");
+        return { written: written.flat(), body: row?.body, conflict: row?.conflict };
+      }),
+    );
+    expect(outcome).toEqual({ written: ["applied", "kept", "applied"], body: '{"a":1,"b":2}', conflict: true });
+  });
 
   test("a client that reads between two fills holds what the store holds", async () => {
     const outcome = await onLog(({ mirror, read: reading }) =>
