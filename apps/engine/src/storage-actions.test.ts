@@ -14,6 +14,7 @@ import { type Client, connected } from "../test/actions-client.ts";
 import { accountsOf, layerNoPlatform, mirrorOf } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
 import { markerBody, migrationCopy, servicesAt, storedMarker } from "../test/mirror-start.ts";
+import { accountFilesOver } from "./account-erasers.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { Installed } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
@@ -55,7 +56,9 @@ const startedAt = (root: string) =>
     const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: mirrorAcquire(mirrorLayout(root).fileOf) });
     const storage = yield* storageAt(handles, fence, root);
     const captures = yield* makeCaptures({ directory: mirrorLayout(root).captures, fence, growth: yield* volumeGrowth([root]) });
-    return { _tag: "Started", fence, handles, storage, captures, accounts: rows.map((row) => row.account), refused: [] } satisfies StartedMirror;
+    const absent = () => Effect.die(new Error("No account is deleted here."));
+    const files = accountFilesOver({ erase: absent, abandon: absent, survey: absent, tidy: absent }, fence);
+    return { _tag: "Started", fence, handles, storage, captures, files, accounts: rows.map((row) => row.account), refused: [] } satisfies StartedMirror;
   });
 
 const mcp = (name: string, input: Schema.Json, caller: ActionCaller = actingAs("default")) =>

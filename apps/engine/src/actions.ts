@@ -12,7 +12,7 @@ import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profil
 import { type Connected, type Disconnected, type LocalDefinition, localClients } from "@ownmcp.dev/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp.dev/core/attempt";
 import { grantDenied } from "@ownmcp.dev/core/grant";
-import { accountEffective, accountWithFiles, connectAccount, deleteAccountData, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
+import { accountEffective, connectAccount, deleteAccount, deleteAccountData, disconnectAccount, openAccountFolder, pauseAccount, resumeAccount, showAccountFiles } from "./account-actions.ts";
 import { accountsRead, inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { deleteCaptures } from "./capture-actions.ts";
@@ -368,9 +368,9 @@ const handlers = {
       endedOrFailed(({ state, classes }) => ({ kind: "returned" as const, state, held: classes.flatMap(({ name, result }) => (result === "held" ? [name] : [])) })),
       (outcome) => ({ action: "account delete-data", target: request.account, asked: request.classes, outcome }),
     ),
-  "account files": ({ account }) => accountWithFiles(account),
-  "account open-folder": ({ account }) => accountWithFiles(account),
-  "account delete": ({ account }) => accountWithFiles(account),
+  "account files": ({ account }) => showAccountFiles(account),
+  "account open-folder": ({ account }) => openAccountFolder(account),
+  "account delete": deleteAccount,
   "capture delete": (request) =>
     request.account === undefined && request.site === undefined
       ? deleteCaptures(request)
