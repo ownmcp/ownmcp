@@ -86,8 +86,8 @@ export const buildEngine = (directory: string, entry = engineEntry) => build(ent
 
 export const buildInstalled = async (directory: string) => {
   const engine = await buildEngine(directory);
-  const [command = "", stdio = ""] = await buildLaunchers(directory);
-  return { engine, command, stdio };
+  const [command = "", stdio = "", host = ""] = await buildLaunchers(directory);
+  return { engine, command, stdio, host };
 };
 
 export type Environment = Record<string, string>;
