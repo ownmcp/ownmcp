@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { checkBoundaries, checkDeclarations, checkNamedDependencies, type Line, line } from "./check-boundaries.ts";
+import { checkBoundaries, checkDeclarations, checkNamedDependencies, describeViolation, type Line, line } from "./check-boundaries.ts";
 
 const apache = (await Bun.file(path.join(import.meta.dir, "LICENSE")).text()).replaceAll("\r\n", "\n");
 const temporary = realpathSync.native(tmpdir());
@@ -21,7 +21,7 @@ const closedPort = () => {
 const closedRegistry = `http://127.0.0.1:${closedPort()}/`;
 
 const manifest = (name: string, extra: Record<string, unknown> = {}) =>
-  JSON.stringify({ name, version: "0.0.0", license: "Apache-2.0", exports: "./index.ts", ...extra });
+  JSON.stringify({ name, version: "0.0.0", license: "Apache-2.0", exports: "./index.ts", scripts: { test: "bun test" }, ...extra });
 
 const listing = (directories: readonly string[]) =>
   ["| Directory | Licence |", "| --- | --- |", ...directories.map((directory) => `| \`${directory}/\` | Apache-2.0 |`)].join("\n");
@@ -644,7 +644,7 @@ describe("checkBoundaries", () => {
   test("fails a packed package without exports whose consumer can import a private file", async () => {
     expect(
       await check({
-        "packages/format/package.json": JSON.stringify({ name: "@fixture/format", version: "0.0.0", license: "Apache-2.0", main: "./index.ts" }),
+        "packages/format/package.json": JSON.stringify({ name: "@fixture/format", version: "0.0.0", license: "Apache-2.0", main: "./index.ts", scripts: { test: "bun test" } }),
         "packages/format/internal.ts": "export const internal = 1;\n",
       }),
     ).toEqual([{ kind: "packed-private", unit: "packages/format", specifier: "@fixture/format/internal.ts" }]);
@@ -768,9 +768,31 @@ describe("checkBoundaries", () => {
   });
 
   test("fails a manifest without an SPDX id", async () => {
-    expect(await check({ "packages/kit/package.json": JSON.stringify({ name: "@fixture/kit" }) })).toEqual([
+    expect(await check({ "packages/kit/package.json": manifest("@fixture/kit", { license: undefined }) })).toEqual([
       { kind: "spdx-missing", unit: "packages/kit" },
     ]);
+  });
+
+  test("fails a workspace package without a test script or with an empty one and says what to add", async () => {
+    const violations = await check({
+      "packages/core/package.json": manifest("@fixture/core", { scripts: { build: "bun build" } }),
+      "packages/format/package.json": manifest("@fixture/format", { scripts: { test: "" } }),
+      "packages/kit/package.json": manifest("@fixture/kit", { scripts: undefined }),
+    });
+    expect(violations).toEqual(["packages/core", "packages/format", "packages/kit"].map((unit) => ({ kind: "test-script-missing", unit })));
+    expect(violations.map(describeViolation)).toEqual(["packages/core", "packages/format", "packages/kit"].map((unit) => expect.stringMatching(new RegExp(`^${unit}: .*Add "test": "bun test`, "u"))));
+  });
+
+  test.each(["fixtures/site", "tools/probe"])("fails the package %s without a test script when the root manifest lists it as a workspace", async (unit) => {
+    const top = path.posix.dirname(unit);
+    const listed = (site: string) => ({
+      "package.json": JSON.stringify({ name: "fixture", private: true, workspaces: ["apps/*", "packages/*", unit] }),
+      "LICENSE.md": listing([...baseDirectories, top]),
+      [`${top}/LICENSE`]: apache,
+      [`${unit}/package.json`]: site,
+    });
+    expect(await check(listed(manifest("@fixture/listed", { scripts: {} })))).toEqual([{ kind: "test-script-missing", unit }]);
+    expect(await check(listed(manifest("@fixture/listed")))).toEqual([]);
   });
 
   test("fails a package directory without a manifest", async () => {
