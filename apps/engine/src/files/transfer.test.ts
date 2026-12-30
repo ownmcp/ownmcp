@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect, Exit, Latch, Predicate, Result } from "effect";
-import { accountFolder, attachment, block, digestOf, type Fixture, growthWith, openFiles, photo, placed, running, type Serving, serving, sha256Of, stopped, wanted } from "../../test/files.ts";
+import { accountFolder, attachment, block, digestOf, type Fixture, growthWith, openFiles, partsFolder, photo, placed, running, type Serving, serving, sha256Of, stopped, wanted } from "../../test/files.ts";
 import type { FilesOptions } from "./store.ts";
 import { type FileRequest, SourceFailed } from "./transfer.ts";
 
@@ -33,10 +33,7 @@ const outcomeOf = (result: Result.Result<{ readonly state: string }, unknown>) =
 
 const isWhole = (root: string, name: string, fixture: Fixture) => sha256Of(path.join(accountFolder(root), name)) === digestOf(fixture);
 
-const partIn = (root: string) => {
-  const folder = path.join(accountFolder(root), ".parts");
-  return path.join(folder, readdirSync(folder)[0] ?? "");
-};
+const partIn = (root: string) => path.join(partsFolder(root), readdirSync(partsFolder(root))[0] ?? "");
 
 const cutAfter = (blocks: number, serves: Serving = {}) => serving(photo, { ...serves, before: (index) => (index < blocks ? Effect.void : stopped) });
 
@@ -67,7 +64,7 @@ describe("a process killed", () => {
     ["before the record of the whole file", "synced", 5, [4 * block]],
     ["after the record of its name", "publishing", 1, []],
     ["after the link", "linked", 1, []],
-    ["after the folder is on disk", "listed", 1, []],
+    ["after the link and before the name of the part goes", "listed", 1, []],
     ["after the name of the part is gone", "parted", 1, []],
     ["after the end", "ready", 1, []],
   ] as const)(
@@ -147,6 +144,7 @@ describe("a prefix is thrown away and the file is whole", () => {
     ["when the source has another version", {}, other, { version: "v2" }, () => undefined, [3 * block]],
     ["when a source of another version goes on in the middle", {}, other, { version: "v2", answers: (resume) => ({ from: resume?.from ?? 0 }) }, () => undefined, [3 * block, 0]],
     ["when the source has no version", { version: undefined }, other, { version: undefined, answers: (resume) => ({ from: resume?.from ?? 0 }) }, () => undefined, [0]],
+    ["when the source has another size with the same version", {}, { ...other, blocks: 6 }, {}, () => undefined, [3 * block, 0]],
     ["when the prefix is shorter than its record", {}, photo, {}, changed((part) => truncateSync(part, 2 * block)), [0]],
     ["when a byte of the prefix has changed", {}, photo, {}, changed((part) => writeFileSync(part, new Uint8Array([255]), { flag: "r+" })), [0]],
   ])("%s", async (_, first, next, answers, between, asked) => {
@@ -157,6 +155,15 @@ describe("a prefix is thrown away and the file is whole", () => {
     const second = await fetched(root, wanted(source.open));
     expect({ cut: outcomeOf(cut), second: outcomeOf(second), asked: source.asked, whole: isWhole(root, "photo.png", next), placed: placed(root) }).toEqual({ cut: "SourceFailed stopped", second: "ready", asked: [...asked], whole: true, placed: { names: ["photo.png"], parts: 0 } });
   });
+});
+
+test("bytes behind the last checkpoint are cut off, also when they reach beyond the end of the file", async () => {
+  const root = scratch();
+  await fetched(root, wanted(cutAfter(3).open));
+  appendFileSync(partIn(root), new Uint8Array(photo.blocks * block));
+  const rest = serving(photo);
+  const second = await fetched(root, wanted(rest.open));
+  expect({ second: outcomeOf(second), asked: rest.asked, whole: isWhole(root, "photo.png", photo) }).toEqual({ second: "ready", asked: [3 * block], whole: true });
 });
 
 describe("room", () => {
