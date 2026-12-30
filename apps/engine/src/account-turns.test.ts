@@ -25,12 +25,12 @@ type Ending = (account: string) => Effect.Effect<void>;
 
 const nothing: Ending = () => Effect.void;
 
-const turnsOver = (apply: Apply, { rest = nothing, chrome = nothing, store = nothing }: { readonly rest?: Ending; readonly chrome?: Ending; readonly store?: Ending } = {}) => {
+const turnsOver = (apply: Apply, { rest = nothing, chrome = nothing, store = nothing, session = nothing }: { readonly rest?: Ending; readonly chrome?: Ending; readonly store?: Ending; readonly session?: Ending } = {}) => {
   const { lease } = scriptedLease(() => Effect.die(new Error("No browser starts here.")));
   const services = Layer.mergeAll(
     Layer.succeed(AccountRegistry)({ ...unreadRegistry, apply }),
     Layer.succeed(AccountLease)({ ...lease, rest, retire: chrome }),
-    Layer.succeed(DeviceStores)({ ensure: Effect.void, openRegister: Effect.void, resume: Effect.void, create: () => Effect.void, admit: () => Effect.void, connect: () => Effect.void, remove: () => Effect.void, retire: store, endSession: () => Effect.void, sessionsLeft: Effect.succeed([]), leftover: Latch.makeUnsafe(false), erase: () => Effect.die(new Error("No data goes here.")), filesOf: () => Effect.die(new Error("No file goes here.")), finish: () => Effect.succeed(true), look: Effect.succeed([]), captureOwners: Effect.succeed([]), eraseCaptures: () => Effect.die(new Error("No recording goes here.")), finishCaptures: Effect.succeed(true), unfinishedCaptures: Effect.never, renew: () => Effect.void }),
+    Layer.succeed(DeviceStores)({ ensure: Effect.void, openRegister: Effect.void, resume: Effect.void, create: () => Effect.void, admit: () => Effect.void, connect: () => Effect.void, remove: () => Effect.void, retire: store, endSession: session, sessionsLeft: Effect.succeed([]), leftover: Latch.makeUnsafe(false), erase: () => Effect.die(new Error("No data goes here.")), filesOf: () => Effect.die(new Error("No file goes here.")), finish: () => Effect.succeed(true), look: Effect.succeed([]), captureOwners: Effect.succeed([]), eraseCaptures: () => Effect.die(new Error("No recording goes here.")), finishCaptures: Effect.succeed(true), unfinishedCaptures: Effect.never, renew: () => Effect.void }),
   );
   return Effect.map(Layer.build(layerAccountTurns.pipe(Layer.provide(services))), (context) => Context.get(context, AccountTurns));
 };
@@ -234,6 +234,23 @@ describe("the turn of an account", () => {
       }),
     );
     expect(seen).toEqual({ paused: "AccountPaused", gone: "AccountPaused", back: "sent" });
+  });
+
+  test("an account whose session could not be ended takes its next change and is open again once it comes back", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const unread = new Error("The register cannot be read.");
+        const died: Array<unknown> = [];
+        const turns = yield* turnsOver((_, { _tag }) => Effect.succeed(_tag === "Disconnect" ? left : moved), { session: () => Effect.die(unread) });
+        yield* Effect.catchDefect(turns.disconnect("a"), (defect) => Effect.sync(() => void died.push(defect)));
+        const back = yield* asked(turns, "a");
+        const pause = yield* turns.pause("a");
+        const paused = yield* asked(turns, "a");
+        const resume = yield* turns.resume("a");
+        return { told: died.length === 1 && died[0] === unread, back, pause, paused, resume, open: yield* asked(turns, "a") };
+      }),
+    );
+    expect(seen).toEqual({ told: true, back: "sent", pause: moved, paused: "AccountPaused", resume: moved, open: "sent" });
   });
 
   test("a pause ends the browser once the last request has ended, and leaves it when a resume came first", async () => {
