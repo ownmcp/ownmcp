@@ -223,7 +223,7 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
       return endWith({ _tag: "Ended" });
     }
 
-    const { binding, folders, site, lockMillis } = purpose;
+    const { binding, folders, site, steps, lockMillis } = purpose;
     const serving = yield* makeServing(id, { write, sessionFailed });
     const signing = purpose._tag === "SignIn" ? makeSigning(id, purpose.attempt, send) : undefined;
     const receive = (frame: Talk): Effect.Effect<void, BrokenFrame> => {
@@ -233,7 +233,11 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
     };
     yield* Effect.forkScoped(received(input, receive, ending));
     const working = Effect.gen(function* () {
-      const { bridge: { connect, signIn }, capabilities } = yield* opened(folders);
+      const { bridge: { connect, signIn, state }, capabilities } = yield* opened(folders);
+      if (steps.length > 0) {
+        const isConverted = yield* Effect.mapError(serving.convert(state, steps), () => new Fault({ reason: "session" }));
+        if (!isConverted) return yield* new Fault({ reason: "session format" });
+      }
       let isLocal = false;
       const network = networkFor(capabilities, purpose, reach, () => {
         isLocal = true;

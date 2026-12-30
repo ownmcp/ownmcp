@@ -3,7 +3,8 @@ const mebi = 1024 * kibi;
 
 export const limits = {
   frameBytes: mebi,
-  messageBytes: 64 * mebi,
+  messageBytes: 68 * mebi,
+  sessionBytes: 64 * mebi,
   pieceBytes: 512 * kibi,
   piecesAtOnce: 4,
   eventsAtOnce: 64,

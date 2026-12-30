@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Bridge } from "@ownmcp.dev/bridge-sdk";
 import type { BridgeEvent, BridgeFailure, Change } from "@ownmcp.dev/bridge-sdk/connect";
@@ -27,6 +27,19 @@ export const probeBridge = (mark: string): Bridge => {
   return {
     ...chatBridge,
     capabilities: { ...chatBridge.capabilities, routes: [...chatBridge.capabilities.routes, { ...chatBridge.capabilities.routes[0], id: readingRoute }], messaging: [...chatBridge.capabilities.messaging, { capability: "messaging.read", route: readingRoute, self: null }] },
+    state: {
+      migrate: ({ from, to }, held) => {
+        noted(`step ${from} ${to}`);
+        const plant = text(held.get("plant") ?? new Uint8Array());
+        const isLast = to === 3;
+        if (plant === "throws") throw new Error("canary-of-an-exception");
+        if (plant === "loops") for (;;);
+        if (plant === "kills" && isLast && readFileSync(mark, "utf8").split("\n").filter((line) => line === `step ${from} ${to}`).length === 1) process.kill(process.pid, "SIGKILL");
+        if (plant === "empties") return new Map();
+        return new Map([...held, ["session", new TextEncoder().encode(`${text(held.get("session") ?? new Uint8Array())} ${to}`)]]);
+      },
+      opens: (held) => text(held.get("plant") ?? new Uint8Array()) !== "unreadable",
+    },
     connect: ({ binding, store, directory }) =>
       Effect.gen(function* () {
         noted(`start ${binding.account}`);

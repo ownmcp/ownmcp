@@ -43,14 +43,17 @@ type Visit = { readonly mayRun: () => boolean; readonly over: Latch.Latch; reado
 
 type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; symptom: "local_address" | "shared_name" | undefined; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Visit | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined };
 
-type Verdict = "restart" | Health["state"];
+type Reason = Pick<Health, "state" | "symptom">;
+
+type Verdict = "restart" | Health["state"] | Reason;
 
 const verdictOf = (end: WorkerEnd): Verdict => {
   if (end === "signed out") return "signed_out";
+  if (end === "session format") return { state: "incompatible", symptom: "session_format_change_failed" };
   return end === "unknown bridge" || end === "other library" || end === "shared name" ? "incompatible" : "restart";
 };
 
-const stateOf = (state: Health["state"], until?: number): Health => ({ _tag: "Health", state, ...(until === undefined ? {} : { until: DateTime.makeUnsafe(until) }) });
+const stateOf = (found: Health["state"] | Reason, until?: number): Health => ({ _tag: "Health", ...(typeof found === "string" ? { state: found } : found), ...(until === undefined ? {} : { until: DateTime.makeUnsafe(until) }) });
 
 const shownOf = ({ health, symptom }: Held): Health => (health.state === "ready" || health.symptom !== undefined || symptom === undefined ? health : { ...health, symptom });
 
@@ -120,6 +123,8 @@ export const makePool = ({ accountOf, isStopped = () => false, isDevelopment = f
         slot.bridge = id;
         if (!mayUse(development)) return "incompatible";
         if (isStopped(id)) return "disconnected";
+        const session = yield* Effect.result(Scope.provide(keeper.opened, slot.scope));
+        if (Result.isFailure(session)) return session.failure.health;
         const now = yield* Clock.currentTimeMillis;
         held.starts = [...recent(held, now), now];
         held.generation += 1;
@@ -138,7 +143,7 @@ export const makePool = ({ accountOf, isStopped = () => false, isDevelopment = f
           return verdictOf(end);
         };
         held.health = stateOf("disconnected");
-        const start = startWorker({ ...options, id, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(isNear === undefined ? {} : { isNear }), ...(development === undefined ? {} : { development }), hears, refused, takes: (news) => takes(binding, news) });
+        const start = startWorker({ ...options, id, binding, folders, keeper, steps: session.success, ...(site === undefined ? {} : { site }), ...(isNear === undefined ? {} : { isNear }), ...(development === undefined ? {} : { development }), hears, refused, takes: (news) => takes(binding, news) });
         const worker = yield* Effect.result(Scope.provide(start, slot.scope));
         if (Result.isFailure(worker)) return worker.failure instanceof WorkerFailed ? verdictFor(worker.failure.reason) : "incompatible";
         slot.worker = worker.success;
