@@ -1,6 +1,8 @@
+import type { Call } from "@ownmcp.dev/actions/cli";
 import type { Caller } from "@ownmcp.dev/actions/client";
+import { AccountConnectRequest, AccountConnectState } from "@ownmcp.dev/contracts/connect";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
-import { Console, Effect } from "effect";
+import { Console, Effect, Schema } from "effect";
 import type { Declared } from "@ownmcp.dev/actions/registry";
 import type { RpcGroup } from "effect/rpc";
 import { type Endpoint, endpoint } from "./endpoint.ts";
@@ -31,3 +33,16 @@ export const callEngine = calling(reached);
 
 export const callAt = <E, R>(target: Effect.Effect<Endpoint, E, R>, absent: E) =>
   calling(target.pipe(Effect.flatMap(dial), Effect.catchTag("EndpointAbsent", () => Effect.fail(absent)), Effect.map((duplex) => ({ duplex }))));
+
+const isConnectRequest = Schema.is(AccountConnectRequest);
+
+const isConnectState = Schema.is(AccountConnectState);
+
+export const pastOpening =
+  <E, R>(call: Call<E, R>): Call<E, R> =>
+  (name, input, controls) =>
+    Effect.flatMap(call(name, input, controls), (reply) => {
+      const starts = name === "account connect" && isConnectRequest(input) && (input.form ?? "start") === "start";
+      if (!starts || !isConnectState(reply) || reply.state !== "opening") return Effect.succeed(reply);
+      return call(name, { form: "follow", attempt: reply.attempt, state: "opening" } satisfies AccountConnectRequest, {});
+    });
