@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { Result } from "effect";
 import { limits } from "./limits.ts";
-import { type BrokenReason, encodeFrame, FromEngine, FromWorker, makeDecoder } from "./wire.ts";
+import { type BrokenReason, engineFrame, FromEngine, FromWorker, makeDecoder, workerFrame } from "./wire.ts";
 
 const start: FromEngine = {
   _tag: "Start",
   id: "chat",
   root: "/tree",
   placements: ["node_modules/app"],
-  binding: { account: "a", route: "r", generation: 1 },
+  binding: { account: "a", route: RouteId.make("r"), generation: 1 },
   folders: { directory: "/private", assets: "/assets" },
   lockMillis: 10,
   wasm: [{ placement: "node_modules/app", member: "a.wasm", size: 3 }],
@@ -37,12 +38,21 @@ const readAll = (bytes: Uint8Array, chunk = bytes.length) => {
 
 describe("the frames between the engine and a worker", () => {
   test.each([1, 7, 1_000_000])("arrive whole and in order in chunks of %d bytes", (chunk) => {
-    expect(readAll(Buffer.concat([start, piece, end].map(encodeFrame)), chunk)).toEqual([start, piece, end]);
+    expect(readAll(Buffer.concat([start, piece, end].map(engineFrame)), chunk)).toEqual([start, piece, end]);
   });
 
-  test("hold a piece of the largest size", () => {
-    const large: FromEngine = { _tag: "Piece", bytes: new Uint8Array(limits.pieceBytes).fill(7) };
-    expect(readAll(encodeFrame(large), 65_536)).toEqual([large]);
+  test("carry a value above the size of a frame in several frames", () => {
+    const large: FromEngine = { _tag: "Values", ask: 1, entries: [], bytes: new Uint8Array(3 * limits.frameBytes + 1).fill(7) };
+    expect(readAll(engineFrame(large), 65_536)).toEqual([large]);
+  });
+
+  test("carry a value without bytes as one with zero bytes", () => {
+    const empty: FromEngine = { _tag: "Values", ask: 1, entries: [], bytes: new Uint8Array(0) };
+    expect(readAll(engineFrame(empty))).toEqual([empty]);
+  });
+
+  test("refuse a value above the limit before it is sent", () => {
+    expect(() => engineFrame({ _tag: "Piece", bytes: new Uint8Array(limits.messageBytes) })).toThrow();
   });
 
   const cases: readonly (readonly [string, Uint8Array, BrokenReason])[] = [
@@ -54,8 +64,9 @@ describe("the frames between the engine and a worker", () => {
     ["an unknown message", framed('{"_tag":"Other"}'), "malformed"],
     ["an unknown field", framed('{"_tag":"End","more":1}'), "malformed"],
     ["bytes after a message without bytes", framed('{"_tag":"End"}', "x"), "malformed"],
-    ["a message of the other direction", encodeFrame({ _tag: "Ready" }), "malformed"],
-    ["an end inside a frame", encodeFrame(end).subarray(0, 9), "cut off"],
+    ["a message of the other direction", workerFrame({ _tag: "Ended" }), "malformed"],
+    ["an end between two frames of one value", engineFrame({ _tag: "Piece", bytes: new Uint8Array(limits.frameBytes) }).subarray(0, 4 + limits.frameBytes), "cut off"],
+    ["an end inside a frame", engineFrame(end).subarray(0, 9), "cut off"],
   ];
   test.each(cases)("%s is a broken frame", (_, bytes, reason) => {
     expect(readAll(bytes)).toBe(reason);

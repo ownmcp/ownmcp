@@ -1,15 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Cause, Data, Duration, Effect, Queue, Result, type Scope } from "effect";
+import type { Bridge } from "@ownmcp.dev/bridge-sdk";
+import { Cause, Data, Deferred, Duration, Effect, Option, Queue, Result, type Scope } from "effect";
+import { ChatError } from "effect/chat";
 import { fileFence } from "../fence-file.ts";
 import type { CheckedWasm } from "./loader.ts";
+import { folderBridge } from "./folder-bridge.ts";
+import { networkOf, type Reach } from "./network.ts";
 import { resolveInside } from "./resolution.ts";
-import { type Binding, BrokenFrame, encodeFrame, type Folders, FromEngine, type FromWorker, makeDecoder, type WorkerFault } from "./wire.ts";
+import { makeServing, type Serving } from "./serving.ts";
+import { BrokenFrame, type Folders, FromEngine, type FromWorker, makeDecoder, type WorkerFault, workerFrame } from "./wire.ts";
 
 const writerLock = "writer.lock";
 
-export type WorkerStart = { readonly root: string; readonly binding: Binding; readonly folders: Folders; readonly wasm: readonly CheckedWasm[] };
-export type WorkerBridge = (start: WorkerStart) => Effect.Effect<void, unknown, Scope.Scope>;
+export type WorkerStart = { readonly root: string; readonly folders: Folders; readonly wasm: readonly CheckedWasm[] };
+export type WorkerBridge = (start: WorkerStart) => Effect.Effect<Bridge, unknown, Scope.Scope>;
 export type WorkerBridges = Readonly<Record<string, WorkerBridge>>;
 
 type Input = Queue.Queue<FromEngine, BrokenFrame>;
@@ -24,8 +29,7 @@ const endProcess = () => {
   }
 };
 
-const send = (message: FromWorker) => {
-  const frame = encodeFrame(message);
+const write = (frame: Uint8Array) => {
   for (let written = 0; written < frame.length; ) {
     try {
       written += fs.writeSync(1, frame, written);
@@ -37,7 +41,7 @@ const send = (message: FromWorker) => {
 };
 
 const endWith = (last: FromWorker) => {
-  send(last);
+  write(workerFrame(last));
   endProcess();
 };
 
@@ -105,32 +109,56 @@ const startFrames = (input: Input) =>
     return { start, wasm };
   });
 
-const endFrame = (input: Input) =>
-  Effect.flatMap(Queue.take(input), ({ _tag }) => (_tag === "End" ? Effect.void : unexpected)).pipe(Effect.catch(() => failWith("broken frame")));
+const received = (input: Input, { receive }: Serving, ending: Deferred.Deferred<void>) =>
+  Effect.gen(function* () {
+    for (;;) {
+      const frame = yield* Queue.take(input);
+      if (frame._tag === "End") yield* Deferred.succeed(ending, undefined);
+      else if (frame._tag === "Start" || frame._tag === "Piece") return yield* unexpected;
+      else yield* receive(frame);
+    }
+  }).pipe(Effect.catch(() => failWith("broken frame")));
 
 const lockedFor = (directory: string, within: Duration.Duration) =>
   Effect.flatMap(fileFence(path.join(directory, writerLock), within), ({ _tag }) => (_tag === "Taken" ? Effect.void : Effect.fail(new Fault({ reason: _tag === "Held" ? "lock held" : "lock unknown" }))));
 
-const served = (bridges: WorkerBridges, input: Input) =>
+const sessionFailed = (): never => {
+  endWith({ _tag: "Failed", reason: "session" });
+  throw new Fault({ reason: "session" });
+};
+
+const faultOf = (cause: Cause.Cause<unknown>): Fault => {
+  const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (!ChatError.isChatError(error)) return new Fault({ reason: "library" });
+  return new Fault({ reason: error.reason._tag === "Unauthenticated" ? "signed out" : "not connected" });
+};
+
+const asFault = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.catchCause(effect, (cause) => Effect.fail(faultOf(cause)));
+
+const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) =>
   Effect.gen(function* () {
-    const { start: { id, root, placements, binding, folders, lockMillis }, wasm } = yield* startFrames(input);
-    const bridge = Object.hasOwn(bridges, id) ? bridges[id] : undefined;
-    if (bridge === undefined) return yield* new Fault({ reason: "unknown bridge" });
+    const { start: { id, root, placements, binding, folders, site, isDevelopment = false, lockMillis }, wasm } = yield* startFrames(input);
+    const open = isDevelopment ? folderBridge : Object.hasOwn(bridges, id) ? bridges[id] : undefined;
+    if (open === undefined) return yield* new Fault({ reason: "unknown bridge" });
     yield* lockedFor(folders.directory, Duration.millis(lockMillis));
+    const serving = yield* makeServing(id, { write, sessionFailed });
+    const ending = yield* Deferred.make<void>();
+    yield* Effect.forkScoped(received(input, serving, ending));
     yield* Effect.scoped(
       Effect.gen(function* () {
-        yield* Effect.sync(() => resolveInside(root, placements));
-        yield* bridge({ root, binding, folders, wasm });
-        send({ _tag: "Ready" });
-        yield* endFrame(input);
+        if (!isDevelopment) yield* Effect.sync(() => resolveInside(root, placements));
+        const { capabilities, connect } = yield* open({ root, folders, wasm });
+        const connection = yield* connect({ binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) }, []);
+        yield* Effect.raceFirst(Effect.andThen(serving.serve(connection), Effect.never), Deferred.await(ending));
       }),
-    ).pipe(Effect.catchCause(() => Effect.fail(new Fault({ reason: "library" }))));
+    ).pipe(asFault);
+    yield* serving.lastAnswers;
     endWith({ _tag: "Ended" });
   });
 
-export const runWorker = async (bridges: WorkerBridges): Promise<void> => {
+export const runWorker = async (bridges: WorkerBridges, reach?: Reach): Promise<void> => {
   const input = inputFrames();
   silenceOutput();
   for (const event of ["uncaughtException", "unhandledRejection"] as const) process.on(event, () => endWith({ _tag: "Failed", reason: "library" }));
-  await Effect.runPromise(Effect.scoped(served(bridges, input).pipe(Effect.catchTags({ BrokenFrame: () => failWith("broken frame"), Fault: ({ reason }) => failWith(reason) }))));
+  await Effect.runPromise(Effect.scoped(served(bridges, input, reach).pipe(Effect.catchTags({ BrokenFrame: () => failWith("broken frame"), Fault: ({ reason }) => failWith(reason) }))));
 };
