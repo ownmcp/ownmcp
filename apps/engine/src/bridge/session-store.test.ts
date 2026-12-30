@@ -185,7 +185,7 @@ describe("the session of one site", () => {
     const seen = async (saved: Saved) => ({ own: await seenBy(saved, "a", own), others: await Promise.all(others.map((site) => seenBy(saved, "a", site))), account: await seenBy(saved, "b", own) });
     const early = await seen(first);
     await first.close();
-    const foreign = { opened: { state: "signed_out", symptom: "session_of_another_site" }, names: [], values: 0 };
+    const foreign = { opened: { state: "signed_out" as const, symptom: "session_of_another_site" }, names: [], values: 0 };
     const expected = { own: { opened: [], names: ["k"], values: 1 }, others: others.map(() => foreign), account: { opened: [], names: [], values: 0 } };
     const next = await savedIn(root, { accounts });
     expect({ early, later: await seen(next) }).toEqual({ early: expected, later: expected });

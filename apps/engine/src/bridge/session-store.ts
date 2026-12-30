@@ -3,7 +3,7 @@ import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
 import { type HeldState, migrationPath, type StateFormats, type StateVersion } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Credentials, keyFor, storeStateOf } from "@ownmcp.dev/mirror/credential";
-import { type ClassEraser, ClassHeld, heldBy } from "@ownmcp.dev/mirror/erase";
+import { type ErasedScope, ClassHeld, heldBy } from "@ownmcp.dev/mirror/erase";
 import type { Fence } from "@ownmcp.dev/mirror/fence";
 import { StoreLocked } from "@ownmcp.dev/mirror/gate";
 import type { Handles } from "@ownmcp.dev/mirror/lifetime";
@@ -158,7 +158,7 @@ export const sessionEraser = ({ directoryOf, fileOf }: Pick<ReturnType<typeof mi
     });
 
   return {
-    erase: ({ account }: Parameters<ClassEraser["erase"]>[0]) => inEach(account, emptied),
-    present: ({ account }: Parameters<ClassEraser["present"]>[0]) => Effect.map(inEach(account, (sql) => Effect.map(headOf(sql), ({ keys }) => keys)), (keys) => keys > 0),
+    erase: ({ account }: Pick<ErasedScope, "account">) => inEach(account, emptied),
+    present: ({ account }: Pick<ErasedScope, "account">) => Effect.map(inEach(account, (sql) => Effect.map(headOf(sql), ({ keys }) => keys)), (keys) => keys > 0),
   };
 };

@@ -79,5 +79,5 @@ export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved
   const refresh = async () => Schema.decodeUnknownSync(Schema.toType(RegistryShown))(await callAction(endpoint, "integration refresh", {}));
   const act = (name: "account pause" | "account resume" | "account disconnect", account: string) => callAction(endpoint, name, { account });
   const privateFolderOf = (account: string) => path.join(root, "bridge-accounts", Buffer.from(account).toString("hex"));
-  return { root, accounts, registry, refresh, act, connections, lease, candidates, stop, pids, running, logs: engine.logs, sessionOf: (account: string) => sessionInFile(root, account), notes: () => linesOf(mark), privateFolderOf };
+  return { root, endpoint, accounts, registry, refresh, act, connections, lease, candidates, stop, pids, running, logs: engine.logs, sessionOf: (account: string) => sessionInFile(root, account), notes: () => linesOf(mark), privateFolderOf };
 };
