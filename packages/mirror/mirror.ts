@@ -187,6 +187,7 @@ export const mirrorMigrations = {
     "CREATE UNIQUE INDEX change_gap_identity ON change_gap (source, epoch, json_array(scope, kinds, start, end, CASE WHEN start IS NULL OR end IS NULL THEN noticed_at END))",
     "CREATE TABLE change_checkpoint (source TEXT NOT NULL, scope TEXT NOT NULL, epoch TEXT NOT NULL, token TEXT NOT NULL, PRIMARY KEY (source, scope))",
   ),
+  "0009_occurrence_time": run("ALTER TABLE change_occurrence ADD COLUMN arrived_at INTEGER NOT NULL"),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";

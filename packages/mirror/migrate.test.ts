@@ -6,12 +6,13 @@ import { Deferred, Effect, Fiber, type Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import { keyFor } from "./credential.ts";
 import { type Handles, mirrorAcquire } from "./lifetime.ts";
+import { mirrorMigrations } from "./mirror.ts";
 import { copyOf, makeMigrator, type MigrationOptions, partialOf } from "./migrate.ts";
 import { digestOf } from "./snapshot.ts";
 import { volumeGrowth } from "./storage-authority.ts";
 import { type Migrations, migrationsTable, open, opened } from "./store.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, type Provided, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
-import { baseSet, chainSet, directSet, foldedHits, history, idsOf, nextSet } from "./test/migration-sets.ts";
+import { baseSet, before, chainSet, directSet, foldedHits, history, idsOf, nextSet } from "./test/migration-sets.ts";
 import { logOf } from "./test/mirror-support.ts";
 import { fillingGrowth, fixedGrowth, limitedVolumes, onVolume, scratch } from "./test/support.ts";
 
@@ -114,6 +115,36 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
       const after = await migrating(root, chainSet(), (handles, migrator) => Effect.andThen(migrator.migrate("a", "g1"), numbers(handles)));
       const kept = { log: { generation: 1, sequence: 2 }, rows: [{ id: "later", seq: 2 }, { id: "marker-a-g1", seq: 1 }] };
       expect({ before, after }).toEqual({ before: kept, after: kept });
+    });
+  });
+
+  test("a log from before the time of an occurrence keeps every row, its number, its gap and its checkpoint", async () => {
+    await scratch(async (root) => {
+      await seed(root);
+      const outcome = await runLifetime(
+        makeLog(),
+        vaultOf(refs),
+        Effect.gen(function* () {
+          const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
+          const store = { path: path.join(root, "earlier.db"), key, identity: "a" } as const;
+          const stateOf = (sql: SqlClient.SqlClient) => Effect.all({ digest: digestOf(sql, [migrationsTable, "change_occurrence"]), log: logOf(sql), rows: sql`SELECT id, seq FROM entity ORDER BY id` });
+          const earlier = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const sql = yield* open({ ...store, generation: "fresh", migrations: before(mirrorMigrations, "0009_occurrence_time") });
+              yield* sql`INSERT INTO entity (kind, id, scope, class, read_at, attribution, body, body_bytes, revision, removed_at, seq) VALUES ('message', 'listed', 'granted', 'log', 10, '{"author":null}', 'body', 4, 10, NULL, 1), ('message', 'gone', 'granted', 'log', 20, '{"author":null}', '', 0, 20, 20, 2)`;
+              yield* sql`INSERT INTO change_gap (seq, source, epoch, start, noticed_at, kinds) VALUES (3, 'stream', 'e1', '20', 30, '["message"]')`;
+              yield* sql`INSERT INTO change_checkpoint (source, scope, epoch, token) VALUES ('stream', 'all', 'e1', '23')`;
+              yield* sql`UPDATE change_log SET generation = 4, sequence = 3`;
+              return { state: yield* stateOf(sql), history: yield* Effect.provideService(history, SqlClient.SqlClient, sql) };
+            }),
+          );
+          const sql = yield* open({ ...store, generation: "retained", migrations: mirrorMigrations });
+          const later = { state: yield* stateOf(sql), history: yield* Effect.provideService(history, SqlClient.SqlClient, sql) };
+          return { earlier, later };
+        }),
+      );
+      expect(outcome.earlier.state).toMatchObject({ log: { generation: 4, sequence: 3 }, rows: [{ id: "gone", seq: 2 }, { id: "listed", seq: 1 }] });
+      expect(outcome.later).toEqual({ state: outcome.earlier.state, history: [...outcome.earlier.history, 9] });
     });
   });
 
