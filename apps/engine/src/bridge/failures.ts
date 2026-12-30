@@ -1,4 +1,4 @@
-import { WriteOutcome, type WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
+import type { WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { Effect, Schema } from "effect";
 import { ChatError } from "effect/chat";
 

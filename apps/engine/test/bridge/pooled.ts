@@ -1,4 +1,4 @@
-import { afterEach } from "bun:test";
+import { expect, onTestFinished } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
@@ -8,19 +8,20 @@ import type { BridgeCalls } from "../../src/bridge/remote.ts";
 import { memoryKeeper } from "../../src/bridge/session.ts";
 import { scratch } from "../harness.ts";
 import { bridge } from "./library.ts";
-import { appOf, type EntryOptions, linesOf, placeOf, programWith } from "./worker.ts";
-
-let closing: (() => Promise<void>)[] = [];
-afterEach(async () => {
-  const now = closing;
-  closing = [];
-  await Promise.all(now.map((close) => close()));
-});
+import { appOf, type EntryOptions, isAlive, linesOf, placeOf, programWith } from "./worker.ts";
 
 export const pooled = async (options: Partial<PoolOptions> = {}, change: (account: BridgeAccount) => BridgeAccount = (account) => account, entry: EntryOptions = {}, saved: ReadonlyMap<string, Uint8Array> = new Map()) => {
+  let starts = "";
+  const pids = () => linesOf(starts).map(Number);
+  let close = () => Promise.resolve();
+  onTestFinished(async () => {
+    await close();
+    expect(pids().filter(isAlive)).toEqual([]);
+  });
   const place = await placeOf([appOf("export default () => null;")]);
   const folder = scratch("pool");
-  const [mark, starts] = [path.join(folder, "mark"), path.join(folder, "starts")];
+  const mark = path.join(folder, "mark");
+  starts = path.join(folder, "starts");
   const keepers = new Map<string, ReturnType<typeof memoryKeeper>>();
   const keeperOf = (account: string) => {
     const held = keepers.get(account) ?? memoryKeeper(saved);
@@ -49,12 +50,11 @@ export const pooled = async (options: Partial<PoolOptions> = {}, change: (accoun
       scope,
     ),
   );
-  const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
-  closing.push(close);
+  close = () => Effect.runPromise(Scope.close(scope, Exit.void));
   const use = <A, E>(account: string, call: (connection: BridgeCalls) => Effect.Effect<A, E>) => Effect.scoped(Effect.flatMap(pool.connection(account), call)).pipe(Effect.provide(logger));
   const healthOf = async (account: string) => {
     const { state, until } = await Effect.runPromise(pool.health(account));
     return { state, isDue: until !== undefined };
   };
-  return { place, logs, pool, use, close, plant, directoryOf, healthOf, sessionOf: (account: string) => keeperOf(account).held(), starts: (account: string) => linesOf(mark).filter((line) => line === `start ${account}`).length, pids: () => linesOf(starts).map(Number), notes: () => linesOf(mark) };
+  return { place, logs, pool, use, close, plant, directoryOf, healthOf, sessionOf: (account: string) => keeperOf(account).held(), starts: (account: string) => linesOf(mark).filter((line) => line === `start ${account}`).length, pids, notes: () => linesOf(mark) };
 };
