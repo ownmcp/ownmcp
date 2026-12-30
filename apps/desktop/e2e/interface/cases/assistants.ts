@@ -263,6 +263,7 @@ test.describe("with Claude Code and Codex on the device", () => {
     await press("Disconnect").click();
     await expect(dialog).toHaveAccessibleName("Claude Code is disconnected", { timeout: 30_000 });
     await expect(dialog.getByRole("status")).toHaveText(["Codex used the same profile, so it is disconnected too.", "Grok Build used the same profile, so it is disconnected too."]);
+    await expect(dialog).toHaveAccessibleDescription("The settings of Claude Code, Codex, and Grok Build have no entry for OwnMCP any more.");
   });
 
   test("an entry that a person changed stays byte for byte after the disconnect, and the list keeps the assistant", async ({ page, engine }) => {

@@ -3,7 +3,7 @@ import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp.dev/contracts
 import type { IntegrationList } from "@ownmcp.dev/contracts/grant";
 import type { MissingStore, StorageRenewal, StoreContent, UsedLimit } from "@ownmcp.dev/contracts/storage";
 import { DateTime } from "effect";
-import { type Connected, type ConnectRequest, type Disconnected, editorRefusal, type LeftReason, localClients, type Step, type UndoRequest } from "./clients.ts";
+import { type Connected, type ConnectRequest, type Disconnected, editorRefusal, type LeftReason, localClients, type OtherEntry, type Step, type UndoRequest } from "./clients.ts";
 
 const plain = /^[\w@%+=:,./\\-]+$/u;
 
@@ -46,7 +46,29 @@ export const affected = ({ changed = [], destination }: { readonly changed?: Rea
 
 export const accessBack = (others: ReadonlyArray<string> = []) => others.map((other) => `${nameOf(other)} uses the same profile, so it has its access back too.`);
 
-export const accessEnded = (others: ReadonlyArray<string> = []) => others.map((other) => `${nameOf(other)} used the same profile, so it is disconnected too.`);
+const mayNameAnother = (entry: OtherEntry["entry"] | undefined) => entry === "changed" || entry === "unsure";
+
+export const accessEnded = ({ alsoDisconnected = [], otherEntries = [] }: Pick<Disconnected, "alsoDisconnected" | "otherEntries">) =>
+  alsoDisconnected.map((other) => (mayNameAnother(otherEntries.find(({ client }) => client === other)?.entry) ? `${nameOf(other)} used the same profile, and the access of that profile ended.` : `${nameOf(other)} used the same profile, so it is disconnected too.`));
+
+export const entriesGone = (names: ReadonlyArray<string>) => `The settings of ${allOf(names)} have no entry for OwnMCP any more.`;
+
+export const namesWithoutEntry = (entries: ReadonlyArray<OtherEntry> = []) => entries.flatMap(({ client, entry }) => (entry === "gone" ? [nameOf(client)] : []));
+
+const uninstalling = (name: string) => `To remove it, open Settings in ${name}, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`;
+
+const entryStays = {
+  gone: () => [],
+  left: (name: string) => [`The settings of ${name} still have an entry for OwnMCP. Remove it there.`],
+  extension: (name: string) => [`${name} still has the extension OwnMCP. ${uninstalling(name)}`],
+  changed: (name: string, places: string) => [`OwnMCP left an entry in the ${places} of ${name} as it is, because it was changed or names another profile. Check the ${places} of ${name}. ${name} may still have access.`],
+  unsure: (name: string, places: string) => [`OwnMCP may still be in the ${places} of ${name}. Check them. If they name another profile, ${name} may still have access.`],
+} satisfies { readonly [entry in OtherEntry["entry"]]: (name: string, places: string) => ReadonlyArray<string> };
+
+const placesOf = (client: string) => (Object.values(localClients.find(({ id }) => id === client)?.systems ?? {}).some(({ extensions }) => extensions !== undefined) ? "settings and extensions" : "settings");
+
+export const entriesLeft = (entries: ReadonlyArray<OtherEntry> = []) =>
+  entries.flatMap(({ client, entry, destination, changed = [] }) => [...entryStays[entry](nameOf(client), placesOf(client)), ...(destination === undefined ? [] : affected({ destination, changed }))]);
 
 export const strayEnded = (client: string, profile: string | undefined) => (profile === undefined ? [] : [`The settings of ${nameOf(client)} named the ${profile} profile, so OwnMCP ended the access of that profile too.`]);
 
@@ -100,7 +122,7 @@ const undoing = (result: Disconnected, name: string) => {
     case "already_absent":
       return `${ended} ${result.destination} has no entry for OwnMCP.`;
     case "client_managed":
-      if (result.reason === "extension") return paragraphs(`${ended} It still has the extension OwnMCP.`, `To remove it, open Settings in ${name}, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`);
+      if (result.reason === "extension") return paragraphs(`${ended} It still has the extension OwnMCP.`, uninstalling(name));
       return paragraphs(`${ended} Its settings still have the entry for OwnMCP.`, removal(result.step, result.destination), result.step.after);
     case "unresolved":
       if (result.observed === "foreign_entry") return paragraphs(toCheck(`The settings of ${name} have another entry with the name ownmcp. OwnMCP left it as it is.`, "starts OwnMCP with"), unfinished(result));
@@ -111,11 +133,14 @@ const undoing = (result: Disconnected, name: string) => {
 };
 
 export const undoReport = (result: Disconnected, { client }: typeof UndoRequest.Type) => {
-  const { alsoDisconnected, closedProfile, maybeByHand } = result;
+  const { closedProfile, maybeByHand, otherEntries } = result;
+  const without = namesWithoutEntry(otherEntries);
   return paragraphs(
     undoing(result, nameOf(client)),
     ...(result.state === "entry_left" ? [] : affected(result)),
-    ...accessEnded(alsoDisconnected),
+    ...accessEnded(result),
+    ...(without.length === 0 ? [] : [entriesGone(without)]),
+    ...entriesLeft(otherEntries),
     ...strayEnded(client, closedProfile),
     ...(maybeByHand === undefined ? [] : [`A program that gives the same name used the ${maybeByHand} profile in the last 30 days. It may be a second setup that was made by hand, for example in a project folder, and it may still have access. To end that access, open OwnMCP, go to Assistants, and set its accounts and "New accounts" to "No access".`]),
   );

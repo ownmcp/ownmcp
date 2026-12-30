@@ -13,6 +13,7 @@ import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { windowsPlacesHere } from "../test/windows-places.ts";
 import { layerActionsFor } from "./actions.ts";
+import { bundleIn } from "./clients/bundle.ts";
 import { ClientConfigurator, type Configurator, type Point } from "./clients/configurator.ts";
 import { unsupportedBy } from "./clients/layer.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
@@ -186,6 +187,164 @@ describe("client connect", () => {
       before: [],
       alsoDisconnected: ["codex-cli"],
       ended: ["claude-code", "codex-cli"],
+    });
+  });
+
+  describe("an undo that ends other assistants too", () => {
+    const shared = (label: string, ids: ReadonlyArray<"claude-code" | "codex-cli" | "grok-build">) => {
+      const where = rootIn(label);
+      for (const id of ids) prepareDirectory(where, definition(id));
+      return { where, fileOf: (id: (typeof ids)[number]) => destinationIn(where, definition(id)) };
+    };
+    const textIn = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+    const onWork = (client: Client, ids: ReadonlyArray<"claude-code" | "codex-cli" | "grok-build">) => Effect.forEach(ids, (id) => connectsAs(client, id, "work"), { discard: true });
+
+    test("takes its entry out of the settings of each of them", async () => {
+      const ids = ["claude-code", "codex-cli", "grok-build"] as const;
+      const { where, fileOf } = shared("shared-entries", ids);
+      const seen = await onDevice(where, (client) =>
+        Effect.gen(function* () {
+          yield* onWork(client, ids);
+          const before = ids.map((id) => textIn(fileOf(id))?.includes("ownmcp"));
+          const answer = yield* client["client undo"]({ client: "claude-code", others: true });
+          return { before, answer, after: ids.map((id) => textIn(fileOf(id))) };
+        }),
+      );
+      expect(seen).toEqual({
+        before: [true, true, true],
+        answer: expect.objectContaining({
+          state: "removed",
+          alsoDisconnected: ["codex-cli", "grok-build"],
+          otherEntries: [
+            { client: "codex-cli", entry: "gone", destination: fileOf("codex-cli") },
+            { client: "grok-build", entry: "gone", destination: fileOf("grok-build") },
+          ],
+        }),
+        after: [null, null, null],
+      });
+    });
+
+    const own = (where: Root, profile: string) => `[mcp_servers.ownmcp]\ncommand = ${JSON.stringify(where.command)}\nargs = ["--client-profile", "${profile}", "--installation", "${installationOf(where)}"]\n`;
+
+    test.each([
+      ["has a setting of the person", (where: Root) => `${own(where, "work")}startup_timeout_sec = 30\n`, "left"],
+      ["names a profile that stays open", (where: Root) => own(where, "private"), "changed"],
+      ["starts another program", () => '[mcp_servers.ownmcp]\ncommand = "/usr/bin/theirs"\n', "changed"],
+      ["nobody can read", () => "[mcp_servers.ownmcp\n", "unsure"],
+    ] as const)("leaves an entry that %s byte for byte, names it, and still removes the entry of the next one", async (_, textFor, entry) => {
+      const ids = ["claude-code", "codex-cli", "grok-build"] as const;
+      const { where, fileOf } = shared("shared-kept", ids);
+      const text = textFor(where);
+      const seen = await onDevice(where, (client) =>
+        Effect.gen(function* () {
+          yield* onWork(client, ids);
+          fs.writeFileSync(fileOf("codex-cli"), text);
+          const { state, otherEntries = [], alsoDisconnected } = yield* client["client undo"]({ client: "claude-code", others: true });
+          return { state, alsoDisconnected, entries: otherEntries.map((other) => [other.client, other.entry]), kept: textIn(fileOf("codex-cli")), next: textIn(fileOf("grok-build")) };
+        }),
+      );
+      expect(seen).toEqual({ state: "removed", alsoDisconnected: ["codex-cli", "grok-build"], entries: [["codex-cli", entry], ["grok-build", "gone"]], kept: text, next: null });
+    });
+
+    test("leaves the entry of another installation, although the assistant could remove it", async () => {
+      const { where, fileOf } = shared("shared-installation", ["claude-code", "codex-cli"]);
+      const text = JSON.stringify({ mcpServers: { ownmcp: { type: "stdio", command: where.command, args: ["--client-profile", "work", "--installation", crypto.randomUUID()], env: {} } } });
+      fs.writeFileSync(fileOf("claude-code"), text);
+      installVendor(where, "claude-code");
+      const seen = await onDevice(where, (client) =>
+        Effect.gen(function* () {
+          yield* onWork(client, ["codex-cli"]);
+          const { otherEntries } = yield* client["client undo"]({ client: "codex-cli", others: true });
+          return { otherEntries, kept: textIn(fileOf("claude-code")) };
+        }),
+      );
+      expect(seen).toEqual({ otherEntries: [{ client: "claude-code", entry: "changed" }], kept: text });
+    });
+
+    test.each([
+      ["no longer has an entry", "", []],
+      ["still has its entry", "startup_timeout_sec = 30\n", ["codex-cli"]],
+    ] as const)("counts an assistant that %s for the next connect of the profile", async (_, extra, returning) => {
+      const { where, fileOf } = shared("shared-return", ["claude-code", "codex-cli"]);
+      const seen = await onDevice(where, (client) =>
+        Effect.gen(function* () {
+          yield* onWork(client, ["claude-code", "codex-cli"]);
+          if (extra !== "") fs.appendFileSync(fileOf("codex-cli"), extra);
+          yield* client["client undo"]({ client: "claude-code", others: true });
+          const again = yield* Effect.result(connectsAs(client, "claude-code", "work"));
+          const { profiles } = yield* client["client list"]({});
+          return { again: Result.isFailure(again) ? again.failure : again.success.state, programs: profiles.find(({ id }) => id === "work")?.programs };
+        }),
+      );
+      expect(seen).toEqual(returning.length === 0 ? { again: "applied", programs: ["claude-code"] } : { again: expect.objectContaining({ profile: { id: "work", returning, unread: [] } }), programs: ["codex-cli"] });
+    });
+
+    test("ends the access of an assistant that got it back with its old entry, also when nobody can read its settings", async () => {
+      const { where, fileOf } = shared("shared-unread-later", ["claude-code", "codex-cli"]);
+      const seen = await onDevice(where, (client) =>
+        Effect.gen(function* () {
+          yield* onWork(client, ["claude-code", "codex-cli"]);
+          fs.appendFileSync(fileOf("codex-cli"), "startup_timeout_sec = 30\n");
+          yield* client["client undo"]({ client: "claude-code", others: true });
+          yield* client["client connect"]({ client: "claude-code", profile: "work", others: true });
+          const between = yield* endedIn(client);
+          fs.writeFileSync(fileOf("codex-cli"), "[mcp_servers.ownmcp\n");
+          yield* client["client undo"]({ client: "codex-cli", others: true });
+          return { between, after: yield* endedIn(client) };
+        }),
+      );
+      expect(seen).toEqual({ between: [], after: ["work"] });
+    });
+
+    const extended = (label: string) => {
+      const where = rootIn(label);
+      for (const id of ["claude-code", "claude-desktop"] as const) prepareDirectory(where, definition(id), "darwin");
+      const extensionOn = (profile: string) => installExtension(where, JSON.stringify({ server: { mcp_config: { command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] } } }));
+      return { where, extensionOn };
+    };
+    const onMac: Options = { on: "darwin", qualifies: ({ id }) => Effect.succeed(id !== "claude-desktop") };
+
+    test.each([
+      ["work", "extension"],
+      ["private", "changed"],
+    ] as const)("names the extension of an assistant that starts the %s profile", async (profile, entry) => {
+      const { where, extensionOn } = extended("shared-extension");
+      const seen = await onDevice(
+        where,
+        (client) =>
+          Effect.gen(function* () {
+            yield* connectsAs(client, "claude-code", "work");
+            yield* client["client connect"]({ client: "claude-desktop", profile: "work" });
+            extensionOn(profile);
+            const { otherEntries = [] } = yield* client["client undo"]({ client: "claude-code", others: true });
+            return otherEntries.map((other) => [other.client, other.entry]);
+          }),
+        undefined,
+        onMac,
+      );
+      expect(seen).toEqual([["claude-desktop", entry]]);
+    });
+
+    test.each([
+      ["keeps the file for an extension of a profile that stays open", "private", true],
+      ["deletes the file for an extension of the profile that ends", "work", false],
+    ] as const)("%s", async (_, latest, kept) => {
+      const { where, extensionOn } = extended("shared-bundle");
+      const seen = await onDevice(
+        where,
+        (client) =>
+          Effect.gen(function* () {
+            yield* connectsAs(client, "claude-code", "work");
+            yield* client["client connect"]({ client: "claude-desktop", profile: "work" });
+            extensionOn("work");
+            yield* client["client connect"]({ client: "claude-desktop", profile: latest });
+            yield* client["client undo"]({ client: "claude-code", others: true });
+            return fs.existsSync(bundleIn(where.data));
+          }),
+        undefined,
+        onMac,
+      );
+      expect(seen).toBe(kept);
     });
   });
 

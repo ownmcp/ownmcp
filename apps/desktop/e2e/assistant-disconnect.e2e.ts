@@ -331,6 +331,25 @@ test.describe("a disconnect that leaves something over", () => {
     ]);
   });
 
+  for (const [kept, entries, description, lines] of [
+    ["no entry", ["gone", "gone"], "The settings of Claude Code, Codex, and Grok Build have no entry for OwnMCP any more.", []],
+    ["one entry", ["gone", "left"], "The settings of Claude Code and Codex have no entry for OwnMCP any more.", ["The settings of Grok Build still have an entry for OwnMCP. Remove it there."]],
+    ["one entry that nobody can read", ["unsure", "gone"], "The settings of Claude Code and Grok Build have no entry for OwnMCP any more.", ["OwnMCP may still be in the settings of Codex. Check them. If they name another profile, Codex may still have access."]],
+  ] as const) {
+    test(`names the settings of every assistant after a disconnect that leaves ${kept}`, async ({ page }) => {
+      const { dialog } = await disconnected(page, { ...removed, alsoDisconnected: ["codex-cli", "grok-build"], otherEntries: [{ client: "codex-cli", entry: entries[0] }, { client: "grok-build", entry: entries[1] }] });
+      await expect(dialog).toHaveAccessibleName("Claude Code is disconnected");
+      await expect(dialog).toHaveAccessibleDescription(description);
+      await expect(dialog.getByRole("status")).toHaveText([entries[0] === "unsure" ? "Codex used the same profile, and the access of that profile ended." : "Codex used the same profile, so it is disconnected too.", "Grok Build used the same profile, so it is disconnected too.", ...lines]);
+    });
+  }
+
+  test("names the settings of the other assistant when the entry of the first one stays", async ({ page }) => {
+    const { dialog } = await disconnected(page, { state: "entry_left", reason: "failed", alsoDisconnected: ["codex-cli"], otherEntries: [{ client: "codex-cli", entry: "gone" }] });
+    await expect(leftIn(page, "Left over")).toHaveText("OwnMCP could not remove its entry from the settings of Claude Code.");
+    await expect(dialog.getByRole("status")).toHaveText(["The settings of Codex have no entry for OwnMCP any more.", "Codex used the same profile, so it is disconnected too."]);
+  });
+
   test("leads to the page of the setup by hand that may still have access", async ({ page }) => {
     const { dialog, place } = await ask(page, { undoes: { ...removed, maybeByHand: "default" }, profiles: [assistant("claude-code"), { id: "default", desktopControl: true, usedAt: new Date().toISOString() }], grants: allowed("claude-code") });
     await dialog.locator("[data-slot=dialog-footer]").getByRole("button", { name: "Disconnect", exact: true }).click();
