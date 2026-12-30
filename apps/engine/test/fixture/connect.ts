@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type Clock, Duration, Effect, Layer, Logger, ManagedRuntime, Result, Schema } from "effect";
+import { type Clock, Duration, Effect, Layer, Logger, ManagedRuntime, PubSub, Result, Schema } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { AccountId } from "../../../../fixtures/site/state.ts";
-import { NoAnswer } from "../../../../packages/browser/errors.ts";
+import { NoAnswer, Refused } from "../../../../packages/browser/errors.ts";
 import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../../packages/browser/profile.ts";
 import type { Generation } from "../../../../packages/browser/supervisor.ts";
@@ -13,6 +13,7 @@ import type { Instrument } from "../../src/lease.ts";
 import { chromeBrowser, type ConnectEngine, connectEngineAt, type ConnectOptions, decodeState } from "../connect-engine.ts";
 import { siteRecipeWith } from "../edited-recipe.ts";
 import { removeOnceReleased } from "../../../../packages/browser/test/removal.ts";
+import { withEnvironment } from "../../../../packages/browser/test/support.ts";
 import { scratch } from "../harness.ts";
 import { actionOver, callAction, integration, pagesIn, passing, testEndpoint, watching } from "../platform-engine.ts";
 import { answerOf, assistantAt, closeAll, gate, until } from "../registered-accounts.ts";
@@ -152,6 +153,25 @@ describe("account connect with Chrome", () => {
     const { root, added, call, engine } = await worldOf("add");
     const { before, account } = await added();
     expect({ before, answer: await call("whoami", account), listed: (await engine.list()).accounts.map(({ selector, state }) => [selector, state]), folders: foldersIn(root) }).toEqual({ before: 401, answer: { result: { id: "a" }, observation: expect.anything() }, listed: [[account, "active"]], folders: [account] });
+  }, 120_000);
+
+  test("never reads with the Chrome of the sign-in window, after an account was added and after it was repaired", async () => {
+    const world = await worldOf("own-chrome");
+    const { call, closes, engine, watch, windowOf } = world;
+    const readsAfter = async (request: Parameters<typeof engine.start>[0]) => {
+      const attempt = await engine.start(request);
+      const at = await windowOf(attempt);
+      await evaluateIn(at, signedInAs("a"));
+      const account = accountIn(await closes(attempt, at));
+      const answer = await call("whoami", account);
+      const pids = watch.watched().filter(({ stopped }) => !stopped).map(({ pid }) => pid);
+      return { account, seen: { answer, reading: pids.length, withTheWindow: pids.includes(at.generation.pid) } };
+    };
+    const added = await readsAfter({ integration });
+    await signedOutIn(world, added.account);
+    const repaired = await readsAfter({ account: added.account });
+    const alone = { answer: { result: { id: "a" }, observation: expect.anything() }, reading: 1, withTheWindow: false };
+    expect({ added: added.seen, repaired: repaired.seen }).toEqual({ added: alone, repaired: alone });
   }, 120_000);
 
   test("repairs an account whose person is still signed in without a window", async () => {
@@ -496,6 +516,21 @@ describe("a sign-in that the engine notices", () => {
     expect(lost).toEqual([]);
   }, 60_000 + rounds * 60_000);
 
+  test("is still there in three reads of one Chrome and in two of the next one, with a cookie without an end", async () => {
+    const world = await worldOf("reads-again", recipes);
+    const { account } = await world.added();
+    const reads = async (times: number) => {
+      const answers: Array<boolean> = [];
+      for (let time = 0; time < times; time += 1) answers.push(isAda(await world.call("whoami", account)));
+      return { answers, reader: world.watch.watched().at(-1) };
+    };
+    const first = await reads(3);
+    await Effect.runPromise(Effect.ignore(first.reader?.chrome.call("Browser.close") ?? Effect.void));
+    await settles(async () => (await holdersIn(world.root, account)) === 0, "The end of the first Chrome");
+    const next = await reads(2);
+    expect({ first: first.answers, next: next.answers, another: next.reader !== undefined && next.reader.pid !== first.reader?.pid }).toEqual({ first: [true, true, true], next: [true, true], another: true });
+  }, 120_000);
+
   test.skipIf(!signals).each([8, 20])("connects although Chrome stands still for %i seconds right after the sign-in, and the session is still there after a restart of the engine", async (seconds) => {
     const site = await siteRunning();
     const time = passing();
@@ -517,7 +552,10 @@ describe("a sign-in that the engine notices", () => {
     expect(isAda(await again.call("whoami", account))).toBe(true);
   }, 120_000);
 
-  test("closes a hidden tab that Chrome names only 8 seconds later, and the one of the next check too", async () => {
+  test.each([
+    { page: "an empty page", late: 1, all: 3 },
+    { page: "the hidden tab of the site", late: 2, all: 4 },
+  ])("closes $page that Chrome names only 8 seconds later, and the pages of the next check too", async ({ late: number, all }) => {
     const site = await siteRunning();
     const time = passing();
     let watches = false;
@@ -529,7 +567,7 @@ describe("a sign-in that the engine notices", () => {
           if (!watches || method !== "Target.createTarget") return answered;
           return Effect.tap(answered, (created) => {
             named.push(Schema.decodeUnknownSync(Created)(created).targetId);
-            return named.length === 1 ? Effect.sleep(Duration.seconds(8)) : Effect.void;
+            return named.length === number ? Effect.sleep(Duration.seconds(8)) : Effect.void;
           });
         });
       return Effect.succeed({ ...chrome, call });
@@ -546,7 +584,7 @@ describe("a sign-in that the engine notices", () => {
     await time.passSeconds(12);
     await settles(async () => (await probesAt(site)) > probes, "The next check");
     await Bun.sleep(1_000);
-    expect({ during, after: await open(), named: named.length, state: stateOf(await engine.follow(attempt)) }).toEqual({ during: 1, after: 0, named: 2, state: "waiting" });
+    expect({ during, after: await open(), named: named.length, state: stateOf(await engine.follow(attempt)) }).toEqual({ during: 1, after: 0, named: all, state: "waiting" });
   }, 120_000);
 
   test.skipIf(!signals || rounds < 2)("goes on after the computer slept for 120 seconds during a check, and connects the person who then signs in", async () => {
@@ -603,7 +641,7 @@ describe("a sign-in that the engine notices", () => {
     expect(seen).toEqual({ awake: "waiting, automatic", end: "connected" });
   }, 300_000);
 
-  test.skipIf(process.platform !== "darwin" || rounds < 2).each(["never goes on", "goes on after the last check"] as const)("ends with the next step to sign in again when the Chrome that reads for the account falls silent during a repair and %s, and that Chrome is ended", async (silence) => {
+  test.skipIf(rounds < 2).each([...(signals ? (["never goes on"] as const) : []), "goes on after the last check"] as const)("ends with the next step to sign in again when the Chrome of the sign-in window falls silent during a repair and %s, and that Chrome is ended", async (silence) => {
     const site = await siteRunning();
     let [silent, asked] = [false, 0];
     const around: Instrument = (_, chrome) => {
@@ -617,21 +655,19 @@ describe("a sign-in that the engine notices", () => {
       return Effect.succeed({ ...chrome, call });
     };
     const world = await worldAt("silent", site.origin, recipes, { around });
-    const { root, engine, watch, windowOf, call } = world;
+    const { root, engine, windowOf, call } = world;
     const { account } = await world.added();
     const [folder = ""] = foldersIn(root);
     await signedOutIn(world, account);
-    const chromes = watch.watched().length;
     const attempt = await engine.start({ account });
     const at = await windowOf(attempt);
-    const shared = watch.watched().length === chromes;
     silent = silence === "goes on after the last check";
     await goes(at, "/home");
     if (silence === "never goes on") process.kill(at.generation.pid, "SIGSTOP");
     await engine.ends(attempt, 200_000);
     const end: unknown = JSON.parse(engine.replies.at(-1) ?? "null");
     const ended = await until(async () => (await holdersIn(root, folder)) === 0);
-    expect({ shared, end, ended, next: await call("whoami", account) }).toEqual({ shared: true, end: { _tag: "SessionUnavailable", signIn: true }, ended: true, next: "SignedOut" });
+    expect({ end, ended, next: await call("whoami", account) }).toEqual({ end: { _tag: "SessionUnavailable", signIn: true }, ended: true, next: "SignedOut" });
   }, 300_000);
 
   test.skipIf(rounds < 2)("asks at most three times while a person types for two minutes at a page that no recipe declares, and the text stays", async () => {
@@ -662,29 +698,6 @@ describe("a sign-in that the engine notices", () => {
     });
     expect(seen).toEqual({ loads: 1, asked: true, kept: true, reply: expect.objectContaining({ state: "waiting", finish: "automatic" }) });
   }, 300_000);
-
-  test.skipIf(process.platform !== "darwin")("waits after its window for a call of the account that still runs: the call gets its answer, and the account connects", async () => {
-    const seen = await behindFront(async (front) => {
-      const world = await worldAt("running-call", frontOrigin);
-      const { account } = await world.added();
-      await signedOutIn(world, account);
-      const attempt = await world.engine.start({ account });
-      const at = await world.windowOf(attempt);
-      await evaluateIn(at, signedInAs("a"));
-      const { rule, reachedBy, release } = heldOnce((method, url) => method === "GET" && url.pathname === "/api/conversations/c-1");
-      return front.during(rule, async () => {
-        const answer = world.call("get_conversation", account, { id: "c-1" });
-        await reachedBy(answer);
-        const ending = world.closes(attempt, at);
-        await settles(async () => stateOf(await world.engine.follow(attempt)) === "checking", "The check after the window");
-        await Bun.sleep(2_000);
-        const during = stateOf(await world.engine.follow(attempt));
-        release();
-        return { during, answer: await answer, end: stateOf(await ending) };
-      });
-    });
-    expect(seen).toEqual({ during: "checking", answer: { result: expect.objectContaining({ id: "c-1" }), observation: expect.anything() }, end: "connected" });
-  }, 120_000);
 
   test("is still there after a stop of the engine during the check, and the next call answers without a new sign-in", async () => {
     const seen = await behindFront(async (front) => {
@@ -804,7 +817,7 @@ describe("a sign-in that the engine notices", () => {
         await site.reached;
         return front.during(signedOut, async () => {
           const attempt = await engine.start({ account });
-          await (process.platform === "darwin" ? reading.reached : looked.promise);
+          await looked.promise;
           await Bun.sleep(1_000);
           site.open();
           const answer = await calling;
@@ -863,6 +876,95 @@ describe("a sign-in that the engine notices", () => {
       );
     });
     expect(seen).toEqual({ loads: 1, probes: 1, later: 0 });
+  }, 120_000);
+
+  const mail = "mailto:a@example.com";
+
+  const askingForMail = {
+    "a redirect": () => new Response(null, { status: 302, headers: { location: mail } }),
+    "a script": () => new Response(`<!doctype html><title>Mail</title><script>location.href = "${mail}"</script>`, { headers: { "content-type": "text/html" } }),
+  };
+
+  const isStartPage = (method: string, url: URL) => method === "GET" && url.pathname === "/";
+
+  test.skipIf(process.platform !== "linux").each(Object.entries(askingForMail))("starts no mail program from the tab beside the window when the start page asks for one by %s", async (way, answer) => {
+    const programs = scratch("connect-chrome-programs");
+    const started = path.join(programs, "started");
+    writeFileSync(path.join(programs, "xdg-email"), `#!/bin/sh\necho "$1" >> "${started}"\n`, { mode: 0o755 });
+    const seen = await withEnvironment({ PATH: `${programs}:${process.env["PATH"] ?? ""}` }, () =>
+      behindFront(async (front) => {
+        const { engine, windowOf } = await worldAt(`no-mail-${way.replaceAll(" ", "-")}`, frontOrigin, recipes);
+        const at = await windowOf(await engine.start({ integration }));
+        let asked = 0;
+        return front.during({ matches: isStartPage, answer: () => ((asked += 1), answer()) }, async () => {
+          await goes(at, "/home");
+          await settles(async () => asked > 0, "The tab beside the window");
+          await Bun.sleep(2_000);
+          return existsSync(started) ? readFileSync(started, "utf8") : "nothing";
+        });
+      }),
+    );
+    expect(seen).toBe("nothing");
+  }, 120_000);
+
+  const loggedIn = async ({ chrome }: At["generation"], targetId: string) => {
+    const entries: Array<string> = [];
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const events = yield* chrome.events;
+          const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String })));
+          yield* Effect.forkScoped(
+            Effect.forever(
+              Effect.map(PubSub.take(events), ({ method, params, sessionId: from }) => {
+                if (method === "Log.entryAdded" && from === sessionId) entries.push(Schema.decodeUnknownSync(Schema.Struct({ entry: Schema.Struct({ text: Schema.String }) }))(params).entry.text);
+              }),
+            ),
+          );
+          yield* chrome.call("Log.enable", {}, sessionId);
+          yield* Effect.sleep("1 second");
+        }),
+      ),
+    );
+    return entries;
+  };
+
+  test("refuses the mail program to the start page in the tab that reads for the account, and the read answers", async () => {
+    const seen = await behindFront(async (front) => {
+      const world = await worldAt("reads-without-mail", frontOrigin, recipes);
+      const { account } = await world.added();
+      killedIn(world);
+      const answer = await front.during({ matches: isStartPage, answer: askingForMail["a script"] }, () => world.call("whoami", account));
+      const reading = world.watch.watched().at(-1);
+      if (reading === undefined) throw new Error("No Chrome reads for the account.");
+      return { ada: isAda(answer), entries: (await loggedIn(reading, reading.made[0] ?? "")).filter((text) => text.includes("mailto:")) };
+    });
+    expect(seen).toEqual({ ada: true, entries: [expect.stringContaining("Not allowed to launch 'mailto:'")] });
+  }, 120_000);
+
+  const readRefused = (refused: string) => {
+    let refuses = false;
+    return behindFront(async (front) => {
+      const world = await worldAt(`refuses-${refused}`, frontOrigin, recipes, {
+        intercept: (_, chrome) => (method, ...rest) => (refuses && method === refused ? Effect.fail(new Refused({ method, detail: "The test refuses it." })) : chrome.call(method, ...rest)),
+      });
+      const { account } = await world.added();
+      killedIn(world);
+      refuses = true;
+      let asked = 0;
+      const answer = await front.during({ matches: isStartPage, answer: (forward) => ((asked += 1), forward()) }, () => world.call("whoami", account));
+      refuses = false;
+      return { answer, asked, next: isAda(await world.call("whoami", account)) };
+    });
+  };
+
+  test.each(["Log.enable"])("does not open the start page for a read when Chrome refuses %s", async (refused) => {
+    expect(await readRefused(refused)).toEqual({ answer: "SessionUnavailable", asked: 0, next: true });
+  }, 120_000);
+
+  test("ends the read when Chrome refuses to close the empty page, and asks for the start page at most once", async () => {
+    const { asked, ...seen } = await readRefused("Target.closeTarget");
+    expect({ ...seen, again: asked > 1 }).toEqual({ answer: "SessionUnavailable", next: true, again: false });
   }, 120_000);
 
   test.skipIf(process.platform === "darwin")("leaves the downloads of the person as they are after a check", async () => {
@@ -949,8 +1051,7 @@ describe("the Chrome of an account at a security check", () => {
       await evaluateIn(at, signedInAs("a"));
       return { answer, during, end: stateOf(await closes(attempt, at)), next: await call("whoami", account) };
     });
-    const reads = process.platform === "darwin";
-    expect(seen).toEqual({ answer: reads ? "AccountCheckpoint" : "SessionUnavailable", during: ["waiting", [reads ? "checkpoint" : "active"]], end: "connected", next: expect.objectContaining({ result: { id: "a" } }) });
+    expect(seen).toEqual({ answer: "SessionUnavailable", during: ["waiting", ["active"]], end: "connected", next: expect.objectContaining({ result: { id: "a" } }) });
   }, 120_000);
 
   test("ends after a write that was being prepared when another call met the check: the write names the check and sends nothing, and the same write is sent once after a repair", async () => {
@@ -1030,28 +1131,4 @@ describe("the Chrome of an account at a security check", () => {
     expect(seen).toEqual({ beside: "AccountCheckpoint", answer: "AccountCheckpoint", started: 0, gone: true });
   }, 120_000);
 
-  test.skipIf(process.platform !== "darwin")("starts again for a sign-in window when a call that met the login page ended it right before the window opened", async () => {
-    const held = versionHeld(2, "after");
-    const seen = await behindFront(async (front) => {
-      const { added, engine, watch, windowOf, closes, call } = await worldAt("ended-before-window", frontOrigin, checkedRecipes, { intercept: held.intercept });
-      const { account } = await added();
-      await call("whoami", account);
-      const reading = watch.watched().at(-1);
-      const page = reading?.made[0];
-      if (reading === undefined || page === undefined) throw new Error("No Chrome reads for the account.");
-      await evaluateIn({ generation: reading, page }, `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
-      held.arm();
-      const attempt = await engine.start({ account });
-      await held.reached;
-      const answer = await front.during(sentTo("/login"), () => call("whoami", account));
-      await settles(async () => allStopped(watch), "The end of Chrome");
-      const chromes = watch.watched().length;
-      held.open();
-      const at = await windowOf(attempt);
-      const started = watch.watched().length - chromes;
-      await evaluateIn(at, signedInAs("a"));
-      return { answer, end: stateOf(await closes(attempt, at)), started, next: await call("whoami", account) };
-    });
-    expect(seen).toEqual({ answer: "SignedOut", end: "connected", started: 1, next: expect.objectContaining({ result: { id: "a" } }) });
-  }, 120_000);
 });

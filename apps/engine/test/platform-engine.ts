@@ -27,7 +27,7 @@ import { mirrorLayout } from "../src/mirror-layout.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
-import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
+import { type Instrument, layerChromeLease, programless, type SignIn } from "../src/lease.ts";
 import { bindAppChrome } from "../../../packages/browser/executor.ts";
 import type { PageRequest } from "../../../packages/browser/page.ts";
 import type { ProcessTable } from "../../../packages/browser/profile.ts";
@@ -509,9 +509,12 @@ const isTargetCreated = Schema.is(TargetCreated);
 
 const isTarget = Schema.is(Schema.Struct({ targetId: Schema.String }));
 
+const isSession = Schema.is(Schema.Struct({ sessionId: Schema.String }));
+
 export const watching = (intercept: (account: string, chrome: Generation) => Generation["call"] = (_, chrome) => chrome.call) => {
   type Entry = Omit<Watched, "created" | "made" | "closed" | "stopped"> & { readonly created: Array<Created>; readonly made: Array<string>; readonly closed: Array<string>; stopped: boolean };
   const watched: Array<Entry> = [];
+  const empty = new Set<string>();
   const instrument: Instrument = (account, chrome) =>
     Effect.gen(function* () {
       const events = yield* chrome.events;
@@ -526,6 +529,7 @@ export const watching = (intercept: (account: string, chrome: Generation) => Gen
         ),
       );
       yield* Effect.orDie(chrome.call("Target.setDiscoverTargets", { discover: true, filter: [{}] }));
+      const targets = new Map<string, string>();
       const call = intercept(account, chrome);
       return {
         ...chrome,
@@ -533,12 +537,14 @@ export const watching = (intercept: (account: string, chrome: Generation) => Gen
           Effect.tap(call(method, params, sessionId, within), (reply) =>
             Effect.sync(() => {
               if (method === "Target.createTarget" && isTarget(reply)) entry.made.push(reply.targetId);
+              if (method === "Target.attachToTarget" && isTarget(params) && isSession(reply)) targets.set(reply.sessionId, params.targetId);
+              if (method === "Runtime.evaluate" && String(Reflect.get(params ?? {}, "expression")).includes(programless)) empty.add(targets.get(sessionId ?? "") ?? "");
               if (method === "Target.closeTarget" && isTarget(params)) entry.closed.push(params.targetId);
             }),
           ),
       };
     });
-  return { instrument, watched: (): ReadonlyArray<Watched> => watched.map((entry) => ({ ...entry, created: [...entry.created], made: [...entry.made], closed: [...entry.closed] })) };
+  return { instrument, watched: (): ReadonlyArray<Watched> => watched.map((entry) => ({ ...entry, created: entry.created.filter(({ targetId }) => !empty.has(targetId)), made: entry.made.filter((targetId) => !empty.has(targetId)), closed: entry.closed.filter((targetId) => !empty.has(targetId)) })) };
 };
 
 export const unexplainedPages = (generations: ReadonlyArray<Watched>, test: ReadonlyArray<string> = []) =>

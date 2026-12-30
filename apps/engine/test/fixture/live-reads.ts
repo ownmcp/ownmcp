@@ -28,8 +28,6 @@ const made = () => {
 
 const typed = "Typed-by-a-person-7";
 
-const early = process.platform === "darwin";
-
 const typesPassword = `document.body.insertAdjacentHTML("beforeend", '<iframe name="other"></iframe><form method="post" action="/nowhere" target="other"><input name="password" value="${typed}"></form>'); document.forms[0].submit(); fetch("/nowhere", { method: "POST", body: new URLSearchParams({ password: "${typed}" }) }).then(({ status }) => status)`;
 
 const keeping = (heard: Array<string>) => (chrome: Generation) =>
@@ -279,7 +277,7 @@ describe("live reads through Chrome", () => {
       return { ended, ...sent };
     };
     const reading = () => run(fixtureRecipe, folder, [get, get], "recipes/site", seams);
-    const window = await during("403", (page) => page === (early ? 2 : 1), () => signedIn(reading()));
+    const window = await during("403", (page) => page === 1, () => signedIn(reading()));
     lines.length = 0;
     const after = await during("403", (_, isIn) => isIn, () => signedIn(reading()));
     lines.length = 0;
@@ -293,8 +291,8 @@ describe("live reads through Chrome", () => {
     const stopped = (reason: string) => `Stopped in read 1 of 2: ${reason}. No further request was sent.`;
     const without = "The sign-in ended without an account: the page of the site answered 403.";
     expect({ window, after, connected, later }).toEqual({
-      window: { ended: without, pages: early ? 2 : 1, requests: 0 },
-      after: { ended: without, pages: early ? 3 : 2, requests: 0 },
+      window: { ended: without, pages: 1, requests: 0 },
+      after: { ended: without, pages: 2, requests: 0 },
       connected: true,
       later: [
         ...(["500", "999"] as const).map((name) => ({ name, ended: "false", pages: 1, requests: 0, said: stopped(`the page of the site answered ${name}`) })),
@@ -385,7 +383,7 @@ describe("live reads through Chrome", () => {
     const names = ["leaves", "frame", "leaves", "frame"] as const;
     const reasons = names.map((name) => `the page of the site answered ${name === "leaves" ? 429 : 403}`);
     const window = [];
-    for (const name of names) window.push(await during(name, early ? 1 : 0, () => signedIn(reading())));
+    for (const name of names) window.push(await during(name, 0, () => signedIn(reading())));
     lines.length = 0;
     const histories = new Set<string>();
     const telling = {
@@ -406,7 +404,7 @@ describe("live reads through Chrome", () => {
       window: reasons.map((reason) => ({ ended: `The sign-in ended without an account: ${reason}.`, requests: 0, said: undefined })),
       connected: true,
       later: reasons.map((reason) => ({ ended: "false", requests: 0, said: `Stopped in read 1 of 1: ${reason}. No further request was sent.` })),
-      histories: early ? ["?1", "?2"] : ["?1"],
+      histories: process.platform === "darwin" ? ["?1", "?2"] : ["?1"],
     });
   }, 300_000);
 
@@ -433,8 +431,8 @@ describe("live reads through Chrome", () => {
     lines.length = 0;
     const good = await during(false);
     expect({ refused, good, done: lines.includes("All 1 reads are done.") }).toEqual({
-      refused: { ended: "The sign-in ended without an account: the page of the site answered 403.", pages: early ? 3 : 2, requests: 0 },
-      good: { ended: "true", pages: early ? 5 : 4, requests: expect.any(Number) },
+      refused: { ended: "The sign-in ended without an account: the page of the site answered 403.", pages: 2, requests: 0 },
+      good: { ended: "true", pages: 4, requests: expect.any(Number) },
       done: true,
     });
   }, 180_000);
@@ -511,13 +509,13 @@ describe("live reads through Chrome", () => {
           if (url.pathname !== "/") return false;
           if (more) pages += 1;
           else opened += 1;
-          return !answers && !more && opened >= (early ? 2 : 1);
+          return !answers && !more && opened >= 1;
         },
         answer: (forward: () => Promise<Response>) => closed.promise.then(forward),
       };
       const person = async (over: () => boolean) => {
         await isAsked(over);
-        await settles(async () => over() || (opened >= (early ? 2 : 1) && windowOf() !== undefined), "The sign-in window");
+        await settles(async () => over() || (opened >= 1 && windowOf() !== undefined), "The sign-in window");
         const [window, from] = [windowOf(), heard.length];
         if (answers) await settles(async () => over() || heard.slice(from).some((reply) => /"value":\[true,(?:true|false),200\]/u.test(reply)), "The look at the page");
         more = true;
@@ -569,7 +567,7 @@ describe("live reads through Chrome", () => {
         const ended = await beside(run(fixtureRecipe, path.join(home, name), [get], "recipes/site", seams), person).then(String, (error: unknown) => (error instanceof Error ? error.message : "no error"));
         over = true;
         await Bun.sleep(1_000);
-        return { ended, checks, pages: pages - (early ? 1 : 0), later };
+        return { ended, checks, pages, later };
       });
     };
     const ended = "The sign-in ended without an account: 3 checks of the sign-in found no account.";
