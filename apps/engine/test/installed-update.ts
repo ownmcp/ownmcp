@@ -73,13 +73,13 @@ const start = async (target: Target, { press = null, args = [], keepLog = false 
 
 const serve = (packageFile: string, trusted: string, foreign: string, repository: string) => {
   let feed: Feed = "offered";
-  const asked: string[] = [];
+  const asked: { readonly pathname: string; readonly search: string; readonly headers: Readonly<Record<string, string>> }[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
     fetch: (request) => {
-      const { pathname } = new URL(request.url);
-      asked.push(pathname);
+      const { pathname, search } = new URL(request.url);
+      asked.push({ pathname, search, headers: Object.fromEntries(request.headers) });
       if (feed === "closed") return new Response(null, { status: 503 });
       if (pathname === "/feed") {
         if (feed === "stopped") return new Response(null, { status: 204 });
@@ -97,9 +97,19 @@ const serve = (packageFile: string, trusted: string, foreign: string, repository
     turn: (wanted: Feed) => {
       feed = wanted;
     },
-    downloads: () => asked.filter((pathname) => pathname.includes("/releases/")).length,
+    downloads: () => asked.filter(({ pathname }) => pathname.includes("/releases/")).length,
+    asked: () => asked,
   };
 };
+
+const named = new Set(["accept", "accept-encoding", "connection", "host", "range", "user-agent"]);
+
+const nothingOfThePerson = (feed: ReturnType<typeof serve>) =>
+  row("a check names no account, no device and no installed version", async () => {
+    const told = feed.asked().filter(({ search, headers }) => search !== "" || Object.keys(headers).some((name) => !named.has(name)) || Object.values(headers).some((value) => value.includes(installed)));
+    const agents = [...new Set(feed.asked().map(({ headers }) => headers["user-agent"] ?? "none"))];
+    return verdict(feed.asked().length > 0 && told.length === 0, `${feed.asked().length} requests, the programs ${JSON.stringify(agents)}, ${JSON.stringify(told.slice(0, 3))}`);
+  });
 
 const store = path.join(drill, "kept.db");
 const kept = async (target: Target, mode: "create" | "read" | "remove") =>
@@ -118,7 +128,11 @@ const assistant = (target: Target) => {
   void (async () => {
     for await (const part of child.stdout.pipeThrough(new TextDecoderStream())) text += part;
   })();
-  return { answered: () => text.includes('"id":1'), ended: () => child.exitCode !== null || child.signalCode !== null };
+  return {
+    answered: () => text.includes('"id":1'),
+    ended: () => child.exitCode !== null || child.signalCode !== null,
+    end: () => child.kill(),
+  };
 };
 
 const updateFolder = (target: Target) => path.join(target.dataRoots[0] ?? "", "update");
@@ -158,8 +172,45 @@ const click = async (target: Target, feed: ReturnType<typeof serve>, connected: 
       const ended = await reaches("The end of the old connection", stdio.ended, minute);
       const fresh = assistant(target);
       const answered = await reaches("The answer to a new connection", fresh.answered, minute);
+      fresh.end();
       return verdict(ended && answered, `ended ${ended}, answered ${answered}`);
     });
+};
+
+const calledMeanwhile = async (target: Target, feed: ReturnType<typeof serve>) => {
+  await again(target);
+  feed.turn("offered");
+  const pressing = await start(target, { press: "Restart to update" });
+  await row(`assistants that start during the install leave ${next} running`, async () => {
+    await reaches("The click", () => states(pressing.pid).some(({ kind }) => kind === "installing"));
+    const deadline = Date.now() + 6 * minute;
+    let calls = 0;
+    for (; Date.now() < deadline && !restarted(pressing); calls += 1) {
+      const called = assistant(target);
+      await Bun.sleep(500);
+      called.end();
+    }
+    await Bun.sleep(5_000);
+    const shells = versionsOf().filter(({ pid }) => running(pid));
+    const last = assistant(target);
+    const answered = await reaches("The answer after the install", last.answered, minute);
+    last.end();
+    return verdict(calls > 0 && answered && shells.length === 1 && shells[0]?.version === next, `${calls} starts, answered ${answered}, ${observed()}`);
+  });
+};
+
+const brokenEngine = async (target: Target, feed: ReturnType<typeof serve>) => {
+  await again(target);
+  feed.turn("offered");
+  fs.writeFileSync(target.engine, "broken");
+  const pressing = await start(target, { press: "Restart to update" });
+  await row(`${next} arrives although the engine of ${installed} does not start`, async () => {
+    const replaced = await reaches("The start of the new version", () => restarted(pressing), 6 * minute);
+    const fresh = assistant(target);
+    const answered = await reaches("The answer of the new engine", fresh.answered, minute);
+    fresh.end();
+    return verdict(replaced && answered, observed());
+  });
 };
 
 const refusals = async (target: Target, feed: ReturnType<typeof serve>) => {
@@ -279,10 +330,16 @@ if (import.meta.main)
       fs.rmSync(drill, { recursive: true, force: true });
     });
     const feed = serve(packageFile, trusted, foreign, repository);
-    if (process.platform === "linux") return byHand(target, await read(newer), feed);
+    if (process.platform === "linux") {
+      await byHand(target, await read(newer), feed);
+      return nothingOfThePerson(feed);
+    }
     await click(target, feed, false);
     if (process.platform === "darwin") await signature(target);
     await click(target, feed, true);
+    await calledMeanwhile(target, feed);
+    await brokenEngine(target, feed);
     await refusals(target, feed);
     await nextStarts(target, feed);
+    await nothingOfThePerson(feed);
   });
