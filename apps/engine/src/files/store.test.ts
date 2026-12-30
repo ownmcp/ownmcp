@@ -1536,7 +1536,7 @@ describe("the survey of an account", () => {
       mkdirSync(path.join(folder, "trip"));
       writeFileSync(path.join(folder, "trip", "mine.txt"), "mine");
     }, { state: "there", others: "some" }],
-    ["nothing, since the folder is away", (folder) => renameSync(folder, `${folder}-away`), { state: "gone", others: "none" }],
+    ["that nobody can tell, since the folder is away", (folder) => renameSync(folder, `${folder}-away`), { state: "gone", others: "unknown" }],
     ["nothing, since the disk is away", (folder) => {
       renameSync(path.dirname(folder), `${path.dirname(folder)}-away`);
       symlinkSync(path.join(folder, "nowhere"), path.dirname(folder), "junction");
