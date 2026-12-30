@@ -302,9 +302,9 @@ test.describe("from the page Private network", () => {
     await row.click();
     await expect(dialog).toHaveAccessibleName(stepName);
     await setRoute(page, { shown: inState("not_running") });
+    await expect(setUp).toContainText("Possible once the address is ready");
     await dialog.getByRole("link", { name: "Open Private network" }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(setUp).toContainText("Possible once the address is ready");
     await expect(page.getByRole("heading", { level: 1, name: "Private network" })).toBeFocused();
   });
 
