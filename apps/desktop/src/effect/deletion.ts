@@ -24,11 +24,12 @@ import { MoreHorizontalIcon, Trash2Icon } from "./ui/icons.ts";
 const copy = {
   entry: "Delete data on this device",
   title: { connected: "Remove this account and delete its data?", removed: "Delete the data of this account?" },
+  endsText: "Assistants and apps can no longer use it.",
   deleted: "Deleted",
   deletedText: (size: string | null, recordings: boolean) => `Saved messages and profiles${recordings ? ", recordings" : ""}, and the sign-in${size === null ? "" : `: ${size} on this device`}. This cannot be undone.`,
-  staysText: (site: string | null) => `Your account on ${site ?? "the site"}. OwnMCP also keeps the limits and active times of this account, a record of what was changed with it, and which assistants could use it. None of this comes back with a new sign-in.`,
+  staysText: (site: string | null) => `Your account on ${site ?? "the site"}. OwnMCP also keeps the limits, the active times, a record of changes, and which assistants could use it.`,
   later: "Later",
-  laterText: "The account leaves the list. If you sign in again, it starts as a new account. Limits already used on this site still count until they reset.",
+  laterText: "If you sign in again, it starts as a new account. Used limits still count until they reset.",
   confirm: { connected: "Remove and delete data", removed: "Delete data" },
   removingSoon: "A change that is running has 5 seconds to finish. Then the browser of this account closes and its data is deleted. This goes on when you leave this page, but do not quit OwnMCP before the data is deleted.",
   removingLate: "The browser of this account does not answer. This can take up to a minute, then its data is deleted. This goes on when you leave this page, but do not quit OwnMCP before the data is deleted.",
@@ -122,7 +123,7 @@ export const DeletionContent = <Msg>(
       h,
       { key: "facts", label: copy.title[form] },
       h.dl.class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 leading-5").children(
-        ...(connected ? fact(accountCopy.ends, accountCopy.endsText) : []),
+        ...(connected ? fact(accountCopy.ends, copy.endsText) : []),
         ...fact(copy.deleted, copy.deletedText(typeof bytes === "number" && bytes > 0 ? sizeText(bytes) : null, recordings)),
         ...fact(accountCopy.stays, copy.staysText(site?.label ?? null)),
         ...fact(copy.later, copy.laterText),
