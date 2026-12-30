@@ -247,6 +247,21 @@ describe("the updates of a listen", () => {
     expect(seen).toEqual({ early: false, second: true, isDone: true, names: [], first: true });
   });
 
+  test("hold no pause once their listen has ended, although one still waits", async () => {
+    const seen = await following(({ listen, change, published }) =>
+      Effect.gen(function* () {
+        const { leave, hears } = yield* listen("1");
+        const waiting = published();
+        yield* leave;
+        const pause = yield* change(paused("a"));
+        const isDone = pause.isDone();
+        if (!isDone) yield* TestClock.adjust(confirmWithin);
+        return { waiting, isDone, names: yield* pause.names, heard: hears() };
+      }),
+    );
+    expect(seen).toEqual({ waiting: 1, isDone: true, names: [], heard: false });
+  });
+
   test("are not sent when the right ends between the check of the listen and the publication", async () => {
     const seen = await following(({ listen, change, duringCheck, close, published }) =>
       Effect.gen(function* () {
