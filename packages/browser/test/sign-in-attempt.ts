@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { inspect } from "node:util";
-import { Cause, Effect, Exit, Logger, Option, PubSub, Redacted, Semaphore } from "effect";
+import { Cause, Effect, Exit, Logger, Option, Redacted, Semaphore } from "effect";
 import { type Asked, type Plan, probeScheme, type Reply, type School, withSchool } from "../../../fixtures/site/school.ts";
 import { locate } from "../locator.ts";
 import { type Layout, legacyLayout, signInLayouts } from "../profile.ts";
@@ -9,7 +9,7 @@ import { type SignInPage, signInWindows } from "../sign-in-window.ts";
 import { generation, type Generation } from "../supervisor.ts";
 import type { Program } from "./programs.ts";
 import { personAt, type Person } from "./sign-in-person.ts";
-import { run, withData } from "./support.ts";
+import { hearsAll, run, withData } from "./support.ts";
 
 export const watchedMs = 10_000;
 
@@ -57,8 +57,7 @@ export const attemptIn = async (data: string, one: Case, school: School, program
 
   const instrument = (chrome: Generation) =>
     Effect.gen(function* () {
-      const events = yield* chrome.events;
-      yield* Effect.forkScoped(Effect.forever(Effect.map(PubSub.take(events), (event) => said.push(JSON.stringify(event), inspect(event, { depth: 9, showHidden: true })))));
+      yield* hearsAll(chrome, (event) => void said.push(JSON.stringify(event), inspect(event, { depth: 9, showHidden: true })));
       const person = personAt(chrome);
       const acting = async () => {
         try {

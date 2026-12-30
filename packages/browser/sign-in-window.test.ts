@@ -7,7 +7,7 @@ import { Paused, type SignInPage } from "./paused.ts";
 import { signInLayout } from "./profile.ts";
 import { type SignInOptions, signInWindows } from "./sign-in-window.ts";
 import type { Event, Generation } from "./supervisor.ts";
-import { alive, holders, run, standInExecutable, undeletable, withData } from "./test/support.ts";
+import { alive, hearsAll, holders, run, standInExecutable, undeletable, withData } from "./test/support.ts";
 
 const page: SignInPage = { site: "https://school.example", address: "https://school.example/admin/tool/mobile/launch.php?passport=own", scheme: "site" };
 
@@ -32,8 +32,7 @@ const speaking =
   (told: Told, frames: ReadonlyArray<object>, filler = 0) =>
   (chrome: Generation) =>
     Effect.gen(function* () {
-      const events = yield* chrome.events;
-      yield* Effect.forkScoped(Effect.forever(Effect.map(PubSub.take(events), (event) => told.heard.push(`${JSON.stringify(event)} ${inspect(event, { depth: 9, showHidden: true })}`))));
+      yield* hearsAll(chrome, (event) => void told.heard.push(`${JSON.stringify(event)} ${inspect(event, { depth: 9, showHidden: true })}`));
       const scope = yield* Effect.scope;
       const says = chrome.call("Stand.says", { frames: frames.map((frame) => JSON.stringify(frame)), filler });
       return {
