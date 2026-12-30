@@ -74,6 +74,28 @@ describe("a body of Bun whose client does not read", () => {
     expect(await held((controller) => void controller.close(new Error("cut")))).toEqual({ late: 0, whole: false, complete: false });
   }, 30_000);
 
+  test("confirms no further piece of 16 MiB until its client reads, and then all of them", async () => {
+    let confirmed = 0;
+    const port = serving(
+      () =>
+        new ReadableStream<Uint8Array>({
+          type: "direct",
+          pull: async (controller) => {
+            for (; confirmed < 4; confirmed += 1) await controller.write(new Uint8Array(16 * mib).fill(early));
+            void controller.end();
+          },
+        }),
+    );
+    const client = await silent(port);
+    await still(() => confirmed);
+    const unread = confirmed;
+    await still(() => confirmed);
+    const later = confirmed;
+    client.socket.resume();
+    await client.over();
+    expect({ stoodStill: unread === later && unread < 4, confirmed, early: client.seen.early }).toEqual({ stoodStill: true, confirmed: 4, early: 64 * mib });
+  }, 60_000);
+
   test("gets them all after a plain end", async () => {
     expect(await held((controller) => void controller.end())).toEqual({ late: 9_000, whole: true, complete: true });
   }, 30_000);
