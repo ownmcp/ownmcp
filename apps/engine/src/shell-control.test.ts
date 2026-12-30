@@ -4,8 +4,9 @@ import type { AutostartAttempt, AutostartOutcome } from "@ownmcp/contracts/devic
 import { Clock, Effect, Exit, Result, Scope } from "effect";
 import { heldClock } from "../test/connect-engine.ts";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
+import { lines, readyEndpoint } from "../test/engine-lines.ts";
 import { childTarget, testEngine } from "../test/platform-engine.ts";
-import { forget, hear, heard, within } from "../test/process-errors.ts";
+import { forget, hear, within } from "../test/process-errors.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
 import { Transport } from "./transport.ts";
@@ -20,25 +21,6 @@ type Shell = { readonly enabled: boolean; readonly onSet: "apply" | "refuse" | "
 type Corpus = { readonly malformed: { readonly result: readonly unknown[]; readonly cause: readonly unknown[]; readonly unmarked: readonly unknown[] } };
 
 const corpus: Corpus = await Bun.file(path.join(import.meta.dir, "../../../packages/actions/control.cases.json")).json();
-
-const lines = (stream: ReadableStream<Uint8Array>) => {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buffered = "";
-  return async () => {
-    for (;;) {
-      const end = buffered.indexOf("\n");
-      if (end !== -1) {
-        const line = buffered.slice(0, end);
-        buffered = buffered.slice(end + 1);
-        return line;
-      }
-      const { value, done } = await reader.read();
-      if (done) return undefined;
-      buffered += decoder.decode(value, { stream: true });
-    }
-  };
-};
 
 const endpointAt = (where: string): Endpoint => (process.platform === "win32" ? { kind: "pipe", path: where, owner: currentUserSid() } : socketIn(path.dirname(where)));
 
@@ -80,8 +62,7 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
   children.push(child);
   void hear("engine", child.stderr);
   const next = lines(child.stdout);
-  const ready = await within(next());
-  if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.\n${await heard()}`);
+  const where = await readyEndpoint(next);
   let shell = initial;
   const received: string[] = [];
   const shown: unknown[] = [];
@@ -123,7 +104,7 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
       if (line.startsWith("{")) await answer(JSON.parse(line) as Request);
     }
   })();
-  const client = await clientOf(endpointAt(ready.slice("ready ".length)));
+  const client = await clientOf(endpointAt(where));
   return { client, received, shown, needs, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited, kill: () => child.kill("SIGKILL") };
 };
 

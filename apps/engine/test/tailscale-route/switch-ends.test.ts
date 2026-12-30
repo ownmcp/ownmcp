@@ -5,6 +5,8 @@ import { ShellControl } from "../../src/supervised.ts";
 import { ServeHost } from "../../src/tailscale-route/serve/host.ts";
 import { layerRouteSwitch, RouteDriven, RouteSwitch } from "../../src/tailscale-route/serve/switch.ts";
 import { isolatedEnvironment, run, scratch } from "../harness.ts";
+import { lines, readyEndpoint } from "../engine-lines.ts";
+import { forget, hear } from "../process-errors.ts";
 import { gate } from "../registered-accounts.ts";
 import { cliChild, testEngine, testEngineOf } from "../platform-engine.ts";
 import { host, onEnd, until } from "./harness.ts";
@@ -68,7 +70,8 @@ describe("an ordinary end removes the mapping", () => {
   test.skipIf(process.platform === "win32")("a killed engine, once its supervisor signals the process group, and the command line switches the route before", async () => {
     const tailscale = standInTailscale();
     const env = { ...isolatedEnvironment(), OWNMCP_STAND_IN_TAILSCALE: tailscale.folder };
-    const engine = Bun.spawn([process.execPath, ...testEngineOf(path.join(import.meta.dir, "serving-engine.ts")), "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true });
+    const engine = Bun.spawn([process.execPath, ...testEngineOf(path.join(import.meta.dir, "serving-engine.ts")), "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: true });
+    void hear("engine", engine.stderr);
     const signal = () => {
       try {
         process.kill(-engine.pid, "SIGKILL");
@@ -76,8 +79,8 @@ describe("an ordinary end removes the mapping", () => {
         if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
       }
     };
-    onEnd(async () => signal());
-    await engine.stdout.getReader().read();
+    onEnd(async () => (signal(), forget()));
+    await readyEndpoint(lines(engine.stdout));
     const route = (on: boolean) => cliChild(env, ["tailscale", "route", "--on", String(on)]);
     const first = await route(true);
     let shown = await cliChild(env, ["tailscale", "show"]);
