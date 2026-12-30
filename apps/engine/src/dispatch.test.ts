@@ -285,7 +285,9 @@ describe("a repeat with an intent id and without an account", () => {
   const denied = { _tag: "GrantDenied" };
   const refused = expect.objectContaining({ _tag: "SessionUnavailable" });
 
-  type First = "sent" | "unclear" | "unsent";
+  const firsts = ["sent", "unclear", "unsent"] as const;
+
+  type First = (typeof firsts)[number];
 
   const attempted = (first: First, through: (executor: Executor) => Executor = (executor) => executor) =>
     Effect.gen(function* () {
@@ -304,40 +306,37 @@ describe("a repeat with an intent id and without an account", () => {
       return { ...stage, written, lost, connect, repeat: stage.call(profile, "send_message", intent), named: stage.call(profile, "send_message", { ...intent, account: "a" }) };
     });
 
-  const outcomes = async <A>(use: (first: First) => Promise<A>) => ({ sent: await use("sent"), unclear: await use("unclear"), unsent: await use("unsent") });
-
-  test("goes to the account of the first attempt while two accounts fit, also after that account was away", async () => {
-    const seen = await outcomes((first) =>
-      run(
-        Effect.gen(function* () {
-          const { connect, lost, repeat, written } = yield* attempted(first);
-          lost.session = false;
-          yield* connect("b");
-          yield* connect("a", "b");
-          return { answer: yield* repeat, written };
-        }),
-      ),
+  test.each([
+    ["sent", receipt],
+    ["unclear", { _tag: "OutcomeUnknown" }],
+    ["unsent", { id: "c-1-m2" }],
+  ] as const)("goes to the account of the first attempt, which was %s, while two accounts fit, also after that account was away", async (first, answer) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { connect, lost, repeat, written } = yield* attempted(first);
+        lost.session = false;
+        yield* connect("b");
+        yield* connect("a", "b");
+        return { answer: yield* repeat, written };
+      }),
     );
-    expect(seen).toEqual({ sent: { answer: receipt, written: ["a"] }, unclear: { answer: { _tag: "OutcomeUnknown" }, written: ["a"] }, unsent: { answer: { id: "c-1-m2" }, written: ["a"] } });
+    expect(seen).toEqual({ answer, written: ["a"] });
   });
 
-  test("gets the error of a call that names the first account while that account is gone or not allowed, and nothing leaves from the other one", async () => {
-    const without = (change: "gone" | "read only" | "no access") =>
-      outcomes((first) =>
-        run(
-          Effect.gen(function* () {
-            const { connect, grant, lost, named: naming, repeat, written } = yield* attempted(first);
-            lost.session = false;
-            const before = written.length;
-            yield* change === "gone" ? connect("b") : connect("a", "b");
-            if (change !== "gone") yield* grant(named({ a: change === "read only" ? "read" : "none", b: "readWrite" }));
-            return { repeat: yield* repeat, named: yield* naming, sent: written.length - before };
-          }),
-        ),
-      );
-    const same = { repeat: denied, named: denied, sent: 0 };
-    const each = { sent: same, unclear: same, unsent: same };
-    expect({ gone: await without("gone"), readOnly: await without("read only"), noAccess: await without("no access") }).toEqual({ gone: each, readOnly: each, noAccess: each });
+  const changes = ["gone", "read only", "without access"] as const;
+
+  test.each(changes.flatMap((change) => firsts.map((first) => [change, first] as const)))("gets the error of a call that names the first account while that account is %s and the first attempt was %s, and nothing leaves from the other one", async (change, first) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { connect, grant, lost, named: naming, repeat, written } = yield* attempted(first);
+        lost.session = false;
+        const before = written.length;
+        yield* change === "gone" ? connect("b") : connect("a", "b");
+        if (change !== "gone") yield* grant(named({ a: change === "read only" ? "read" : "none", b: "readWrite" }));
+        return { repeat: yield* repeat, named: yield* naming, sent: written.length - before };
+      }),
+    );
+    expect(seen).toEqual({ repeat: denied, named: denied, sent: 0 });
   });
 
   test("stays with the first account when it fails there again", async () => {
