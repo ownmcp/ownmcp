@@ -72,7 +72,7 @@ const readable = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) => (protocol
 };
 
 const layerProtocol = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) =>
-  Layer.effect(RpcClient.Protocol)(Effect.map(RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) }), readable(group, methods))).pipe(Layer.provide(RpcSerialization.layerNdjson));
+  Layer.effect(RpcClient.Protocol)(Effect.map(RpcClient.makeProtocolSocket({ pingTimeout: "30 seconds", retryPolicy: Schedule.recurs(0) }), readable(group, methods))).pipe(Layer.provide(RpcSerialization.layerNdjson));
 
 const answered = (rpc: Wire, call: Effect.Effect<unknown, CatalogError | RpcClientError.RpcClientError>): Effect.Effect<unknown, CatalogError> =>
   Effect.scoped(Effect.flatMap(Effect.scope, (scope) => Effect.provideService(call, Call, scope))).pipe(

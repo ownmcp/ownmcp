@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { Cause, Effect, Exit, Fiber, Logger, Queue, Schema, type Scope, Stream } from "effect";
+import { Cause, Effect, Exit, Fiber, Latch, Logger, Queue, Result, Schema, type Scope, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { Socket } from "effect/socket";
+import { TestClock } from "effect/testing";
 import { connect, connectCaller, type Methods } from "./client.ts";
 import { type ActionNameForm, type ActionOptions, action, actions, collisionsOf, group } from "./registry.ts";
 
@@ -42,6 +43,7 @@ const standInOf = <C>(open: (socket: Socket.Socket) => Effect.Effect<C, never, S
     const down = new TransformStream<Uint8Array, Uint8Array>();
     const writer = down.writable.getWriter();
     const sent: Sent[] = [];
+    const running = Latch.makeUnsafe(true);
     const pong = Effect.promise(() => writer.write(encoder.encode('{"_tag":"Pong"}\n')));
     const arrivals = yield* Queue.unbounded<Sent>();
     yield* Stream.fromReadableStream({ evaluate: () => up.readable, onError: (error) => error }).pipe(
@@ -49,7 +51,7 @@ const standInOf = <C>(open: (socket: Socket.Socket) => Effect.Effect<C, never, S
       Stream.splitLines,
       Stream.runForEach((line) =>
         Effect.flatMap(Schema.decodeUnknownEffect(RequestLine)(line), (message) => {
-          if (message._tag === "Ping") return pong;
+          if (message._tag === "Ping") return Effect.asVoid(Effect.forkScoped(running.whenOpen(pong)));
           if (message._tag !== "Request" || message.id === undefined || message.tag === undefined) return Effect.void;
           const request = { id: message.id, action: message.tag, input: message.payload };
           sent.push(request);
@@ -67,6 +69,8 @@ const standInOf = <C>(open: (socket: Socket.Socket) => Effect.Effect<C, never, S
       answer: (request: Sent, exit: object) => line(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit })}\n`),
       line,
       cut: Effect.promise(() => writer.close()),
+      stall: running.close,
+      goOn: running.open,
     };
   });
 
@@ -155,6 +159,48 @@ describe("a client with two calls in flight", () => {
       }),
     );
     expect(seen).toEqual({ later: { _tag: "OutcomeUnknown" }, sent: 1 });
+  });
+});
+
+describe("a client whose engine stands still", () => {
+  const twoCalls = Effect.gen(function* () {
+    const engine = yield* standIn;
+    const write = yield* Effect.forkChild(Effect.result(engine.client["settings set"]({ autostart: true })));
+    const first = yield* engine.arrived;
+    const read = yield* Effect.forkChild(Effect.result(engine.client["settings show"]({})));
+    const second = yield* engine.arrived;
+    yield* engine.stall;
+    return { engine, write, read, requests: [first, second] };
+  });
+
+  const pass = (seconds: number) => Effect.repeat(TestClock.adjust("1 second"), { times: seconds - 1 });
+
+  const onTestClock = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => run(Effect.provide(effect, TestClock.layer()));
+
+  test("for 12 s gets the answers of both open calls after that, and sends no request again", async () => {
+    const seen = await onTestClock(
+      Effect.gen(function* () {
+        const { engine, write, read, requests } = yield* twoCalls;
+        yield* pass(12);
+        yield* engine.goOn;
+        yield* Effect.forEach(requests, (request) => engine.answer(request, success({ autostart: true })));
+        return { ended: [yield* Fiber.join(write), yield* Fiber.join(read)], sent: engine.sent.map(({ action }) => action) };
+      }),
+    );
+    expect(seen).toEqual({ ended: [Result.succeed({ autostart: true }), Result.succeed({ autostart: true })], sent: ["settings set", "settings show"] });
+  });
+
+  test("and stays silent keeps both open calls for 30 s and ends them within 5 s after that", async () => {
+    const seen = await onTestClock(
+      Effect.gen(function* () {
+        const { engine, write, read } = yield* twoCalls;
+        yield* pass(30);
+        const open = [write.pollUnsafe(), read.pollUnsafe()];
+        yield* pass(5);
+        return { open, ended: [yield* Fiber.join(write), yield* Fiber.join(read)], sent: engine.sent.length };
+      }),
+    );
+    expect(seen).toEqual({ open: [undefined, undefined], ended: [Result.fail({ _tag: "OutcomeUnknown" }), Result.fail({ _tag: "EngineStopped" })], sent: 2 });
   });
 });
 
