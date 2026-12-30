@@ -2,116 +2,26 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { type ToolResultError } from "@ownmcp.dev/contracts/errors";
-import { ceilings, makeDispatcher, type ReadBinding, settingsOf, type WhileOpen, type WriteBinding } from "@ownmcp.dev/core/dispatcher";
-import { AccountPaused, type ExecutorFailure, fixedLease, ExecutorLease, type Identity, type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp.dev/core/executor";
+import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
+import { makeDispatcher, type ReadBinding, settingsOf } from "@ownmcp.dev/core/dispatcher";
+import { AccountPaused, ExecutorLease, fixedLease, type ProbeRole, type SessionRequest } from "@ownmcp.dev/core/executor";
 import { MirrorAnswers } from "@ownmcp.dev/core/mirror-answers";
-import type { ReadTool, WriteTool } from "@ownmcp.dev/core/tool";
-import { DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schema } from "effect";
+import { DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Result, type Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
 import { layerZones } from "../core/schedule.ts";
 import { always, limitsOf, session } from "../core/test/dispatch.ts";
 import { runAt, start, withJournal } from "../core/test/journal-store.ts";
-import { type BrowserFailure, NoAnswer } from "./errors.ts";
 import { bindAppChrome } from "./executor.ts";
-import type { PageOutcome, PageRequest } from "./page.ts";
-import type { Event, Generation } from "./supervisor.ts";
-import { account, probeAt, type Recipe } from "./test/chrome.ts";
-import { pageDouble } from "./test/page-double.ts";
+import type { PageOutcome } from "./page.ts";
+import { account, probeAt } from "./test/chrome.ts";
+import { type Answer, bare, beforeWrite, boundOn, type Called, challenge, checkpointed, classOf, conversation, countedOver, dispatchedOver, doubled, executorOver, listBinding, located, origin, readOver, reply, type Route, routes, sendBinding, sending, signedInA, written } from "./test/exchange.ts";
 
-const origin = "http://127.0.0.1:8787";
-
-type Moved = { readonly moved: { readonly to: string; readonly from?: string; readonly session?: string } };
-
-type Held = { readonly until: Effect.Effect<void>; readonly then: PageOutcome };
-
-type Replaced = { readonly replaced: PageOutcome };
-
-type Answer = PageOutcome | Moved | Held | Replaced | "pipeLost" | "evaluationLost" | "stalled";
-
-const fetched: ReadonlySet<string> = new Set(["reply", "redirected", "failed", "timeout", "ceiling"]);
-
-const doubled = (answers: ReadonlyArray<Answer>) =>
-  Effect.gen(function* () {
-    const events = yield* PubSub.unbounded<Event>();
-    const stalled = yield* Deferred.make<void>();
-    const queue = [...answers];
-    const sent: Array<PageRequest> = [];
-    let fetches = 0;
-    let observing = 0;
-    let loaderId = "l";
-    const evaluated = (request: PageRequest): Effect.Effect<unknown, BrowserFailure> => {
-      sent.push(request);
-      const next = queue.shift();
-      if (typeof next === "object" && "replaced" in next) loaderId = "m";
-      const answer = typeof next === "object" && "replaced" in next ? next.replaced : next;
-      if (answer === undefined) return Effect.die(new Error(`The double holds no answer for ${request.method} ${request.url}.`));
-      if (answer === "pipeLost") return Effect.fail(new NoAnswer({ method: "Runtime.evaluate" }));
-      if (answer === "evaluationLost") return Effect.succeed({ result: {}, exceptionDetails: { text: "lost" } });
-      if (answer === "stalled") return Effect.andThen(Deferred.succeed(stalled, undefined), Effect.never);
-      if ("until" in answer) return Effect.andThen(Deferred.succeed(stalled, undefined), Effect.as(answer.until, { result: { value: answer.then } }));
-      if ("moved" in answer) {
-        fetches += 1;
-        const { to, from = request.url, session = "s" } = answer.moved;
-        const event: Event = { method: "Network.requestWillBeSent", sessionId: session, params: { request: { url: to }, redirectResponse: { url: from, status: 302 } } };
-        return Effect.as(PubSub.publish(events, event), { result: { value: { kind: "redirected" } } });
-      }
-      if (fetched.has(answer.kind)) fetches += 1;
-      return Effect.succeed({ result: { value: answer } });
-    };
-    const generation = pageDouble({ origin, events, evaluated, loaderId: () => loaderId, observed: () => void (observing += 1) });
-    return { generation, sent, fetches: () => fetches, observing: () => observing, stalled: Deferred.await(stalled) };
-  });
-
-const boundOn = (generation: Generation, proof: ProbeRole, identity: Identity = { _tag: "Subject", subject: "a" }) => bindAppChrome({ generation, current: Effect.succeed(Option.some(generation)), target: "t", targetType: "page", account, identity, origin, proof });
-
-const reply = (status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): PageOutcome => ({ kind: "reply", status, headers, body: typeof body === "string" ? body : JSON.stringify(body) });
-
-const signedInA = reply(200, { account: { id: "a", name: "Ada" } });
-
-const conversation: SessionRequest = { account, operation: "message.list", method: "GET", url: `${origin}/api/conversations/c-1/messages`, subject: { reply: ["account", "id"] } };
-
-const bare: SessionRequest = { account, operation: "message.list", method: "GET", url: `${origin}/api/conversations/c-1/messages` };
-
-const checkpointed = (recipe: Recipe): Recipe => ({ ...recipe, auth: { ...recipe.auth, checkpoint: [{ text: "Verify it is you" }] } });
-
-const located = (recipe: Recipe): Recipe => ({ ...recipe, auth: { ...recipe.auth, checkpoint: [{ location: "/checkpoint/" }] } });
-
-const challenge = `${origin}/checkpoint/challenge/token-7`;
-
-const classOf = (failure: ExecutorFailure | undefined) => {
-  if (failure?._tag !== "ProofFailed") return { failure: failure?._tag };
-  const wrapped = failure.failure;
-  switch (wrapped._tag) {
-    case "Rejected":
-      return { proof: wrapped._tag, error: wrapped.error, ...(wrapped.cooldown === undefined ? {} : { until: wrapped.cooldown.until }) };
-    case "Throttled":
-      return { proof: wrapped._tag, until: wrapped.until };
-    case "UpstreamChanged":
-      return wrapped.derived === undefined ? { proof: wrapped._tag } : { proof: wrapped._tag, derived: wrapped.derived };
-    case "Redirected":
-    case "ReplyLost":
-      return { proof: wrapped._tag };
-  }
-};
-
-const read = (answers: ReadonlyArray<Answer>, request: SessionRequest = conversation, proof: ProbeRole = probeAt(origin), effect: "read" | "write" = "read") =>
-  Effect.gen(function* () {
-    const double = yield* doubled(answers);
-    const executor = yield* boundOn(double.generation, proof);
-    const exit = yield* Effect.exit(executor[effect](request));
-    const result = Exit.isSuccess(exit) ? { status: exit.value.status } : classOf(Option.getOrUndefined(Exit.findErrorOption(exit)));
-    return { result, evaluations: double.sent.length, fetches: double.fetches(), sent: double.sent };
-  }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
-
-const counted = async (answers: ReadonlyArray<Answer>, request?: SessionRequest, proof?: ProbeRole, effect: "read" | "write" = "read") => {
-  const { result, fetches } = await read(answers, request, proof, effect);
-  return { result, fetches };
-};
+const read = readOver("own");
 
 describe("the proof exchange behind a simulated page", () => {
-  test("classifies each proof reply as the dispatcher and the probe decoder would, and sends no operation request after a failed proof", async () => {
+  test.each(routes)("%s Chrome: classifies each proof reply as the dispatcher and the probe decoder would, and sends no operation request after a failed proof", async (route) => {
+    const counted = countedOver(route);
     const observed = {
       retryAfterTwo: await counted([reply(429, {}, { "retry-after": "2" })]),
       retryAfterLong: await counted([reply(429, {}, { "retry-after": "120" })]),
@@ -143,13 +53,13 @@ describe("the proof exchange behind a simulated page", () => {
       unknownStatus: { result: { proof: "UpstreamChanged" }, fetches: 1 },
       denied: { result: { proof: "Rejected", error: "RequestDenied", until: 3_600_000 }, fetches: 1 },
       deniedFirst: { result: { proof: "Rejected", error: "RequestDenied", until: 120_000 }, fetches: 1 },
-      cookie: { result: { proof: "Rejected", error: "SignedOut" }, fetches: 0 },
+      cookie: { result: route === "own" ? { proof: "Rejected", error: "SignedOut" } : { proof: "UpstreamChanged", derived: "x-csrf-token" }, fetches: 0 },
       header: { result: { proof: "UpstreamChanged", derived: "x-unsettable" }, fetches: 0 },
       otherSubject: { result: { failure: "SessionChanged" }, fetches: 1 },
       noSubject: { result: { failure: "SessionChanged" }, fetches: 1 },
       failed: { result: { proof: "ReplyLost" }, fetches: 1 },
       ceiling: { result: { failure: "SessionChanged" }, fetches: 1 },
-      originDenied: { result: { failure: "SessionChanged" }, fetches: 0 },
+      originDenied: { result: { failure: route === "own" ? "SessionChanged" : "OriginDenied" }, fetches: 0 },
       timeout: { result: { proof: "ReplyLost" }, fetches: 1 },
     });
   });
@@ -175,7 +85,8 @@ describe("the proof exchange behind a simulated page", () => {
     expect(observed).toEqual({ result: { proof: "UpstreamChanged", derived: "x-consent" }, fetches: 0 });
   });
 
-  test("returns a read that names no account only after a second proof of the same account in the same document", async () => {
+  test.each(routes)("%s Chrome: returns a read that names no account only after a second proof of the same account in the same document", async (route) => {
+    const counted = countedOver(route);
     const answered = reply(200, { items: ["secret of b"] });
     const after = (...second: ReadonlyArray<Answer>) => counted([signedInA, answered, ...second], bare);
     const observed = {
@@ -203,21 +114,23 @@ describe("the proof exchange behind a simulated page", () => {
       timeout: { result: { proof: "ReplyLost" }, fetches: 3 },
       offline: { result: { proof: "ReplyLost" }, fetches: 3 },
       lostDocument: { result: { failure: "SessionChanged" }, fetches: 2 },
-      lostTab: { result: { failure: "SessionUnavailable" }, fetches: 2 },
+      lostTab: { result: { failure: route === "own" ? "SessionUnavailable" : "SessionChanged" }, fetches: 2 },
       replacedDocument: { result: { failure: "SessionChanged" }, fetches: 2 },
       refusedRead: { result: { status: 404 }, fetches: 2 },
       namedInReply: { result: { status: 200 }, fetches: 2 },
     });
   });
 
-  test("asks for no second proof after a write, and sends no write without a condition of the site", async () => {
+  test.each(routes)("%s Chrome: asks for no second proof after a write, and sends no write without a condition of the site", async (route) => {
+    const counted = countedOver(route);
     const unconditioned: SessionRequest = { ...bare, operation: "message.send", method: "POST", body: "{}" };
     const conditioned: SessionRequest = { ...unconditioned, subject: { provider: "the site applies a write only for the account the request names", mismatch: 412 } };
     const observed = { conditioned: await counted([signedInA, reply(201, { id: "m-1" })], conditioned, undefined, "write"), unconditioned: await counted([], unconditioned, undefined, "write") };
     expect(observed).toEqual({ conditioned: { result: { status: 201 }, fetches: 2 }, unconditioned: { result: { failure: "UpstreamChanged" }, fetches: 0 } });
   });
 
-  test("the mismatch status of the condition is the reply of a write and gives SessionChanged for a read, and a write whose proof names another account sends nothing", async () => {
+  test.each(routes)("%s Chrome: the mismatch status of the condition is the reply of a write and gives SessionChanged for a read, and a write whose proof names another account sends nothing", async (route) => {
+    const counted = countedOver(route);
     const conditioned: SessionRequest = { ...bare, subject: { provider: "the site answers only for the account the request names", mismatch: 412 } };
     const mismatched = [signedInA, reply(412, {})];
     const otherPerson = reply(200, { account: { id: "b" } });
@@ -234,7 +147,8 @@ describe("the proof exchange behind a simulated page", () => {
     ]);
   });
 
-  test("sends the probe's request with its method, URL, body, headers and cookie headers, and answers a read equal to it in every field with that one exchange", async () => {
+  test.each(routes)("%s Chrome: sends the probe's request with its method, URL, body, headers and cookie headers, and answers a read equal to it in every field with that one exchange", async (route) => {
+    const read = readOver(route);
     const probe = probeAt(origin);
     const sentProbe: SessionRequest = {
       ...probe.request(),
@@ -263,122 +177,13 @@ describe("the proof exchange behind a simulated page", () => {
       near: near.map(({ result, evaluations }) => ({ result, evaluations })),
       plain: { result: plain.result, evaluations: plain.evaluations },
     }).toEqual({
-      sent: { method: "POST", url: `${origin}/session`, body: "{}", headers: { "csrf-token": "t-1" }, cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "unquote" } } },
+      sent: { method: "POST", url: `${origin}/session`, body: "{}", headers: { "csrf-token": "t-1", ...(route === "own" ? {} : { "Content-Type": "text/plain;charset=UTF-8" }) }, cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "unquote" } } },
       same: { result: { status: 200 }, evaluations: 1 },
       near: Array.from({ length: 6 }, () => ({ result: { status: 200 }, evaluations: 2 })),
       plain: { result: { status: 200 }, evaluations: 2 },
     });
   });
 });
-
-const send = {
-  name: "message_send",
-  description: "Sends a message.",
-  input: Schema.Struct({ text: Schema.String }),
-  output: Schema.Struct({ status: Schema.Number }),
-  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
-} as const satisfies WriteTool;
-
-const sendBinding: WriteBinding = {
-  output: send.output,
-  operation: "message.send",
-  origin,
-  class: "message",
-  route: "send",
-  weight: 1,
-  allowance: { invocation: 3, roles: { "conversation.list": 1, compose: 1, "message.send": 1 } },
-  task: {
-    kind: "tokenThenWrite",
-    live: { request: () => ({ account, operation: "conversation.list", method: "GET", url: `${origin}/api/conversations`, subject: { reply: ["account", "id"] } }), decode: () => Effect.succeed("c-1") },
-    token: { request: () => ({ account, operation: "compose", method: "GET", url: `${origin}/api/compose?conversation=c-1`, subject: { reply: ["account"] } }), decode: () => Effect.succeed("t-1") },
-    write: {
-      request: ({ input }) => ({
-        account,
-        operation: "message.send",
-        method: "POST",
-        url: `${origin}/api/conversations/c-1/messages`,
-        body: JSON.stringify(input),
-        subject: { provider: "the site applies a write only for the account the request names", mismatch: 412 },
-      }),
-      decode: (written: SessionReply) => (written.status === 201 ? Effect.succeed({ status: written.status }) : Effect.fail(new UpstreamChanged({ operation: "message.send" }))),
-    },
-    target: () => "c-1",
-  },
-};
-
-const list = {
-  name: "conversation_read",
-  description: "Reads a conversation.",
-  input: Schema.Struct({}),
-  output: Schema.Struct({ status: Schema.Number }),
-  annotations: { readOnlyHint: true },
-} as const satisfies ReadTool;
-
-const listBinding: ReadBinding = {
-  output: list.output,
-  operation: conversation.operation,
-  origin,
-  class: "read",
-  route: "read",
-  weight: 1,
-  allowance: { invocation: 1, roles: { [conversation.operation]: 1 } },
-  task: { kind: "single", read: { request: () => conversation, decode: ({ status }) => Effect.succeed({ status }) } },
-};
-
-const beforeWrite: ReadonlyArray<Answer> = [signedInA, signedInA, signedInA, reply(200, { account: "a", token: "t-1" }), signedInA, { kind: "ready" }];
-
-type Called = { readonly tool: string; readonly input: Schema.JsonObject };
-
-const dispatchedOver = (answers: ReadonlyArray<Answer>, called: Called, proof: ProbeRole = probeAt(origin), repeated = false, pausedAfter = Number.POSITIVE_INFINITY, intents: ReadonlyArray<string> = [], rest = 1) =>
-  Effect.gen(function* () {
-    let resumes = false;
-    const directory = yield* Effect.acquireRelease(
-      Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-proof-"))),
-      (made) => Effect.promise(() => rm(made, { recursive: true, force: true })),
-    );
-    const double = yield* doubled(answers);
-    const executor = yield* boundOn(double.generation, proof);
-    const whileOpen: WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.suspend((): Effect.Effect<A, E | AccountPaused, R> => (!resumes && double.sent.length >= pausedAfter ? Effect.fail(new AccountPaused({ account })) : work));
-    return yield* withJournal(
-      path.join(directory, "journal.sqlite"),
-      (journal) =>
-        Effect.gen(function* () {
-          const dispatcher = yield* makeDispatcher<typeof send | typeof list>(journal, settingsOf(limitsOf(), always), { message_send: sendBinding, conversation_read: listBinding }, { ...session, whileOpen }).pipe(
-            Effect.provideService(ExecutorLease, fixedLease(executor)),
-            Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
-          );
-          const calling = (intentId?: string) =>
-            Effect.map(
-              Effect.result(Effect.map(dispatcher.dispatch({ ...called, input: { ...called.input, ...(intentId === undefined ? {} : { intentId }) } }), ({ value }) => value)),
-              (result): Schema.Json | ToolResultError => (Result.isSuccess(result) ? result.success : result.failure),
-            );
-          const call = calling(intents[0]);
-          const pending = yield* Effect.forkChild(call);
-          if (answers.includes("stalled")) {
-            const unused = Effect.flatMap(Fiber.await(pending), () => Effect.die(new Error(`No request took the answer "stalled", number ${answers.indexOf("stalled") + 1} of ${answers.length}, after ${double.sent.length} requests.`)));
-            yield* Effect.andThen(Effect.raceFirst(double.stalled, unused), TestClock.adjust(ceilings.timeMs + 1));
-          }
-          const first = yield* Fiber.join(pending);
-          const sent = double.sent.length;
-          const again = repeated ? yield* call : undefined;
-          const sentAgain = double.sent.length - sent;
-          resumes = true;
-          const later = yield* Effect.forEach(intents, (intentId) => Effect.andThen(TestClock.adjust(rest), calling(intentId)));
-          const entries = yield* Effect.orDie(journal.claims);
-          const claims = entries.map(({ state, outcome }) => [state, outcome]);
-          const attempts = yield* Effect.forEach(entries, ({ id }) => Effect.map(Effect.orDie(journal.attemptOf(id)), Option.getOrUndefined));
-          const history = (yield* Effect.orDie(journal.extract(session.account))).map(({ result }) => result);
-          const mutations = double.sent.filter((sent) => sent.url.endsWith("/messages") && sent.send).length;
-          return { first, again, sentAgain, later, claims, attempts, history, mutations };
-        }),
-      { generation: "fresh" },
-    );
-  }).pipe(Effect.scoped, runAt);
-
-const sending: Called = { tool: "message_send", input: { text: "hello" } };
-
-const written = (proofInWrite: Answer, proof?: ProbeRole, repeated?: boolean, pausedAfter?: number, resumed?: { readonly intents: ReadonlyArray<string>; readonly answers: ReadonlyArray<Answer> }) =>
-  dispatchedOver([...beforeWrite, proofInWrite, ...(resumed?.answers ?? [])], sending, proof, repeated, pausedAfter, resumed?.intents);
 
 describe("the probe redirect observed through network events", () => {
   const observedRead = (answer: Answer, proof: ProbeRole) =>
@@ -493,12 +298,12 @@ describe("a pause of the account inside the executor", () => {
     };
   };
 
-  const pausedInProof = (proof: ProbeRole, waiting: number) =>
+  const pausedInProof = (proof: ProbeRole, waiting: number, route: Route = "own") =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
       const { unpaused, pause } = pausable();
       const double = yield* doubled([{ until: Deferred.await(release), then: signedInA }]);
-      const executor = yield* boundOn(double.generation, proof);
+      const executor = yield* executorOver(route, double, proof);
       const reading = Effect.map(Effect.exit(executor.read({ ...conversation, unpaused })), (exit) => (Exit.isSuccess(exit) ? "sent" : Option.getOrUndefined(Exit.findErrorOption(exit))?._tag));
       const first = yield* Effect.forkChild(reading);
       yield* double.stalled;
@@ -511,18 +316,19 @@ describe("a pause of the account inside the executor", () => {
     }).pipe(Effect.runPromise);
 
   test("a pause during the proof of a read sends no operation request, and the reads that wait for their proof send none at all", async () => {
-    expect({ alone: await pausedInProof(probeAt(origin), 0), queued: await pausedInProof(probeAt(origin, located), 3) }).toEqual({
+    expect({ alone: await pausedInProof(probeAt(origin), 0), everyday: await pausedInProof(probeAt(origin), 0, "everyday"), queued: await pausedInProof(probeAt(origin, located), 3) }).toEqual({
       alone: { outcomes: ["AccountPaused"], evaluations: 1 },
+      everyday: { outcomes: ["AccountPaused"], evaluations: 1 },
       queued: { outcomes: ["AccountPaused", "AccountPaused", "AccountPaused", "AccountPaused"], evaluations: 1 },
     });
   });
 
-  test("a pause while the site answers a read that names no account asks for no second proof and returns no reply, and a write that is already sent keeps its answer", async () => {
+  test.each(routes)("%s Chrome: a pause while the site answers a read that names no account asks for no second proof and returns no reply, and a write that is already sent keeps its answer", async (route) => {
     const pausedOnTheWay = (request: SessionRequest, effect: "read" | "write") =>
       Effect.gen(function* () {
         const { unpaused, pause } = pausable();
         const double = yield* doubled([signedInA, { until: pause, then: reply(200, { id: "m-1" }) }]);
-        const executor = yield* boundOn(double.generation, probeAt(origin));
+        const executor = yield* executorOver(route, double, probeAt(origin));
         const exit = yield* Effect.exit(executor[effect]({ ...request, unpaused }));
         return { outcome: Exit.isSuccess(exit) ? exit.value.status : Option.getOrUndefined(Exit.findErrorOption(exit))?._tag, evaluations: double.sent.length };
       }).pipe(Effect.runPromise);
