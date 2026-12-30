@@ -113,9 +113,10 @@ export const storedOf = (read: SqlClient.SqlClient) =>
 export const caughtUp = (read: SqlClient.SqlClient, client: Reader, limit: number, between: Effect.Effect<void, unknown> = Effect.void) =>
   Effect.gen(function* () {
     while (true) {
-      const page = yield* changes(read, { after: client.at(), limit });
+      const after = client.at();
+      const page = yield* changes(read, { after, limit });
       client.took(page.items, page.complete);
-      if (page.complete >= page.head.sequence) return;
+      if (page.complete >= page.head.sequence || page.complete <= after) return;
       yield* between;
     }
   });
