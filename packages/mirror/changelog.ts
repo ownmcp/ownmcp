@@ -193,8 +193,11 @@ const outcomeOf = (known: Known | undefined, source: string, change: Change): Ou
   return change.removed ? "contradicted" : filled(known, change);
 };
 
-const follows = (saved: Checkpoint | undefined, next: NonNullable<Batch["checkpoint"]>, gaps: ReadonlyArray<SourceGap>) =>
-  saved === undefined ? next.predecessor === null : next.predecessor === saved.token && (next.epoch === saved.epoch || gaps.some(({ start }) => start === null || start === saved.token));
+const follows = (saved: Checkpoint | null, next: NonNullable<Batch["checkpoint"]>, gaps: ReadonlyArray<SourceGap>) =>
+  saved === null ? next.predecessor === null : next.predecessor === saved.token && (next.epoch === saved.epoch || gaps.some(({ start }) => start === null || start === saved.token));
+
+export const checkpoint = (read: SqlClient.SqlClient, { source, scope }: { readonly source: string; readonly scope: string }): Effect.Effect<Checkpoint | null, SqlError.SqlError> =>
+  Effect.map(read<Checkpoint>`SELECT epoch, token FROM change_checkpoint WHERE source = ${source} AND scope = ${scope}`, ([saved]) => saved ?? null);
 
 export const makeCommit = <Row extends Known>(sql: SqlClient.SqlClient, numbers: Numbers, rows: EntityRows<Row>) => {
   const lost = (source: string, gap: SourceGap) =>
@@ -248,17 +251,17 @@ export const makeCommit = <Row extends Known>(sql: SqlClient.SqlClient, numbers:
       return yield* rows.proved(range);
     });
 
-  return ({ source, changes, gaps = [], coverage = [], checkpoint }: Batch): Effect.Effect<Committed, SqlError.SqlError> =>
+  return ({ source, changes, gaps = [], coverage = [], checkpoint: next }: Batch): Effect.Effect<Committed, SqlError.SqlError> =>
     Effect.gen(function* () {
-      if (checkpoint !== undefined) {
-        const [saved] = yield* sql<Checkpoint>`SELECT epoch, token FROM change_checkpoint WHERE source = ${source} AND scope = ${checkpoint.scope}`;
-        if (!follows(saved, checkpoint, gaps)) return { _tag: "Stale", checkpoint: saved ?? null };
+      if (next !== undefined) {
+        const saved = yield* checkpoint(sql, { source, scope: next.scope });
+        if (!follows(saved, next, gaps)) return { _tag: "Stale", checkpoint: saved };
       }
       yield* Effect.forEach(gaps, (gap) => lost(source, gap), { discard: true });
       const projections = yield* Effect.forEach(changes, (change) => changed(source, change));
       const covered = yield* Effect.forEach(coverage, proved);
-      if (checkpoint !== undefined)
-        yield* sql`INSERT INTO change_checkpoint (source, scope, epoch, token) VALUES (${source}, ${checkpoint.scope}, ${checkpoint.epoch}, ${checkpoint.token})
+      if (next !== undefined)
+        yield* sql`INSERT INTO change_checkpoint (source, scope, epoch, token) VALUES (${source}, ${next.scope}, ${next.epoch}, ${next.token})
           ON CONFLICT (source, scope) DO UPDATE SET epoch = excluded.epoch, token = excluded.token`;
       return { _tag: "Committed", changes: projections, coverage: covered };
     });

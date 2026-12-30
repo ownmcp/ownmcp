@@ -6,7 +6,7 @@ import { Reactivity } from "effect/reactivity";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Carrier } from "./carrier.ts";
-import { changes, entities, type EntityCursor, follow, head, makeWakes } from "./changelog.ts";
+import { changes, checkpoint, entities, type EntityCursor, follow, head, makeWakes } from "./changelog.ts";
 import { type Mirror, mirrorMigrations, type Observation } from "./mirror.ts";
 import { readOpened } from "./store.ts";
 import { batch, caughtUp, change, checkpointsOf, event, gap, loggedAt, newsOf, onLog, reader, readerAt, revised, snapped, step, storedOf } from "./test/changelog-support.ts";
@@ -440,6 +440,22 @@ describe("a batch of occurrences", () => {
         second: { written: ["known", "applied"], checkpoints: ["stream/all e1 17"], news: ["1 stream/o1 applied a one", "2 stream/o2 applied b two"] },
       });
     });
+  });
+
+  test("a source reads its checkpoint of a scope before its first batch and after the first of two events that share a token", async () => {
+    const outcome = await onLog(({ mirror, read: reading }) =>
+      Effect.gen(function* () {
+        const saved = Effect.all([checkpoint(reading, { source: "stream", scope: "chat" }), checkpoint(reading, { source: "stream", scope: "list" }), checkpoint(reading, { source: "second", scope: "chat" })]);
+        const fresh = yield* saved;
+        yield* mirror.commit(batch([], { checkpoint: step(null, "16", { scope: "chat" }) }));
+        yield* mirror.commit(batch([event("o1", "one")]));
+        const between = yield* saved;
+        yield* mirror.commit(batch([], { checkpoint: step(null, "3", { scope: "list", epoch: "l5" }) }));
+        return { fresh, between, later: yield* saved };
+      }),
+    );
+    const chat = { epoch: "e1", token: "16" };
+    expect(outcome).toEqual({ fresh: [null, null, null], between: [chat, null, null], later: [chat, { epoch: "l5", token: "3" }, null] });
   });
 
   test("a batch that follows an older or another checkpoint writes nothing, gives no hint and gets the saved checkpoint", async () => {
