@@ -26,6 +26,7 @@ export type Settings = {
   readonly answers: (launch: Launch) => Effect.Effect<boolean>;
   readonly bundle: string;
   readonly vendorWait?: number;
+  readonly formerWait?: number;
   readonly reached?: (point: Point) => Effect.Effect<void>;
   readonly contents?: (file: string) => Promise<Contents>;
 };
@@ -34,6 +35,7 @@ export type Named = { readonly named: ReadonlyArray<string>; readonly unread: bo
 
 export type Configurator = {
   readonly profilesIn: (client: LocalClient) => Effect.Effect<Named>;
+  readonly formerProfilesIn: (client: LocalClient) => Effect.Effect<Named, CatalogError>;
   readonly registration: (client: LocalClient, profiles: { readonly chosen: string; readonly find: (profile: string) => Effect.Effect<Option.Option<Pick<ClientProfile, "disconnected">>> }) => Effect.Effect<Registration>;
   readonly connect: (request: { readonly client: LocalClient; readonly profile: string; readonly ready?: Effect.Effect<void, CatalogError> }) => Effect.Effect<Connected, CatalogError>;
   readonly undo: (request: { readonly client: LocalClient; readonly onlyOn?: ReadonlyArray<string> }) => Effect.Effect<Undone, CatalogError>;
@@ -57,6 +59,8 @@ const askedVendor = "vendor";
 const neverRemoved = "";
 
 const vendorWait = 30_000;
+
+const formerWait = 3000;
 
 const fingerprintIn = (seen: Seen) => (seen._tag === "File" ? seen.fingerprint : undefined);
 
@@ -360,10 +364,24 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const profilesIn: Configurator["profilesIn"] = (client) =>
     Effect.gen(function* () {
+      const current = destinationOf(client, system, settings.surroundings);
+      if (current !== undefined) yield* Effect.catchCause(journal.remember(osUser, client.id, alias, current), () => Effect.void);
       const written = yield* Effect.option(settingsEntryIn(client));
       const held = yield* elsewhereIn(client);
       const named = [Option.getOrUndefined(written), ...held.map(({ entry }) => entry)].map(profileOf).filter((profile) => profile !== undefined);
       return { named: [...new Set(named)], unread: Option.isNone(written) || held.some(({ entry }) => entry === undefined) };
+    });
+
+  const formerProfilesIn: Configurator["formerProfilesIn"] = (client) =>
+    Effect.gen(function* () {
+      const current = destinationOf(client, system, settings.surroundings);
+      const files = (yield* journal.pathsOf(osUser, readersOf(system, client), alias)).filter((file) => file !== current);
+      const read = yield* Effect.forEach(files, (file) => Effect.timeoutOption(contentsIn(file), settings.formerWait ?? formerWait), { concurrency: "unbounded" });
+      const entries = read.flatMap((contents) => {
+        if (Option.isNone(contents) || contents.value._tag === "Unreadable") return [undefined];
+        return contents.value._tag === "Absent" ? [] : entriesOf(client, contents.value.text);
+      });
+      return { named: [...new Set(entries.map(profileOf).filter((profile) => profile !== undefined))], unread: entries.includes(undefined) };
     });
 
   const throughExtension = (client: LocalClient, id: string, wanted: Intended, ready: Effect.Effect<void, CatalogError>): Effect.Effect<Connected, CatalogError> =>
@@ -582,5 +600,5 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const reconcile = Effect.flatMap(journal.open, (operations) => Effect.forEach(operations, (operation) => Effect.catchDefect(reconcileOne(operation), leftOpen(operation)), { discard: true }));
 
-  return { profilesIn, registration, connect, undo, reconcile };
+  return { profilesIn, formerProfilesIn, registration, connect, undo, reconcile };
 };
