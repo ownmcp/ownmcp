@@ -1,12 +1,12 @@
 import path from "node:path";
-import { alias, type Connected, type Launch, launchOf, type LeftReason, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Operation as ClientOperation, type Place, type Registration, type Step, type System, type UncertainReason, type Undone } from "@ownmcp.dev/actions/clients";
+import { alias, type AlsoThere, type Connected, type Launch, launchOf, type LeftReason, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Operation as ClientOperation, type Place, type Registration, type Step, type System, type UncertainReason, type Undone } from "@ownmcp.dev/actions/clients";
 import type { ClientProfile } from "@ownmcp.dev/actions/registry";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Context, Duration, Effect, Option, Result, Schema } from "effect";
 import { bundledIn, bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
 import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
-import { asideOf, type Contents, generationAt, identityOf, inodeOf, isRefusal, mayWrite, moveAside, type Observed, observe, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
+import { asideOf, type Contents, generationAt, identityOf, inodeOf, isRefusal, isSameFile, mayWrite, moveAside, type Observed, observe, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
 import type { Finish, Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, resolve, type Surroundings } from "./places.ts";
 import type { Write } from "./programs.ts";
@@ -106,6 +106,8 @@ const addExtension: Step = { kind: "add", key: "OwnMCP", after: "Then start a ne
 const removeExtension: Step = { kind: "remove", key: "OwnMCP", after: "Claude then no longer starts OwnMCP." };
 
 const managed = (destination: string, reason: ManagedReason, step: Step) => ({ state: "client_managed" as const, destination, reason, step });
+
+const byHandOnly = ({ command: _, ...step }: Step): Step => step;
 
 export const leftBecause = (error: CatalogError): LeftReason => {
   if (error._tag === "ClientRegistrationChanged") return "changed";
@@ -308,7 +310,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     return decoded.entry === undefined ? [] : [decoded.entry];
   };
 
-  const elsewhereIn = (client: LocalClient) => {
+  const elsewhereIn = (client: LocalClient, files: ReadonlyArray<string> = []) => {
     const readOnly: ReadonlyArray<Place> = client.systems[system].readOnly ?? [];
     const extensions: ReadonlyArray<Place> = client.systems[system].extensions ?? [];
     const at = (place: Place, ...names: ReadonlyArray<string>) => {
@@ -322,7 +324,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       });
     return Effect.map(
       Effect.all([
-        ...readOnly.flatMap((place) => at(place)).map((file) => read(file, (text) => entriesOf(client, text), { reason: "shared_file", step: removeStep(client) })),
+        ...[...files, ...readOnly.flatMap((place) => at(place))].map((file) => read(file, (text) => entriesOf(client, text), { reason: "shared_file", step: removeStep(client) })),
         ...extensions.flatMap((place) => at(place, extensionId, "manifest.json")).map((file) => read(file, (text) => [launchIn(text)], { reason: "extension", step: removeExtension })),
       ]),
       (held) => held.flat(),
@@ -517,18 +519,23 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const undo: Configurator["undo"] = (request) =>
     Effect.gen(function* () {
+      const { client } = request;
+      const recorded = yield* Effect.option(Effect.flatMap(journal.latestReceipt(osUser, readersOf(system, client), alias), (latest) => targetOf(client, latest)));
+      const current = destinationOf(client, system, settings.surroundings);
       const undone = yield* Effect.result(undoing(request));
+      const moved = current === undefined || Option.isNone(recorded) || (yield* isSameFile(recorded.value.path, current)) ? [] : [current];
       const here = Result.isFailure(undone) ? leftBecause(undone.failure) : undefined;
       if (Result.isFailure(undone) && here === "failed") return yield* Effect.fail(undone.failure);
-      const held = yield* elsewhereIn(request.client);
+      const held = yield* elsewhereIn(client, moved);
       const isOurs = ({ entry }: (typeof held)[number]) => startsThis(entry) && isEnding(request.onlyOn, entry);
-      const ours = held.find(isOurs);
+      const ours = held.filter(isOurs).map(({ file, reason, step }): AlsoThere => ({ destination: file, reason, step }));
       const others = [here, ...held.filter((other) => !isOurs(other)).map(({ entry }) => (entry === undefined ? "unreadable" : "changed"))];
       const left = (["unreadable", "changed"] as const).find((reason) => others.includes(reason));
-      const beside = left === undefined ? {} : { alsoLeft: left };
+      const besides = (alsoThere: ReadonlyArray<AlsoThere>) => ({ ...(left === undefined ? {} : { alsoLeft: left }), ...(alsoThere.length === 0 ? {} : { alsoThere }) });
       const success = Result.getOrUndefined(undone);
-      if (success !== undefined && success.state !== "removed" && success.state !== "already_absent") return { ...success, ...beside };
-      if (ours !== undefined) return { ...managed(ours.file, ours.reason, ours.step), ...(success?.receipt === undefined ? {} : { receipt: success.receipt }), ...beside };
+      if (success !== undefined && success.state !== "removed" && success.state !== "already_absent") return { ...success, step: moved.length === 0 ? success.step : byHandOnly(success.step), ...besides(ours) };
+      const [first, ...rest] = ours;
+      if (first !== undefined) return { ...managed(first.destination, first.reason, first.step), ...(success?.receipt === undefined ? {} : { receipt: success.receipt }), ...besides(rest) };
       return left === undefined || left === here ? yield* Effect.fromResult(undone) : yield* Effect.fail(uncertain[left]);
     });
 
