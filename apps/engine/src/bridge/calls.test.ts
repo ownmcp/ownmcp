@@ -257,6 +257,19 @@ describe("the saved session of a worker", () => {
     expect({ lost: await Effect.runPromise(reasonOf(ownRead(connection, "add", { key: "k", add: "a" }))), end: await Effect.runPromise(end) }).toEqual({ lost: "Transport", end: "session" });
   });
 
+  test("takes a change that only removes", async () => {
+    const { keeper, held } = memoryKeeper(new Map([["k", new Uint8Array(3)]]));
+    const { worker: { connection } } = await probe({ keeper });
+    await Effect.runPromise(ownRead(connection, "empty"));
+    expect([...held().keys()]).toEqual([]);
+  });
+
+  test("saves nothing for a change that changes nothing", async () => {
+    const { keeper } = memoryKeeper(new Map([["k", new Uint8Array(3)]]));
+    const { worker: { connection } } = await probe({ keeper: { ...keeper, save: () => Effect.die(new Error("disk full")) } });
+    expect(await Effect.runPromise(ownRead(connection, "sizes"))).toEqual([3]);
+  });
+
   test("takes a change during a clean end, and none of a retired worker", async () => {
     const [clean, retired] = await Promise.all([running(), running()]);
     await clean.close();
