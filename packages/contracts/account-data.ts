@@ -34,21 +34,21 @@ export const FilesHeld = Schema.Union([
 
 export type FilesHeld = typeof FilesHeld.Type;
 
+export const FilesChoice = Schema.Literals(["delete", "keep"]);
+
+export type FilesChoice = typeof FilesChoice.Type;
+
 export const AccountFilesRequest = Schema.Struct({ account: DataDeletionRequest.fields.account });
 
 export type AccountFilesRequest = typeof AccountFilesRequest.Type;
 
-export const AccountFiles = Schema.Struct({ account: Schema.String, ...inFolder, others: Schema.Literals(["none", "some", "unknown"]), deletion: Schema.NullOr(FilesHeld) });
+export const AccountFiles = Schema.Struct({ account: Schema.String, ...inFolder, others: Schema.Literals(["none", "some", "unknown"]), choice: Schema.NullOr(FilesChoice), deletion: Schema.NullOr(FilesHeld) });
 
 export type AccountFiles = typeof AccountFiles.Type;
 
 export const FolderOpened = Schema.Struct({ result: Schema.Literals(["opened", "unreachable", "failed"]) });
 
 export type FolderOpened = typeof FolderOpened.Type;
-
-export const FilesChoice = Schema.Literals(["delete", "keep"]);
-
-export type FilesChoice = typeof FilesChoice.Type;
 
 export const AccountDeletionRequest = Schema.Struct({ account: DataDeletionRequest.fields.account, files: FilesChoice });
 
