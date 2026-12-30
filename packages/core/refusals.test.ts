@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { errorMeta, type ToolResultError, toToolResult } from "@ownmcp.dev/contracts/errors";
 import { CeilingReached, ConnectionReplaced, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
-import { CoolingDown, IntentConflict, LimitReached, RepeatInvalid, ShareExpired } from "./journal.ts";
+import { CoolingDown, IntentConflict, LimitReached, RepeatInvalid, RepeatOpen, ShareExpired } from "./journal.ts";
 import { catalogErrorOf, outcomeErrorOf } from "./refusals.ts";
 
 const at = Date.parse("2026-12-10T12:00:00.000Z");
@@ -63,6 +63,13 @@ describe("a journal or executor refusal as the caller sees it", () => {
     expect(observed(catalogErrorOf(new RepeatInvalid({ repeatOf: "claim-1" })))).toEqual({
       meta: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [] } },
       headline: "InputInvalid (input_invalid): The input is invalid.",
+    });
+  });
+
+  test("a repeat of an open attempt asks before a new attempt", () => {
+    expect(observed(catalogErrorOf(new RepeatOpen({ repeatOf: "claim-1" })))).toEqual({
+      meta: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt" } },
+      headline: "AttemptOpen (attempt_open): The earlier attempt that repeatOf names is still open.",
     });
   });
 

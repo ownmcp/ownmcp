@@ -188,6 +188,7 @@ export class ShareExpired extends Schema.TaggedError<ShareExpired>()("ShareExpir
 export class CoolingDown extends Schema.TaggedError<CoolingDown>()("CoolingDown", { ...Cooldown.fields, attempted: Schema.optionalKey(Schema.Literal(true)) }) {}
 export class IntentConflict extends Schema.TaggedError<IntentConflict>()("IntentConflict", { claim: Schema.String }) {}
 export class RepeatInvalid extends Schema.TaggedError<RepeatInvalid>()("RepeatInvalid", { repeatOf: Schema.String }) {}
+export class RepeatOpen extends Schema.TaggedError<RepeatOpen>()("RepeatOpen", { repeatOf: Schema.String }) {}
 export class NotDispatchable extends Schema.TaggedError<NotDispatchable>()("NotDispatchable", { claim: Schema.String, state: Schema.String }) {}
 export class LimitsGone extends Schema.TaggedError<LimitsGone>()("LimitsGone", { claim: Schema.String }) {}
 export class NotSettleable extends Schema.TaggedError<NotSettleable>()("NotSettleable", { claim: Schema.String, state: Schema.String }) {}
@@ -508,9 +509,10 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }
       if (admission.repeatOf !== undefined) {
         const target = yield* claimById(admission.repeatOf);
-        if (target === undefined || target.state !== "settled" || target.effect !== "write" || target.account !== account || target.scope !== scope || target.operation !== operation || target.identity !== identity) {
+        if (target === undefined || target.state === "released" || target.effect !== "write" || target.account !== account || target.scope !== scope || target.operation !== operation || target.identity !== identity) {
           return yield* new RepeatInvalid({ repeatOf: admission.repeatOf });
         }
+        if (target.state !== "settled") return yield* new RepeatOpen({ repeatOf: target.id });
         const [row] = yield* sql<ClaimRow>`SELECT ${columns} FROM claim WHERE repeat_of = ${admission.repeatOf}`;
         return row;
       }

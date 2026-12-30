@@ -172,6 +172,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "CoolingDown",
   "IntentConflict",
   "RepeatInvalid",
+  "RepeatOpen",
   "SessionChanged",
   "SessionUnavailable",
   "AccountPaused",

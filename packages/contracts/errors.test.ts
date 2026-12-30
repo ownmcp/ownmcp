@@ -55,6 +55,7 @@ describe("the error catalog", () => {
       AccountCheckpoint: "account_checkpoint",
       RequestDenied: "request_denied",
       AttemptRejected: "attempt_rejected",
+      AttemptOpen: "attempt_open",
       NameInUse: "name_in_use",
       InvalidConfig: "invalid_config",
       ConfigUnreadable: "config_unreadable",
@@ -216,7 +217,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(53 * 53);
+    expect(pairs).toHaveLength(54 * 54);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable" && errorClass !== "AssistantDisconnected")
@@ -300,6 +301,18 @@ describe("the storage, network, session and settings classes", () => {
       meta: { class: "AttemptRejected", code: "attempt_rejected", nextAction: { kind: "ask_before_new_attempt" } },
       text: [
         "AttemptRejected (attempt_rejected): The first attempt was refused. This intent id never sends again.",
+        "Engine advice: Ask the user. Call again only if they clearly want a new attempt, with a new intent id.",
+      ],
+    });
+  });
+
+  test("tells a caller that repeats an open attempt that nothing was sent, to ask the person and which call sends it after a yes", () => {
+    const error: ToolResultError = { _tag: "AttemptOpen", attempt: "claim-1" };
+    expect({ meta: toToolResult(error)._meta[errorMeta], text: lines(error) }).toEqual({
+      meta: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt" } },
+      text: [
+        "AttemptOpen (attempt_open): The earlier attempt that repeatOf names is still open.",
+        'Engine diagnostic: "Attempt claim-1 may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with a new intentId and without repeatOf."',
         "Engine advice: Ask the user. Call again only if they clearly want a new attempt, with a new intent id.",
       ],
     });
