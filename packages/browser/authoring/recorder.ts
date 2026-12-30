@@ -251,7 +251,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       const closed: Observed["closed"] = scope.closed() ?? "ended";
       yield* meanwhile(lastEvents, joinedSoFar);
       yield* leaves;
-      const isCaughtUp = yield* meanwhile(lastEvents, Effect.match(generation.call("Browser.getVersion", undefined, undefined, lastFrames), { onFailure: ({ _tag }) => _tag !== "NoAnswer", onSuccess: () => true }));
+      const isCaughtUp = yield* Effect.match(generation.call("Browser.getVersion", undefined, undefined, lastFrames), { onFailure: ({ _tag }) => _tag !== "NoAnswer", onSuccess: () => true });
       yield* lastEvents;
       const missed = skipped + (isCaughtUp ? 0 : 1);
       return { closed: missed > 0 ? ("lost" as const) : closed, unheard: unheard.size + tabs.unheard(answered) + missed };
