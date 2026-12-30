@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { FeedHead, FeedRead, FeedSnapshot } from "@ownmcp.dev/contracts/feed";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { preface } from "@ownmcp.dev/protocol/interface";
-import { Effect, Schema } from "effect";
+import { Duration, Effect, Schema } from "effect";
 import { uriOfFeed } from "../../src/events/surface.ts";
 import { freshGrant, stdio, tailscale } from "../../src/profiles.ts";
 import { dial, Transport } from "../../src/transport.ts";
@@ -10,6 +10,7 @@ import { requestLines, scratch } from "../harness.ts";
 import { fixtureSite, grantOver, installationServedAt, integration, json, type McpReply, seededSite } from "../platform-engine.ts";
 import { joinedIn } from "../registered-accounts.ts";
 import { closeRoutes, onEnd, post, raw, rpc, until } from "../tailscale-route/harness.ts";
+import { moving } from "../tailscale-route/issuer.ts";
 import { registrationOf, servedAt } from "../tailscale-route/served.ts";
 import { both, forBoth, type Who } from "./feeds.ts";
 
@@ -45,11 +46,32 @@ const Update = Schema.Struct({ uri: Schema.String, _meta: Schema.Struct({ [named
 
 const updateIn = Schema.decodeUnknownSync(Update, { onExcessProperty: "error" });
 
+const waking = () => {
+  const { clock, later } = moving();
+  const sleepers = new Set<{ readonly until: number; readonly wake: () => void }>();
+  const sleep = (duration: Duration.Duration) =>
+    Duration.toMillis(duration) < 10_000
+      ? clock.sleep(duration)
+      : Effect.callback<void>((resume) => {
+          const sleeper = { until: clock.currentTimeMillisUnsafe() + Duration.toMillis(duration), wake: () => resume(Effect.void) };
+          sleepers.add(sleeper);
+          return Effect.sync(() => void sleepers.delete(sleeper));
+        });
+  const moved = (ms: number) => {
+    later(ms);
+    for (const sleeper of [...sleepers].filter(({ until: due }) => due <= clock.currentTimeMillisUnsafe())) {
+      sleepers.delete(sleeper);
+      sleeper.wake();
+    }
+  };
+  return { clock: { ...clock, sleep }, later: moved };
+};
+
 const engineWith = async (served: Parameters<typeof servedAt>[0], accounts: ReadonlyArray<string>) => {
   const [account = ""] = accounts;
-  const engine = await servedAt({ ...served, accounts });
+  const engine = await servedAt({ ...served, time: waking(), accounts });
   await engine.switchOn();
-  const { id, access } = await engine.signedIn();
+  const { id, access, refresh } = await engine.signedIn();
   const local = await engine.local();
   let listens = 0;
   const assistants: Record<Who, Assistant> = {
@@ -78,7 +100,7 @@ const engineWith = async (served: Parameters<typeof servedAt>[0], accounts: Read
   for (const assistant of Object.values(assistants)) await regrant(assistant, { selection: { kind: "allAccounts", defaultLevel: "readWrite" } });
   await called(assistants.profile, "list_conversations", { account });
   await called(assistants.profile, "list_messages", { account, conversation: "c-1" });
-  return { engine, access, assistants, regrant };
+  return { engine, id, access, refresh, assistants, regrant };
 };
 
 const seededEngine = () => {
@@ -96,6 +118,8 @@ const joinedEngine = async () => {
   });
   return { account, other, ...(await engineWith({ root, executor: () => site.executor }, [account, other])) };
 };
+
+type Revocable = Awaited<ReturnType<typeof joinedEngine>>;
 
 const called = async ({ ask }: Assistant, name: string, input: Fields, meta?: Fields) => (await ask("tools/call", { name, arguments: input }, meta)).result?.["structuredContent"];
 
@@ -156,6 +180,33 @@ describe("a listen of an assistant on the feed of an account", () => {
     await engine.time.later(31_000);
     await assistants.profile.ask("tools/list");
     expect({ answer, after: { profile: listening.profile.updates().length, registration: listening.registration.updates().length }, open: listening.profile.isOpen() }).toEqual({ answer: { account, state: "paused" }, after: before, open: true });
+  }, 60_000);
+
+  test.each([
+    ["its access token", ({ access }: Revocable) => access],
+    ["the refresh token of its sign-in", ({ refresh }: Revocable) => refresh],
+  ])("hears nothing more over the private network once %s is revoked, while a listen over stdio goes on", async (_, tokenOf) => {
+    const revocable = await joinedEngine();
+    const { engine, id, assistants, account } = revocable;
+    const listening = await forBoth((who) => assistants[who].listen(account));
+    for (const { updates } of Object.values(listening)) await until(() => updates().length > 0);
+    const { status } = await engine.revoke(id, tokenOf(revocable));
+    const before = { profile: listening.profile.updates().length, registration: listening.registration.updates().length };
+    await engine.time.later(31_000);
+    await until(() => listening.profile.updates().length > before.profile && !listening.registration.isOpen());
+    expect({ status, later: listening.registration.updates().length }).toEqual({ status: 200, later: before.registration });
+  }, 60_000);
+
+  test("hears of the tools and of the feed in one listen", async () => {
+    const { engine, access, account, assistants, regrant } = await joinedEngine();
+    const client = await raw(engine.route(), listenMethod, { notifications: { toolsListChanged: true, resourceSubscriptions: [uriOf(account)] } }, { path: "/mcp", token: access });
+    await client.until(({ text }) => text.includes(updated));
+    await regrant(assistants.registration, only(account));
+    await client.until(({ text }) => text.includes("notifications/tools/list_changed"));
+    const seen = client.state.text.split(updated).length;
+    await engine.time.later(31_000);
+    await client.until(({ text }) => text.split(updated).length > seen);
+    expect(client.state.closed).toBe(false);
   }, 60_000);
 
   test("is refused as AssistantOutdated on a connection without a control link, like the two reads", async () => {
