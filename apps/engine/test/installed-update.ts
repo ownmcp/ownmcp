@@ -112,8 +112,10 @@ const nothingOfThePerson = (feed: ReturnType<typeof serve>) =>
   });
 
 const store = path.join(drill, "kept.db");
-const kept = async (target: Target, mode: "create" | "read" | "remove") =>
-  run([target.engine, "probe", "store", "system", store, mode], { env: { ...(process.env as Record<string, string>), OWNMCP_PROBE: "1" }, timeoutMs: minute });
+const kept = async (target: Target, mode: "create" | "read" | "remove") => {
+  fs.mkdirSync(drill, { recursive: true });
+  return run([target.engine, "probe", "store", "system", store, mode], { env: { ...(process.env as Record<string, string>), OWNMCP_PROBE: "1" }, timeoutMs: minute });
+};
 const readsBack = async (target: Target) => {
   const read = await kept(target, "read");
   return { passed: read.exitCode === 0 && read.stdout.includes(`kept by drill-${installed}`), text: `${read.exitCode} ${read.stdout.trim()} ${read.stderr.trim().slice(-200)}` };
@@ -153,6 +155,13 @@ const restarted = (press: { readonly pid: number }) => successor() !== undefined
 
 const settingsOf = (version: string) => ({ page, visible }: Shown) => visible && page.path === "/settings" && page.words[0] === `OwnMCP ${version}` && page.button === null;
 
+const nothingLeft = (target: Target) =>
+  row(`the install of ${next} leaves no old file and no start entry of its own`, async () => {
+    const files = fs.readdirSync(path.dirname(target.shell)).filter((name) => /^ownmcp-new$|\.\d+\.old$|^ownmcp-put-back-\d+\.cmd$/u.test(name));
+    const entries = await run(["reg.exe", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"]);
+    return verdict(entries.exitCode === 0 && files.length === 0 && !entries.stdout.includes("ownmcp-put-back-"), `${JSON.stringify(files)} ${entries.stdout.trim()} ${entries.stderr.trim()}`);
+  });
+
 const click = async (target: Target, feed: ReturnType<typeof serve>, connected: boolean) => {
   await again(target);
   feed.turn("offered");
@@ -189,17 +198,24 @@ const calledMeanwhile = async (target: Target, feed: ReturnType<typeof serve>) =
     await reaches("The click", () => states(pressing.pid).some(({ kind }) => kind === "installing"));
     const deadline = Date.now() + 6 * minute;
     let calls = 0;
-    for (; Date.now() < deadline && !restarted(pressing); calls += 1) {
-      const called = assistant(target);
-      await Bun.sleep(500);
-      called.end();
+    let absent = 0;
+    while (Date.now() < deadline && !restarted(pressing)) {
+      try {
+        const called = assistant(target);
+        calls += 1;
+        await Bun.sleep(500);
+        called.end();
+      } catch {
+        absent += 1;
+        await Bun.sleep(50);
+      }
     }
     await Bun.sleep(5_000);
     const shells = versionsOf().filter(({ pid }) => running(pid));
     const last = assistant(target);
     const answered = await reaches("The answer after the install", last.answered, minute);
     last.end();
-    return verdict(calls > 0 && answered && shells.length === 1 && shells[0]?.version === next, `${calls} starts, answered ${answered}, ${observed()}`);
+    return verdict(calls > 0 && answered && shells.length === 1 && shells[0]?.version === next, `${calls} starts, ${absent} times without a program, answered ${answered}, ${observed()}`);
   });
 };
 
@@ -339,6 +355,7 @@ if (import.meta.main)
       return nothingOfThePerson(feed);
     }
     await click(target, feed, false);
+    if (process.platform === "win32") await nothingLeft(target);
     if (process.platform === "darwin") await signature(target);
     await click(target, feed, true);
     await calledMeanwhile(target, feed);
