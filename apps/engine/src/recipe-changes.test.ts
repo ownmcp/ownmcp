@@ -1,9 +1,10 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import { LimitShown } from "@ownmcp.dev/contracts/settings";
 import { type Executor, ReplyLost } from "@ownmcp.dev/core/executor";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
-import { Effect, Schema } from "effect";
+import { Clock, Duration, Effect, Schema } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { savedNewTools } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
@@ -27,8 +28,8 @@ const worldOf = async (label: string): Promise<World> => {
   return { root, account };
 };
 
-const engineOn = async ({ root, account }: World, executor: Executor, installed: CompiledRecipe = fixtureRecipe, acquired: () => Effect.Effect<void> = () => Effect.void) => {
-  const changes = changesOf();
+const engineOn = async ({ root, account }: World, executor: Executor, installed: CompiledRecipe = fixtureRecipe, acquired: () => Effect.Effect<void> = () => Effect.void, clock?: Clock.Clock) => {
+  const changes = changesOf(clock);
   const renewals: Array<ReadonlyArray<string>> = [];
   const { lease } = scriptedLease(() => Effect.as(acquired(), executor));
   const renew: typeof lease.renew = (accounts, change) => Effect.sync(() => (renewals.push(accounts), change?.()));
@@ -38,6 +39,18 @@ const engineOn = async ({ root, account }: World, executor: Executor, installed:
   const byAssistant = (tool: string, input: Schema.JsonObject = {}, intentId?: string) => outcome(tool, { account, ...input, ...(intentId === undefined ? {} : { intentId }) });
   const spent = async () => Object.fromEntries(decodeLimits(await callAction(target, "limit show", { account })).limits.flatMap(({ key, name, spent }) => (key === "class" && name !== null ? [[name, spent]] : [])));
   return { ...changes, target, stop, renewals, byOwner, byAssistant, listed, spent };
+};
+
+const real = Clock.Clock.defaultValue();
+
+const hurried: Clock.Clock = {
+  currentTimeMillisUnsafe: () => real.currentTimeMillisUnsafe(),
+  currentTimeMillis: real.currentTimeMillis,
+  currentTimeNanosUnsafe: () => real.currentTimeNanosUnsafe(),
+  currentTimeNanos: real.currentTimeNanos,
+  monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+  monotonicTimeNanos: real.monotonicTimeNanos,
+  sleep: () => real.sleep(Duration.millis(20)),
 };
 
 const message = (text: string) => ({ conversation: "c-1", text });
@@ -88,6 +101,21 @@ describe("a write whose recipe is replaced by one that renames its limit class",
 
 describe("a recipe that is withdrawn", () => {
   const repaired = described("Reads one conversation, repaired.");
+
+  test("ends the connections of its accounts once, although the list of accounts cannot be read at first", async () => {
+    const world = await worldOf("unread");
+    const engine = await engineOn(world, fixtureSite().executor, fixtureRecipe, undefined, hurried);
+    const accounts = new Database(registryFile(world.root));
+    accounts.run("ALTER TABLE account RENAME TO away");
+    const paused = await answerOf(actionOver(engine.target, "account pause", { account: world.account }));
+    await engine.withdraw(fixtureRecipe);
+    const unread = engine.renewals.flat();
+    accounts.run("ALTER TABLE away RENAME TO account");
+    accounts.close();
+    await until(async () => engine.renewals.flat().length > 0);
+    await Bun.sleep(300);
+    expect({ paused, unread, later: engine.renewals.flat() }).toEqual({ paused: "StoreRefused", unread: [], later: [world.account] });
+  }, 30_000);
 
   test.each([
     ["alone", undefined],
