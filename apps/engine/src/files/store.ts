@@ -11,7 +11,7 @@ import { Clock, Deferred, Duration, Effect, Fiber, Result, Schema, Stream } from
 import { mirrorLayout } from "../mirror-layout.ts";
 import { isAbsent } from "../staged-file.ts";
 import { numbered, safeName, storedType } from "./names.ts";
-import { bytesOf, type Download, FileIoFailed, FileRefused, type FileRequest, hashed, io, ioFailed, OffsetRefused, opened, saved, type Step, transferred, type TransferFailure } from "./transfer.ts";
+import { bytesOf, type Download, emptyDigest, FileIoFailed, FileRefused, type FileRequest, hashed, io, ioFailed, OffsetRefused, opened, saved, type Step, transferred, type TransferFailure } from "./transfer.ts";
 
 const parts = ".parts";
 
@@ -111,7 +111,7 @@ const isSame = (left: Facts, right: Facts) => left.inode === right.inode && left
 
 const factsKey = (account: string, { inode, modified, size }: Facts) => JSON.stringify([account, inode, modified, size]);
 
-const holdsBytes = (row: FileRow) => row.state !== "incomplete" || row.committed > 0;
+const holdsBytes = (row: FileRow) => row.state !== "incomplete" || row.sha256 !== emptyDigest;
 
 const totalOf = (rows: ReadonlyArray<FileRow>): Total => ({ files: rows.filter(holdsBytes).length, bytes: rows.reduce((bytes, { committed }) => bytes + committed, 0) });
 
