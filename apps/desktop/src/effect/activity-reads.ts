@@ -170,6 +170,7 @@ const deviceKinds: { readonly [A in DeviceAttempt["action"]]: Kind } = {
   "storage reclaim": "device",
   "storage renew": "device",
   "tailscale route": "device",
+  "first sign-in": "assistant",
 };
 
 const accountIn = (attempt: DeviceAttempt) => {

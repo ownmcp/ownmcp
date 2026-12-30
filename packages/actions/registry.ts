@@ -2,7 +2,7 @@ import { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-dat
 import { AttemptId, AttemptRequest, AttemptState, IntentId, JournalStart, WriteList, WritePage, WriteState } from "@ownmcp/contracts/attempt";
 import { CaptureDelete, CaptureDeletion } from "@ownmcp/contracts/capture";
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
-import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
+import { DeviceAttemptsShown } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal, Registration, RegistryShown } from "@ownmcp/contracts/grant";
 import { PortableSettings, SettingsImported } from "@ownmcp/contracts/portable-settings";
@@ -240,20 +240,29 @@ export const ClientRegistration = Schema.Struct({
   signedInAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
   usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
   answeredAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  endsAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
   desktopControl: Schema.Boolean,
   disconnected: Schema.optionalKey(Schema.Literal(true)),
 });
 
 export type ClientRegistration = typeof ClientRegistration.Type;
 
+export const RegistrationsUnread = Schema.Literals(["locked", "lost", "unknown"]);
+
+export type RegistrationsUnread = typeof RegistrationsUnread.Type;
+
 export const clientList = action("client list", {
   description:
-    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch, and for the owner the assistant programs that client connect gave it to and answeredAt, the last time a read or a confirmed write on an account succeeded. registrations lists the assistants that registered over the private network in the same way: every one for the owner, and for such an assistant itself alone. Each has its issuer and clientId, the name it gave, the time it registered, the start of its last sign-in, its last use and its desktop-control switch. disconnected marks one that a change of the owner closed for good. registrations is absent while they cannot be read.",
+    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch, and for the owner the assistant programs that client connect gave it to and answeredAt, the last time a read or a confirmed write on an account succeeded. registrations lists the assistants that registered over the private network in the same way: every one for the owner, and for such an assistant itself alone. Each has its issuer and clientId, the name it gave, the time it registered, the start of its last sign-in, its last use, its desktop-control switch, and endsAt, the time at which the sign-in ends unless the assistant uses it before. disconnected marks one that a change of the owner closed for good. registrations is absent while they cannot be read, and registrationsUnread then says why: locked while the keychain or keyring is locked, lost when their store or its key is gone or damaged, and unknown for everything else, such as a key service that gives no answer. Reading them can take 5 seconds then. With profilesOnly the answer holds the profiles alone and comes at once.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
-  payload: Schema.Struct({}),
-  success: Schema.Struct({ profiles: Schema.Array(Schema.Struct({ ...ClientProfile.fields, programs: Schema.optionalKey(Schema.Array(Schema.String)) })), registrations: Schema.optionalKey(Schema.Array(ClientRegistration)) }),
+  payload: Schema.Struct({ profilesOnly: Schema.optionalKey(Schema.Boolean) }),
+  success: Schema.Struct({
+    profiles: Schema.Array(Schema.Struct({ ...ClientProfile.fields, programs: Schema.optionalKey(Schema.Array(Schema.String)) })),
+    registrations: Schema.optionalKey(Schema.Array(ClientRegistration)),
+    registrationsUnread: Schema.optionalKey(RegistrationsUnread),
+  }),
   error: CatalogError,
 });
 
@@ -609,18 +618,18 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client remove, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim, storage renew with a store, and tailscale route. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client remove, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim, storage renew with a store, and tailscale route. first sign-in is no call: it says that an assistant on the private network signed in for the first time. registrations holds the name of every such assistant that this device still has, and is absent while OwnMCP has not been able to read them. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
   effect: "read",
   audience: "owner",
   mcp: "none",
   payload: Schema.Struct({}),
-  success: DeviceAttempts,
+  success: DeviceAttemptsShown,
   error: CatalogError,
 });
 
 export const activityWrites = action("activity writes", {
   description:
-    "Lists the writes of the owner, of the desktop app and of every assistant to the connected sites, newest first, for the owner, at most limit of them (20 when limit is absent), and the cursor of the next page, which is null on the last one. With account it lists the writes on that account alone, also after its data was deleted. Each write has its attempt id, tool, account, integration, caller, time, end and state. The time is that of the send, or of the call while nothing was sent. The end is null while it runs. The tool is null for a write from before OwnMCP kept it, and the integration is null when this device no longer knows the account. The input and the result of a write are not in the list. A write that a restart held back can still go out later under the same attempt id, and it then has the state and the time of that send. A repeat of any other unsent write is a new entry. journalSince says that OwnMCP started a new journal at that time, and the writes from before it are unknown here.",
+    "Lists the writes of the owner, of the desktop app and of every assistant to the connected sites, newest first, for the owner, at most limit of them (20 when limit is absent), and the cursor of the next page, which is null on the last one. With account it lists the writes on that account alone, also after its data was deleted. Each write has its attempt id, tool, account, integration, caller, time, end and state. The time is that of the send, or of the call while nothing was sent. The end is null while it runs. The tool is null for a write from before OwnMCP kept it, and the integration is null when this device no longer knows the account. The input and the result of a write are not in the list. A write that a restart held back can still go out later under the same attempt id, and it then has the state and the time of that send. A repeat of any other unsent write is a new entry. journalSince says that OwnMCP started a new journal at that time, and the writes from before it are unknown here. registrations holds the name of every assistant on the private network that this device still has, and is absent while OwnMCP has not been able to read them.",
   effect: "read",
   audience: "owner",
   mcp: "none",

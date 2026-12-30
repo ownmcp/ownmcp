@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { DataDeletion } from "./account-data.ts";
 import { StoreName } from "./errors.ts";
-import { AccountState, Principal, Registration } from "./grant.ts";
+import { AccountState, NamedRegistration, Principal, Registration } from "./grant.ts";
 import { RouteState } from "./tailscale.ts";
 
 export const faceHeader = "ownmcp-face";
@@ -118,12 +118,21 @@ export const RouteAttempt = Schema.Struct({
   outcome: ended(Schema.Struct({ ...returned, state: RouteState })),
 });
 
+export const ArrivalAttempt = Schema.Struct({
+  ...attemptFields,
+  action: Schema.Literal("first sign-in"),
+  target: Schema.Struct({ clientId: Registration.fields.clientId, name: Schema.String }),
+  outcome: Schema.Struct({ kind: Schema.Literal("signed_in") }),
+});
+
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 
 export const DeviceAttempts = Schema.Struct({ attempts: Schema.Array(DeviceAttempt) });
 
 export type DeviceAttempts = typeof DeviceAttempts.Type;
+
+export const DeviceAttemptsShown = Schema.Struct({ ...DeviceAttempts.fields, registrations: Schema.optionalKey(Schema.Array(NamedRegistration)) });

@@ -95,6 +95,7 @@ describe("an action on this device", () => {
     [{ action: "storage renew", target: "registrations", outcome: { kind: "renewed" } }, "Started a new list of assistants on your private network", null],
     [{ action: "storage renew", target: "settings", outcome: { kind: "failed", error: "StoreLocked" } }, "Tried to start with new limits and active times", "Did not finish"],
     [{ action: "settings set", target: "autostart", wanted: false, outcome: { kind: "observed", value: false } }, "Turned off “Open at login”", null],
+    [{ action: "first sign-in", target: { clientId: "A".repeat(22), name: "Claude" }, outcome: { kind: "signed_in" } }, "Signed in over the private network", null],
     [{ action: "tailscale route", target: "private_network", wanted: true, outcome: returned("starting") }, "Turned on “Tailscale HTTPS”", null],
     [{ action: "tailscale route", target: "private_network", wanted: false, outcome: returned("off_unsaved") }, "Turned off “Tailscale HTTPS”", null],
     [{ action: "tailscale route", target: "private_network", wanted: true, outcome: { kind: "failed", error: "InputInvalid" } }, "Tried to turn on “Tailscale HTTPS”", "Did not finish"],

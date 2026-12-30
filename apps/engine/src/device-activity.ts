@@ -16,6 +16,7 @@ export type DeviceActivity = {
     outcomeOf: (result: Result.Result<A, CatalogError>) => O,
     attempted: (outcome: O | Unknown) => Attempted,
   ) => Effect.Effect<A, CatalogError, R>;
+  readonly noted: (by: AttemptedBy, attempted: Attempted) => Effect.Effect<void>;
 };
 
 export const CallerFace = Context.Reference<Face | null>("ownmcp/engine/CallerFace", { defaultValue: () => null });
@@ -35,10 +36,10 @@ const callerOf = (by: AttemptedBy): string => {
 
 const kept = (attempts: ReadonlyArray<DeviceAttempt>) => {
   const counts = new Map<string, number>();
-  return attempts.filter(({ by }) => {
-    const caller = callerOf(by);
-    const count = (counts.get(caller) ?? 0) + 1;
-    counts.set(caller, count);
+  return attempts.filter(({ by, action }) => {
+    const group = action === "first sign-in" ? action : callerOf(by);
+    const count = (counts.get(group) ?? 0) + 1;
+    counts.set(group, count);
     return count <= attemptsPerCaller;
   });
 };
@@ -69,13 +70,18 @@ const make = (held: Ref.Ref<ReadonlyArray<DeviceAttempt>>, { write, late }: Save
       const saved = yield* Effect.timeoutOption(Fiber.join(saving), saveWait);
       if (Option.isNone(saved)) yield* late;
     });
+  const added = (by: AttemptedBy, attempted: Attempted) =>
+    Effect.gen(function* () {
+      const [id, at] = [crypto.randomUUID(), yield* DateTime.now];
+      yield* commit((attempts) => kept([{ id, at, by, ...attempted }, ...attempts]));
+      return { id, at };
+    });
   return {
     attempts: Ref.get(held),
+    noted: (by, attempted) => Effect.asVoid(added(by, attempted)),
     recorded: (by, change, outcomeOf, attempted) =>
       Effect.gen(function* () {
-        const id = crypto.randomUUID();
-        const at = yield* DateTime.now;
-        yield* commit((attempts) => kept([{ id, at, by, ...attempted(unknown) }, ...attempts]));
+        const { id, at } = yield* added(by, attempted(unknown));
         const result = yield* Effect.result(change);
         yield* commit((attempts) => attempts.map((attempt) => (attempt.id === id ? { id, at, by, ...attempted(outcomeOf(result)) } : attempt)));
         return yield* Effect.fromResult(result);
