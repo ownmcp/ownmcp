@@ -63,11 +63,15 @@ const ofAssistants: Told = {
   attempts: [pause],
 };
 
-const read = async ({ writes, changes, attempts }: Told) => {
+const claude = { ...first, name: "Claude Code (ownmcp)" };
+
+const codex = { ...second, name: "Codex" };
+
+const read = async ({ writes, changes, attempts }: Told, { ofWrites, ofDevice }: { readonly ofWrites?: ReadonlyArray<object>; readonly ofDevice?: ReadonlyArray<object> } = {}) => {
   engineAnswers({
-    "activity writes": { writes, cursor: null, registrations: [] },
+    "activity writes": { writes, cursor: null, ...(ofWrites === undefined ? {} : { registrations: ofWrites }) },
     "activity list": { changes, cursor: null },
-    "activity device": { attempts, registrations: [] },
+    "activity device": { attempts, ...(ofDevice === undefined ? {} : { registrations: ofDevice }) },
     "account list": { accounts: [{ selector: "alex", label: "alex", integration: "linkedin", executionPlacement: "device", integrationInstalled: true, state: "active" }] },
     "client list": {
       profiles: [
@@ -102,8 +106,11 @@ describe("the activity of an assistant on this device", () => {
 });
 
 describe("the activity of a registration", () => {
-  test("is one unnamed assistant for each registration, apart from the owner and from a writer nobody knows", async () => {
-    const { seen, unread } = await read(ofRegistrations);
+  test.each([
+    ["were never read", {}],
+    ["no longer hold them", { ofWrites: [], ofDevice: [] }],
+  ])("is one unnamed assistant for each registration while the names %s, apart from the owner and from a writer nobody knows", async (_, names) => {
+    const { seen, unread } = await read(ofRegistrations, names);
     const { heading } = activityCopy.unnamedAssistant;
     expect({ seen, unread }).toEqual({
       seen: [
@@ -116,12 +123,22 @@ describe("the activity of a registration", () => {
     });
   });
 
-  test("tells of a change to its access, of its switch and of its removal as those of an assistant", async () => {
+  test.each([
+    ["the sent messages", { ofWrites: [claude, codex] }],
+    ["the changes on this device", { ofDevice: [claude, codex] }],
+    ["both", { ofWrites: [claude], ofDevice: [codex] }],
+  ])("stands under its quoted name when it comes with %s", async (_, names) => {
+    const { seen, rows } = await read(ofRegistrations, names);
+    expect(seen.map(({ heading }) => heading)).toEqual([activityCopy.you, "“Claude Code (ownmcp)”", "“Codex”", activityCopy.unnamedAssistant.heading]);
+    expect(rows.find(({ id }) => id === grant.id)?.sentence).toBe("Changed what “Claude Code (ownmcp)” can use");
+  });
+
+  test("tells of a change to its access and of its switch as those of an assistant, and of its removal by the name it had", async () => {
     const { rows } = await read(ofRegistrations);
     expect([grant, turned, removed].map((attempt) => rows.find(({ id }) => id === attempt.id)).map((row) => [row?.kind, row?.sentence])).toEqual([
       ["assistant", "Changed what an assistant can use"],
       ["device", "Turned off “Change OwnMCP settings” for an assistant"],
-      ["assistant", "Removed an assistant"],
+      ["assistant", "Removed “Claude”"],
     ]);
   });
 });

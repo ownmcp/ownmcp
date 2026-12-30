@@ -16,7 +16,7 @@ import { ConnectAssistant, connectionChanges } from "./assistant-connect-run.ts"
 import { DisconnectDialog, disconnectLabel } from "./assistant-disconnect.ts";
 import { disconnections, ForgetDisconnection, Running } from "./assistant-disconnect-run.ts";
 import { programOf } from "./assistant-programs.ts";
-import { listCatalog, listedIn } from "./catalog.ts";
+import { listCatalog, listedIn, places } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
 import { inNeed, Target, unread } from "./connecting.ts";
 import { AccountPageMenu, Entry as AccountEntry, Offer } from "./deletion.ts";
@@ -31,10 +31,14 @@ import { Assistants, connectLabel } from "./pages/Assistants.ts";
 import { ConnectionDetails } from "./pages/ConnectionDetails.ts";
 import { Inbox } from "./pages/Inbox.ts";
 import { PrivateNetwork } from "./pages/PrivateNetwork.ts";
+import { rereadingAside } from "./pages/reads.ts";
 import { Settings } from "./pages/Settings.ts";
 import { Storage } from "./pages/Storage.ts";
 import { Tool } from "./pages/Tool.ts";
+import { readRegistrations } from "./registration-reads.ts";
 import { removeLabel } from "./registration-remove.ts";
+import { anyUnseen } from "./registration-seen.ts";
+import { newWord } from "./registration-view.ts";
 import { menuStep, RemovalStep } from "./removal.ts";
 import { AppRoute, home, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
@@ -82,6 +86,7 @@ const AppMessage = UiSchema.TaggedEnum({
   Focused: {},
   MovedEdge: { width: Schema.Number, done: Schema.Boolean },
   CountedNeeds: { count: Schema.Number },
+  ChangedNew: { any: Schema.Boolean },
   NamedDevice: { name: Schema.String },
   ChangedEngine: { phase: Schema.String },
   ListedAssistants: { any: Schema.Boolean },
@@ -288,6 +293,8 @@ const inSettings = (route: AppRoute) => route._tag === "Access" || route._tag ==
 const sectionOf = (route: AppRoute) =>
   route._tag === "Message" ? "Inbox" : inSettings(route) || route._tag === "AccessIntegration" ? "Settings" : route._tag === "Account" ? "Accounts" : route._tag === "AccountActivity" ? "Activity" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
 
+const listsRegistrations = (route: AppRoute) => route._tag === "Assistants" || route._tag === "Registration" || route._tag === "RegistrationIntegration";
+
 const parentOf = (route: AppRoute) => (route._tag === "Account" ? accounts : inSettings(route) ? settings : null);
 
 const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolean; readonly apps: Readonly<Record<string, boolean>> }) => {
@@ -314,6 +321,7 @@ export const App = Html.component({
     visit: Schema.Number,
     width: Schema.Number,
     needs: Schema.Number,
+    hasNew: Schema.Boolean,
     device: Schema.String,
     waiting: Schema.NullOr(Schema.String),
     hasAssistants: Schema.Boolean,
@@ -345,6 +353,7 @@ export const App = Html.component({
       visit: 0,
       width: clampWidth($.props.width),
       needs: 0,
+      hasNew: false,
       device: "",
       waiting: null,
       hasAssistants: false,
@@ -400,6 +409,7 @@ export const App = Html.component({
         return done ? $.evolve({ width: next.width }).run(persist(next)) : $.evolve({ width: next.width });
       },
       CountedNeeds: ({ count }) => $.evolve({ needs: count }),
+      ChangedNew: ({ any }) => $.evolve({ hasNew: any }),
       NamedDevice: ({ name }) => $.evolve({ device: name }),
       ChangedEngine: ({ phase }) => $.evolve({ waiting: waitingText(phase) }),
       ListedAssistants: ({ any }) => $.evolve({ hasAssistants: any }),
@@ -425,6 +435,8 @@ export const App = Html.component({
   },
   subscriptions: ({ model }) => [Router.subscription(AppRoute, model.route, (route, location) => AppMessage.ChangedRoute({ route, location: location.url })), Subscription.make("links", links),
     Subscription.make("needs", Stream.map(knowns, (known) => AppMessage.CountedNeeds({ count: inNeed(known).length }))),
+    Subscription.make("new", Stream.map(anyUnseen, (any) => AppMessage.ChangedNew({ any }))),
+    ...(listsRegistrations(model.route) ? [] : [Subscription.make("registrations", Stream.drain(rereadingAside(readRegistrations, places.assistants)))]),
     Subscription.make("device", Stream.fromEffect(Effect.map(Effect.promise(() => deviceName().catch(() => "")), (name) => AppMessage.NamedDevice({ name })))),
     Subscription.make("engine", Stream.map(enginePhases, (phase) => AppMessage.ChangedEngine({ phase }))),
     Subscription.make("connecting", Stream.map(connectionChanges, (connection) => AppMessage.ChangedConnection({ connecting: connection?.step === "connecting" }))),
@@ -448,7 +460,8 @@ export const App = Html.component({
             isActive: section === item.tag,
           }).children(
             Icon(h, item.icon),
-            h.span.children(item.label),
+            h.span.class("truncate").children(item.label),
+            item.tag === "Assistants" && model.hasNew ? h.span.class("text-muted-foreground ml-auto shrink-0 text-xs font-medium").children(newWord) : null,
           ),
           item.tag === "Accounts" && model.needs > 0
             ? SidebarMenuBadge(h, { class: "gap-1.5" }).children(

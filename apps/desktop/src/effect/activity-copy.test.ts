@@ -3,12 +3,13 @@ import type { ListedWrite } from "@ownmcp/contracts/attempt";
 import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { ActivityChange } from "@ownmcp/contracts/settings";
 import { DateTime } from "effect";
-import { changeTold, deviceTold, type Names, writeTold } from "./activity-copy.ts";
+import { aroundName, changeTold, deviceTold, type Names, writeTold } from "./activity-copy.ts";
 
 const names: Names = {
   site: (integration) => (integration === "linkedin" ? "LinkedIn" : null),
   siteOf: (account) => (account === "alex" ? "LinkedIn" : null),
   assistant: (profile) => (profile === "claude" ? "Claude" : "ChatGPT"),
+  registration: (clientId) => (clientId === "B".repeat(22) ? "Claude Code (ownmcp)" : null),
   program: () => "Codex",
   limit: ({ key }) => (key === "class" ? { label: "Messages", window: "day" } : { label: null, window: "day" }),
 };
@@ -32,7 +33,7 @@ describe("a write", () => {
 
   test("that did not happen reads the same for both of its states and names no pause", () => {
     const [unsent, rejected] = [told("not_sent"), told("rejected")];
-    expect(unsent).toEqual({ sentence: "Tried “Send message” on LinkedIn", word: "Not done", result: "This did not go through, so nothing changed on LinkedIn." });
+    expect(unsent).toEqual({ sentence: "Tried “Send message” on LinkedIn", named: null, word: "Not done", result: "This did not go through, so nothing changed on LinkedIn." });
     expect(rejected).toEqual(unsent);
     expect(JSON.stringify([unsent, rejected])).not.toMatch(/paus/iu);
   });
@@ -81,9 +82,13 @@ describe("an action on this device", () => {
     [{ action: "client grant", target: { entry: "stdio", profile: "chatgpt" }, outcome: { kind: "saved" } }, "Changed what ChatGPT can use", null],
     [{ action: "client group", target: "A".repeat(22), registration: true, wanted: true, outcome: { kind: "observed", value: true } }, "Turned on “Change OwnMCP settings” for an assistant", null],
     [{ action: "client group", target: "A".repeat(22), registration: true, wanted: true, outcome: { kind: "failed", error: "InputInvalid" } }, "Tried to turn on “Change OwnMCP settings” for an assistant", "Did not finish"],
-    [{ action: "client remove", target: { clientId: "A".repeat(22), name: "Claude" }, outcome: { kind: "removed" } }, "Removed an assistant", null],
+    [{ action: "client remove", target: { clientId: "A".repeat(22), name: "Codex" }, outcome: { kind: "removed" } }, "Removed “Codex”", null],
+    [{ action: "client remove", target: { clientId: "A".repeat(22) }, outcome: { kind: "removed" } }, "Removed an assistant", null],
     [{ action: "client remove", target: { clientId: "A".repeat(22) }, outcome: { kind: "failed", error: "InputInvalid" } }, "Tried to remove an assistant", "Did not finish"],
-    [{ action: "client remove", target: { clientId: "A".repeat(22), name: "Claude" }, outcome: { kind: "unknown" } }, "Tried to remove an assistant", "Unclear"],
+    [{ action: "client remove", target: { clientId: "A".repeat(22), name: "Claude" }, outcome: { kind: "unknown" } }, "Tried to remove “Claude”", "Unclear"],
+    [{ action: "client group", target: "B".repeat(22), registration: true, wanted: false, outcome: { kind: "observed", value: false } }, "Turned off “Change OwnMCP settings” for “Claude Code (ownmcp)”", null],
+    [{ action: "client grant", target: { entry: "tailscale", issuer: "https://studio.tail1234.ts.net", clientId: "B".repeat(22) }, outcome: { kind: "saved" } }, "Changed what “Claude Code (ownmcp)” can use", null],
+    [{ action: "client grant", target: { entry: "tailscale", issuer: "https://studio.tail1234.ts.net", clientId: "A".repeat(22) }, outcome: { kind: "saved" } }, "Changed what an assistant can use", null],
     [{ action: "client connect", target: "codex-cli", profile: "codex", outcome: { ...returned("client_managed"), reason: "shared_file" } }, "Showed how to connect Codex", null],
     [{ action: "client connect", target: "codex-cli", profile: "codex", outcome: returned("unresolved") }, "Tried to connect Codex", "Unclear"],
     [{ action: "client undo", target: "codex-cli", outcome: { ...returned("client_managed"), reason: "shared_file" } }, "Disconnected Codex", null],
@@ -108,5 +113,19 @@ describe("an action on this device", () => {
   ])("%j reads %s", (given, sentence, word) => {
     const told = deviceTold(attempt(given), names);
     expect([told.sentence, told.word]).toEqual([sentence, word]);
+  });
+});
+
+describe("the name in a sentence", () => {
+  test.each([
+    ["Removed “Codex”", "Codex", ["Removed “", "”"]],
+    ["Turned off “Change OwnMCP settings” for “Change OwnMCP settings”", "Change OwnMCP settings", ["Turned off “Change OwnMCP settings” for “", "”"]],
+    ["Changed what “a” can use” can use", "a” can use", ["Changed what “", "” can use"]],
+  ])("is found in %j", (sentence, named, [before, after]) => {
+    expect(aroundName(sentence, named)).toEqual({ before: before ?? "", named, after: after ?? "" });
+  });
+
+  test("is absent without a name", () => {
+    expect(aroundName("Removed an assistant", null)).toBeNull();
   });
 });
