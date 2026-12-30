@@ -33,14 +33,15 @@ test("a provider finds no service of the engine in its context", async () => {
   expect([...new Set(seen.flatMap(({ keys }) => keys))].toSorted()).toEqual(["ownmcp/core/Admitted", "ownmcp/core/SessionExecutor", "ownmcp/engine/CallConnection", "ownmcp/engine/CallRecipe", "ownmcp/engine/ConnectionLimit"]);
 }, 60_000);
 
-test("20 errors of a provider in one call give 10 lines and the notice", async () => {
+test.each(["a read", "the lease"] as const)("20 errors of %s in one call give 10 lines and the notice", async (place) => {
   const root = mkdtempSync(path.join("/tmp", "ownmcp-context-"));
   roots.push(root);
   const site = fixtureSite();
-  const executor: Executor = { ...site.executor, read: (request) => Effect.andThen(Effect.forEach(Array.from({ length: 20 }), (_, at) => Effect.logError(`noisy ${at}`), { discard: true }), site.executor.read(request)) };
+  const noisy = Effect.forEach(Array.from({ length: 20 }), (_, at) => Effect.logError(`noisy ${at}`), { discard: true });
+  const executor: Executor = place === "a read" ? { ...site.executor, read: (request) => Effect.andThen(noisy, site.executor.read(request)) } : site.executor;
   const target = testEndpoint(root);
   await seedAccounts(root);
-  const { lease } = scriptedLease(() => Effect.succeed(executor));
+  const { lease } = scriptedLease(() => Effect.as(place === "the lease" ? noisy : Effect.void, executor));
   const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(sourceWith([enrolled("a")]), lease));
   await daemon.announced;
   await actionOver(target, "tool call", { tool: "whoami", account: "a", input: {} });
