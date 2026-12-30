@@ -68,6 +68,7 @@ export const makeScope = ({ session, frame, loader, framed, navigates }: ScopeOp
   const see = (event: Event) => {
     if (event.method === "Target.attachedToTarget") return attached(event);
     if (closed !== undefined) return undefined;
+    if (event.skipped === true && event.method.startsWith("Page.") && event.sessionId === session) close("lost");
     switch (event.method) {
       case "Target.detachedFromTarget":
         detached(event);

@@ -80,6 +80,8 @@ const lastBodies = Duration.seconds(5);
 
 const lastAnswer = Duration.seconds(1);
 
+const lastFrames = Duration.seconds(5);
+
 const lookAgain = Duration.millis(20);
 
 const looks = 50;
@@ -125,6 +127,10 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const answers = (of: string) => atMost(of, generation.call("Runtime.evaluate", { expression: "0" }, of));
     const opens = (of: string) => generation.call("Page.enable", {}, of);
     const unheard = new Set<string>();
+    let skipped = 0;
+    const counted = (event: Event) => {
+      if (event.skipped === true && scope.hears(event)) skipped += 1;
+    };
     const heard = (of: string) =>
       Effect.map(Effect.all([Effect.isSuccess(watched(of)), Effect.isSuccess(joined(of)), Effect.ignore(opens(of)), goesOn(of)], { concurrency: 4 }), ([isWatched, isJoined]) => {
         if (isWatched && isJoined) unheard.delete(of);
@@ -168,6 +174,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     const seen = (event: Event) =>
       Effect.gen(function* () {
+        counted(event);
         const other = scope.see(event);
         if (other !== undefined) paused.add(other.session);
         if (other?.asks === false) yield* FiberSet.run(work, goesOn(other.session));
@@ -200,6 +207,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     let answered: ReadonlySet<string> = new Set();
     const overheard = (event: Event) =>
       Effect.gen(function* () {
+        counted(event);
         const other = scope.see(event);
         hops.overhear(event);
         tabs.see(event);
@@ -243,7 +251,10 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       const closed: Observed["closed"] = scope.closed() ?? "ended";
       yield* meanwhile(lastEvents, joinedSoFar);
       yield* leaves;
-      return { closed, unheard: unheard.size + tabs.unheard(answered) };
+      const isCaughtUp = yield* Effect.match(generation.call("Browser.getVersion", undefined, undefined, lastFrames), { onFailure: ({ _tag }) => _tag !== "NoAnswer", onSuccess: () => true });
+      yield* lastEvents;
+      const missed = skipped + (isCaughtUp ? 0 : 1);
+      return { closed: missed > 0 ? ("lost" as const) : closed, unheard: unheard.size + tabs.unheard(answered) + missed };
     });
 
     const established = Effect.gen(function* () {

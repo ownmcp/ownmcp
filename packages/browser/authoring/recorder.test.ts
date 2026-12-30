@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { CustodianUnavailable } from "@ownmcp.dev/core/redact";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { PipeEnded, Refused } from "../errors.ts";
+import { NoAnswer, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
-import { alone, exchange, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shown, site, slashed, tab, windowOpened } from "../test/feed.ts";
+import { alone, exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shown, site, slashed, tab, windowOpened } from "../test/feed.ts";
 import { makeMarks, type Observation, type ObservedBody, record, type Recorder } from "./recorder.ts";
 
 const mebibyte = 1024 * 1024;
@@ -21,6 +21,85 @@ const received = async (body: string, setup: Parameters<typeof recorded>[0] = {}
 const detached = { method: "Target.detachedFromTarget", params: { sessionId: tab.session } };
 
 const worker = (sessionId: string, type = "worker", parent: string = tab.session) => ({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { type } }, sessionId: parent });
+
+const skipped = (sessionId: string, method: Extract<Event, { readonly skipped: true }>["method"] = "Network.requestWillBeSent") => ({ method, sessionId, skipped: true }) as const satisfies Event;
+
+describe("a recording that missed an event", () => {
+  test.each([
+    ["the page", tab.session, "lost"],
+    ["a worker of the page", "w", "lost"],
+    ["another tab", "other", "ended"],
+  ] as const)("of %s says so, and holds text only when it missed nothing", async (_, session, closed) => {
+    const { requests, receipt, observed } = await recorded({}, [worker("w"), { id: "before", body: "{}" }, skipped(session), { id: "after", body: "{}" }]);
+    const text = closed === "ended" ? "complete" : "unavailable";
+    expect([receipt.closed, observed?.closed, requests.map(({ received: { state } }) => state)]).toEqual([closed, closed, [text, text]]);
+  });
+
+  test("says so when the page left its document, too", async () => {
+    const { receipt } = await recorded({ navigates: false }, [skipped(tab.session), navigated("l2")]);
+    expect(receipt.closed).toBe("lost");
+  });
+
+  test.each([
+    ["the page", tab.session, 1],
+    ["a frame with a process of its own", "f", 2],
+    ["another tab", "other", 2],
+  ])("of %s that may be a new document takes no request behind it that may be of that document", async (_, session, taken) => {
+    const { requests, receipt } = await recorded({ navigates: true }, [worker("f", "iframe"), { id: "before" }, skipped(session, "Page.frameNavigated"), { id: "after" }]);
+    expect([requests.length, receipt.hops, receipt.closed]).toEqual([taken, taken, session === "other" ? "ended" : "lost"]);
+  });
+
+  const worded = ["blue", "harbor", "seven"].join("-");
+  const body = JSON.stringify({ t: worded });
+
+  test.each([
+    "Page.windowOpen",
+    "Page.frameRequestedNavigation",
+    "Network.requestWillBeSent",
+    "Network.requestWillBeSentExtraInfo",
+    "Network.responseReceived",
+    "Network.responseReceivedExtraInfo",
+    "Network.webSocketCreated",
+    "Network.webSocketWillSendHandshakeRequest",
+    "Network.webSocketHandshakeResponseReceived",
+    "Network.webSocketFrameSent",
+  ] as const)("a %s holds no value that only this event would have shown to be a credential", async (method) => {
+    const [whole, missed, late] = await Promise.all([recorded({}, [{ id: "r", body }]), recorded({}, [{ id: "r", body }, skipped(tab.session, method)]), recorded({}, [{ id: "r", body }, navigated("l2"), skipped(tab.session, method)])]);
+    expect([whole, missed, late].map(({ requests }) => [requests.length, JSON.stringify(requests).includes(worded)])).toEqual([[1, true], [1, false], [1, false]]);
+  });
+
+  test.each([
+    ["arrives behind the last answer of the page", (feed: Feed) => Effect.as(feed.publish([skipped(tab.session)]), {}), "lost", false],
+    ["may still be on its way", () => Effect.fail(new NoAnswer({ method: "Browser.getVersion" })), "lost", false],
+    ["can no longer come, since Chrome has ended", () => Effect.fail(new PipeEnded({ detail: "end of input" })), "ended", true],
+  ] as const)("holds a value only when no event %s", async (_, answers, closed, isKept) => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("r", body);
+        feed.replies.set("Browser.getVersion undefined", answers(feed));
+        return yield* recordedOn(feed, {}, () => feed.publish(exchange({ id: "r" })));
+      }),
+    );
+    expect([receipt.closed, JSON.stringify(requests).includes(worded)]).toEqual([closed, isKept]);
+  });
+
+  test("holds no text when it misses the event while it ends", async () => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("r", "{}");
+        return yield* recordedOn(feed, {}, () =>
+          Effect.andThen(
+            feed.publish(exchange({ id: "r" })),
+            Effect.sync(() => void feed.replies.set(`Target.setAutoAttach ${tab.session}`, Effect.as(feed.publish([skipped(tab.session)]), {}))),
+          ),
+        );
+      }),
+    );
+    expect([receipt.closed, requests.map(({ received: { state } }) => state)]).toEqual(["lost", ["unavailable"]]);
+  });
+});
 
 describe("the scope of a recording", () => {
   test("holds the active document and its worker, and leaves out what belongs to no known document", async () => {

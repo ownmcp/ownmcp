@@ -358,7 +358,7 @@ export const makeRunner = (options: RunnerOptions) => {
               };
               const inTime = Effect.flatMap(Clock.currentTimeMillis, (now) => (now < notAfter ? Effect.void : Effect.fail<AuthorCause>({ _tag: "StoreLocked", cause: "locked" })));
               const proven = Effect.suspend(() => (isProven ? Effect.void : Effect.andThen(stands, Effect.sync(() => void (isProven = true)))));
-              const check = Effect.all([proven, bound.check, live.isOpen, inTime], { discard: true });
+              const check = Effect.all([proven, bound.check, watching.check, live.isOpen, inTime], { discard: true });
               const preparing: Handoff["preparing"] = (work) => Effect.andThen(live.begins, work);
               const acting: Handoff["acting"] = (method, params, within) =>
                 preparing(
