@@ -73,12 +73,15 @@ const nameOf = (folder: string) => `probe-${createHash("sha256").update(folder).
 
 const targetOf = (folder: string): Endpoint => (system === "win32" ? pipeOf(`ownmcp-${nameOf(folder)}`, currentUserSid()) : socketIn(folder));
 
+const noRun = refused("No run of this probe answers over this folder. Start one, or name the folder of a probe that runs.");
+
 export const callProbe = (given: string) =>
   callAt(
     Effect.suspend(() => {
       const folder = realOf(path.resolve(given));
-      return fs.existsSync(noteIn(folder)) ? Effect.succeed(targetOf(folder)) : refused("This folder holds no run of this probe. Name the folder of a probe that runs.");
+      return fs.existsSync(noteIn(folder)) ? Effect.succeed(targetOf(folder)) : noRun;
     }),
+    noRun,
   );
 
 const accountPrefix = (folder: string) => `${nameOf(folder)}.`;
@@ -142,7 +145,7 @@ export const probeIssuer = <E, R>(run: (issuer: IssuerRun) => Effect.Effect<void
       port: Flag.Int("port").pipe(Flag.withDescription("Loopback port of the stand-in for Tailscale. A free one without it."), Flag.optional),
       host: Flag.String("host").pipe(Flag.withDescription("Name of the device in the address, <device>.<tailnet>.ts.net, with its port."), Flag.optional),
       forget: Flag.Boolean("forget").pipe(Flag.withDescription("Removes the keys that earlier runs over this folder made, and ends."), Flag.withDefault(false)),
-      serve: Flag.Boolean("serve").pipe(Flag.withDescription("Runs the route over the Tailscale of this device, also on a system for which no version offers it. The switch starts off."), Flag.withDefault(false)),
+      serve: Flag.Boolean("serve").pipe(Flag.withDescription("Runs the route over the Tailscale of this device, also on a system for which no version offers it. The switch is off in a new folder, and the folder keeps it."), Flag.withDefault(false)),
       supervised: Flag.Boolean("supervised").pipe(Flag.withDescription("Runs under the desktop app as the daemon does. Goes with --serve."), Flag.withDefault(false)),
     },
     ({ folder: given, port: asked, host: named, forget, serve, supervised }) =>

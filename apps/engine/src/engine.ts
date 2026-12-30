@@ -253,8 +253,9 @@ const endsOnUncaught = (written: (line: string) => string, within: number) => {
 
 export const runCommand = async <E>(command: Effect.Effect<void, E, Layer.Success<ReturnType<typeof engineLayer>>>, args: readonly string[], grace = writeGrace, within = stopWithin) => {
   const daemon = args[0] === "daemon";
+  const serves = daemon || (args[0] === "probe" && args[1] === "issuer");
   const written = lineOf(system, daemon ? homeFolders() : []);
-  const { broken, codeOf } = daemon ? endsOnUncaught(written, within) : { broken: Effect.never, codeOf: (code: number) => code };
+  const { broken, codeOf } = serves ? endsOnUncaught(written, within) : { broken: Effect.never, codeOf: (code: number) => code };
   const exit = await Effect.runPromiseExit(
     command.pipe(
       Effect.catchIf(CliError.isCliError, () => Effect.fail(new UsageError())),

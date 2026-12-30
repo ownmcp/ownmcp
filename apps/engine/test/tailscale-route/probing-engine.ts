@@ -14,4 +14,9 @@ if (folder === undefined || Bun.which("tailscale") !== path.join(folder, "tailsc
 const args = process.argv.slice(2);
 const { command, isMeasured } = productHost;
 const probe = probeIssuer(({ folder: installation, target, route }) => fencedDaemon(productToolbox, platformAt(installation).place, { target, route }));
-await runCommand(Command.runWith(Command.make("probe").pipe(Command.withSubcommands([probe])), { version })(args).pipe(Effect.provideService(ServeHost, standInHost(folder, { command, isMeasured }))), args);
+process.on("SIGUSR2", () => {
+  setTimeout(() => {
+    throw new RangeError("planted");
+  }, 0);
+});
+await runCommand(Command.runWith(Command.make("ownmcp-engine").pipe(Command.withSubcommands([Command.make("probe").pipe(Command.withSubcommands([probe]))])), { version })(args).pipe(Effect.provideService(ServeHost, standInHost(folder, { command, isMeasured }))), args);

@@ -29,4 +29,5 @@ const calling =
 
 export const callEngine = calling(reached);
 
-export const callAt = <E, R>(target: Effect.Effect<Endpoint, E, R>) => calling(Effect.map(Effect.flatMap(target, dial), (duplex) => ({ duplex })));
+export const callAt = <E, R>(target: Effect.Effect<Endpoint, E, R>, absent: E) =>
+  calling(target.pipe(Effect.flatMap(dial), Effect.catchTag("EndpointAbsent", () => Effect.fail(absent)), Effect.map((duplex) => ({ duplex }))));

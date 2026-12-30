@@ -93,6 +93,16 @@ describe("the folder of the sign-in probe", () => {
   });
 });
 
+test.skipIf(process.platform !== "linux").each([[[]], [["--serve"]]])("the sign-in probe with the flags %j gives a key the name of its folder", async (flags) => {
+  const folder = path.join(scratch("probe-keys"), "data");
+  const ref = { purpose: "issuer", account: "test-alone", generation: "1" } as const;
+  const run = ({ credentials }: IssuerRun) =>
+    Credentials.use(({ create, remove }) => Effect.andThen(Effect.exit(create(ref, new Uint8Array(32))), Effect.exit(remove(ref)))).pipe(Effect.provide(credentials), Effect.asVoid);
+  await Effect.runPromise(Command.runWith(probeIssuer(run), { version: "1" })([folder, ...flags]).pipe(Effect.provide(BunServices.layer)));
+  const own = `probe-${createHash("sha256").update(fs.realpathSync.native(folder)).digest("hex").slice(0, 16)}`;
+  expect(JSON.parse(fs.readFileSync(path.join(folder, "probe-issuer.json"), "utf8"))).toEqual({ keys: [{ ...ref, account: `${own}.test-alone` }] });
+});
+
 describe("the sign-in probe", () => {
   afterEach(closeRoutes);
 

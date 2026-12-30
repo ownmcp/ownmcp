@@ -58,7 +58,7 @@ const callsOver = (env: Environment, folder: string) => {
   return { call, show, ready };
 };
 
-const probing = [process.execPath, ...testEngineOf(path.join(import.meta.dir, "probing-engine.ts")), "issuer"];
+const probing = [process.execPath, ...testEngineOf(path.join(import.meta.dir, "probing-engine.ts")), "probe", "issuer"];
 
 const asTheAppStarts = (folder: string) => {
   const script = path.join(scratch("beside"), "ownmcp-engine");
@@ -72,15 +72,18 @@ describe.skipIf(isWindows)("the probe over the installed Tailscale", () => {
   const inTerminal = (folder: string) => [...probing, folder, "--serve"];
   const endpointLine = /^\{"name":"issuer","endpoint":".+"\}$/;
   const closing = ({ stdin }: Started) => void stdin.end();
+  const breaking = ({ pid }: Started) => void process.kill(pid, "SIGUSR2");
 
-  const ends: ReadonlyArray<readonly [string, (folder: string) => ReadonlyArray<string>, (child: Started) => void, ReadonlyArray<RegExp>]> = [
-    ["Ctrl+C in its terminal", inTerminal, ({ pid }) => void process.kill(-pid, "SIGINT"), [endpointLine]],
-    ["SIGTERM", inTerminal, ({ pid }) => void process.kill(pid, "SIGTERM"), [endpointLine]],
-    ["the end of its stdin", inTerminal, closing, [endpointLine]],
-    ["the end of the app that started it", asTheAppStarts, closing, [/^ready .+engine\.sock$/, /^pong$/]],
+  const ends: ReadonlyArray<readonly [string, (folder: string) => ReadonlyArray<string>, (child: Started) => void, ReadonlyArray<RegExp>, number]> = [
+    ["Ctrl+C in its terminal", inTerminal, ({ pid }) => void process.kill(-pid, "SIGINT"), [endpointLine], 0],
+    ["SIGTERM", inTerminal, ({ pid }) => void process.kill(pid, "SIGTERM"), [endpointLine], 0],
+    ["the end of its stdin", inTerminal, closing, [endpointLine], 0],
+    ["the end of the app that started it", asTheAppStarts, closing, [/^ready .+engine\.sock$/, /^pong$/], 0],
+    ["an error that nothing caught", inTerminal, breaking, [endpointLine], 1],
+    ["an error that nothing caught under the app", asTheAppStarts, breaking, [/^ready .+engine\.sock$/, /^pong$/], 1],
   ];
 
-  test.each(ends)("starts switched off, gets ready once switched on, and %s leaves no tailscale serve", async (_, commandOf, end, expected) => {
+  test.each(ends)("starts switched off, gets ready once switched on, and %s leaves no tailscale serve", async (_, commandOf, end, expected, code) => {
     const tailscale = standInTailscale();
     const env = guarded(tailscale);
     const folder = path.join(scratch("probe-serve"), "data");
@@ -100,7 +103,7 @@ describe.skipIf(isWindows)("the probe over the installed Tailscale", () => {
       before: [{ on: false, state: "off", captive: "unchecked" }, 0],
       shown: expect.objectContaining({ on: true, state: "ready", address: expect.stringMatching(/^https:\/\/.+\/mcp$/) }),
       served: [true],
-      exit: 0,
+      exit: code,
       left: 0,
       mappings: {},
       lines: expected.map((line) => expect.stringMatching(line)),
@@ -124,17 +127,22 @@ describe.skipIf(isWindows)("the probe over the installed Tailscale", () => {
   });
 });
 
-test.skipIf(isWindows)("the command line reaches the probe through its folder and OWNMCP_PROBE=1 alone", async () => {
+test.skipIf(isWindows)("the command line reaches the probe through its folder and OWNMCP_PROBE=1 alone, until the probe ends", async () => {
   const env = guarded(standInTailscale());
   const folder = path.join(scratch("probe-cli"), "data");
-  await startedAs([process.execPath, ...testEngine, "probe", "issuer", folder, "--serve"], env);
+  const { child } = await startedAs([process.execPath, ...testEngine, "probe", "issuer", folder, "--serve"], env);
   const engine = (args: ReadonlyArray<string>, probe = "1") => run([process.execPath, ...testEngine, ...args, "tailscale", "show", "--json"], { env: { ...env, OWNMCP_PROBE: probe }, timeoutMs: 60_000 });
+  const isUnanswered = ({ exitCode, stderr }: Awaited<ReturnType<typeof engine>>) => exitCode === 1 && stderr.includes("No run of this probe answers over this folder.");
   const [over, product, elsewhere, closed] = await Promise.all([engine(["probe", "cli", folder]), engine(["cli"]), engine(["probe", "cli", scratch("probe-none")]), engine(["probe", "cli", folder], "")]);
-  expect({ over: jsonOf(over), product: product.exitCode, elsewhere: [elsewhere.exitCode, elsewhere.stderr.includes("This folder holds no run of this probe.")], closed: [closed.exitCode, closed.stderr.includes('Unknown subcommand "probe"')] }).toEqual({
+  void child.stdin.end();
+  await within(child.exited, 30_000, "The end of the probe");
+  const after = await engine(["probe", "cli", folder]);
+  expect({ over: jsonOf(over), product: product.exitCode, elsewhere: isUnanswered(elsewhere), closed: [closed.exitCode, closed.stderr.includes('Unknown subcommand "probe"')], after: isUnanswered(after) }).toEqual({
     over: { on: false, state: "off", captive: "unchecked" },
     product: 3,
-    elsewhere: [1, true],
+    elsewhere: true,
     closed: [2, true],
+    after: true,
   });
 });
 
