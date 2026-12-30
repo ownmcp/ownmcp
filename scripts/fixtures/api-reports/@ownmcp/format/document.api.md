@@ -13,6 +13,10 @@ export const addressErrorOf: (document: RecipeDocument, input: URL) => "SignedOu
 
 // @public (undocumented)
 export const answerPartsOf: (input: CompiledRecipe, input2: CompiledOperation) => {
+    rows?: readonly {
+        readonly pointer: string;
+        readonly entity: string;
+    }[];
     derived: {
         [k: string]: {
             readonly cookie: string;

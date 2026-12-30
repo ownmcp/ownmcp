@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { GrantAccess } from "@ownmcp/contracts/grant";
 import { Attribution } from "@ownmcp/contracts/result";
 import type { CompiledRecipe } from "@ownmcp/format/document";
+import { answerDigest } from "@ownmcp/format/registry";
 import { Effect, Schema } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { noEdit } from "../test/grants.ts";
@@ -33,6 +34,8 @@ const siteOf = () =>
     const id = parts[3] ?? "";
     if (operation === "getConversation" || operation === "getTitle") return json(200, { account, conversation: { id, title: `${searchParams.get("locale") ?? "Title"} of ${id}`, messages: [message(id)] } });
     if (operation === "listMessages") return json(200, { account, messages: [message(id)], next: null, end: true });
+    if (operation === "listParts") return json(200, { account, messages: [message(id)], next: null, end: true });
+    if (operation === "getPart") return json(200, { account, messages: { id, sentAt } });
     return operation === "getTime" ? json(200, { account, messageId: id, sentAt }) : undefined;
   });
 
@@ -89,15 +92,28 @@ const time = {
   "tools.get_time": single("getTime"),
 };
 
+const part = { path: "/api/parts/{id}", input: { type: "object", properties: { id }, required: ["id"] }, request: { slots: { id: { from: "input", field: "id" } } } };
+
+const parts = {
+  "operations.listParts": { ...operations["listMessages"], ...part, evidence: { ...operations["listMessages"]?.evidence, filter: ["id"] } },
+  "tools.list_parts": { description: "Lists the parts of one thing.", task: { kind: "listPaged", list: "listParts" } },
+  "operations.getPart": { ...operations["readReceipt"], ...part, cache: { maxAge: 60 }, projection: "#/messages", output: time["operations.getTime"].output },
+  "tools.get_part": single("getPart"),
+};
+
 const shut = { schema: { ...titled, additionalProperties: false }, entity: "conversation" };
 
 const conversation: Call = ["get_conversation", { id: "c-1" }];
 
 const messages: Call = ["list_messages", { conversation: "c-1" }];
 
+const partsOf: Call = ["list_parts", { id: "c-1" }];
+
 const titleAsked = { tool: "get_title", stored: "c-1", other: "c-2", answer: (key: string) => ({ id: key, title: `Title of ${key}` }) };
 
 const timeAsked = { tool: "get_time", stored: "c-1-m1", other: "c-2-m1", answer: (key: string) => ({ id: key, sentAt }) };
+
+const partAsked = { ...timeAsked, tool: "get_part" };
 
 const twins = siteRecipeWith(titleOf("conversation"));
 
@@ -109,11 +125,14 @@ const shutTwins = siteRecipeWith({
 
 const beside = siteRecipeWith(time);
 
+const besideParts = siteRecipeWith(parts);
+
 describe("a tool that is on beside one that the grant turned off reads the site and gets no closed text", () => {
   for (const { name, stores, asks, installed, next } of [
     { name: "when both send one request and it keeps the title alone", stores: conversation, asks: titleAsked, installed: twins, next: twins },
     { name: "when both send one request and fill one closed output schema", stores: conversation, asks: titleAsked, installed: shutTwins, next: shutTwins },
     { name: "when the other one lists the rows of its entity", stores: messages, asks: timeAsked, installed: beside, next: beside },
+    { name: "when the other one lists its rows with the same request", stores: partsOf, asks: partAsked, installed: besideParts, next: besideParts },
     { name: "when a new version ends the cache of the other one", stores: conversation, asks: titleAsked, installed: fixtureRecipe, next: siteRecipeWith({ ...titleOf("conversation"), "operations.getConversation.cache": { maxAge: 0 } }) },
     {
       name: "when a new version gives the other one its own entity",
@@ -229,6 +248,28 @@ describe("the stored answer of a read", () => {
       { answer, requests: 1 },
       { answer, requests: 0 },
     ]);
+  });
+
+  test.each(moments)("from before its operation named rows is absent, and the next read is stored anew, %s", async (moment) => {
+    const { root, account, site } = await worldOf("unnamed-rows");
+    const first = await engineOn(root, account, site, siteRecipeWith({ "operations.getConversation.rows": undefined }));
+    const { answer } = await first.call(conversation);
+    if (moment === "at once") await first.replace(fixtureRecipe);
+    else await first.stop();
+    const engine = moment === "at once" ? first : await engineOn(root, account, site, fixtureRecipe);
+    expect([await engine.call(conversation), await engine.call(conversation)]).toEqual([
+      { answer, requests: 1 },
+      { answer, requests: 0 },
+    ]);
+  });
+
+  test("on a listed row carries the digest of its operation", async () => {
+    const { root, account, site } = await worldOf("listed-digest");
+    const engine = await engineOn(root, account, site, fixtureRecipe);
+    await engine.call(messages);
+    const listing = fixtureRecipe.operations.get("listMessages");
+    if (listing === undefined) throw new Error("The fixture recipe declares no listMessages.");
+    expect(storeRows(root, account, "SELECT digest FROM entity WHERE id = 'c-1-m1'")).toEqual([[answerDigest(fixtureRecipe, listing)]]);
   });
 
   test("on an entity whose rows a list keeps leaves the listed row, and its tool reads the site each time", async () => {
