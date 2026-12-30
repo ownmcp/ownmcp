@@ -37,6 +37,7 @@ export interface Serving {
   readonly size?: number | undefined;
   readonly sha256?: string;
   readonly blocks?: number;
+  readonly asking?: Effect.Effect<void>;
   readonly before?: (index: number) => Effect.Effect<void, SourceFailed>;
   readonly end?: Effect.Effect<void, SourceFailed>;
   readonly answers?: (resume: Resume | undefined) => Partial<Download>;
@@ -45,9 +46,9 @@ export interface Serving {
 export const serving = (fixture: Fixture, options: Serving = {}) => {
   const asked: Array<number> = [];
   const sent: Array<number> = [];
-  const { version, size, sha256, blocks = fixture.blocks, before = () => Effect.void, end = Effect.void, answers = () => ({}) } = { version: "v1", size: fixture.blocks * fixture.bytes, ...options };
+  const { version, size, sha256, blocks = fixture.blocks, asking = Effect.void, before = () => Effect.void, end = Effect.void, answers = () => ({}) } = { version: "v1", size: fixture.blocks * fixture.bytes, ...options };
   const open: FileRequest["open"] = (resume) =>
-    Effect.sync(() => {
+    Effect.map(asking, () => {
       const from = resume !== undefined && resume.version === version ? resume.from : 0;
       asked.push(resume?.from ?? 0);
       const answer = { from, ...answers(resume) };
@@ -98,11 +99,12 @@ export const running = <A, E>(root: string, work: Effect.Effect<A, E, Scope.Scop
 
 export const accountFolder = (root: string, account = "a") => path.join(mirrorLayout(root).media, account);
 
+export const partsFolder = (root: string, account = "a") => path.join(accountFolder(root, account), ".parts");
+
 const namesIn = (folder: string) => (existsSync(folder) ? readdirSync(folder).toSorted() : []);
 
 export const placed = (root: string, account = "a") => {
-  const folder = accountFolder(root, account);
-  return { names: namesIn(folder).filter((name) => name !== ".parts"), parts: namesIn(path.join(folder, ".parts")).length };
+  return { names: namesIn(accountFolder(root, account)).filter((name) => name !== ".parts"), parts: namesIn(partsFolder(root, account)).length };
 };
 
 export const sha256Of = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");

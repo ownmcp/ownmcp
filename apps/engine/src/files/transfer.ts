@@ -1,14 +1,13 @@
 import { createHash, type Hash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, lstatSync, rmSync } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import type { Fence, FileRow, FileSource } from "@ownmcp.dev/mirror/fence";
 import { BoundReached, fullOf, type Growth, type GrowthDeferred, type StorageFull, storageFull } from "@ownmcp.dev/mirror/storage-authority";
 import { Clock, Effect, Exit, Schema, Scope, Stream } from "effect";
 import type { SqlError } from "effect/sql";
-import { isAbsent } from "../staged-file.ts";
 
-export class FileRefused extends Schema.TaggedError<FileRefused>()("FileRefused", { reason: Schema.Literals(["type", "protected", "stateUnknown", "unavailable", "held", "notReady", "missing", "changed"]) }) {}
+export class FileRefused extends Schema.TaggedError<FileRefused>()("FileRefused", { reason: Schema.Literals(["type", "protected", "stateUnknown", "unavailable", "held", "notReady", "missing", "changed", "present", "noLinks"]) }) {}
 
 export class OffsetRefused extends Schema.TaggedError<OffsetRefused>()("OffsetRefused", { committed: Schema.Number }) {}
 
@@ -38,6 +37,7 @@ export interface FileRequest {
   readonly name: string;
   readonly type: string;
   readonly class?: FileRow["class"];
+  readonly stated?: Pick<Download, "size" | "sha256">;
   readonly open: (resume: Resume | undefined) => Effect.Effect<Download, SourceFailed | OffsetRefused, Scope.Scope>;
 }
 
@@ -67,7 +67,33 @@ export const io = <A>(work: () => A | Promise<A>) =>
     },
   });
 
-export const opened = (file: string, flags: number) => Effect.acquireRelease(io(() => fs.open(file, flags | constants.O_NOFOLLOW, 0o600)), (handle) => Effect.promise(() => handle.close()));
+const closing = (handle: FileHandle) => Effect.promise(() => handle.close());
+
+export const opened = (file: string) => Effect.acquireRelease(io(() => fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW)), closing);
+
+export type Part = () => string;
+
+const newPart = constants.O_RDWR | constants.O_CREAT | constants.O_EXCL;
+
+const openedPart = (part: Part, flags: number) =>
+  Effect.acquireRelease(
+    io(async () => {
+      const file = part();
+      const handle = await fs.open(file, flags | constants.O_NOFOLLOW, 0o600);
+      const { ino } = await handle.stat({ bigint: true });
+      const isUnderItsName = () => lstatSync(file, { bigint: true, throwIfNoEntry: false })?.ino === ino;
+      try {
+        part();
+        if (!isUnderItsName()) throw new FileRefused({ reason: "held" });
+        return handle;
+      } catch (error) {
+        await handle.close();
+        if (flags === newPart && isUnderItsName()) rmSync(file);
+        throw error;
+      }
+    }),
+    closing,
+  );
 
 export async function* bytesOf(handle: FileHandle, start: number, end: number) {
   for (let at = start; at < end; ) {
@@ -90,27 +116,22 @@ const written = async (handle: FileHandle, bytes: Uint8Array, position: number) 
   for (let at = 0; at < bytes.length; ) at += (await handle.write(bytes, at, bytes.length - at, position + at)).bytesWritten;
 };
 
-const prefixOf = (part: string, row: FileRow) =>
-  io(async () => {
-    if (row.version === null || row.committed === 0) return undefined;
-    const handle = await fs.open(part, constants.O_RDWR | constants.O_NOFOLLOW).catch((error: unknown) => {
-      if (isAbsent(error)) return undefined;
-      throw error;
-    });
-    if (handle === undefined) return undefined;
-    try {
-      const hash = await hashed(handle, row.committed);
-      if (digestOf(hash) !== row.sha256) return undefined;
-      await handle.truncate(row.committed);
-      return { hash, version: row.version };
-    } finally {
-      await handle.close();
-    }
-  });
-
-const reserved = (growth: Growth, id: string, part: string, bytes: number | undefined) =>
+const prefixOf = (part: Part, { version, committed, sha256 }: FileRow) =>
   Effect.gen(function* () {
-    const pool = yield* io(() => growth.poolOf(part));
+    if (version === null || committed === 0) return undefined;
+    const handle = yield* openedPart(part, constants.O_RDWR);
+    const hash = yield* io(() => hashed(handle, committed));
+    if (digestOf(hash) !== sha256) return undefined;
+    yield* io(() => handle.truncate(committed));
+    return { hash, version };
+  }).pipe(
+    Effect.scoped,
+    Effect.catchTag("FileIoFailed", (failed) => (failed.code === "ENOENT" ? Effect.succeed(undefined) : Effect.fail(failed))),
+  );
+
+const reserved = (growth: Growth, id: string, part: Part, bytes: number | undefined) =>
+  Effect.gen(function* () {
+    const pool = yield* io(() => growth.poolOf(part()));
     const reservation = yield* Effect.catchTag(growth.reserve({ operation: `file ${id}`, purpose: "optional", peak: [{ pool, bytes }] }), "GrowthDeferred", (deferred) =>
       Effect.fail(deferred.reason === "NoCapacity" ? storageFull(store, "volume") : deferred),
     );
@@ -119,9 +140,9 @@ const reserved = (growth: Growth, id: string, part: string, bytes: number | unde
 
 export const saved = (fence: TransferOptions["fence"], row: FileRow) => Effect.flatMap(fence.fileSaved(row), (known) => (known ? Effect.succeed(row) : Effect.fail(new FileRefused({ reason: "missing" }))));
 
-export const emptied = (part: string, row: FileRow) => Effect.as(io(() => fs.rm(part, { force: true })), { ...row, state: "incomplete", committed: 0, sha256: emptyDigest, inode: null, modified: null } satisfies FileRow);
+const emptied = (part: Part, row: FileRow) => Effect.as(io(() => fs.rm(part(), { force: true })), { ...row, state: "incomplete", committed: 0, sha256: emptyDigest, inode: null, modified: null } satisfies FileRow);
 
-export const transferred = (options: TransferOptions, request: FileRequest, wanted: Pick<FileRow, "id" | "path" | "type">, held: FileRow | undefined, part: string, begun: (row: FileRow) => Effect.Effect<void>) =>
+export const transferred = (options: TransferOptions, request: FileRequest, wanted: Pick<FileRow, "id" | "path" | "type">, held: FileRow | undefined, part: Part, begun: (row: FileRow) => Effect.Effect<void>) =>
   Effect.gen(function* () {
     const { fence, growth, step, at } = options;
 
@@ -161,7 +182,7 @@ export const transferred = (options: TransferOptions, request: FileRequest, want
     else yield* saved(fence, row);
     yield* begun(row);
 
-    const handle = yield* opened(part, constants.O_RDWR | constants.O_CREAT);
+    const handle = yield* openedPart(part, from === 0 ? newPart : constants.O_RDWR);
     let position = from;
 
     const checkpoint = Effect.gen(function* () {
