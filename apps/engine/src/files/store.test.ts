@@ -1456,6 +1456,58 @@ describe("the folder of an account that is deleted with its files", () => {
     expect(observed).toEqual({ removed: 5, left: [], accounts: [["b", "verified"]] });
   });
 
+  test.each([
+    ["the folder of the account goes away for one look", accountFolder, true],
+    ["the folder for all files goes away for good", (root: string) => mirrorLayout(root).media, false],
+  ] as const)("is held when %s, whichever look it is, and every record waits", async (_, pick, isBack) => {
+    const seen: Array<{ readonly isErased: boolean; readonly records: number; readonly left: number }> = [];
+    for (let look = 1, isReached = true; isReached; look++) {
+      const root = scratch();
+      await using(root, ({ files }) => Effect.andThen(files.finished(wanted(serving(photo).open)), files.finished(second(serving(photo).open))));
+      const folder = pick(root);
+      const away = path.join(root, "away");
+      const inside = realpathSync(accountFolder(root));
+      let looks: number | undefined;
+      const back = () => existsSync(away) && renameSync(away, folder);
+      const lstat: typeof nodeHost.lstat = (file) => {
+        if (looks !== undefined && path.dirname(file) === inside && ++looks >= look) {
+          if (looks === look) renameSync(folder, away);
+          else if (isBack) back();
+        }
+        return nodeHost.lstat(file);
+      };
+      const outcome = await using(
+        root,
+        (opened) =>
+          Effect.gen(function* () {
+            looks = 0;
+            const result = yield* Effect.result(opened.files.erase("a"));
+            return { isErased: Result.isSuccess(result), records: (yield* opened.fence.files).length };
+          }),
+        { host: { lstat } },
+      );
+      isReached = (looks ?? 0) >= look;
+      back();
+      if (isReached) seen.push({ ...outcome, left: placed(root).names.length });
+    }
+    expect(seen.length).toBeGreaterThan(3);
+    expect(seen.filter(({ isErased, records, left }) => (isErased ? records + left > 0 : records !== 2))).toEqual([]);
+    expect(seen.some(({ isErased, left }) => !isErased && left > 0)).toBe(true);
+  });
+
+  test.skipIf(process.platform !== "linux")("goes with names that are no UTF-8, of a file and of a folder", async () => {
+    const { root, folder } = await filled();
+    const odd = Buffer.concat([Buffer.from(`${folder}/trip/f`), Buffer.from([0xfc]), Buffer.from("r")]);
+    mkdirSync(odd);
+    for (const file of [Buffer.concat([odd, Buffer.from("/mine.txt")]), Buffer.concat([Buffer.from(`${folder}/`), Buffer.from([0xff, 0xfe])])]) writeFileSync(file, "mine");
+    const observed = await using(root, ({ files }) => Effect.all({ before: files.survey("a"), removed: files.erase("a"), after: files.survey("a") }));
+    expect({ others: observed.before.others, removed: observed.removed, after: observed.after, left: readdirSync(folder) }).toMatchObject({ others: "some", removed: 7, after: { files: 0, others: "none" }, left: [] });
+  });
+
+  test("is no obstacle when it was never made", async () => {
+    expect(await using(scratch(), ({ files }) => files.erase("a"))).toBe(0);
+  });
+
   test("goes without a record, and is held while the disk is away", async () => {
     const root = scratch();
     const { media } = mirrorLayout(root);
