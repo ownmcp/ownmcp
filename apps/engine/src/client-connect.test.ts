@@ -846,6 +846,91 @@ describe("client connect", () => {
       });
     }));
 
+  describe("while other saves run", () => {
+    const work = stdio("work");
+    const withoutWork = { profiles: [{ id: "default", desktopControl: true }], grants: [freshGrant(stdio("default"))] };
+    const closedWork = { profiles: [...withoutWork.profiles, { id: "work", desktopControl: true, disconnected: true }], grants: [...withoutWork.grants, freshGrant(work)], chosen: { "claude-code": "work" }, connected: { "claude-code": [] } };
+    const storeWith = (contents: object) => {
+      const file = store();
+      fs.writeFileSync(file, JSON.stringify(contents));
+      return file;
+    };
+    const access = (client: Client) =>
+      Effect.gen(function* () {
+        const { profiles } = yield* client["client list"]({});
+        return { open: profiles.flatMap(({ id, disconnected }) => (disconnected === true ? [] : [id])), work: yield* Profiles.use(({ grant }) => grant(work)) };
+      });
+    const without = { open: ["default"], work: closedGrant(work) };
+    const withWork = { open: ["default", "work"], work: freshGrant(work) };
+    const keptAt = 2;
+
+    const savesOf = (file: string, outcomes: ReadonlyArray<"saved" | "full">) => {
+      const { rename } = promises;
+      const [reached, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const seen: Array<"saved" | "full"> = [];
+      const before: Array<string> = [];
+      const spy = spyOn(promises, "rename").mockImplementation(async (from, to) => {
+        if (to !== file) return rename(from, to);
+        const outcome = outcomes[seen.length] ?? "full";
+        before.push(fs.readFileSync(file, "utf8"));
+        seen.push(outcome);
+        if (seen.length === keptAt) {
+          reached.resolve();
+          await release.promise;
+        }
+        if (outcome === "full") throw Object.assign(new Error("ENOSPC: no space left on device, rename"), { code: "ENOSPC" });
+        return rename(from, to);
+      });
+      return { seen, before, reached: Effect.promise(() => reached.promise), release: Effect.sync(() => release.resolve()), restore: Effect.sync(() => spy.mockRestore()) };
+    };
+
+    const connectedBeside = (file: string, saves: ReturnType<typeof savesOf>) =>
+      served(file, (client) =>
+        Effect.gen(function* () {
+          const connecting = yield* Effect.forkChild(Effect.result(client["client connect"]({ client: "claude-code", profile: "work" })));
+          yield* saves.reached;
+          const used = yield* Effect.forkChild(Profiles.use((profiles) => profiles.used("default", Option.none())), { startImmediately: true });
+          yield* saves.release;
+          const connect = yield* Fiber.join(connecting);
+          yield* Fiber.join(used);
+          return { connect: Result.match(connect, { onSuccess: ({ state }) => state, onFailure: ({ _tag }) => _tag }), ...(yield* access(client)) };
+        }).pipe(Effect.ensuring(saves.restore)),
+      );
+
+    test.each([["was disconnected", closedWork], ["is new", withoutWork]])("a profile that %s stays closed after a restart when its connect finds no room, also when the save of another assistant finds some and the engine ends before the way back", async (_, stored) => {
+      const file = storeWith(stored);
+      const saves = savesOf(file, ["saved", "full", "saved", "full"]);
+      const { answer } = await connectedBeside(file, saves);
+      const restarted = (await served(file, access)).answer;
+      const beforeWayBack = (await served(storeWith(JSON.parse(saves.before[3] ?? "{}")), access)).answer;
+      expect({ saves: saves.seen, answer, restarted, beforeWayBack }).toEqual({ saves: ["saved", "full", "saved", "full"], answer: { connect: "StorageFull", ...without }, restarted: without, beforeWayBack: without });
+    });
+
+    test.each([["was disconnected", closedWork], ["is new", withoutWork]])("a profile that %s has its access after a restart once its connect is saved, also when the save of another assistant follows", async (_, stored) => {
+      const file = storeWith(stored);
+      const saves = savesOf(file, ["saved", "saved", "saved"]);
+      const { answer } = await connectedBeside(file, saves);
+      expect({ saves: saves.seen, answer, restarted: (await served(file, access)).answer }).toEqual({ saves: ["saved", "saved", "saved"], answer: { connect: "already_configured", ...withWork }, restarted: withWork });
+    });
+
+    test("a connect whose caller goes away while it is saved keeps its access in the engine and after a restart, also when every later save finds no room", async () => {
+      const file = storeWith(closedWork);
+      const saves = savesOf(file, ["saved", "saved"]);
+      const { answer } = await served(file, (client) =>
+        Effect.gen(function* () {
+          const trial = yield* Profiles.use(({ trying }) => trying("work", "claude-code"));
+          const connecting = yield* Effect.forkChild(trial((ready) => ready, () => true));
+          yield* saves.reached;
+          const leaving = yield* Effect.forkChild(Fiber.interrupt(connecting), { startImmediately: true });
+          yield* saves.release;
+          yield* Fiber.join(leaving);
+          return yield* access(client);
+        }).pipe(Effect.ensuring(saves.restore)),
+      );
+      expect({ answer, restarted: (await served(file, access)).answer }).toEqual({ answer: withWork, restarted: withWork });
+    });
+  });
+
   const connectedByHand = async (where: Root, profile?: string) => {
     const file = destinationIn(where, definition("claude-code"));
     fs.writeFileSync(file, "{}");
