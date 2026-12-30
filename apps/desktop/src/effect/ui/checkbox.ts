@@ -34,6 +34,7 @@ export const Checkbox = <Msg>(
     readonly props: CheckboxProps
     readonly onToggle?: ((event: { readonly checked: boolean }) => NoInfer<Msg> | undefined) | undefined
     readonly label?: string | undefined
+    readonly describedBy?: string | undefined
     readonly class?: string | undefined
   }
 ) =>
@@ -44,7 +45,7 @@ export const Checkbox = <Msg>(
     view: (checkbox) =>
       checkbox
         .root(h.button.class(cn(checkboxClass, options.class)))
-        .attrs({ "data-slot": "checkbox", "data-state": stateOf(checkbox), "aria-label": options.label })
+        .attrs({ "data-slot": "checkbox", "data-state": stateOf(checkbox), "aria-label": options.label, "aria-describedby": options.describedBy })
         .children(
           checkbox
             .indicator(h.span.class(checkboxIndicatorClass))
