@@ -46,7 +46,7 @@ export const probeBridge = (mark: string): Bridge => {
         );
         return {
           events: Stream.fromEffectRepeat(Queue.take(events)),
-          download: ({ maxBytes }) => Effect.succeed({ from: 0, size: maxBytes, content: Stream.map(Stream.range(1, Math.ceil(maxBytes / 65_536)), () => new Uint8Array(65_536).fill(7)) }),
+          download: ({ maxBytes }) => Effect.succeed({ from: 0, size: maxBytes, content: Stream.map(Stream.range(1, Math.ceil(maxBytes / 65_536)), () => new Uint8Array(65_536).fill(7)).pipe(Stream.ensuring(Effect.sync(() => noted("download over")))) }),
           post: ({ id, content }) =>
             Effect.gen(function* () {
               if (content.files !== undefined) for (const file of content.files) noted(`file ${text(yield* Stream.runFold(Stream.orDie(file.content), () => new Uint8Array(0), (sum, part) => new Uint8Array(Buffer.concat([sum, part]))))}`);
