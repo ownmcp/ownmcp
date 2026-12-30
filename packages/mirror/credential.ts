@@ -37,7 +37,7 @@ export class Credentials extends Context.Service<
 const hex = (text: string) => Buffer.from(text, "utf8").toString("hex");
 
 export const credentialAttributes = (ref: CredentialRef) => ({
-  application: "dev.ownmcp.desktop",
+  application: "dev.ownmcp.desktop.test",
   purpose: ref.purpose,
   account: hex(ref.account),
   generation: hex(ref.generation),
@@ -45,7 +45,7 @@ export const credentialAttributes = (ref: CredentialRef) => ({
 
 export const credentialId = (ref: CredentialRef) => {
   const { purpose, account, generation } = credentialAttributes(ref);
-  return `ownmcp/${purpose}/${account}/${generation}`;
+  return `ownmcp-test/${purpose}/${account}/${generation}`;
 };
 
 export const keyFor = (ref: CredentialRef, generation: "fresh" | "retained") =>

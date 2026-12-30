@@ -5,7 +5,7 @@ import type { Target as Release } from "../src/version.ts";
 import { guides } from "./guides.ts";
 import { run, stopPid, tracked, until } from "./harness.ts";
 
-export const identifier = "dev.ownmcp.desktop";
+export const identifier = "dev.ownmcp.desktop.test";
 export const long = 300_000;
 export const icuFreeImage = "mirror.gcr.io/library/debian:trixie-slim";
 
@@ -128,7 +128,7 @@ const uninstallerCopies = async () => {
 
 const windows = async (bundle: string): Promise<Target> => {
   const setup = only(path.join(bundle, "nsis"), "-setup.exe");
-  const root = path.join(process.env.LOCALAPPDATA ?? "", "OwnMCP");
+  const root = path.join(process.env.LOCALAPPDATA ?? "", "OwnMCP Test");
   const shell = path.join(root, "ownmcp-desktop.exe");
   const command = path.join(root, "ownmcp.exe");
   const stdio = path.join(root, "ownmcp-stdio.exe");
@@ -165,7 +165,7 @@ const windows = async (bundle: string): Promise<Target> => {
       read: async () => (await registry(`HKCU\\${run_}`, ["/v", "OwnMCP"])).match(/^\s*OwnMCP\s+REG_SZ\s+(.*?)\s*$/m)?.[1] ?? "",
       clear: () => run(["reg.exe", "delete", `HKCU\\${run_}`, "/v", "OwnMCP", "/f"]),
     },
-    scheme: () => registry("HKCU\\Software\\Classes\\ownmcp\\shell\\open\\command", ["/ve"]),
+    scheme: () => registry("HKCU\\Software\\Classes\\ownmcp-test\\shell\\open\\command", ["/ve"]),
     opener: (url) => ["cmd.exe", "/c", "start", "", url],
     open: [
       ["removal: the ordinary removal through its dialog", "the hosted runner has no interactive session, so every removal here is silent"],
@@ -179,7 +179,7 @@ const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks
 const macos = async (bundle: string): Promise<Target> => {
   const dmg = only(path.join(bundle, "dmg"), ".dmg");
   const applications = path.join(os.homedir(), "Applications");
-  const app = path.join(applications, "OwnMCP.app");
+  const app = path.join(applications, "OwnMCP Test.app");
   return {
     release: "darwin-aarch64",
     install: async () => {
@@ -187,7 +187,7 @@ const macos = async (bundle: string): Promise<Target> => {
       const attached = await run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg], { timeoutMs: long });
       if (attached.exitCode !== 0) return attached;
       fs.mkdirSync(applications, { recursive: true });
-      const copied = await run(["ditto", path.join(mount, "OwnMCP.app"), app], { timeoutMs: long });
+      const copied = await run(["ditto", path.join(mount, "OwnMCP Test.app"), app], { timeoutMs: long });
       await run(["hdiutil", "detach", mount], { timeoutMs: long });
       if (copied.exitCode !== 0) return copied;
       return run([lsregister, "-f", app]);

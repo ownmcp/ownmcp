@@ -7,7 +7,7 @@ import { checkDirectory } from "./socket.ts";
 import { type System, system } from "./system.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 
-const identifier = "dev.ownmcp.desktop";
+const identifier = "dev.ownmcp.desktop.test";
 
 export type SocketEndpoint = { readonly kind: "socket"; readonly directory: string; readonly path: string; readonly lock: string };
 

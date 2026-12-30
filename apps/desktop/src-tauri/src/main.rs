@@ -747,7 +747,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         &[&state, &PredefinedMenuItem::separator(app)?, &open, &PredefinedMenuItem::separator(app)?, &quit],
     )?;
     let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("OwnMCP")
+        .tooltip("OwnMCP Test")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "state" => match app.state::<Supervisor>().status().phase {
@@ -1316,7 +1316,7 @@ fn main() {
         )
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_autostart::Builder::new().app_name("OwnMCP").arg(BACKGROUND).build())
+        .plugin(tauri_plugin_autostart::Builder::new().app_name("OwnMCP Test").arg(BACKGROUND).build())
         .plugin(
             tauri::plugin::Builder::<Wry, ()>::new("bundled-navigation")
                 .on_navigation(|_, url| navigable(url))

@@ -7,7 +7,7 @@ import { version } from "../version.ts";
 import { failureAt, stage } from "./files.ts";
 import icon from "./icon.json" with { type: "json" };
 
-export const extensionId = "local.mcpb.ownmcp.ownmcp";
+export const extensionId = "local.mcpb.ownmcp.ownmcptest";
 
 export const bundleIn = (directory: string) => path.join(directory, "claude", "OwnMCP.mcpb");
 
@@ -15,8 +15,8 @@ const iconName = "icon.png";
 
 const manifestOf = ({ command, args }: Launch, system: System) => ({
   manifest_version: "0.3",
-  name: "ownmcp",
-  display_name: "OwnMCP",
+  name: "ownmcptest",
+  display_name: "OwnMCP Test",
   version,
   description: "Lets Claude use the accounts that you allow in OwnMCP on this device.",
   long_description: "Choose in OwnMCP under Assistants which accounts Claude can use. You can end its access there at any time.",

@@ -26,5 +26,5 @@
       }
     }
   },
-  "plugins": { "updater": { "endpoints": ["https://ownmcp.dev/updates/stable.json"] } }
+  "plugins": { "updater": { "endpoints": ["https://ownmcp.dev/updates/test.json"] } }
 }

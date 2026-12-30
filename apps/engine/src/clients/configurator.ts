@@ -101,9 +101,9 @@ const connectedBy = (operation: Planned & { readonly id: string }): Finish => ({
   ...(operation.receipt === undefined ? {} : { receiptState: { id: operation.receipt, state: "absent" } }),
 });
 
-const addExtension: Step = { kind: "add", key: "OwnMCP", after: "Then start a new chat in Claude." };
+const addExtension: Step = { kind: "add", key: "OwnMCP Test", after: "Then start a new chat in Claude." };
 
-const removeExtension: Step = { kind: "remove", key: "OwnMCP", after: "Claude then no longer starts OwnMCP." };
+const removeExtension: Step = { kind: "remove", key: "OwnMCP Test", after: "Claude then no longer starts OwnMCP." };
 
 const managed = (destination: string, reason: ManagedReason, step: Step) => ({ state: "client_managed" as const, destination, reason, step });
 

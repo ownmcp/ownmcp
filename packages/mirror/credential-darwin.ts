@@ -8,7 +8,7 @@ export interface DarwinOptions {
   readonly afterCheck?: Effect.Effect<void>;
 }
 
-const service = "dev.ownmcp.desktop";
+const service = "dev.ownmcp.desktop.test";
 const signature = "kych";
 const longestLine = 4095;
 const longestPath = 1024;
