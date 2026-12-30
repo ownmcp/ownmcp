@@ -47,6 +47,7 @@ export type AccountDeletionRequest = typeof AccountDeletionRequest.Type;
 // @public (undocumented)
 export const AccountFiles: Schema.Struct<{
     readonly others: Schema.Literals<readonly ["none", "some", "unknown"]>;
+    readonly choice: Schema.NullOr<Schema.Literals<readonly ["delete", "keep"]>>;
     readonly deletion: Schema.NullOr<Schema.Union<readonly [Schema.Struct<{
         readonly folder: Schema.String;
         readonly files: Schema.Int;
