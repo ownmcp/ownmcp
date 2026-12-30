@@ -579,7 +579,7 @@ jobs:
           case "$RUNNER_OS" in
             macOS) lines=(TARGET=darwin-aarch64-app TRIPLE=aarch64-apple-darwin BUNDLES='app dmg' PACKAGE=macos/OwnMCP.app.tar.gz) ;;
             Windows) lines=(TARGET=windows-x86_64-nsis TRIPLE=x86_64-pc-windows-msvc BUNDLES=nsis PACKAGE="nsis/OwnMCP_${DRILL_NEXT}_x64-setup.exe") ;;
-            Linux) lines=(TARGET=linux-x86_64-deb TRIPLE=x86_64-unknown-linux-gnu BUNDLES=deb PACKAGE="deb/OwnMCP_${DRILL_NEXT}_amd64.deb") ;;
+            Linux) lines=(TARGET=linux-x86_64-deb TRIPLE=x86_64-unknown-linux-gnu BUNDLES=deb PACKAGE="deb/ownmcp_${DRILL_NEXT}_amd64.deb") ;;
           esac
           printf '%s\n' "${lines[@]}" >> "$GITHUB_ENV"
       - name: Build the SQLCipher addon and the ICU library
