@@ -54,6 +54,6 @@ export const AccountDeletionRequest = Schema.Struct({ account: DataDeletionReque
 
 export type AccountDeletionRequest = typeof AccountDeletionRequest.Type;
 
-export const AccountDeletion = Schema.Struct({ ...DataDeletion.fields, files: Schema.NullOr(FilesHeld) });
+export const AccountDeletion = Schema.Struct({ ...DataDeletion.fields, files: Schema.NullOr(FilesHeld), kept: Schema.Boolean });
 
 export type AccountDeletion = typeof AccountDeletion.Type;

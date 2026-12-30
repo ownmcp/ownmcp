@@ -3554,13 +3554,17 @@
                 "type": "null"
               }
             ]
+          },
+          "kept": {
+            "type": "boolean"
           }
         },
         "required": [
           "account",
           "state",
           "classes",
-          "files"
+          "files",
+          "kept"
         ],
         "additionalProperties": false
       }

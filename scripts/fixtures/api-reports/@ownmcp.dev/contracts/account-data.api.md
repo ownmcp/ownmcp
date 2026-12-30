@@ -20,6 +20,7 @@ export const AccountDeletion: Schema.Struct<{
         readonly held: Schema.Literal<"file">;
         readonly name: Schema.String;
     }>]>>;
+    readonly kept: Schema.Boolean;
     readonly account: Schema.String;
     readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
     readonly classes: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
