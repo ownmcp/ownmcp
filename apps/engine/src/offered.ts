@@ -103,12 +103,14 @@ export const recipeProvider = (id: string, recipe: CompiledRecipe, logo: string)
   return provider;
 };
 
-const providers = new WeakMap<CompiledRecipe, Provider>();
+const providers = new WeakMap<CompiledRecipe, Map<string, Provider>>();
 
 export const providerIn = (recipes: Pick<Recipes["Service"], "of" | "logoOf">, integration: string) =>
   Option.map(Option.all({ recipe: recipes.of(integration), logo: recipes.logoOf(integration) }), ({ recipe, logo }) => {
-    const provider = providers.get(recipe) ?? recipeProvider(integration, recipe, logo);
-    providers.set(recipe, provider);
+    const byIntegration = providers.get(recipe) ?? new Map<string, Provider>();
+    providers.set(recipe, byIntegration);
+    const provider = byIntegration.get(integration) ?? recipeProvider(integration, recipe, logo);
+    byIntegration.set(integration, provider);
     return provider;
   });
 

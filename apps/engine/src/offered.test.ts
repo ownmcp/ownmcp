@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { layerDispatch, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
@@ -22,8 +23,19 @@ test("a recipe answers with one object for as long as it is installed, and the n
   expect(Option.getOrThrow(holding(described("Reads one conversation, repaired.")))).not.toBe(first);
 });
 
+test("two integrations with the same recipe each keep their own name for it", () => {
+  const recipes = { of: () => Option.some(fixtureRecipe), logoOf: () => Option.some(fixtureLogo) };
+  const both = [integration, "another-site", integration].map((id) => Option.getOrThrow(providerIn(recipes, id)));
+  expect(both.map(({ id, tools }) => [id, ...new Set(tools.map((tool) => tool.integration))])).toEqual([
+    [integration, integration],
+    ["another-site", "another-site"],
+    [integration, integration],
+  ]);
+  expect(both[2]).toBe(both[0]);
+});
+
 test("a session of recipes answers for a recipe and sends nothing for a provider of another kind", async () => {
-  const root = mkdtempSync(path.join("/tmp", "ownmcp-offered-"));
+  const root = mkdtempSync(path.join(tmpdir(), "ownmcp-offered-"));
   roots.push(root);
   const site = fixtureSite();
   const provider = recipeProvider(integration, fixtureRecipe, fixtureLogo);
