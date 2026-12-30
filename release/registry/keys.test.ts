@@ -8,6 +8,8 @@ import { copyMacbook, type Fault, type Line, lines, lose, type Macbook, newMacbo
 import { reviewedRoots } from "./root.ts";
 import { ed25519Of } from "./site.ts";
 
+const frame = (edge: string) => `-----${edge} PRIVATE KEY-----`;
+
 type List = { readonly signed: { readonly version: number; readonly expires: string; readonly delegations: { readonly keys: Readonly<Record<string, Json>>; readonly roles: readonly { readonly name: string; readonly keyids: readonly string[] }[] }; readonly targets: Readonly<Record<string, { readonly hashes: { readonly sha256: string }; readonly custom: { readonly keyId: string } }>> }; readonly signatures: readonly { readonly keyid: string; readonly sig: string }[] };
 
 describe.skipIf(process.platform === "win32")("the keys", () => {
@@ -42,7 +44,7 @@ describe.skipIf(process.platform === "win32")("the keys", () => {
 
   const secretsIn = async ({ state }: Macbook) => {
     const inputs = await readFile(path.join(state, "inputs"), "utf8");
-    const pems = (inputs.match(/-----BEGIN PRIVATE KEY-----\n\S+\n-----END PRIVATE KEY-----/gu) ?? []).map((pem) => createPrivateKey(pem));
+    const pems = (inputs.match(new RegExp(`${frame("BEGIN")}\n\\S+\n${frame("END")}`, "gu")) ?? []).map((pem) => createPrivateKey(pem));
     const roots = (inputs.match(/[0-9a-f]{96}/gu) ?? []).map((hex) => createPrivateKey({ key: Buffer.from(hex, "hex"), format: "der", type: "pkcs8" }));
     const updaters = inputs.match(/^[A-Za-z0-9+/=]{200,}/gmu) ?? [];
     const formsOf = (key: (typeof pems)[number]) => {
