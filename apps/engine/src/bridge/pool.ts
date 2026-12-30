@@ -53,11 +53,15 @@ const stateOf = (state: Health["state"], until?: number): Health => ({ _tag: "He
 export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => false, isDevelopment = false, takes = () => Effect.void, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
   Effect.gen(function* () {
     const accounts = new Map<string, Held>();
-    const allLeft: Effect.Effect<void> = Effect.suspend(() => {
-      const leaving = [...accounts.values()].flatMap((held) => (held.leaving === undefined ? [] : [held.leaving.over.await]));
-      return leaving.length === 0 ? Effect.void : Effect.andThen(Effect.all(leaving, { concurrency: "unbounded", discard: true }), allLeft);
-    });
-    yield* Effect.addFinalizer(() => allLeft);
+    const underWay = new Set<Fiber.Fiber<unknown, unknown>>();
+    const finished = <A, E>(work: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+      Effect.flatMap(Effect.forkDetach(work, { startImmediately: true }), (fiber) => {
+        underWay.add(fiber);
+        fiber.addObserver(() => void underWay.delete(fiber));
+        return Fiber.join(fiber);
+      });
+    const allFinished: Effect.Effect<void> = Effect.suspend(() => (underWay.size === 0 ? Effect.void : Effect.andThen(Fiber.awaitAll([...underWay]), allFinished)));
+    yield* Effect.addFinalizer(() => allFinished);
     const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
     let isStopping = false;
 
@@ -147,7 +151,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           Effect.flatMap((verdict) => ended(account, held, verdict)),
           Effect.ensuring(Deferred.fail(slot.ready, unavailable(account))),
         );
-        slot.life = yield* Effect.forkIn(life, lifetime);
+        slot.life = yield* Effect.forkIn(life, lifetime, { startImmediately: true });
         return slot;
       });
 
@@ -188,6 +192,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         if (held.leaving !== undefined) return Effect.andThen(held.leaving.over.await, left(account, isFinal, within, last));
         const leaving: Leaving = { over: Latch.makeUnsafe(), slot, isFinal };
         held.leaving = leaving;
+        if (held.health.state === "disconnected") held.health = stateOf("disconnected");
         const steps = Effect.gen(function* () {
           if (restart !== undefined) yield* Fiber.interrupt(restart);
           held.restart = undefined;
@@ -206,7 +211,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           held.leaving = undefined;
           leaving.over.openUnsafe();
         });
-        return Effect.flatMap(Effect.forkDetach(Effect.ensuring(steps, done)), Fiber.join);
+        return finished(Effect.ensuring(steps, done));
       });
 
     const retired = (slot: Slot | undefined) => (slot === undefined ? Effect.void : Effect.andThen(slot.worker?.retire ?? Effect.void, Deferred.succeed(slot.over, undefined)));
@@ -248,13 +253,15 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           }),
         ),
       forget: (account: string) =>
-        Effect.gen(function* () {
-          const plan = yield* accountOf(account);
-          if (plan === undefined) return yield* unavailable(account);
-          const { directory } = plan.folders;
-          yield* retire(account);
-          yield* left(account, true, undefined, Effect.tryPromise({ try: () => fs.rm(directory, { recursive: true, force: true, maxRetries: 10 }), catch: () => new FolderKept({ account }) }));
-        }),
+        finished(
+          Effect.gen(function* () {
+            const plan = yield* accountOf(account);
+            if (plan === undefined) return yield* unavailable(account);
+            const { directory } = plan.folders;
+            yield* retire(account);
+            yield* left(account, true, undefined, Effect.tryPromise({ try: () => fs.rm(directory, { recursive: true, force: true, maxRetries: 10 }), catch: () => new FolderKept({ account }) }));
+          }),
+        ),
     };
   });
 
