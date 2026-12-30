@@ -251,9 +251,14 @@ const refusals = async (target: Target, feed: ReturnType<typeof serve>) => {
   feed.turn("closed");
   const offline = await start(target, { press: "Restart to update" });
   await row("a start and a click without internet keep the version, and the row says so", async () => {
-    const said = await reaches("The words of the row", () => pages().some(({ page }) => page.words.some((words) => words.includes("could not reach ownmcp.dev"))));
-    const clicked = states().some(({ kind }) => kind === "installing");
-    return verdict(waits && said && clicked && running(offline.pid) && versionsOf().every(({ version }) => version === installed), observed());
+    const clicked = await reaches("The click", () => states().some(({ kind }) => kind === "installing"));
+    const refused = await reaches("The end of the try", () => {
+      const last = states().at(-1);
+      return last?.kind === "ready" && last.unreached === true;
+    });
+    await Bun.sleep(2_000);
+    const said = pages().at(-1)?.page.words.some((words) => words.includes("could not reach ownmcp.dev")) === true;
+    return verdict(waits && clicked && refused && said && running(offline.pid) && versionsOf().every(({ version }) => version === installed), observed());
   });
 };
 
