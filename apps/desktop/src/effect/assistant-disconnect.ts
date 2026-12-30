@@ -42,6 +42,8 @@ const copy = {
     unreadable: (name: string) => `OwnMCP cannot read the settings of ${name}. The entry for OwnMCP may still be there. If it names another profile, ${name} may still have access.`,
     failed: (name: string) => `OwnMCP could not remove its entry from the settings of ${name}.`,
   } satisfies { readonly [entry in Left["entry"]]: (name: string) => string },
+  leftIn: (file: string) => `The entry for OwnMCP in ${file}.`,
+  extensionIn: (name: string, file: string) => `The extension OwnMCP in ${name}, in ${file}.`,
   step: "Your step",
   paste: `To remove the entry, copy the text, paste it into ${mac ? "the Terminal app and press Return" : "a terminal and press Enter"}.`,
   uninstall: (name: string) => `In ${name}, open Settings, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`,
@@ -78,9 +80,14 @@ export const facts = <Msg>(h: Html.H<Msg>, label: string, rows: ReadonlyArray<re
     ),
   );
 
-const leftRows = (name: string, { entry, step, beside }: Left): ReadonlyArray<readonly [string, string]> => [
+const leftRows = (name: string, { entry, step, beside, also }: Left): ReadonlyArray<readonly [string, string]> => [
   [copy.left, copy.leftText[entry](name)],
   ...(step === null ? [] : [[copy.step, entry === "extension" ? copy.uninstall(name) : step.step.command === undefined ? copy.remove(step.step.key, step.destination) : copy.paste] as const]),
+  ...also.flatMap(({ destination, reason, step: { key } }) =>
+    reason === "extension"
+      ? ([[copy.left, copy.extensionIn(name, destination)], [copy.step, copy.uninstall(name)]] as const)
+      : ([[copy.left, copy.leftIn(destination)], [copy.step, copy.remove(key, destination)]] as const),
+  ),
   ...(beside === null ? [] : [[copy.left, copy.leftText[beside](name)] as const]),
 ];
 

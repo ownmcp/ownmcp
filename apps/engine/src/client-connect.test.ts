@@ -325,6 +325,82 @@ describe("client connect", () => {
       expect(seen).toEqual([["claude-desktop", entry]]);
     });
 
+    const movedTo = (where: Root, variable: "CODEX_HOME" | "CLAUDE_CONFIG_DIR"): Root => {
+      const folder = path.join(where.root, "moved settings");
+      fs.mkdirSync(folder);
+      return { ...where, surroundings: { ...where.surroundings, variables: { [variable]: folder } } };
+    };
+
+    test("finds the entry of an assistant whose settings have moved since the connect", async () => {
+      const { where, fileOf } = shared("shared-moved", ["codex-cli", "grok-build"]);
+      await onDevice(where, (client) => onWork(client, ["codex-cli", "grok-build"]));
+      const later = movedTo(where, "CODEX_HOME");
+      const file = destinationIn(later, definition("codex-cli"));
+      fs.renameSync(fileOf("codex-cli"), file);
+      const text = textIn(file);
+      const seen = await onDevice(later, (client) =>
+        Effect.gen(function* () {
+          const { otherEntries } = yield* client["client undo"]({ client: "grok-build", others: true });
+          return { otherEntries, alone: yield* client["client undo"]({ client: "codex-cli" }) };
+        }),
+      );
+      expect({ ...seen, same: text !== null && textIn(file) === text }).toEqual({
+        otherEntries: [{ client: "codex-cli", entry: "left", destination: file }],
+        alone: expect.objectContaining({ state: "client_managed", destination: file, reason: "shared_file", step: expect.objectContaining({ kind: "remove", key: "mcp_servers.ownmcp" }) }),
+        same: true,
+      });
+    });
+
+    test("names the entry at the old and at the new place, and gives the command only for the new one", async () => {
+      const { where, fileOf } = shared("shared-two-files", ["claude-code"]);
+      await onDevice(where, (client) => onWork(client, ["claude-code"]));
+      const old = fileOf("claude-code");
+      const text = (textIn(old) ?? "").replace('"args"', '"timeout": 5, "args"');
+      const later = movedTo(where, "CLAUDE_CONFIG_DIR");
+      const file = destinationIn(later, definition("claude-code"));
+      for (const each of [old, file]) fs.writeFileSync(each, text);
+      const answer = await onDevice(later, (client) => client["client undo"]({ client: "claude-code" }));
+      const step = { kind: "remove", key: "mcpServers.ownmcp", after: expect.any(String) } as const;
+      expect({ answer, kept: [old, file].map((each) => textIn(each) === text) }).toEqual({
+        answer: {
+          state: "client_managed",
+          destination: old,
+          reason: "shared_file",
+          receipt: expect.any(String),
+          step,
+          alsoThere: [{ destination: file, reason: "shared_file", step: { ...step, command: ["claude", "mcp", "remove", "ownmcp", "--scope", "user"] } }],
+        },
+        kept: [true, true],
+      });
+    });
+
+    test("names the settings and the extension of an assistant that starts OwnMCP from both", async () => {
+      const { where, extensionOn } = extended("shared-both");
+      const settings = destinationIn(where, definition("claude-desktop"), claudeOn);
+      const seen = await onDevice(
+        where,
+        (client) =>
+          Effect.gen(function* () {
+            yield* connectsAs(client, "claude-code", "work");
+            yield* client["client connect"]({ client: "claude-desktop", profile: "work" });
+            const extension = extensionOn("work");
+            fs.writeFileSync(settings, JSON.stringify({ mcpServers: { ownmcp: { command: where.command, args: ["--client-profile", "work", "--installation", installationOf(where)] } } }));
+            const { otherEntries } = yield* client["client undo"]({ client: "claude-code", others: true });
+            return { extension, otherEntries, alone: yield* client["client undo"]({ client: "claude-desktop" }) };
+          }),
+        undefined,
+        inClaudeApp,
+      );
+      expect(seen).toEqual({
+        extension: seen.extension,
+        otherEntries: [
+          { client: "claude-desktop", entry: "left", destination: settings },
+          { client: "claude-desktop", entry: "extension", destination: seen.extension },
+        ],
+        alone: expect.objectContaining({ state: "client_managed", reason: "shared_file", destination: settings, alsoThere: [{ destination: seen.extension, reason: "extension", step: expect.objectContaining({ kind: "remove" }) }] }),
+      });
+    });
+
     test.each([
       ["keeps the file for an extension of a profile that stays open", "private", true],
       ["deletes the file for an extension of the profile that ends", "work", false],
