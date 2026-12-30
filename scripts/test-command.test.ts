@@ -77,3 +77,27 @@ const leavesNothing = async (given: ReadonlyArray<string>, stops: boolean) => {
 test("a run leaves no temporary files when a test runs into its time limit", () => leavesNothing(["--timeout", "300"], false));
 
 test.skipIf(process.platform === "win32")("a run leaves no temporary files when somebody stops it", () => leavesNothing([], true));
+
+const listening = (sends: string) => `import { test } from "bun:test";
+process.on("SIGTERM", () => undefined);
+test("gets a signal", async () => {
+  ${sends};
+  await Bun.sleep(100);
+});
+test("comes after it", () => console.log("went on"));
+`;
+
+const afterSignal = async (sends: string) => {
+  const file = path.join(await mkdtemp(path.join(directory, "signal-")), "signal.test.ts");
+  await Bun.write(file, listening(sends));
+  const child = Bun.spawnSync([process.execPath, "test", file], { cwd: root, env: { ...process.env, BUN_OPTIONS: "", FORCE_COLOR: "0" }, timeout: 60_000, killSignal: "SIGKILL" });
+  return { signal: child.signalCode, wentOn: child.stdout.toString().includes("went on") };
+};
+
+test.skipIf(process.platform === "win32")("a run that somebody stops ends at once, also while a test listens for the signal", async () => {
+  expect(await afterSignal('process.kill(process.pid, "SIGTERM")')).toEqual({ signal: "SIGTERM", wentOn: false });
+});
+
+test("a run goes on after a signal that a test emits itself", async () => {
+  expect((await afterSignal('process.emit("SIGTERM")')).wentOn).toBe(true);
+});
