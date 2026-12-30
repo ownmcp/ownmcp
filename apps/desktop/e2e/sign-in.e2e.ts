@@ -524,6 +524,7 @@ test.describe("the end of a sign-in", () => {
   test("by Cancel closes the dialog without a sentence, and the account stays signed out", async ({ page }) => {
     const { dialog, badge, press, row } = await repairing(page);
     await move(page, waitingToClose);
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
     await press("Cancel").click();
     await expect(dialog).toHaveCount(0);
     await expect(badge("alex-morgan")).toHaveText("Signed out");
@@ -577,6 +578,7 @@ test.describe("the end of a sign-in", () => {
   test("can be brought about by a second Cancel when the first one had no effect", async ({ page }) => {
     const { dialog, press } = await repairing(page);
     await move(page, waitingToClose);
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
     await set(page, { savingSignIn: true });
     await press("Cancel").click();
     await expect.poll(async () => (await calls(page)).cancels).toHaveLength(1);
@@ -809,6 +811,7 @@ test.describe("an engine that cannot be reached", () => {
     test(`says that ${name} had no effect, keeps the focus on the button, and takes the next press`, async ({ page }) => {
       const { dialog, press } = await repairing(page);
       await move(page, waitingToClose);
+      await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
       const line = dialog.locator("[aria-live=polite]").getByText(sentence, { exact: true });
       await press(name).focus();
       await expect(line).toHaveCount(0);
