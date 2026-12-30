@@ -1,12 +1,12 @@
 import type { Grant, Principal, Registration } from "@ownmcp.dev/contracts/grant";
 import { resourceLevel } from "@ownmcp.dev/core/grant";
-import { CurrentCall } from "@ownmcp.dev/front/leaving";
+import { CurrentCall, type Leaving } from "@ownmcp.dev/front/leaving";
 import { Array as Arr, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Semaphore } from "effect";
 import { keyOf } from "../grant-generation.ts";
 
 export const confirmWithin = Duration.seconds(10);
 
-export type Subject = { readonly account: string; readonly integration: string; readonly kinds: ReadonlySet<string> };
+export type Subject = { readonly account: string; readonly integration: string; readonly kinds: ReadonlySet<string>; readonly opens?: (grant: Grant) => boolean };
 
 export type Affected =
   | { readonly _tag: "Narrowed"; readonly principal: Principal; readonly grant: Grant }
@@ -68,6 +68,8 @@ export const confirmed = <A, E, R>(change: Effect.Effect<A, E, R>): Effect.Effec
 
 export const named = <A extends object>(answer: A, unconfirmed: Unconfirmed) => (Arr.isReadonlyArrayNonEmpty(unconfirmed) ? { ...answer, unconfirmed } : answer);
 
+export const leavingOf = (entry: Entry): Leaving => ({ lives: entry.lives, end: entry.end, taken: (lastByte) => entry.carrier.taken(entry, lastByte) });
+
 const everyPermit = 1_000_000;
 
 export const makeAuthority = (opens: Opens): EventAuthority => {
@@ -104,7 +106,7 @@ export const makeAuthority = (opens: Opens): EventAuthority => {
       case "AssistantEnded":
         return keyOf(principal) === keyOf(affected.principal) && (subject !== undefined || affected.connections);
       case "Narrowed":
-        return subject !== undefined && keyOf(principal) === keyOf(affected.principal) && !opens(affected.grant, subject);
+        return subject !== undefined && keyOf(principal) === keyOf(affected.principal) && (!opens(affected.grant, subject) || subject.opens?.(affected.grant) === false);
       case "Paused":
       case "Ended":
         return subject?.account === affected.account;
@@ -157,7 +159,7 @@ export const makeAuthority = (opens: Opens): EventAuthority => {
         return yield* Effect.acquireUseRelease(
           Effect.sync(() => register(carrier, subject)),
           () => work,
-          (entry) => Effect.sync(() => hold({ lives: entry.lives, end: entry.end, taken: (lastByte) => carrier.taken(entry, lastByte) })),
+          (entry) => Effect.sync(() => hold(leavingOf(entry))),
         );
       }),
     over: (carrier) => {

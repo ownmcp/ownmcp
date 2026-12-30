@@ -1,13 +1,15 @@
 import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { Clock, Context, Deferred, Duration, Effect, type Scope } from "effect";
 import type { Duplex, Sleep } from "./session.ts";
-import type { System } from "./system.ts";
+import { type System, system } from "./system.ts";
 
 export const pairingWindow = Duration.seconds(25);
 
 export const drainWindow = 1_000;
 
 export const feedUpdatesOnStdio: { readonly [S in System]: boolean } = { darwin: false, linux: false, win32: false };
+
+export const FeedUpdatesOnStdio = Context.Reference<boolean>("ownmcp/engine/FeedUpdatesOnStdio", { defaultValue: () => feedUpdatesOnStdio[system] });
 
 export const controlTags = { marker: 0x01, handed: 0x02, stop: 0x03, paired: 0x04, passed: 0x06 } as const;
 

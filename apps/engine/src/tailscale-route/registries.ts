@@ -1,11 +1,12 @@
 import type { Registration } from "@ownmcp.dev/contracts/grant";
-import { CurrentCall, openEndedMethods } from "@ownmcp.dev/front/leaving";
+import { CurrentCall, type ListenRefusal, type Listens, openEndedMethods, type Updates, urisIn } from "@ownmcp.dev/front/leaving";
 import { type Front, type HttpFace, maxOpenRequests, openHttp } from "@ownmcp.dev/front/server";
-import { Context, Deferred, type Duration, Effect, Exit, Option, RcMap, References, Scope, Semaphore, Stream } from "effect";
+import { Context, Deferred, type Duration, Effect, Exit, Option, RcMap, References, Result, Scope, Semaphore, Stream } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { CurrentCarrier } from "../events/authority.ts";
 import { tailscale } from "../profiles.ts";
-import { readBody, unauthorized, unavailable } from "./checks.ts";
+import { readBody, refusedListen, unauthorized, unavailable } from "./checks.ts";
+import { ownedUpdates } from "./owned-listen.ts";
 import { type AnswerCarrier, answerCarrier, type OwnedBody, ownBody } from "./owned-body.ts";
 
 export type Bearer = { readonly registration: Registration; readonly family: string; readonly generation: number; readonly token: string; readonly expiresAt: number };
@@ -37,10 +38,12 @@ type Signal = Deferred.Deferred<void>;
 
 type Request = { readonly scope: Scope.Closeable; readonly done: Signal; readonly listenEnd: Signal | undefined; readonly bearer: Bearer; admitted: boolean; leaving: AnswerCarrier | undefined };
 
+type Served = { readonly face: HttpFace; readonly listens: Listens | undefined };
+
 type Registry = {
   readonly registration: Registration;
   readonly scope: Scope.Closeable;
-  readonly face: Deferred.Deferred<HttpFace>;
+  readonly face: Deferred.Deferred<Served>;
   readonly places: Semaphore.Semaphore;
   readonly requests: Set<Request>;
   readonly cut: Signal;
@@ -82,7 +85,7 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
     const refusing: Signal = Deferred.makeUnsafe();
 
     const built = ({ registration, scope, cut }: Registry) =>
-      Effect.flatMap(frontOf(registration, Deferred.await(cut)), (front) => openHttp(front, [origin])).pipe(Effect.updateContext((_: Context.Context<never>) => Context.add(context, Scope.Scope, scope)));
+      Effect.flatMap(frontOf(registration, Deferred.await(cut)), (front) => Effect.map(openHttp(front, [origin]), (face): Served => ({ face, listens: front.listens }))).pipe(Effect.updateContext((_: Context.Context<never>) => Context.add(context, Scope.Scope, scope)));
 
     const started = (registration: Registration) =>
       Effect.gen(function* () {
@@ -173,25 +176,34 @@ export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Opti
         if (Option.isNone(taken)) return yield* lost;
         const { registry, own } = taken.value;
         const ready = Effect.gen(function* () {
-          const face = yield* Deferred.await(registry.face);
+          const { face, listens } = yield* Deferred.await(registry.face);
           if (own.listenEnd === undefined) yield* Scope.provide(place(registry), scope);
-          return { face, refusal: yield* readBody(request, bodyWithin) };
+          return { face, listens, refusal: yield* readBody(request, bodyWithin) };
         });
         const left = Effect.raceAllFirst([refusing, registry.closing, ...(own.listenEnd === undefined ? [] : [own.listenEnd])].map(Deferred.await));
         const reached = yield* Effect.raceFirst(Effect.asSome(ready), Effect.as(left, Option.none()));
         if (Option.isNone(reached)) return yield* lost;
-        const { face, refusal } = reached.value;
+        const { face, listens, refusal } = reached.value;
         if (Option.isSome(refusal)) return refusal.value;
         const admitted = yield* Effect.sync(() => {
           own.admitted = ![refusing, registry.closing, own.listenEnd].some(isFired) && standingOf(bearer) === "current";
           return own.admitted;
         });
         if (!admitted) return yield* lost;
-        const leaving = answerCarrier(tailscale(bearer.registration));
+        const leaving = answerCarrier(tailscale(bearer.registration), ...(own.listenEnd === undefined ? [] : [0]));
         own.leaving = leaving;
         yield* Scope.addFinalizer(scope, Effect.sync(leaving.end));
+        const subscription = `listen:${crypto.randomUUID()}`;
+        const listening = Effect.gen(function* () {
+          const uris = own.listenEnd === undefined || listens === undefined ? [] : urisIn(yield* request.text);
+          if (listens === undefined || uris.length === 0) return Result.succeed(undefined);
+          return Result.map(yield* Scope.provide(listens({ subscription, uris }), scope), (updates) => (uris.some(updates.owns) ? updates : undefined));
+        });
+        const listened: Result.Result<Updates | undefined, ListenRefusal> = yield* Effect.provideService(listening, CurrentCarrier, leaving.carrier);
+        if (Result.isFailure(listened)) return refusedListen(yield* request.text, listened.failure);
         const response = yield* face.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request), Effect.provideService(CurrentCall, leaving.call), Effect.provideService(CurrentCarrier, leaving.carrier), Scope.provide(scope));
-        const source = yield* sourceOf(response, own.listenEnd, leaving.isHeld);
+        const given = yield* sourceOf(response, own.listenEnd, leaving.isHeld);
+        const source = given instanceof ReadableStream && listened.success !== undefined ? given.pipeThrough(ownedUpdates(subscription, listened.success, Effect.runForkWith(context))) : given;
         const { body } = response;
         if (source === undefined || body._tag === "Empty") return response;
         owned = ownBody(source, {

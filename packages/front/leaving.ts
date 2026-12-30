@@ -1,4 +1,4 @@
-import { Context, Option, Schema } from "effect";
+import { Context, type Effect, Option, type Result, Schema, type Scope } from "effect";
 import { McpSchema } from "effect/ai";
 
 export type Leaving = { readonly lives: () => boolean; readonly taken: (lastByte: number) => void; readonly end: () => void };
@@ -22,7 +22,43 @@ export const heldBy = (leavings: Array<Leaving>) => {
 
 export const CurrentCall = Context.Reference<Call>("ownmcp/front/CurrentCall", { defaultValue: () => ({ hold: ({ end }) => end() }) });
 
+export type Listen = { readonly subscription: string; readonly uris: ReadonlyArray<string> };
+
+export type Updates = { readonly acknowledged: Effect.Effect<void>; readonly owns: (uri: string) => boolean; readonly taken: (uri: string) => Leaving | undefined };
+
+export type ListenRefusal = { readonly status: number; readonly message: string; readonly data: { readonly code: string; readonly nextAction: { readonly kind: string } } };
+
+export type Listens = (listen: Listen) => Effect.Effect<Result.Result<Updates, ListenRefusal>, never, Scope.Scope>;
+
 export const openEndedMethods: ReadonlySet<string> = new Set(["subscriptions/listen"]);
+
+const Listening = Schema.fromJsonString(Schema.Struct({ params: Schema.Struct({ notifications: Schema.Struct({ resourceSubscriptions: Schema.Array(Schema.String) }) }) }));
+
+const readListening = Schema.decodeUnknownOption(Listening);
+
+export const urisIn = (request: string): ReadonlyArray<string> => Option.match(readListening(request), { onNone: () => [], onSome: ({ params }) => params.notifications.resourceSubscriptions });
+
+const Subscription = Schema.Struct({ "io.modelcontextprotocol/subscriptionId": Schema.Union([Schema.String, Schema.Number]) });
+
+const Notice = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({ method: Schema.Literal("notifications/subscriptions/acknowledged"), params: Schema.Struct({ _meta: Subscription }) }),
+    Schema.Struct({ method: Schema.Literal("notifications/resources/updated"), params: Schema.Struct({ _meta: Subscription, uri: Schema.String }) }),
+    Schema.Struct({ method: Schema.Literal("notifications/cancelled"), params: Schema.Struct({ requestId: Schema.Union([Schema.String, Schema.Number]) }) }),
+  ]),
+);
+
+const readNotice = Schema.decodeUnknownOption(Notice);
+
+export type Notice = { readonly _tag: "Acknowledged" | "Cancelled"; readonly subscription: string | number } | { readonly _tag: "Updated"; readonly subscription: string | number; readonly uri: string };
+
+export const noticeIn = (message: string): Notice | undefined => {
+  const found = message.includes('"method":"notifications/') ? Option.getOrUndefined(readNotice(message)) : undefined;
+  if (found === undefined) return undefined;
+  if (found.method === "notifications/cancelled") return { _tag: "Cancelled", subscription: found.params.requestId };
+  const subscription = found.params._meta["io.modelcontextprotocol/subscriptionId"];
+  return found.method === "notifications/resources/updated" ? { _tag: "Updated", subscription, uri: found.params.uri } : { _tag: "Acknowledged", subscription };
+};
 
 const Fields = Schema.Record(Schema.String, Schema.Json);
 
@@ -93,9 +129,9 @@ export const callsOf = () => {
     return held.leavings;
   };
 
-  const taken = (message: string): Taken | undefined => {
+  const taken = (message: string, update?: Leaving): Taken | undefined => {
     const found = message.includes(label) ? labelled.exec(message) : null;
-    const leavings = found === null ? [] : leaves(Number(found[2]));
+    const leavings = found === null ? (update === undefined ? [] : [update]) : leaves(Number(found[2]));
     if (leavings === undefined) return undefined;
     const text = found === null ? message : `${message.slice(0, found.index)}${found[1] === "" || found[3] === "" ? "" : ","}${message.slice(found.index + found[0].length)}`;
     const bytes = encoder.encode(text);

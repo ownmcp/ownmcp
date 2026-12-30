@@ -67,7 +67,7 @@ export const ownBody = (source: Source, { admits, isHeld, over }: BodyOwner): Ow
   return { body: new ReadableStream<Uint8Array>({ type: "direct", pull, cancel: () => void finish() }), cut, left: () => void finish() };
 };
 
-export const answerCarrier = (principal: Principal) => {
+export const answerCarrier = (principal: Principal, within: Duration.Input = leavesWithin) => {
   const leavings: Array<Leaving> = [];
   const { call, close } = heldBy(leavings);
   const opened = Deferred.makeUnsafe<OwnedBody>();
@@ -80,7 +80,7 @@ export const answerCarrier = (principal: Principal) => {
     principal,
     lost: Deferred.makeUnsafe<void>(),
     taken: () => undefined,
-    fence: () => Effect.andThen(Deferred.await(opened), Effect.andThen(Effect.sleep(leavesWithin), Effect.sync(cut))),
+    fence: () => Effect.andThen(Deferred.await(opened), Effect.andThen(Effect.sleep(within), Effect.sync(cut))),
     cut: Effect.sync(cut),
   };
   return {

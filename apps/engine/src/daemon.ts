@@ -13,7 +13,7 @@ import { scheduleMigrations } from "@ownmcp.dev/core/schedule-store";
 import { type Front, openConnection, refuseConnection, useInterval } from "@ownmcp.dev/front/server";
 import { type Captures, makeCaptures } from "@ownmcp.dev/mirror/capture";
 import { type Carrier, CarrierUnavailable } from "@ownmcp.dev/mirror/carrier";
-import { makeWakes } from "@ownmcp.dev/mirror/changelog";
+import { follow, makeWakes } from "@ownmcp.dev/mirror/changelog";
 import { type CredentialRef, Credentials, isMalformed, isUnreadable, keyFor, newKeyFor, removedWith } from "@ownmcp.dev/mirror/credential";
 import { keyringLocked, StoreLocked } from "@ownmcp.dev/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp.dev/mirror/fence";
@@ -31,7 +31,7 @@ import { deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { ownTest } from "./clients/programs.ts";
-import { makePairs, type Paired, UpToDate, upToDate } from "./control-link.ts";
+import { FeedUpdatesOnStdio, makePairs, type Paired, UpToDate, upToDate } from "./control-link.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Carrier as Delivery, CurrentCarrier, EventAuthority } from "./events/authority.ts";
 import { stdioCarrier } from "./events/stdio-carrier.ts";
@@ -50,7 +50,9 @@ import { issuerMigrations } from "./tailscale-route/issuer/migrations.ts";
 import type { Listener } from "./tailscale-route/listener.ts";
 import { atOnce, type Options as RegistryOptions } from "./tailscale-route/registries.ts";
 import { openRoute, type Route } from "./tailscale-route/route.ts";
-import { ReadingSession, type Session, sessionOf } from "./events/delivered.ts";
+import { Delivered, ReadingSession, type Session, sessionOf } from "./events/delivered.ts";
+import { Feeds } from "./events/feed.ts";
+import { besideLink, type Entrance, makeDelivery, underOneAnswer } from "./events/mcp-delivery.ts";
 import { feedResources } from "./events/surface.ts";
 import type { Toolbox } from "./tools.ts";
 import { SupervisorChannel } from "./supervised.ts";
@@ -314,6 +316,8 @@ type Served = {
   readonly session: Session;
   readonly current: Effect.Effect<void, ToolResultError>;
   readonly carrier?: Delivery;
+  readonly entrance: Entrance;
+  readonly updates: boolean;
   readonly onError: (error: Error) => void;
 };
 
@@ -332,7 +336,10 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
     const sessions = yield* SessionTransport;
     const services = yield* Effect.context<ActionServices>();
     const front = { identity: { name: "ownmcp", version, instructions }, catalog };
-    yield* Effect.logInfo(mirrorLine(yield* (yield* Mirror).current));
+    const mirror = yield* Mirror;
+    const feeds = yield* Feeds;
+    const updatesOnStdio = yield* FeedUpdatesOnStdio;
+    yield* Effect.logInfo(mirrorLine(yield* mirror.current));
 
     const decided = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>) => {
       const granted = new Set(listed(grant, resources, tools).map(({ name }) => name));
@@ -345,6 +352,9 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
 
     const pairs = yield* Effect.acquireRelease(Effect.sync(makePairs), ({ close }) => close);
     const authority = yield* EventAuthority;
+    const headsOf = (account: string) =>
+      Stream.unwrap(Effect.map(Effect.andThen(mirror.opened, mirror.current), (state) => (state._tag === "Started" ? follow(state, account) : Stream.fail(storeMissing("accounts")))));
+    const deliver = makeDelivery({ feeds, delivered: yield* Delivered, authority, follow: headsOf });
 
     const closedVariants = new WeakMap<PublishedTool, PublishedTool>();
 
@@ -390,6 +400,8 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
       const { caller, connection, cut, carrier, session, grants, onError } = served;
       const carried = <A, E, R>(work: Effect.Effect<A, E, R>) => (carrier === undefined ? work : Effect.provideService(work, CurrentCarrier, carrier));
       const answered = throttled(served.answered);
+      const changes = Stream.merge(grants, accounts.changes);
+      const added = feedResources(caller, session, changes);
       return {
         ...front,
         onError,
@@ -402,7 +414,8 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         },
         onClient: (name) => (Option.contains(name, ownTest) ? Effect.void : served.used(name)),
         visible: allowed(caller),
-        added: feedResources(caller, session, Stream.merge(grants, accounts.changes)),
+        added,
+        listens: deliver({ caller, session, changes, entrance: served.entrance, updates: served.updates, publish: added.publish }),
       };
     };
 
@@ -420,6 +433,8 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           cut: Effect.never,
           current: upToDate(paired),
           carrier,
+          entrance: besideLink(upToDate(paired), carrier, authority),
+          updates: updatesOnStdio,
           onError,
         });
       });
@@ -439,6 +454,8 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           answered: Effect.asVoid(Effect.forkIn(registrations.note(registration, "answered"), lifetime)),
           cut,
           current: Effect.void,
+          entrance: underOneAnswer(caller, feeds, authority),
+          updates: true,
           onError: (error) => void log(Effect.logError(error)),
         });
       });
