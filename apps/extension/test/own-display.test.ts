@@ -20,6 +20,6 @@ test.each([
   chmodSync(chrome, 0o755);
   const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, OWNMCP_TEST_DISPLAY: _own, ...inherited } = process.env;
   const child = Bun.spawn([process.execPath, "test", "./installed.ts"], { cwd: import.meta.dir, env: { ...inherited, ...variables, OWNMCP_TEST_CHROME: chrome }, stdout: "ignore", stderr: "pipe" });
-  const [said, code] = await Promise.all([child.stderr.text(), child.exited]);
+  const [said, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
   expect({ failed: code !== 0, named: said.includes("bun run e2e:extension"), opened: existsSync(opened) }).toEqual({ failed: true, named: true, opened: false });
 });
