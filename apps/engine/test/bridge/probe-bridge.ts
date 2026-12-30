@@ -113,6 +113,7 @@ export const probeBridge = (mark: string): Bridge => {
               },
             },
             keys: { effect: "read", run: () => store.keys("") },
+            empty: { effect: "read", run: () => Effect.flatMap(store.keys(""), (keys) => store.transact(keys, () => ({ remove: keys, result: null }))) },
           },
         };
       }),
