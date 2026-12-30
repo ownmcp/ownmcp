@@ -1,4 +1,4 @@
-import type { Disconnected, ObservedKind, Step, UncertainReason } from "@ownmcp.dev/actions/clients";
+import type { AlsoThere, Disconnected, ObservedKind, Step, UncertainReason } from "@ownmcp.dev/actions/clients";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { type Disconnection, othersIn } from "./assistant-disconnect-run.ts";
 
@@ -22,7 +22,7 @@ export const screenOf = (disconnection: Disconnection | null): Screen => {
 
 type Entry = "there" | "extension" | "maybe" | "other" | "changed" | "unreadable" | "failed";
 
-export type Left = { readonly entry: Entry; readonly beside: UncertainReason | null; readonly step: { readonly step: Step; readonly destination: string } | null; readonly again: boolean };
+export type Left = { readonly entry: Entry; readonly beside: UncertainReason | null; readonly also: ReadonlyArray<AlsoThere>; readonly step: { readonly step: Step; readonly destination: string } | null; readonly again: boolean };
 
 const seenAs = { absent: "maybe", own_fingerprint: "there", foreign_entry: "other", unreadable: "unreadable" } as const satisfies { readonly [kind in ObservedKind]: Entry };
 
@@ -36,10 +36,10 @@ export const leftIn = (result: Disconnected): Left | null => {
     case "already_absent":
       return null;
     case "client_managed":
-      return { entry: result.reason === "extension" ? "extension" : "there", beside: result.alsoLeft ?? null, step: { step: result.step, destination: result.destination }, again: false };
+      return { entry: result.reason === "extension" ? "extension" : "there", beside: result.alsoLeft ?? null, also: result.alsoThere ?? [], step: { step: result.step, destination: result.destination }, again: false };
     case "unresolved":
-      return { entry: seenAs[result.observed], beside: result.alsoLeft ?? null, step: null, again: true };
+      return { entry: seenAs[result.observed], beside: result.alsoLeft ?? null, also: result.alsoThere ?? [], step: null, again: true };
     case "entry_left":
-      return { entry: result.reason, beside: null, step: null, again: result.reason === "failed" };
+      return { entry: result.reason, beside: null, also: [], step: null, again: result.reason === "failed" };
   }
 };
