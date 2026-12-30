@@ -189,7 +189,7 @@ interface Held {
   active?: PageElement;
 }
 
-declare const document: PageRoot & { readonly visibilityState: string; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
+declare const document: PageRoot & { readonly visibilityState: string; readonly hasFocus: () => boolean; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
 declare const getComputedStyle: (element: PageElement) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string; readonly overflow: string };
 declare const innerWidth: number;
 declare const innerHeight: number;
@@ -341,8 +341,8 @@ function scrollInPage(this: Held) {
   return true;
 }
 
-function visibleInPage() {
-  return document.visibilityState === "visible";
+function frontInPage() {
+  return document.visibilityState === "visible" && document.hasFocus();
 }
 
 function paintedInPage() {
@@ -394,7 +394,7 @@ const focused = (handoff: Pick<Handoff, "bound" | "world">) => Effect.flatMap(fo
 
 export const password: AuthorCause = { _tag: "PasswordField" };
 
-export const isVisible = (world: World) => world.ask(visibleInPage, Schema.Boolean);
+export const isInFront = (world: World) => world.ask(frontInPage, Schema.Boolean);
 
 const painted = (world: World) => world.ask(paintedInPage, Schema.Boolean, [], paintedWithin);
 

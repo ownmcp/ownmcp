@@ -4,7 +4,7 @@ import type { Acted, ActionReceipt, AuthorAction, AuthorChain, Settlement } from
 import type { Cooldown } from "@ownmcp/core/executor";
 import type { Custodian, RedactedJson, RedactedText } from "@ownmcp/core/redact";
 import { Clock, DateTime, Effect, Exit, Option, Predicate, Schema, type Scope } from "effect";
-import { click, fieldOf, find, focusOf, focusing, type Handoff, isVisible, type Look, looks, navigate, password, pointOf, press, type, watch } from "./actions.ts";
+import { click, fieldOf, find, focusOf, focusing, type Handoff, isInFront, type Look, looks, navigate, password, pointOf, press, type, watch } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";
 import { type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
 import { makeRedacted, structureOf } from "./snapshot.ts";
@@ -374,7 +374,7 @@ export const makeRunner = (options: RunnerOptions) => {
                 return { outcome, loader, look: yield* watching.settled(looks.longest) };
               });
               return Effect.gen(function* () {
-                const { outcome, look, loader } = yield* input.action === "navigate" || (yield* isVisible(world)) ? performed : shown;
+                const { outcome, look, loader } = yield* input.action === "navigate" || (yield* isInFront(world)) ? performed : shown;
                 if (loader !== undefined && input.action === "navigate") live.navigates({ loader, address: input.address });
                 if (look.cooldown !== undefined) return throttled(look.cooldown);
                 return { outcome: "committed", value: { page: yield* bound.pageOf(look.loader), outcome, change: look.change, settled: look.settled } } satisfies Settlement;

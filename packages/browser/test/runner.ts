@@ -782,11 +782,12 @@ describe("an author action in Chrome", () => {
                 if ("id" in answer) after = answer.id;
                 answers.push([...brief(answer), "cause" in answer ? answer.cause?._tag : undefined, answer.next.kind]);
               });
-            for (const id of ["near", "hands", "turns", "inward"]) yield* answered(act(typing(after, id)));
+            const hadFocus = yield* page.evaluate("document.hasFocus()");
+            for (const id of ["hands", "near", "turns", "inward"]) yield* answered(act(typing(after, id)));
             yield* page.evaluate(`at("near").focus(); 1`);
             yield* answered(runner({ tab: moves })({ action: "press", after, key: "Space" }));
             yield* answered(act({ action: "press", after, key: "Tab" }));
-            return { refused: refused.map(brief), answers, values: yield* values };
+            return { refused: refused.map(brief), hadFocus, answers, values: yield* values };
           }),
         );
       }),
@@ -794,7 +795,8 @@ describe("an author action in Chrome", () => {
     const unknown = ["OutcomeUnknown", "unknown", "complete", "PasswordField", "ask_the_user"];
     expect(seen).toEqual({
       refused: Array.from({ length: 6 }, () => ["PasswordField", "not-started"]),
-      answers: [[...works, undefined, "continue"], unknown, unknown, unknown, ["notSent", "not-started", "complete", "PasswordField", "ask_the_user"], [...works, undefined, "continue"]],
+      hadFocus: false,
+      answers: [unknown, [...works, undefined, "continue"], unknown, unknown, ["notSent", "not-started", "complete", "PasswordField", "ask_the_user"], [...works, undefined, "continue"]],
       values: JSON.stringify(["", "", "", "x", "", "", "", ""]),
     });
   });
