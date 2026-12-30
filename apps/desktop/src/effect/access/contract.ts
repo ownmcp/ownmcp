@@ -2,6 +2,7 @@ import { type AccountList, type GrantSave, LocalPrincipal, type Principal } from
 import { Effect, Schema } from "effect";
 import { confirmAccounts } from "$lib/drafts.ts";
 import { engine } from "$lib/shell.ts";
+import { nextTurn } from "$lib/turn.ts";
 import type { AccountChange } from "../account-state.ts";
 import { forgetDeletion, settleDeletions } from "../deletion-run.ts";
 import { AppRoute } from "../routes.ts";
@@ -38,7 +39,7 @@ const connectedOf = (accounts: AccountList["accounts"]) => accounts.filter(({ st
 const selectorsOf = (accounts: AccountList["accounts"]) => new Set(accounts.map(({ selector }) => selector));
 
 export const listAccountsAndSignIns = Effect.suspend(() => {
-  const asked = performance.now();
+  const asked = nextTurn();
   return Effect.scoped(Effect.flatMap(engine, (client) => client["account list"]({}))).pipe(
     Effect.tap(({ accounts }) => {
       const shown = { listed: selectorsOf(accounts), connected: selectorsOf(connectedOf(accounts)) };

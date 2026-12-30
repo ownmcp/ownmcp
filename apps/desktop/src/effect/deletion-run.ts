@@ -4,6 +4,7 @@ import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";
 import { engine } from "$lib/shell.ts";
+import { nextTurn } from "$lib/turn.ts";
 
 const answerWait = "2 seconds";
 
@@ -109,7 +110,7 @@ const whileRemoving = (account: string, next: Effect.Effect<void>) => Effect.fla
 type Sent = Pick<Extract<Deletion, { readonly step: "deleting" }>, "before" | "held" | "total">;
 
 const stopped = (account: string, error: CatalogError, how: Sent & { readonly during: "removing" | "deleting" }) =>
-  Effect.suspend(() => record(account, { step: "stopped", at: performance.now(), error, over: false, ...how }));
+  Effect.suspend(() => record(account, { step: "stopped", at: nextTurn(), error, over: false, ...how }));
 
 export const hasRecordings = (account: string) =>
   Effect.raceFirst(
@@ -129,7 +130,7 @@ const deleted = (account: string, files: FilesChoice, sent: Sent, recordings: bo
       onSuccess: ({ state, classes, files: held, kept }) =>
         Effect.andThen(
           state === "erased" ? tell(account, () => Effect.succeed(kept)) : Effect.void,
-          Effect.suspend(() => record(account, { step: "answered", at: performance.now(), state, classes: told(classes), held, total: sent.total })),
+          Effect.suspend(() => record(account, { step: "answered", at: nextTurn(), state, classes: told(classes), held, total: sent.total })),
         ),
     });
   });
@@ -168,7 +169,7 @@ export type FilesRead = typeof FilesRead.Type;
 
 const asksFiles = (account: string) =>
   Effect.suspend(() => {
-    const asked = performance.now();
+    const asked = nextTurn();
     return Effect.scoped(Effect.flatMap(engine, (client) => client["account files"]({ account }))).pipe(
       Effect.map((files): FilesRead => ({ step: "read", asked, files })),
       Effect.orElseSucceed((): FilesRead => ({ step: "unknown" })),
