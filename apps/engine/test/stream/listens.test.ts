@@ -237,6 +237,19 @@ describe("a listen of an assistant on the feed of an account", () => {
     expect({ hearsTools, hearsFeed, isClosed: client.state.closed }).toEqual({ hearsTools: true, hearsFeed: true, isClosed: false });
   }, 60_000);
 
+  test("opens on two accounts in either order while the grant changes, and hears of both", async () => {
+    const { assistants, regrant } = await seededEngine();
+    await called(assistants.profile, "list_messages", { account: "b", conversation: "c-1" });
+    const changing = (async () => {
+      for (let turn = 0; turn < 10; turn += 1) await regrant(assistants.registration, { selection: { kind: "allAccounts", defaultLevel: turn % 2 === 0 ? "read" : "readWrite" } });
+    })();
+    const listens = await Promise.all(Array.from({ length: 10 }, (_, at) => assistants.registration.listen(...(at % 2 === 0 ? ["a", "b"] : ["b", "a"]))));
+    await changing;
+    const uris = ({ updates }: Listening) => [...new Set(updates().map((update) => updateIn(update).uri))].sort();
+    const hears = await Promise.all(listens.map((listening) => reached(() => uris(listening).length === 2)));
+    expect({ hears, uris: listens.map(uris) }).toEqual({ hears: listens.map(() => true), uris: listens.map(() => [uriOf("a"), uriOf("b")]) });
+  }, 60_000);
+
   test("is refused as AssistantOutdated on a connection without a control link, like the two reads", async () => {
     const { engine } = await seededEngine();
     const duplex = await Effect.runPromise(dial(engine.target).pipe(Effect.provide(Transport.layer)));
