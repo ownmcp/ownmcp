@@ -105,6 +105,7 @@ describe("the audience of each action", () => {
       "integration actions": owner,
       "attempt show": client,
       "attempt list": client,
+      "attempt check": client,
       "tool call": owner,
       "catalog list": ipc,
       "catalog call": ipc,
