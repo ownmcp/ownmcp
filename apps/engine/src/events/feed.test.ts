@@ -565,6 +565,17 @@ describe("a change of the rights", () => {
     expect<unknown>({ paused, hiddenPaused, hiddenOpen, disconnected, unknown }).toEqual({ paused: all({ _tag: "AccountPaused" }), hiddenPaused: all(denied), hiddenOpen: all(denied), disconnected: all(denied), unknown: both(denied) });
   });
 
+  test("a read follows the integration of its account, also while an account of another one is connected", async () => {
+    const engine = await feedsAt();
+    const starts = await forBoth((who) => startOf(engine, who));
+    await engine.connectOther();
+    await engine.commit([written("m1", "hello")]);
+    const beside = await forBoth((who) => linesFrom(engine, who, starts[who].position));
+    await engine.withdraw(fixtureRecipe);
+    const gone = await forBoth(async (who) => refusalOf(await engine.read(callers[who].caller, starts[who].position)));
+    expect({ beside, gone }).toEqual({ beside: both(["message/m1 hello"]), gone: both("RecipeRemoved") });
+  });
+
   test("an account whose integration is gone is refused in every read and never empty, only those who see it learn why, and the same integration back leads on from the old position", async () => {
     const engine = await feedsAt();
     await engine.commit([written("m1", large), written("m2", large)]);

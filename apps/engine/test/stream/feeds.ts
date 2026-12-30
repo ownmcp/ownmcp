@@ -19,7 +19,7 @@ import { Registrations } from "../../src/registrations.ts";
 import { IssuerStore } from "../../src/tailscale-route/issuer/issuer.ts";
 import { noEdit } from "../grants.ts";
 import { scratch } from "../harness.ts";
-import { enrolled, enrolmentOf, fixtureLogo, fixtureRecipe, type FixtureOptions, integration, scriptedLease, seedAccounts, sourceWith } from "../platform-engine.ts";
+import { enrolled, enrolledOpen, enrolmentOf, fixtureLogo, type FixtureOptions, fixtureRecipe, fixtureRecipes, integration, scriptedLease, seedAccounts, sourceWith } from "../platform-engine.ts";
 import { registrations } from "../tailscale-route/harness.ts";
 import { issuedBy, issuerAt, moving, secrets } from "../tailscale-route/issuer.ts";
 
@@ -94,7 +94,7 @@ export const feedsAt = async (given?: string, recipe = fixtureRecipe, options: F
   const { promise, resolve } = Promise.withResolvers<Context.Context<Layer.Success<ReturnType<typeof platformOf>>>>();
   const store = await issuerAt(root, options, moving(), (place) =>
     Effect.gen(function* () {
-      const enrolment = enrolmentOf(source, lease, new Map([[integration, recipe]]));
+      const enrolment = enrolmentOf(source, lease, new Map([...fixtureRecipes, [integration, recipe]]));
       const held = Layer.effect(AccountSource)(Effect.map(AccountSource, (accounts) => ({ ...accounts, current: Effect.andThen(Effect.suspend(() => seam.beforeAccounts), accounts.current) })));
       const engine = yield* Effect.orDie(Layer.build(platformOf(place, installationIn(root), Layer.merge(enrolment, held.pipe(Layer.provide(enrolment))), () => Effect.void)));
       resolve(engine);
@@ -141,6 +141,7 @@ export const feedsAt = async (given?: string, recipe = fixtureRecipe, options: F
     head: (caller: ActionCaller, account = "a") => within(Effect.result(feeds.head(caller, account))),
     pause: (paused: boolean) => within(SubscriptionRef.set(source, [enrolled("a", paused), enrolled("b")])),
     disconnect: () => within(SubscriptionRef.set(source, [enrolled("b")])),
+    connectOther: () => within(SubscriptionRef.set(source, [enrolledOpen("other"), enrolled("a"), enrolled("b")])),
     numberOf: (principal: Grant["principal"]) => within(Effect.flatMap(Effect.all([Profiles, Registrations]), ([profiles, held]) => Effect.map(makeGrantAuthority(profiles, held).current(principal), ({ generation }) => generation))),
     signOut: async (who: Who): Promise<void> => {
       await (who === "profile" ? within(Effect.flatMap(Profiles, ({ disconnect }) => disconnect(ending, () => Effect.void))) : store.run(store.issuer.close(registrations.A)));
