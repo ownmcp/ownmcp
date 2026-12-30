@@ -297,6 +297,12 @@ impl ownmcp_control::Needs for SlowEntry {
     fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>, _: bool) {}
 }
 
+impl ownmcp_control::Arrivals for SlowEntry {
+    fn arrived(&self, _: ownmcp_control::generated::AssistantArrivedParams) -> bool {
+        false
+    }
+}
+
 #[test]
 fn an_engine_that_answers_stays_while_the_supervisor_itself_stands_still_past_the_ping_limit() {
     let state = scratch("gap");
