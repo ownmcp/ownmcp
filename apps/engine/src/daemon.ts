@@ -48,6 +48,8 @@ import { issuerMigrations } from "./tailscale-route/issuer/migrations.ts";
 import type { Listener } from "./tailscale-route/listener.ts";
 import { atOnce, type Options as RegistryOptions } from "./tailscale-route/registries.ts";
 import { openRoute, type Route } from "./tailscale-route/route.ts";
+import { ReadingSession, type Session, sessionOf } from "./events/delivered.ts";
+import { feedResources } from "./events/surface.ts";
 import type { Toolbox } from "./tools.ts";
 import { SupervisorChannel } from "./supervised.ts";
 import { Transport } from "./transport.ts";
@@ -307,6 +309,7 @@ type Served = {
   readonly used: (name: Option.Option<string>) => Effect.Effect<void>;
   readonly answered: Effect.Effect<void>;
   readonly cut: Effect.Effect<void>;
+  readonly session: Session;
   readonly onError: (error: Error) => void;
 };
 
@@ -377,7 +380,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
     };
 
     const frontOf = (served: Served): Front => {
-      const { caller, connection, cut, onError } = served;
+      const { caller, connection, cut, session, grants, onError } = served;
       const answered = throttled(served.answered);
       return {
         ...front,
@@ -385,19 +388,22 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         catalog: { ...catalog, tools: visibleTo(served) },
         dispatcher: {
           dispatch: (call) => {
-            const work = Effect.tap(dispatcher.dispatch(call).pipe(Effect.provideService(Principal, caller), Effect.provideService(Stopping, Deferred.await(stopping))), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
+            const work = Effect.tap(dispatcher.dispatch(call).pipe(Effect.provideService(Principal, caller), Effect.provideService(ReadingSession, session), Effect.provideService(Stopping, Deferred.await(stopping))), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
             return untilCut(call.tool, cut, provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join));
           },
         },
         onClient: (name) => (Option.contains(name, ownTest) ? Effect.void : served.used(name)),
         visible: allowed(caller),
+        added: feedResources(caller, session, Stream.merge(grants, accounts.changes)),
       };
     };
 
     const frontOfProfile = (profile: string, onError: Served["onError"]) =>
-      Effect.map(profiles.connectionOf(profile), (connection) =>
-        frontOf({
-          caller: { _tag: "Profile", profile },
+      Effect.map(profiles.connectionOf(profile), (connection) => {
+        const caller = { _tag: "Profile", profile } as const;
+        return frontOf({
+          caller,
+          session: sessionOf(caller),
           connection,
           switches: profiles.changes(profile),
           grants: profiles.grants(stdio(profile)),
@@ -405,15 +411,17 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           answered: profiles.answered(profile),
           cut: Effect.never,
           onError,
-        }),
-      );
+        });
+      });
 
     const frontOfRegistration: RegistryOptions["frontOf"] = (registration, cut) =>
       Effect.gen(function* () {
         const lifetime = yield* Effect.scope;
         const log = Effect.runForkWith(yield* Effect.context<never>());
+        const caller = { _tag: "Registration", ...registration } as const;
         return frontOf({
-          caller: { _tag: "Registration", ...registration },
+          caller,
+          session: sessionOf(caller),
           connection: yield* registrations.connectionOf(registration),
           switches: registrations.switches(registration),
           grants: registrations.grants(registration),

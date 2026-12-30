@@ -760,7 +760,7 @@ describe("an unlock on a full disk", () => {
       const whileLocked = await send();
       disk.fill(refusal);
       locked = false;
-      const refused = [await send(), await ask("limit show", { account: named }), site.requests().length];
+      const refused = [await send(), await ask("limit show", { account: named }), await ask("feed snapshot", { account: named }), site.requests().length];
       disk.free();
       const after = [await send(), await send()];
       const read = () => ask("tool call", { tool: "get_conversation", account: named, input: { id: "c-1" } });
@@ -768,7 +768,7 @@ describe("an unlock on a full disk", () => {
       await stop();
       expect({ whileLocked, refused, after, messages: site.mutations(), reads }).toEqual({
         whileLocked: { _tag: "StoreLocked" },
-        refused: [fullRegister, fullRegister, 0],
+        refused: [fullRegister, fullRegister, fullRegister, 0],
         after: sentOnce.later,
         messages: 1,
         reads: ["live", "mirror"].map((source) => expect.objectContaining({ observation: expect.objectContaining({ source }) })),
