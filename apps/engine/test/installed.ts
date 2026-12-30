@@ -486,7 +486,7 @@ const interruptedUpdateCase = async (target: Target, setup: string, what: string
     updating.kill();
     await ended([updating]);
   };
-  await (isByHand ? withPages(setup, "goes on", cut) : cut(Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" })));
+  await (isByHand ? withPages(setup, cut) : cut(Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" })));
   beside.kill();
   await ended([beside]);
   await endPrograms(target);
@@ -619,7 +619,7 @@ const setupByHandCase = async (target: Target, setup: string) => {
   ]) {
     await listAs(listed);
     const before = identities(programsOf(target));
-    const { exitCode, pages, stderr } = await withPages(setup, "goes on");
+    const { exitCode, pages, stderr } = await withPages(setup);
     const shells = await startedShells(target);
     await row(`${label}: the setup over ${over}, replaces every program and starts the app`, async () => {
       const after = identities(programsOf(target));
@@ -633,13 +633,25 @@ const setupByHandCase = async (target: Target, setup: string) => {
     await endPrograms(target);
   }
   await listAs("999.0.0");
-  const before = identities(programsOf(target));
-  const { pages } = await withPages(setup, "ends");
-  const silent = await run([setup, "/S"], { timeoutMs: long });
-  await row(`${label}: the setup over a newer version keeps every file until the person removes that version`, async () => {
-    const after = identities(programsOf(target));
-    return verdict(isDeepStrictEqual(before, after) && silent.exitCode !== 0 && pages.includes("OwnMCP Setup chosen closed"), `pages ${JSON.stringify(pages)}, silent ${shown(silent)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
+  const data = dataIn(process.env);
+  const state = () => ({
+    programs: identities(programsOf(target)),
+    data: fs.readdirSync(data, { recursive: true, encoding: "utf8" }).filter((name) => !name.startsWith("EBWebView")).toSorted().map((name) => [name, fs.statSync(path.join(data, name)).mtimeMs]),
   });
+  const before = state();
+  const byHand = await withPages(setup);
+  const silent = await run([setup, "/S"], { timeoutMs: long });
+  await row(`${label}: the setup over a newer version says so, by hand and silent, and changes no program and no data`, async () => {
+    const after = state();
+    const [page = "", ...others] = byHand.pages;
+    return verdict(
+      isDeepStrictEqual(before, after) && before.data.length > 0 && byHand.exitCode !== 0 && silent.exitCode !== 0 && others.length === 0 && page.includes("999.0.0") && page.includes(version),
+      `by hand exit ${byHand.exitCode}, pages ${JSON.stringify(byHand.pages)}, silent ${shown(silent)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`,
+    );
+  });
+  await launch(target);
+  await row(`${label}: the newer version still answers discovery`, () => answersAgain(target));
+  await endPrograms(target);
   await listAs("0.0.1");
   await interruptedUpdateCase(target, setup, "by hand after its first move", 1, () => readersOf(target.engine, "ReadWrite"), true);
   await listAs(version);
