@@ -3,11 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { localClients } from "@ownmcp.dev/actions/clients";
 import { RegistryShown } from "@ownmcp.dev/contracts/grant";
-import { Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { build, buildDevelopment, executable } from "../build.ts";
+import { endpoint, socketIn } from "../src/endpoint.ts";
 import { accountZone } from "../src/settings.ts";
 import { version } from "../src/version.ts";
 import { givenBy } from "./client-entry.ts";
+import { bytesOf, companionListener, type Reader } from "./companion-listener.ts";
 import { commandsIn, connectsAccount, guides, preparationIn } from "./guides.ts";
 import { answering, buildEngine, buildInstalled, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, startDaemon, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { endAll, long, processCount, type Target, targets } from "./installed-targets.ts";
@@ -18,6 +20,7 @@ type Layout = {
   readonly label: string;
   readonly command: string;
   readonly stdio: string;
+  readonly host: string;
   readonly engine: string;
   readonly guides: string;
   readonly shell: string;
@@ -90,7 +93,7 @@ const besideStandInEngine = async (layout: Layout) => {
     fs.copyFileSync(launcher, copy);
     return copy;
   };
-  return { command: beside(layout.command), stdio: beside(layout.stdio) };
+  return { command: beside(layout.command), stdio: beside(layout.stdio), host: beside(layout.host) };
 };
 
 const reportedBy = (layout: Layout, registry?: unknown) => {
@@ -122,7 +125,7 @@ const relocatedFixture = async (): Promise<Fixture> => {
   const root = path.join(scratch("installed-command"), "Own MCP relocated");
   const bundle = process.platform === "darwin" ? path.join(root, "OwnMCP.app", "Contents", "MacOS") : root;
   fs.mkdirSync(bundle, { recursive: true });
-  const { engine, command, stdio } = await buildInstalled(bundle);
+  const { engine, command, stdio, host } = await buildInstalled(bundle);
   const shell = path.join(bundle, executable("ownmcp-desktop"));
   await build(path.join(import.meta.dir, "stand-in-shell.ts"), shell);
   const development = await buildDevelopment(path.join(bundle, executable("ownmcp-engine-development")));
@@ -135,6 +138,7 @@ const relocatedFixture = async (): Promise<Fixture> => {
     development,
     command,
     stdio,
+    host,
     engine,
     guides: fixtureGuides(bundle),
     shell,
@@ -158,6 +162,7 @@ const installedLayout = (target: Target, label: string, root?: string): Layout =
     label,
     command: moved(target.command),
     stdio: moved(target.stdio),
+    host: moved(target.host),
     engine,
     guides: moved(target.guides),
     shell: moved(target.shell),
@@ -358,6 +363,15 @@ const environmentRows = async (layout: Layout, env: Environment) => {
     return verdict(ran.exitCode === 0 && answerTo(ran.stdout, 2) !== undefined && !ranPreload, `${shown(ran)}, preload ran ${ranPreload}`);
   });
 
+  for (const [variable, planted] of [["BUN_BE_BUN", bunBeBun], ["BUN_OPTIONS", bunOptions]] as const) {
+    await row(name(`the native host removes ${variable} before the engine starts and refuses an argument that names no extension`), async () => {
+      preloaded();
+      const ran = await run([layout.host, "https://example.org/"], { env: planted, cwd: work, timeoutMs: 30_000 });
+      const ranPreload = preloaded();
+      return verdict(ran.exitCode === 1 && ran.stdout === "" && ran.stderr.includes("names no browser extension") && !ranPreload, `${shown(ran)}, preload ran ${ranPreload}`);
+    });
+  }
+
   const berlin = { ...env, TZ: "Europe/Berlin" };
   const icuData = { ...berlin, ICU_DATA: foreignIcuData() };
   const standIn = await besideStandInEngine(layout);
@@ -378,6 +392,11 @@ const environmentRows = async (layout: Layout, env: Environment) => {
     return verdict(ran.exitCode === 0 && seen?.icuData === null && seen.tz === berlin.TZ, shown(ran));
   });
 
+  await row(name("the native host removes ICU_DATA before the engine starts"), async () => {
+    const ran = await run([standIn.host], { env: icuData, cwd: work, timeoutMs: 30_000 });
+    return verdict(ran.exitCode === 0 && engineSaw(ran)?.icuData === null, shown(ran));
+  });
+
   await row(name("the engine behind the command reads the time zone of the device while ICU_DATA names a foreign folder"), async () => {
     const device = engineSaw(await run([standIn.command], { env: berlin, cwd: work, timeoutMs: 30_000 }))?.zone;
     const fallback = accountZone(undefined);
@@ -396,6 +415,56 @@ const environmentRows = async (layout: Layout, env: Environment) => {
     fs.symlinkSync(layout.command, link);
     const ran = await run([link, "status", "show", "--json"], { env, timeoutMs: 30_000 });
     return verdict(ran.exitCode === 0 && reports(layout, ran), shown(ran));
+  });
+};
+
+const extension = `chrome-extension://${"abcdefghijklmnop".repeat(2)}/`;
+
+const everyByte = Uint8Array.from({ length: 256 }, (_, value) => value);
+
+const mebibyte = 1024 * 1024;
+
+const listenerIn = async (env: Environment) => companionListener(process.platform === "darwin" ? socketIn(dataIn(env)) : await Effect.runPromise(endpoint));
+
+const hostRows = async (layout: Layout, env: Environment) => {
+  const name = (text: string) => `${layout.label}: ${text}`;
+  const cwd = unrelated("host");
+  await layout.stop();
+  await row(name("the native host starts no desktop app, waits for the engine, and passes every byte value and the largest message of each direction on"), async () => {
+    const child = Bun.spawn([layout.host, extension], { env, cwd, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    tracked(child.pid);
+    const notices = child.stderr.text();
+    await Bun.sleep(1_500);
+    const shells = await layout.shells();
+    const waited = child.exitCode === null;
+    const engine = await listenerIn(env);
+    try {
+      const link = await engine.next();
+      const [toEngine, toExtension] = [link.reader(), child.stdout.getReader()];
+      const sent = async (bytes: Uint8Array) => {
+        child.stdin.write(bytes);
+        await child.stdin.flush();
+      };
+      const kept = async (bytes: Uint8Array, send: (bytes: Uint8Array) => Promise<unknown>, reader: Reader, way: string) => {
+        const arriving = bytesOf(reader, bytes.length);
+        await within(send(bytes), 30_000, `The end of the message to the ${way}`);
+        return (await within(arriving, 30_000, `The message to the ${way}`)).equals(bytes);
+      };
+      const small = (await kept(everyByte, sent, toEngine, "engine")) && (await kept(everyByte, link.duplex.write, toExtension, "extension"));
+      const large = (await kept(Buffer.alloc(64 * mebibyte, everyByte), sent, toEngine, "engine")) && (await kept(Buffer.alloc(mebibyte, everyByte), link.duplex.write, toExtension, "extension"));
+      void child.stdin.end();
+      const exitCode = await within(child.exited, 5_000, "The end of the native host");
+      return verdict(shells === 0 && waited && link.origin === extension && small && large && exitCode === 0, `${shells} desktop apps, waited ${waited}, origin ${link.origin}, every byte value ${small}, largest messages ${large}, exit ${exitCode}, stderr ${JSON.stringify(await notices)}`);
+    } finally {
+      child.kill();
+      await engine.close();
+    }
+  });
+
+  await row(name("the engine closes the link of an extension that OwnMCP does not know, and the native host ends"), async () => {
+    const status = await run([layout.command, "status", "show", "--json"], { env, timeoutMs: 40_000 });
+    const ran = await run([layout.host, extension], { env, cwd, stdin: "", closesInputAfter: "an answer that never comes", timeoutMs: 20_000 });
+    return verdict(status.exitCode === 0 && ran.exitCode === 0 && ran.stdout === "" && ran.stderr === "", `status ${shown(status)}, host ${shown(ran)}`);
   });
 };
 
@@ -459,6 +528,7 @@ const allRows = async (layout: Layout, env: Environment, sessions: boolean) => {
   await entryRows(layout, env);
   await guideRows(layout, env);
   await environmentRows(layout, env);
+  await hostRows(layout, env);
   if (sessions) await sessionRows(layout, env);
   await unavailableRows(layout, env);
   await incompleteRow(layout);
