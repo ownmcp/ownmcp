@@ -1,7 +1,8 @@
 use crate::generated::{
     AccountInNeed, AccountsNeedParams, AccountsNeedResult, AssistantArrivedParams, AssistantArrivedResult, AutostartSetCause, AutostartSetCauseItem,
     AutostartSetCauseItemError, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowCauseItem, AutostartShowCauseItemError,
-    AutostartShowParams, AutostartShowResult, RegistryRefreshParams, RegistryRefreshResult, RegistryShowParams, RegistryShowResult, RegistryState,
+    AutostartShowParams, AutostartShowResult, FolderOpenParams, FolderOpenResult, FolderOpenResultResult, RegistryRefreshParams, RegistryRefreshResult,
+    RegistryShowParams, RegistryShowResult, RegistryState,
 };
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -27,9 +28,13 @@ pub trait Arrivals {
     fn arrived(&self, assistant: AssistantArrivedParams) -> bool;
 }
 
-pub trait Shell: Autostart + Registry + Needs + Arrivals {}
+pub trait Folders {
+    fn open_folder(&self, folder: String, answer: Box<dyn FnOnce(FolderOpenResultResult) + Send>);
+}
 
-impl<T: Autostart + Registry + Needs + Arrivals> Shell for T {}
+pub trait Shell: Autostart + Registry + Needs + Arrivals + Folders {}
+
+impl<T: Autostart + Registry + Needs + Arrivals + Folders> Shell for T {}
 
 struct Members<'a>(Vec<(String, &'a RawValue)>);
 
@@ -201,6 +206,21 @@ fn call(method: &str, params: Option<&RawValue>, shell: &dyn Shell) -> Result<Va
     }
 }
 
+fn open_folder(id: Value, params: Option<&RawValue>, shell: &dyn Shell, later: impl FnOnce(String) + Send + 'static) -> Option<String> {
+    match parse(params) {
+        Ok(FolderOpenParams { folder }) => {
+            let answer = move |result| {
+                if let Some(line) = reply(&id, Reply::Result(encoded(FolderOpenResult { result }))) {
+                    later(line);
+                }
+            };
+            shell.open_folder(folder, Box::new(answer));
+            None
+        }
+        Err(failure) => refuse(&id, failure),
+    }
+}
+
 fn line<T: Serialize>(value: &T) -> Option<String> {
     serde_json::to_string(value).ok()
 }
@@ -237,7 +257,7 @@ fn in_profile(frame: &Members) -> Option<String> {
     }
 }
 
-pub fn answer(input: &str, shell: &dyn Shell) -> Option<String> {
+pub fn answer(input: &str, shell: &dyn Shell, later: impl FnOnce(String) + Send + 'static) -> Option<String> {
     let Ok(raw) = serde_json::from_str::<&RawValue>(input) else {
         return refuse(&Value::Null, Failure::Parse);
     };
@@ -264,6 +284,9 @@ pub fn answer(input: &str, shell: &dyn Shell) -> Option<String> {
         Member::Once(params) => Some(params),
         Member::Repeated => return refuse(&id, Failure::InvalidParams),
     };
+    if method == "folder.open" {
+        return open_folder(id, params, shell, later);
+    }
     match call(&method, params, shell) {
         Ok(result) => reply(&id, Reply::Result(result)),
         Err(failure) => refuse(&id, failure),

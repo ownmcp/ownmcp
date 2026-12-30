@@ -35,6 +35,10 @@ const AssistantArrival = Schema.Struct({ assistant: Schema.String, link: Schema.
 
 export type AssistantArrival = typeof AssistantArrival.Type;
 
+const FolderOpened = Schema.Struct({ result: Schema.Literals(["opened", "unreachable", "failed"]) });
+
+export type FolderOpened = typeof FolderOpened.Type;
+
 export const control = RpcGroup.make(
   Rpc.make("autostart.show", { payload: NoParameters, success: Autostart, error: SettingRefused }).annotate(OpenRpc.Description, "Returns whether the desktop app starts at login."),
   Rpc.make("autostart.set", { payload: Autostart, success: Autostart, error: SettingRefused }).annotate(
@@ -53,5 +57,9 @@ export const control = RpcGroup.make(
   Rpc.make("assistant.arrived", { payload: AssistantArrival, success: Schema.Struct({ taken: Schema.Boolean }) }).annotate(
     OpenRpc.Description,
     "Reports the first sign-in of an assistant once, with its identifier, the link to its page and the words to show, and returns whether the shell passed the words on to the notifications of the system.",
+  ),
+  Rpc.make("folder.open", { payload: Schema.Struct({ folder: Schema.String }), success: FolderOpened }).annotate(
+    OpenRpc.Description,
+    "Shows the folder at an absolute path in the file manager of the system, and returns opened, unreachable when no folder is at the path or it cannot be read, or failed when the path is a file, the system treats the folder as a program or a package, or the system did not open it in time.",
   ),
 ).annotateRpcs(Rpc.ParseOptions, { onExcessProperty: "error" });
