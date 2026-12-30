@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { Clock, Effect, Schema } from "effect";
-import type { SqlClient } from "effect/sql";
+import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { fenceOf, scopeFenceOf } from "../core/mirror-answers.ts";
 import { budgetOf, withJournal, writeOf } from "../core/test/journal-store.ts";
-import { Attribution, type Candidate, type Mirror, mirrorMigrations } from "./mirror.ts";
-import { type AccountSearch, type Hit, limits, type SearchPage, type SearchRequest, search, snippetOf, validQuery } from "./search.ts";
+import { Attribution, type Candidate, type FenceCheck, makeMirror, type Mirror, mirrorMigrations, type MirrorOptions, type Verdict } from "./mirror.ts";
+import { type AccountSearch, type Hit, type Interval, limits, type Progress, type SearchPage, type SearchRequest, search, snippetOf, validQuery } from "./search.ts";
 import corpus from "./test/search-corpus.json";
-import { beforeFirstBody, cache, ledger, mirrorAt, observation, runMirror, ticking, unicode, wall } from "./test/mirror-support.ts";
+import { beforeFirstBody, cache, ledger, mirrorAt, nameOf, observation, runMirror, ticking, unicode, wall } from "./test/mirror-support.ts";
 import { Unicode } from "./unicode.ts";
 import { scratch } from "./test/support.ts";
 
@@ -638,4 +638,820 @@ describe("searchable coverage across resumed pages", () => {
       expect(outcome).toEqual({ error: "InputInvalid" });
     });
   });
+});
+
+const clock = (hour: number, minute: number) => (hour * 60 + minute) * 60_000;
+
+const proven = (mirror: Mirror, start: number, end: number, entity = "granted") => mirror.verified({ scope: "granted", entity, start, end, fenceEpoch: 0, kind: "searchable", members: [] });
+
+const named = (directory: string, name: string, bodies: Readonly<Record<string, string>>, options: MirrorOptions = {}) =>
+  Effect.gen(function* () {
+    const { mirror, sql } = yield* mirrorAt(path.join(directory, `${name}.db`), "fresh", mirrorMigrations, options);
+    for (const [id, body] of Object.entries(bodies)) yield* mirror.put(observation(id, body));
+    return { mirror, sql, asked: { account: name, scopes: ["granted"], mirror } satisfies AccountSearch };
+  });
+
+const Token = Schema.Struct({ uncertain: Schema.Boolean, positions: Schema.Array(Schema.Struct({ account: Schema.String })) });
+const decodeToken = Schema.decodeUnknownSync(Schema.fromJsonString(Token));
+const tokenOf = (page: SearchPage) => Buffer.from(page.cursor ?? "", "base64url").toString("utf8");
+const cursorAccounts = (page: SearchPage) => (page.cursor === null ? null : decodeToken(tokenOf(page)).positions.map((position) => position.account));
+
+const seen = (page: SearchPage) => ({ hits: page.hits.map(({ id }) => id), progress: page.progress.map((entry) => `${entry.account} ${entry.state}`), negative: page.negative });
+
+const refused = (request: SearchRequest) =>
+  Effect.match(search(request), { onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag), onSuccess: () => "answered" });
+
+const after = (page: SearchPage) => ({ cursor: page.cursor ?? "" });
+
+describe("the age of a proof", () => {
+  const hour = { start: clock(9, 0), end: clock(10, 0) };
+  const since = { ...hour, verifiedSince: clock(10, 3) };
+
+  test("an hour proven at 10:01 in two accounts gives no negative at 10:04 against the bound 10:03, and proven again at 10:03 it does", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const all = [yield* named(directory, "a", { a1: "quiet" }), yield* named(directory, "b", { b1: "quiet" })];
+          const accounts = all.map(({ asked }) => asked);
+          const negatives = Effect.forEach([hour, since], (interval) => Effect.map(search({ query: "absent", interval, accounts }), ({ negative }) => negative));
+          const verified = (at: number) => Effect.andThen(TestClock.setTime(at), Effect.forEach(all, ({ mirror }) => proven(mirror, hour.start, hour.end)));
+          yield* verified(clock(10, 1));
+          yield* TestClock.setTime(clock(10, 4));
+          const early = yield* negatives;
+          yield* verified(clock(10, 3));
+          yield* TestClock.setTime(clock(10, 4));
+          return { early, renewed: yield* negatives };
+        }),
+      );
+      expect(outcome).toEqual({ early: [true, false], renewed: [true, true] });
+    });
+  });
+
+  for (const [label, first, second, negative] of [
+    ["the first proven too early", clock(10, 1), clock(10, 3), false],
+    ["the second proven too early", clock(10, 3), clock(10, 1), false],
+    ["both proven in time", clock(10, 3), clock(10, 3), true],
+  ] as const) {
+    test(`two ranges that only together cover the hour, ${label}, give ${negative ? "a" : "no"} negative`, async () => {
+      await scratch(async (directory) => {
+        const page = await runMirror(
+          Effect.gen(function* () {
+            const { mirror, asked } = yield* named(directory, "a", { a1: "quiet" });
+            yield* TestClock.setTime(first);
+            yield* proven(mirror, clock(9, 0), clock(9, 30));
+            yield* TestClock.setTime(second);
+            yield* proven(mirror, clock(9, 30), clock(10, 0));
+            return yield* search({ query: "absent", interval: since, accounts: [asked] });
+          }),
+        );
+        expect(page.negative).toBe(negative);
+      });
+    });
+  }
+
+  for (const [label, lost, negative] of [
+    ["is withdrawn and leaves an older one", true, false],
+    ["stays", false, true],
+  ] as const) {
+    test(`a fresh proof that ${label} between the first and the last page gives ${negative ? "a" : "no"} negative`, async () => {
+      await scratch(async (directory) => {
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            let withdrawn = false;
+            const check: FenceCheck = (rows) => Effect.sync(() => rows.map((one): Verdict => (withdrawn && "scope" in one && one.entity === "fresh" ? "stale" : "eligible")));
+            const { mirror, asked } = yield* named(directory, "a", { a1: "aa", a2: "bb" }, { fence: { account: "a", check } });
+            yield* TestClock.setTime(clock(10, 1));
+            yield* proven(mirror, hour.start, hour.end, "old");
+            yield* TestClock.setTime(clock(10, 3));
+            yield* proven(mirror, hour.start, hour.end, "fresh");
+            const request: SearchRequest = { query: "Zq", interval: since, accounts: [asked] };
+            const first = yield* search({ ...request, rows: 1 });
+            withdrawn = lost;
+            const last = yield* search({ ...request, ...after(first) });
+            return { first: first.progress.map(({ state }) => state), exhausted: last.exhausted, negative: last.negative };
+          }),
+        );
+        expect(outcome).toEqual({ first: ["partial"], exhausted: true, negative });
+      });
+    });
+  }
+
+  test("a proof that becomes fresh only after the first page gives no negative on the last page, and a new search does", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", { a1: "aa", a2: "bb" });
+          yield* TestClock.setTime(clock(10, 1));
+          yield* proven(mirror, hour.start, hour.end);
+          const request: SearchRequest = { query: "Zq", interval: since, accounts: [asked] };
+          const first = yield* search({ ...request, rows: 1 });
+          yield* TestClock.setTime(clock(10, 3));
+          yield* proven(mirror, hour.start, hour.end);
+          return { last: (yield* search({ ...request, ...after(first) })).negative, fresh: (yield* search(request)).negative };
+        }),
+      );
+      expect(outcome).toEqual({ last: false, fresh: true });
+    });
+  });
+
+  test("a hit read before the bound of the proof appears with its time", async () => {
+    await scratch(async (directory) => {
+      const page = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", {});
+          yield* mirror.put(observation("a1", "cedar", { readAt: clock(9, 42) }));
+          return yield* search({ query: "cedar", interval: since, accounts: [asked] });
+        }),
+      );
+      expect({ hits: page.hits.map(({ id, readAt }) => ({ id, readAt })), negative: page.negative }).toEqual({ hits: [{ id: "a1", readAt: clock(9, 42) }], negative: false });
+    });
+  });
+
+  test("an interval with a member that expires is not proven, so the search gives no negative before or after its expiry", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", { a1: "quiet" });
+          yield* mirror.put(observation("a2", "cedar", { retention: cache(1_000) }));
+          const range = { scope: "granted", entity: "message", start: 0, end: 100, fenceEpoch: 0, kind: "searchable" } as const;
+          const ask = (query: string) => Effect.map(search({ query, interval: { start: 0, end: 100 }, accounts: [asked] }), seen);
+          const verified = yield* mirror.verified({ ...range, members: ["a1", "a2"] });
+          const before = [yield* ask("cedar"), yield* ask("absent")];
+          yield* TestClock.setTime(5_000);
+          const expired = [yield* ask("cedar"), yield* ask("absent")];
+          return { verified, before, expired, lasting: yield* mirror.verified({ ...range, members: ["a1"] }) };
+        }),
+      );
+      const page = (hits: ReadonlyArray<string>) => ({ hits: [...hits], progress: ["a complete"], negative: false });
+      expect(outcome).toEqual({ verified: false, before: [page(["a2"]), page([])], expired: [page([]), page([])], lasting: true });
+    });
+  });
+
+  test("a cursor continued with another age of the proof gets InputInvalid", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { asked } = yield* named(directory, "a", { a1: "aa", a2: "bb" });
+          const next = (from: Interval, to: Interval) =>
+            Effect.gen(function* () {
+              const first = yield* search({ query: "Zq", interval: from, accounts: [asked], rows: 1 });
+              return yield* refused({ query: "Zq", interval: to, accounts: [asked], ...after(first) });
+            });
+          return [yield* next(since, since), yield* next(since, { ...since, verifiedSince: clock(10, 2) }), yield* next(since, hour), yield* next(hour, since)];
+        }),
+      );
+      expect(outcome).toEqual(["answered", ["/cursor"], ["/cursor"], ["/cursor"]]);
+    });
+  });
+});
+
+describe("a search whose account list gets shorter", () => {
+  const interval = { start: 0, end: 100 };
+  const accented = "cedar handoff\u0301";
+
+  test("after the first page the other account goes on without a trace of the one that dropped out", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar one", a2: "cedar two" });
+          const b = yield* named(directory, "b", { b1: "cedar one", b2: "cedar two" });
+          const request = { query: "cedar", rows: 1 };
+          const first = yield* search({ ...request, accounts: [a.asked, b.asked] });
+          const second = yield* search({ ...request, accounts: [a.asked], ...after(first) });
+          const last = yield* search({ ...request, accounts: [a.asked], ...after(second) });
+          return [first, second, last].map((page) => ({ ...seen(page), skipped: page.skipped, cursor: cursorAccounts(page), exhausted: page.exhausted }));
+        }),
+      );
+      expect(outcome).toEqual([
+        { hits: ["a1"], progress: ["a partial", "b unchecked"], negative: false, skipped: [], cursor: ["a", "b"], exhausted: false },
+        { hits: ["a2"], progress: ["a partial"], negative: false, skipped: [], cursor: ["a"], exhausted: false },
+        { hits: [], progress: ["a complete"], negative: false, skipped: [], cursor: null, exhausted: true },
+      ]);
+    });
+  });
+
+  for (const [label, kept, before, rest] of [
+    ["the first of three", ["b", "c"], ["a1", "a2", "b1"], ["b2", "c1", "c2"]],
+    ["the middle one of three", ["a", "c"], ["a1", "a2", "b1"], ["c1", "c2"]],
+  ] as const) {
+    test(`when ${label} drops out, the others go on at their own place`, async () => {
+      await scratch(async (directory) => {
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            const all = yield* Effect.forEach(["a", "b", "c"], (name) => named(directory, name, { [`${name}1`]: "cedar one", [`${name}2`]: "cedar two" }));
+            const accounts = all.map(({ asked }) => asked);
+            const request = { query: "cedar", rows: 1 };
+            const first = yield* search({ ...request, accounts });
+            const second = yield* search({ ...request, accounts, ...after(first) });
+            const third = yield* search({ ...request, accounts, ...after(second) });
+            const rest = yield* search({ query: "cedar", accounts: accounts.filter(({ account }) => kept.some((name) => name === account)), ...after(third) });
+            return { before: [first, second, third].flatMap((page) => seen(page).hits), rest: seen(rest) };
+          }),
+        );
+        expect(outcome).toEqual({ before: [...before], rest: { hits: [...rest], progress: kept.map((name) => `${name} complete`), negative: false } });
+      });
+    });
+  }
+
+  test("an account that drops out behind an empty page leaves every later page without a negative, although a search of the other alone gets one", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: accented, a2: accented });
+          const b = yield* named(directory, "b", { b1: "cedar handoff" });
+          for (const { mirror } of [a, b]) yield* proven(mirror, interval.start, interval.end);
+          const request = { query: "cedar handoff", interval, rows: 1 };
+          const first = yield* search({ ...request, accounts: [a.asked, b.asked] });
+          const second = yield* search({ ...request, accounts: [a.asked], ...after(first) });
+          const last = yield* search({ ...request, accounts: [a.asked], ...after(second) });
+          return { pages: [first, second, last].map(seen), alone: (yield* search({ query: "cedar handoff", interval, accounts: [a.asked] })).negative };
+        }),
+      );
+      expect(outcome).toEqual({
+        pages: [
+          { hits: [], progress: ["a partial", "b unchecked"], negative: false },
+          { hits: [], progress: ["a partial"], negative: false },
+          { hits: [], progress: ["a complete"], negative: false },
+        ],
+        alone: true,
+      });
+    });
+  });
+
+  test("an added account, another order, other scopes and an account that comes back get InputInvalid", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const [a, b, c] = [yield* named(directory, "a", { a1: "cedar", a2: "cedar", a3: "cedar" }), yield* named(directory, "b", { b1: "cedar" }), yield* named(directory, "c", { c1: "cedar" })];
+          const request = { query: "cedar", rows: 1 };
+          const first = yield* search({ ...request, accounts: [a.asked, b.asked] });
+          const narrowed = yield* search({ ...request, accounts: [a.asked], ...after(first) });
+          const next = (page: SearchPage, ...accounts: ReadonlyArray<AccountSearch>) => refused({ ...request, accounts, ...after(page) });
+          return {
+            added: yield* next(first, a.asked, b.asked, c.asked),
+            another: yield* next(first, a.asked, c.asked),
+            order: yield* next(first, b.asked, a.asked),
+            scopes: yield* next(first, { ...a.asked, scopes: ["granted", "other"] }, b.asked),
+            narrowedScopes: yield* next(first, { ...a.asked, scopes: ["granted", "other"] }),
+            back: yield* next(narrowed, a.asked, b.asked),
+            same: yield* next(first, a.asked, b.asked),
+          };
+        }),
+      );
+      expect(outcome).toEqual({ added: ["/cursor"], another: ["/cursor"], order: ["/cursor"], scopes: ["/cursor"], narrowedScopes: ["/cursor"], back: ["/cursor"], same: "answered" });
+    });
+  });
+});
+
+const answerOf = (request: SearchRequest) =>
+  Effect.match(search(request), {
+    onFailure: (error) => ({ error: error._tag }),
+    onSuccess: ({ hits, progress, negative }) => ({ hits: hits.map(({ id }) => id), progress, negative }),
+  });
+
+describe("an account whose index cannot answer", () => {
+  const interval = { start: 0, end: 100 };
+  const failed = { state: "unavailable", reason: "GenerationFailed" } as const;
+  const turned = (sql: SqlClient.SqlClient, state: "validated" | "building" | "failed") => sql`UPDATE search_generation SET state = ${state}`;
+
+  test("a failed index of one account leaves the hits of the other, is named with its reason and allows no negative", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar" });
+          const b = yield* named(directory, "b", { b1: "cedar" });
+          for (const { mirror } of [a, b]) yield* proven(mirror, interval.start, interval.end);
+          const accounts = [a.asked, b.asked];
+          const answers = Effect.forEach(["cedar", "absent"], (query) => answerOf({ query, interval, accounts }));
+          const ready = yield* answers;
+          yield* turned(b.sql, "failed");
+          return { ready, failed: yield* answers };
+        }),
+      );
+      const complete: Progress = { account: "a", state: "complete" };
+      expect(outcome).toEqual({
+        ready: [
+          { hits: ["a1", "b1"], progress: [complete, { account: "b", state: "complete" }], negative: false },
+          { hits: [], progress: [complete, { account: "b", state: "complete" }], negative: true },
+        ],
+        failed: [
+          { hits: ["a1"], progress: [complete, { account: "b", ...failed }], negative: false },
+          { hits: [], progress: [complete, { account: "b", ...failed }], negative: false },
+        ],
+      });
+    });
+  });
+
+  test("an account that rebuilds on the first page and is ready on the second gives its hits from the beginning", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar", a2: "cedar" });
+          const b = yield* named(directory, "b", { b1: "cedar", b2: "cedar" });
+          const request = { query: "cedar", accounts: [a.asked, b.asked] };
+          yield* turned(b.sql, "building");
+          const first = yield* search({ ...request, rows: 1 });
+          yield* b.mirror.reindexed("b");
+          return { first: { hits: seen(first).hits, progress: first.progress }, slot: (yield* b.mirror.active).slot, second: yield* answerOf({ ...request, ...after(first) }) };
+        }),
+      );
+      expect(outcome).toEqual({
+        first: {
+          hits: ["a1"],
+          progress: [
+            { account: "a", state: "partial" },
+            { account: "b", state: "unavailable", reason: "Rebuilding" },
+          ],
+        },
+        slot: "b",
+        second: {
+          hits: ["a2", "b1", "b2"],
+          progress: [
+            { account: "a", state: "complete" },
+            { account: "b", state: "complete" },
+          ],
+          negative: false,
+        },
+      });
+    });
+  });
+
+  const comebacks: ReadonlyArray<readonly [string, "a" | "b", Effect.Success<ReturnType<typeof answerOf>>]> = [
+    ["in the same slot goes on after its last row", "a", { hits: ["b2", "c2"], progress: [{ account: "b", state: "complete" }, { account: "c", state: "complete" }], negative: false }],
+    ["in another slot ends the search", "b", { error: "CursorExpired" }],
+  ];
+  for (const [label, slot, third] of comebacks) {
+    test(`an account that gave a page, fails on the next and is ready again ${label}`, async () => {
+      await scratch(async (directory) => {
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            const b = yield* named(directory, "b", { b1: "cedar", b2: "cedar" });
+            const c = yield* named(directory, "c", { c1: "cedar", c2: "cedar" });
+            const request = { query: "cedar", accounts: [b.asked, c.asked] };
+            const first = yield* search({ ...request, rows: 1 });
+            yield* turned(b.sql, "failed");
+            const second = yield* search({ ...request, rows: 1, ...after(first) });
+            yield* b.mirror.reindexed(slot);
+            return { first: seen(first).hits, second: { hits: seen(second).hits, progress: second.progress }, third: yield* answerOf({ ...request, ...after(second) }) };
+          }),
+        );
+        expect(outcome).toEqual({
+          first: ["b1"],
+          second: {
+            hits: ["c1"],
+            progress: [
+              { account: "b", ...failed },
+              { account: "c", state: "partial" },
+            ],
+          },
+          third,
+        });
+      });
+    });
+  }
+
+  for (const [label, bodies, early, negative] of [
+    ["had given nothing", { b1: "aa", b2: "bb" }, true, true],
+    ["had given a part", { b1: "aa", b2: "bb" }, false, false],
+    ["had been read to its end", {}, false, false],
+  ] as const) {
+    test(`a search without a hit gets ${negative ? "a" : "no"} negative after an account that ${label} failed and came back`, async () => {
+      await scratch(async (directory) => {
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            const b = yield* named(directory, "b", bodies);
+            const c = yield* named(directory, "c", { c1: "cc", c2: "dd", c3: "ee" });
+            for (const { mirror } of [b, c]) yield* proven(mirror, interval.start, interval.end);
+            const request = { query: "Zq", interval, accounts: [b.asked, c.asked] };
+            if (early) yield* turned(b.sql, "failed");
+            const first = yield* search({ ...request, rows: 1 });
+            yield* turned(b.sql, "failed");
+            const second = yield* search({ ...request, rows: 1, ...after(first) });
+            yield* turned(b.sql, "validated");
+            const last = yield* search({ ...request, ...after(second) });
+            return { ended: [first, second, last].map(({ exhausted }) => exhausted), last: seen(last) };
+          }),
+        );
+        expect(outcome).toEqual({ ended: [false, false, true], last: { hits: [], progress: ["b complete", "c complete"], negative } });
+      });
+    });
+  }
+
+  test("an account that fails before its first row was read gives no negative, although the other is complete and both are proven", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar handoff\u0301" });
+          const b = yield* named(directory, "b", { b1: "cedar handoff" });
+          for (const { mirror } of [a, b]) yield* proven(mirror, interval.start, interval.end);
+          const request = { query: "cedar handoff", interval, bytes: 20, accounts: [a.asked, b.asked] };
+          const first = yield* search(request);
+          yield* turned(b.sql, "failed");
+          const last = yield* search({ ...request, ...after(first) });
+          return { first: seen(first), last: seen(last), exhausted: last.exhausted };
+        }),
+      );
+      expect(outcome).toEqual({
+        first: { hits: [], progress: ["a complete", "b partial"], negative: false },
+        last: { hits: [], progress: ["a complete", "b unavailable"], negative: false },
+        exhausted: true,
+      });
+    });
+  });
+
+  test("an account that answers only from the second page on ends the search once its index is rebuilt in the other slot", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const accented = "cedar handoff\u0301";
+          const a = yield* named(directory, "a", { a1: "cedar handoff" });
+          const b = yield* named(directory, "b", { b1: accented, b2: accented, b3: accented });
+          for (const { mirror } of [a, b]) yield* proven(mirror, interval.start, interval.end);
+          yield* a.sql`INSERT INTO search_a (search_a, rowid, text) SELECT 'delete', entry, text FROM search_text_a`;
+          const request = { query: "cedar handoff", interval, accounts: [a.asked, b.asked] };
+          yield* turned(a.sql, "failed");
+          const first = yield* search({ ...request, rows: 1 });
+          yield* turned(a.sql, "validated");
+          const second = yield* search({ ...request, rows: 1, ...after(first) });
+          const checked = yield* a.mirror.checked;
+          const rebuilt = yield* a.mirror.reindexed("b");
+          return { pages: [seen(first), seen(second)], checked, rebuilt, last: yield* answerOf({ ...request, ...after(second) }), fresh: seen(yield* search(request)).hits };
+        }),
+      );
+      expect(outcome).toEqual({
+        pages: [
+          { hits: [], progress: ["a unavailable", "b partial"], negative: false },
+          { hits: [], progress: ["a complete", "b partial"], negative: false },
+        ],
+        checked: false,
+        rebuilt: true,
+        last: { error: "CursorExpired" },
+        fresh: ["a1"],
+      });
+    });
+  });
+
+  test("with every account unavailable the page is empty and at its end, names all of them and gives no negative", async () => {
+    await scratch(async (directory) => {
+      const page = await runMirror(
+        Effect.gen(function* () {
+          const all = [yield* named(directory, "a", { a1: "cedar" }), yield* named(directory, "b", { b1: "cedar" })];
+          for (const { mirror, sql } of all) {
+            yield* proven(mirror, interval.start, interval.end);
+            yield* turned(sql, "failed");
+          }
+          return yield* search({ query: "absent", interval, accounts: all.map(({ asked }) => asked) });
+        }),
+      );
+      expect(page).toEqual({
+        hits: [],
+        skipped: [],
+        progress: [
+          { account: "a", state: "unavailable", reason: "GenerationFailed" },
+          { account: "b", state: "unavailable", reason: "GenerationFailed" },
+        ],
+        cursor: null,
+        exhausted: true,
+        negative: false,
+      });
+    });
+  });
+
+  test("a database error of one account still ends the search", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar" });
+          const b = yield* named(directory, "b", { b1: "cedar" });
+          yield* b.sql`DROP TABLE search_generation`;
+          return yield* answerOf({ query: "cedar", accounts: [a.asked, b.asked] });
+        }),
+      );
+      expect(outcome).toEqual({ error: "SqlError" });
+    });
+  });
+
+  for (const [held, label, smallest] of [
+    [4, "the last page without a cursor", { fits: true, hits: 4, more: false }],
+    [20, "a page with one hit and a cursor", { fits: true, hits: 1, more: true }],
+  ] as const) {
+    test(`with six of seven accounts unavailable and ${held} hits in the seventh, the smallest response limit that works gives ${label}, and every larger one gives a page within the limit`, async () => {
+      await scratch(async (directory) => {
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            const a = yield* named(directory, "a", Object.fromEntries(Array.from({ length: held }, (_, index) => [`a${index}`, "cedar"])));
+            const others = yield* Effect.forEach(["b", "c", "d", "e", "f", "g"], (name) => named(directory, name, { [`${name}1`]: "cedar" }));
+            for (const { sql } of others) yield* turned(sql, "failed");
+            const accounts = [a, ...others].map(({ asked }) => asked);
+            return yield* Effect.forEach(
+              Array.from({ length: 400 }, (_, index) => 500 + index * 10),
+              (responseBytes) =>
+                Effect.match(search({ query: "cedar", responseBytes, accounts }), {
+                  onFailure: (error) => error._tag,
+                  onSuccess: (page) => ({ fits: Buffer.byteLength(JSON.stringify(page), "utf8") <= responseBytes, hits: page.hits.length, more: page.cursor !== null }),
+                }),
+            );
+          }),
+        );
+        const first = outcome.findIndex((one) => typeof one !== "string");
+        expect(new Set(outcome.slice(0, first))).toEqual(new Set(["ResultTooLarge"]));
+        expect(outcome[first]).toEqual(smallest);
+        expect(outcome.slice(first).filter((one) => typeof one === "string" || !one.fits)).toEqual([]);
+      });
+    });
+  }
+});
+
+describe("open and closed kinds of entity", () => {
+  const interval = { start: 0, end: 100 };
+  const person = { kind: "person" };
+  const closed = { kinds: ["person"], notSearched: ["message"] };
+
+  test("an account with an open and a closed kind gives the hits of the open one, names the closed one at that account alone and allows no negative", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar" });
+          yield* a.mirror.put(observation("a2", "cedar", person));
+          const b = yield* named(directory, "b", { b1: "cedar" });
+          const answer = (query: string, first: AccountSearch) =>
+            Effect.map(search({ query, accounts: [first, b.asked] }), ({ hits, skipped, progress, negative }) => ({ hits: hits.map(({ account, kind, id }) => `${account} ${kind} ${id}`), skipped, progress, negative }));
+          return {
+            closed: yield* Effect.forEach(["cedar", "ce"], (query) => answer(query, { ...a.asked, ...closed })),
+            open: yield* Effect.forEach(["cedar", "ce"], (query) => answer(query, a.asked)),
+          };
+        }),
+      );
+      const partly = (): (typeof outcome.closed)[number] => ({ hits: ["a person a2", "b message b1"], skipped: [], progress: [{ account: "a", state: "complete", notSearched: ["message"] }, { account: "b", state: "complete" }], negative: false });
+      const whole = (): (typeof outcome.open)[number] => ({ hits: ["a message a1", "a person a2", "b message b1"], skipped: [], progress: [{ account: "a", state: "complete" }, { account: "b", state: "complete" }], negative: false });
+      expect(outcome).toEqual({ closed: [partly(), partly()], open: [whole(), whole()] });
+    });
+  });
+
+  test("a closed kind that holds the only match, holds none or has no row at all gives the same page without a negative", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const stores = [yield* named(directory, "match", { a1: "cedar" }), yield* named(directory, "other", { a1: "quiet" }), yield* named(directory, "none", {})];
+          return yield* Effect.forEach(stores, ({ mirror }) =>
+            Effect.gen(function* () {
+              yield* mirror.put(observation("a2", "quiet", person));
+              for (const entity of ["message", "person"]) yield* proven(mirror, interval.start, interval.end, entity);
+              const asked = account(mirror);
+              return { closed: yield* search({ query: "cedar", interval, accounts: [{ ...asked, ...closed }] }), open: (yield* search({ query: "cedar", interval, accounts: [asked] })).negative };
+            }),
+          );
+        }),
+      );
+      const page = (): SearchPage => ({ hits: [], skipped: [], progress: [{ account: "a", state: "complete", notSearched: ["message"] }], cursor: null, exhausted: true, negative: false });
+      expect(outcome).toEqual([
+        { closed: page(), open: false },
+        { closed: page(), open: true },
+        { closed: page(), open: true },
+      ]);
+    });
+  });
+
+  test("the closed kinds come back in the order and the form in which the caller named them", async () => {
+    await scratch(async (directory) => {
+      const page = await runMirror(Effect.flatMap(named(directory, "a", {}), ({ asked }) => search({ query: "cedar", accounts: [{ ...asked, kinds: ["person"], notSearched: ["message", "file", "message"] }] })));
+      expect(page.progress).toEqual([{ account: "a", state: "complete", notSearched: ["message", "file", "message"] }]);
+    });
+  });
+
+  test("a kind that stands in neither list gives no hit, no skipped entry and no doubt, and the page does not name it", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const judged: string[] = [];
+          const check: FenceCheck = (rows) =>
+            Effect.sync(() => {
+              judged.push(...rows.map(nameOf));
+              return rows.map((): Verdict => "held");
+            });
+          const { mirror, asked } = yield* named(directory, "a", {}, { fence: { account: "a", check } });
+          const dropped = { kind: "reaction" };
+          yield* mirror.put(observation("r1", "cedar", dropped));
+          yield* mirror.put(observation("r2", `cedar ${"x".repeat(200)}`, dropped));
+          yield* mirror.put(observation("r3", "cedar", { ...dropped, retention: cache(1_000), fenceEpoch: 0 }));
+          yield* mirror.put(observation("p1", "cedar", person));
+          yield* mirror.put(observation("p2", "cedar", person));
+          return yield* Effect.forEach(["cedar", "ce"], (query) =>
+            Effect.gen(function* () {
+              const page = yield* search({ query, rows: 1, bytes: 100, accounts: [{ ...asked, ...closed }] });
+              return { hits: seen(page).hits, skipped: page.skipped, progress: page.progress, uncertain: decodeToken(tokenOf(page)).uncertain, named: JSON.stringify(page).includes("reaction"), judged: judged.splice(0) };
+            }),
+          );
+        }),
+      );
+      const expected = (): (typeof outcome)[number] => ({ hits: ["p1"], skipped: [], progress: [{ account: "a", state: "partial", notSearched: ["message"] }], uncertain: false, named: false, judged: [] });
+      expect(outcome).toEqual([expected(), expected()]);
+    });
+  });
+
+  test("200 rows of other kinds before one row of an open kind take no place on a page of one row", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`m${index}`, "cedar"])));
+          yield* mirror.put(observation("p1", "cedar", person));
+          return yield* Effect.forEach(["cedar", "ce"], (query) => Effect.map(search({ query, rows: 1, accounts: [{ ...asked, ...closed }] }), (page) => seen(page).hits)).pipe(Effect.provideService(Clock.Clock, ticking(100)));
+        }),
+      );
+      expect(outcome).toEqual([["p1"], ["p1"]]);
+    });
+  });
+
+  for (const [label, query] of [
+    ["one or two characters", "ce"],
+    ["three characters or more", "cedar"],
+  ] as const) {
+    test(`a search for ${label} in named kinds reads its rows in the order of a search without them and sorts nothing`, async () => {
+      await scratch(async (directory) => {
+        const [open, named] = await runMirror(
+          Effect.gen(function* () {
+            const { sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+            const sent: Array<{ readonly statement: string; readonly params: ReadonlyArray<unknown> | undefined }> = [];
+            const recorded = new Proxy(sql, {
+              get: (target, key): unknown =>
+                key === "unsafe"
+                  ? (statement: string, params?: ReadonlyArray<unknown>) => {
+                      sent.push({ statement, params });
+                      return target.unsafe(statement, params);
+                    }
+                  : Reflect.get(target, key),
+            });
+            const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, recorded));
+            const planOf = (asked: AccountSearch) =>
+              Effect.gen(function* () {
+                sent.length = 0;
+                yield* search({ query, accounts: [asked] });
+                const reads = sent.filter(({ statement }) => statement.includes("ORDER BY"));
+                const plans = yield* Effect.forEach(reads, ({ statement, params }) => sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${statement}`, params));
+                return plans.map((plan) => plan.map(({ detail }) => detail).filter((detail) => /^(?:SEARCH|SCAN) (?:e|search_a)\b|TEMP B-TREE/u.test(detail)));
+              });
+            return [yield* planOf(account(mirror)), yield* planOf({ ...account(mirror), kinds: ["message", "person"] })];
+          }),
+        );
+        expect(open.map((plan) => plan.length > 0)).toEqual([true]);
+        expect(named).toEqual(open);
+        expect(named.flat().filter((detail) => detail.includes("TEMP B-TREE"))).toEqual([]);
+      });
+    });
+  }
+
+  test("over a proven interval an empty list of open kinds gives no hit and no negative, and one open kind without a match gives a negative", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", { a1: "cedar" });
+          yield* proven(mirror, interval.start, interval.end, "person");
+          const answer = (query: string, kinds: ReadonlyArray<string>) => Effect.map(search({ query, interval, accounts: [{ ...asked, kinds }] }), seen);
+          return { nothing: [yield* answer("cedar", []), yield* answer("absent", [])], one: yield* answer("cedar", ["person"]) };
+        }),
+      );
+      const page = (negative: boolean) => ({ hits: [], progress: ["a complete"], negative });
+      expect(outcome).toEqual({ nothing: [page(false), page(false)], one: page(true) });
+    });
+  });
+
+  test("a proof of one kind gives no negative for another kind of the same scope, and one of several open kinds is enough", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", {});
+          yield* mirror.put(observation("p1", "quiet", person));
+          yield* proven(mirror, interval.start, interval.end, "person");
+          const negative = (lists: { readonly kinds?: ReadonlyArray<string> }) => Effect.map(search({ query: "cedar", interval, accounts: [{ ...asked, ...(lists.kinds === undefined ? {} : { kinds: lists.kinds }) }] }), (page) => page.negative);
+          return { person: yield* negative({ kinds: ["person"] }), message: yield* negative({ kinds: ["message"] }), both: yield* negative({ kinds: ["message", "person"] }), all: yield* negative({}) };
+        }),
+      );
+      expect(outcome).toEqual({ person: true, message: false, both: true, all: true });
+    });
+  });
+
+  test("a proof of an open kind that is gone at the last page gives no negative, although another kind is still proven", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          let withdrawn = false;
+          const check: FenceCheck = (rows) => Effect.sync(() => rows.map((one): Verdict => (withdrawn && "scope" in one && one.entity === "person" ? "stale" : "eligible")));
+          const { mirror, asked } = yield* named(directory, "a", {}, { fence: { account: "a", check } });
+          for (const id of ["p1", "p2"]) yield* mirror.put(observation(id, "quiet", person));
+          for (const entity of ["message", "person"]) yield* proven(mirror, interval.start, interval.end, entity);
+          const request: SearchRequest = { query: "ce", interval, accounts: [{ ...asked, kinds: ["person"] }] };
+          const first = yield* search({ ...request, rows: 1 });
+          const kept = yield* search({ ...request, ...after(first) });
+          withdrawn = true;
+          return { first: seen(first), kept: kept.negative, gone: (yield* search({ ...request, ...after(first) })).negative };
+        }),
+      );
+      expect(outcome).toEqual({ first: { hits: [], progress: ["a partial"], negative: false }, kept: true, gone: false });
+    });
+  });
+
+  test("a proof of another kind on the first page gives no negative, although the open kind is proven by the last page", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", {});
+          for (const id of ["p1", "p2"]) yield* mirror.put(observation(id, "quiet", person));
+          yield* proven(mirror, interval.start, interval.end, "message");
+          const request: SearchRequest = { query: "ce", interval, accounts: [{ ...asked, kinds: ["person"] }] };
+          const first = yield* search({ ...request, rows: 1 });
+          yield* proven(mirror, interval.start, interval.end, "person");
+          return { last: (yield* search({ ...request, ...after(first) })).negative, fresh: (yield* search(request)).negative };
+        }),
+      );
+      expect(outcome).toEqual({ last: false, fresh: true });
+    });
+  });
+
+  test("a cursor continued with other open or other closed kinds gets InputInvalid, and the same lists in another order go on", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", {});
+          for (const id of ["p1", "p2"]) yield* mirror.put(observation(id, "cedar", person));
+          const both: AccountSearch = { ...asked, kinds: ["person", "note"], notSearched: ["message", "file"] };
+          const next = (from: AccountSearch, to: AccountSearch) =>
+            Effect.gen(function* () {
+              const request = { query: "cedar", rows: 1 };
+              return yield* refused({ ...request, accounts: [to], ...after(yield* search({ ...request, accounts: [from] })) });
+            });
+          return {
+            order: yield* next(both, { ...both, kinds: ["note", "person"], notSearched: ["file", "message"] }),
+            otherKinds: yield* next(both, { ...both, kinds: ["person"] }),
+            otherClosed: yield* next(both, { ...both, notSearched: ["message"] }),
+            withoutClosed: yield* next(both, { ...asked, kinds: ["person", "note"] }),
+            withoutBoth: yield* next({ ...asked, kinds: ["person", "note"] }, asked),
+            withKinds: yield* next(asked, { ...asked, kinds: ["person", "note"] }),
+          };
+        }),
+      );
+      expect(outcome).toEqual({ order: "answered", otherKinds: ["/cursor"], otherClosed: ["/cursor"], withoutClosed: ["/cursor"], withoutBoth: ["/cursor"], withKinds: ["/cursor"] });
+    });
+  });
+
+  test("an unavailable account names its closed kinds too, and the page stays within its limit", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const a = yield* named(directory, "a", { a1: "cedar", a2: "cedar", a3: "cedar", a4: "cedar" });
+          const b = yield* named(directory, "b", { b1: "cedar" });
+          yield* b.sql`UPDATE search_generation SET state = 'failed'`;
+          const lists = { kinds: ["message"], notSearched: Array.from({ length: 10 }, (_, index) => `kind-${index}`) };
+          return yield* Effect.forEach(
+            Array.from({ length: 200 }, (_, index) => 1_000 + index * 5),
+            (responseBytes) =>
+              Effect.match(search({ query: "cedar", responseBytes, accounts: [{ ...a.asked, ...lists }, { ...b.asked, ...lists }] }), {
+                onFailure: (error) => error._tag,
+                onSuccess: (page) => ({ fits: Buffer.byteLength(JSON.stringify(page), "utf8") <= responseBytes, named: page.progress.map((entry) => entry.notSearched?.length) }),
+              }),
+          );
+        }),
+      );
+      const answered = outcome.slice(outcome.findIndex((one) => typeof one !== "string"));
+      expect(answered.length).toBeGreaterThan(100);
+      expect(answered.filter((one) => typeof one === "string" || !one.fits || one.named.some((count) => count !== 10))).toEqual([]);
+    });
+  });
+});
+
+describe("a question that covers nothing", () => {
+  for (const [label, asks, interval] of [
+    ["no account", false, { start: 0, end: 100 }],
+    ["an empty interval", true, { start: 50, end: 50 }],
+    ["an interval that ends before it starts", true, { start: 100, end: 0 }],
+  ] as const) {
+    test(`${label} gives no negative`, async () => {
+      await scratch(async (directory) => {
+        const page = await runMirror(
+          Effect.gen(function* () {
+            const { mirror, asked } = yield* named(directory, "a", { a1: "quiet" });
+            yield* proven(mirror, 0, 100);
+            return yield* search({ query: "absent", interval, accounts: asks ? [asked] : [] });
+          }),
+        );
+        expect({ exhausted: page.exhausted, negative: page.negative }).toEqual({ exhausted: true, negative: false });
+      });
+    });
+  }
+
+  for (const field of ["start", "end", "verifiedSince"] as const) {
+    test(`an interval whose ${field} is no finite number gets InputInvalid at its path`, async () => {
+      await scratch(async (directory) => {
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            const { mirror, asked } = yield* named(directory, "a", { a1: "quiet" });
+            yield* proven(mirror, 0, 100);
+            const ask = (value: number) => refused({ query: "absent", interval: { start: 0, end: 100, verifiedSince: 0, [field]: value }, accounts: [asked] });
+            return yield* Effect.forEach([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1], ask);
+          }),
+        );
+        const path = `/interval/${field}`;
+        expect(outcome).toEqual([[path], [path], [path], "answered"]);
+      });
+    });
+  }
 });

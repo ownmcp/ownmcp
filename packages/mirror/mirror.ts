@@ -338,10 +338,11 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         return { kind: row.kind, id: row.id, scope: row.scope, body: row.body, source: "mirror", readAt: row.readAt, attribution: decodeAttribution(row.attribution), revision: row.revision, conflict: row.conflict === 1, fenceEpoch: row.fenceEpoch, digest: row.digest, retentionClass: row.retentionClass };
       });
 
-    const candidates = (generation: Generation, options: { readonly needle: string; readonly scopes: ReadonlyArray<string>; readonly after: number; readonly limit: number }) =>
+    const candidates = (generation: Generation, options: { readonly needle: string; readonly scopes: ReadonlyArray<string>; readonly kinds?: ReadonlyArray<string>; readonly after: number; readonly limit: number }) =>
       Effect.gen(function* () {
         const at = yield* now;
-        const visible = `${live} AND e.scope IN (SELECT value FROM json_each(?))`;
+        const visible = `${live} AND e.scope IN (SELECT value FROM json_each(?))${options.kinds === undefined ? "" : " AND +e.kind IN (SELECT value FROM json_each(?))"}`;
+        const kinds = options.kinds === undefined ? [] : [JSON.stringify(options.kinds)];
         const fields = "e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision, e.fence_epoch AS fenceEpoch, e.class AS retentionClass, e.stamp";
         const table = index(generation.slot);
         const scanned = yield* ([...options.needle].length >= 3
@@ -350,12 +351,14 @@ export const makeMirror = (options: MirrorOptions = {}) =>
               options.after,
               at,
               JSON.stringify(options.scopes),
+              ...kinds,
               options.limit,
             ])
           : sql.unsafe<CandidateRow>(`SELECT ${fields} FROM entity e WHERE e.entry > ? AND (e.text IS NULL OR e.text <> '') AND ${visible} ORDER BY e.entry LIMIT ?`, [
               options.after,
               at,
               JSON.stringify(options.scopes),
+              ...kinds,
               options.limit,
             ]));
         const answers = yield* verdicts(scanned);
@@ -389,7 +392,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
           const { scope, entity, start, end, fenceEpoch, kind } = range;
           if (kind === "searchable") {
             const members = [...new Set(range.members)];
-            const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND scope = ${scope} AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
+            const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND scope = ${scope} AND class = 'log' AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
             if (held?.live !== members.length) return false;
             yield* options.beforeRange ?? Effect.void;
           }
@@ -398,9 +401,10 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         }),
       );
 
-    const covers = (scope: string, start: number, end: number) =>
+    const covers = (scope: string, start: number, end: number, { verifiedSince = Number.MIN_SAFE_INTEGER, kinds }: { readonly verifiedSince?: number | undefined; readonly kinds?: ReadonlyArray<string> | undefined } = {}) =>
       Effect.gen(function* () {
-        const ranges = yield* sql<Range>`SELECT scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} AND kind = 'searchable' ORDER BY start`;
+        const recorded = yield* sql<Range>`SELECT scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} AND kind = 'searchable' AND verified_at >= ${verifiedSince} ORDER BY start`;
+        const ranges = recorded.filter(({ entity }) => kinds === undefined || kinds.includes(entity));
         const answers = yield* rangeVerdicts(ranges);
         let reached = start;
         for (const [at, range] of ranges.entries()) {
