@@ -1,9 +1,12 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { readFileSync } from "node:fs";
 
-const { XCloseDisplay, XDefaultRootWindow, XInternAtom, XOpenDisplay, XSendEvent } = dlopen("libX11.so.6", {
+const { XCloseDisplay, XDefaultRootWindow, XDestroyImage, XGetImage, XGetPixel, XInternAtom, XOpenDisplay, XSendEvent } = dlopen("libX11.so.6", {
   XCloseDisplay: { args: [FFIType.ptr], returns: FFIType.i32 },
   XDefaultRootWindow: { args: [FFIType.ptr], returns: FFIType.u64 },
+  XDestroyImage: { args: [FFIType.ptr], returns: FFIType.i32 },
+  XGetImage: { args: [FFIType.ptr, FFIType.u64, FFIType.i32, FFIType.i32, FFIType.u32, FFIType.u32, FFIType.u64, FFIType.i32], returns: FFIType.ptr },
+  XGetPixel: { args: [FFIType.ptr, FFIType.i32, FFIType.i32], returns: FFIType.u64 },
   XInternAtom: { args: [FFIType.ptr, FFIType.cstring, FFIType.i32], returns: FFIType.u64 },
   XOpenDisplay: { args: [FFIType.ptr], returns: FFIType.ptr },
   XSendEvent: { args: [FFIType.ptr, FFIType.u64, FFIType.i32, FFIType.i64, FFIType.ptr], returns: FFIType.i32 },
@@ -44,7 +47,28 @@ const detailsOf = (window: string) => {
   return { title: / = "(.*)"/.exec(property("-id", window, "_NET_WM_NAME"))?.[1], width: side("Width"), height: side("Height") };
 };
 
+export const showsMenu = (pid: number) =>
+  (output("xwininfo", "-root", "-children").match(/^ +0x[0-9a-f]+/gm) ?? []).some((line) => {
+    const window = line.trim();
+    const described = property("-id", window, "_NET_WM_WINDOW_TYPE", "_NET_WM_PID");
+    return /_MENU\b/.test(described) && described.includes(`= ${pid}\n`) && output("xwininfo", "-id", window).includes("IsViewable");
+  });
+
 export const shownWindows = () => owned().map(({ window, owner }) => ({ number: Number(window), owner, details: () => detailsOf(window) }));
+
+const allPlanes = 0xffffffffn;
+const wholePixels = 2;
+
+export const colourAt = (x: number, y: number) => {
+  const display = XOpenDisplay(null);
+  if (display === null) throw new Error("The user display does not open.");
+  const image = XGetImage(display, XDefaultRootWindow(display), x, y, 1, 1, allPlanes, wholePixels);
+  if (image === null) throw new Error(`The user display shows nothing at ${x}, ${y}.`);
+  const colour = Number(XGetPixel(image, 0, 0)) & 0xffffff;
+  XDestroyImage(image);
+  XCloseDisplay(display);
+  return colour;
+};
 
 const askToClose = (window: string) => {
   const display = XOpenDisplay(null);
