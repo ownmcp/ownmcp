@@ -9,12 +9,12 @@ afterEach(closeRoutes);
 
 const mib = 1024 * 1024;
 
-const early = 0x61;
+const early = 0xaa;
 
-const late = 0x62;
+const late = 0xab;
 
 const serving = (body: () => ReadableStream<Uint8Array>) => {
-  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: () => new Response(body()) });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", development: false, idleTimeout: 0, fetch: () => new Response(body()) });
   onEnd(() => server.stop(true));
   return server.port ?? 0;
 };
