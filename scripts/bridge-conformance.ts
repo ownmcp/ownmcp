@@ -665,6 +665,14 @@ const reportsARefusal = (longest: Duration.Duration) => (engine: Engine, stage: 
     return state === "signed_out" ? onceRenewed(stage, when) : [`the bridge reported ${state} ${when}, and only signed_out is right`];
   });
 
+const renewalProbes: ReadonlyArray<{ readonly name: string; readonly probe: (longest: Duration.Duration) => Trial }> = [
+  { name: "stopped-renewal-and-a-server-error", probe: (longest) => waitsForAnAnswer("ConnectionLost", longest) },
+  { name: "stopped-renewal-and-no-answer", probe: (longest) => waitsForAnAnswer("ConnectionSilent", longest) },
+  { name: "stopped-renewal-and-a-refused-session", probe: reportsARefusal },
+];
+
+const isWithoutRenewal = ({ without = [] }: Candidate) => without.includes("renewal");
+
 const restsAtTheEnd = (engine: Engine, stage: Stage) =>
   Effect.gen(function* () {
     yield* engine.disconnect;
@@ -703,7 +711,7 @@ export const operationProblems = (candidate: Candidate, route: string, options: 
     const probes = [
       declaredProblems(bridge, asks),
       ...writes.flatMap((action) => allEndings.map((ends) => sentOnce(action, ends, sample, longest))),
-      ...(candidate.without?.includes("renewal") === true ? [] : [waitsForAnAnswer("ConnectionLost", longest), waitsForAnAnswer("ConnectionSilent", longest), reportsARefusal(longest)]),
+      ...(isWithoutRenewal(candidate) ? [] : renewalProbes.map(({ probe }) => probe(longest))),
       restsAtTheEnd,
     ];
     const problems = yield* Effect.forEach(probes, (probe) => probing(candidate, route, options, probe), { concurrency: "unbounded" });
@@ -842,11 +850,12 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const running = Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now, longest), { concurrency: "unbounded" });
     const everywhere = Effect.forEach(routes, (route) => generalReport(candidate, route, cases, longest), { concurrency: "unbounded" });
     const [operations, reports, shared] = yield* Effect.all([asking, running, everywhere], { concurrency: "unbounded" });
+    const unasked = isWithoutRenewal(candidate) ? routes.flatMap((route) => renewalProbes.map(({ name }) => `not declared: ${general}, route ${route}, probe ${name}: the candidate is without renewal`)) : [];
     const hasPassed = reports.some(({ passed }) => passed > 0);
     const failures = [...reports, ...shared].reduce((sum, report) => sum + report.failures, 0);
     const problems = [...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
     return {
-      lines: [...reports.flatMap(({ lines }) => lines), ...shared.flatMap(({ lines }) => lines), ...problems.map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`],
+      lines: [...reports.flatMap(({ lines }) => lines), ...shared.flatMap(({ lines }) => lines), ...unasked, ...problems.map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`],
       failures: failures + problems.length,
     };
   });

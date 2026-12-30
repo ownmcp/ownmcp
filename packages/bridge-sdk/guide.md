@@ -20,7 +20,7 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    - `bridge` is what `defineBridge` returned.
    - `platforms` names the platforms whose cases it has to pass, such as `["Signal"]`.
    - `stage` starts an invented service for one case. It plays what the case says that the service does, and it counts what reaches it. `fixtures/chat/candidate.ts` and `fixtures/chat/service.ts` are the example.
-   - `without` names what the platform does not have, such as `["mentions"]`. The report lists each case that this leaves out, and you answer for this list. `"renewal"` leaves out the checks of a stopped renewal too. A bridge fails if its `capabilities.json` names `history` and `without` names both forms of it, or if it has a rule in `deliveries` and `without` names `"connection"`.
+   - `without` names what the platform does not have, such as `["mentions"]`. The report lists each case and each probe that this leaves out, and you answer for this list. A bridge fails if its `capabilities.json` names `history` and `without` names both forms of it, or if it has a rule in `deliveries` and `without` names `"connection"`.
 
    The cases in `fixtures/conformance/every-platform.json` hold for every bridge. They run with the ids of the first platform that you name. Each case runs on every route that `messaging` names. After a write the check waits 3 seconds for a second send.
    The check does not compare the range in `coverage`, so check it yourself.

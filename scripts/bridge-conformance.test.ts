@@ -557,15 +557,18 @@ describe.concurrent("a right bridge passes", () => {
   });
 
   test("without what its platform does not have, and the report names it", async () => {
-    const without: Candidate = { ...defaultCandidate, without: ["renewal", "mentions", "pushed history"] };
+    const without: Candidate = { ...candidateWith({ capabilities: routedOver("linked", "web") }), without: ["renewal", "mentions", "pushed history"] };
     const { lines, failures } = await reportOf(without, [suiteOf("Signal")]);
-    expect({ declined: lines.filter((line) => line.startsWith("not declared")), failures }).toEqual({
+    expect({ declined: lines.filter((line) => line.startsWith("not declared")).toSorted(), failures }).toEqual({
       declined: [
-        ["worker-stopped-during-a-renewal", "renewal"],
-        ["older-messages-as-later-events", "pushed history"],
-        ["mentions-in-utf16-units", "mentions"],
-        ["broken-mentions-left-out", "mentions"],
-      ].map(([id, feature]) => `not declared: Every platform, route linked, case ${id}: the candidate is without ${feature}`),
+        ["case worker-stopped-during-a-renewal", "renewal"],
+        ["case older-messages-as-later-events", "pushed history"],
+        ["case mentions-in-utf16-units", "mentions"],
+        ["case broken-mentions-left-out", "mentions"],
+        ["probe stopped-renewal-and-a-server-error", "renewal"],
+        ["probe stopped-renewal-and-no-answer", "renewal"],
+        ["probe stopped-renewal-and-a-refused-session", "renewal"],
+      ].flatMap(([left, feature]) => ["linked", "web"].map((route) => `not declared: Every platform, route ${route}, ${left}: the candidate is without ${feature}`)).toSorted(),
       failures: 0,
     });
   });
