@@ -2,22 +2,31 @@ import { RouteShown } from "@ownmcp.dev/contracts/tailscale";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
+import type * as View from "effect/ui/View";
 import { waitingText } from "$lib/current.ts";
 import { enginePhases } from "$lib/shell.ts";
 import { copyLine } from "../assistant-dialog.ts";
-import { failureText, turningRoute } from "../catalog.ts";
+import { elsewhereProgram } from "../assistant-elsewhere.ts";
+import { nameOf } from "../assistant-programs.ts";
+import { failureText, places, turningRoute } from "../catalog.ts";
 import { CopyButton, CopyText } from "../copy.ts";
 import { integrationCopy, pasted } from "../integration-copy.ts";
-import { networkCopy, type RouteButton, type RouteView, stillSame, viewOf } from "../private-network.ts";
+import { ProgramLogo } from "../logo.ts";
+import { guideAddress, networkCopy, type RouteButton, type RouteView, stillSame, titleOf, viewOf } from "../private-network.ts";
 import { routeReadsOften, turnRoute } from "../private-network-run.ts";
+import { Counted, countedLine } from "../registration-count.ts";
+import { readRegistrations } from "../registration-reads.ts";
+import { AppRoute } from "../routes.ts";
 import { Button } from "../ui/button.ts";
 import { Icon } from "../ui/icon.ts";
-import { CheckIcon } from "../ui/icons.ts";
+import { CheckIcon, ChevronRightIcon } from "../ui/icons.ts";
 import { Label } from "../ui/label.ts";
 import { Switch } from "../ui/switch.ts";
+import { cn } from "../ui/utils.ts";
 import { failureLine, quietLine, waitingOrFailure } from "./lines.ts";
+import { rereadingAside } from "./reads.ts";
 
-const Control = Schema.Literals(["address", "command", "link", "again"]);
+const Control = Schema.Literals(["address", "command", "link", "again", "setUp", "guide"]);
 
 type Control = typeof Control.Type;
 
@@ -31,7 +40,12 @@ const NetworkMessage = UiSchema.TaggedEnum({
   ClickedCopy: { control: Control, text: Schema.String },
   Copied: { control: Control, done: Schema.Boolean },
   Focused: {},
+  Counted: { counted: Counted },
+  FailedCount: { failure: Schema.NullOr(Schema.String) },
+  ClickedSetUp: {},
 });
+
+const NetworkEvents = UiSchema.TaggedEnum({ AskedSetUp: {} });
 
 const Model = Schema.Struct({
   phase: Schema.NullOr(Schema.String),
@@ -41,6 +55,8 @@ const Model = Schema.Struct({
   refusal: Schema.NullOr(Schema.String),
   same: Schema.NullOr(Schema.Number),
   copied: Schema.NullOr(Schema.Struct({ control: Control, done: Schema.Boolean })),
+  counted: Schema.NullOr(Counted),
+  countFailure: Schema.NullOr(Schema.String),
 });
 
 type Model = typeof Model.Type;
@@ -59,11 +75,13 @@ class TurnRoute extends Command.Service<TurnRoute>()("ownmcp/TurnRoute", {
   );
 }
 
+const counting = Effect.map(readRegistrations, (read): Counted => ("unread" in read ? read : { count: read.registrations.length }));
+
 const StateRow = Html.ref("PrivateNetwork.state", "div");
 
 const isMoved = (before: RouteShown | null, { on, state, address }: RouteShown) => before === null || before.on !== on || before.state !== state || before.address !== address;
 
-const controlsOf = ({ address, command, button }: RouteView): ReadonlyArray<Control> => [...(address === null ? [] : ["address" as const]), ...(command === null ? [] : ["command" as const]), ...(button === null ? [] : [button.kind])];
+const controlsOf = ({ address, command, button }: RouteView): ReadonlyArray<Control> => ["guide", ...(address === null ? [] : (["address", "setUp"] as const)), ...(command === null ? [] : ["command" as const]), ...(button === null ? [] : [button.kind])];
 
 const linkNote = (copied: boolean | null, address: string) => (copied === null ? null : pasted(copied, address.replace("https://", "")));
 
@@ -77,16 +95,22 @@ const stateId = "route-state";
 
 const switchId = "tailscale-https";
 
+const guideId = "network-guide";
+
+const card = "bg-background divide-y overflow-hidden rounded-[10px] border";
+
 export const PrivateNetworkNoDeps = Html.component({
   name: "PrivateNetwork",
+  props: Schema.Struct({ every: Schema.Number }),
   model: Model,
   message: NetworkMessage,
+  events: NetworkEvents,
 }).make({
-  init: () => ({ phase: null, shown: null, failure: null, pending: null, refusal: null, same: null, copied: null }),
+  init: () => ({ phase: null, shown: null, failure: null, pending: null, refusal: null, same: null, copied: null, counted: null, countFailure: null }),
   update: ($, message) => {
     const arrive = (shown: RouteShown, held: Control | null, change: Partial<Model> = {}) => {
       const moved = isMoved($.model.shown, shown);
-      const evolved = $.evolve({ shown, failure: null, ...(moved ? { refusal: null, same: null, copied: null } : {}), ...change });
+      const evolved = $.evolve({ shown, failure: null, ...(moved ? { refusal: null, same: null, copied: $.model.copied?.control === "guide" ? $.model.copied : null } : {}), ...change });
       return held === null || controlsOf(viewOf(shown)).includes(held) ? evolved : evolved.run(HtmlCommand.focus(StateRow, () => NetworkMessage.Focused()));
     };
     return NetworkMessage.match(message, {
@@ -99,9 +123,16 @@ export const PrivateNetworkNoDeps = Html.component({
       ClickedCopy: ({ control, text }) => $.evolve({ copied: null }).run(CopyText.make({ text }).pipe(Command.map((done) => NetworkMessage.Copied({ control, done })))),
       Copied: ({ control, done }) => $.evolve({ copied: { control, done } }),
       Focused: () => $,
+      Counted: ({ counted }) => $.evolve({ counted, countFailure: null }),
+      FailedCount: ({ failure }) => $.evolve({ countFailure: failure }),
+      ClickedSetUp: () => $.emit(NetworkEvents.AskedSetUp()),
     });
   },
-  subscriptions: ({ model }) => [
+  subscriptions: ({ props: { every }, model }) => [
+    Subscription.make(
+      `assistants ${every}`,
+      rereadingAside(counting, places.assistants, every).pipe(Stream.map((read) => ("failure" in read ? NetworkMessage.FailedCount({ failure: read.failure }) : NetworkMessage.Counted({ counted: read.answer })))),
+    ),
     Subscription.make(
       "engine",
       enginePhases.pipe(Stream.map((phase) => NetworkMessage.ChangedEngine({ phase }))),
@@ -120,15 +151,41 @@ export const PrivateNetworkNoDeps = Html.component({
     const waits = pending !== null || phase !== "running";
     const copiedOf = (control: Control) => (model.copied?.control === control ? model.copied.done : null);
     const text = [view.text, model.same === null ? null : stillSame(model.same)].filter((part) => part !== null).join(" ");
+    const options = { variant: "outline", class: "h-7 shrink-0 rounded-lg px-2.5" } as const;
+    const copyLink = (control: "link" | "guide", address: string) => {
+      const copied = copiedOf(control) === true;
+      return Button(h, { ...options, onPress: NetworkMessage.ClickedCopy({ control, text: address }) }).key(control).attr("data-control", control).children(copied ? Icon(h, CheckIcon) : null, copied ? integrationCopy.copied : integrationCopy.copy);
+    };
     const buttonFor = (button: RouteButton) => {
-      const options = { variant: "outline", class: "h-7 shrink-0 rounded-lg px-2.5" } as const;
       if (button.kind === "again") return Button(h, { ...options, props: { disabled: waits, focusableWhenDisabled: true }, onPress: NetworkMessage.Pressed({ on: button.on, button: button.label }) }).key("again").attr("data-control", "again").children(button.label);
-      const copied = copiedOf("link") === true;
-      return Button(h, { ...options, onPress: NetworkMessage.ClickedCopy({ control: "link", text: button.address }) }).key("link").attr("data-control", "link").children(copied ? Icon(h, CheckIcon) : null, copied ? integrationCopy.copied : integrationCopy.copy);
+      return copyLink("link", button.address);
+    };
+    const chevron = h.span.class("flex size-8 shrink-0 items-center justify-center").children(Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4" }));
+    const leading = "hover:bg-muted/50 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset";
+    const section = (id: string, name: string, content: View.Content<typeof NetworkMessage.Type>) =>
+      h.section.key(id).class("flex flex-col gap-2").attr("aria-labelledby", id).children(h.h2.attr("id", id).class("text-muted-foreground text-xs leading-4 font-medium").children(name), h.div.class(card).children(content));
+    const setUp = () => {
+      const ready = view.address !== null;
+      const about = ready ? networkCopy.setUpReady : shown.state === "unmeasured" ? titleOf("unmeasured") : networkCopy.setUpLater;
+      const content = [
+        ProgramLogo(h, { id: elsewhereProgram }, ready ? {} : { logo: "bg-ring" }),
+        h.span.class("flex min-w-0 grow flex-col").children(h.span.class(cn(title, !ready && "text-muted-foreground")).children(nameOf({ id: elsewhereProgram })), h.span.class(line).children(about)),
+      ];
+      return ready
+        ? h.button.key("ready").class(cn(row, "w-full gap-3 py-2 text-left", leading)).attrs({ type: "button", "aria-haspopup": "dialog", "data-control": "setUp" }).on("click", NetworkMessage.ClickedSetUp()).children(...content, chevron)
+        : h.div.key("later").class(cn(row, "gap-3 py-2")).children(...content);
+    };
+    const connected = () => {
+      const { value, text: note, leads } = countedLine(model.counted, model.countFailure);
+      const content = [
+        h.span.class("flex min-w-0 grow flex-col").children(h.span.class(title).children(networkCopy.assistants), note === null ? null : h.span.class(line).attr("role", leads ? undefined : "status").children(note)),
+        value === null ? null : h.span.class("text-muted-foreground shrink-0 text-sm leading-5 tabular-nums").children(value),
+      ];
+      return leads ? h.a.key("leads").class(cn(row, "gap-3 py-2", leading)).attr("href", AppRoute.Assistants.href()).children(...content, h.span.class("-ml-2 flex").children(chevron)) : h.div.key("stays").class(cn(row, "gap-3 py-2")).children(...content);
     };
     return h.div.class("contents").children(
       quietLine(h, networkCopy.intro),
-      h.div.key("route").class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
+      h.div.key("route").class(card).children(
         h.div.key("switch").class(`${row} gap-3 py-2`).children(
           h.div.class("flex min-w-0 grow flex-col").children(Label(h, { class: title }).attr("for", switchId).children(networkCopy.route)),
           Switch(h, {
@@ -172,6 +229,14 @@ export const PrivateNetworkNoDeps = Html.component({
       ),
       refusal === null ? null : failureLine(h, refusal),
       reading,
+      section("network-set-up", networkCopy.setUp, setUp()),
+      section("network-connected", networkCopy.connected, connected()),
+      h.section.key(guideId).class(card).attr("aria-labelledby", guideId).children(
+        h.div.class(`${row} gap-3 py-2`).children(
+          h.div.class("flex min-w-0 grow flex-col").children(h.p.attr("id", guideId).class(title).children(networkCopy.guide), h.p.attr("role", "status").class(line).children(linkNote(copiedOf("guide"), guideAddress) ?? networkCopy.guideText)),
+          copyLink("guide", guideAddress).attr("aria-describedby", guideId),
+        ),
+      ),
     );
   },
 });
