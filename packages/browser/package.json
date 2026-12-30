@@ -13,6 +13,7 @@
     "./display": "./display.ts",
     "./errors": "./errors.ts",
     "./executor": "./executor.ts",
+    "./job": "./job.ts",
     "./locator": "./locator.ts",
     "./processes": "./processes.ts",
     "./profile": "./profile.ts",
