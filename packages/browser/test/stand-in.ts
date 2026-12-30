@@ -83,6 +83,8 @@ const outsideGroupFor = (seconds: number) => `setpgrp 0, 0; select undef, undef,
 const zombieLeftInGroup = `my $browser = shift; fork or exit; ${outsideGroupFor(30)}`;
 const holdsProfile = `my $browser = shift; ${outsideGroupFor(15)}`;
 const helperOf = "--stand-in-helper=";
+const nothing = new Set(["Fetch.enable", "Fetch.continueResponse", "Fetch.fulfillRequest", "Fetch.failRequest"]);
+let pages = [{ targetId: "page", type: "page" }];
 const helped = process.argv.find((argument) => argument.startsWith(helperOf));
 
 if (helped !== undefined) {
@@ -128,6 +130,12 @@ if (helped !== undefined) {
             process.exit(0);
           }
           if (mode === "exits-without-reply") setTimeout(() => process.exit(0), 500);
+        } else if (nothing.has(request.method)) reply({ id: request.id, result: {} });
+        else if (request.method === "Target.createTarget") reply({ id: request.id, result: { targetId: "page" } });
+        else if (request.method === "Target.getTargets") reply({ id: request.id, result: { targetInfos: pages } });
+        else if (request.method === "Target.closeTarget") {
+          pages = [];
+          reply({ id: request.id, result: {} });
         } else reply({ id: request.id, error: { message: `${request.method} is not served` } });
       }
     },
