@@ -7,7 +7,7 @@ import { BoundReached, fullOf, type Growth, type GrowthDeferred, type StorageFul
 import { Clock, Effect, Exit, Schema, Scope, Stream } from "effect";
 import type { SqlError } from "effect/sql";
 
-export class FileRefused extends Schema.TaggedError<FileRefused>()("FileRefused", { reason: Schema.Literals(["type", "protected", "stateUnknown", "unavailable", "held", "notReady", "missing", "changed", "present", "noLinks"]) }) {}
+export class FileRefused extends Schema.TaggedError<FileRefused>()("FileRefused", { reason: Schema.Literals(["type", "protected", "stateUnknown", "unavailable", "held", "notReady", "missing", "changed", "noLinks"]) }) {}
 
 export class OffsetRefused extends Schema.TaggedError<OffsetRefused>()("OffsetRefused", { committed: Schema.Number }) {}
 
