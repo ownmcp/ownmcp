@@ -165,10 +165,15 @@ const heldBecause: { readonly [cause in HeldCause]: string } = {
 
 const heldName = ({ name, cause }: Extract<ClassResult, { readonly result: "held" }>) => (name === "mirror" && cause === "locked" ? "the key of the stored messages" : dataName(name));
 
-const filesIn = (folder: string, files: number) => (files === 0 ? `the folder ${folder}` : `${files} saved ${files === 1 ? "file" : "files"} in ${folder}`);
+const otherFiles = { none: [], some: ["other files"], unknown: ["maybe other files"] };
 
-const filesLeft = ({ folder, files = 0 }: Extract<ClassResult, { readonly result: "retained" | "erased" }>) =>
-  folder === undefined ? [] : [`Still on this device: ${filesIn(folder, files)}. The OwnMCP app ends the deletion: delete the account there, and choose whether its files go or stay.`];
+const filesIn = (folder: string, files: number, others: keyof typeof otherFiles) => {
+  const named = [...(files === 0 ? [] : [`${files} saved ${files === 1 ? "file" : "files"}`]), ...otherFiles[others]];
+  return named.length === 0 ? `the folder ${folder}` : `${named.join(" and ")} in ${folder}`;
+};
+
+const filesLeft = ({ folder, files = 0, others = "none" }: Extract<ClassResult, { readonly result: "retained" | "erased" }>) =>
+  folder === undefined ? [] : [`Still on this device: ${filesIn(folder, files, others)}. The OwnMCP app ends the deletion: delete the account there, and choose whether its files go or stay.`];
 
 const allOf = (names: ReadonlyArray<string>) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")}${names.length > 2 ? "," : ""} and ${names.at(-1)}`);
 

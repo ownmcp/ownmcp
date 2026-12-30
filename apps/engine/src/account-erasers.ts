@@ -141,12 +141,8 @@ export const deletionsAt = (installation: string) =>
           const wanted = classes.map(shownAs);
           return outcomes.map(resultOf).filter(({ name, result }) => wanted.includes(name) || result === "held");
         });
-      const chosenFor = (account: string, choice: FilesChoice | undefined) => {
-        if (choice === undefined) return Effect.succeed([]);
-        return choice === "keep" ? Effect.succeed([keptClass]) : Effect.map(files.survey(account), (surveyed) => [holdsAny(surveyed) ? fileClass : keptClass]);
-      };
       const retainedOf = (account: string, name: string) =>
-        name === fileClass ? Effect.map(files.survey(account), ({ folder, files: count }): ClassResult => ({ name, result: "retained", folder, files: count })) : Effect.succeed<ClassResult>({ name, result: "retained" });
+        name === fileClass ? Effect.map(files.survey(account), ({ folder, files: count, others }): ClassResult => ({ name, result: "retained", folder, files: count, others })) : Effect.succeed<ClassResult>({ name, result: "retained" });
       const isEnding = (account: string) => Effect.map(fence.requestsOf(account), (requests) => requests.some((requested) => [browserClass, mirrorClass].every((name) => requested.includes(name))));
 
       const closed = (account: string) =>
@@ -163,15 +159,14 @@ export const deletionsAt = (installation: string) =>
         });
 
       return {
-        erase: (account: string, named: ReadonlyArray<string>, choice?: FilesChoice) =>
-          Effect.flatMap(chosenFor(account, choice), (chosen) => {
-            const classes = [...named, ...chosen];
-            return Effect.matchEffect(erasedFor(account, classes), {
-              onSuccess: (results) => Effect.map(closed(account), (end) => ({ state: end.state, classes: [...results.filter(({ name }) => !end.classes.some((later) => later.name === name)), ...end.classes] })),
-              onFailure: (error) =>
-                error.reason === "Disconnected" ? Effect.succeed({ state: "disconnected" as const, classes: classes.map((name): ClassResult => ({ name: shownAs(name), result: "held", cause: "rotationOpen" })) }) : Effect.fail(error),
-            });
-          }),
+        erase: (account: string, named: ReadonlyArray<string>, choice?: FilesChoice) => {
+          const classes = [...named, ...(choice === undefined ? [] : [choice === "keep" ? keptClass : fileClass])];
+          return Effect.matchEffect(erasedFor(account, classes), {
+            onSuccess: (results) => Effect.map(closed(account), (end) => ({ state: end.state, classes: [...results.filter(({ name }) => !end.classes.some((later) => later.name === name)), ...end.classes] })),
+            onFailure: (error) =>
+              error.reason === "Disconnected" ? Effect.succeed({ state: "disconnected" as const, classes: classes.map((name): ClassResult => ({ name: shownAs(name), result: "held", cause: "rotationOpen" })) }) : Effect.fail(error),
+          });
+        },
         finish: (account: string) =>
           Effect.gen(function* () {
             yield* eraserOver(pendingOf(account)).recovered;
