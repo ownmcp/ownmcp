@@ -1,6 +1,7 @@
+import type { RegistryEntry } from "@ownmcp.dev/format/registry";
 import { Context } from "effect";
 
-export type BridgeVersion = { readonly id: string; readonly version: string };
+export type BridgeVersion = Pick<RegistryEntry, "id" | "version">;
 
 export const bridgeStops = (versions: ReadonlyArray<BridgeVersion>) => {
   let stopped: ReadonlySet<string> = new Set();
