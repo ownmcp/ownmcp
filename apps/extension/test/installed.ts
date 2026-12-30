@@ -329,13 +329,17 @@ test("closes its tab after the person dragged another one, which keeps Chrome fr
   await breakPage(world, own, `${first.origin}/next`);
   const isOpen = async () => (await chrome.targets()).some(({ targetId }) => targetId === own.targetId);
 
-  mouse("mousemove", "100", "20", "mousedown", "1");
-  for (const x of [110, 125, 140, 160, 180]) {
-    mouse("mousemove", String(x), "22");
-    await Bun.sleep(60);
-  }
   try {
-    expect(["reply", "noDocument"]).toContain((await connection.request(first.origin, "/api/conversations", { timeLimit: 15_000 })).kind);
+    await until("drag during which Chrome refuses each change of a tab", async () => {
+      mouse("mouseup", "1", "mousemove", "100", "20", "mousedown", "1");
+      for (const x of [110, 125, 140, 160, 180]) {
+        mouse("mousemove", String(x), "22");
+        await Bun.sleep(60);
+      }
+      await Bun.sleep(300);
+      return (await chrome.inWorker("chrome.tabs.query({}).then((all) => all.at(-1)).then(({ id, index }) => chrome.tabs.move(id, { index })).then(() => false, () => true)")) === true ? true : undefined;
+    });
+    expect((await connection.request(first.origin, "/api/conversations", { timeLimit: 15_000 })).kind).toBe("noDocument");
     await Bun.sleep(1_500);
     expect(await isOpen()).toBe(true);
   } finally {
