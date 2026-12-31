@@ -266,9 +266,9 @@ describe("a changing action", () => {
 
   test.each([
     ["answers nothing at the end", () => Effect.never, ["delivered", "sent", "lost"], 1],
-    ["answers nothing and ends", (page) => Effect.andThen(page.publish([{ method: "Target.detachedFromTarget", params: { sessionId: "w" }, sessionId: tab.session }]), Effect.never), ["delivered", "sent", "complete"], 0],
+    ["answers nothing and ends", (page) => Effect.andThen(page.publish([{ method: "Target.detachedFromTarget", params: { sessionId: "w" }, sessionId: tab.session }]), Effect.never), ["delivered", "sent", "lost"], 1],
     ["refuses the last question and stays", () => Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Cannot find default execution context" })), ["delivered", "sent", "lost"], 1],
-    ["is gone for Chrome at the end", () => Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Session with given id not found." })), ["delivered", "sent", "complete"], 0],
+    ["is gone for Chrome at the end", () => Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Session with given id not found." })), ["delivered", "sent", "lost"], 1],
     ["loses its connection to Chrome at the end", () => Effect.fail(new PipeEnded({ detail: "end of input" })), ["delivered", "sent", "lost"], 1],
   ] satisfies ReadonlyArray<readonly [string, (page: Scene["browser"]) => Effect.Effect<void, BrowserFailure>, ReadonlyArray<string>, number]>)("says whether its recording missed a worker that %s, and how much it missed", async (_, last, receipt, unheard) => {
     const seen = await run(
@@ -1023,7 +1023,7 @@ describe("the binding of an action", () => {
     expect(seen).toEqual({ answers: Array.from({ length: 4 }, () => [cause, "not-started"]), sent: 0, free: "Free", looked: [cause, "not-started"] });
   });
 
-  test.each(losses)("sends nothing on %s between the marker and the send, says %s, and the journal knows that nothing was sent", async (_, cause, change) => {
+  test.each(losses)("sends nothing on %s between the marker and the send, says %s, and the journal knows that nothing was sent", async (loss, cause, change) => {
     const seen = await run(
       Effect.forEach(Object.values(changing).flatMap((input) => [{ input, isVisible: true }, { input, isVisible: false }]), ({ input, isVisible }) => {
         let changes = () => {};
@@ -1048,8 +1048,9 @@ describe("the binding of an action", () => {
         );
       }),
     );
+    const closed = loss === "another document of the same origin" ? "lost" : "complete";
     expect(seen).toEqual(
-      Array.from({ length: 8 }, () => ({ first: ["notSent", "not-started", "complete", cause], sent: 0, prepared: [], attempt: { state: "rejected", retry: "as_is" }, again: ["notSent", "not-started", "complete"], next: ["delivered", "sent", "complete"] })),
+      Array.from({ length: 8 }, () => ({ first: ["notSent", "not-started", closed, cause], sent: 0, prepared: [], attempt: { state: "rejected", retry: "as_is" }, again: ["notSent", "not-started", closed], next: ["delivered", "sent", "complete"] })),
     );
   });
 
@@ -1209,7 +1210,7 @@ describe("the binding of an action", () => {
         }),
       ),
     );
-    expect(seen).toEqual({ first: ["OutcomeUnknown", "unknown", "complete"], sent: ["DOM.focus"] });
+    expect(seen).toEqual({ first: ["OutcomeUnknown", "unknown", "lost"], sent: ["DOM.focus"] });
   });
 
   test("keeps a navigation to another origin and one without an origin away from the browser", async () => {

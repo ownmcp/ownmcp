@@ -101,17 +101,34 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
     const calls: Feed["calls"] = [];
     const earlier: Feed["earlier"] = [listed("targetCreated", tab.target, { url: site }), listed("targetCreated", "other", { url: "" })];
     const replies: Feed["replies"] = new Map();
+    const documents = new Map<string, { id: string; loaderId: string; url: string }>([[tab.session, { id: tab.frame, loaderId: tab.loader, url: site }]]);
+    const follows = ({ method, params, sessionId, skipped }: Event) => {
+      if (skipped === true) return;
+      if (method === "Page.frameNavigated") {
+        const { id, loaderId } = Reflect.get(Object(params), "frame");
+        const shown = documents.get(sessionId ?? "");
+        if (shown?.id === id) documents.set(sessionId ?? "", { id, loaderId, url: site });
+      }
+      if (method === "Target.attachedToTarget") {
+        const { sessionId: joined, waitingForDebugger, targetInfo } = Object(params);
+        documents.set(joined, { id: targetInfo.targetId ?? joined, loaderId: `first of ${joined}`, url: waitingForDebugger === true ? "" : site });
+      }
+    };
+    const publishAll = (list: ReadonlyArray<Event>) =>
+      Effect.suspend(() => {
+        list.forEach(follows);
+        return PubSub.publishAll(events, list);
+      });
     const usual: { readonly [method: string]: object } = {
       "Target.attachToBrowserTarget": { sessionId: watcher },
       "Target.attachToTarget": { sessionId: tab.session },
-      "Page.getFrameTree": { frameTree: { frame: { id: tab.frame, loaderId: tab.loader } } },
     };
     return {
       calls,
       earlier,
       replies,
       answer: (id, body) => void bodies.set(id, body),
-      publish: (list) => Effect.asVoid(PubSub.publishAll(events, list)),
+      publish: (list) => Effect.asVoid(publishAll(list)),
       generation: {
         ended,
         events: PubSub.subscribe(events),
@@ -120,8 +137,9 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
             calls.push({ method, params, sessionId });
             const special = replies.get(`${method} ${sessionId ?? String(Reflect.get(params ?? {}, "targetId"))}`);
             if (special !== undefined) return special;
-            if (method === "Target.setDiscoverTargets") return Effect.as(PubSub.publishAll(events, earlier), {});
+            if (method === "Target.setDiscoverTargets") return Effect.as(publishAll(earlier), {});
             if (method === "Target.attachToTarget" && Reflect.get(params ?? {}, "targetId") !== tab.target) return Effect.succeed({ sessionId: `session of ${Reflect.get(params ?? {}, "targetId")}` });
+            if (method === "Page.getFrameTree") return Effect.succeed({ frameTree: { frame: documents.get(sessionId ?? "") ?? { id: String(sessionId).replace("session of ", ""), loaderId: `first of ${sessionId}`, url: site } } });
             if (method !== "Network.getResponseBody") return Effect.succeed(usual[method] ?? {});
             const body = bodies.get(String(Reflect.get(params ?? {}, "requestId")));
             if (body === undefined) return Effect.fail(new Refused({ method, detail: "No data found for resource with given identifier" }));
