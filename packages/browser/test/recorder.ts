@@ -178,6 +178,8 @@ describe("a recording in Chrome", () => {
   const moves = `new Promise((resolve) => void Object.assign(document.querySelector("iframe"), { onload: () => resolve(1), src: "FAR/home" }))`;
   const sharing = `const text = "onconnect = ({ ports: [port] }) => { port.onmessage = ({ data: [address, bearer] }) => fetch(address, { headers: { authorization: 'Bearer ' + bearer } }); };"; globalThis.shared = new SharedWorker(URL.createObjectURL(new Blob([text], { type: "text/javascript" }))); shared.port.start();`;
   const asksShared = (issued: string) => `shared.port.postMessage(["SITE/open/status", "${issued}"])`;
+  const works = `const text = "onmessage = ({ data: [address, bearer] }) => { void fetch(address, { keepalive: true, headers: { authorization: 'Bearer ' + bearer } }); self.close(); };"; globalThis.own = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));`;
+  const asksOwn = (issued: string) => `own.postMessage(["SITE/open/status", "${issued}"])`;
   const link = (attributes: string) => `document.body.append(Object.assign(document.createElement("a"), { href: "/home", textContent: "x", style: "position:fixed;inset:0;z-index:9", ${attributes} }))`;
   const ctrl = { button: "left", buttons: 1, modifiers: process.platform === "darwin" ? 4 : 2 };
 
@@ -213,6 +215,8 @@ describe("a recording in Chrome", () => {
     ["Chrome blocks a tab", { expression: `void setTimeout(() => window.open("/home"), 0)`, unheard: 1 }],
     ["a shared worker that ran before uses it", { before: sharing, expression: asksShared(mixed), uses: 1, unheard: 0 }],
     ["a new shared worker uses it", { expression: `${sharing} ${asksShared(mixed)}`, uses: 1, unheard: 1 }],
+    ["a worker that ran before uses it and ends", { before: works, expression: asksOwn(mixed), uses: 1, unheard: 1 }],
+    ["a new worker uses it and ends", { expression: `${works} ${asksOwn(mixed)}`, uses: 1, unheard: 0 }],
     ["a service worker that ran before uses it", { before: registers, inService: true, uses: 1, unheard: 0 }],
     ["a new service worker uses it", { expression: registers, inService: true, uses: 1, unheard: 0 }],
   ];

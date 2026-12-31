@@ -20,7 +20,7 @@ const received = async (body: string, setup: Parameters<typeof recorded>[0] = {}
 
 const detached = { method: "Target.detachedFromTarget", params: { sessionId: tab.session } };
 
-const worker = (sessionId: string, type = "worker", parent: string = tab.session) => ({ method: "Target.attachedToTarget", params: { sessionId, waitingForDebugger: true, targetInfo: { type } }, sessionId: parent });
+const worker = (sessionId: string, type = "worker", parent: string = tab.session) => ({ method: "Target.attachedToTarget", params: { sessionId, waitingForDebugger: true, targetInfo: { type, targetId: `target of ${sessionId}` } }, sessionId: parent });
 
 const skipped = (sessionId: string, method: Extract<Event, { readonly skipped: true }>["method"] = "Network.requestWillBeSent") => ({ method, sessionId, skipped: true }) as const satisfies Event;
 
@@ -148,6 +148,15 @@ describe("the scope of a recording", () => {
   const inFrame = (id: string, loader: string) => ({ ...navigated(loader, id), sessionId: "f" });
   const frameGone = { method: "Target.detachedFromTarget", params: { sessionId: "f" }, sessionId: tab.session };
 
+  const isThere = (feed: Feed): void => {
+    const name = `Target.setAutoAttach ${tab.session}`;
+    const reply: Effect.Effect<object> = Effect.suspend(() => {
+      feed.replies.delete(name);
+      return Effect.as(feed.publish([joinedFrame(false)]), {});
+    });
+    feed.replies.set(name, reply);
+  };
+
   test.each([
     ["a new frame of another site loads", false, 0, false, [joinedFrame(true), inFrame("far", "f1")]],
     ["a new frame of another site stays empty", false, 0, false, [joinedFrame(true)]],
@@ -161,16 +170,74 @@ describe("the scope of a recording", () => {
     ["a navigation takes a frame of another site away before its page", true, 0, true, [frameGone, navigated("l2")]],
     ["a navigation takes a worker away with its page", true, 0, false, [worker("w"), navigated("l2"), { ...frameGone, params: { sessionId: "w" } }]],
     ["a frame of another site leaves the next document", true, 1, false, [navigated("l2"), joinedFrame(true), inFrame("far", "f1"), frameGone]],
-  ] as const)("counts each document that leaves, since nobody hears its last requests: %s", async (_, navigates, unheard, isThere, events) => {
+  ] as const)("counts each document that leaves, since nobody hears its last requests: %s", async (_, navigates, unheard, wasThere, events) => {
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
-        if (isThere) feed.replies.set(`Target.setAutoAttach ${tab.session}`, Effect.suspend(() => (feed.replies.delete(`Target.setAutoAttach ${tab.session}`), Effect.as(feed.publish([joinedFrame(false)]), {}))));
+        if (wasThere) isThere(feed);
         feed.answer("r", `{"a":1}`);
         return yield* recordedOn(feed, { navigates }, () => feed.publish([...events, ...exchange({ id: "r", loader: navigates ? "l2" : tab.loader })]));
       }),
     );
     expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : undefined]]);
+  });
+
+  const inTab = "session of two";
+  const moves = (session: string) => ["1", "2"].map((loader) => ({ ...navigated(loader, `target of ${session}`), sessionId: session }));
+  const parted = [navigated("l2"), { ...frameGone, params: { sessionId: "w" }, sessionId: inTab }];
+
+  test.each([
+    ["a frame of an earlier tab goes to another document", [worker("f", "iframe", inTab), ...moves("f"), navigated("l2")], []],
+    ["a frame in a frame of an earlier tab goes to another document", [worker("f", "iframe", inTab), worker("g", "iframe", "f"), ...moves("f").slice(0, 1), ...moves("g"), navigated("l2")], []],
+    ["a worker of an earlier tab was never heard and ends", [worker("w", "worker", inTab), ...parted], ["Network.enable w"]],
+    ["a service worker was never heard", [worker("w", "service_worker"), navigated("l2")], ["Network.enable w"]],
+    ["a service worker was never heard and ends", [worker("w", "service_worker"), ...parted], ["Network.enable w"]],
+    ["a service worker does not answer at the end", [worker("w", "service_worker"), navigated("l2")], ["Runtime.evaluate w"]],
+  ] as const)("counts what a navigation of the page does not take away: %s", async (_, events, refusing) => {
+    const { receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.earlier.push(opened("two"));
+        for (const name of refusing) feed.replies.set(name, Effect.fail(new Refused({ method: "Network.enable", detail: "Not allowed" })));
+        return yield* recordedOn(feed, { navigates: true }, () => Effect.forEach(events, (event) => Effect.andThen(feed.publish([event]), Effect.sleep(5)), { discard: true }));
+      }),
+    );
+    expect([receipt.closed, receipt.unheard]).toEqual(["lost", 1]);
+  });
+
+  const inWords = ["blue", "harbor", "seven"].join("-");
+  const answering = (name: string, reply: Effect.Effect<object>) => (feed: Feed): void => {
+    feed.replies.set(name, reply);
+  };
+  const losing = (method: string) => (feed: Feed): void => {
+    feed.loses.add(method);
+  };
+  const signs = ["Network.enable", "Target.setAutoAttach", "Page.enable", "Page.getFrameTree", "Runtime.evaluate"].flatMap((method) => [
+    [`${method} of a frame gets no answer`, inFrame("far", "f2"), answering(`${method} f`, Effect.never)] as const,
+    [`${method} of a frame gets its answer after 3 s`, inFrame("far", "f2"), answering(`${method} f`, Effect.as(Effect.sleep("3 seconds"), {}))] as const,
+  ]);
+
+  test.each([
+    ["nothing is missing", inFrame("far", "f2"), losing("nothing")],
+    ["Chrome does not say that the frame left", inFrame("far", "f2"), losing("Page.frameNavigated")],
+    ["Chrome does not report the frame", inFrame("far", "f2"), losing("Target.attachedToTarget")],
+    ["Chrome does not list its frames at the end", inFrame("inner", "i2"), answering("Target.getTargets undefined", Effect.never)],
+    ["Chrome answers with something else than its list", inFrame("inner", "i2"), answering("Target.getTargets undefined", Effect.succeed({}))],
+    ["Chrome does not say that the page left", navigated("l2"), losing("Page.frameNavigated")],
+    ...signs,
+  ] as const)("holds no body when a document leaves and %s", async (_, leaves, missing) => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        isThere(feed);
+        missing(feed);
+        feed.answer("r", JSON.stringify({ t: inWords }));
+        const recording = yield* Effect.forkChild(recordedOn(feed, {}, () => feed.publish([...exchange({ id: "r" }), leaves])));
+        yield* TestClock.adjust("12 seconds");
+        return yield* Fiber.join(recording);
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect([receipt.closed, receipt.unheard, JSON.stringify(requests).includes(inWords)]).toEqual(["lost", 1, false]);
   });
 
   test.each([detached, { method: "Inspector.targetCrashed", params: {}, sessionId: tab.session }])("ends when the tab goes, says so and holds nothing: %p", async (ending) => {
@@ -500,7 +567,10 @@ describe("a credential in a recording", () => {
     ["a tab that was open before goes to another document", 1, [{ ...navigated("two2", "two"), sessionId: "session of two" }], [], [opened("two")]],
     ["a tab that was open before closes", 1, [{ method: "Target.detachedFromTarget", params: { sessionId: "session of two" } }], [], [opened("two")]],
     ["a worker refuses the last question and is still there", 1, [worker("w")], [["Runtime.evaluate w", refused]]],
-    ["a worker ends by itself", 1, [worker("w"), { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], []],
+    ["a worker ends by itself", 0, [worker("w"), { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], []],
+    ["a worker crashes and ends", 1, [worker("w"), { method: "Inspector.targetCrashed", params: {}, sessionId: "w" }, { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], []],
+    ["a worker that was never heard ends", 1, [worker("w"), { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], [["Network.enable w", refused]]],
+    ["a worker that ran when Chrome reported it ends", 1, [{ ...worker("w"), params: { sessionId: "w", targetInfo: { type: "worker" } } }, { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], []],
     ["a frame goes before it is heard", 1, [worker("f", "iframe")], [["Network.enable f", refused]]],
     ["a worker never answers", 1, [worker("w")], [["Network.enable w", nothing]]],
     ["the workers of a worker are not heard", 1, [worker("w")], [["Target.setAutoAttach w", refused]]],
