@@ -17,6 +17,7 @@ export interface Joined {
   readonly frame: string | undefined;
   readonly target: string | undefined;
   readonly wasPaused: boolean;
+  readonly isApart: boolean;
 }
 
 export interface Scope {
@@ -51,9 +52,9 @@ export const makeScope = ({ session, frame, loader, framed, navigates }: ScopeOp
   const attached = (event: Event): Joined | undefined => {
     const { sessionId, targetInfo, waitingForDebugger = false } = Option.getOrUndefined(Attached(event.params)) ?? {};
     if (sessionId === undefined || targetInfo === undefined || !hears(event)) return undefined;
-    if (worklet.test(targetInfo.type)) return { session: sessionId, asks: false, frame: undefined, target: targetInfo.targetId, wasPaused: waitingForDebugger };
+    if (worklet.test(targetInfo.type)) return { session: sessionId, asks: false, frame: undefined, target: targetInfo.targetId, wasPaused: waitingForDebugger, isApart: false };
     (event.sessionId !== session || targetInfo.type !== "worker" || hasFrames || isClosed ? others : workers).add(sessionId);
-    return { session: sessionId, asks: true, frame: targetInfo.type === "iframe" ? (targetInfo.targetId ?? sessionId) : undefined, target: targetInfo.targetId, wasPaused: waitingForDebugger };
+    return { session: sessionId, asks: true, frame: targetInfo.type === "iframe" ? (targetInfo.targetId ?? sessionId) : undefined, target: targetInfo.targetId, wasPaused: waitingForDebugger, isApart: targetInfo.type === "service_worker" };
   };
 
   const detached = (event: Event) => {

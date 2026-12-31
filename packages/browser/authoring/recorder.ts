@@ -134,10 +134,10 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const opens = (of: string) => Effect.andThen(generation.call("Page.enable", {}, of), prerenders(of));
     const documentOf = (of: string): Effect.Effect<Document | undefined, BrowserFailure | Schema.SchemaError> =>
       proofs.hasDocument(of) ? Effect.map(Effect.flatMap(generation.call("Page.getFrameTree", {}, of), Tree), ({ frameTree }) => {
-          for (const id of framesIn(frameTree)) frames.add(id);
+          for (const [id, origin] of framesIn(frameTree)) frames.set(id, origin);
           return { loader: frameTree.frame.loaderId, url: frameTree.frame.url ?? "" };
         }) : Effect.succeed(undefined);
-    const [frames, reported] = [new Set([frame.id]), new Map<string, string>()];
+    const [frames, reported] = [new Map<string, string | undefined>([[frame.id, undefined]]), new Map<string, string>()];
     let skipped = 0;
     const counted = (event: Event) => {
       if (event.skipped === true && scope.hears(event)) skipped += 1;
