@@ -257,6 +257,8 @@ const pair = 2;
 const retryAfter = Duration.seconds(30);
 const latestRetry = Duration.hours(1);
 
+export const pauseAfter = (failures: number) => Duration.min(Duration.times(retryAfter, 2 ** Math.min(failures, 10)), latestRetry);
+
 export interface MirrorOptions {
   readonly proven: (slot: Slot) => Effect.Effect<Answer>;
   readonly copied?: Effect.Effect<void>;
@@ -421,7 +423,7 @@ export const makeMirror = (options: MirrorOptions) =>
             if (!work.isOpen()) clean.openUnsafe();
           } else if (outcome === "waiting" || outcome === "stuck") yield* Effect.andThen(Effect.race(work.await, Effect.sleep(retryAfter)), work.open);
           else {
-            yield* Effect.sleep(Duration.min(Duration.times(retryAfter, 2 ** Math.min(failures, 10)), latestRetry));
+            yield* Effect.sleep(pauseAfter(failures));
             failures += 1;
             work.openUnsafe();
           }

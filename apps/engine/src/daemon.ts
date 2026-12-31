@@ -30,6 +30,7 @@ import type { Reactivity } from "effect/reactivity";
 import { accountFilesOver, deletionsAt, type FilesOfAccounts, type FileStore } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
+import { finishesDeletions } from "./bridge/intake-commit.ts";
 import { ownTest } from "./clients/programs.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
@@ -89,7 +90,7 @@ const renewed = ({ ref, identity, migrations }: StoreKind) => (file: string) =>
   Effect.flatMap(newKeyFor(ref), ({ key, stored }) => create({ path: file, key, identity, migrations, renewing: true, prepared: (sql) => Effect.andThen(markRenewed(sql), stored) }));
 
 export const stores = {
-  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>) => mirrorAcquire(pathOf, mirrorMigrations, growth, fence, wake),
+  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>) => mirrorAcquire(pathOf, mirrorMigrations, growth, fence, wake, finishesDeletions),
   journal: opened(journalKind),
   settings: opened(settingsKind),
   registrations: opened(registrationsKind),
