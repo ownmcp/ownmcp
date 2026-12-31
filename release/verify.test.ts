@@ -2,11 +2,11 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { required } from "./targets.ts";
 import { cases, run } from "./fixtures/cases.ts";
 import { recordedListing } from "./fixtures/synthetic.ts";
 import { appRoot, parseListing } from "./formats.ts";
 import { minisignProblem, publicKeyOf } from "./minisign.ts";
-import { required } from "./targets.ts";
 
 const root = await mkdtemp(path.join(tmpdir(), "release-verify-"));
 afterAll(() => rm(root, { recursive: true, force: true }));
