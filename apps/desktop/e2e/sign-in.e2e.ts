@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { account, enroll, enter, heldReplies, lists, release, reread, set, sites } from "./accounts.ts";
-import { centreOf, expect, expectUncovered, holds, lowWindows, placeOf, resize, running, settle, test } from "./fixture.ts";
+import { centreOf, expect, expectUncovered, holdMotion, holds, lowWindows, placeOf, resize, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "linkedin", state);
@@ -648,15 +648,7 @@ test.describe("the end of a sign-in", () => {
       await settle(page);
       const place = await placeOf(press("Cancel"));
       await page.mouse.move(...(await centreOf(press("Cancel"))));
-      await page.evaluate(() => {
-        const { animate } = Element.prototype;
-        Element.prototype.animate = function (...how) {
-          const held = animate.apply(this, how);
-          held.pause();
-          held.currentTime = 80;
-          return held;
-        };
-      });
+      await holdMotion(page, 80);
       await move(page, after);
       await expect.poll(async () => (await upperEdge(dialog)).behind).not.toBe(0);
       expect(await placeOf(press("Cancel"))).toEqual(place);

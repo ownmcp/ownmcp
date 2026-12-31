@@ -9,7 +9,7 @@ import { Logo } from "./logo.ts";
 import { sizeText } from "./storage.ts";
 import { Button } from "./ui/button.ts";
 import { Checkbox } from "./ui/checkbox.ts";
-import { DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
+import { DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
 
 const number = new Intl.NumberFormat("en");
 
@@ -188,17 +188,16 @@ export const HeldContent = <Msg>(
   return DialogContent(
     h,
     dialog,
-    { closeLabel: accountCopy.close },
-    h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
+    {
+      closeLabel: accountCopy.close,
+      label: title,
+      logo: h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
+      footer: DialogFooter(h).class("flex-wrap").key(leaves ? "leave" : "held").onMount(IgnoreSecondPress()).children(...buttons),
+    },
     DialogHeader(h).children(DialogTitle(h, dialog).children(title), DialogDescription(h, dialog).children(site === null ? label : accountCopy.removeWhich(label, site.label))),
-    DialogBody(
-      h,
-      { key: leaves ? "leave" : held.held, label: title },
-      h.div.class("flex flex-col gap-6").onMount(IgnoreSecondPress()).children(
-        box(),
-        leaves || erased === null ? null : h.dl.class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 leading-5 text-pretty").children(h.dt.class("font-medium").children(copy.deleted), h.dd.class("text-muted-foreground").children(erased)),
-      ),
+    h.div.key(leaves ? "leave" : held.held).class("flex flex-col gap-6").onMount(IgnoreSecondPress()).children(
+      box(),
+      leaves || erased === null ? null : h.dl.class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 leading-5 text-pretty").children(h.dt.class("font-medium").children(copy.deleted), h.dd.class("text-muted-foreground").children(erased)),
     ),
-    DialogFooter(h).key(leaves ? "leave" : "held").onMount(IgnoreSecondPress()).children(...buttons),
   );
 };
