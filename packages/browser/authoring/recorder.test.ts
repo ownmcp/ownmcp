@@ -588,6 +588,8 @@ describe("a credential in a recording", () => {
   });
 
   const said = JSON.stringify({ token: mixed });
+  const framed = { loader: "form", frame: "child", type: "Document", method: "POST", sent: "omitted" } as const;
+  const neverThere = Effect.fail(new Refused({ method: "Network.getRequestPostData", detail: "No resource with given id was found" }));
   const packed = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from(`\r\n${said}\r\n`)]).toString("base64");
   test.each([
     ["the page as text", tab.session, Effect.succeed({ postData: said, base64Encoded: false }), 0],
@@ -608,19 +610,79 @@ describe("a credential in a recording", () => {
     expect(JSON.stringify(requests)).not.toContain(mixed);
   });
 
-  test("that a form uses in a frame is masked, though Chrome has its body only once the next document is there", async () => {
+  test.each([
+    ["at once", 2],
+    ["after a site that takes four seconds", 80],
+  ])("that a form uses in a frame is masked, though Chrome has its body only once the next document is there: %s", async (_, refusals) => {
     const asked = { method: "Network.getRequestPostData", detail: "No resource with given id was found" };
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
-        const left = [Effect.fail(new Refused(asked)), Effect.fail(new Refused(asked))];
+        const left = Array.from({ length: refusals }, () => Effect.fail(new Refused(asked)));
         feed.answer("issue", JSON.stringify({ t: mixed }));
         feed.replies.set("Network.getRequestPostData s", Effect.suspend((): Effect.Effect<object, Refused> => left.pop() ?? Effect.succeed({ postData: said, base64Encoded: false })));
-        return yield* recordedOn(feed, {}, () => feed.publish([...exchange({ id: "issue" }), ...exchange({ id: "form", loader: "form", frame: "child", type: "Document", method: "POST", sent: "omitted", until: "sent" })]));
+        const recording = yield* Effect.forkChild(
+          recordedOn(feed, {}, () => Effect.andThen(feed.publish([...exchange({ id: "issue" }), ...exchange({ id: "form", ...framed, until: "sent" })]), Effect.sleep(Duration.seconds(refusals / 16)))),
+        );
+        yield* TestClock.adjust("12 seconds");
+        return yield* Fiber.join(recording);
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(receipt.unheard).toBe(0);
+    expect(JSON.stringify(requests)).not.toContain(mixed);
+  });
+
+  test("that a form uses in a frame with a process of its own is masked, when only that process has its body", async () => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("issue", JSON.stringify({ t: mixed }));
+        feed.replies.set("Network.getRequestPostData s", neverThere);
+        feed.replies.set("Network.getRequestPostData f", Effect.succeed({ postData: said, base64Encoded: false }));
+        return yield* recordedOn(feed, {}, () => feed.publish([...exchange({ id: "issue" }), ...exchange({ id: "form", ...framed, frame: "target of f", until: "sent" }), worker("f", "iframe")]));
       }),
     );
     expect(receipt.unheard).toBe(0);
     expect(JSON.stringify(requests)).not.toContain(mixed);
+  });
+
+  const message = (opcode: number, payloadData: string) => ({ method: "Network.webSocketFrameSent", params: { requestId: "socket", response: { opcode, payloadData } }, sessionId: tab.session });
+  test.each([
+    ["a form whose answer is no document", {}, exchange({ id: "form", ...framed, until: "failed" }), 0],
+    ["a form that still has no answer", {}, exchange({ id: "form", ...framed, until: "sent" }), 1],
+    ["another request that failed", {}, exchange({ id: "post", method: "POST", sent: "omitted", until: "failed" }), 1],
+    ["a message in bytes whose content Chrome leaves out", {}, [message(2, "")], 1],
+    ["an empty message in words", {}, [message(1, "")], 0],
+    ["a request of the page before", { navigates: true }, [...exchange({ id: "post", method: "POST", sent: "omitted" }), navigated("l2")], 0],
+    ["the form that opened this page", { navigates: true }, [...exchange({ id: "l2", ...framed, loader: "l2", frame: tab.frame, until: "sent" }), navigated("l2")], 1],
+    ["a request of the page that a navigation opens", { navigates: true }, [navigated("l2"), ...exchange({ id: "post", loader: "l2", method: "POST", sent: "omitted" })], 1],
+  ] as const)("a body that nobody can read counts as missed only while it may hide what this page uses: %s", async (_, setup, events, unheard) => {
+    const { receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set("Network.getRequestPostData s", neverThere);
+        const recording = yield* Effect.forkChild(recordedOn(feed, setup, () => feed.publish(events)));
+        yield* TestClock.adjust("12 seconds");
+        return yield* Fiber.join(recording);
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect([receipt.unheard, receipt.closed]).toEqual([unheard, unheard === 0 ? "ended" : "lost"]);
+  });
+
+  const line = "name,city,number\n";
+  test.each([
+    ["at its start", `${said}\n${line.repeat(600_000)}`],
+    ["at its end", `${line.repeat(600_000)}${said}`],
+  ])("a large body leaves the content of a recording as it is, and what it uses %s is masked", async (_, large) => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("issue", JSON.stringify({ t: mixed, other: "plain" }));
+        feed.replies.set("Network.getRequestPostData s", Effect.succeed({ postData: Buffer.from(large).toString("base64"), base64Encoded: true }));
+        return yield* recordedOn(feed, {}, () => feed.publish([...exchange({ id: "issue" }), ...exchange({ id: "use", method: "POST", sent: "omitted" })]));
+      }),
+    );
+    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(":s:1", "")]).toEqual([0, `{"t":"[redacted:known]","other":"plain"}`]);
   });
 
   const orders = [

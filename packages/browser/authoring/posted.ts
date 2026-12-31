@@ -7,32 +7,88 @@ export interface Posted {
   readonly missing: () => number;
 }
 
-const Unsaid = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, loaderId: Schema.optionalKey(Schema.String), request: Schema.Struct({ url: Schema.String, hasPostData: Schema.Literal(true), postData: Schema.optionalKey(Schema.String) }) }));
+export interface PostedOptions {
+  readonly ask: (request: string, session: string | undefined) => Effect.Effect<unknown, BrowserFailure>;
+  readonly sessionOf: (frame: string) => string | undefined;
+  readonly learn: (text: string) => Effect.Effect<void>;
+  readonly document: () => string;
+}
+
+const Unsaid = Schema.decodeUnknownOption(
+  Schema.Struct({
+    requestId: Schema.String,
+    loaderId: Schema.optionalKey(Schema.String),
+    frameId: Schema.optionalKey(Schema.String),
+    request: Schema.Struct({ url: Schema.String, hasPostData: Schema.Literal(true), postData: Schema.optionalKey(Schema.String) }),
+  }),
+);
 const Emptied = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, headers: Schema.Record(Schema.String, Schema.String) }));
+const Failed = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
+const Unshown = Schema.decodeUnknownOption(Schema.Struct({ response: Schema.Struct({ opcode: Schema.Literal(2), payloadData: Schema.Literal("") }) }));
 const Answer = Schema.decodeUnknownEffect(Schema.Struct({ postData: Schema.String, base64Encoded: Schema.optionalKey(Schema.Boolean) }));
 
-const untilCommitted = { schedule: Schedule.spaced(Duration.millis(50)), times: 40 };
+const untilCommitted = Schedule.spaced(Duration.millis(50));
 
-export const makePosted = (ask: (request: string, session: string | undefined) => Effect.Effect<unknown, BrowserFailure>, written: (text: string) => void): Posted => {
-  const [missing, empty] = [new Set<{ readonly requestId: string }>(), new Set<string>()];
+const shortest = 8;
+
+const learntAtEachEnd = 128 * 1024;
+
+const learnable = (body: string) => {
+  const text = body
+    .split(/[\0-\u{8}\v\f\u{e}-\u{1f}\u{7f}\u{fffd}]+/u)
+    .filter(({ length }) => length >= shortest)
+    .join("\n");
+  return text.length <= 2 * learntAtEachEnd ? text : `${text.slice(0, learntAtEachEnd)}\n${text.slice(-learntAtEachEnd)}`;
+};
+
+export const makePosted = ({ ask, sessionOf, learn, document }: PostedOptions): Posted => {
+  const missing = new Set<{ readonly request?: string; readonly document: string }>();
+  const [empty, failed] = [new Set<string>(), new Set<string>()];
+
+  const reads = (event: Event): Effect.Effect<void> | undefined => {
+    const sent = Option.getOrUndefined(Unsaid(event.params));
+    if (sent === undefined || sent.request.postData !== undefined || !/^https?:/iu.test(sent.request.url)) return undefined;
+    const { requestId: request, loaderId, frameId } = sent;
+    const body = { request, document: document() };
+    missing.add(body);
+    let isLast = loaderId !== request;
+    const asked = Effect.suspend(() => {
+      isLast ||= empty.has(request) || failed.has(request);
+      return Effect.catchTag(ask(request, event.sessionId), "Refused", (refused) => {
+        const own = frameId === undefined ? undefined : sessionOf(frameId);
+        return own === undefined || own === event.sessionId ? Effect.fail(refused) : ask(request, own);
+      });
+    });
+    return asked.pipe(
+      Effect.retry({ schedule: untilCommitted, while: ({ _tag }) => _tag === "Refused" && !isLast }),
+      Effect.flatMap(Answer),
+      Effect.flatMap(({ postData, base64Encoded = false }) => learn(learnable(base64Encoded ? Buffer.from(postData, "base64").toString() : postData))),
+      Effect.catchTag("Refused", (refused) => (loaderId === request && failed.has(request) ? Effect.void : Effect.fail(refused))),
+      Effect.andThen(Effect.sync(() => void missing.delete(body))),
+      Effect.ignore,
+    );
+  };
+
   return {
     see: (event) => {
-      const onWire = event.method === "Network.requestWillBeSentExtraInfo" ? Option.getOrUndefined(Emptied(event.params)) : undefined;
-      if (onWire !== undefined && Object.entries(onWire.headers).some(([name, value]) => /^content-length$/iu.test(name) && value.trim() === "0")) empty.add(onWire.requestId);
-      const sent = event.method === "Network.requestWillBeSent" ? Option.getOrUndefined(Unsaid(event.params)) : undefined;
-      if (sent === undefined || sent.request.postData !== undefined || !/^https?:/iu.test(sent.request.url)) return undefined;
-      missing.add(sent);
-      const isDocument = sent.requestId === sent.loaderId;
-      return ask(sent.requestId, event.sessionId).pipe(
-        Effect.retry({ ...untilCommitted, while: ({ _tag }) => isDocument && _tag === "Refused" && !empty.has(sent.requestId) }),
-        Effect.flatMap(Answer),
-        Effect.map(({ postData, base64Encoded = false }) => {
-          written(base64Encoded ? Buffer.from(postData, "base64").toString() : postData);
-          missing.delete(sent);
-        }),
-        Effect.ignore,
-      );
+      switch (event.method) {
+        case "Network.requestWillBeSentExtraInfo": {
+          const onWire = Option.getOrUndefined(Emptied(event.params));
+          if (onWire !== undefined && Object.entries(onWire.headers).some(([name, value]) => /^content-length$/iu.test(name) && value.trim() === "0")) empty.add(onWire.requestId);
+          return undefined;
+        }
+        case "Network.loadingFailed":
+          Option.map(Failed(event.params), ({ requestId }) => failed.add(requestId));
+          return undefined;
+        case "Network.webSocketFrameSent":
+          if (Option.isSome(Unshown(event.params))) missing.add({ document: document() });
+          return undefined;
+        case "Network.requestWillBeSent":
+          return reads(event);
+        default:
+          return undefined;
+      }
     },
-    missing: () => [...missing].filter(({ requestId }) => !empty.has(requestId)).length,
+    missing: () => [...missing].filter((body) => [body.document, body.request].includes(document()) && (body.request === undefined || !empty.has(body.request))).length,
   };
 };
