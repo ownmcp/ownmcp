@@ -124,7 +124,10 @@ function textsInPage(this: InPage, names: ReadonlyArray<AskedName>): typeof Text
   const compact = (text: string) => text.replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, "").toLowerCase();
   const lettersOf = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
   const shares = (text: string, hidden: string) => text !== "" && (hidden.includes(text) || Array.from({ length: Math.max(0, text.length - 2) }, (_, at) => text.slice(at, at + 3)).some((part) => hidden.includes(part)));
-  const typedIn = (element: PageNode) => (element.matches("input, textarea, select") ? [element.value ?? "", element.getAttribute("placeholder") ?? "", ...Array.from(element.options ?? [], ({ label = "" }) => label)] : []);
+  const typedIn = (element: PageNode) => {
+    if (element.matches("optgroup")) return [element.getAttribute("label") ?? ""];
+    return element.matches("input, textarea, select") ? [element.value ?? "", element.getAttribute("placeholder") ?? "", ...Array.from(element.options ?? [], ({ label = "" }) => label)] : [];
+  };
   const isGenerated = (node: PageNode, hidden: string) =>
     ["::before", "::after", "::marker"].some((pseudo) =>
       Array.from(getComputedStyle(node, pseudo).content.matchAll(/"((?:[^"\\]|\\.)*)"/gsu), ([, text = ""]) => lettersOf(text.replace(/\\(.)/gsu, "$1"))).some((text) => shares(text, hidden)),

@@ -37,8 +37,9 @@ function pseudoInPage(this: { readonly bare: Bare }, count: number, ...elements:
       if (own.matches("select, textarea")) {
         const { appearance, overflowClipMargin, overflowX, overflowY } = getComputedStyle(element);
         const isOpen = [overflowX, overflowY].includes("visible") || ([overflowX, overflowY].includes("clip") && /[1-9]/u.test(overflowClipMargin));
+        const isClosed = appearance !== "base-select" && own.matches("select:not([multiple], [size])");
         if (own.matches(":open") && appearance === "base-select") return "place";
-        if (isOpen && (own.scrollWidth > own.clientWidth || own.scrollHeight > own.clientHeight)) return "place";
+        if (isOpen && (!isClosed || own.scrollWidth > own.clientWidth || own.scrollHeight > own.clientHeight)) return "place";
       }
       const { filter, webkitBoxReflect } = hasContent && own.matches("details") ? getComputedStyle(element, "::details-content") : { filter: "none", webkitBoxReflect: "none" };
       if (filter !== "none") return "filter";
