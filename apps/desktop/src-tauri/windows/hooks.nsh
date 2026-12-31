@@ -32,7 +32,7 @@ Var SetupLock
     ${OrIf} $PassiveMode = 1
       !insertmacro WriteErrorToConsole "Another OwnMCP setup is running. Nothing was changed."
     ${Else}
-      MessageBox MB_ICONINFORMATION "OwnMCP is being installed or removed right now. Wait a minute, then start this setup again."
+      MessageBox MB_ICONINFORMATION "OwnMCP is being installed or removed right now. Wait a minute or close the other OwnMCP setup, then start this setup again."
     ${EndIf}
     SetErrorLevel ${ANOTHER_SETUP_RUNS}
     Quit
