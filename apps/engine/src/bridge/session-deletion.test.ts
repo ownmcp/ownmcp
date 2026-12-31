@@ -1,4 +1,4 @@
-import { describe, expect, onTestFinished, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { accountLayout } from "@ownmcp.dev/browser/profile";
 import { RecipeVersion } from "@ownmcp.dev/format/registry";
@@ -10,9 +10,9 @@ import { Duration, Effect, Layer } from "effect";
 import type { SqlClient } from "effect/sql";
 import { savedSession } from "../../../../fixtures/chat/bridge.ts";
 import { startService } from "../../../../fixtures/chat/service.ts";
+import { endsBefore, scratch } from "../../test/bridge/folder.ts";
 import { pooled } from "../../test/bridge/pooled.ts";
 import { childProgram, disconnectProgram, inFile, savedAt, twoFormats } from "../../test/bridge/saved.ts";
-import { scratch } from "../../test/harness.ts";
 import { fileCredentials, keyFile, markerIn, servicesAt } from "../../test/mirror-start.ts";
 import { settled } from "../../test/bridge/worker.ts";
 import { integration, scriptedLease } from "../../test/platform-engine.ts";
@@ -37,7 +37,7 @@ const bridges = bridgeStops([{ id: integration, version: RecipeVersion.make("1.0
 const disconnected = async (label: string, seams: Seams = {}) => {
   const root = scratch(label);
   const engine = await engineAt(root, { bridges, retry: Duration.millis(20), ...seams });
-  onTestFinished(engine.close);
+  endsBefore(root, engine.close);
   const account = await connect(root, engine, "alice");
   await engine.disconnect(account);
   await signedIn(root, account);
@@ -105,7 +105,7 @@ describe("the deletion of the sign-in of an account of a bridge", () => {
       retry: Duration.millis(20),
       fixture: { credentials: { ...credentials, lookup: (ref) => Effect.suspend(() => (isLocked ? Effect.succeed(locked) : credentials.lookup(ref))), keyring: Effect.sync(() => (isLocked ? locked : ready)) } },
     });
-    onTestFinished(engine.close);
+    endsBefore(root, engine.close);
     const account = await connect(root, engine, "alice");
     await engine.disconnect(account);
     await signedIn(root, account);
@@ -141,7 +141,7 @@ describe("the deletion of the sign-in of an account of a bridge", () => {
   test("takes the one in a replaced store with it", async () => {
     const root = scratch("session-replaced-store");
     const saved = await savedAt(root);
-    onTestFinished(saved.close);
+    endsBefore(root, saved.close);
     const replaced = "invented-replaced";
     await Effect.runPromise(stores.created.mirror(replaced, generation)(mirrorLayout(root).fileOf(replaced, generation)).pipe(Effect.provide(servicesAt(root))));
     await signedIn(root, replaced);
@@ -161,7 +161,7 @@ describe("the deletion of the sign-in of an account of a bridge", () => {
     const [output, errors] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
     const between = await rowsIn(root, "a");
     const next = await savedAt(root);
-    onTestFinished(next.close);
+    endsBefore(root, next.close);
     const { finish } = await next.deletions();
     await next.run(finish("a"));
     expect({ output, errors, between, rows: await rowsIn(root, "a"), message: await messageIn(root, "a") }).toEqual({ output: "", errors: "", between: 3, rows: 0, message: markerBody("a") });
@@ -173,7 +173,7 @@ type Leaving = Pick<AccountLease["Service"], "rest" | "retire">;
 const started = async (root: string, leaving: Partial<Leaving> = {}, seams: Seams = {}) => {
   const { lease } = scriptedLease(() => Effect.die(new Error("No account of this test calls its site.")));
   const engine = await engineAt(root, { bridges, retry: Duration.millis(20), lease: Layer.succeed(AccountLease)({ ...lease, ...leaving }), ...seams });
-  onTestFinished(engine.close);
+  endsBefore(root, engine.close);
   return engine;
 };
 
