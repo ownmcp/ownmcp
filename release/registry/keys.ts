@@ -13,6 +13,7 @@ const lines = {
 type Line = keyof typeof lines;
 const names = ["registry", "updates"] as const;
 const years = 2;
+const lastDayOfEd25519 = "2027-12-01";
 const checkout = path.join(import.meta.dir, "..", "..");
 const vaultFolder = "MacBook only";
 const keychain = path.join(homedir(), "Library", "Keychains", "login.keychain-db");
@@ -159,13 +160,15 @@ const heldOnline = async (line: Line, { signed: { version, keys, roles } }: Root
 
 const expiry = () => {
   const date = new Date(Date.now());
+  if (date.toISOString() >= lastDayOfEd25519) throw new Error(`A root of Ed25519 keys ends on ${lastDayOfEd25519} at the latest, and that day has come. Nothing changed.`);
   date.setUTCDate(Math.min(date.getUTCDate(), 28));
   date.setUTCFullYear(date.getUTCFullYear() + years);
-  return `${date.toISOString().slice(0, 10)}T00:00:00Z`;
+  const day = date.toISOString().slice(0, 10);
+  return `${day < lastDayOfEd25519 ? day : lastDayOfEd25519}T00:00:00Z`;
 };
 
-const documentsOf = (line: Line, before: readonly Root[], signers: readonly [Signer, ...Signer[]], { targets, snapshot, timestamp, list, updater }: Online) => {
-  const [version, expires] = [before.length + 1, expiry()];
+const documentsOf = (line: Line, expires: string, before: readonly Root[], signers: readonly [Signer, ...Signer[]], { targets, snapshot, timestamp, list, updater }: Online) => {
+  const version = before.length + 1;
   const one = (signer: Public) => ({ signers: [signer], threshold: 1 });
   const text = signed(root(version, { root: one(signers[0]), targets: one(targets ?? signers[0]), snapshot: one(snapshot), timestamp: one(timestamp) }, expires, true), signers);
   checkChain([...before.map((held) => held.text), text]);
@@ -186,6 +189,7 @@ const write = async (documents: readonly { readonly file: string; readonly text:
 };
 
 const make = async () => {
+  const expires = expiry();
   const held = await Promise.all(names.map(async (line) => ({ line, text: await readFile(at(line, "root.json"), "utf8") })));
   const open = held.flatMap(({ line, text }) => (text.startsWith('{"placeholder"') ? [line] : []));
   if (open.length === 0) throw new Error("Both root.json files are real roots, so make changed nothing. Use renew.");
@@ -193,7 +197,7 @@ const make = async () => {
   syncVault();
   const keys = open.map((line) => ({ line, key: nextKey(line, []) }));
   for (const { line, key } of keys) store(line, key);
-  const made = keys.map(({ line, key }) => ({ line, documents: documentsOf(line, [], [key], newOnline(line)) }));
+  const made = keys.map(({ line, key }) => ({ line, documents: documentsOf(line, expires, [], [key], newOnline(line)) }));
   await write(made.flatMap(({ documents }) => documents));
   await write(made.map(({ line, documents }) => ({ file: at(line, "root.json"), text: documents.at(-1)?.text ?? "" })));
 };
@@ -205,6 +209,7 @@ const check = async () => {
 };
 
 const renew = async (line: Line, options: readonly string[]) => {
+  const expires = expiry();
   const roots = await rootsOf(line);
   const last = roots.at(-1);
   if (last === undefined) return;
@@ -218,7 +223,7 @@ const renew = async (line: Line, options: readonly string[]) => {
     store(line, key);
     signers.unshift(key);
   }
-  await write(documentsOf(line, roots, signers, isOnline ? newOnline(line) : await heldOnline(line, last, old)));
+  await write(documentsOf(line, expires, roots, signers, isOnline ? newOnline(line) : await heldOnline(line, last, old)));
 };
 
 const [command, line, ...options] = process.argv.slice(2);
