@@ -178,7 +178,7 @@ describe("a recording in Chrome", () => {
   const moves = `new Promise((resolve) => void Object.assign(document.querySelector("iframe"), { onload: () => resolve(1), src: "FAR/home" }))`;
   const sharing = `const text = "onconnect = ({ ports: [port] }) => { port.onmessage = ({ data: [address, bearer] }) => fetch(address, { headers: { authorization: 'Bearer ' + bearer } }); };"; globalThis.shared = new SharedWorker(URL.createObjectURL(new Blob([text], { type: "text/javascript" }))); shared.port.start();`;
   const asksShared = (issued: string) => `shared.port.postMessage(["SITE/open/status", "${issued}"])`;
-  const works = `const text = "onmessage = ({ data: [address, bearer] }) => { void fetch(address, { keepalive: true, headers: { authorization: 'Bearer ' + bearer } }); self.close(); };"; globalThis.own = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));`;
+  const works = `const text = "onmessage = ({ data: [address, bearer] }) => { fetch(address, { headers: { authorization: 'Bearer ' + bearer } }).finally(() => self.close()); };"; globalThis.own = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));`;
   const asksOwn = (issued: string) => `own.postMessage(["SITE/open/status", "${issued}"])`;
   const link = (attributes: string) => `document.body.append(Object.assign(document.createElement("a"), { href: "/home", textContent: "x", style: "position:fixed;inset:0;z-index:9", ${attributes} }))`;
   const ctrl = { button: "left", buttons: 1, modifiers: process.platform === "darwin" ? 4 : 2 };

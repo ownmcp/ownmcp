@@ -63,7 +63,7 @@ export const makeProofs = (page: string): Proofs => {
   const followed = () => {
     for (const [session, proof] of proofs) {
       if (session === page || proof.isApart) continue;
-      if (proof.frame !== undefined || (proof.hasLeft && proof.hasStarted)) proofs.delete(session);
+      if (proof.hasLeft && proof.hasStarted) proofs.delete(session);
       else proof.isOfPageBefore = true;
     }
   };
