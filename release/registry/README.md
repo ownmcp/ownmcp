@@ -2,16 +2,13 @@
 
 ## State today
 
-`release/registry/root.json` and `release/tuf/root.json` are placeholders. No real key exists, and no registry is public. `keys.ts` has run with test keys only, with stand-ins for `vault-run`, `security`, and `gh`, and with the real `security` command on a GitHub Mac.
+`release/registry/root.json` and `release/tuf/root.json` are the first real roots. Both end on 2027-12-01. The secrets of the four environments are set. The registry has no release yet, so `https://registry.ownmcp.dev/1/` answers with HTTP 404.
 
-| Works today with test keys | Blocked until the real root is on `main` of `ownmcp/ownmcp` |
+| Works today | Needs the workflows and the first release in `ownmcp-integrations/registry` |
 | --- | --- |
-| Tests in `release/registry/` | `check.yml`, `publish.yml`, and `refresh.yml` in `ownmcp-integrations/registry` (require matching `release/registry/root.json`) |
-| Local drill with `scripts/release/registry-drill.ts` | Secrets in the four environments (set by `keys.ts make`) |
-| `keys.ts` (`make`, `check`, `renew`) and `root.ts check` | First release |
-| | `registry verify` in `.github/workflows/registry-state.yml` against `https://registry.ownmcp.dev/1/` |
-| | `.github/workflows/registry-workflows.yml` (`ownmcp-integrations/registry` has no workflows yet) |
-| | Installing a recipe from `https://registry.ownmcp.dev/1/` |
+| Tests in `release/registry/` and the local drill with `scripts/release/registry-drill.ts`, both with test keys | `registry verify` in `.github/workflows/registry-state.yml` against `https://registry.ownmcp.dev/1/` |
+| `keys.ts` (`check`, `renew`) and `root.ts check` | `.github/workflows/registry-workflows.yml` |
+| Building the desktop app for users, with the real roots inside | Installing a recipe from `https://registry.ownmcp.dev/1/` |
 
 Build the desktop trust reader in `apps/desktop` before running the local drill:
 
@@ -38,8 +35,8 @@ bun --no-install scripts/release/registry-drill.ts apps/desktop/target/debug/exa
 | `state.ts` | Reads the newest signed state across `https://registry.ownmcp.dev/1/` and branch `served` against reviewed roots (`newest`, `news`, `check-renew`, `check-deploy`, `left`). |
 | `keys.ts` | Makes the root and online keys for the registry and app updates (`make`), compares both copies of each root key (`check`), and signs the next root (`renew`). |
 | `root.ts` | Checks a root chain (`check`), refuses a root that names more than one key for a role, and detects unreviewed roots. |
-| `root.json` | Placeholder for the first root, which the app carries. |
-| `roots/` | `N.root.json`, every root of the registry. `make` creates the folder. |
+| `root.json` | The first root, which the app carries. |
+| `roots/` | `N.root.json`, every root of the registry. |
 | `workflows/` | Workflow templates `check.yml`, `publish.yml`, and `refresh.yml` for `ownmcp-integrations/registry`. |
 | `*.test.ts`, `*.fixture.ts` | Tests, test-key fixtures, and stand-ins for `vault-run`, `security`, and `gh`. |
 
