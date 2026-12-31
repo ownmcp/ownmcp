@@ -136,6 +136,8 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
 
   const author = sql.literal("e.attribution ->> '$.author.id'");
 
+  const isShown = sql.literal("e.kind = 'message' AND e.class = 'log' AND e.removed_at IS NULL");
+
   const messagesNamed = (ids: ReadonlyArray<string>) =>
     sql<SavedEntity & { readonly author: string | null }>`SELECT ${saved}, ${author} AS author FROM ${each(ids.map(entitiesNamed))} n CROSS JOIN entity e ON e.kind = 'message' AND e.id >= n.value ->> 0 AND e.id < n.value ->> 1`;
 
@@ -161,7 +163,7 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
       return { entities: [...rows.map(({ author: _, ...row }) => row), ...others], markers: markers.map(markerOf), traces, aliases: [...sameMessages, ...sameThreads, ...samePeople] } satisfies Around;
     });
 
-  const inScopes = (threads: ReadonlyArray<string>) => sql`${each(threads.map(messageScope))} n CROSS JOIN entity e ON e.scope = n.value AND e.kind = 'message' AND e.class = 'log' AND e.removed_at IS NULL`;
+  const inScopes = (threads: ReadonlyArray<string>) => sql`${each(threads.map(messageScope))} n CROSS JOIN entity e ON e.scope = n.value AND ${isShown}`;
 
   const messagesIn = ({ thread, since = null, until, limit }: { readonly thread: string; readonly since?: Time; readonly until: DateTime.Utc; readonly limit: number }) =>
     Effect.gen(function* () {
@@ -170,14 +172,14 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
       return yield* sql<SavedEntity>`SELECT ${saved} FROM ${inScopes(threads)} WHERE ${time} >= ${since === null ? "" : sortable(since)} AND ${time} <= ${sortable(until)} LIMIT ${limit}`;
     });
 
-  const inSmallerChats = (groups: ReadonlyArray<ReadonlyArray<string>>) =>
+  const byAuthors = (people: ReadonlyArray<string>) => sql`${each(people)} n CROSS JOIN entity e ON ${author} = n.value AND ${isShown}`;
+
+  const inSmallerSides = (sides: ReadonlyArray<ReturnType<typeof inScopes>>) =>
     Effect.gen(function* () {
-      const counts = yield* sql<{ readonly thread: string; readonly held: number }>`SELECT n.value ->> 0 AS thread, (SELECT count(*) FROM entity e WHERE e.scope = n.value ->> 1 AND e.kind = 'message' AND e.class = 'log' AND e.removed_at IS NULL) AS held FROM ${each(groups.flat().map((thread) => [thread, messageScope(thread)]))} n`;
-      const held = new Map(counts.map(({ thread, held: count }) => [thread, count]));
-      const countOf = (thread: string) => held.get(thread) ?? 0;
-      const smaller = groups.flatMap((threads) => threads.filter((thread) => countOf(thread) > 0).toSorted((left, right) => countOf(right) - countOf(left)).slice(1));
-      const rows = yield* sql<{ readonly id: string }>`SELECT e.id FROM ${inScopes(smaller)}`;
-      return rows.map(({ id }) => placeOf(id).id);
+      const counted = yield* Effect.forEach(sides, (side) => Effect.map(sql<{ readonly held: number }>`SELECT count(*) AS held FROM ${side}`, ([row]) => ({ side, held: row?.held ?? 0 })));
+      const smaller = counted.filter(({ held }) => held > 0).toSorted((left, right) => right.held - left.held).slice(1);
+      const rows = yield* Effect.forEach(smaller, ({ side }) => sql<{ readonly id: string }>`SELECT e.id FROM ${side}`);
+      return rows.flat().map(({ id }) => placeOf(id).id);
     });
 
   const heldTwice = (messages: ReadonlyArray<string>, isThreadJoined: (thread: string) => boolean) =>
@@ -198,13 +200,12 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
     Effect.gen(function* () {
       const ids = withGroups([from, to], yield* groupsOf(kind, [from, to]));
       if (kind === "message") return ids;
-      if (kind === "thread") return unique([...(yield* tracedIn("thread", ids)), ...(yield* heldTwice(yield* inSmallerChats([ids]), (thread) => ids.includes(thread)))]);
-      const aliases = yield* sql<SavedAlias>`SELECT kind, id, saved AS "group" FROM intake_alias WHERE kind IN ('message', 'thread')`;
-      const messages = aliases.filter((alias) => alias.kind === "message").map(({ id }) => id);
-      const chats = [...Map.groupBy(aliases.filter((alias) => alias.kind === "thread"), ({ group }) => group).values()].map((members) => members.map(({ id }) => id));
-      const twice = yield* heldTwice([...messages, ...(yield* inSmallerChats(chats))], () => false);
-      const written = yield* sql<{ readonly id: string }>`SELECT e.id FROM ${each(twice.map(entitiesNamed))} n CROSS JOIN entity e ON e.kind = 'message' AND e.id >= n.value ->> 0 AND e.id < n.value ->> 1 WHERE ${author} IN ${listed(ids)}`;
-      return unique([...(yield* tracedIn("author", ids)), ...written.map(({ id }) => placeOf(id).id)]);
+      if (kind === "person") {
+        const sides = yield* Effect.forEach([from, to], (id) => Effect.map(groupsOf(kind, [id]), (aliases) => byAuthors(withGroups([id], aliases))));
+        return unique([...(yield* tracedIn("author", ids)), ...(yield* heldTwice(yield* inSmallerSides(sides), () => false))]);
+      }
+      const messages = yield* inSmallerSides(ids.map((id) => inScopes([id])));
+      return unique([...(yield* tracedIn("thread", ids)), ...(yield* heldTwice(messages, (thread) => ids.includes(thread)))]);
     });
 
   const recorded = (source: string, occurrences: ReadonlyArray<string>) =>
