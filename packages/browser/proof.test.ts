@@ -154,6 +154,16 @@ describe("the proof exchange behind a simulated page", () => {
     });
   });
 
+  test("a proof answered 429 is Throttled and sends no operation request, also where the probe itself would read the account from that reply", async () => {
+    const readsAnyReply: ProbeRole = { ...probeAt(origin), decode: () => Effect.succeed({ _tag: "Subject", subject: "a" }) };
+    expect(await counted([reply(429, { account: { id: "a" } })], conversation, readsAnyReply)).toEqual({ result: { proof: "Throttled", until: 60_000 }, fetches: 1 });
+  });
+
+  test("a read whose own reply names another account gives SessionChanged, and one that names the account gives its reply", async () => {
+    const after = (id: string) => counted([signedInA, reply(200, { account: { id }, items: [] })]);
+    expect({ other: await after("b"), own: await after("a") }).toEqual({ other: { result: { failure: "SessionChanged" }, fetches: 2 }, own: { result: { status: 200 }, fetches: 2 } });
+  });
+
   test("a probe without its cookie is a changed site for an account without a sign-in, and sends no request", async () => {
     const observed = await Effect.runPromise(
       Effect.gen(function* () {
