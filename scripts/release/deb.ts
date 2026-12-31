@@ -10,7 +10,7 @@ export const gstPlugin = { file: "usr/lib/ownmcp/gstreamer-1.0/libgsttauriasset.
 
 export const expectedControl = { Package: "ownmcp", Version: version, Architecture: "amd64", Description: "Gives AI agents access to your own accounts on your own device" } as const;
 
-export const expectedDepends = ["libayatana-appindicator3-1", "xvfb", "xauth", "openbox", "libwebkit2gtk-4.1-0", "libgtk-3-0"] as const;
+export const expectedDepends = [`libc6 (>= ${floor.glibc})`, "libayatana-appindicator3-1", "xvfb", "xauth", "openbox", "libwebkit2gtk-4.1-0", "libgtk-3-0"] as const;
 
 export const expectedFiles = [
   "usr/bin/ownmcp",
@@ -41,7 +41,7 @@ export type Image = { readonly system: string; readonly release: string; readonl
 export const parseControl = (text: string): ReadonlyMap<string, string> =>
   new Map(text.split("\n").flatMap((line) => (/^[A-Za-z][A-Za-z0-9-]*:/.test(line) ? [[line.slice(0, line.indexOf(":")), line.slice(line.indexOf(":") + 1).trim()] as const] : [])));
 
-export const parseDepends = (field: string) => field.split(",").map((entry) => entry.trim().split(/\s+/)[0] ?? "").filter((name) => name !== "");
+export const parseDepends = (field: string) => field.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
 
 export const compareVersions = (left: string, right: string) => {
   const a = left.split(".").map(Number);

@@ -23,9 +23,9 @@ export const selection = {
   },
   darwin: {
     target: "darwin-arm64",
-    candidate: "ed87e3fe3549e5152501e9c869624c7d9afe25e1",
-    run: 51249271326,
-    sha256: "711494df2cc5cd6f1ce52b79b2a8fede3c1443198ddd0f9162a9fac5b397a9f5",
+    candidate: "277e54d805bfff59de8e63d60f7df0ecc52cb7eb",
+    run: 52823232556,
+    sha256: "6648923e963bd7a45ec37ff5becfbb4cb3b48de890a9c6bbef02460a4c9129ae",
   },
 } as const satisfies Readonly<Record<string, Choice>>;
 
@@ -56,9 +56,9 @@ export const unicodeSelection = {
   },
   darwin: {
     target: "darwin-arm64",
-    candidate: "2e0259480b40beb5b067da906ca021704e2be634",
-    run: 48278743865,
-    librarySha256: "af3970dd1c822a4350bc49fda96bee224d62275a90df6a9d3a9a1fb0a181c593",
+    candidate: "277e54d805bfff59de8e63d60f7df0ecc52cb7eb",
+    run: 52823232556,
+    librarySha256: "9466781771038508429156df773a40697f6168ea2e59c0b016edde743539354c",
     dataSha256: "208a8392975e81a351fd9e3759f7a2c7a5659c97ef258c7a7435e2d9c31a61ce",
   },
 } as const satisfies Readonly<Record<string, UnicodeChoice>>;

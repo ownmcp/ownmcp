@@ -56,6 +56,11 @@ describe("the DEB inventory", () => {
     ]);
   });
 
+  test("names a package that installs on a system below the glibc floor", () => {
+    const depends = expectedDepends.map((entry) => (entry.startsWith("libc6") ? "libc6 (>= 2.36)" : entry));
+    expect(inventoryProblems({ ...sound, control: new Map([...sound.control, ["Depends", depends.join(", ")]]) })).toEqual([`Depends lists ${JSON.stringify(depends)}, expected ${JSON.stringify(expectedDepends)}`]);
+  });
+
   test("names a package that leaves out the tray library", () => {
     expect(inventoryProblems({ ...sound, control: new Map([...sound.control, ["Depends", "libwebkit2gtk-4.1-0, libgtk-3-0"]]) })).toEqual([
       `Depends lists ["libwebkit2gtk-4.1-0","libgtk-3-0"], expected ${JSON.stringify(expectedDepends)}`,
