@@ -336,6 +336,8 @@ describe("the messages that an alias can join", () => {
     ];
     const notes = [...group("thread", "garden", "garden-hidden"), ...group("message", "old", "new"), ...group("message", "near", "far"), traced("deleted", { author: "ada-hidden" }), traced("another", { author: "bo" })];
     expect(await joined({ kind: "person", from: "ada", to: "ada-hidden" }, changes, notes)).toEqual(["both", "deleted", "new", "old"]);
+    const others = [...group("person", "ada", "ada-phone"), ...group("person", "ada-hidden", "ada-tablet")];
+    expect(await joined({ kind: "person", from: "ada-phone", to: "ada-tablet" }, changes, [...notes, ...others])).toEqual(["both", "deleted", "new", "old"]);
   });
 });
 
