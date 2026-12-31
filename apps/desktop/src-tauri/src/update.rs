@@ -944,7 +944,7 @@ pub mod tests {
             self.receipted.lock().unwrap().push(accepted(&self.dir) && self.dir.join(BYTES).exists());
             if let (true, Some((entered, release))) = (first, &self.gate) {
                 entered.send(()).unwrap();
-                release.lock().unwrap().recv().unwrap();
+                release.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
             }
             (!self.refuse).then(|| Resumed(self.resumes.clone()))
         }
