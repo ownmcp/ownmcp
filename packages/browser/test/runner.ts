@@ -278,7 +278,7 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    expect(seen).toEqual({ typed: ["OutcomeUnknown", "unknown", "complete"], value: "", hasFocus: true, other: 2 });
+    expect(seen).toEqual({ typed: ["OutcomeUnknown", "unknown", "lost"], value: "", hasFocus: true, other: 2 });
   });
 
   test("reaches a tab behind another one, and the page is hidden again before the recording ends", async () => {
