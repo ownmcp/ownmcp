@@ -208,7 +208,7 @@ test.describe("the dialog before the press", () => {
     const { body, open, confirm, done } = await ask(page, "disconnected", none);
     await expect(confirm).toBeEnabled();
     await expect(open).toHaveCount(0);
-    await expect(body).toHaveText(/^DeletedSaved messages and profiles, and the sign-in\. This cannot be undone\./);
+    await expect(body).toHaveText(/^Delete the data of this account\?alex-morgan on LinkedInDeletedSaved messages and profiles, and the sign-in\. This cannot be undone\./);
     await confirm.click();
     await expect(done).toBeVisible();
     expect(await sent(page)).toEqual([request("keep")]);
@@ -379,7 +379,7 @@ test.describe("a folder that cannot be reached", () => {
     await expect(dialog).toHaveAccessibleDescription("alex-morgan on LinkedIn");
     await expect(dialog).toBeFocused();
     await expect(body).toHaveText(
-      `214 saved files${folder}Try againOwnMCP cannot reach this folder.The deletion goes on by itself once the folder is back. If it is on another drive, connect the drive.DeletedSaved messages and profiles, and the sign-in.`,
+      `The files are not deleted yetalex-morgan on LinkedIn214 saved files${folder}Try againOwnMCP cannot reach this folder.The deletion goes on by itself once the folder is back. If it is on another drive, connect the drive.DeletedSaved messages and profiles, and the sign-in.`,
     );
     await button("Keep waiting").click();
     await expect(dialog).toHaveCount(0);
@@ -396,7 +396,7 @@ test.describe("a folder that cannot be reached", () => {
     await expect(body).toContainText(`1 saved file${folder}Try again`);
     await button("Delete without the file").click();
     await expect(dialog).toHaveAccessibleName("Delete this account without its file?");
-    await expect(body).toHaveText(`OwnMCP will not delete 1 saved file${folder}OwnMCP no longer knows it after this. If it still exists, only you can delete it.`);
+    await expect(body).toHaveText(`Delete this account without its file?alex-morgan on LinkedInOwnMCP will not delete 1 saved file${folder}OwnMCP no longer knows it after this. If it still exists, only you can delete it.`);
   });
 
   test("with files of the person alone gives no number", async ({ page }) => {
@@ -561,7 +561,7 @@ test.describe("a file that cannot be deleted", () => {
   test("is named with its size and the way to its folder", async ({ page }) => {
     const { dialog, body, button, use } = await press(page, many, fileHeld(1, 2_400_000));
     await expect(dialog).toHaveAccessibleName("One file is not deleted yet");
-    await expect(body).toHaveText(`${name}2 MBOpen folderYour device did not let OwnMCP delete it.Quit programs that may use it, then try again.DeletedThe other 213 files, saved messages and profiles, and the sign-in.`);
+    await expect(body).toHaveText(`One file is not deleted yetalex-morgan on LinkedIn${name}2 MBOpen folderYour device did not let OwnMCP delete it.Quit programs that may use it, then try again.DeletedThe other 213 files, saved messages and profiles, and the sign-in.`);
     await expect(use).toContainText("One file is not deleted yetYour device did not let OwnMCP delete it.");
     await button("Open folder").click();
     await expect.poll(() => page.evaluate(() => window.ownmcpShell.folderRequests)).toEqual([{ account: "linkedin-1" }]);
@@ -574,7 +574,7 @@ test.describe("a file that cannot be deleted", () => {
   test("stands first for all files that stayed", async ({ page }) => {
     const { dialog, body, button } = await press(page, many, fileHeld(3, 7_100_000));
     await expect(dialog).toHaveAccessibleName("3 files are not deleted yet");
-    await expect(body).toHaveText(`${name}and 2 more, 7 MBOpen folderYour device did not let OwnMCP delete them.Quit programs that may use them, then try again.DeletedThe other 211 files, saved messages and profiles, and the sign-in.`);
+    await expect(body).toHaveText(`3 files are not deleted yetalex-morgan on LinkedIn${name}and 2 more, 7 MBOpen folderYour device did not let OwnMCP delete them.Quit programs that may use them, then try again.DeletedThe other 211 files, saved messages and profiles, and the sign-in.`);
     await button("Delete without the files").click();
     await expect(body).toContainText(`3 saved files stay${folder}OwnMCP no longer knows them after this. Only you can delete them then.`);
   });
@@ -631,7 +631,7 @@ test.describe("the way out", () => {
     await settle(page);
     await button("Delete without the files").dblclick();
     await expect(dialog).toHaveAccessibleName("Delete this account without its files?");
-    await expect(body).toHaveText(`OwnMCP will not delete 214 saved files${folder}OwnMCP no longer knows them after this. If they still exist, only you can delete them.`);
+    await expect(body).toHaveText(`Delete this account without its files?alex-morgan on LinkedInOwnMCP will not delete 214 saved files${folder}OwnMCP no longer knows them after this. If they still exist, only you can delete them.`);
     await expect(dialog).toBeFocused();
     await page.keyboard.press("Enter");
     await settle(page);
