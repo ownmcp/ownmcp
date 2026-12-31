@@ -5,7 +5,7 @@ webview=(libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-
 case "$list" in
   gnome-keyring) packages=(gnome-shell gnome-keyring dbus-bin xwayland libegl-mesa0 libgl1-mesa-dri) ;;
   platform) packages=("${webview[@]}" dbus-tests openbox sway fonts-wqy-microhei) ;;
-  sessions) packages=("${webview[@]}" mutter) ;;
+  sessions) packages=("${webview[@]}" mutter gnome-shell gjs libglib2.0-bin) ;;
   *) echo "::error::There is no package list $list." && exit 1 ;;
 esac
 archives="$HOME/.cache/$list-debs"

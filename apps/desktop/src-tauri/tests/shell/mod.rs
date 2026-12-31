@@ -131,7 +131,7 @@ impl Drop for Shell {
 }
 
 impl Shell {
-    pub fn start() -> Shell {
+    pub fn launch() -> Shell {
         let home = std::env::temp_dir().join(format!("ownmcp-frames-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
@@ -157,7 +157,7 @@ impl Shell {
                 written.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(line);
             }
         });
-        let mut shell = Shell {
+        let shell = Shell {
             child,
             input,
             lines,
@@ -165,6 +165,11 @@ impl Shell {
             frame: Rect::default(),
         };
         shell.wait_for(COLD_START, "a rendered first view", |seen| seen.iter().any(|line| line.starts_with("shown ")));
+        shell
+    }
+
+    pub fn start() -> Shell {
+        let mut shell = Shell::launch();
         shell.frame = fit(&shell.state());
         shell.reset();
         shell

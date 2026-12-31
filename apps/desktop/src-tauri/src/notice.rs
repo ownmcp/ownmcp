@@ -28,7 +28,12 @@ struct Service {
     shown: Shown,
 }
 
-pub fn start(open: impl Fn(String) + Clone + Send + 'static) -> Sender<Change> {
+pub struct Press {
+    pub link: String,
+    pub token: Option<String>,
+}
+
+pub fn start(open: impl Fn(Press) + Clone + Send + 'static) -> Sender<Change> {
     let (sender, changes) = channel::<Change>();
     std::thread::spawn(move || {
         let mut service: Option<Service> = None;
@@ -45,7 +50,7 @@ pub fn start(open: impl Fn(String) + Clone + Send + 'static) -> Sender<Change> {
     sender
 }
 
-fn show(service: &mut Option<Service>, notice: Notice, open: &(impl Fn(String) + Clone + Send + 'static)) -> zbus::Result<()> {
+fn show(service: &mut Option<Service>, notice: Notice, open: &(impl Fn(Press) + Clone + Send + 'static)) -> zbus::Result<()> {
     let held = match service.take().filter(Service::is_there) {
         Some(held) => held,
         None => Service::connect(open.clone())?,
@@ -60,7 +65,7 @@ impl Drop for Service {
 }
 
 impl Service {
-    fn connect(open: impl Fn(String) + Send + 'static) -> zbus::Result<Service> {
+    fn connect(open: impl Fn(Press) + Send + 'static) -> zbus::Result<Service> {
         let connection = Connection::session()?;
         let answer = call(&connection, SERVICE, "GetCapabilities", &())?;
         let capabilities: Vec<String> = answer.body().deserialize()?;
@@ -75,8 +80,9 @@ impl Service {
         let shown = Shown::default();
         let listed = shown.clone();
         std::thread::spawn(move || {
+            let mut token = None;
             for signal in signals.map_while(Result::ok) {
-                follow(&signal, &listed, &open);
+                follow(&signal, &listed, &mut token, &open);
             }
         });
         Ok(Service {
@@ -132,18 +138,25 @@ fn call(connection: &Connection, service: &str, method: &str, body: &(impl serde
     connection.call_method(Some(service), OBJECT, Some(SERVICE), method, body)
 }
 
-fn follow(signal: &Message, shown: &Shown, open: &impl Fn(String)) {
+fn follow(signal: &Message, shown: &Shown, token: &mut Option<(u32, String)>, open: &impl Fn(Press)) {
     let header = signal.header();
     match header.member().map(|member| member.as_str()) {
+        Some("ActivationToken") => *token = signal.body().deserialize().ok(),
         Some("ActionInvoked") => {
-            let link = signal
+            let token = token.take();
+            let press = signal
                 .body()
                 .deserialize::<(u32, String)>()
                 .ok()
                 .filter(|(_, action)| action == PRESSED)
-                .and_then(|(number, _)| Some(shown.list().get(&number)?.link.clone()));
-            if let Some(link) = link {
-                open(link);
+                .and_then(|(number, _)| {
+                    Some(Press {
+                        link: shown.list().get(&number)?.link.clone(),
+                        token: token.and_then(|(given, token)| (given == number).then_some(token)),
+                    })
+                });
+            if let Some(press) = press {
+                open(press);
             }
         }
         Some("NotificationClosed") => {
