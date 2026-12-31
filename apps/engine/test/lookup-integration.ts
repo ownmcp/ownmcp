@@ -1,12 +1,13 @@
 import type { BridgeFailure } from "@ownmcp.dev/bridge-sdk/connect";
 import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import type { Posted } from "@ownmcp.dev/bridge-sdk/post";
-import { type Host, type HostedExecutor, OriginDenied, ReplyLost, SessionExecutor, Throttled, UpstreamChanged } from "@ownmcp.dev/core/executor";
+import { type Host, type HostedExecutor, OriginDenied, ReplyLost, SessionExecutor } from "@ownmcp.dev/core/executor";
 import { Admitted } from "@ownmcp.dev/core/journal";
 import { makeSession, type Operation, type ReadOperation } from "@ownmcp.dev/core/kernel";
-import { DateTime, Duration, Effect, Option, Result, Schema } from "effect";
+import { Clock, DateTime, Effect, Option, Result, Schema } from "effect";
 import type { Enrolment } from "../src/engine.ts";
 import { type Provider, providerIn } from "../src/offered.ts";
+import { readFailureOf } from "../src/bridge/outcomes.ts";
 import { reconciled } from "../src/bridge/reconcile.ts";
 import { siteRecipeWith } from "./edited-recipe.ts";
 import { fixtureLogo, integration, scriptedLease } from "./platform-engine.ts";
@@ -38,12 +39,6 @@ export const lookupService = (kept: ReadonlyArray<Message> = []) => {
     const message = messages.find((held) => held.request === request);
     return message === undefined ? null : postedOf(message);
   });
-  const failed = (operation: string, error: BridgeFailure | "unreadable") => {
-    if (error === "unreadable" || !("reason" in error)) return Effect.fail(new UpstreamChanged({ operation }));
-    const { reason } = error;
-    const wait = reason._tag === "RateLimited" ? reason.retryAfter : undefined;
-    return wait === undefined ? Effect.fail(new ReplyLost({ operation })) : Effect.map(DateTime.now, (now) => new Throttled({ operation, until: DateTime.toEpochMillis(now) + Duration.toMillis(wait), untilOrigin: "provider", zeroEffect: false })).pipe(Effect.flatMap(Effect.fail));
-  };
   const host: Host = {
     read: ({ operation, input, account, unpaused }) =>
       Effect.gen(function* () {
@@ -52,7 +47,7 @@ export const lookupService = (kept: ReadonlyArray<Message> = []) => {
         counts.reads += 1;
         yield* script.looking;
         const answer = reconciled({ request, account }, yield* Effect.result(script.answer ?? found(request)));
-        if (answer._tag === "Failed") return yield* failed(operation, answer.error);
+        if (answer._tag === "Failed") return yield* readFailureOf(answer.error, { operation, account, now: yield* Clock.currentTimeMillis });
         return answer._tag === "Found" ? answer.value : null;
       }),
     write: ({ operation, input, account }) =>
