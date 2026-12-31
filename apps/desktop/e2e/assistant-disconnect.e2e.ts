@@ -550,3 +550,27 @@ test("the button on the page is off the screen while the engine is stopped and t
   await expect(page.getByRole("alert")).toContainText("while the engine is stopped");
   await expect(page.locator("header").getByRole("button", { name: "Disconnect", exact: true })).toHaveCount(0);
 });
+
+test.describe("an assistant whose connection OwnMCP ended", () => {
+  const connectionEndedAt = new Date().toISOString();
+  const back = (page: Page) => page.locator("[data-location]").getByRole("status");
+
+  for (const [client, line] of [
+    ["codex-cli", "To use OwnMCP in Codex again, start a new chat there."],
+    ["claude-code", "If OwnMCP is missing in Claude Code, quit Claude Code and open it again."],
+  ] as const) {
+    test(`has its step on its page until it uses OwnMCP again, for ${client}`, async ({ page }) => {
+      await openAssistants(page, { profiles: [assistant(client, { connectionEndedAt })], setup: [inSettings(client)], path: `/assistant/${client}` });
+      await expect(back(page)).toHaveText(line);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await change(page, { profiles: [assistant(client, { usedAt: new Date().toISOString() })] });
+      await expect(back(page)).toHaveCount(0);
+    });
+  }
+
+  test("has only the way to connect it again once it is disconnected", async ({ page }) => {
+    await openAssistants(page, { profiles: [assistant("codex-cli", { connectionEndedAt, disconnected: true })], setup: [withoutEntry("codex-cli")], path: "/assistant/codex-cli" });
+    await expect(page.getByRole("alert")).toContainText("Codex is disconnected");
+    await expect(back(page)).toHaveCount(0);
+  });
+});
