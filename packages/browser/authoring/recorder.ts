@@ -151,7 +151,12 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     const work = yield* FiberSet.make();
     const lane = yield* Semaphore.make(atOnce);
-    const posted = makePosted((requestId, of) => generation.call("Network.getRequestPostData", { requestId }, of), compared.written);
+    const posted = makePosted({
+      ask: (requestId, of) => generation.call("Network.getRequestPostData", { requestId }, of),
+      sessionOf: (of) => [...reported].findLast(([, shown]) => shown === of)?.[0],
+      learn: compared.posted,
+      document: scope.document,
+    });
     const reads = (event: Event) =>
       Effect.suspend(() => {
         const read = scope.hears(event) ? posted.see(event) : undefined;

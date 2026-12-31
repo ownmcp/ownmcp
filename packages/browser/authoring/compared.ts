@@ -18,7 +18,7 @@ export interface Learnt {
 export interface Compared {
   readonly learn: (event: Event) => void;
   readonly passing: (event: Event) => void;
-  readonly written: (text: string) => void;
+  readonly posted: (text: string) => Effect.Effect<void>;
   readonly credentials: (hops: ReadonlyArray<Hop>) => Effect.Effect<Learnt | undefined>;
   readonly used: () => number;
   readonly clear: () => void;
@@ -165,7 +165,7 @@ export const makeCompared = (): Compared => {
 
   return {
     learn,
-    written,
+    posted: (text) => named(text, usedFrom),
     passing: (event) => {
       const request = Option.getOrUndefined(Written(event.params))?.request;
       if (request === undefined || !/^https?:/iu.test(request.url)) return;

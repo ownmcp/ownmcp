@@ -253,8 +253,10 @@ describe("a recording in Chrome", () => {
   });
 
   test("masks what an answer issues when Chrome shows its use neither in an address nor in a text", async () => {
-    const issued = ["blob", "form", "bytes", "basic", "file", "frame"].map((name) => [name, "harbor", "seven", "orchid"].join("-"));
-    const [blob, form, bytes, basic, file, frame] = issued;
+    const issued = ["blob", "form", "bytes", "basic", "file", "frame", "far"].map((name) => [name, "harbor", "seven", "orchid"].join("-"));
+    const [blob, form, bytes, basic, file, frame, far] = issued;
+    const sends = (name: string, action: string, value: string | undefined) =>
+      `new Promise((resolve) => { document.body.insertAdjacentHTML("beforeend", '<iframe name="${name}"></iframe><form method="post" enctype="multipart/form-data" target="${name}" action="${action}"><input name="token" value="${value}"><input type="file" name="file"></form>'); document.querySelector("iframe[name=${name}]").onload = () => resolve(1); const form = document.querySelector("form[target=${name}]"); const chosen = new DataTransfer(); chosen.items.add(new File(["a"], "a.txt")); form.elements[1].files = chosen.files; form.submit(); })`;
     const { stored, receipt } = await run(
       Effect.gen(function* () {
         const { site, browser, page } = yield* at("/typing");
@@ -269,7 +271,8 @@ describe("a recording in Chrome", () => {
             yield* page.evaluate(`new Promise((resolve, reject) => { const socket = new WebSocket("${site.transportOrigin.replace("http", "ws")}/gateway"); socket.onerror = reject; socket.onopen = () => { socket.send(new TextEncoder().encode(JSON.stringify({ token: "${bytes}" }))); resolve(1); }; })`);
             yield* page.evaluate(`void fetch("/open/status", { headers: { authorization: "Basic " + btoa("me:${basic}") } })`);
             yield* page.evaluate(`Object.assign(document.createElement("a"), { href: "/open/status?access_token=${file}", download: "" }).click()`);
-            yield* page.evaluate(`{ document.body.insertAdjacentHTML("beforeend", '<iframe name="in"></iframe><form method="post" enctype="multipart/form-data" target="in" action="/open/status"><input name="token" value="${frame}"><input type="file" name="file"></form>'); const form = document.querySelector("form[target=in]"); const chosen = new DataTransfer(); chosen.items.add(new File(["a"], "a.txt")); form.elements[1].files = chosen.files; form.submit(); }`);
+            yield* page.evaluate(sends("near", "/open/status", frame));
+            yield* page.evaluate(sends("far", `${site.origin.replace("127.0.0.1", "localhost")}/open/status`, far));
             yield* waitFor("the uses of the credentials", site.count("status"), ({ requests: used }) => used >= 2, Duration.seconds(10));
             yield* Effect.sleep(Duration.millis(400));
           }),
