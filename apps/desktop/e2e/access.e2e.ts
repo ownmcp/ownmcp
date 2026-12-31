@@ -276,6 +276,30 @@ for (const width of [1120, 390]) {
       expect(sent[0].edit.accepted).toEqual(selectors.map((account) => ({ resource: { kind: "account", account, integration: "linkedin" }, names: ["search_messages"] })));
     });
 
+    for (const name of ["Save", "Cancel"]) {
+      test(`${name} with the keyboard leaves the focus on the heading`, async ({ page }) => {
+        await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan");
+        await row(page, "read_inbox").getByRole("checkbox").click();
+        await page.getByRole("button", { name }).press("Enter");
+        await expect(page.getByRole("button", { name })).toHaveCount(0);
+        await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+      });
+    }
+
+    test("a Save that is refused keeps the focus on its button", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan");
+      await row(page, "read_inbox").getByRole("checkbox").click();
+      await page.evaluate(() => void Object.assign(window.ownmcpShell, { refusing: { _tag: "OutcomeUnknown" }, holding: ["client grant"] }));
+      const button = page.getByRole("button", { name: "Save" });
+      await button.press("Enter");
+      await expect(button).toBeDisabled();
+      await settle(page);
+      await page.evaluate(() => window.ownmcpShell.release());
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(button).toBeEnabled();
+      await expect(button).toBeFocused();
+    });
+
     test("a Save against a changed revision rebases, names the changed account and the next Save succeeds", async ({ page }) => {
       await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan");
       await row(page, "read_inbox").getByRole("checkbox").click();

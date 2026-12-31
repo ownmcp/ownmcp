@@ -21,6 +21,7 @@ import { renderCommits } from "./commits.ts";
 import { inNeed, Target, unread } from "./connecting.ts";
 import { AccountPageMenu, Entry as AccountEntry, Offer } from "./deletion.ts";
 import { AtSignIcon, HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
+import { focusUnlessHeld, KeepFocus } from "./keep-focus.ts";
 import { Account } from "./pages/Account.ts";
 import { Accounts } from "./pages/Accounts.ts";
 import { Activity } from "./pages/Activity.ts";
@@ -111,15 +112,7 @@ const clampWidth = (width: number) => Math.min(sidebarWidth.max, Math.max(sideba
 
 const Heading = Html.ref("App.heading", "h1");
 
-const focusUnlessHeld = (heading: HTMLElement | null) => {
-  if (document.activeElement === null || document.activeElement === document.body) heading?.focus();
-};
-
 const FocusUnlessHeld = Mount.make("ownmcp/FocusUnlessHeld", {}, (heading: HTMLElement) => Effect.sync(() => (focusUnlessHeld(heading), Component.noop)));
-
-class KeepFocus extends Command.Service<KeepFocus>()("ownmcp/KeepFocus", { args: {}, success: Schema.Boolean }) {
-  static readonly layer = this.toLayer(() => Effect.sync(() => (focusUnlessHeld(document.querySelector("h1")), true)));
-}
 
 class SaveView extends Command.Service<SaveView>()("ownmcp/SaveView", {
   args: { location: Schema.String, sidebar: Schema.Boolean, apps: SavedView.fields.apps, width: Schema.Number },

@@ -15,6 +15,7 @@ import { StateBadge } from "../account-state.ts";
 import { nameOf } from "../assistant-programs.ts";
 import { clientOf, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine } from "../assistant-state.ts";
 import { failureText, type Place, places } from "../catalog.ts";
+import { KeepFocus } from "../keep-focus.ts";
 import { Logo, ProgramLogo } from "../logo.ts";
 import { openRegistration, RegistrationRead } from "../registration-reads.ts";
 import { RemoveQuestion } from "../registration-remove.ts";
@@ -174,12 +175,12 @@ export const AssistantNoDeps = Html.component({
         access === null || level === newAccountsLevel(access.draft.grant)
           ? $.evolve({ menuOpen: false })
           : $.evolve({ menuOpen: false, access: { ...access, draft: setNewAccounts(access.draft, accountsOf(access.accounts), level) } }),
-      Cancelled: () => (access === null ? $ : $.evolve({ access: { ...access, draft: start(access.draft.saved, access.draft.revision, accountsOf(access.accounts)), changed: [] } })),
+      Cancelled: () => (access === null ? $ : $.evolve({ access: { ...access, draft: start(access.draft.saved, access.draft.revision, accountsOf(access.accounts)), changed: [] } }).run(KeepFocus.make().pipe(Command.asNoop))),
       SaveRequested: () => (access === null || $.model.saving ? $ : $.evolve({ saving: true }).run(SaveAccess.make({ payload: payload(access.draft) }))),
       Saved: ({ access: saved }) =>
         access === null
           ? $.evolve({ saving: false })
-          : $.evolve({ saving: false, accessFailure: null, accessUnread: null, access: { ...access, draft: start(saved.grant, saved.revision, accountsOf(access.accounts)), changed: [] } }),
+          : $.evolve({ saving: false, accessFailure: null, accessUnread: null, access: { ...access, draft: start(saved.grant, saved.revision, accountsOf(access.accounts)), changed: [] } }).run(KeepFocus.make().pipe(Command.asNoop)),
       SaveRefused: ({ error, snapshot }) =>
         $.evolve({
           saving: false,
@@ -235,8 +236,8 @@ export const AssistantNoDeps = Html.component({
     const name = held.kind === "app" ? held.app.name : registration !== null ? "this assistant" : profile === null ? null : nameOf(profile);
     const actions = editing
       ? h.div.class("flex shrink-0 items-center gap-2").children(
-          Button(h, { variant: "outline", props: { disabled: model.saving }, onPress: AssistantMessage.Cancelled() }).children("Cancel"),
-          Button(h, { props: { disabled: model.saving }, onPress: AssistantMessage.SaveRequested() }).children("Save"),
+          Button(h, { variant: "outline", props: { disabled: model.saving, focusableWhenDisabled: true }, onPress: AssistantMessage.Cancelled() }).children("Cancel"),
+          Button(h, { props: { disabled: model.saving, focusableWhenDisabled: true }, onPress: AssistantMessage.SaveRequested() }).children("Save"),
         )
       : null;
     const reason = shown === null ? undefined : lost(shown);
@@ -361,4 +362,4 @@ export const AssistantNoDeps = Html.component({
   },
 });
 
-export const Assistant = AssistantNoDeps.pipe(Component.provide([GroupClient.layer, SaveAccess.layer]));
+export const Assistant = AssistantNoDeps.pipe(Component.provide([GroupClient.layer, KeepFocus.layer, SaveAccess.layer]));
