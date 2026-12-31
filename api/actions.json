@@ -3487,8 +3487,48 @@
                     "result": {
                       "type": "string",
                       "enum": [
-                        "erased",
+                        "erased"
+                      ]
+                    },
+                    "emptied": {
+                      "type": "string"
+                    },
+                    "folder": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "result"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
                         "retained"
+                      ]
+                    },
+                    "folder": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "others": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "some",
+                        "unknown"
                       ]
                     }
                   },
@@ -3536,6 +3576,408 @@
           "account",
           "state",
           "classes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "account files": {
+      "effect": "read",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "maxLength": 12
+          }
+        },
+        "required": [
+          "account"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "files": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "others": {
+            "type": "string",
+            "enum": [
+              "none",
+              "some",
+              "unknown"
+            ]
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "delete",
+                  "keep"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deletion": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "held": {
+                    "type": "string",
+                    "enum": [
+                      "folder"
+                    ]
+                  },
+                  "folder": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "held",
+                  "folder",
+                  "files",
+                  "bytes"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "held": {
+                    "type": "string",
+                    "enum": [
+                      "file"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "folder": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "held",
+                  "name",
+                  "folder",
+                  "files",
+                  "bytes"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "account",
+          "folder",
+          "files",
+          "bytes",
+          "others",
+          "choice",
+          "deletion"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "account open-folder": {
+      "effect": "write",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "maxLength": 12
+          }
+        },
+        "required": [
+          "account"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "enum": [
+              "opened",
+              "unreachable",
+              "failed"
+            ]
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "account delete": {
+      "effect": "write",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "maxLength": 12
+          },
+          "files": {
+            "type": "string",
+            "enum": [
+              "delete",
+              "keep"
+            ]
+          }
+        },
+        "required": [
+          "account",
+          "files"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "disconnected",
+              "deleting",
+              "erased"
+            ]
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "erased"
+                      ]
+                    },
+                    "emptied": {
+                      "type": "string"
+                    },
+                    "folder": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "result"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "retained"
+                      ]
+                    },
+                    "folder": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "others": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "some",
+                        "unknown"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "result"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "held"
+                      ]
+                    },
+                    "cause": {
+                      "type": "string",
+                      "enum": [
+                        "locked",
+                        "inUse",
+                        "fileError",
+                        "unknownClass",
+                        "rotationOpen"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "result",
+                    "cause"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "files": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "held": {
+                    "type": "string",
+                    "enum": [
+                      "folder"
+                    ]
+                  },
+                  "folder": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "held",
+                  "folder",
+                  "files",
+                  "bytes"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "held": {
+                    "type": "string",
+                    "enum": [
+                      "file"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "folder": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "held",
+                  "name",
+                  "folder",
+                  "files",
+                  "bytes"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kept": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account",
+          "state",
+          "classes",
+          "files",
+          "kept"
         ],
         "additionalProperties": false
       }
@@ -10952,6 +11394,194 @@
                     "action",
                     "target",
                     "asked",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "owner"
+                              ]
+                            },
+                            "face": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "interface",
+                                    "command"
+                                  ]
+                                },
+                                {
+                                  "type": "string",
+                                  "description": "A name that a newer version of OwnMCP added"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "face"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "profile": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "account delete"
+                      ]
+                    },
+                    "target": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "string",
+                      "enum": [
+                        "delete",
+                        "keep"
+                      ]
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "returned"
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "disconnected",
+                                "deleting",
+                                "erased"
+                              ]
+                            },
+                            "held": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "state",
+                            "held"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "failed"
+                              ]
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "by",
+                    "action",
+                    "target",
+                    "files",
                     "outcome"
                   ],
                   "additionalProperties": false

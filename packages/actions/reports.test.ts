@@ -275,6 +275,39 @@ describe("what the command line says about a deletion", () => {
     );
   });
 
+  test.each([
+    [0, undefined, "the folder /data/media/a"],
+    [1, undefined, "1 saved file in /data/media/a"],
+    [3, "none", "3 saved files in /data/media/a"],
+    [0, "some", "other files in /data/media/a"],
+    [2, "some", "2 saved files and other files in /data/media/a"],
+    [2, "unknown", "2 saved files and maybe other files in /data/media/a"],
+    [0, "unknown", "maybe other files in /data/media/a"],
+  ] as const)("with %i saved files and others %p left, names the folder and the app that ends the deletion", (files, others, left) => {
+    expect(
+      deletionReport({
+        account: "a",
+        state: "disconnected",
+        classes: [
+          { name: "mirror", result: "erased" },
+          { name: "browser", result: "retained" },
+          { name: "file", result: "retained", folder: "/data/media/a", files, ...(others === undefined ? {} : { others }) },
+        ],
+      }),
+    ).toBe(["Deleted: the stored messages.", "Still on this device: the browser folder with its sign-in.", `Still on this device: ${left}. The OwnMCP app ends the deletion: delete the account there, and choose whether its files go or stay.`].join("\n\n"));
+  });
+
+  test.each([
+    [{ emptied: "/data/media/a" }, "Deleted: the files in /data/media/a."],
+    [{ folder: "/data/media/a" }, "Still on this device: the files in /data/media/a."],
+  ])("names the folder of the saved files in %j", (place, line) => {
+    const classes = [{ name: "mirror", result: "erased" as const }, { name: "file", result: "erased" as const, ...place }];
+    expect([deletionReport({ account: "a", state: "erased", classes }), deletionReport({ account: "a", state: "disconnected", classes })]).toEqual([
+      `The account and its data are deleted from this device. A new sign-in adds a new account.\n\n${line}`,
+      `Deleted: the stored messages.\n\n${line}`,
+    ]);
+  });
+
   test("says that an account without data is gone, and promises no further try where nothing is held", () => {
     expect([
       deletionReport({ account: "a", state: "erased", classes: [{ name: "browser", result: "erased" }] }),

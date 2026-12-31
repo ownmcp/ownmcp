@@ -27,13 +27,13 @@ import { readPreface, type Routed } from "@ownmcp.dev/protocol/interface";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, PubSub, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { HttpServerError } from "effect/http";
 import type { Reactivity } from "effect/reactivity";
-import { deletionsAt } from "./account-erasers.ts";
+import { accountFilesOver, deletionsAt, type FilesOfAccounts, type FileStore } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { ownTest } from "./clients/programs.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { holdsFiles, installationGrowth } from "./files/store.ts";
+import { type Files, holdsFiles, installationGrowth, makeFiles } from "./files/store.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { grantOf, hasDesktopControl } from "./policy.ts";
@@ -110,11 +110,12 @@ export interface MirrorPlace {
   readonly stores: Stores;
   readonly journalServices: Layer.Layer<JournalServices, unknown>;
   readonly unicode: Layer.Layer<Unicode, unknown>;
+  readonly fileStore?: (files: Files) => FileStore;
 }
 
 export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>;
 
-export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly wakes: PubSub.PubSub<string>; readonly storage: Storage; readonly captures: Captures; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
+export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly wakes: PubSub.PubSub<string>; readonly storage: Storage; readonly captures: Captures; readonly files: FilesOfAccounts; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
 export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly cause: unknown } | StartedMirror;
 
@@ -157,14 +158,15 @@ export const reclaimSecret = Effect.map(keyFor(fenceKind.ref, "retained"), (key)
 export const storageAt = (handles: Handles, fence: Fence, installation: string) =>
   Effect.map(reclaimSecret, (secret) => makeStorage({ handles, fence, installation, layout: mirrorLayout(installation), secret }));
 
-const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Storage, captures: Captures, installation: string, registry: AccountRegistry) =>
+const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Storage, captures: Captures, files: FilesOfAccounts, recoverFiles: Effect.Effect<void>, installation: string, registry: AccountRegistry) =>
   Effect.gen(function* () {
     const { directoryOf, fileOf } = mirrorLayout(installation);
     const credentials = yield* Credentials;
     const removeCredential = removedWith(credentials);
-    const { finish } = (yield* deletionsAt(installation))(handles, fence, credentials, registry, captures);
+    const { finish } = (yield* deletionsAt(installation))(handles, fence, credentials, registry, captures, files);
     yield* Effect.exit(captures.recover);
     for (const account of yield* fence.erasures) yield* Effect.exit(finish(account));
+    yield* recoverFiles;
     yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential: (ref) => Effect.orDie(removeCredential(ref)) }).recovered);
     yield* Effect.exit(storage.recovered);
     return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
@@ -211,7 +213,9 @@ const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltSer
         const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: tellingLostKeys(place.stores.mirror(layout.fileOf, growth, check, (account) => Effect.asVoid(PubSub.publish(wakes, account)))) });
         const storage = yield* storageAt(handles, fence, place.installation);
         const captures = yield* makeCaptures({ directory: layout.captures, fence, growth });
-        return { _tag: "Started", fence, handles, wakes, storage, captures, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, captures, place.installation, registry) } satisfies StartedMirror;
+        const kept = yield* makeFiles({ media: layout.media, fence, growth, stateOf: () => Effect.succeed("unknown") });
+        const files = accountFilesOver(place.fileStore?.(kept) ?? kept, fence);
+        return { _tag: "Started", fence, handles, wakes, storage, captures, files, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, captures, files, kept.recover, place.installation, registry) } satisfies StartedMirror;
       }),
       services,
     );

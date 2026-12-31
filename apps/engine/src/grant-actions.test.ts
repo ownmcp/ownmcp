@@ -51,11 +51,23 @@ const knownAs = (present: ReadonlyArray<Resource & { readonly kind: "account" }>
   return Layer.succeed(Installed)({ known, ever: known, integrationOf: (named) => Option.some(recipeProvider(named, fixtureRecipe, "")), formerly: (named) => Option.some({ name: fixtureRecipe.document.name, tools: toolsOf(named, fixtureRecipe) }), usable: () => [], withoutAccounts: () => [] });
 };
 
+test("the saved files of an account and the deletion with them are denied to an assistant with read and write on the account, also when its call reaches the handler", async () => {
+  const held = { kind: "account", account: "a1", integration: "site" } as const;
+  const answers = await served(store(), actingAs("default"), Layer.mergeAll(layerNoPlatform, knownAs([], [held])), (client) =>
+    Effect.andThen(
+      regranted(grantOf("default", "readWrite")),
+      Effect.forEach([client["account files"]({ account: held.account }), client["account open-folder"]({ account: held.account }), client["account delete"]({ account: held.account, files: "keep" })], (call) => Effect.map(Effect.result<unknown, CatalogError, never>(call), outcome)),
+    ),
+  );
+  expect(answers).toEqual(["GrantDenied", "GrantDenied", "GrantDenied"]);
+});
+
 test("the deletion of saved data and of recordings, and the list of who has some, are denied to an assistant with read and write on the account, also when its call reaches the handler", async () => {
   const held = { kind: "account", account: "a1", integration: "site" } as const;
   const asked: Array<string> = [];
   const erasing = Layer.succeed(AccountData)({
     erase: (account) => Effect.sync(() => (asked.push(account), { _tag: "Done" as const, state: "erased" as const, classes: [] })),
+    filesOf: () => Effect.die(new Error("No file is asked for.")),
     captureOwners: Effect.succeed([]),
     eraseCaptures: (owned) => Effect.sync(() => void asked.push(owned._tag === "Site" ? owned.site : owned.account)),
   });

@@ -1,4 +1,4 @@
-import { DataDeletion, DataDeletionRequest } from "@ownmcp.dev/contracts/account-data";
+import { AccountDeletion, AccountDeletionRequest, AccountFiles, AccountFilesRequest, DataDeletion, DataDeletionRequest, FolderOpened } from "@ownmcp.dev/contracts/account-data";
 import { AttemptId, AttemptRequest, AttemptState, IntentId, JournalStart, WriteList, WritePage, WriteState } from "@ownmcp.dev/contracts/attempt";
 import { CaptureDelete, CaptureDeletion } from "@ownmcp.dev/contracts/capture";
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp.dev/contracts/connect";
@@ -426,7 +426,7 @@ export const accountConnect = action("account connect", {
 
 export const accountDeleteData = action("account delete-data", {
   description:
-    "Deletes stored data of one disconnected account by class and returns each class with its result. The class mirror is the stored content of the site with its search index and its key. The class browser is the browser folder of the account with its sign-in. The class capture is every recording of the account. A class that cannot be deleted yet is held with its cause. ownmcp tries it again every 30 seconds and at its next start. A class that still has data and was not named is retained: the account stays disconnected, and it cannot be connected while another class is held. Once nothing but held classes is left, the state is deleting: the account takes no call, no pause and no connection, and a new sign-in makes a new account. Once no class has data left, the state is erased, and the account leaves account list for good. The record of its writes, its grants, its limits and their history stay. A connected account is refused. Disconnect it first.",
+    "Deletes stored data of one disconnected account by class and returns each class with its result. The class mirror is the stored content of the site with its search index and its key. The class browser is the browser folder of the account with its sign-in. The class capture is every recording of the account. The saved files of an account are not deleted here: while it has some, the class file is retained with their folder and their number, and the OwnMCP app ends the deletion. When account delete already waits to delete them, this call tries that again, and emptied names their folder once they are deleted. A class that cannot be deleted yet is held with its cause. ownmcp tries it again every 30 seconds and at its next start. A class that still has data and was not named is retained: the account stays disconnected, and it cannot be connected while another class is held. Once nothing but held classes is left, the state is deleting: the account takes no call, no pause and no connection, and a new sign-in makes a new account. Once no class has data left, the state is erased, and the account leaves account list for good. The record of its writes, its grants, its limits and their history stay. A connected account is refused. Disconnect it first.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -434,6 +434,41 @@ export const accountDeleteData = action("account delete-data", {
   success: DataDeletion,
   error: CatalogError,
   report: deletionReport,
+});
+
+export const accountFiles = action("account files", {
+  description:
+    "Returns the folder with the saved files of one account, their number and their size. others says whether the folder holds files that OwnMCP did not save, or unknown while the folder cannot be read. While a deletion of the account is open, choice says what it does with the files. While it waits for its files, deletion names what is left: the whole folder, or the first file that could not be deleted.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  cli: false,
+  payload: AccountFilesRequest,
+  success: AccountFiles,
+  error: CatalogError,
+});
+
+export const accountOpenFolder = action("account open-folder", {
+  description: "Opens the folder with the saved files of one account in the file manager of the device, and returns whether it opened. The caller names the account alone, and OwnMCP finds the folder, also after the account was erased with its files kept.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  cli: false,
+  payload: AccountFilesRequest,
+  success: FolderOpened,
+  error: CatalogError,
+});
+
+export const accountDelete = action("account delete", {
+  description:
+    "Deletes everything that OwnMCP saved for one disconnected account. files decides about its saved files, and without it the call is refused. With delete, the folder of the account goes with every file in it, and while the folder or a file cannot be deleted, files in the answer names what is left. With keep, OwnMCP forgets its files, every file stays where it is, and the deletion does not wait for the folder. While a deletion waits for its files, a second call with keep ends the wait. After keep, a call with delete is refused. In the class file of the answer, emptied names the folder whose files are deleted, and folder names the folder whose files stay. kept is true once the account is erased and its folder still holds a file. A call for an erased account deletes nothing and returns the same answer.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  cli: false,
+  payload: AccountDeletionRequest,
+  success: AccountDeletion,
+  error: CatalogError,
 });
 
 export const captureDelete = action("capture delete", {
@@ -719,7 +754,7 @@ export const tailscaleRoute = action("tailscale route", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, accountFiles, accountOpenFolder, accountDelete, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

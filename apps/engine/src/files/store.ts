@@ -1,8 +1,8 @@
 import { randomInt } from "node:crypto";
-import { accessSync, type BigIntStats, constants, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync } from "node:fs";
+import { accessSync, type BigIntStats, constants, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import type { FileReference } from "@ownmcp.dev/contracts/file";
-import { ClassHeld, removedFiles } from "@ownmcp.dev/mirror/erase";
+import { ClassHeld, heldBy, removedFiles } from "@ownmcp.dev/mirror/erase";
 import type { Fence, FileRow, FileSource } from "@ownmcp.dev/mirror/fence";
 import { type Host, nodeHost } from "@ownmcp.dev/mirror/storage";
 import { type Growth, volumeGrowth } from "@ownmcp.dev/mirror/storage-authority";
@@ -19,11 +19,25 @@ const idForm = /^[0-9a-z]{20}$/u;
 
 const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
 
+const madeBySystem: ReadonlySet<string> = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
+
 const freshId = () => Array.from({ length: 20 }, () => alphabet[randomInt(alphabet.length)]).join("");
 
 const checkpointBytes = 8 * 1024 * 1024;
 
 const keptFor = Duration.toMillis("7 days");
+
+type Place = string | Buffer;
+
+const within = (folder: Place, name: Buffer): Place => {
+  const text = name.toString();
+  if (typeof folder === "string" && Buffer.from(text).equals(name)) return path.join(folder, text);
+  return Buffer.concat([Buffer.from(folder), Buffer.from(path.sep), name]);
+};
+
+const namesIn = (folder: Place): ReadonlyArray<Buffer> => (process.platform === "win32" && typeof folder === "string" ? readdirSync(folder).map((name) => Buffer.from(name)) : readdirSync(folder, { encoding: "buffer" }));
+
+const isItself = (folder: Place) => (typeof folder === "string" ? realpathSync(folder) === folder : realpathSync(folder, { encoding: "buffer" }).equals(folder));
 
 const privateFolder = { recursive: true, mode: 0o700 } as const;
 
@@ -84,6 +98,11 @@ export interface Abandoned extends Total {
   readonly folder: string;
 }
 
+export interface Survey extends Abandoned {
+  readonly state: "there" | "gone" | "refused";
+  readonly others: "none" | "some" | "unknown";
+}
+
 export class FilesHeld extends Schema.TaggedError<FilesHeld>()("FilesHeld", {
   cause: ClassHeld.fields.cause,
   open: Schema.TaggedUnion({ Folder: { folder: Schema.String }, Files: { first: Schema.String } }),
@@ -128,7 +147,16 @@ const referenceOf = ({ id, path: file, type, size, state, sha256 }: FileRow): Fi
 
 const keyOf = (account: string, source: FileSource) => JSON.stringify([account, ...Object.entries(source).toSorted(([left], [right]) => left.localeCompare(right))]);
 
-const makePlaces = (media: string, lstat: Host["lstat"]) => {
+type Identity = Pick<BigIntStats, "dev" | "ino" | "birthtimeNs">;
+
+interface Seen {
+  readonly media: Identity;
+  readonly born: bigint | undefined;
+}
+
+const isOneDisk = (left: Identity, right: Identity, hasOneDevice = left.dev === right.dev) => hasOneDevice && left.ino === right.ino && left.birthtimeNs === right.birthtimeNs;
+
+const makePlaces = (media: string, lstat: Host["lstat"], seen: Map<string, Seen>) => {
   const statOf = (file: string) => {
     try {
       return lstat(file);
@@ -167,10 +195,18 @@ const makePlaces = (media: string, lstat: Host["lstat"]) => {
     return root;
   };
 
+  const home = () => {
+    const stats = statOf(rootFolder());
+    if (stats === undefined) throw new FileRefused({ reason: "unavailable" });
+    return stats;
+  };
+
   const folderOf = (account: string) => {
     const folder = path.join(rootFolder(), account);
     if (path.dirname(folder) !== root || path.basename(folder) !== account) throw new FileRefused({ reason: "held" });
     if (!isReal(folder)) return undefined;
+    const { dev, ino, birthtimeNs } = home();
+    if (!seen.has(account)) seen.set(account, { media: { dev, ino, birthtimeNs }, born: statOf(folder)?.birthtimeNs });
     isReal(path.join(folder, parts));
     return folder;
   };
@@ -185,6 +221,8 @@ const makePlaces = (media: string, lstat: Host["lstat"]) => {
     const known = folderOf(account);
     const folder = path.join(rootFolder(), account);
     for (const wanted of known === undefined ? [folder, path.join(folder, parts)] : [path.join(folder, parts)]) if (mkdirSync(wanted, privateFolder) !== undefined) syncedDirectory(path.dirname(wanted));
+    const before = seen.get(account);
+    if (known === undefined && before !== undefined && isOneDisk(home(), before.media)) seen.delete(account);
     folderOf(account);
   };
 
@@ -216,7 +254,7 @@ const makePlaces = (media: string, lstat: Host["lstat"]) => {
     readdirSync(rootFolder()).flatMap((account) => {
       try {
         const folder = folderOf(account);
-        return folder === undefined ? [] : partsIn(folder).map((id) => ({ account, id }));
+        return folder === undefined || !isReal(path.join(folder, parts)) ? [] : [{ account, ids: partsIn(folder), own: path.join(folder, parts) }];
       } catch {
         return [];
       }
@@ -229,15 +267,27 @@ const makePlaces = (media: string, lstat: Host["lstat"]) => {
     }
   };
 
-  return { folderOf, existing, madeFor, factsAt, filesIn, partsIn, allParts, freeName, partOf };
+  const isStrange = (folder: string, isRecorded: (file: string) => boolean, below = ""): boolean =>
+    readdirSync(path.join(folder, below)).some((name) => {
+      const file = path.join(below, name);
+      if (madeBySystem.has(name)) return false;
+      if (file === parts) return readdirSync(path.join(folder, parts)).some((part) => !idForm.test(part) && !madeBySystem.has(part));
+      const stats = statOf(path.join(folder, file));
+      if (stats?.isDirectory() === true && stats.dev === statOf(folder)?.dev) return isStrange(folder, isRecorded, file);
+      return stats === undefined || !isRecorded(file);
+    });
+
+  return { home, folderOf, existing, madeFor, factsAt, filesIn, partsIn, allParts, freeName, partOf, statOf, isStrange };
 };
 
 export const makeFiles = (options: FilesOptions) =>
   Effect.gen(function* () {
     const { fence, growth, step = checkpointBytes, at = () => Effect.void, link = linkSync } = options;
     const scope = yield* Effect.scope;
-    const placesNow = () => makePlaces(options.media, (options.host ?? nodeHost).lstat);
+    const seen: Parameters<typeof makePlaces>[2] = new Map();
+    const placesNow = () => makePlaces(options.media, (options.host ?? nodeHost).lstat, seen);
     const places = placesNow();
+    yield* Effect.ignore(io(places.allParts));
     const busy = new Map<string, Deferred.Deferred<void>>();
     const running = new Map<string, Running>();
     const ending = new Set<string>();
@@ -313,28 +363,26 @@ export const makeFiles = (options: FilesOptions) =>
       }
     };
 
-    const ownPart = (row: FileRow, at = places) => {
-      const facts = at.factsAt(at.existing(row.account), path.join(parts, row.id));
-      return facts !== undefined && (row.state === "incomplete" || isSame(facts, row)) ? [at.partOf(row.account, row.id)] : [];
+    const ownPart = (row: FileRow) => {
+      const facts = places.factsAt(places.existing(row.account), path.join(parts, row.id));
+      return facts !== undefined && (row.state === "incomplete" || isSame(facts, row)) ? [places.partOf(row.account, row.id)] : [];
     };
 
     const removed = (filesOf: () => ReadonlyArray<string>) => Effect.flatMap(io(filesOf), (files) => removedFiles(() => files));
 
-    const withdrawnAt = (at: typeof places) => (row: FileRow) =>
+    const withdrawn = (row: FileRow) =>
       Effect.gen(function* () {
         const rows = yield* fence.files;
         const count = yield* removed(() => {
-          const survey = surveyOf(rows, at);
+          const survey = surveyOf(rows);
           if (survey.folderOf(row.account) === undefined) return [];
           const found = row.state === "incomplete" ? undefined : survey.find(row);
           const facts = found?.facts();
-          return [...(found !== undefined && facts !== undefined && isSame(facts, row) ? [found.file] : []), ...ownPart(row, at)];
+          return [...(found !== undefined && facts !== undefined && isSame(facts, row) ? [found.file] : []), ...ownPart(row)];
         });
         yield* fence.fileGone(row.id);
         return count;
       });
-
-    const withdrawn = withdrawnAt(places);
 
     const linked = (row: FileRow) => {
       const folder = places.existing(row.account);
@@ -520,13 +568,13 @@ export const makeFiles = (options: FilesOptions) =>
         return yield* alone(keyOf(known.account, known.source), work);
       });
 
-    const isBusy = (row: FileRow) => busy.has(keyOf(row.account, row.source));
+    const isBusy = (row: FileRow) => ending.has(row.account) || busy.has(keyOf(row.account, row.source));
 
     const alsoAlone = <A, E, R>(row: FileRow, work: (row: FileRow) => Effect.Effect<A, E, R>) => alone(keyOf(row.account, row.source), Effect.flatMap(recordOf(row.id), (now) => (now === undefined ? Effect.succeed(undefined) : work(now))));
 
     const folderNamed = (account: string) => path.join(options.media, account);
 
-    const eachOf = (rows: Iterable<FileRow>, work: (row: FileRow) => Effect.Effect<number, TransferFailure>, at = places) =>
+    const eachOf = (rows: Iterable<FileRow>, work: (row: FileRow) => Effect.Effect<number, TransferFailure>) =>
       Effect.gen(function* () {
         const kept: Array<{ readonly row: FileRow; readonly error: TransferFailure }> = [];
         let count = 0;
@@ -540,7 +588,7 @@ export const makeFiles = (options: FilesOptions) =>
         const total = totalOf(kept.map(({ row }) => row));
         const refused = kept.find(({ error }) => error._tag === "FileRefused");
         if (refused !== undefined) return yield* new FilesHeld({ cause: "fileError", open: { _tag: "Folder", folder: folderNamed(refused.row.account) }, ...total });
-        const name = standingOf(first.row, surveyOf(yield* fence.files, at)).path ?? first.row.path;
+        const name = standingOf(first.row, surveyOf(yield* fence.files)).path ?? first.row.path;
         return yield* new FilesHeld({ cause: first.error._tag === "ClassHeld" ? first.error.cause : "fileError", open: { _tag: "Files", first: name }, ...total, files: kept.length });
       });
 
@@ -573,7 +621,11 @@ export const makeFiles = (options: FilesOptions) =>
       const left = yield* io(places.allParts);
       const rows = yield* fence.files;
       const isKept = (id: string) => rows.some((row) => row.id === id && row.state !== "ready");
-      for (const { account, id } of left) if (!isKept(id)) yield* Effect.ignore(removed(() => [places.partOf(account, id)]));
+      for (const { account, ids, own } of left) {
+        for (const id of ids) if (!isKept(id)) yield* Effect.ignore(removed(() => [places.partOf(account, id)]));
+        const isUsed = rows.some((row) => row.account === account) || [...running.values()].some((entry) => entry.account === account);
+        if (!isUsed) yield* Effect.ignore(Effect.try(() => rmdirSync(own)));
+      }
       for (const row of rows) if (!isBusy(row)) yield* Effect.exit(alsoAlone(row, cleaned));
     });
 
@@ -594,26 +646,127 @@ export const makeFiles = (options: FilesOptions) =>
 
     const rowsOf = (account: string) => Effect.map(fence.files, (rows) => rows.filter((row) => row.account === account));
 
-    const straysOf = (account: string, at: typeof places) => {
-      const folder = at.folderOf(account);
-      return folder === undefined ? [] : at.partsIn(folder).map((id) => at.partOf(account, id));
-    };
+    const cleared = (account: string, at: typeof places, isRecorded: boolean) =>
+      Effect.gen(function* () {
+        const before = yield* io(at.home);
+        const folder = yield* io(() => (isRecorded ? at.existing(account) : at.folderOf(account)));
+        const after = yield* io(at.home);
+        const { dev: device, birthtimeNs: born } = (folder === undefined ? undefined : yield* io(() => at.statOf(folder))) ?? {};
+        const known = seen.get(account) ?? { media: before, born };
+        const mayMove = process.platform !== "win32" && born !== undefined && born !== 0n;
+        const isThere = [before, after].every((now) => isOneDisk(now, known.media, mayMove || now.dev === known.media.dev));
+        if (!isThere || (folder !== undefined && born !== known.born)) return yield* new FileRefused({ reason: "unavailable" });
+        if (folder === undefined) return 0;
+        const left: Array<{ readonly file: string; readonly bytes: number; readonly cause: ClassHeld["cause"] }> = [];
+        let mounted: string | undefined;
+        let count = 0;
+        const tried = (file: string, bytes: number, work: () => void) =>
+          Effect.match(Effect.try({ try: work, catch: (error) => (isAbsent(error) ? undefined : heldBy(error).cause) }), {
+            onSuccess: () => true,
+            onFailure: (cause) => {
+              if (cause !== undefined) left.push({ file, bytes, cause });
+              return cause === undefined;
+            },
+          });
+        const statAt = (whole: Place) => {
+          if (typeof whole === "string") return at.statOf(whole);
+          try {
+            return lstatSync(whole, { bigint: true });
+          } catch (error) {
+            if (isAbsent(error)) return undefined;
+            throw error;
+          }
+        };
+        const checked = (directory: Place) => {
+          if (!isItself(directory)) throw new FileRefused({ reason: "held" });
+        };
+        const emptied = (below: string, directory: Place): Effect.Effect<boolean> =>
+          Effect.gen(function* () {
+            let names: ReadonlyArray<Buffer> = [];
+            const isListed = yield* tried(below, 0, () => {
+              checked(directory);
+              names = namesIn(directory);
+            });
+            let isEmpty = isListed;
+            for (const name of names) if (!(yield* gone(path.join(below, name.toString()), directory, within(directory, name)))) isEmpty = false;
+            return isEmpty;
+          });
+        const gone = (file: string, directory: Place, whole: Place): Effect.Effect<boolean> =>
+          Effect.gen(function* () {
+            let stats: BigIntStats | undefined;
+            const isRead = yield* tried(file, 0, () => (stats = statAt(whole)));
+            if (stats === undefined) return isRead;
+            if (stats.dev !== device) {
+              mounted ??= stats.isDirectory() ? file : path.dirname(file);
+              return false;
+            }
+            if (!stats.isDirectory()) {
+              const isGone = yield* tried(file, Number(stats.size), () => {
+                checked(directory);
+                unlinkSync(whole);
+              });
+              if (isGone) count++;
+              return isGone;
+            }
+            return (yield* emptied(file, whole)) && (yield* tried(file, 0, () => rmdirSync(whole)));
+          });
+        yield* emptied("", folder);
+        const remaining = yield* io(() => {
+          const now = placesNow();
+          if (now.existing(account) !== folder || now.statOf(folder)?.dev !== device) throw new FileRefused({ reason: "held" });
+          return namesIn(folder).map(String);
+        });
+        if (left.length === 0 && mounted === undefined) left.push(...remaining.map((file) => ({ file, bytes: 0, cause: "fileError" as const })));
+        const [first] = left;
+        const total = { files: left.length, bytes: left.reduce((bytes, held) => bytes + held.bytes, 0) };
+        const unread = mounted ?? (first?.file === "" ? "" : undefined);
+        if (unread !== undefined) return yield* new FilesHeld({ cause: "fileError", open: { _tag: "Folder", folder: path.join(folderNamed(account), unread) }, ...total });
+        if (first !== undefined) return yield* new FilesHeld({ cause: first.cause, open: { _tag: "Files", first: first.file }, ...total });
+        yield* io(() => syncedDirectory(folder));
+        return count;
+      });
 
     const erase = (account: string) =>
       ended(
         account,
         Effect.gen(function* () {
-          const at = placesNow();
-          const count = yield* eachOf(yield* rowsOf(account), withdrawnAt(at), at);
-          const strays = yield* removed(() => straysOf(account, at)).pipe(
-            Effect.catchIf((error) => error._tag === "FileRefused" && error.reason === "unavailable", () => Effect.succeed(0)),
-            Effect.mapError((error) => new FilesHeld({ cause: error._tag === "ClassHeld" ? error.cause : "fileError", open: { _tag: "Folder", folder: folderNamed(account) }, ...totalOf([]) })),
-          );
-          yield* Effect.ignore(Effect.try(() => rmdirSync(path.join(at.existing(account), parts))));
-          yield* Effect.ignore(Effect.try(() => rmdirSync(at.existing(account))));
-          return count + strays;
+          const rows = yield* rowsOf(account);
+          for (const row of rows) yield* alsoAlone(row, () => Effect.void);
+          const count = yield* Effect.mapError(cleared(account, placesNow(), rows.length > 0), (error) => (error instanceof FilesHeld ? error : new FilesHeld({ cause: "fileError", open: { _tag: "Folder", folder: folderNamed(account) }, ...totalOf(rows) })));
+          for (const row of rows) yield* alsoAlone(row, ({ id }) => fence.fileGone(id));
+          return count;
         }),
       ).pipe(Effect.mapError((error) => (error instanceof FilesHeld ? error : new ClassHeld({ cause: "fileError" }))));
+
+    const survey = (account: string) =>
+      Effect.map(fence.files, (all): Survey => {
+        const rows = all.filter((row) => row.account === account);
+        const known = { ...totalOf(rows), folder: folderNamed(account) };
+        const at = placesNow();
+        let state: Survey["state"] = "gone";
+        try {
+          const folder = at.folderOf(account);
+          if (folder === undefined) return { ...known, state, others: known.files > 0 ? "unknown" : "none" };
+          state = "there";
+          const { find } = surveyOf(all, at);
+          const recorded = new Set(rows.flatMap((row) => (row.state === "incomplete" ? [] : [find(row)?.path])));
+          return { ...known, state, others: at.isStrange(folder, (file) => recorded.has(file)) ? "some" : "none" };
+        } catch (error) {
+          const isRefused = error instanceof FileRefused && error.reason === "held";
+          return { ...known, state: isRefused ? "refused" : state, others: "unknown" };
+        }
+      });
+
+    const tidy = (account: string) =>
+      Effect.sync(() => {
+        try {
+          const folder = placesNow().existing(account);
+          if (readdirSync(folder).includes(parts)) rmdirSync(path.join(folder, parts));
+          rmdirSync(folder);
+        } catch {
+          return;
+        }
+      });
 
     const abandon = (account: string) =>
       ended(
@@ -625,7 +778,7 @@ export const makeFiles = (options: FilesOptions) =>
         }),
       );
 
-    return { start, finished, receive, list, read, check, reclaim, recover, erase, abandon };
+    return { start, finished, receive, list, read, check, reclaim, recover, erase, abandon, survey, tidy };
   });
 
 export type Files = Effect.Success<ReturnType<typeof makeFiles>>;
