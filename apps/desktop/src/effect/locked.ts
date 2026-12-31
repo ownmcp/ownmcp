@@ -12,7 +12,7 @@ export const TryAgain = <Msg>(
   { trying, onPress, label = copy.again, variant, class: extra }: { readonly trying: boolean; readonly onPress: Msg; readonly label?: string; readonly variant?: ButtonVariants["variant"]; readonly class?: string | undefined },
 ) => Button(h, { variant, size: "sm", class: extra, props: { disabled: trying, focusableWhenDisabled: true }, onPress }).children(label);
 
-type Words<Msg> = { readonly icon: IconData; readonly title: string; readonly text: string | View.Content<Msg>; readonly describes?: DialogParts };
+type Words<Msg> = { readonly icon: IconData; readonly title: string; readonly text?: string | View.Content<Msg>; readonly describes?: DialogParts };
 
 const textLine = <Msg>(h: Html.H<Msg>, { text, describes }: Words<Msg>) => {
   const line = h.p.class("text-muted-foreground text-sm leading-5 text-pretty");
@@ -21,7 +21,7 @@ const textLine = <Msg>(h: Html.H<Msg>, { text, describes }: Words<Msg>) => {
 
 const words = <Msg>(h: Html.H<Msg>, shown: Words<Msg>) => [
   h.span.class("pt-0.5").children(Icon(h, shown.icon, { class: "size-4" })),
-  h.div.class("min-w-0").children(h.p.class("text-sm leading-5 font-medium text-balance").children(shown.title), textLine(h, shown)),
+  h.div.class("min-w-0").children(h.p.class("text-sm leading-5 font-medium text-balance").children(shown.title), shown.text === undefined ? null : textLine(h, shown)),
 ];
 
 export const Notice = <Msg>(h: Html.H<Msg>, { role, ...shown }: Words<Msg> & { readonly role: "alert" | "status" }) =>

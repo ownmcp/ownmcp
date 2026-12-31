@@ -346,6 +346,9 @@
                 "answeredAt": {
                   "type": "string"
                 },
+                "connectionEndedAt": {
+                  "type": "string"
+                },
                 "desktopControl": {
                   "type": "boolean"
                 },
@@ -475,6 +478,9 @@
                 "type": "string"
               },
               "answeredAt": {
+                "type": "string"
+              },
+              "connectionEndedAt": {
                 "type": "string"
               },
               "desktopControl": {
