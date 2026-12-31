@@ -237,11 +237,14 @@ describe("account connect with Chrome", () => {
   test.skipIf(process.platform !== "darwin")("does not connect when Chrome is killed at its end after the window, and connects at the next try, for a new account and for a repaired one", async () => {
     const site = await siteRunning();
     let kills = false;
+    const killed: Array<number> = [];
     const around: Instrument = (_, chrome) =>
       Effect.as(
         Effect.addFinalizer(() =>
           Effect.sync(() => {
-            if (kills) process.kill(chrome.pid, "SIGKILL");
+            if (!kills) return;
+            process.kill(-chrome.pid, "SIGKILL");
+            killed.push(chrome.pid);
             kills = false;
           }),
         ),
@@ -254,15 +257,14 @@ describe("account connect with Chrome", () => {
       const at = await windowOf(attempt);
       await evaluateIn(at, signedInAs("a"));
       kills = true;
-      const first = stateOf(await closes(attempt, at));
-      return { first, second: (await signsIn(await engine.start(target), "a")).end };
+      expect({ first: stateOf(await closes(attempt, at)), killed: killed.at(-1) }).toEqual({ first: "cancelled", killed: at.generation.pid });
+      return (await signsIn(await engine.start(target), "a")).end;
     };
     const adding = await twice({ integration });
-    if (!("account" in adding.second)) throw new Error(`The account did not connect: ${JSON.stringify(adding.second)}.`);
-    const { account } = adding.second;
+    const account = accountIn(adding);
     await signedOutIn(world, account);
     const repairing = await twice({ account });
-    expect({ adding: [adding.first, stateOf(adding.second)], repairing: [repairing.first, stateOf(repairing.second)], answer: await call("whoami", account) }).toEqual({ adding: ["cancelled", "connected"], repairing: ["cancelled", "connected"], answer: isPersonA });
+    expect({ adding: stateOf(adding), repairing: stateOf(repairing), answer: await call("whoami", account) }).toEqual({ adding: "connected", repairing: "connected", answer: isPersonA });
   }, 120_000);
 
   test("knows the person again in a new session with another cookie value, although the probe sends that value", async () => {
