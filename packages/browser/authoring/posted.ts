@@ -14,30 +14,25 @@ const Answer = Schema.decodeUnknownEffect(Schema.Struct({ postData: Schema.Strin
 const untilCommitted = { schedule: Schedule.spaced(Duration.millis(50)), times: 40 };
 
 export const makePosted = (ask: (request: string, session: string | undefined) => Effect.Effect<unknown, BrowserFailure>, written: (text: string) => void): Posted => {
-  let missing = 0;
-  const empty = new Set<string>();
+  const [missing, empty] = [new Set<{ readonly requestId: string }>(), new Set<string>()];
   return {
     see: (event) => {
       const onWire = event.method === "Network.requestWillBeSentExtraInfo" ? Option.getOrUndefined(Emptied(event.params)) : undefined;
       if (onWire !== undefined && Object.entries(onWire.headers).some(([name, value]) => /^content-length$/iu.test(name) && value.trim() === "0")) empty.add(onWire.requestId);
       const sent = event.method === "Network.requestWillBeSent" ? Option.getOrUndefined(Unsaid(event.params)) : undefined;
       if (sent === undefined || sent.request.postData !== undefined || !/^https?:/iu.test(sent.request.url)) return undefined;
-      missing += 1;
+      missing.add(sent);
       const isDocument = sent.requestId === sent.loaderId;
       return ask(sent.requestId, event.sessionId).pipe(
         Effect.retry({ ...untilCommitted, while: ({ _tag }) => isDocument && _tag === "Refused" && !empty.has(sent.requestId) }),
-        Effect.catchIf(
-          () => empty.has(sent.requestId),
-          () => Effect.succeed({ postData: "" }),
-        ),
         Effect.flatMap(Answer),
         Effect.map(({ postData, base64Encoded = false }) => {
           written(base64Encoded ? Buffer.from(postData, "base64").toString() : postData);
-          missing -= 1;
+          missing.delete(sent);
         }),
         Effect.ignore,
       );
     },
-    missing: () => missing,
+    missing: () => [...missing].filter(({ requestId }) => !empty.has(requestId)).length,
   };
 };
