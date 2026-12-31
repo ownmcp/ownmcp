@@ -50,7 +50,7 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
       );
       return event === "Resume" ? applied : authority.change<Step | Absent, CatalogError>([account], (exit) => (accepted(exit) || isUnknown(exit) ? [{ _tag: event === "Pause" ? "Paused" : "Ended", account }] : []))(applied);
     });
-  const changing = (account: string, turn: AccountTurn, event: "Pause" | "Resume") => turn.changing.withPermit(Effect.uninterruptible(marked(account, turn, event)));
+  const changing = (account: string, turn: AccountTurn, event: "Pause" | "Resume", after: Effect.Effect<unknown>) => turn.changing.withPermit(Effect.uninterruptible(Effect.tap(marked(account, turn, event), after)));
   return {
     whileOpen: (account, open) => <A, E, R>(work: Effect.Effect<A, E, R>) =>
       Effect.flatMap(Effect.result(open), (stored): Effect.Effect<A, E | AccountPaused | ConnectionReplaced, R> => {
@@ -60,12 +60,13 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
     pause: (account) =>
       Effect.suspend(() => {
         const turn = turnOf(account);
-        return Effect.tap(changing(account, turn, "Pause"), () => Effect.andThen(fork(Effect.andThen(turn.quiet.await, rest(account))), Effect.timeoutOption(turn.quiet.await, quietWithin)));
+        const resting = fork(Effect.andThen(turn.quiet.await, rest(account)));
+        return Effect.tap(changing(account, turn, "Pause", resting), Effect.timeoutOption(turn.quiet.await, quietWithin));
       }),
     resume: (account) =>
       Effect.suspend(() => {
         const turn = turnOf(account);
-        return Effect.tap(changing(account, turn, "Resume"), () => (turn.closed ? Effect.void : Effect.asVoid(turn.quiet.release)));
+        return changing(account, turn, "Resume", Effect.suspend(() => (turn.closed ? Effect.void : turn.quiet.release)));
       }),
     inTurn: (account, work) => Effect.suspend(() => turnOf(account).changing.withPermit(work)),
     disconnect: (account) =>

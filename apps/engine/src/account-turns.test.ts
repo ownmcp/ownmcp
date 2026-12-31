@@ -263,6 +263,47 @@ describe("the turn of an account", () => {
     expect(seen).toEqual({ paused: "AccountPaused", gone: "AccountPaused", back: "sent" });
   });
 
+  const leavesWhileStored = (change: Effect.Effect<unknown, unknown>, storing: Effect.Success<typeof held>) =>
+    Effect.gen(function* () {
+      const caller = yield* Effect.forkChild(change);
+      yield* storing.reached;
+      const leaving = yield* Effect.forkChild(Fiber.interrupt(caller));
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* storing.open;
+      yield* Fiber.join(leaving);
+      yield* TestClock.adjust(Duration.seconds(1));
+    });
+
+  test("a pause whose caller leaves while it is stored still ends the browser", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const ended: Array<string> = [];
+        const storing = yield* held;
+        const turns = yield* turnsOver(() => Effect.as(storing.work, moved), { rest: (account) => Effect.sync(() => void ended.push(account)) });
+        yield* leavesWhileStored(turns.pause("a"), storing);
+        return { ended, then: yield* asked(turns, "a") };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(seen).toEqual({ ended: ["a"], then: "AccountPaused" });
+  });
+
+  test("a resume whose caller leaves while it is stored still ends the wait of the pause before it", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const [storing, running] = [yield* held, yield* held];
+        const turns = yield* turnsOver((_, { _tag }) => Effect.as(_tag === "Resume" ? storing.work : Effect.void, moved));
+        yield* Effect.forkChild(turns.whileOpen("a", active)(running.work));
+        yield* running.reached;
+        const pausing = yield* Effect.forkChild(turns.pause("a"));
+        yield* TestClock.adjust(Duration.seconds(1));
+        const waits = pausing.pollUnsafe() === undefined;
+        yield* leavesWhileStored(turns.resume("a"), storing);
+        return { waits, answered: pausing.pollUnsafe() !== undefined, then: yield* asked(turns, "a") };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(seen).toEqual({ waits: true, answered: true, then: "sent" });
+  });
+
   test("a pause ends the browser once the last request has ended, and leaves it when a resume came first", async () => {
     const seen = await run(
       Effect.gen(function* () {
