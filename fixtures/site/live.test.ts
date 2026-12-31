@@ -63,6 +63,23 @@ describe("fixture site live connections", () => {
     await close();
   });
 
+  test("stops at once while a client holds a connection open that asked for nothing", async () => {
+    const { site, run, close } = await startSite();
+    const spares = await Promise.all(
+      [site.origin, site.secondOrigin, site.transportOrigin].map((origin) => {
+        const spare = connect({ port: Number(new URL(origin).port), host: "127.0.0.1" });
+        spare.on("error", () => {});
+        return new Promise<typeof spare>((resolve) => spare.once("connect", () => resolve(spare)));
+      }),
+    );
+    await Bun.sleep(2_500);
+    const begun = performance.now();
+    await run(site.stop);
+    await close();
+    expect(performance.now() - begun).toBeLessThan(4_000);
+    for (const spare of spares) spare.destroy();
+  });
+
   test.each<[string, (live: Live) => Effect.Effect<void>, Readonly<Record<"a" | "b", readonly number[]>>]>([
     ["a heartbeat", (live) => live.heartbeat("a"), { a: [1, 1, 4], b: [0, 0, 3] }],
     ["raw bytes", (live) => live.sendRaw("a", Buffer.from(": raw\n\n")), { a: [1, 0, 3], b: [0, 0, 3] }],

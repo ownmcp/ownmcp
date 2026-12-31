@@ -808,9 +808,9 @@ const serveTransport = (state: State, csrf: CsrfOptions, live: Live, port: numbe
 
 const portOf = (origin: string) => Number(new URL(origin).port);
 
-const bunServer = (port: number) => BunHttpServer.layer({ hostname, port, disablePreemptiveShutdown: true });
+const bunServer = (port: number) => BunHttpServer.layer({ hostname, port, gracefulShutdownTimeout: 0 });
 
-const secureServer = ({ key, cert }: { readonly key: string; readonly cert: string }) => BunHttpServer.layer({ hostname, port: 0, tls: { key, cert }, disablePreemptiveShutdown: true });
+const secureServer = ({ key, cert }: { readonly key: string; readonly cert: string }) => BunHttpServer.layer({ hostname, port: 0, tls: { key, cert }, gracefulShutdownTimeout: 0 });
 
 const serveOn = <E, R>(app: Layer.Layer<never, E, R>, server: ReturnType<typeof BunHttpServer.layer>) =>
   Layer.build(HttpRouter.serve(app, quiet).pipe(Layer.provideMerge(server))).pipe(Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)));
