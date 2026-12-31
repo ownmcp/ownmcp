@@ -197,10 +197,8 @@ fn the_engine_writes_the_setting_through_the_handler_of_the_shell_and_reads_it_b
     let desktop = desktop("write", None);
     let written = cli(&desktop, &["settings", "set", "--autostart", "true"]);
     let read = cli(&desktop, &["settings", "show"]);
-    assert_eq!(
-        (written, read),
-        ((Some(0), json!({ "autostart": true })), (Some(0), json!({ "autostart": true })))
-    );
+    let settings = json!({ "autostart": true, "updates": true });
+    assert_eq!((written, read), ((Some(0), settings.clone()), (Some(0), settings)));
     assert_eq!(*desktop.entry.writes.lock().expect("the entry"), vec![true]);
 }
 
@@ -270,7 +268,7 @@ fn an_engine_that_can_take_no_connection_any_more_answers_the_last_command_and_t
     let last = cli(&desktop, &["settings", "show"]);
     running_as(&desktop, 2);
     let next = cli(&desktop, &["settings", "show"]);
-    let shown = (Some(0), json!({ "autostart": false }));
+    let shown = (Some(0), json!({ "autostart": false, "updates": true }));
     assert_eq!((last, next, desktop.supervisor.status().crashes), (shown.clone(), shown, 1));
 }
 
