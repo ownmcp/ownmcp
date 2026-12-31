@@ -351,23 +351,29 @@ export const ConnectDialogNoDeps = Html.component({
       const cancel = Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.cancel);
       return [
         program(h, elsewhereProgram),
-        there?.kind === "closed" ? header(h, dialog, there.title, there.text) : header(h, dialog, copy.stepElsewhere, `${copy.pasteElsewhere} ${copy.notices}`),
-        text === null
-          ? null
-          : h.div.key("commands").class("flex min-h-0 flex-col gap-3").children(
-              TextBox(h, { label: copy.stepElsewhere, text, unfolded, onToggle: ConnectMessage.ToggledText() }),
-              h.div.class("flex items-start gap-3 rounded-[10px] border px-3 py-2.5").children(
-                Checkbox(h, { key: "no-browser", props: { id: "no-browser", checked: noBrowser }, describedBy: noBrowser ? "no-browser-help" : undefined, onToggle: ({ checked }) => ConnectMessage.ToggledNoBrowser({ checked }) }),
-                h.div.class("flex min-w-0 grow flex-col gap-1").children(
-                  h.label.attr("for", "no-browser").class("text-sm leading-4").children(copy.noBrowser),
-                  noBrowser ? h.p.attr("id", "no-browser-help").class("text-muted-foreground text-xs leading-4 text-pretty").children(copy.withoutBrowser) : null,
+        DialogBody(
+          h,
+          { key: "setUp", label: copy.stepElsewhere },
+          h.div.class("flex flex-col gap-(--dialog-gap)").children(
+            there?.kind === "closed" ? header(h, dialog, there.title, there.text) : header(h, dialog, copy.stepElsewhere, `${copy.pasteElsewhere} ${copy.notices}`),
+            text === null
+              ? null
+              : h.div.key("commands").class("flex min-h-0 flex-col gap-3").children(
+                  TextBox(h, { label: copy.stepElsewhere, text, unfolded, onToggle: ConnectMessage.ToggledText() }),
+                  h.div.class("flex items-start gap-3 rounded-[10px] border px-3 py-2.5").children(
+                    Checkbox(h, { key: "no-browser", props: { id: "no-browser", checked: noBrowser }, describedBy: noBrowser ? "no-browser-help" : undefined, onToggle: ({ checked }) => ConnectMessage.ToggledNoBrowser({ checked }) }),
+                    h.div.class("flex min-w-0 grow flex-col gap-1").children(
+                      h.label.attr("for", "no-browser").class("text-sm leading-4").children(copy.noBrowser),
+                      noBrowser ? h.p.attr("id", "no-browser-help").class("text-muted-foreground text-xs leading-4 text-pretty").children(copy.withoutBrowser) : null,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-        text === null ? null : copyLine(h, copied),
-        there?.kind !== "ready" || model.unnoticed === null || model.unnoticed === model.routeFailure ? null : statusLine(h, model.unnoticed),
-        waitingOrFailure(h, { loaded: route !== null, waiting: h.props.waiting, failure: model.routeFailure }),
-        DialogFooter(h).children(
+            text === null ? null : copyLine(h, copied),
+            there?.kind !== "ready" || model.unnoticed === null || model.unnoticed === model.routeFailure ? null : statusLine(h, model.unnoticed),
+            waitingOrFailure(h, { loaded: route !== null, waiting: h.props.waiting, failure: model.routeFailure }),
+          ),
+        ),
+        DialogFooter(h, { apart: true }).children(
           cancel,
           text !== null
             ? CopyTextButton(h, { copied, onCopy: ConnectMessage.ClickedCopy({ text }) })
@@ -449,13 +455,14 @@ export const ConnectDialogNoDeps = Html.component({
           return outcome(dialog, screen);
       }
     };
-    const wide = elsewhere ? arrived === null && there?.kind !== "closed" : screen.kind === "choose";
+    const settingUp = elsewhere && arrived === null;
+    const wide = settingUp || (!elsewhere && screen.kind === "choose");
     return Dialog(h, {
       key: "connect",
       open: h.props.open,
       onClose: ConnectMessage.RequestedClose(),
       onClosed: ConnectMessage.Closed(),
-      view: (dialog) => h.div.class("contents").children(DialogContent(h, dialog, { closeLabel: copy.close, class: wide ? "max-w-[min(28rem,calc(100%-2rem))]" : undefined }, ...content(dialog))),
+      view: (dialog) => h.div.class("contents").children(DialogContent(h, dialog, { closeLabel: copy.close, class: cn(wide && "max-w-[min(28rem,calc(100%-2rem))]", settingUp && "[--dialog-below:12rem]"), standing: settingUp ? "jumps" : undefined }, ...content(dialog))),
     });
   },
 });
