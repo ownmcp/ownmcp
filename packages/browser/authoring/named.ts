@@ -115,9 +115,10 @@ export const namedIn = ({ drawn, pieces, svgs, names }: Read, page: Page, { copy
       for (const [text, same] of others) if (place(text)) for (const { index } of same) found.add(index);
       const [start, end] = changedIn(name, copy);
       if (isPlaced(start, end)) continue;
-      for (const part of hiddenIn(name, copy)) hidden.add(part);
+      const parts = hiddenIn(name, copy);
       for (const label of labels) leaveOut(compact(label));
-      if (!isPlaced(start, end)) return yield* new NoPicture({ reason: "name" });
+      if (parts === undefined || !isPlaced(start, end)) return yield* new NoPicture({ reason: "name" });
+      for (const part of parts) hidden.add(part);
     }
     return { found, hidden };
   });

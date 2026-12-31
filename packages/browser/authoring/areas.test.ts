@@ -146,6 +146,14 @@ test("a page with 30,000 texts holds the thread for less than the 100 ms that a 
   expect(await longestTurn(() => run(read(answers)))).toBeLessThan(noticed);
 });
 
+test("a page with 30,000 texts, whose labels are looked for in each of them, holds the thread for less than that too", async () => {
+  const answers = lengthened(recorded().one, 30_000);
+  const labels = Array.from({ length: 200 }, (_, index) => `Password: correcthorse${index}`);
+  const page: Partial<Page> = { names: Effect.succeed({ names: labels, isBehind: false }), textsOf: () => Effect.succeed(labels.map((label) => ({ texts: [], labels: [label] }))) };
+  await run(read(answers, { page }));
+  expect(await longestTurn(() => run(read(answers, { page })))).toBeLessThan(noticed);
+});
+
 test("a page with 4,000 equal texts below names that hold a credential holds the thread for less than that too", async () => {
   const answers = recorded().one;
   const [document] = answers.snapshot.documents;
