@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Duration, Effect, Stream } from "effect";
+import { Duration, Effect, Option, Stream } from "effect";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate, { stageAt } from "../fixtures/chat/candidate.ts";
 import type { Behind, Candidate, Stage } from "../fixtures/chat/case.ts";
@@ -53,6 +53,32 @@ const renamed = (prefix = ""): Candidate => ({
   },
 });
 
+const reversed = (held: ReadonlyMap<string, Uint8Array>) => new Map([...held].map(([key, value]) => [key, value.toReversed()]));
+
+const storing = (host: Host): Host => ({
+  ...host,
+  store: {
+    ...host.store,
+    get: (key) => Effect.map(host.store.get(key), Option.map((value) => value.toReversed())),
+    transact: (reads, merge) =>
+      host.store.transact(reads, (held) => {
+        const { set, ...change } = merge(reversed(held));
+        return { ...change, ...(set === undefined ? {} : { set: reversed(set) }) };
+      }),
+  },
+});
+
+const withItsOwnSession = (candidate: Candidate): Candidate => ({
+  ...candidate,
+  bridge: {
+    ...candidate.bridge,
+    ...(chatBridge.state === undefined ? {} : { state: { migrate: (from, held) => reversed(chatBridge.state?.migrate(from, reversed(held)) ?? held), opens: (held) => chatBridge.state?.opens(reversed(held)) === true } }),
+    signIn: (host, attempt) => candidate.bridge.signIn(storing(host), attempt),
+    connect: (host, saved) => candidate.bridge.connect(storing(host), saved),
+  },
+  stage: staged(({ session }) => ({ session: reversed(session) })),
+});
+
 const ofItsOwn: Candidate = {
   ...renamed("/own"),
   stage: staged(({ reach }) => ({
@@ -77,8 +103,11 @@ const withSealedTexts = (candidate: Candidate): Candidate => ({
 const controlsIn = (lines: ReadonlyArray<string>) => lines.filter((line) => line.startsWith("control: LINE, "));
 
 describe.concurrent("the control with the invented bridge", () => {
-  test("fails each case of a wrapper of the invented bridge, also with other addresses", async () => {
-    const { lines, failures } = await reportOf(renamed());
+  test.each([
+    ["other addresses", renamed()],
+    ["other addresses and a session format of its own", withItsOwnSession(renamed())],
+  ])("fails each case of a wrapper of the invented bridge with %s", async (_, wrapper) => {
+    const { lines, failures } = await reportOf(wrapper);
     expect(lines).toContain("     the invented bridge passes this case too, so it proves nothing about LINE");
     expect(lines).toContain("LINE, route linked: 0 of 8 cases pass, 0 with current evidence");
     expect(lines).toContain("Every platform, route linked: 0 of 13 cases pass");

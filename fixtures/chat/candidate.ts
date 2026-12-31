@@ -1,20 +1,22 @@
 import { Effect } from "effect";
 import { chatBridge, savedSession } from "./bridge.ts";
-import type { Candidate } from "./case.ts";
+import type { Candidate, Stage } from "./case.ts";
 import { startService } from "./service.ts";
 
 const token = "token-1";
 
+export const sessionAt = ({ self, starts }: Parameters<Candidate["stage"]>[0]): Stage["session"] => (starts === "signed out" ? new Map() : savedSession({ token, person: self }));
+
 const writes = ["/send", "/edit", "/delete"];
 
-export const stageAt = (domain?: string): Candidate["stage"] => ({ self, starts }) =>
-  Effect.map(startService({ token: starts === "signed out" ? null : token, ...(domain === undefined ? {} : { domain }) }), ({ reach, play, count, calls, lastWrite, open, atNamedAddress, forARange, openDownloads, confirmations }) => ({
+export const stageAt = (domain?: string): Candidate["stage"] => (start) =>
+  Effect.map(startService({ token: start.starts === "signed out" ? null : token, ...(domain === undefined ? {} : { domain }) }), ({ reach, play, count, calls, lastWrite, open, atNamedAddress, forARange, openDownloads, confirmations }) => ({
     reach,
     play,
     calls,
     lastWrite,
     open,
-    session: starts === "signed out" ? new Map() : savedSession({ token, person: self }),
+    session: sessionAt(start),
     count: (of) => {
       switch (of) {
         case "renewals":
