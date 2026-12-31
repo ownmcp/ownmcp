@@ -541,6 +541,9 @@ Section Install
   ${EndIf}
 
   System::Call "advapi32::RegFlushKey(p 0x80000001)"
+  System::Call "advapi32::RegOpenKeyExW(p 0x80000001, w 'Software\Classes', i 0, i 0x20019, *p .R8)"
+  System::Call "advapi32::RegFlushKey(p R8)"
+  System::Call "advapi32::RegCloseKey(p R8)"
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
