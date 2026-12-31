@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CustodianUnavailable } from "@ownmcp.dev/core/redact";
-import { Deferred, Effect, Fiber } from "effect";
+import { Deferred, Duration, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { NoAnswer, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
@@ -623,20 +623,27 @@ describe("a credential in a recording", () => {
     expect(JSON.stringify(requests)).not.toContain(mixed);
   });
 
-  test.each([
-    ["nothing", "Content-Length", "0", 0],
-    ["nothing over a newer connection", "content-length", "0", 0],
-    ["something", "Content-Length", "31", 1],
-  ])("a form that Chrome keeps no body of counts as missed only when it sent something: %s", async (_, name, length, unheard) => {
+  const orders = [
+    ["request", "headers", "refusal"],
+    ["request", "refusal", "headers"],
+    ["headers", "request", "refusal"],
+  ] as const;
+  test.each(
+    orders.flatMap((order) => [
+      ["a form that sent nothing", order, { loader: "form", frame: "child", type: "Document" }, { "Content-Length": "0" }, 0] as const,
+      ["another request that sent nothing", order, {}, { "content-length": "0" }, 0] as const,
+      ["a form that sent something", order, { loader: "form", frame: "child", type: "Document" }, { "Content-Length": "31" }, 1] as const,
+      ["another request that sent something", order, {}, { "content-length": "31" }, 1] as const,
+    ]),
+  )("a body that Chrome refuses counts as missed only when there was one: %s, order %p", async (_, order, of, headers, unheard) => {
     const { receipt } = await Effect.runPromise(
       Effect.gen(function* () {
-        const feed = yield* makeFeed();
-        feed.replies.set("Network.getRequestPostData s", Effect.fail(new Refused({ method: "Network.getRequestPostData", detail: "No post data available for the request" })));
+        const [feed, refused] = [yield* makeFeed(), yield* Deferred.make<void>()];
+        const refusal = Effect.fail(new Refused({ method: "Network.getRequestPostData", detail: "No post data available for the request" }));
+        feed.replies.set("Network.getRequestPostData s", Effect.andThen(Deferred.await(refused), refusal));
+        const events = { headers: [{ method: "Network.requestWillBeSentExtraInfo", params: { requestId: "form", headers }, sessionId: tab.session }], request: exchange({ id: "form", method: "POST", sent: "omitted", ...of }) };
         return yield* recordedOn(feed, {}, () =>
-          feed.publish([
-            ...exchange({ id: "form", loader: "form", frame: "child", type: "Document", method: "POST", sent: "omitted" }),
-            { method: "Network.requestWillBeSentExtraInfo", params: { requestId: "form", headers: { [name]: length } }, sessionId: tab.session },
-          ]),
+          Effect.forEach(order, (step) => Effect.andThen(step === "refusal" ? Deferred.succeed(refused, undefined) : feed.publish(events[step]), Effect.sleep(Duration.millis(20))), { discard: true }),
         );
       }),
     );
