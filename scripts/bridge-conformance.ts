@@ -952,7 +952,7 @@ export const probeReport = (candidate: Candidate, route: string, options: Probe 
           const label = `${general}, route ${route}, probe ${held.name}`;
           const missing = leftOut(capabilities, route, held);
           const left = missing === undefined ? [] : [missing];
-          const asking = probing(candidate, route, options, { name: held.name, trial: (engine, stage) => Effect.map(held.probe({ engine, stage, sample, longest, resendWatch, takesTextWithFile: !isTextRefusedWithFile(capabilities), keepsFileType: candidate.without?.includes("file types") !== true, offers: (call) => leftOut(capabilities, route, call) === undefined }), (judged) => (left.push(...judged.left), judged.problems)) });
+          const asking = probing(candidate, route, options, { name: held.name, trial: (engine, stage) => Effect.map(held.probe({ engine, stage, sample, longest, resendWatch, takesTextWithFile: !isTextRefusedWithFile(capabilities), isWithout: (feature) => candidate.without?.includes(feature) === true, offers: (call) => leftOut(capabilities, route, call) === undefined }), (judged) => (left.push(...judged.left), judged.problems)) });
           const problems = missing === undefined ? yield* asking : [];
           return { lines: [...problems.map((problem) => `FAIL ${label}: ${problem}`), ...left.map((why) => `not declared: ${label}: ${why}`)], failures: problems.length };
         }),
