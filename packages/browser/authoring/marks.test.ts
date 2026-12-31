@@ -46,6 +46,11 @@ test("letters in no order have a mark from 16 on, also with a few digits, and jo
   expect(await stored(JSON.stringify({ small, both, ended, words: "correcthorsebatterystaple", name: "getAuthenticationTokenProvider" }))).toBe(`{"small":"[value:s:1]","both":"[value:s:2]","ended":"[value:s:3]","words":"correcthorsebatterystaple","name":"getAuthenticationTokenProvider"}`);
 });
 
+test("Base64 for addresses whose parts look harmless has one mark, and names in parts stay", async () => {
+  const [first, second] = [written("nwFnPHtO", "XJTNO-DA"), written("TqYx_potoDxm", "-KbWq-vRtLa")];
+  expect(await stored(JSON.stringify({ first, second, file: "Botargo_Q3_2026_v2.pdf", language: "en-Latn-US-x-web" }))).toBe(`{"first":"[value:s:1]","second":"[value:s:2]","file":"Botargo_Q3_2026_v2.pdf","language":"en-Latn-US-x-web"}`);
+});
+
 test("a value between percent signs has its mark in an address", async () => {
   expect(await addressOf(`${site}/coupons?code=ilike.%25a1b2c3d4%25`)).toBe(`${site}/coupons?code=ilike.%25[value:s:1]%25`);
 });

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { isScattered } from "./letters.ts";
+import { isScattered, isTangled } from "./letters.ts";
+import { isUnmarked } from "./marks.ts";
 
 const small = "abcdefghijklmnopqrstuvwxyz";
 
@@ -26,4 +27,19 @@ test.each([
 
 test.each(["internationalization", "Geschwindigkeitsbegrenzung", "Kraftfahrzeughaftpflichtversicherung", "zhonghuarenmingongheguo", "getAuthenticationTokenProvider", "withPlatformTools", "addGlobalMiddleware", "ApplicationConfigurationService", "correcthorsebatterystaple", "kqjwhexzplm"])("%s stays", (run) => {
   expect(isScattered(run)).toBe(false);
+});
+
+test.each([
+  [16, 1],
+  [22, 0.2],
+  [24, 0.1],
+])("Base64 for addresses drawn at random has a mark at a length of %d in all but %d %% of all values", (length, percent) => {
+  const draw = drawing(11);
+  const alphabet = `${small}${small.toUpperCase()}0123456789-_`;
+  const values = Array.from({ length: 20_000 }, () => Array.from({ length }, () => alphabet[draw(64)]).join(""));
+  expect(values.filter(isUnmarked).length / values.length).toBeLessThanOrEqual(percent / 100);
+});
+
+test.each(["Botargo_Q3_2026_v2", "en-Latn-US-x-web", "ar-EG-u-hc-h23-nu-arab", "yyyy-MM-dd_HH-mm-ss", "Autumn-Shoes-And-Boots-2026", "grid-cols-2-md-3-lg-4", "WhatsApp-Image-2026-12-14-at-10", "Strict-Transport-Security"])("%s stays", (name) => {
+  expect(isTangled(name)).toBe(false);
 });

@@ -1,6 +1,6 @@
 import type { Marker, Range } from "@ownmcp.dev/core/redact";
 import { createHmac, randomBytes, randomInt } from "node:crypto";
-import { isScattered } from "./letters.ts";
+import { isScattered, isTangled } from "./letters.ts";
 import { isWord } from "./plain.ts";
 import { releasedIn } from "./released.ts";
 import { decodings } from "./typed.ts";
@@ -87,7 +87,7 @@ interface Run {
   readonly at: number;
 }
 
-const tokenIn = (word: string, from: number): ReadonlyArray<Run> => {
+const opaqueIn = (word: string, from: number): ReadonlyArray<Run> => {
   const segments = [...word.matchAll(/[A-Za-z\d]+/gu)];
   const opaque = segments.filter(({ 0: run }) => isOpaque(run));
   if (!opaque.some(({ 0: run }) => isMixed(run) || isScattered(run))) return [];
@@ -96,6 +96,12 @@ const tokenIn = (word: string, from: number): ReadonlyArray<Run> => {
   if (first === undefined || last === undefined) return [];
   const text = word.slice(first.index, last.index + last[0].length);
   return text.length < floor ? [] : [{ text, at: from + first.index }];
+};
+
+const tokenIn = (word: string, from: number): ReadonlyArray<Run> => {
+  const opaque = opaqueIn(word, from);
+  const { 0: whole, index = 0 } = /[A-Za-z\d](?:.*[A-Za-z\d])?/su.exec(word) ?? { 0: "" };
+  return opaque.length === 0 && isTangled(whole) ? [{ text: whole, at: from + index }] : opaque;
 };
 
 const runsIn = (word: string): ReadonlyArray<Run> => {
