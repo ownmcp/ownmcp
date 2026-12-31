@@ -26,6 +26,17 @@ export const runMirror = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | Carrie
 export const logOf = (sql: SqlClient.SqlClient) =>
   Effect.map(sql<{ readonly generation: number | null; readonly sequence: number }>`SELECT generation, sequence FROM change_log`, ([row]) => row);
 
+export const columnsWith = (sql: SqlClient.SqlClient, token: string) =>
+  Effect.gen(function* () {
+    const tables = yield* sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`;
+    const found = yield* Effect.forEach(tables, ({ name }) =>
+      Effect.map(sql<Record<string, unknown>>`SELECT * FROM ${sql(name)}`, (rows) =>
+        rows.flatMap((row) => Object.entries(row).flatMap(([column, value]) => ((value instanceof Uint8Array ? Buffer.from(value) : Buffer.from(String(value))).includes(Buffer.from(token)) ? [`${name}.${column}`] : []))),
+      ),
+    );
+    return [...new Set(found.flat())];
+  });
+
 export const observation = (id: string, body: string, overrides: Partial<Observation> = {}): Observation => ({
   kind: "message",
   id,
