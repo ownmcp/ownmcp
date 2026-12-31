@@ -452,6 +452,23 @@ test.describe("a folder that cannot be reached", () => {
     await expect(view(page).use).toContainText("Your keyring is locked");
   });
 
+  test("closes the dialog when the folder was back in the millisecond of the answer", async ({ page }) => {
+    const { dialog, confirm } = await ask(page, "disconnected", many);
+    await expect(confirm).toBeEnabled();
+    await settle(page);
+    await set(page, { deletion: { state: "deleting", classes: locked, files: folderHeld }, holding: ["account delete"] });
+    await confirm.click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await set(page, { files: { ...none, choice: "delete" } });
+    await page.evaluate(() => {
+      const still = performance.now();
+      performance.now = () => still;
+    });
+    await release(page);
+    await expect(dialog).toHaveCount(0);
+    await expect(view(page).use).toContainText("Your keyring is locked");
+  });
+
   test("offers no press while the engine restarts", async ({ page }) => {
     const { button } = await press(page, many, folderHeld);
     await expect(button("Try again")).toBeEnabled();
