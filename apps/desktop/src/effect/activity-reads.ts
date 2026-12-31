@@ -1,5 +1,5 @@
 import type { WritePage } from "@ownmcp.dev/contracts/attempt";
-import type { DeviceAttempt } from "@ownmcp.dev/contracts/device-activity";
+import { type DeviceAttempt, isListedAttempt, type ListedAttempt } from "@ownmcp.dev/contracts/device-activity";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { AccountList, NamedRegistration, Registration } from "@ownmcp.dev/contracts/grant";
 import type { ActivityChange, ActivityPage, LimitRow } from "@ownmcp.dev/contracts/settings";
@@ -155,7 +155,7 @@ const changeRow = (change: ActivityChange, names: Names): Row => ({
   setting: settingOf(change, names),
 });
 
-const deviceKinds: { readonly [A in DeviceAttempt["action"]]: Kind } = {
+const deviceKinds: { readonly [A in ListedAttempt["action"]]: Kind } = {
   "settings set": "device",
   "client group": "device",
   "client grant": "assistant",
@@ -174,7 +174,7 @@ const deviceKinds: { readonly [A in DeviceAttempt["action"]]: Kind } = {
   "first sign-in": "assistant",
 };
 
-const accountIn = (attempt: DeviceAttempt) => {
+const accountIn = (attempt: ListedAttempt) => {
   switch (attempt.action) {
     case "account pause":
     case "account resume":
@@ -193,9 +193,9 @@ const deviceRow = (attempt: DeviceAttempt, names: Names): Row => ({
   id: attempt.id,
   at: timeOf(attempt.at),
   caller: makerOf(attempt).key,
-  kind: deviceKinds[attempt.action],
+  kind: isListedAttempt(attempt) ? deviceKinds[attempt.action] : "device",
   site: null,
-  account: accountIn(attempt),
+  account: isListedAttempt(attempt) ? accountIn(attempt) : null,
   action: attempt.action,
   ...deviceTold(attempt, names),
   ended: null,
@@ -248,7 +248,7 @@ export const readActivity = ({ depths, further, only }: Reach): Effect.Effect<Kn
     const journal: Journal = { since: null, registrations: [] };
     const [writes, device, accounts, profiles] = [
       yield* Effect.result(Effect.catchIf(anew(listWrites(journal, only), depths["writes"], further === "writes"), (error) => only !== null && missingAccount(error), () => Effect.succeed(nothing))),
-      yield* Effect.result(Effect.map(listDevice, ({ attempts, registrations }) => ({ attempts: attempts.filter((attempt) => only === null || accountIn(attempt) === only), registrations }))),
+      yield* Effect.result(Effect.map(listDevice, ({ attempts, registrations }) => ({ attempts: attempts.filter((attempt) => only === null || (isListedAttempt(attempt) && accountIn(attempt) === only)), registrations }))),
       yield* Effect.result(listKnownAccounts),
       yield* Effect.result(listProfiles),
     ];

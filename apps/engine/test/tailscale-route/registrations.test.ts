@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { isListedAttempt } from "@ownmcp.dev/contracts/device-activity";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Grant, GrantSave, Level, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import { authorize, type CurrentTool, type Resource } from "@ownmcp.dev/core/grant";
@@ -430,7 +431,7 @@ describe("the rights of a registration", () => {
     const answer = await run(Effect.flip(issuer.start(exchange("B"))));
     lose = undefined;
     expect(answer.refusal._tag).toBe("OutcomeUnknown");
-    await eventually(async () => (await run(Context.get(context, DeviceActivity).attempts)).map(({ target }) => target), (["B", "A"] as const).map((name) => ({ clientId: registrations[name].clientId, name: nameOf(name) })));
+    await eventually(async () => (await run(Context.get(context, DeviceActivity).attempts)).filter(isListedAttempt).map(({ target }) => target), (["B", "A"] as const).map((name) => ({ clientId: registrations[name].clientId, name: nameOf(name) })));
   });
 
   test("a first sign-in is in the activity after the next read when the read right after it failed", async () => {
@@ -441,7 +442,7 @@ describe("the rights of a registration", () => {
     issuedBy(await run(issuer.start(exchange("B"))));
     delete state.read;
     await run(held.all);
-    await eventually(async () => (await run(Context.get(context, DeviceActivity).attempts)).map(({ target }) => target), (["B", "A"] as const).map((name) => ({ clientId: registrations[name].clientId, name: nameOf(name) })));
+    await eventually(async () => (await run(Context.get(context, DeviceActivity).attempts)).filter(isListedAttempt).map(({ target }) => target), (["B", "A"] as const).map((name) => ({ clientId: registrations[name].clientId, name: nameOf(name) })));
   });
 
   test("a first sign-in is saved when the engine stops right after it", async () => {

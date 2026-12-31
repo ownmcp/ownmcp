@@ -1,5 +1,5 @@
-import type { CatalogError } from "@ownmcp.dev/contracts/errors";
-import { LostState, type MissingStore, type ReclaimReceipt, type StorageChecked, type StorageReclaim, type StorageRenew, type StorageRenewal, type StorageShown } from "@ownmcp.dev/contracts/storage";
+import type { CatalogError, StoreName } from "@ownmcp.dev/contracts/errors";
+import { LostState, type ReclaimReceipt, type StorageChecked, type StorageReclaim, type StorageRenew, type StorageRenewal, type StorageShown, type StoreContent } from "@ownmcp.dev/contracts/storage";
 import { grantDenied, managesAccount } from "@ownmcp.dev/core/grant";
 import { type Admit, ownerAdmits } from "@ownmcp.dev/mirror/storage-reclaim";
 import { Clock, DateTime, Effect, Option, Schema } from "effect";
@@ -58,7 +58,7 @@ export const reclaimStorage = ({ selections }: StorageReclaim) =>
     return yield* mirror.storage.reclaim(selections, admit);
   });
 
-const lostWith: { readonly [S in MissingStore["store"]]: MissingStore["lost"] } = {
+const lostWith: { readonly [S in StoreName]: ReadonlyArray<StoreContent> } = {
   journal: ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers"],
   settings: ["own_limits", "working_times", "earlier_settings"],
   accounts: ["sign_ins"],

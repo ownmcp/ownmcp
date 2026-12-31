@@ -10,7 +10,7 @@ export const LostStore = Schema.Struct({ store: StoreName, state: StoreState });
 
 export type LostStore = typeof LostStore.Type;
 
-export type Notice = { readonly text: string; readonly again: boolean; readonly way: "without" | "fresh" | "remove" | null; readonly lost: ReadonlyArray<LostStore>; readonly about: ReadonlyArray<StoreName> };
+export type Notice = { readonly text: string; readonly again: boolean; readonly way: "without" | "fresh" | "remove" | null; readonly lost: ReadonlyArray<LostStore>; readonly about: ReadonlyArray<CheckedStore["store"]> };
 
 type Subject = "journal" | "settings" | "both" | "register" | "registrations";
 
@@ -62,7 +62,7 @@ const copy = {
   weekly: (when: string) => `Weekly limits reset ${when}.`,
 };
 
-const reasons: Readonly<Record<NonNullable<CheckedStore["reason"]>, string>> = {
+export const reasons: Readonly<Record<NonNullable<CheckedStore["reason"]>, string>> = {
   newer_version: "Your data is from a newer version of OwnMCP. Update OwnMCP, then open it again.",
   storage_full: "Your device has no room for the data of OwnMCP. Make space, then try again.",
 };
@@ -70,6 +70,12 @@ const reasons: Readonly<Record<NonNullable<CheckedStore["reason"]>, string>> = {
 export const signInAgain = "Each assistant on your private network has to sign in again.";
 
 export const ownLimitsGone = "The limits that come with OwnMCP apply again, and assistants can act at any time.";
+
+type ListedStore = CheckedStore & { readonly store: StoreName };
+
+const isListedName = Schema.is(StoreName);
+
+const isListed = (held: CheckedStore): held is ListedStore => isListedName(held.store);
 
 const isRegister = ({ store }: Pick<CheckedStore, "store">) => store === "accounts" || store === "account_list";
 
@@ -85,11 +91,11 @@ export const allOpen = (stores: Stores | null) => unopened(stores).length === 0;
 
 export const accountsOpen = (stores: Stores | null) => !unopened(stores).some(isOfAccounts);
 
-export const areOpen = (stores: Stores | null, ...names: ReadonlyArray<StoreName>) => unopened(stores).every(({ store }) => !names.includes(store));
+export const areOpen = (stores: Stores | null, ...names: ReadonlyArray<StoreName>) => unopened(stores).every(({ store }) => !names.some((name) => name === store));
 
 export const limitsOpen = (stores: Stores | null) => areOpen(stores, "journal", "settings", "accounts");
 
-export const subjectOf = (lost: ReadonlyArray<Pick<CheckedStore, "store">>): Subject => {
+export const subjectOf = (lost: ReadonlyArray<Pick<ListedStore, "store">>): Subject => {
   if (lost.some(isRegister)) return "register";
   const [first] = lost;
   if (lost.length > 1) return "both";
@@ -98,7 +104,7 @@ export const subjectOf = (lost: ReadonlyArray<Pick<CheckedStore, "store">>): Sub
 
 export const stateOf = (lost: ReadonlyArray<Pick<CheckedStore, "state">>) => (lost.every(({ state }) => state === lost[0]?.state) ? (lost[0]?.state ?? null) : null);
 
-const lostText = (lost: ReadonlyArray<CheckedStore>) => {
+const lostText = (lost: ReadonlyArray<ListedStore>) => {
   const subject = subjectOf(lost);
   switch (stateOf(lost)) {
     case "missing":
@@ -125,7 +131,7 @@ export const dataOf = (lost: ReadonlyArray<LostStore>) => {
   return [...(files.length < lost.length ? [data.register] : []), ...(files.length > 0 ? [data[subjectOf(files)]] : [])].join(", and ");
 };
 
-const lostOf = ({ store, state }: CheckedStore): LostStore => ({ store, state });
+const lostOf = ({ store, state }: ListedStore): LostStore => ({ store, state });
 
 const isLost = ({ state }: CheckedStore) => state === "missing" || state === "key_missing" || state === "unreadable";
 
@@ -133,11 +139,18 @@ const namesOf = (stores: Stores) => stores.map(({ store }) => store);
 
 const reasonOf = (stores: Stores | null) => (["newer_version", "storage_full"] as const).find((reason) => stores?.some((held) => held.reason === reason)) ?? null;
 
+const unlistedNotice = (closed: Stores): Notice | null => {
+  if (closed.length === 0) return null;
+  const reason = reasonOf(closed);
+  return { text: reason === null ? copy.changed : reasons[reason], again: reason !== null, way: null, lost: [], about: namesOf(closed) };
+};
+
 export const noticeOf = (stores: Stores | null): Notice | null => {
-  const all = unopened(stores);
+  const closedStores = unopened(stores);
+  const all = closedStores.filter(isListed);
+  if (all.length === 0) return unlistedNotice(closedStores);
   const ofAccounts = all.filter(isOfAccounts);
   const closed = ofAccounts.length > 0 ? ofAccounts : all;
-  if (closed.length === 0) return null;
   const reason = reasonOf(closed);
   if (reason !== null) return { text: reasons[reason], again: true, way: null, lost: [], about: namesOf(closed.filter((held) => held.reason === reason)) };
   const restarting = closed.filter(({ restartFirst }) => restartFirst);

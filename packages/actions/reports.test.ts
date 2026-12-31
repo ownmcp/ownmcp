@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime } from "effect";
+import { Unlisted } from "@ownmcp.dev/contracts/unlisted";
+import { DateTime, Schema } from "effect";
 import { captureReport, connectReport, deletionReport, integrationReport, renewalReport, undoReport } from "./reports.ts";
 
 const destination = "/home/ada/.claude.json";
@@ -321,6 +322,8 @@ test("the command line names each site with its id, says which one needs no sign
   expect(integrationReport({ integrations: [{ integration: "maple", label: "Maple", logo, auth: "browserSession" }, { integration: "site-open", label: "Fixture site open", logo, auth: "anonymous" }] })).toBe("This version of OwnMCP has these sites:\n\n  Maple (maple)\n  Fixture site open (site-open), needs no sign-in");
 });
 
+const named = Schema.decodeSync(Unlisted);
+
 describe("what the command line says about a missing store", () => {
   const lost = ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers"] as const;
   const until = (text: string) => DateTime.makeUnsafe(text);
@@ -385,6 +388,13 @@ describe("what the command line says about a missing store", () => {
       { first: "The file /data/settings.sqlite is damaged, or its key does not fit, so OwnMCP cannot open it.", kept: true, command: true },
       { first: "The file /data/settings.sqlite is damaged, or its key does not fit, so OwnMCP cannot open it.", kept: false, command: false },
     ]);
+  });
+
+  test("shows a store and its content by the names a newer version gave them", () => {
+    const text = renewalReport({ renewed: named("drafts"), missing: [{ store: named("notes"), state: "missing", file: "/data/notes.sqlite", restartFirst: false, canRenew: true, lost: [named("note_texts")] }], usedLimits: [] });
+    expect(text).toStartWith("OwnMCP started a new file for drafts.\n");
+    for (const part of ["The file /data/notes.sqlite is missing. If you moved it or have a backup, put it back,", "Data that this version of OwnMCP has no words for: note_texts.", "This version of OwnMCP cannot start a new one. Update OwnMCP, then open it again."]) expect(text).toContain(part);
+    expect(text).not.toContain("ownmcp storage renew");
   });
 
   test("says that nothing is missing, and until when the limits of a new journal are used up", () => {

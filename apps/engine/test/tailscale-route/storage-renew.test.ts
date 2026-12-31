@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { isListedAttempt } from "@ownmcp.dev/contracts/device-activity";
 import { unavailable } from "@ownmcp.dev/mirror/credential";
 import { DateTime, Effect } from "effect";
 import { stores } from "../../src/daemon.ts";
@@ -216,7 +217,7 @@ describe("a lost store of the registrations", () => {
     const next = await served({ root, time });
     const later = { former: await next.list(A.access), bearer: await next.list(B.access), renewed: await renewedIn(next) };
     const at = new Date(time.clock.currentTimeMillisUnsafe()).toISOString();
-    expect({ answer, after, former, local, listed, first, later, activity: attempts.map(({ by, action, target, outcome }) => ({ by, action, target, outcome })), marker: fs.existsSync(registrationsMarker(root)), aside: asideOf(root).map((name) => bytesOf(path.join(path.dirname(registrationsFile(root)), name))) }).toEqual({
+    expect({ answer, after, former, local, listed, first, later, activity: attempts.filter(isListedAttempt).map(({ by, action, target, outcome }) => ({ by, action, target, outcome })), marker: fs.existsSync(registrationsMarker(root)), aside: asideOf(root).map((name) => bytesOf(path.join(path.dirname(registrationsFile(root)), name))) }).toEqual({
       answer: { renewed: "registrations", missing: [], usedLimits: [] },
       after: before,
       former: { bearer: 401, refresh: [400, "invalid_grant"], page: 400 },

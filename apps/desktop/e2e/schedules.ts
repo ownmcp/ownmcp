@@ -40,6 +40,7 @@ export const schedules = {
   openInBerlin: schedule("2026-12-24T16:30:00.000Z", row("r1", {}, today)),
   closedInBerlin: schedule("2026-12-24T17:30:00.000Z", row("r1", {}, tomorrow)),
   twoZones: schedule("2026-12-24T12:00:00.000Z", row("r1", {}, tomorrow), row("r2", { zone: "Pacific/Auckland" }, { opensAt: auckland("2026-12-25T08:00"), closesAt: auckland("2026-12-25T18:00") })),
+  newZone: schedule(thursday, row("r1", { zone: "Mars/Olympus" }, tomorrow)),
   summerTime: schedule("2026-03-28T22:30:00.000Z", row("r1", { weekdays: ["sunday"] }, { opensAt: summer("2026-03-29T08:00"), closesAt: summer("2026-03-29T18:00") })),
   untilMidnight: schedule(thursday, row("r1", { end: "24:00" }, { opensAt: winter("2026-12-25T08:00"), closesAt: winter("2026-12-25T00:00") })),
   always: schedule(thursday, row("r1", { weekdays: ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], start: "00:00", end: "24:00" }, { opensAt: null, closesAt: null })),

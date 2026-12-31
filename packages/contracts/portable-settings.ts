@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { JsonPointer } from "./errors.ts";
-import { Schedule } from "./schedule.ts";
+import { Schedule, ScheduleAnswered } from "./schedule.ts";
 import { LimitEdit, LimitRow } from "./settings.ts";
 
 export const portableFormat = "ownmcp-settings";
@@ -26,6 +26,8 @@ export type PortableAccount = typeof PortableAccount.Type;
 export const PortableSettings = Schema.Struct({ format: Schema.Literal(portableFormat), version: Schema.Literal(portableVersion), accounts: Schema.Array(PortableAccount) });
 
 export type PortableSettings = typeof PortableSettings.Type;
+
+export const SettingsExported = Schema.Struct({ ...PortableSettings.fields, accounts: Schema.Array(Schema.Struct({ ...PortableAccount.fields, schedule: Schema.optionalKey(ScheduleAnswered) })) });
 
 export const ImportSkip = Schema.Literals(["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked", "storageFull", "notSaved"]);
 

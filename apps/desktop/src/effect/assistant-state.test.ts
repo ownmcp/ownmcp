@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { Registration } from "@ownmcp.dev/actions/clients";
+import { Unlisted } from "@ownmcp.dev/contracts/unlisted";
 import { DateTime } from "effect";
-import { isListed, type ListedProfile, type Standing, standingOf, useLine } from "./assistant-state.ts";
+import { clientOf, isListed, type ListedProfile, type Standing, standingOf, useLine } from "./assistant-state.ts";
 
 const now = Date.UTC(2026, 11, 26, 12);
 
@@ -51,6 +52,11 @@ describe("what the list says about an assistant", () => {
   test("Codex counts as connected while one of its two programs has the entry", () => {
     const codex: ListedProfile = { id: "codex-cli", programs: ["codex-cli"], desktopControl: true };
     expect(standingOf(codex, [{ client: "codex-cli", registration: absent }, { client: "codex-desktop", registration: { state: "valid", profile: "codex-cli" } }])).toBe("waiting");
+  });
+
+  test("a program that only a newer version of OwnMCP knows does not stand in for a known one", () => {
+    const held = [{ client: Unlisted.make("newer-program"), registration: valid }];
+    expect([clientOf(claude(), held), clientOf(claude({ id: "work", programs: [] }), [{ client: Unlisted.make("newer-program"), registration: { state: "valid", profile: "work" } }])]).toEqual(["claude-code", null]);
   });
 
   test("a profile that no assistant got counts from its first call on, and is set up by hand", () => {
