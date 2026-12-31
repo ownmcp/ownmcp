@@ -6,7 +6,7 @@ import { Message } from "@ownmcp.dev/bridge-sdk/message";
 import type { SourceGap } from "@ownmcp.dev/mirror/changelog";
 import { DateTime, Schema } from "effect";
 import { caseFiles, caseNamed, eventsOf, readCases } from "../../test/bridge/case-events.ts";
-import { type Account, type EndedClaim, lacksProof, type Marker, type Question, type Recorded, type Saved, type SavedAlias, type SavedEntity, savedOf, takeAlias, takeChange, takeGap, type Taken, type Trace } from "./intake-rows.ts";
+import { type Account, applyBounds, type EndedClaim, lacksProof, type Marker, type Question, type Recorded, type Saved, type SavedAlias, type SavedEntity, savedOf, takeAlias, takeChange, takeGap, type Taken, type Trace } from "./intake-rows.ts";
 
 const operation = { name: "list_rooms", effect: "read", input: {}, output: {}, entities: ["room"] } as const;
 
@@ -107,11 +107,11 @@ const startDesk = (own: Account = account) => {
       questions,
     });
 
-  const keep = (taken: Taken) => {
+  const keep = (taken: Taken, changes = taken.changes) => {
     questions = taken.saved.questions;
     gaps.push(...taken.gaps);
     ended.push(...taken.ended);
-    for (const change of taken.changes) {
+    for (const change of changes) {
       const key = JSON.stringify([change.kind, change.id]);
       const { revision, occurrence } = change;
       if (revision === undefined || revision.epoch !== "bridge" || revision.number !== (entities.get(key)?.number ?? 0) + 1) throw new Error(`${key} got the revision ${JSON.stringify(revision)}`);
@@ -186,6 +186,16 @@ const startDesk = (own: Account = account) => {
       rest.delete(request);
       questions = rest;
       return { isInDoubt };
+    },
+    endsAfterItsFirstWrite: (change: Change) => {
+      clock += 1;
+      const taken = takeChange(own, saved(), change, { source: "live", at: clock });
+      keep(taken, taken.changes.slice(0, 1));
+    },
+    starts: () => {
+      clock += 1;
+      questions = new Map();
+      keep(applyBounds(saved(), clock));
     },
     messages: () =>
       bodies("message").map((body) => {
@@ -635,6 +645,7 @@ describe("an order that once went wrong", () => {
     ["a reaction under one id of a person is taken back under the other", (desk) => { desk.live(said("m1", "First"), reacted("m1", "ada", "👍", { occurrence: "liked" })); desk.alias("person", "ada", "ada-hidden"); desk.live(unreacted("m1", "ada-hidden", "👍", { occurrence: "taken back" })); }, { messages: [first] }],
     ["a readable row and one without a key join, and the first text arrives after the edit", (desk) => { desk.live(concealed("m1", "withheld", { by: "ada" })); desk.history(said("m1", "First", { chat: "garden-hidden" })); desk.live(edited("m1", "Edited", { chat: "garden-hidden", at: "10:05" })); desk.alias("thread", "garden", "garden-hidden"); desk.live(said("m1", "First")); }, { messages: ["m1 in garden: (withheld)", "m1 in garden-hidden: Edited"] }],
     ["a page brings the text of two joined rows, and both have the reaction of one", (desk) => { desk.live(concealed("m1", "withheld", { by: "ada" })); desk.history(said("m1", "First", { chat: "garden-hidden" })); desk.live(reacted("m1", "bo", "👍", { chat: "garden-hidden" })); desk.alias("thread", "garden", "garden-hidden"); desk.live(said("m1", "First")); desk.asks("q"); desk.answers("q", text("m1", "First")); }, { messages: [`${first}, 👍 bo`, "m1 in garden-hidden: First, 👍 bo"] }],
+    ["the deletion of a chat stops after its first write, the chat comes back, and the deletion arrives again", (desk) => { const gone = emptied("ThreadDeleted", "garden", { last: "10:10", occurrence: "gone" }); desk.live(chat("garden", "Garden"), said("m1", "First"), said("m3", "Third", { sent: "10:10" })); desk.endsAfterItsFirstWrite(gone); expect(desk.messages()).toHaveLength(2); desk.starts(); expect(desk.messages()).toEqual([]); desk.live(chat("garden", "Garden again"), gone); }, { threads: ["garden: Garden again"] }],
     ["a second removal without a time keeps the first one's time", (desk) => desk.live(rowGone("r1", { at: "10:05", occurrence: "one" }), rowGone("r1", { occurrence: "two" }), row("r1", "Greenhouse", { at: "10:00", occurrence: "seen" })), {}],
   ]);
 });

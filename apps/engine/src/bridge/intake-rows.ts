@@ -740,6 +740,12 @@ export const takeAlias = (saved: Saved, alias: Alias, at: number): Taken => {
   return takenOf(draft);
 };
 
+export const applyBounds = (saved: Saved, at: number): Taken => {
+  const draft = drafted(saved, at);
+  for (const { kind, id, through } of saved.markers.values()) if (kind === "thread") removeUpTo(draft, id, through);
+  return takenOf(draft);
+};
+
 const needsProof = ({ _tag }: Change) => _tag === "RowRemoved" || _tag === "ThreadDeleted" || _tag === "ReactionRemoved";
 
 export const lacksProof = ({ changes, checkpoint }: Extract<BridgeEvent, { readonly _tag: "Batch" }>) => checkpoint === undefined && changes.some((change) => change.occurrence === undefined && needsProof(change));
