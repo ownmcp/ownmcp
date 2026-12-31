@@ -15,7 +15,7 @@ import { ProgramLogo } from "./logo.ts";
 import { failureLine } from "./pages/lines.ts";
 import { AppRoute } from "./routes.ts";
 import { Button } from "./ui/button.ts";
-import { Dialog, DialogBody, DialogContent, DialogFooter, type DialogParts } from "./ui/dialog.ts";
+import { ComeIntoView, Dialog, DialogContent, DialogFooter, type DialogParts, LeaveButton } from "./ui/dialog.ts";
 
 const copy = {
   title: (names: ReadonlyArray<string>) => `Disconnect ${allOf(names)}?`,
@@ -70,13 +70,9 @@ const DisconnectMessage = UiSchema.TaggedEnum({
 
 const DisconnectEvents = UiSchema.TaggedEnum({ Ended: {}, Dismissed: {}, Closed: {} });
 
-export const facts = <Msg>(h: Html.H<Msg>, label: string, rows: ReadonlyArray<readonly [string, string]>) =>
-  DialogBody(
-    h,
-    { key: "facts", label },
-    h.dl.class("grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 leading-5").children(
-      rows.flatMap(([term, text], at) => [h.dt.key(`${at} ${term}`).class("font-medium").children(term), h.dd.key(`${at} ${term} text`).class("text-muted-foreground text-pretty wrap-anywhere").children(text)]),
-    ),
+export const facts = <Msg>(h: Html.H<Msg>, rows: ReadonlyArray<readonly [string, string]>) =>
+  h.dl.class("grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 leading-5").children(
+    rows.flatMap(([term, text], at) => [h.dt.key(`${at} ${term}`).class("font-medium").children(term), h.dd.key(`${at} ${term} text`).class("text-muted-foreground text-pretty wrap-anywhere").children(text)]),
   );
 
 const leftRows = (name: string, { entry, step, beside, also }: Left): ReadonlyArray<readonly [string, string]> => [
@@ -127,23 +123,32 @@ export const DisconnectDialogNoDeps = Html.component({
     const { armed, copied, unfolded } = model;
     const press = ({ running }: Screen, label: string, off: boolean, confirmed: ReadonlyArray<string> | null, before: Disconnected | null) =>
       Button(h, { size: "sm", props: { disabled: running || off, focusableWhenDisabled: true }, onPress: DisconnectMessage.ClickedDisconnect({ confirmed, before }) }).children(running ? copy.disconnecting : label);
-    const leave = (dialog: DialogParts, label: string) => Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(label);
-    const news = (name: string, { late, failure }: Screen) => [late ? statusLine(h, copy.late) : null, failure === null ? null : failureLine(h, failureText(failure.error, disconnecting(allOf([name, ...failure.others.map((id) => nameOf({ id }))]), failure.others.length > 0)))];
+    const news = (name: string, { late, failure }: Screen) => [late ? statusLine(h, copy.late).onMount(ComeIntoView()) : null, failure === null ? null : failureLine(h, failureText(failure.error, disconnecting(allOf([name, ...failure.others.map((id) => nameOf({ id }))]), failure.others.length > 0))).onMount(ComeIntoView())];
+    const framed = { closeLabel: copy.close, logo: client === null ? null : ProgramLogo(h, { id: client }) };
     const asking = (dialog: DialogParts, name: string, screen: Extract<Screen, { readonly kind: "ask" | "others" }>) => {
       const others = screen.kind === "others" ? screen.others : [];
       const names = others.map((id) => nameOf({ id }));
       const title = copy.title([name, ...names]);
-      return [
+      return DialogContent(
+        h,
+        dialog,
+        {
+          ...framed,
+          label: title,
+          footer: DialogFooter(h, { apart: true }).children(
+            LeaveButton(h, dialog, screen.running ? copy.close : copy.cancel),
+            press(screen, copy.disconnect, screen.kind === "others" && !armed, screen.kind === "others" ? others : null, null),
+          ),
+        },
         header(h, dialog, title, screen.kind === "others" ? copy.shared(names) : copy.where),
         screen.kind === "others"
           ? null
-          : facts(h, title, [
+          : facts(h, [
               [copy.ends, copy.endsText(name)],
               [copy.stays, copy.staysText(name)],
             ]),
         ...news(name, screen),
-        DialogFooter(h).children(leave(dialog, screen.running ? copy.close : copy.cancel), press(screen, copy.disconnect, screen.kind === "others" && !armed, screen.kind === "others" ? others : null, null)),
-      ];
+      );
     };
     const ended = (dialog: DialogParts, client: LocalClientId, name: string, screen: Extract<Screen, { readonly kind: "ended" }>) => {
       const { result } = screen;
@@ -151,35 +156,38 @@ export const DisconnectDialogNoDeps = Html.component({
       const without = namesWithoutEntry(result.otherEntries);
       const text = left?.step?.step.command === undefined ? null : textOf(left.step.step);
       const [title, about] = mayHaveAccess(left) ? [copy.check(name), copy.endedOwn(name)] : [copy.ended(name), left === null ? copy.gone(name, without) : null];
-      return [
+      return DialogContent(
+        h,
+        dialog,
+        {
+          ...framed,
+          label: title,
+          footer: DialogFooter(h, { apart: true }).children(
+            LeaveButton(h, dialog, copy.done),
+            text !== null ? CopyTextButton(h, { copied, onCopy: DisconnectMessage.ClickedCopy({ text }) }) : left?.again === true ? press(screen, copy.again, false, null, result) : null,
+          ),
+        },
         header(h, dialog, title, about),
-        left === null ? null : facts(h, title, leftRows(name, left)),
-        text === null ? null : TextBox(h, { label: copy.step, text, unfolded, onToggle: DisconnectMessage.ToggledText() }),
+        left === null ? null : facts(h, leftRows(name, left)),
+        text === null ? null : TextBox(h, { text, unfolded, onToggle: DisconnectMessage.ToggledText() }),
         left === null || without.length === 0 ? null : statusLine(h, entriesGone(without)),
         ...sideEffects(client, result).map((line) => statusLine(h, line)),
         result.maybeByHand === undefined ? null : LineWithLink(h, { text: copy.byHand, href: AppRoute.Assistant.href({ params: { id: defaultProfile } }), label: copy.show }),
         ...news(name, screen),
         text === null ? null : copyLine(h, copied),
-        DialogFooter(h).children(
-          ...(text !== null
-            ? [leave(dialog, copy.done), CopyTextButton(h, { copied, onCopy: DisconnectMessage.ClickedCopy({ text }) })]
-            : left?.again === true
-              ? [leave(dialog, copy.done), press(screen, copy.again, false, null, result)]
-              : [Button(h, { size: "sm", element: dialog.close(h.button) }).children(copy.done)]),
-        ),
-      ];
+      );
     };
     const content = (dialog: DialogParts, client: LocalClientId) => {
       const { name } = programOf(client);
       const screen = screenOf(model.disconnection);
-      return [ProgramLogo(h, { id: client }), ...(screen.kind === "ended" ? ended(dialog, client, name, screen) : asking(dialog, name, screen))];
+      return screen.kind === "ended" ? ended(dialog, client, name, screen) : asking(dialog, name, screen);
     };
     return Dialog(h, {
       key: "disconnect",
       open: open && client !== null,
       onClose: DisconnectMessage.RequestedClose(),
       onClosed: DisconnectMessage.Closed(),
-      view: (dialog) => h.div.class("contents").children(client === null ? null : DialogContent(h, dialog, { closeLabel: copy.close }, ...content(dialog, client))),
+      view: (dialog) => h.div.class("contents").children(client === null ? null : content(dialog, client)),
     });
   },
 });
