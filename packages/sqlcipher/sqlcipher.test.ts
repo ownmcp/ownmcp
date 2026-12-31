@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readlinkSync } from "node:fs";
 import { appendFile, copyFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -50,6 +50,21 @@ const settled = async () => {
     await Bun.sleep(5);
   }
   return carrier.stats();
+};
+
+const targetOf = (descriptor: string) => {
+  try {
+    return [readlinkSync(`/proc/self/fd/${descriptor}`)];
+  } catch (cause) {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return [];
+    throw cause;
+  }
+};
+
+const expectHeld = (directory: string, files: ReadonlyArray<string>) => {
+  if (process.platform !== "linux") return;
+  const targets = readdirSync("/proc/self/fd").flatMap(targetOf);
+  expect(targets.filter((target) => target.startsWith(directory))).toEqual([...files]);
 };
 
 const linkedLibraries: Readonly<Record<string, RegExp>> = {
@@ -240,14 +255,14 @@ describe("lifetime", () => {
   });
 
   test("finalizers release dropped handles, and repeated open, prepare, finalize, close and failed open return to the baseline", async () => {
-    await scratch(async (directory) => {
+    await scratch(async (temporary) => {
+      const directory = await realpath(temporary);
       const file = path.join(directory, "cycle.db");
       const created = carrier.create(file, keyOf(5));
       query(created, "CREATE TABLE t (v)");
       carrier.close(created);
       const baseline = await settled();
-      const descriptors = async () => (process.platform === "linux" ? (await readdir("/proc/self/fd")).length : 0);
-      const openFiles = await descriptors();
+      expectHeld(directory, []);
       for (let round = 0; round < 25; round++) {
         const connection = carrier.openExisting(file, keyOf(5));
         const statement = carrier.prepare(connection, "SELECT count(*) FROM sqlite_schema");
@@ -257,12 +272,14 @@ describe("lifetime", () => {
         expect(failureOf(() => carrier.openExisting(file, keyOf(6)))).toMatchObject({ code: 26, operation: "verify" });
       }
       expect(carrier.stats()).toEqual(baseline);
-      expect(await descriptors()).toBe(openFiles);
+      expectHeld(directory, []);
       const drop = () => carrier.prepare(carrier.openExisting(file, keyOf(5)), "SELECT 1");
       drop();
       drop();
       expect(carrier.stats()).toEqual({ connections: baseline.connections + 2, statements: baseline.statements + 2 });
+      expectHeld(directory, [file, file]);
       expect(await settled()).toEqual(baseline);
+      expectHeld(directory, []);
     });
   });
 
