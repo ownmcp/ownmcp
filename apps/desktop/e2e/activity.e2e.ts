@@ -175,7 +175,7 @@ test("a locked keyring leaves the actions of this device, and trying again after
 for (const refusal of [{ _tag: "OutcomeUnknown" }, { _tag: "StoreRefused" }] as const) {
   test(`one part that does not load has its line, and the others stay (${refusal._tag})`, async ({ page }) => {
     await open(page, { writes: [write("w-1", at(14, 12))], device: [pause], refused: { "activity writes": refusal } });
-    await expect(page.getByRole("alert")).toHaveText(/^Sent messages and other actions did not load\./u);
+    await expect(page.getByRole("alert")).toHaveText(/^Actions of assistants did not load\./u);
     await expect(rows(page)).toHaveText([/Paused the LinkedIn account$/u]);
     await expect(page.getByText("Nothing yet")).toHaveCount(0);
   });
@@ -279,7 +279,7 @@ test("today turns into yesterday at midnight on the open page", async ({ page })
 
 test("a journal that started anew says since when, in place of an empty page", async ({ page }) => {
   await open(page, { journalSince: at(9, 0, 2) });
-  await expect(page.getByText("OwnMCP started this list anew on 22 December. Earlier messages are not in it.")).toBeVisible();
+  await expect(page.getByText("OwnMCP started this list anew on 22 December. Earlier entries are not in it.")).toBeVisible();
   await expect(page.getByText("Nothing yet")).toHaveCount(0);
 });
 
@@ -425,7 +425,7 @@ test("an account is not called gone while the accounts do not load", async ({ pa
 
 test("an account that is gone says so, and keeps what was sent with it", async ({ page }) => {
   await open(page, { ...two, writes: [write("w-9", at(14, 12), "committed", { account: "k3v9x2m7q4tz" })] }, [main], "/activity/k3v9x2m7q4tz");
-  await expect(page.getByText("This account is no longer in OwnMCP. What was sent with it stays in this list.")).toBeVisible();
+  await expect(page.getByText("This account is no longer in OwnMCP. What was done with it stays in this list.")).toBeVisible();
   expect(await names(page)).toEqual(["writes w-9"]);
   await expect(page.locator("[data-part=account]")).toHaveText("An account that is no longer on this device");
   await expect(page.getByText("k3v9x2m7q4tz")).toHaveCount(0);
