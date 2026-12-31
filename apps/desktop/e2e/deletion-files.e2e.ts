@@ -24,6 +24,8 @@ const locked: ReadonlyArray<ClassResult> = [{ name: "browser", result: "erased" 
 
 const lost = { _tag: "OutcomeUnknown" } as const;
 
+const away = "If your files are on an external drive, connect it before you remove the account.";
+
 const view = (page: Page) => {
   const dialog = page.getByRole("dialog");
   const button = (label: string) => dialog.getByRole("button", { name: label, exact: true });
@@ -93,7 +95,7 @@ test.describe("the dialog before the press", () => {
     ] as const) {
       test(`names ${title} of an account that is ${state}, and its button deletes them`, async ({ page }) => {
         const { dialog, body, confirm, done } = await ask(page, state, files);
-        await expect(body).toContainText(`${first}Open folderKeep the files in this folderFiles you put in this folder are deleted too.Move out what you want to keep.`);
+        await expect(body).toContainText(`${first}Open folderKeep the files in this folderFiles you put in this folder are deleted too.Move out what you want to keep.${away}`);
         await expect(dialog.getByRole("term")).toHaveText([...terms]);
         await expect(dialog.getByRole("definition").nth(terms.length - 3)).toHaveText(deleted);
         await confirm.click();
@@ -109,6 +111,7 @@ test.describe("the dialog before the press", () => {
         await expect(keep).toBeChecked();
         await expect(dialog.getByRole("status").filter({ hasText: "stay" })).toHaveText(`All files in this folder stay.${forgets}`);
         await expect(body).not.toContainText("are deleted too");
+        await expect(body).not.toContainText("external drive");
         await expect(dialog.getByRole("definition").nth(terms.length - 3)).toHaveText("Saved messages and profiles, and the sign-in. This cannot be undone.");
         await expect(dialog.getByRole("definition").nth(terms.length - 2)).toHaveText("The files, and your account on LinkedIn. OwnMCP also keeps the limits, the active times, a record of changes, and which assistants could use it.");
         await set(page, { deletion: { state: "erased", classes: erased, files: folderHeld } });
@@ -232,7 +235,7 @@ test.describe("the dialog before the press", () => {
       const { body, confirm, done } = await load(page, "disconnected", none);
       await set(page, change);
       await pick(page);
-      await expect(body).toContainText(`Folder of this account${path}Open folderOwnMCP cannot see if this folder has files.Files in it stay there.`);
+      await expect(body).toContainText(`Folder of this account${path}Open folderOwnMCP cannot see if this folder has files.Files in it stay there.${away}`);
       await expect(body).toContainText("Saved messages and profiles, and the sign-in. This cannot be undone.");
       await expect(confirm).toBeEnabled();
       await confirm.click();
@@ -491,6 +494,52 @@ test.describe("a folder that cannot be reached", () => {
     await expect(show).toBeVisible();
     await settle(page);
     await expect(dialog).toHaveCount(0);
+  });
+});
+
+test.describe("the data that the page lists while other data holds the deletion", () => {
+  const stays = "Saved messages and profilesStill on this deviceSign-in and browserDeleted";
+
+  const answered = async (page: Page, files: Saved, { keeps = false, held }: { readonly keeps?: boolean; readonly held?: FilesHeld } = {}) => {
+    const shown = await ask(page, "disconnected", files);
+    await expect(shown.confirm).toBeEnabled();
+    if (keeps) await shown.keep.click();
+    await set(page, { deletion: { state: "deleting", classes: locked, kept: keeps, ...(held === undefined ? {} : { files: held }) } });
+    await shown.confirm.click();
+    return { ...shown, data: page.getByRole("region", { name: "Data on this device" }) };
+  };
+
+  for (const [title, files, keeps, row] of [
+    ["names deleted files", many, false, "FilesDeleted"],
+    ["names kept files", many, true, "FilesKept"],
+    ["names no files where there were none", none, false, ""],
+  ] as const) {
+    test(title, async ({ page }) => {
+      const { data } = await answered(page, files, { keeps });
+      await expect(data).toHaveText(`Data on this device${stays}${row}OwnMCP also tries again by itself every 30 seconds.`);
+    });
+  }
+
+  test("names files that are still there, and gives their reason once", async ({ page }) => {
+    const { data, use } = await answered(page, many, { held: fileHeld(1, 2_400_000) });
+    await expect(data).toContainText(`${stays}FilesStill on this device`);
+    await expect(use.getByRole("status")).toHaveText(["Your device did not let OwnMCP delete it.", /./]);
+  });
+
+  test("never says that it deletes files which the person decided to leave", async ({ page }) => {
+    const { data, button } = await answered(page, many, { held: fileHeld(1, 2_400_000) });
+    await button("Delete without the file").click();
+    await set(page, { holding: ["account delete"] });
+    await button("Delete anyway").click();
+    await expect(data).toHaveText("Data on this deviceSaved messages and profilesDeletingSign-in and browserDeletedFilesStill on this device");
+  });
+
+  test("keeps its row of files during another try", async ({ page }) => {
+    const { data, again } = await answered(page, many, { keeps: true });
+    await expect(data).toContainText("FilesKept");
+    await set(page, { holding: ["account delete"] });
+    await again.click();
+    await expect(data).toHaveText("Data on this deviceSaved messages and profilesDeletingSign-in and browserDeletedFilesKept");
   });
 });
 

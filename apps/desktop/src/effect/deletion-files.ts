@@ -23,6 +23,7 @@ const copy = {
   open: "Open folder",
   own: "Files you put in this folder are deleted too.",
   move: "Move out what you want to keep.",
+  away: "If your files are on an external drive, connect it before you remove the account.",
   keep: "Keep the files in this folder",
   kept: "All files in this folder stay.",
   keptSaved: "OwnMCP no longer knows them after this.",
@@ -134,8 +135,8 @@ export const FilesBox = <Msg>(h: Html.H<Msg>, read: FilesRead, { keeps, onKeep, 
   if (read.step === "reading") return h.p.key("looking").attr("role", "status").class("leading-5").children(copy.looking);
   const known = read.step === "read" ? read.files : null;
   if (known !== null && namesFiles(read))
-    return Box(h, { title: known.files === 0 ? copy.folder : saved(known.files), detail: known.files === 0 ? null : sized(known.bytes), ...openButton(opening, onOpen), keep: { checked: keeps, onKeep }, lines: keeps ? [copy.kept, known.files === 0 ? copy.keptOwn : copy.keptSaved] : [copy.own, copy.move] });
-  return known?.others === "none" && known.files === 0 ? null : Box(h, { title: copy.folder, detail: known?.folder ?? null, path: true, ...openButton(opening, onOpen), lines: known?.choice === "keep" ? [copy.kept] : [copy.unseen, copy.unseenStay] });
+    return Box(h, { title: known.files === 0 ? copy.folder : saved(known.files), detail: known.files === 0 ? null : sized(known.bytes), ...openButton(opening, onOpen), keep: { checked: keeps, onKeep }, lines: keeps ? [copy.kept, known.files === 0 ? copy.keptOwn : copy.keptSaved] : [copy.own, copy.move, copy.away] });
+  return known?.others === "none" && known.files === 0 ? null : Box(h, { title: copy.folder, detail: known?.folder ?? null, path: true, ...openButton(opening, onOpen), lines: known?.choice === "keep" ? [copy.kept] : [copy.unseen, copy.unseenStay, copy.away] });
 };
 
 export const HeldContent = <Msg>(
