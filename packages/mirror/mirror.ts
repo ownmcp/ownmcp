@@ -198,7 +198,7 @@ export const mirrorMigrations = {
     "CREATE INDEX intake_alias_saved ON intake_alias (kind, saved)",
     "CREATE TABLE intake_left (occurrence TEXT PRIMARY KEY)",
     "CREATE TABLE intake_trace (what TEXT NOT NULL CHECK (what IN ('deleted', 'missed', 'reaction')), id TEXT NOT NULL, thread TEXT NOT NULL, author TEXT NOT NULL, edited_at INTEGER, files_at INTEGER, PRIMARY KEY (what, id, thread, author))",
-    "CREATE TABLE intake_marker (kind TEXT NOT NULL, id TEXT NOT NULL, removed_at INTEGER, unsure INTEGER NOT NULL CHECK (unsure IN (0, 1)), through INTEGER, PRIMARY KEY (kind, id))",
+    "CREATE TABLE intake_marker (kind TEXT NOT NULL, id TEXT NOT NULL, removed_at INTEGER, unsure INTEGER NOT NULL CHECK (unsure IN (0, 1)), through INTEGER, applied INTEGER, PRIMARY KEY (kind, id))",
     "CREATE TABLE intake_history (request TEXT PRIMARY KEY, thread TEXT NOT NULL, direction TEXT NOT NULL, reached TEXT, more TEXT, done INTEGER NOT NULL)",
     "CREATE TABLE intake_open (id INTEGER PRIMARY KEY CHECK (id = 1))",
     "CREATE TABLE intake_file (entry INTEGER NOT NULL, attachment TEXT NOT NULL, locator TEXT NOT NULL, PRIMARY KEY (entry, attachment))",

@@ -41,6 +41,7 @@ export type Recorded = "committed" | "left";
 export type Note =
   | { readonly _tag: "AliasSaved"; readonly alias: SavedAlias }
   | { readonly _tag: "MarkerSaved"; readonly marker: Marker }
+  | { readonly _tag: "BoundApplied"; readonly thread: string; readonly through: DateTime.Utc }
   | { readonly _tag: "TraceSaved" | "TraceTaken"; readonly trace: Trace }
   | { readonly _tag: "OccurrenceLeft" | "OccurrenceCommitted"; readonly occurrence: string };
 
@@ -216,7 +217,7 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
       return new Map<string, Recorded>([...left.map(({ occurrence }): [string, Recorded] => [occurrence, "left"]), ...committed.map(({ occurrence }): [string, Recorded] => [occurrence, "committed"])]);
     });
 
-  const bounds = Effect.map(sql<MarkerRow>`SELECT kind, id, removed_at AS removedAt, unsure, through FROM intake_marker WHERE kind = 'thread' AND through IS NOT NULL`, (rows) => rows.map(markerOf));
+  const unfinishedBounds = Effect.map(sql<MarkerRow>`SELECT kind, id, removed_at AS removedAt, unsure, through FROM intake_marker WHERE kind = 'thread' AND through IS NOT NULL AND (applied IS NULL OR applied < through)`, (rows) => rows.map(markerOf));
 
   const noted = (note: Note) => {
     switch (note._tag) {
@@ -229,6 +230,8 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
         return sql`INSERT INTO intake_marker (kind, id, removed_at, unsure, through) VALUES (${kind}, ${id}, ${millisOf(removedAt)}, ${isUnsure ? 1 : 0}, ${millisOf(through)})
           ON CONFLICT (kind, id) DO UPDATE SET removed_at = excluded.removed_at, unsure = excluded.unsure, through = max(coalesce(through, excluded.through), coalesce(excluded.through, through))`;
       }
+      case "BoundApplied":
+        return sql`UPDATE intake_marker SET applied = max(coalesce(applied, ${millisOf(note.through)}), ${millisOf(note.through)}) WHERE kind = 'thread' AND id = ${note.thread}`;
       case "TraceSaved": {
         const { what, id, thread, author: by, editedAt, filesAt } = note.trace;
         return sql`INSERT INTO intake_trace (what, id, thread, author, edited_at, files_at) VALUES (${what}, ${id}, ${thread}, ${by}, ${millisOf(editedAt)}, ${millisOf(filesAt)})
@@ -289,7 +292,7 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
       ([row]) => (row === undefined ? undefined : Redacted.make(row.locator, { label: "locator" })),
     );
 
-  return { around, joinedBy, messagesIn, bounds, recorded, keep, end, asked, answered, question, markOpen, unmarkOpen, saveFiles, locatorOf };
+  return { around, joinedBy, messagesIn, unfinishedBounds, recorded, keep, end, asked, answered, question, markOpen, unmarkOpen, saveFiles, locatorOf };
 };
 
 export type IntakeStore = ReturnType<typeof makeIntakeStore>;
