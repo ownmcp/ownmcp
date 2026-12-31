@@ -43,11 +43,13 @@ interface Proof {
 
 const Detached = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String }));
 const Navigated = Schema.decodeUnknownOption(Schema.Struct({ frame: Schema.Struct({ id: Schema.String, loaderId: Schema.String }) }));
+const Prerendered = Schema.decodeUnknownOption(Schema.Struct({ pipelineId: Schema.String, status: Schema.Literals(["Pending", "Running", "Ready", "Success"]) }));
 
 const isStillThere = ({ frame, known, last }: Proof) => frame === undefined || (known === undefined ? last?.url === "" : last?.loader === known);
 
 export const makeProofs = (page: string): Proofs => {
   const proofs = new Map<string, Proof>();
+  const prerendered = new Set<string>();
   let hasBegun = false;
 
   const leaves = (session: string, isEnd: boolean) => {
@@ -86,6 +88,7 @@ export const makeProofs = (page: string): Proofs => {
     see: (event) => {
       if (event.method === "Target.detachedFromTarget") leaves(Option.getOrUndefined(Detached(event.params))?.sessionId ?? "", true);
       if (event.method === "Page.frameNavigated") navigated(event);
+      if (event.method === "Preload.prerenderStatusUpdated" && proofs.has(event.sessionId ?? "")) Option.map(Prerendered(event.params), ({ pipelineId }) => prerendered.add(pipelineId));
       if (event.method === "Inspector.targetCrashed" || event.method === "Inspector.detached") leaves(event.sessionId ?? "", false);
     },
     fails: (session) => {
@@ -109,6 +112,6 @@ export const makeProofs = (page: string): Proofs => {
       proof.hasEnded = true;
       proof.last = document;
     },
-    missing: () => [...proofs.values()].filter((proof) => !proof.hasStarted || !proof.hasEnded || proof.hasLeft || !isStillThere(proof)).length,
+    missing: () => [...proofs.values()].filter((proof) => !proof.hasStarted || !proof.hasEnded || proof.hasLeft || !isStillThere(proof)).length + prerendered.size,
   };
 };

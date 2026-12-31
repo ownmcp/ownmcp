@@ -13,7 +13,7 @@ import { markerOf, type Marks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { bareOf, batchesIn, type Observation, observing } from "./observation.ts";
 import { type Document, makeProofs } from "./proofs.ts";
-import { framesIn, unreported } from "./reported.ts";
+import { framesIn, reportedTypes, unreported } from "./reported.ts";
 import { makeRoom } from "./room.ts";
 import { makeScope } from "./scope.ts";
 import { type Earlier, makeTabs } from "./tabs.ts";
@@ -130,7 +130,8 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       Effect.suspend(() => Effect.timeoutOrElse(whileThere(of, answer), { duration: silent.has(of) ? Duration.zero : lastAnswer, orElse: () => Effect.andThen(Effect.sync(() => void silent.add(of)), Effect.fail("silent" as const)) }));
     const atMost = <A, F>(of: string, answer: Effect.Effect<A, F>) => Effect.isSuccess(inTime(of, answer));
     const answers = (of: string) => atMost(of, generation.call("Runtime.evaluate", { expression: "0" }, of));
-    const opens = (of: string) => generation.call("Page.enable", {}, of);
+    const prerenders = (of: string) => generation.call("Preload.enable", {}, of);
+    const opens = (of: string) => Effect.andThen(generation.call("Page.enable", {}, of), prerenders(of));
     const documentOf = (of: string): Effect.Effect<Document | undefined, BrowserFailure | Schema.SchemaError> =>
       proofs.hasDocument(of) ? Effect.map(Effect.flatMap(generation.call("Page.getFrameTree", {}, of), Tree), ({ frameTree }) => {
           for (const id of framesIn(frameTree)) frames.add(id);
@@ -229,7 +230,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         yield* leftBy(event);
         if (other === undefined) return;
         if (other.target !== undefined) reported.set(other.session, other.target);
-        if (other.asks && !answered.has(event.sessionId ?? "")) proofs.joins(other.session, { parent: event.sessionId });
+        if (other.asks && (!other.wasPaused || !answered.has(event.sessionId ?? ""))) proofs.joins(other.session, { parent: event.sessionId });
         paused.add(other.session);
         yield* FiberSet.run(work, goesOn(other.session));
       });
@@ -246,9 +247,9 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       yield* FiberSet.clear(work);
       yield* meanwhile(lastEvents, Effect.forEach([...listening], lastWord, { concurrency: "unbounded", discard: true }));
       yield* lastEvents;
-      const listed = yield* Effect.option(inTime("", generation.call("Target.getTargets", { filter: [{ type: "iframe" }, { type: "worker" }] })));
+      const listed = yield* Effect.option(inTime("", generation.call("Target.getTargets", { filter: reportedTypes })));
       yield* lastEvents;
-      missing = proofs.missing() + (Option.isSome(listed) ? unreported(listed.value, frames, reported) : 1);
+      missing = proofs.missing() + (Option.isSome(listed) ? unreported(listed.value, { frames, targets: new Set([target, ...reported.values()]), counts: tabs.knows }) : 1);
       yield* Effect.forEach([...paused], (of) => atMost(of, goesOn(of)), { concurrency: "unbounded", discard: true });
       yield* Effect.forEach([session, ...attached], (of) => atMost(of, joining(of, false, false)), { concurrency: "unbounded", discard: true });
       isLeft = true;
@@ -262,6 +263,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       yield* FiberSet.run(work, Effect.ignore(whileThere(before.targetId, followed(before))));
     }
     yield* joined(session);
+    yield* prerenders(session);
     yield* caughtUp;
     const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(lastAnswer);
     while (proofs.awaits() && (yield* Clock.currentTimeMillis) < until) {

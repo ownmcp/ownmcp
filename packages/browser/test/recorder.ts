@@ -15,7 +15,7 @@ type Page = Effect.Success<ReturnType<typeof opened>>;
 
 type Options = Partial<Pick<RecorderOptions<never>, "navigates" | "typed" | "automatic">>;
 
-const recording = <A>(browser: Generation, page: Page, options: Options, during: Effect.Effect<A, unknown>, action: (seen: A) => Partial<ActionSeen> = () => ({})) =>
+const recording = <A>(browser: Generation, page: Pick<Page, "targetId">, options: Options, during: Effect.Effect<A, unknown>, action: (seen: A) => Partial<ActionSeen> = () => ({})) =>
   Effect.scoped(
     Effect.gen(function* () {
       const requests: Array<Observation> = [];
@@ -250,6 +250,20 @@ describe("a recording in Chrome", () => {
     );
     if (count > 0 || unheard > 0) expect(JSON.stringify(requests)).not.toContain(mixed);
     expect([receipt.closed, receipt.unheard, requests.some(({ received }) => "text" in received)]).toEqual([unheard === 0 ? "ended" : "lost", unheard, unheard === 0]);
+  });
+
+  test("holds nothing beside a page that Chrome rendered before anybody attached to its tab", async () => {
+    const receipt = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const browser = yield* started(yield* data);
+        const { targetId } = yield* Effect.flatMap(browser.call("Target.createTarget", { url: `${site.origin}/prerender` }), Schema.decodeUnknownEffect(Schema.Struct({ targetId: Schema.String })));
+        yield* waitFor("the page of the rule", site.count("page"), ({ requests: served }) => served >= 2, Duration.seconds(10));
+        yield* Effect.sleep(Duration.millis(400));
+        return (yield* recording(browser, { targetId }, {}, Effect.void)).receipt;
+      }),
+    );
+    expect([receipt.closed, receipt.unheard]).toEqual(["lost", 1]);
   });
 
   test("masks what an answer issues when the document that a navigation opens uses it, and holds nothing of the page before", async () => {

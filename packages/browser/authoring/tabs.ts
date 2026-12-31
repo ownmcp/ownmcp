@@ -9,6 +9,7 @@ export interface Earlier {
 export interface Tabs {
   readonly see: (event: Event) => void;
   readonly begin: () => ReadonlyArray<Earlier>;
+  readonly knows: (target: string) => boolean;
   readonly unheard: () => number;
 }
 
@@ -57,6 +58,7 @@ export const makeTabs = (page: string, watcher: string, hears: (event: Event) =>
       hasBegun = true;
       return [...[...openers.keys()].filter((id) => id !== page && isOpened(id)).map((targetId) => ({ targetId, isTab: true })), ...[...shared].map((targetId) => ({ targetId, isTab: false }))];
     },
+    knows: (id) => openers.has(id) || shared.has(id),
     unheard: () => Math.max(asked, created) + started,
   };
 };
