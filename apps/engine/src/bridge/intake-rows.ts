@@ -110,6 +110,7 @@ export interface Taken {
   readonly gaps: ReadonlyArray<SourceGap>;
   readonly notes: ReadonlyArray<Note>;
   readonly ended: ReadonlyArray<EndedClaim>;
+  readonly leaving: number;
 }
 
 export interface Arrival {
@@ -132,6 +133,7 @@ interface Draft extends Saved {
   readonly gaps: Array<SourceGap>;
   readonly notes: Array<Note>;
   readonly ended: Array<EndedClaim>;
+  leaving: number;
 }
 
 interface Thing {
@@ -224,9 +226,10 @@ const drafted = (saved: Saved, at: number): Draft => ({
   gaps: [],
   notes: [],
   ended: [],
+  leaving: 0,
 });
 
-const takenOf = ({ changes, lists, gaps, notes, ended, at: _, ...saved }: Draft): Taken => ({ saved, changes, lists, gaps, notes, ended });
+const takenOf = ({ changes, lists, gaps, notes, ended, leaving, at: _, ...saved }: Draft): Taken => ({ saved, changes, lists, gaps, notes, ended, leaving });
 
 const groupOf = (saved: Saved, kind: Alias["kind"], id: string) => saved.aliases.get(keyOf(kind, id))?.group ?? id;
 
@@ -349,6 +352,7 @@ const writeMessage = (draft: Draft, { id, thread }: Place, body: MessageBody | n
   const before = draft.messages.get(entity);
   const number = (before?.number ?? 0) + 1;
   draft.messages.set(entity, { id, thread, number, body });
+  if (before !== undefined && isReadable(before) && (body?.contentState !== "normal" || body.text !== before.body.text)) draft.leaving += 1;
   const files = body?.contentState === "normal" ? body.attachments : [];
   if (body === null || files.length > 0 || (before !== undefined && isReadable(before) && before.body.attachments.length > 0)) draft.lists.push({ kind: "message", id: entity, files: body === null ? null : files });
   const shared = { kind: "message", id: entity, scope: messageScope(thread), arrivedAt: draft.at, revision: revisionOf(number) };
@@ -357,7 +361,9 @@ const writeMessage = (draft: Draft, { id, thread }: Place, body: MessageBody | n
 
 const writeThing = (draft: Draft, kind: string, id: string, shown: { readonly body: string; readonly text: string; readonly files?: ReadonlyArray<BridgeAttachment> | undefined } | null) => {
   const key = keyOf(kind, id);
-  const number = (draft.things.get(key)?.number ?? 0) + 1;
+  const before = draft.things.get(key);
+  const number = (before?.number ?? 0) + 1;
+  if (before !== undefined && before.shown !== null && shown?.text !== "") draft.leaving += 1;
   draft.things.set(key, { kind, id, number, shown: shown === null ? null : { body: shown.body, updatedAt: decodeUpdated(shown.body).updatedAt } });
   if (shown === null || shown.files !== undefined) draft.lists.push({ kind, id, files: shown?.files ?? null });
   const shared = { kind, id, scope: mirrorScope(kind), arrivedAt: draft.at, revision: revisionOf(number) };
@@ -674,11 +680,11 @@ const takeInto = (draft: Draft, account: Account, change: Change, arrival: Arriv
   recordOccurrence(draft, change, recorded, from);
 };
 
-export const takeChanges = (account: Account, saved: Saved, changes: ReadonlyArray<Change>, arrival: Arrival, most = Number.POSITIVE_INFINITY): Taken & { readonly used: number } => {
+export const takeChanges = (account: Account, saved: Saved, changes: ReadonlyArray<Change>, arrival: Arrival, most = Number.POSITIVE_INFINITY, mostLeaving = Number.POSITIVE_INFINITY): Taken & { readonly used: number } => {
   const draft = drafted(saved, arrival.at);
   let used = 0;
   for (const change of changes) {
-    if (draft.changes.length >= most) break;
+    if (draft.changes.length >= most || draft.leaving >= mostLeaving) break;
     takeInto(draft, account, change, arrival);
     used += 1;
   }
