@@ -124,6 +124,52 @@ describe.concurrent("a lost renewal", () => {
   });
 });
 
+describe.concurrent("a restart after a lost renewal", () => {
+  const restarting: BridgeCase = {
+    id: "restart-after-a-lost-renewal",
+    rule: "If it finds a mark at its start, it checks the saved session first and does not repeat the renewal.",
+    self: sample.self,
+    starts: "linked",
+    changeKinds: [],
+    allows: ["disconnected", "ready"],
+    steps: [{ service: { _tag: "TokenEnds", next: "token-2", answer: "lost" } }, { engine: { _tag: "Restart" } }, { engine: { _tag: "Count", of: "renewals" } }, { answer: 1 }],
+  };
+
+  const health = (state: "disconnected" | "ready" | "locked"): BridgeEvent => ({ _tag: "Health", state });
+
+  const reportingByConnection = (...reports: ReadonlyArray<ReadonlyArray<BridgeEvent>>): Candidate => {
+    let connections = 0;
+    return {
+      ...defaultCandidate,
+      bridge: {
+        ...chatBridge,
+        connect: (host, checkpoints) =>
+          Effect.map(chatBridge.connect(host, checkpoints), (connection) => {
+            const report = reports[connections++] ?? [];
+            return { ...connection, events: Stream.flatMap(connection.events, (event) => Stream.fromIterable(event._tag === "Health" && event.state === "ready" ? report : [event])) };
+          }),
+      },
+    };
+  };
+
+  const problemsAfter = (...reports: ReadonlyArray<ReadonlyArray<BridgeEvent>>) =>
+    Effect.runPromise(Effect.map(runCase(reportingByConnection(...reports), restarting, "linked", Duration.seconds(5)), ({ problems }) => problems));
+
+  const again = [health("ready"), health("disconnected"), health("ready")];
+
+  test("passes if the bridge has connected again before it", async () => {
+    expect(await problemsAfter(again, [health("ready")])).toEqual([]);
+  });
+
+  test("fails if the bridge is not ready after it", async () => {
+    expect(await problemsAfter(again, [])).toEqual(["step 2: no event arrived within 5 s"]);
+  });
+
+  test("fails with another state before it", async () => {
+    expect(await problemsAfter([...again, health("locked")], [health("ready")])).toEqual(['step 2: the case expects nothing before the restart, and there was {"_tag":"Health","state":"locked"}']);
+  });
+});
+
 describe.concurrent("the list of chats and people after a connection", () => {
   const chatOf = (id: string, info: { readonly kind: "channel" | "direct"; readonly name?: string }): Change => ({ _tag: "ThreadUpdated", info: { thread: { platform: "invented", account: "account-1", id: ThreadId.make(id) }, ...info } });
 
