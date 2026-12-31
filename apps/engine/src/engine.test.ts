@@ -8,6 +8,7 @@ import { repair } from "./repair.ts";
 import { DesktopAppNotRunning, EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineAlreadyRunning, InputEnded, OutputUnread } from "./errors.ts";
 import { desktopApp } from "./launch.ts";
 import { dumpsOf } from "../test/dumps.ts";
+import { lines } from "../test/engine-lines.ts";
 import { childTarget, testEngine } from "../test/platform-engine.ts";
 import { version } from "./version.ts";
 
@@ -54,6 +55,16 @@ describe("the engine binary", () => {
     while ((await engine(["doctor"], env)).exitCode !== 0) await Bun.sleep(100);
     const { hard } = dumpsOf("self");
     expect({ daemon, stdio: await inMode("stdio") }).toEqual({ daemon: { soft: "0", hard, filter: 0 }, stdio: { soft: "0", hard, filter: 0 } });
+  });
+
+  test("keeps running while its command waits for nothing but the end of the process", async () => {
+    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "test", "waiting-command.ts")], { env: environment(await home()), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    cleanups.push(async () => {
+      child.kill("SIGKILL");
+      await child.exited;
+    });
+    expect(await lines(child.stdout)()).toBe("waiting");
+    expect(await Promise.race([child.exited, Bun.sleep(1_000).then(() => "running")])).toBe("running");
   });
 
   test("leaves exit code 2 and the usage on stderr for an unknown mode", async () => {

@@ -8,6 +8,8 @@ if (file === undefined || (journal !== "wal" && journal !== "delete") || (phase 
   process.exit(2);
 }
 
+setInterval(() => undefined, 60_000);
+
 const report = Effect.flatMap(tempStore, (value) => Effect.sync(() => process.stdout.write(`${JSON.stringify({ phase, tempStore: value })}\n`)));
 
 const committed = Effect.gen(function* () {
