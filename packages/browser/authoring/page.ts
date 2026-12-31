@@ -32,7 +32,7 @@ const longestHold = 100;
 
 const mostParts = 20;
 
-const watchedFor = 60_000;
+const [watchedFor, firstFrameWithin] = [60_000, 1000];
 
 const Boxes = Schema.Array(Schema.Struct({ x: Schema.Number, y: Schema.Number, width: Schema.Number, height: Schema.Number }));
 
@@ -144,7 +144,7 @@ const inParts = <A extends { readonly isDone: boolean }, E>(ask: (isFirst: boole
   });
 
 export const pageOf = (bound: Bound): Effect.Effect<Page, NoPicture, Scope.Scope> =>
-  Effect.map(asked(Effect.tap(worldOf(bound), (world) => watched(world, watchedFor))), (world) => {
+  Effect.map(asked(Effect.tap(worldOf(bound), (world) => watched(world, watchedFor, firstFrameWithin))), (world) => {
     const held = (nodes: ReadonlyArray<number>) => Effect.forEach(nodes, (node) => Effect.filterOrFail(world.node(node), (one) => one !== undefined, () => failed), { concurrency: sideBySide });
     const placesOfNodes = (nodes: ReadonlyArray<number>) => (nodes.length === 0 ? Effect.succeed([]) : Effect.flatMap(held(nodes), (given) => world.ask(placesInPage, Schema.Array(Boxes), given)));
     const placeOfPseudo = (backendNodeId: number) => Effect.map(Effect.flatMap(bound.call("DOM.getContentQuads", { backendNodeId }), Quads), ({ quads }) => quads.map(boxOf));

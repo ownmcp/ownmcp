@@ -400,6 +400,10 @@ const fade = {
     moved.skipTransition();
     await moved.finished;
   },
+  elsewhereWithoutFrames: () => {
+    for (let handle = requestAnimationFrame(() => {}); handle > 0; handle -= 1) cancelAnimationFrame(handle);
+    return fade.elsewhere();
+  },
   waiting: () => new Promise((begun) => part.startViewTransition(() => (leave(), begun(), new Promise(() => {})))),
 };
 </script>`;
