@@ -6,6 +6,7 @@ import { NoAnswer, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { alone, exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shared, site, slashed, tab, windowOpened } from "../test/feed.ts";
 import { makeMarks, type Observation, type ObservedBody, record, type Recorder } from "./recorder.ts";
+import { framesIn, unreported } from "./reported.ts";
 
 const mebibyte = 1024 * 1024;
 
@@ -257,16 +258,22 @@ describe("the scope of a recording", () => {
     expect(receipt.unheard).toBe(unheard);
   });
 
-  test("counts a worker that was there before the recording and ends in it", async () => {
+  test.each([
+    ["a worker ends", "worker", false, 1],
+    ["a worker ends with a navigation", "worker", true, 0],
+    ["a frame ends with a navigation", "iframe", true, 0],
+    ["a service worker ends", "service_worker", false, 1],
+    ["a service worker ends beside a navigation", "service_worker", true, 1],
+  ] as const)("says whether the recording missed something that was there before: %s", async (_, type, navigates, unheard) => {
     const { receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
-        const running = { method: "Target.attachedToTarget", params: { sessionId: "w", targetInfo: { type: "worker", targetId: "w" } }, sessionId: tab.session };
+        const running = { method: "Target.attachedToTarget", params: { sessionId: "w", targetInfo: { type, targetId: "w" } }, sessionId: tab.session };
         feed.replies.set(`Target.setAutoAttach ${tab.session}`, Effect.suspend(() => (feed.calls.filter(({ method }) => method === "Target.setAutoAttach").length === 1 ? Effect.as(feed.publish([running]), {}) : Effect.succeed({}))));
-        return yield* recordedOn(feed, {}, () => feed.publish([{ method: "Target.detachedFromTarget", params: { sessionId: "w" }, sessionId: tab.session }]));
+        return yield* recordedOn(feed, { navigates }, () => feed.publish([...(navigates ? [navigated("l2")] : []), { method: "Target.detachedFromTarget", params: { sessionId: "w" }, sessionId: tab.session }]));
       }),
     );
-    expect(receipt.unheard).toBe(1);
+    expect(receipt.unheard).toBe(unheard);
   });
 
   test.each([
@@ -284,6 +291,11 @@ describe("the scope of a recording", () => {
     expect(receipt.unheard).toBe(unheard);
   });
 
+  test("leaves out the service worker of an extension beside a frame without an address", () => {
+    const frames = new Map(framesIn({ frame: { id: "main", url: site }, childFrames: [{ frame: { id: "empty", url: "about:blank" } }] }));
+    expect(unreported({ targetInfos: [{ targetId: "ext", type: "service_worker", url: "chrome-extension://abc/sw.js" }] }, { frames, targets: new Set(), counts: () => false })).toBe(0);
+  });
+
   const lists: ReadonlyArray<readonly [string, ReadonlyArray<object>, number, ReadonlyArray<Event>?]> = [
     ["the page itself and a page of another tab", [{ targetId: tab.target, type: "page" }, { targetId: "far", type: "page", openerId: "other" }], 0],
     ["a frame of the page", [{ targetId: "in", type: "iframe", parentFrameId: tab.frame }], 1],
@@ -291,6 +303,8 @@ describe("the scope of a recording", () => {
     ["a worker in a frame of the page", [{ targetId: "w", type: "worker", parentId: "in" }, { targetId: "in", type: "iframe", parentFrameId: tab.frame }], 2],
     ["a tab of the page and a tab of that tab", [{ targetId: "three", type: "page", openerId: "two" }, { targetId: "two", type: "page", openerId: tab.target }], 2],
     ["a shared worker", [{ targetId: "shared", type: "shared_worker" }], 1],
+    ["a service worker of the page's site", [{ targetId: "sw", type: "service_worker", url: `${site}/sw.js` }], 1],
+    ["service workers of another site and of an extension", [{ targetId: "sw", type: "service_worker", url: "https://other.example/sw.js" }, { targetId: "ext", type: "service_worker", url: "chrome-extension://abc/sw.js" }], 0],
     ["a tab that the recording counts already", [{ targetId: "known", type: "page", openerId: tab.target }], 1, [opened("known")]],
   ];
 
