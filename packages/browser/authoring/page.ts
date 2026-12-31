@@ -1,78 +1,61 @@
 import { Effect, Schema } from "effect";
 import { type Bare, type Bound, worldOf } from "./binding.ts";
-import { type Lettered, withinLines } from "./letters.ts";
+import { type Lettered, withinLines } from "./lines.ts";
 import { failed, NoPicture } from "./no-picture.ts";
+import type { Matching } from "./matching.ts";
 import { withoutPseudo } from "./pseudo.ts";
+import { areClear, structureLimits, walkOf, type WalkLimits } from "./snapshot.ts";
 import type { Box } from "./view.ts";
-
-export interface PageText {
-  readonly data: string;
-  readonly boxes: ReadonlyArray<Box>;
-}
-
-export interface PageName {
-  readonly texts: ReadonlyArray<PageText>;
-  readonly labels: ReadonlyArray<string>;
-}
 
 export interface Asked {
   readonly node: number;
   readonly isPseudo: boolean;
 }
 
+export interface Text {
+  readonly node: number;
+  readonly text: string;
+}
+
 export interface Page {
-  readonly names: Effect.Effect<{ readonly names: ReadonlyArray<string>; readonly isBehind: boolean }, NoPicture>;
-  readonly textsOf: (names: ReadonlyArray<number>) => Effect.Effect<ReadonlyArray<PageName>, NoPicture>;
+  readonly drawnAmong: (texts: ReadonlySet<string>) => Effect.Effect<Readonly<Record<string, number>>, NoPicture>;
+  readonly areClear: (texts: ReadonlyArray<Text>, isChanged: Matching["isMatch"]) => Effect.Effect<ReadonlyArray<boolean>, NoPicture>;
   readonly placesOf: (nodes: ReadonlyArray<Asked>) => Effect.Effect<ReadonlyArray<ReadonlyArray<Box>>, NoPicture>;
   readonly withoutPseudo: (texts: ReadonlyArray<number>, others: ReadonlyArray<number>) => Effect.Effect<void, NoPicture>;
   readonly withinLines: (texts: ReadonlyArray<Lettered>) => Effect.Effect<void, NoPicture>;
 }
 
-const mostNamed = 1_048_576;
+const limits: WalkLimits = { elements: 200_000, characters: structureLimits.characters, read: 1_048_576 };
 
 const Boxes = Schema.Array(Schema.Struct({ x: Schema.Number, y: Schema.Number, width: Schema.Number, height: Schema.Number }));
 
-const Names = Schema.Struct({ names: Schema.Array(Schema.String), isCut: Schema.Boolean, isBehind: Schema.Boolean });
+const Drawn = Schema.Record(Schema.String, Schema.Number);
 
 const Quads = Schema.decodeUnknownEffect(Schema.Struct({ quads: Schema.Array(Schema.Array(Schema.Number)) }));
-
-const Texts = Schema.Array(Schema.Struct({ texts: Schema.Array(Schema.Struct({ data: Schema.String, boxes: Boxes })), labels: Schema.Array(Schema.String) }));
 
 interface PageNode {
   readonly nodeType: number;
   readonly data?: string;
-  readonly localName: string;
-  readonly label?: string;
-  readonly value?: string;
-  readonly options?: Iterable<PageNode>;
-  readonly labels?: Iterable<PageNode> | null;
   readonly parentElement: PageNode | null;
-  readonly shadowRoot: { readonly childNodes: Iterable<PageNode> } | null;
+  readonly shadowRoot: PageNode | null;
   readonly childNodes: Iterable<PageNode>;
-  readonly assignedNodes?: (options: object) => ReadonlyArray<PageNode>;
-  readonly isContentEditable?: boolean;
-  readonly matches: (selector: string) => boolean;
   readonly closest: (selector: string) => PageNode | null;
-  readonly getAttribute: (name: string) => string | null;
-  readonly getRootNode: () => { readonly getElementById?: (id: string) => PageNode | null; readonly host?: PageNode };
   readonly getBoundingClientRect: () => Box;
+  readonly checkVisibility: (options: { readonly contentVisibilityAuto: boolean }) => boolean;
   readonly getScreenCTM?: () => Readonly<Record<"a" | "b" | "c" | "d", number>> | null;
 }
 
 interface InPage {
   readonly bare: Bare;
-  readonly role: (node: PageNode) => string | null;
-  readonly name: (node: PageNode) => string | null;
-  walked: ReadonlyArray<readonly [name: string, nodes: ReadonlyArray<PageNode>]>;
   boxesOf: (node: PageNode) => ReadonlyArray<Box>;
 }
 
-declare const document: { readonly body: PageNode | null; readonly querySelector: (selector: string) => object | null };
-declare const visualViewport: { readonly offsetLeft: number; readonly offsetTop: number };
-declare const getComputedStyle: (node: PageNode, pseudo?: string) => Readonly<Record<"content" | "display" | "visibility" | "contentVisibility" | "stroke" | "strokeWidth", string>>;
+declare const document: { readonly documentElement: PageNode | null };
+declare const visualViewport: Readonly<Record<"offsetLeft" | "offsetTop" | "width" | "height", number>>;
+declare const getComputedStyle: (node: PageNode) => Readonly<Record<"display" | "stroke" | "strokeWidth", string>>;
 declare const Range: new () => { readonly selectNodeContents: (node: PageNode) => void; readonly getClientRects: () => Iterable<Box> };
 
-function namesInPage(this: InPage, most: number): typeof Names.Type {
+function drawnInPage(this: InPage, texts: ReadonlyArray<string>): typeof Drawn.Type {
   this.boxesOf = (node) => {
     const seen = ({ x, y, width, height }: Box, more = 0): Box => ({ x: x - visualViewport.offsetLeft - more, y: y - visualViewport.offsetTop - more, width: width + 2 * more, height: height + 2 * more });
     if (node.nodeType !== 3) return [seen(this.bare(node).getBoundingClientRect())];
@@ -86,58 +69,25 @@ function namesInPage(this: InPage, most: number): typeof Names.Type {
     const more = stroke === "none" ? 0 : (Number.parseFloat(strokeWidth) || 0) * Math.max(Math.hypot(a, b), Math.hypot(c, d));
     return [seen(drawing.getBoundingClientRect(), more)].filter(({ width, height }) => width > 0 && height > 0);
   };
-  const byName = new Map<string, Array<PageNode>>();
-  const silent = new Set(["", "none", "generic"]);
-  let left = most;
-  const open = document.body === null ? [] : [document.body];
-  for (let node = open.pop(); node !== undefined && left >= 0; node = open.pop()) {
-    if (node.nodeType !== 1) continue;
-    const element = this.bare(node);
-    const { localName } = element;
-    const { display, visibility, contentVisibility } = getComputedStyle(node);
-    if (localName !== "option" && display === "none") continue;
-    const role = this.role(node) ?? (localName === "option" ? "option" : null);
-    if ((localName === "option" || visibility === "visible") && role !== null && !silent.has(role)) {
-      const name = (this.name(node) ?? element.label ?? "").replace(/\s+/gu, " ").trim();
-      left -= name.length;
-      const named = byName.get(name) ?? [];
-      byName.set(name, named);
-      named.push(node);
-    }
-    if (contentVisibility === "hidden" || element.isContentEditable === true || element.matches("input, textarea, video, audio")) continue;
-    const slotted = localName === "slot" ? (element.assignedNodes?.({ flatten: true }) ?? []) : [];
-    const all = [...(slotted.length > 0 ? slotted : (element.shadowRoot ?? element).childNodes)];
-    open.push(...(element.matches("details:not([open])") ? all.filter(({ localName: of }) => of === "summary").slice(0, 1) : all).reverse());
+  const { width: across, height: down } = visualViewport;
+  const isNear = ({ x, y, width, height }: Box) => x < across && y < down && x + width > 0 && y + height > 0;
+  const isLaid = (text: PageNode) => {
+    let above = text.parentElement;
+    const isSeen = (element: PageNode) => this.bare(element).checkVisibility({ contentVisibilityAuto: true });
+    while (above !== null && !isSeen(above) && getComputedStyle(above).display === "contents") above = this.bare(above).parentElement;
+    return above === null || isSeen(above);
+  };
+  const drawn: Record<string, number> = Object.create(null);
+  const asked = new Set(texts);
+  const open = document.documentElement === null || asked.size === 0 ? [] : [document.documentElement];
+  for (let node = open.pop(); node !== undefined; node = open.pop()) {
+    const { nodeType, data = "" } = node;
+    if (nodeType === 3 && asked.has(data) && isLaid(node) && this.boxesOf(node).some(isNear)) drawn[data] = (drawn[data] ?? 0) + 1;
+    if (nodeType !== 1 && nodeType !== 11) continue;
+    const { childNodes, shadowRoot } = nodeType === 1 ? this.bare(node) : node;
+    open.push(...childNodes, ...(shadowRoot == null ? [] : [shadowRoot]));
   }
-  byName.delete("");
-  this.walked = [...byName];
-  return { names: [...byName.keys()], isCut: left < 0, isBehind: document.querySelector("dialog:modal") !== null };
-}
-
-function textsInPage(this: InPage, names: ReadonlyArray<number>): typeof Texts.Type {
-  const spaced = (text: string | null) => (text ?? "").replace(/\s+/gu, " ").trim();
-  return names.map((index) => {
-    const [, nodes] = this.walked[index] ?? ["", []];
-    const labels: Array<string> = [];
-    const texts: Array<PageText> = [];
-    const known = new Set<PageNode>();
-    const open = [...nodes];
-    for (let node = open.pop(); node !== undefined; node = open.pop()) {
-      if (known.has(node)) continue;
-      known.add(node);
-      const { nodeType, data = "" } = node;
-      if (nodeType === 3 && data.trim() !== "") texts.push({ data, boxes: this.boxesOf(node) });
-      if (nodeType !== 1) continue;
-      const element = this.bare(node);
-      const label = [element.getAttribute("aria-label"), element.getAttribute("title")].map(spaced).find((one) => one !== "") ?? "";
-      if (label !== spaced(element.getAttribute("alt"))) labels.push(label);
-      const root = element.getRootNode();
-      const ids = ["aria-labelledby", "aria-owns"].flatMap((list) => element.getAttribute(list)?.split(/\s+/u) ?? []);
-      const slotted = element.localName === "slot" ? (element.assignedNodes?.({ flatten: true }) ?? []) : [];
-      open.push(...(slotted.length > 0 ? slotted : (element.shadowRoot ?? element).childNodes), ...(element.labels ?? []), ...ids.flatMap((id) => (id === "" ? [] : (root.getElementById?.(id) ?? []))));
-    }
-    return { texts, labels };
-  });
+  return drawn;
 }
 
 function placesInPage(this: InPage, ...nodes: ReadonlyArray<PageNode>): ReadonlyArray<typeof Boxes.Type> {
@@ -156,20 +106,16 @@ const asked = <A, E>(question: Effect.Effect<A, E>) => Effect.mapError(question,
 
 export const pageOf = (bound: Bound): Effect.Effect<Page, NoPicture> =>
   Effect.map(asked(worldOf(bound)), (world) => {
-    const placesOfNodes = (nodes: ReadonlyArray<number>) =>
-      Effect.gen(function* () {
-        if (nodes.length === 0) return [];
-        const given = yield* Effect.forEach(nodes, (node) => Effect.filterOrFail(world.node(node), (held) => held !== undefined, () => failed), { concurrency: sideBySide });
-        return yield* world.ask(placesInPage, Schema.Array(Boxes), given);
-      });
+    const held = (nodes: ReadonlyArray<number>) => Effect.forEach(nodes, (node) => Effect.filterOrFail(world.node(node), (one) => one !== undefined, () => failed), { concurrency: sideBySide });
+    const placesOfNodes = (nodes: ReadonlyArray<number>) => (nodes.length === 0 ? Effect.succeed([]) : Effect.flatMap(held(nodes), (given) => world.ask(placesInPage, Schema.Array(Boxes), given)));
     const placeOfPseudo = (backendNodeId: number) => Effect.map(Effect.flatMap(bound.call("DOM.getContentQuads", { backendNodeId }), Quads), ({ quads }) => quads.map(boxOf));
     return {
-      names: Effect.gen(function* () {
-        yield* asked(world.named);
-        const { names, isCut, isBehind } = yield* asked(world.ask(namesInPage, Names, [{ value: mostNamed }]));
-        return isCut ? yield* new NoPicture({ reason: "size" }) : { names, isBehind };
-      }),
-      textsOf: (names) => (names.length === 0 ? Effect.succeed([]) : asked(world.ask(textsInPage, Texts, [{ value: names }]))),
+      drawnAmong: (texts) =>
+        Effect.gen(function* () {
+          if (yield* asked(walkOf(world, limits))) return yield* new NoPicture({ reason: "size" });
+          return yield* asked(world.ask(drawnInPage, Drawn, [{ value: [...texts] }]));
+        }),
+      areClear: (texts, isChanged) => Effect.flatMap(asked(held(texts.map(({ node }) => node))), (given) => Effect.mapError(areClear(world, given.map(({ objectId }, at) => ({ objectId, text: texts[at]?.text ?? "" })), isChanged), (failure) => (failure._tag === "NoPicture" ? failure : failed))),
       placesOf: (nodes) =>
         asked(
           Effect.gen(function* () {

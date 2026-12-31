@@ -42,7 +42,7 @@ const agreeing = ({ metrics, snapshot }: Answers, textsAt: Given["textsAt"] = (l
   Effect.gen(function* () {
     const [drawn] = yield* documentsOf(snapshot, yield* viewOf(metrics));
     const places = new Map(drawn?.laid.map(({ node, box, text, lines }) => [drawn.identity(node), text === undefined ? [box] : textsAt(lines)]));
-    return { names: Effect.succeed({ names: [], isBehind: false }), textsOf: () => Effect.succeed([]), placesOf: (nodes) => Effect.succeed(nodes.map(({ node }) => places.get(node) ?? [])), withoutPseudo: () => Effect.void, withinLines: () => Effect.void };
+    return { drawnAmong: () => Effect.succeed({}), areClear: (texts, isChanged) => Effect.forEach(texts, ({ text }) => Effect.map(isChanged(text), (isOther) => !isOther)), placesOf: (nodes) => Effect.succeed(nodes.map(({ node }) => places.get(node) ?? [])), withoutPseudo: () => Effect.void, withinLines: () => Effect.void };
   });
 
 const read = (answers: Answers, { comparison, given = custodian, page: other, textsAt }: Given = {}) =>
@@ -58,9 +58,9 @@ const refusal = async (...given: Parameters<typeof read>) => Option.getOrUndefin
 const failingOn = (isHeld: (text: string) => boolean): Custodian => ({ id: "accounts", find: (text) => (isHeld(text) ? Effect.fail(new CustodianUnavailable({ custodian: "accounts" })) : Effect.succeed([])) });
 
 describe("the areas of a recorded page", () => {
-  test("are the split credential, both parts of the name of a button, the password field and the photo", async () => {
+  test("are the split credential, both parts of the name of a button, both fields and the photo", async () => {
     const { areas } = await run(read(recorded().one));
-    expect(areas.map(({ reason }) => reason)).toEqual(["text", "text", "text", "text", "password", "picture"]);
+    expect(areas.map(({ reason }) => reason)).toEqual(["text", "text", "text", "text", "field", "password", "picture"]);
   });
 
   test("stand at the same place on a screen of 1 and of 2", async () => {
@@ -99,8 +99,6 @@ describe("a page without areas", () => {
   });
 
   test.each<[string, Partial<Page>]>([
-    ["name", { names: Effect.succeed({ names: ["Password: correcthorse"], isBehind: false }), textsOf: () => Effect.succeed([{ texts: [{ data: "Password:", boxes: [] }], labels: [] }]) }],
-    ["size", { names: Effect.succeed({ names: ["words ".repeat(20_000).trim()], isBehind: false }) }],
     ["failed", { placesOf: () => Effect.die(new Error("The page is gone.")) }],
   ])("says %s when the page answers otherwise", async (reason, page) => {
     expect(await refusal(recorded().one, { page })).toMatchObject({ _tag: "NoPicture", reason });
@@ -124,7 +122,7 @@ const lengthened = (answers: Written<Recorded>, texts: number) => {
   if (document === undefined) return answers;
   const { nodes, layout, textBoxes } = document;
   const model = textBoxes.layoutIndex[0] ?? 0;
-  const [node, bounds] = [layout.nodeIndex[model] ?? 0, layout.bounds[model] ?? []];
+  const [node, [x = 0, y = 0, width = 0, height = 0]] = [layout.nodeIndex[model] ?? 0, layout.bounds[model] ?? []];
   for (let index = 0; index < texts; index += 1) {
     const text = strings.push(`line ${index} of a long page`) - 1;
     layout.nodeIndex.push(nodes.parentIndex.push(nodes.parentIndex[node] ?? 0) - 1);
@@ -134,8 +132,9 @@ const lengthened = (answers: Written<Recorded>, texts: number) => {
     nodes.attributes.push([]);
     layout.styles.push([]);
     layout.text.push(text);
-    textBoxes.layoutIndex.push(layout.bounds.push(bounds) - 1);
-    textBoxes.bounds.push(bounds);
+    const box = [x, y + 30 * index, width, height];
+    textBoxes.layoutIndex.push(layout.bounds.push(box) - 1);
+    textBoxes.bounds.push(box);
   }
   return answers;
 };
@@ -146,15 +145,7 @@ test("a page with 30,000 texts holds the thread for less than the 100 ms that a 
   expect(await longestTurn(() => run(read(answers)))).toBeLessThan(noticed);
 });
 
-test("a page with 30,000 texts, whose labels are looked for in each of them, holds the thread for less than that too", async () => {
-  const answers = lengthened(recorded().one, 30_000);
-  const labels = Array.from({ length: 200 }, (_, index) => `Password: correcthorse${index}`);
-  const page: Partial<Page> = { names: Effect.succeed({ names: labels, isBehind: false }), textsOf: () => Effect.succeed(labels.map((label) => ({ texts: [], labels: [label] }))) };
-  await run(read(answers, { page }));
-  expect(await longestTurn(() => run(read(answers, { page })))).toBeLessThan(noticed);
-});
-
-test("a page with 4,000 equal texts below names that hold a credential holds the thread for less than that too", async () => {
+test("a page with 4,000 equal credentials holds the thread for less than that too", async () => {
   const answers = recorded().one;
   const [document] = answers.snapshot.documents;
   if (document === undefined) throw new Error("The recorded page has no document.");
@@ -175,10 +166,6 @@ test("a page with 4,000 equal texts below names that hold a credential holds the
     textBoxes.layoutIndex.push(layout.bounds.push(at(index)) - 1);
     textBoxes.bounds.push(at(index));
   }
-  const [drawn] = await run(Effect.flatMap(viewOf(answers.metrics), (view) => documentsOf(answers.snapshot, view)));
-  const texts = drawn?.laid.flatMap(({ text: data, lines }) => (data === pictureSecret ? [{ data, boxes: lines }] : [])) ?? [];
-  const page: Partial<Page> = { names: Effect.succeed({ names: [pictureSecret], isBehind: false }), textsOf: () => Effect.succeed([{ texts, labels: [] }]) };
-  await run(read(answers, { page }));
-  expect(texts.length).toBeGreaterThanOrEqual(count);
-  expect(await longestTurn(() => run(read(answers, { page })))).toBeLessThan(noticed);
+  await run(read(answers));
+  expect(await longestTurn(() => run(read(answers)))).toBeLessThan(noticed);
 });

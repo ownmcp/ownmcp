@@ -198,6 +198,14 @@ const placed = (looked: Looking, name: string, prepare: Effect.Effect<unknown, u
 const covered = { isInside: true, isDrawn: true, colours: [plain], open: 0 };
 
 const hiddenTexts = new Set([
+  "attributeBesideLabel",
+  "closedBesideLabel",
+  "firstLetterBesideLabel",
+  "frameInNamedSection",
+  "hiddenBesideLabel",
+  "inertBesideLabel",
+  "spokenBesideHidden",
+  "nameFromAbove",
   "labelDrawnByContent",
   "labelInRow",
   "plain",
@@ -229,14 +237,11 @@ const hiddenTexts = new Set([
   "svgZoomed",
   "svgPartly",
   "svgStroke",
-  "labelledTwo",
   "labelledHidden",
   "labelNotDrawn",
   "alternativeName",
-  "iconName",
   "titledName",
   "contentName",
-  "ownedName",
   "chosenName",
   "roleName",
   "alternativeText",
@@ -255,13 +260,13 @@ const refusals = {
   columns: "place",
   columnsScrolled: "place",
   columnsBefore: "place",
-  nameNotDrawn: "name",
+  columnsFar: "place",
+  iconName: "place",
   imageClippedFar: "place",
   selectClippedFar: "place",
   selectToStart: "place",
   listToStart: "place",
   textAreaClippedFar: "place",
-  labelAsAlternative: "name",
   wideSelect: "place",
   lowSelect: "place",
   openList: "place",
@@ -443,7 +448,7 @@ describe("two readings of a page", () => {
         yield* show("moving");
         const found: Record<string, string> = {};
         let before = yield* read;
-        for (const change of ["nothing()", "ticks()", "slides(230)", "shows()", "swaps()", "shifts()", "hides()", "arrives()", "scrolls()"]) {
+        for (const change of ["nothing()", "ticks()", "slides(230)", "shows()", "replaces()", "swaps()", "shifts()", "hides()", "arrives()", "scrolls()"]) {
           yield* page.evaluate(`void change.${change}`);
           const after = yield* read;
           found[change] = areasOver(before, after) === undefined ? "differ" : "are equal";
@@ -452,7 +457,7 @@ describe("two readings of a page", () => {
         return found;
       }),
     );
-    expect(verdicts).toEqual({ "nothing()": "are equal", "ticks()": "are equal", "slides(230)": "are equal", "shows()": "differ", "swaps()": "differ", "shifts()": "differ", "hides()": "differ", "arrives()": "differ", "scrolls()": "differ" });
+    expect(verdicts).toEqual({ "nothing()": "are equal", "ticks()": "are equal", "slides(230)": "are equal", "shows()": "differ", "replaces()": "differ", "swaps()": "differ", "shifts()": "differ", "hides()": "differ", "arrives()": "differ", "scrolls()": "differ" });
   });
 
   test("end without a picture when a highlight with a shadow begins between them", async () => {

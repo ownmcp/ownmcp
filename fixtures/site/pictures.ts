@@ -10,6 +10,12 @@ const parts = quarters.map((part) => `<span>${part}</span>`);
 
 const secret = `<b class="r">${pictureSecret}</b>`;
 
+const copying = `<button aria-label="Password: correcthorse. Press Enter to copy" style="color:aqua">Copy</button>`;
+
+const manyLines = `<div id="many"></div><script>document.querySelector("#many").innerHTML = "<p>words</p>".repeat(2000)</script>`;
+
+const atTheEnd = `<script>scrollTo(0, document.body.scrollHeight)</script>`;
+
 const drawing = (width: number, height: number, colour = "red") =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="${colour}"/></svg>`)}`;
 
@@ -26,6 +32,19 @@ const label = (x: number, y: number, size: number, more = "") => `<text x="${x}"
 const text = {
   labelInRow: `<table><tr><th>Name<th>Key<th></tr><tr><td>Production<td class="r">${pictureNewKey}<td><button aria-label="Copy key ${pictureNewKey}"><svg width="16" height="16"></svg></button></tr></table>`,
   labelDrawnByContent: `<style>.q::after { content: attr(aria-label) }</style><button class="q" style="color:red" aria-label="${pictureNewKey}"></button>`,
+  letters: `<p class="r">${[...pictureSecret].map((letter) => `<span>${letter}</span>`).join("")}</p>`,
+  twoNodes: `<p class="r"><b>4f9a2b</b><i>7c1e8d</i></p>`,
+  attributeBesideLabel: `<style>.q::before { content: attr(data-value) }</style><p class="r q" data-value="correcthorse"></p>${copying}`,
+  firstLetterBesideLabel: `<style>p::first-letter { font-size: 40px }</style><p class="r" aria-hidden="true">correcthorse</p>${copying}`,
+  closedBesideLabel: `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML = '<b style="color:red">correcthorse</b>'</script>${copying}`,
+  hiddenBesideLabel: `<span aria-hidden="true" class="r">correcthorse</span> ${copying}`,
+  inertBesideLabel: `<div inert class="r">correcthorse</div>${copying}`,
+  behindDialogBesideLabel: `<p class="r">correcthorse</p>${copying}<dialog id="over" style="top:300px;color:aqua">words</dialog><script>document.querySelector("#over").showModal()</script>`,
+  spokenBesideHidden: `<span aria-hidden="true" class="r">correcthorse</span><span style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap">Password: correcthorse</span>`,
+  frameInNamedSection: `<section aria-label="Password: correcthorse. Press Enter to copy"><iframe srcdoc="<b style=color:red>correcthorse</b>"></iframe></section>`,
+  nameFromAbove: `<button style="display:block;height:3000px;padding:0;color:aqua"><div style="height:1500px">Bearer</div><div class="r">correcthorse</div></button><script>scrollTo(0, 1900)</script>`,
+  halfFarAbove: `<p class="r" style="position:absolute;top:-150px;width:min-content;line-height:160px"><span>4f9a2b</span><wbr><span>7c1e8d</span></p>`,
+  endOfManyLines: `${manyLines}<p class="r">${pictureNewKey}</p>${atTheEnd}`,
   plain: `<p>before ${secret} after</p>`,
   upperCase: `<p class="r" style="text-transform:uppercase">${pictureSecret}</p>`,
   spans: `<p class="r">${parts.join("")}</p>`,
@@ -72,14 +91,11 @@ const text = {
   svgZoomed: `<svg width="300" height="100" style="overflow:visible;zoom:.5;margin:60px">${label(320, 40, 30)}</svg>`,
   svgPartly: `<div id="scrolled" style="width:500px;overflow:auto"><svg width="1400" height="200" viewBox="0 0 2800 400">${label(500, 200, 60)}</svg></div><script>document.querySelector("#scrolled").scrollLeft = 430</script>`,
   svgStroke: `<svg width="60" height="60" style="overflow:visible;margin:80px">${label(80, 40, 40, 'stroke="red" stroke-width="30" stroke-linejoin="round"')}</svg>`,
-  labelledTwo: `<p id="label">Password:</p><p id="named" class="r">correcthorse</p><button aria-labelledby="label named">Copy</button>`,
   labelledHidden: `<div role="img" aria-labelledby="label named"></div><div aria-hidden="true"><p id="label">Password:</p><p id="named" class="r">correcthorse</p></div>`,
   labelNotDrawn: `<p id="label" hidden>Password:</p><button id="named" class="r" aria-labelledby="label named">correcthorse</button>`,
   alternativeName: `<button class="r"><img alt="Password:" src="${drawing(16, 16, "aqua")}" width="16" height="16"> correcthorse</button>`,
-  iconName: `<a class="r" href="/next" style="text-decoration:none"><i role="img" aria-label="Password:" style="color:aqua">*</i> correcthorse</a>`,
   titledName: `<button class="r"><abbr title="Password:"></abbr> correcthorse</button>`,
   contentName: `<style>.q::before { content: "*" / "Password:"; color: aqua }</style><button class="r q">correcthorse</button>`,
-  ownedName: `<div role="button" aria-owns="named">Password: </div><span id="named" class="r">correcthorse</span>`,
   chosenName: `<div role="heading" class="r">Password: <select class="r"><option>correcthorse<option>other</select></div>`,
   roleName: `<p role="doc-subtitle" class="r"><span style="display:block">Bearer</span><span style="display:block">correcthorse</span></p>`,
   svgText: `<svg width="600" height="120"><text x="30" y="70" font-size="40" fill="red" stroke="red" stroke-width="16">${pictureSecret}</text></svg>`,
@@ -90,6 +106,7 @@ const text = {
 const typed = `class="r" value="Blue horse, 9 stairs"`;
 
 const field = {
+  unnamedField: `<input class="r" value="Blue horse, 9 stairs" name="topic">`,
   openInput: `<input class="r" value="${pictureSecret}" style="width:60px;overflow:visible">`,
   openArea: `<textarea class="r" style="width:60px;height:20px;overflow:visible">${pictureSecret}</textarea>`,
   openButton: `<input type="button" class="r" value="${pictureSecret}" style="width:60px;overflow:visible">`,
@@ -132,7 +149,6 @@ const labelled = {
   labelByMostOfItInClosedShadow: `<div id="host" role="button" aria-label="Password: correcthorse9battery"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML = '<b style="color:red">«correcthorse»</b>'</script>`,
   labelInOtherSigns: `<button class="r" aria-label="Password: correct-horse">correct–horse</button>`,
   labelOfTwoByContent: `<style>.q::after { content: attr(data-word); color: red }</style><button aria-label="Password: correcthorse, token: ${pictureSecret}">Copy</button><span class="q" data-word="${pictureSecret} correcthorse"></span>`,
-  labelByTextBeside: `<button aria-label="Password: correcthorse">Copy</button><p class="r"><span>«correct</span><span>horse»</span></p>`,
   labelByClosedShadowBelow: `<style>#host { --word: attr(aria-label) }</style><h2><span id="host" aria-label="Password: correcthorse"></span></h2><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML = "<style>b::after { content: var(--word); color: red }</style><b></b>"</script>`,
   labelByListMarker: `<ul style="margin-left:200px"><li role="button" tabindex="0" class="r" aria-label="Password: correcthorse" style="list-style-type:'«correcthorse» '"></ul>`,
   labelByFrame: `<section aria-label="Password: correcthorse"><iframe srcdoc="<b style='color:red'>«correcthorse»</b>"></iframe></section>`,
@@ -143,6 +159,7 @@ const labelled = {
 };
 
 const picture = {
+  labelAsAlternative: `<img width="20" height="20" src="${small}" aria-label="Password: correcthorse" alt="Password: correcthorse">`,
   drawingOutside: `<svg width="60" height="60" style="overflow:visible"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
   iconOutside: `<svg width="20" height="20" style="overflow:visible"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
   drawingClippedFar: `<svg width="60" height="60" style="overflow:clip;overflow-clip-margin:300px"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
@@ -169,6 +186,12 @@ const picture = {
 const highlighted = (name: string) => `<script>{ const range = new Range(); range.selectNodeContents(document.querySelector("#chosen")); CSS.highlights.set("${name}", new Highlight(range)) }</script>`;
 
 const kept = {
+  closedDetails: `<details><summary style="list-style:none">More</summary><p>of these</p></details><p class="kept">words</p>`,
+  endOfManyWords: `${manyLines}<p class="kept">words</p>${atTheEnd}`,
+  longText: `<p class="kept">${words(200)}</p>`,
+  idsInLabel: `<p class="kept">words</p><button aria-label="Orders ${pictureNewKey}, ${pictureNewKey.toUpperCase()}, ${pictureNewKey}">x</button>`,
+  hiddenLabel: `<p class="kept">words</p><span id="hint" hidden>Order ${pictureNewKey}</span><button aria-labelledby="hint">x</button>`,
+  smallNamedImage: `<p class="kept">words</p><img width="20" height="20" src="${small}" alt="Avatar of user ${pictureNewKey}">`,
   ownLabel: `<button aria-label="Password: correcthorse">Copy</button><button title="Delete 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10"></button><p class="kept">words</p>`,
   ownLabelAroundWord: `<a aria-label="Open request 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10" href="/next">Open</a><p class="kept">words</p>`,
   ownLabelBesideIcon: `<style>.q::before { content: "\\2715" }</style><button class="q" aria-label="Password: correcthorse"></button><p class="kept">words</p>`,
@@ -183,7 +206,6 @@ const kept = {
   hiddenText: `<p class="r" style="display:none;filter:blur(1px)">${pictureSecret}</p><p class="kept">words</p>`,
   farBelow: `<p class="kept">words</p><div style="height:3000px"></div><p class="r">${pictureSecret}</p>`,
   useApart: `<svg width="20" height="20"><symbol id="mark"><rect width="20" height="20" fill="blue"/></symbol><use href="#mark"/></svg><p class="r">${pictureSecret}</p>`,
-  unnamedField: `<input class="kept" value="Blue horse, 9 stairs" name="topic">`,
   smallMarker: `<ul class="kept" style="list-style-image:url('${small}')"><li>one<li>two</ul>`,
   selectionColour: `<style>::selection { background: lightyellow }</style><p class="r">${pictureSecret}</p><p class="kept">words</p><script>getSelection().selectAllChildren(document.body)</script>`,
   skippedText: `<p class="kept">words</p><section class="skipped" style="content-visibility:hidden;height:60px"><p>${pictureSecret}</p></section><div style="height:3000px"></div><section class="skipped" style="content-visibility:auto;contain-intrinsic-size:auto 500px"><p>${pictureSecret}</p></section><script>requestAnimationFrame(() => setTimeout(() => { for (const skipped of document.querySelectorAll(".skipped p")) getComputedStyle(skipped, "::first-line").textShadow }))</script>`,
@@ -201,7 +223,6 @@ const drawings = {
   numberOfLabel: `<p class="kept">words</p><a aria-label="Order 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10" href="/next">#8b1f0c52</a>`,
   partOfLabel: `<p class="kept">words</p><button aria-label="Copy 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10">8b1f0c52...</button>`,
   stepBeforeLabel: `<p class="kept">words</p><style>.q::before { content: "4" }</style><p class="q"><button aria-label="Delete 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10">x</button></p>`,
-  startOfLabel: `<style>.q::before { content: "no. 8b1f"; color: blue }</style><p class="q"><button aria-label="Delete 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10">x</button></p>`,
   markOfWidth: `<style>body::before { content: "1"; display: none }</style><p class="kept">words</p><button aria-label="Delete 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10">x</button>`,
 };
 
@@ -212,7 +233,7 @@ const ordinary = {
   calendarInOneLine: calendar.replaceAll(' style="display:block"', ""),
   darkCalendar: `<style>html { filter: invert(.9) hue-rotate(180deg) }</style>${calendar}`,
   shadowCards: `<a href="/next" style="display:block;text-shadow:0 1px 1px #0003"><h3>Sony WH-1000XM5</h3><div>329 €</div><div>4.7 (2,311)</div></a>`,
-  football: `<ul>${["1|Bayern|34|82", "2|Leverkusen|34|79"].map((row) => `<li role="row">${row.split("|").map((cell) => `<span role="cell">${cell}</span>`).join("")}</li>`).join("")}</ul>`,
+  football: `<ul style="list-style:none">${["1|Bayern|34|82", "2|Leverkusen|34|79"].map((row) => `<li role="row">${row.split("|").map((cell) => `<span role="cell">${cell}</span>`).join("")}</li>`).join("")}</ul>`,
   spacedKey: `<button><span>4f9a2b</span> <span>7c1e8d</span></button>`,
 };
 
@@ -227,6 +248,8 @@ const tightFont = `<style>@font-face { font-family: tight; src: local("DejaVu Sa
 const baseSelect = `<style>select, ::picker(select) { appearance: base-select }</style>`;
 
 const refused = {
+  columnsFar: `<div style="columns:2;column-fill:auto;height:2000px"><div style="height:1960px"></div><div class="r" aria-hidden="true" style="white-space:pre;orphans:1;widows:1">${Array.from({ length: 12 }, () => "correcthorse").join("\n")}</div></div>${copying}`,
+  iconName: `<a class="r" href="/next" style="text-decoration:none"><i role="img" aria-label="Password:" style="color:aqua">*</i> correcthorse</a>`,
   tightFont: `${tightFont}<p class="r tight">${pictureSecret}</p>`,
   tightFontBefore: `${tightFont}<style>.q::before { content: "${pictureSecret}"; font: 40px tight }</style><p class="r q" style="margin-top:60px"></p>`,
   tightFontInLine: `${tightFont}<style>div::first-line { font: 40px tight }</style><div class="r" style="margin-top:60px">${secret}</div>`,
@@ -238,13 +261,11 @@ const refused = {
   columns: `<div style="columns:3;width:900px"><p>${words(70)}${secret} ${words(50)}</p></div>`,
   columnsScrolled: `<div id="scrolled" style="width:400px;overflow:auto"><div style="columns:3;width:1400px"><p>${words(120)}${secret} ${words(20)}</p></div></div><script>document.querySelector("#scrolled").scrollLeft = 900</script>`,
   columnsBefore: `<style>.q::before { content: "${pictureSecret}" }</style><div style="columns:3;width:900px"><p>${words(70)}<i class="r q"></i> ${words(50)}</p></div>`,
-  nameNotDrawn: `<svg role="img" width="100" height="30"><title>Password: correcthorse</title><text y="20">Copy</text></svg>`,
   imageClippedFar: `<img src="${large}" alt="" style="width:60px;height:30px;object-fit:none;overflow:clip;overflow-clip-margin:300px">`,
   selectClippedFar: `${baseSelect}<select class="r" style="max-width:120px;overflow:clip;overflow-clip-margin:300px"><option>${pictureSecret}</select>`,
   selectToStart: `${baseSelect}<p style="padding-left:300px"><select class="r" style="width:300px;text-indent:-150px"><option>${pictureSecret}</select></p>`,
   listToStart: `<p style="padding-left:300px"><select class="r" multiple size="3" style="overflow:visible;width:300px;text-indent:-150px"><option>${pictureSecret}</select></p>`,
   textAreaClippedFar: `<textarea class="r" style="width:60px;height:20px;overflow:clip;overflow-clip-margin:300px">${pictureSecret}</textarea>`,
-  labelAsAlternative: `<img width="20" height="20" src="${small}" aria-label="Password: correcthorse" alt="Password: correcthorse">`,
   wideSelect: `${baseSelect}<select class="r" style="max-width:120px"><option>${pictureSecret}</select>`,
   lowSelect: `${baseSelect}<select class="r" style="height:20px;font-size:40px"><option>${pictureSecret}</select>`,
   openList: `<select class="r" multiple size="2" style="overflow:visible"><option>${pictureSecret}<option>${pictureSecret}<option>${pictureSecret}</select>`,
@@ -307,6 +328,12 @@ const at = (id) => document.querySelector("#" + id);
 const change = {
   nothing: () => {},
   ticks: () => (at("clock").textContent = "10:01"),
+  replaces: () => {
+    const next = document.createElement("p");
+    next.id = "other";
+    next.textContent = "${pictureSecret}";
+    at("other").replaceWith(next);
+  },
   shows: () => (at("other").textContent = "${pictureSecret}"),
   hides: () => (at("value").textContent = "words"),
   swaps: () => (at("value").textContent = "${pictureNewKey}"),

@@ -1,12 +1,9 @@
 import { Effect } from "effect";
-import { originOf } from "./binding.ts";
 import { documentsOf, type Drawn, type Laid } from "./drawn.ts";
 import { type Field, fieldsIn, isSecretField } from "./fields.ts";
-import { changedIn, type Compared, makeMatching, type Matching, mostCompared } from "./matching.ts";
-import { piecesHolding } from "./hidden.ts";
-import { joinedTexts, textsUnread } from "./joined.ts";
-import { type Lettered, overhang } from "./letters.ts";
-import { type Named, namedIn } from "./named.ts";
+import { type Compared, makeMatching, type Matching } from "./matching.ts";
+import { joinedTexts } from "./joined.ts";
+import { type Lettered, overhang } from "./lines.ts";
 import { failed, NoPicture } from "./no-picture.ts";
 import type { Page } from "./page.ts";
 import { makePause, type Pause } from "./pause.ts";
@@ -36,7 +33,6 @@ type Effects = "filter" | "initial-letter" | "reflection" | "shadow" | "stroke";
 
 interface Shown {
   readonly drawn: Drawn;
-  readonly frame: Laid | undefined;
   readonly effects: ReadonlyArray<ReadonlySet<Effects>>;
   readonly svgs: ReadonlyArray<number | undefined>;
 }
@@ -61,32 +57,17 @@ const effectsOf = ({ style }: Laid): ReadonlyArray<Effects> => [
   ...(isSet(style("-webkit-text-stroke-width"), "0px") ? (["stroke"] as const) : []),
 ];
 
-const shownIn = (documents: ReadonlyArray<Drawn>): ReadonlyArray<Shown> => {
-  const all: Array<Shown | undefined> = [];
-  const holders = new Map<number, { readonly outer: number; readonly node: number }>();
-  documents.forEach((drawn, index) => {
-    for (const { node } of drawn.laid) {
-      const inner = drawn.inner(node);
-      if (inner !== undefined) holders.set(inner, { outer: index, node });
-    }
-    const holder = holders.get(index);
-    const outer = holder === undefined ? undefined : all[holder.outer];
-    if (index > 0 && (holder === undefined || outer === undefined)) return void all.push(undefined);
-    const laid = Map.groupBy(drawn.laid, ({ node }) => node);
-    all.push({
-      drawn,
-      frame: holder === undefined || outer === undefined ? undefined : (outer.frame ?? outer.drawn.laid.find(({ node }) => node === holder.node)),
-      effects: downwards<ReadonlySet<Effects>>(drawn, holder === undefined ? new Set() : (outer?.effects[holder.node] ?? new Set()), (above, node) => {
-        const own = laid.get(node)?.flatMap(effectsOf) ?? [];
-        return own.every((effect) => above.has(effect)) ? above : new Set([...above, ...own]);
-      }),
-      svgs: downwards<number | undefined>(drawn, undefined, (above, node) => above ?? (drawn.name(node) === "svg" ? node : undefined)),
-    });
-  });
-  return all.flatMap((shown) => shown ?? []);
+const shownIn = (drawn: Drawn): Shown => {
+  const laid = Map.groupBy(drawn.laid, ({ node }) => node);
+  return {
+    drawn,
+    effects: downwards<ReadonlySet<Effects>>(drawn, new Set(), (above, node) => {
+      const own = laid.get(node)?.flatMap(effectsOf) ?? [];
+      return own.every((effect) => above.has(effect)) ? above : new Set([...above, ...own]);
+    }),
+    svgs: downwards<number | undefined>(drawn, undefined, (above, node) => above ?? (drawn.name(node) === "svg" ? node : undefined)),
+  };
 };
-
-const isSameOrigin = (inner: string, outer: string) => inner.startsWith("about:") || (originOf(inner) !== undefined && originOf(inner) === originOf(outer));
 
 const frames = new Set(["fencedframe", "frame", "iframe"]);
 
@@ -114,23 +95,39 @@ interface Around {
   readonly page: Page;
 }
 
-const matchedIn = (drawn: Drawn, pieces: ReadonlyArray<Piece>, isRead: (piece: Piece) => boolean, { isFrame, isWhole }: { readonly isFrame: boolean; readonly isWhole: boolean }, { matching: { copyOf, isMatch, inNeighbours }, pause }: Around) =>
+const joinedIn = (drawn: Drawn, pieces: ReadonlyArray<Piece>, { matching: { isMatch, inNeighbours }, pause }: Around) =>
   Effect.gen(function* () {
     const found = new Set([...(yield* inNeighbours(pieces.map(({ shown }) => shown))), ...(yield* inNeighbours(pieces.map(({ written }) => written)))]);
-    const read = new Set(pieces.flatMap((piece, index) => (isRead(piece) ? [index] : [])));
+    yield* pause;
+    for (const { text, of } of yield* joinedTexts(drawn, pieces, pause)) if (yield* isMatch(text)) for (const index of of) found.add(index);
+    return found;
+  });
+
+const beside = 64;
+
+const isUntied = (drawn: Drawn) => {
+  const isClosed = downwards(drawn, false, (above, node) => above || !["", "open"].includes(drawn.root(node)));
+  return ({ laid: { node }, field }: Piece) => field !== undefined || drawn.name(node) !== "#text" || drawn.name(drawn.parent(node)).startsWith("::") || isClosed[node] === true;
+};
+
+const unclearIn = (drawn: Drawn, pieces: ReadonlyArray<Piece>, isRead: (piece: Piece) => boolean, { view, matching, page, pause }: Around) =>
+  Effect.gen(function* () {
+    const [found, near, isLoose] = [new Set<number>(), new Set<number>(), isUntied(drawn)];
+    const tied: Array<{ readonly index: number; readonly node: number; readonly text: string }> = [];
     for (const [index, piece] of pieces.entries()) {
-      if (found.has(index) || !read.has(index)) continue;
-      for (const text of piece.field?.texts ?? [piece.shown, piece.written]) if (yield* isMatch(text)) found.add(index);
+      yield* pause;
+      const { laid, shown, written: text, field } = piece;
+      if (!isRead(piece) || (field?.texts ?? [shown]).every((one) => one.trim() === "")) continue;
+      if (isLoose(piece)) found.add(index);
+      else tied.push({ index, node: laid.node, text });
+      if ((laid.lines.length > 0 ? laid.lines : [laid.box]).some(({ x, y, width, height }) => !(x > view.width + beside || y > view.height + beside || x + width < -beside || y + height < -beside))) near.add(laid.node);
     }
-    yield* pause;
-    for (const { text, of } of yield* joinedTexts(drawn, pieces, pause)) if (of.some((index) => read.has(index)) && (yield* isMatch(text))) for (const index of of) found.add(index);
-    yield* pause;
-    for (const { text, parts } of yield* textsUnread(drawn, pieces, isWhole, pause)) {
-      const read = text.trimEnd();
-      const [from, to] = isFrame && read.length > mostCompared ? [0, read.length] : changedIn(read, yield* copyOf(read));
-      for (const { index, start, end } of parts) if (start < to && end > from) found.add(index);
-    }
-    return new Set([...found].filter((index) => read.has(index)));
+    const drawnTexts = yield* page.drawnAmong(new Set(tied.flatMap(({ node, text }) => (near.has(node) ? [] : [text]))));
+    const known = Map.groupBy(new Map(tied.flatMap(({ node, text }) => (near.has(node) ? [[node, text] as const] : []))), ([, text]) => text);
+    const asked = tied.filter(({ node, text }) => near.has(node) || (drawnTexts[text] ?? 0) > (known.get(text)?.length ?? 0));
+    const areClear = yield* page.areClear(asked.map(({ node, text }) => ({ node: drawn.identity(node), text })), matching.isMatch);
+    for (const [at, { index }] of asked.entries()) if (areClear[at] !== true) found.add(index);
+    return found;
   });
 
 const copying = new Set(["feimage", "use"]);
@@ -218,8 +215,7 @@ interface Wanted {
 
 const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, matching, pause }: Around, drawnInPlace: (node: number) => Effect.Effect<void, NoPicture>) =>
   Effect.gen(function* () {
-    const { drawn, svgs } = shown;
-    const address = documents[0]?.address ?? "";
+    const { drawn, effects, svgs } = shown;
     const wanted: Array<Wanted> = [];
     const worded = new Set(pieces.flatMap(({ laid, shown: text }) => (text.trim() === "" ? [] : [svgs[laid.node]])));
     const fields = new Map(pieces.map(({ laid, field }) => [laid.node, field]));
@@ -240,8 +236,9 @@ const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, mat
         wanted.push({ node, box, reason: "picture" });
       }
       if (frames.has(name)) {
-        const inner = documents[drawn.inner(node) ?? documents.length]?.address;
-        if (inner === undefined || !isSameOrigin(inner, address)) wanted.push({ node, box, reason: "frame" });
+        const inner = documents[drawn.inner(node) ?? documents.length];
+        if (effects[node]?.has("filter") === true && inner?.laid.some(({ text = "" }) => text.trim() !== "") === true) return yield* new NoPicture({ reason: "filter" });
+        wanted.push({ node, box, reason: "frame" });
       }
       const field = fields.get(node);
       if (field !== undefined && (yield* isSecretField(field, matching))) {
@@ -249,7 +246,8 @@ const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, mat
         wanted.push({ node, box, reason: field.isPassword ? "password" : "field" });
       }
       const isDrawing = svgs[node] === node && !worded.has(node);
-      if (!isSmall(box) && (isPicture(name, drawn.attribute(node, "type")) || isDrawing || hasPicture(laid, name))) wanted.push({ node, box, reason: "picture" });
+      const isImage = isPicture(name, drawn.attribute(node, "type"));
+      if (isSmall(box) ? isImage && (yield* matching.isMatch(drawn.attribute(node, "alt") ?? "")) : isImage || isDrawing || hasPicture(laid, name)) wanted.push({ node, box, reason: "picture" });
       if (!isPicturedListItem(laid)) continue;
       const marker = markers.get(node);
       if (marker === undefined) return yield* new NoPicture({ reason: "unplaced" });
@@ -258,17 +256,15 @@ const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, mat
     return wanted;
   });
 
-const readShown = (shown: Shown, index: number, around: Around, outer?: Named["hidden"]) =>
+const readShown = (shown: Shown, around: Around) =>
   Effect.gen(function* () {
-    const { view, documents, matching, pause, page } = around;
-    const { drawn, frame, effects, svgs } = shown;
+    const { view, matching, pause, page } = around;
+    const { drawn, effects, svgs } = shown;
     const [areas, matches]: [Array<Area>, Array<string>] = [[], []];
-    const holder = documents[0];
-    const isVisible = (boxes: ReadonlyArray<Box>) => (frame === undefined ? boxes : [frame.box]).some((box) => isIn(view, box));
+    const isVisible = (boxes: ReadonlyArray<Box>) => boxes.some((box) => isIn(view, box));
     const cover = (node: number, boxes: ReadonlyArray<Box>, reason: Reason) => {
       if (effects[node]?.has("reflection") === true) return Effect.fail(new NoPicture({ reason: "reflection" }));
-      if (frame === undefined) for (const box of boxes) areas.push({ ...box, reason, node: drawn.identity(node) });
-      else if (holder !== undefined) areas.push({ ...frame.box, reason: "frame", node: holder.identity(frame.node) });
+      for (const box of boxes) areas.push({ ...box, reason, node: drawn.identity(node) });
       return Effect.void;
     };
     const drawnInPlace = (node: number) => {
@@ -282,30 +278,15 @@ const readShown = (shown: Shown, index: number, around: Around, outer?: Named["h
     const isDrawnElsewhere = (node: number) => (effects[node]?.size ?? 0) > 0 || isCopied(node);
     const isRead = ({ laid, field }: Piece) => {
       if (isDrawnElsewhere(laid.node)) return true;
-      if (frame !== undefined) return isVisible([]);
       const skippedAt = skipped[laid.node];
       return field !== undefined || laid.lines.length > 0 || skippedAt === undefined || isVisible(skippedAt);
     };
     if (yield* holdsCopied(shown, isCopied, matching)) return yield* new NoPicture({ reason: "use" });
-    const { names, isBehind } = frame === undefined ? yield* page.names : { names: [], isBehind: true };
-    const found = yield* matchedIn(drawn, pieces, isRead, { isFrame: frame !== undefined, isWhole: isBehind }, around);
-    const named = yield* namedIn({ drawn, pieces, svgs, names }, page, matching, placesIn(shown, around).slack, pause);
-    for (const index of named.found) found.add(index);
-    const hidden = outer ?? named.hidden;
-    for (const index of yield* piecesHolding(drawn, pieces, hidden, frame !== undefined, pause)) if (pieces.slice(index, index + 1).some(isRead)) found.add(index);
-    const matched = [...found].toSorted((one, other) => one - other).flatMap((at) => pieces[at] ?? []).filter(({ field, shown: text }) => field !== undefined || text.trim() !== "");
+    const found = new Set([...(yield* joinedIn(drawn, pieces, around)), ...(yield* unclearIn(drawn, pieces, isRead, around))]);
+    const matched = [...found].toSorted((one, other) => one - other).flatMap((at) => pieces[at] ?? []).filter((piece) => isRead(piece) && (piece.field !== undefined || piece.shown.trim() !== ""));
     for (const { laid } of matched) {
       yield* drawnInPlace(laid.node);
       if (isCopied(laid.node)) return yield* new NoPicture({ reason: "use" });
-    }
-
-    if (frame !== undefined) {
-      for (const { laid, shown: text } of matched) {
-        matches.push(JSON.stringify([index, text, laid.lines, frame.box]));
-        yield* cover(laid.node, [], "frame");
-      }
-      for (const { node, box, reason } of yield* elementsIn(shown, pieces, around, drawnInPlace)) yield* cover(node, [box], reason);
-      return { areas, matches, hidden };
     }
 
     const covered = yield* elementsIn(shown, pieces, around, drawnInPlace);
@@ -323,7 +304,7 @@ const readShown = (shown: Shown, index: number, around: Around, outer?: Named["h
       const svg = svgs[laid.node];
       const boxes = field === undefined ? (yield* ofText(laid.lines, placeOf(at), svg !== undefined)).map(withOverhang) : yield* ofElement(laid.node, laid.box, placeOf(at));
       if (!isVisible(boxes)) continue;
-      matches.push(JSON.stringify([index, text, boxes]));
+      matches.push(JSON.stringify([text, boxes]));
       yield* cover(laid.node, boxes, field === undefined ? "text" : "field");
       const outermost = svg === undefined ? undefined : laidOf.get(svg);
       if (outermost !== undefined) wanted.push({ node: outermost.node, box: outermost.box, reason: "picture" });
@@ -333,7 +314,7 @@ const readShown = (shown: Shown, index: number, around: Around, outer?: Named["h
     for (const [at, { node, box, reason }] of wanted.entries()) yield* cover(node, yield* ofElement(node, box, elementPlace(at)), reason);
     const holderPlace = yield* placesOf(holders.map(({ node }) => node));
     for (const [at, { node, box }] of holders.entries()) yield* ofElement(node, box, holderPlace(at));
-    return { areas, matches, hidden };
+    return { areas, matches };
   });
 
 const keyOf = ({ node, reason, x, y, width, height }: Area) => [node, reason, x, y, width, height].join(" ");
@@ -348,13 +329,10 @@ export const readingOf = ({ metrics, snapshot }: Answers, compared: Compared, pa
     yield* pause;
     if (documents.some(({ laid }) => laid.some(isGlass))) return yield* new NoPicture({ reason: "backdrop" });
     const matching = yield* makeMatching(compared, pause);
-    const [first, ...frames] = shownIn(documents);
-    yield* pause;
+    const [first] = documents;
     if (first === undefined) return yield* failed;
-    const around = { view, documents, matching, pause, page };
-    const whole = yield* readShown(first, 0, around);
-    const read = [whole, ...(yield* Effect.forEach(frames, (shown) => readShown(shown, documents.indexOf(shown.drawn), around, whole.hidden)))];
-    return { view, scroll: documents[0]?.scroll ?? [0, 0], matches: new Set(read.flatMap(({ matches }) => matches)), areas: once(read.flatMap(({ areas }) => areas)) };
+    const { areas, matches } = yield* readShown(shownIn(first), { view, documents, matching, pause, page });
+    return { view, scroll: first.scroll, matches: new Set(matches), areas: once(areas) };
   }).pipe(Effect.catchDefect(() => Effect.fail(failed)));
 
 const placeOf = ({ view, scroll }: Reading) => JSON.stringify([view, scroll]);

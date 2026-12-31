@@ -54,41 +54,6 @@ const splitWords = (drawn: Drawn, parts: ReadonlyArray<Part>, textOf: (part: Par
     return joined;
   });
 
-export interface Together {
-  readonly text: string;
-  readonly parts: ReadonlyArray<{ readonly index: number; readonly start: number; readonly end: number }>;
-}
-
-const isUnread = (drawn: Drawn, node: number) => {
-  const [hidden, editable] = [drawn.attribute(node, "aria-hidden"), drawn.attribute(node, "contenteditable")];
-  return drawn.root(node) === "closed" || drawn.name(node) === "label" || drawn.attribute(node, "inert") !== undefined || hidden?.toLowerCase() === "true" || (editable !== undefined && editable.toLowerCase() !== "false");
-};
-
-export const textsUnread = (drawn: Drawn, parts: ReadonlyArray<Part>, isWhole: boolean, pause: Pause): Effect.Effect<ReadonlyArray<Together>> =>
-  Effect.gen(function* () {
-    const roots: Array<number | undefined> = [];
-    for (let node = 0; node < drawn.names.length; node += 1) {
-      yield* pause;
-      roots.push(isWhole ? 0 : (roots[drawn.parent(node)] ?? (isUnread(drawn, node) ? node : undefined)));
-    }
-    const blockOf = blocksIn(drawn);
-    const texts = new Map<number, { text: string; block: number; readonly parts: Array<Together["parts"][number]> }>();
-    for (const [index, { laid, shown, field }] of parts.entries()) {
-      yield* pause;
-      const root = roots[laid.node];
-      if (root === undefined || laid.style("visibility") === "hidden") continue;
-      const block = blockOf(laid.node);
-      const together = texts.get(root) ?? { text: "", block, parts: [] };
-      texts.set(root, together);
-      const read = `${together.block === block ? "" : " "}${(field === undefined ? shown : ` ${field.texts.join(" ")} `).replace(/\s+/gu, " ")}`;
-      const start = together.text.length;
-      together.text += together.text === "" || together.text.endsWith(" ") ? read.trimStart() : read;
-      together.block = block;
-      together.parts.push({ index, start, end: together.text.length });
-    }
-    return [...texts.values()];
-  });
-
 export const joinedTexts = (drawn: Drawn, parts: ReadonlyArray<Part>, pause: Pause): Effect.Effect<ReadonlyArray<Joined>> =>
   Effect.map(
     Effect.all([splitWords(drawn, parts, ({ shown }) => shown, pause), splitWords(drawn, parts, ({ laid, shown, written }) => (drawn.name(laid.node) === "::first-letter" ? "" : written || shown), pause)]),

@@ -14,18 +14,11 @@ const unavailable = new NoPicture({ reason: "comparison" });
 
 const tooLong = new NoPicture({ reason: "size" });
 
-export const mostCompared = 65_536;
+const mostCompared = 65_536;
 
 const invisible = /[\s\p{Default_Ignorable_Code_Point}]+/gu;
 
-export const withoutSpaces = (text: string) => text.replace(invisible, "");
-
-export const changedIn = (name: string, copy: string): readonly [start: number, end: number] => {
-  let [start, after] = [0, 0];
-  while (start < name.length && name[start] === copy[start]) start += 1;
-  while (after < Math.min(name.length, copy.length) - start && name.at(-1 - after) === copy.at(-1 - after)) after += 1;
-  return [start, name.length - after];
-};
+const withoutSpaces = (text: string) => text.replace(invisible, "");
 
 export const makeMatching = ({ comparison, page }: Compared, pause: Pause) =>
   Effect.gen(function* () {
@@ -65,7 +58,6 @@ export const makeMatching = ({ comparison, page }: Compared, pause: Pause) =>
         return copy;
       });
     return {
-      copyOf,
       isMatch: (text: string) => {
         const read = text.replace(/\s+/gu, " ").trim();
         return Effect.map(copyOf(read), (copy) => copy !== read);
