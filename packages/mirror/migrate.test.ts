@@ -142,7 +142,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
               return yield* seen(sql);
             }),
           );
-          const later = yield* Effect.scoped(Effect.flatMap(opening("retained", mirrorMigrations), seen));
+          const later = yield* Effect.scoped(Effect.flatMap(opening("retained", before(mirrorMigrations, "0010_bridge_intake")), seen));
           const { mirror, sql } = yield* mirrorAt(file, "retained");
           const cleared = yield* sql`SELECT id, cleared_at AS clearedAt, source_at AS sourceAt FROM entity ORDER BY id`;
           yield* mirror.put(rowOf("gone", "back", { readAt: 40, revision: 40 }));
