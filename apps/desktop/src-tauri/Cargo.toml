@@ -53,7 +53,7 @@ png = "=0.18.1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["std", "Data_Xml_Dom", "UI_Notifications", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 aws-lc-rs.workspace = true
@@ -64,7 +64,8 @@ tempfile.workspace = true
 objc2-core-graphics = { workspace = true, features = ["std", "CGEvent", "CGEventTypes"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows = { workspace = true, features = ["std", "Win32_Foundation", "Win32_Security", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility"] }
+webview2-com.workspace = true
+windows = { workspace = true, features = ["std", "Win32_Foundation", "Win32_Security", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 png = "=0.18.1"
