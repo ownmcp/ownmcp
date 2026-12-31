@@ -1,4 +1,4 @@
-import type { Registration, Setup } from "@ownmcp.dev/actions/clients";
+import { localClients, type Registration, type Setup } from "@ownmcp.dev/actions/clients";
 import { clientList } from "@ownmcp.dev/actions/registry";
 import { defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { DateTime, Effect, Schema } from "effect";
@@ -78,6 +78,13 @@ export const SetupBadge = <Msg>(h: Html.H<Msg>) => Badge(h, { variant: "outline"
 const isProgram = (id: string): id is LocalClientId => shownPrograms.some((program) => program.id === id);
 
 export const clientOf = (profile: ListedProfile, setup: ReadonlyArray<Registered>): LocalClientId | null => localClientOf(heldBy(profile, setup)[0]?.client ?? "") ?? [...(profile.programs ?? []), profile.id].find(isProgram) ?? null;
+
+export const wayBack = (profile: ListedProfile, client: LocalClientId | null) => {
+  if (profile.connectionEndedAt === undefined) return null;
+  if (profile.id === defaultProfile) return "If OwnMCP is missing in this assistant, quit the assistant and open it again.";
+  const name = nameOf(profile);
+  return localClients.find(({ id }) => id === client)?.back ?? `If OwnMCP is missing in ${name}, quit ${name} and open it again.`;
+};
 
 export const readAssistants = Effect.scoped(
   Effect.flatMap(engine, (client) => Effect.flatMap(client["client list"]({ profilesOnly: true }), ({ profiles }) => Effect.map(client["client setup"]({}), ({ clients }) => ({ profiles, setup: clients })))),
