@@ -7,12 +7,12 @@ import type { SqlClient, SqlError } from "effect/sql";
 import { AccountSource, Recipes } from "../accounts.ts";
 import { PlatformTools } from "../admission.ts";
 import { Mirror, type OwnInstallation, storeLockedBy } from "../daemon.ts";
-import { AuthorityGate } from "../gate.ts";
+import { AuthorityGate, type Side } from "../gate.ts";
 import { GrantAuthority } from "../grant-generation.ts";
 import { Offered, recipeOf } from "../offered.ts";
 import { DeviceStores } from "../platform.ts";
 import { type OpenKinds, openKinds, sees } from "../policy.ts";
-import { type ActionCaller, stdio, tailscale } from "../profiles.ts";
+import { type ActionCaller, type Assistant, stdio, tailscale } from "../profiles.ts";
 import type { Feed, Rank } from "./delivered.ts";
 import { pageOf } from "./page.ts";
 import { makePositions, type Opened, type Place, type Positions, type Reader } from "./position.ts";
@@ -177,6 +177,10 @@ const ownerGrant = 0;
 
 const resourcesOf = (enrolled: ReadonlyArray<{ readonly account: string; readonly integration: string }>) => enrolled.map(({ account, integration }): Resource => ({ kind: "account", account, integration }));
 
+const plain: Side = (work) => work;
+
+const assistantOf = (caller: Assistant) => (caller._tag === "Profile" ? stdio(caller.profile) : tailscale(caller));
+
 export const makeFeeds = Effect.fnUntraced(function* (ownInstallation: OwnInstallation) {
   const gate = yield* AuthorityGate;
   const authority = yield* GrantAuthority;
@@ -190,7 +194,7 @@ export const makeFeeds = Effect.fnUntraced(function* (ownInstallation: OwnInstal
   const rightsOf = (caller: ActionCaller) =>
     Effect.gen(function* () {
       if (caller._tag === "Owner") return { reader: { surface: "cli", principal: { entry: "owner" } }, grant: ownerGrant, over: (held: Held): Authorities => ({ ...held, principal: owner }) } as const;
-      const principal = caller._tag === "Profile" ? stdio(caller.profile) : tailscale(caller);
+      const principal = assistantOf(caller);
       const { grant, generation } = yield* authority.current(principal);
       const acting = principalOf(principal);
       if (generation === undefined || Result.isFailure(acting)) return yield* refuse(grantDenied);
@@ -213,9 +217,11 @@ export const makeFeeds = Effect.fnUntraced(function* (ownInstallation: OwnInstal
       return { ...openKinds(current, account, recipe), reader: { ...reader, integration, account }, installation, grant };
     });
 
+  const heldFor = (caller: ActionCaller): Side => (caller._tag === "Owner" ? plain : gate.holding(assistantOf(caller)));
+
   const answered = <A>(caller: ActionCaller, account: string, work: Work<A>): Effect.Effect<A, CatalogError> =>
     Effect.flatMap(Effect.result(resume), (reopened) =>
-      gate.holding(
+      heldFor(caller)(
         Effect.gen(function* () {
           yield* checkedFor(caller, account);
           const state = yield* mirror.current;
