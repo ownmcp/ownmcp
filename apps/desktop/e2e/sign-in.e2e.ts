@@ -1228,7 +1228,7 @@ test.describe("Add account", () => {
   test("opens the dialog of the only site at once, and leaves out a site that needs no sign-in", async ({ page }) => {
     const { first, dialog } = await open(page, [], { ...oneSite, weather: { label: "Weather", logo: sites.linkedin.logo, actions: [], auth: "anonymous" } });
     await expect(page.getByText("Add your first account", { exact: true })).toBeVisible();
-    await expect(page.getByText("Sign in to LinkedIn once to connect your account. Your AI assistant can then read and reply for you.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Sign in to LinkedIn once to connect your account. Your AI assistant can then read it for you.", { exact: true })).toBeVisible();
     await first.click();
     await expect(dialog).toHaveAccessibleName("Connect LinkedIn");
   });
