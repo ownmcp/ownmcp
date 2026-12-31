@@ -690,12 +690,44 @@ describe("a second id of a message means two chats", () => {
     expect(desk.gaps()).toEqual([inChat("garden")]);
   });
 
-  test("two rows that differ in a reaction alone leave a gap once the alias arrives", () => {
-    const desk = startDesk();
-    desk.live(...before, said("new", "First"), reacted("new", "bo", "👍"));
-    desk.alias(...alias);
-    expect(desk.gaps()).toEqual([inChat("garden")]);
+  test("two rows that differ in a reaction or a file alone leave a gap once the alias arrives", () => {
+    for (const other of [[said("new", "First"), reacted("new", "bo", "👍")], [said("new", "First", { files: ["f1"] })]]) {
+      const desk = startDesk();
+      desk.live(...before, ...other);
+      desk.alias(...alias);
+      expect(desk.gaps()).toEqual([inChat("garden")]);
+    }
   });
+
+  test("a page that is read again leaves no gap, and brings the newer text behind it", () => {
+    const desk = startDesk();
+    desk.alias(...alias);
+    desk.live(...before, said("new", "Edited"), said("m9", "Ninth"));
+    expect(desk.gaps()).toEqual([inChat("garden")]);
+    for (const words of ["Ninth", "Newest"]) {
+      desk.asks("q");
+      expect(desk.answers("q", text("new", "Edited"), text("m9", words))).toEqual({ isInDoubt: false, rows: ["new", "m9"] });
+    }
+    expect({ messages: desk.messages(), gaps: desk.gaps() }).toEqual({ messages: [...messages, "new in garden: Edited", "m9 in garden: Newest"], gaps: [inChat("garden")] });
+  });
+
+  for (const [name, saved, change] of [
+    ["a late key", concealed("new", "withheld"), said("new", "Edited", { chat: "garden-hidden" })],
+    ["a text that can be seen once", said("new", "First"), concealed("new", "view_once", { chat: "garden-hidden" })],
+  ] as const) {
+    test(`${name} under the second id of the chat leaves a gap with the alias first and last`, () => {
+      for (const isFirst of [true, false]) {
+        const desk = startDesk();
+        desk.alias("thread", "garden", "garden-hidden");
+        if (isFirst) desk.alias(...alias);
+        desk.live(...before, saved);
+        expect(desk.gaps()).toEqual([]);
+        desk.live(change);
+        if (!isFirst) desk.alias(...alias);
+        expect(desk.gaps()).toHaveLength(1);
+      }
+    });
+  }
 
   test("a late alias leaves no gap for a message without a key, or for the edit of another member", () => {
     for (const change of [concealed("new", "withheld"), edited("new", "Edited", { by: "bo" })]) {
