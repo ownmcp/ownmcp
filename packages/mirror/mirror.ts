@@ -2,7 +2,8 @@ import { Clock, Effect, Schema } from "effect";
 import { SqlClient, SqlError } from "effect/sql";
 import { type Batch, type Committed, type Hidden, makeCommit, makeNumbers, type Shown } from "./changelog.ts";
 import type { Migrations } from "./store.ts";
-import { type AtCommitPoint, type Generation, index, makeGenerations, type RebuildGrowth, slotSchema, slots, unindexed } from "./generation.ts";
+import { type AtCommitPoint, type Generation, makeGenerations, type RebuildGrowth, slotSchema, unindexed } from "./generation.ts";
+import { index, slots } from "./slot.ts";
 import type { StorageFull } from "./storage-authority.ts";
 import { Unicode } from "./unicode.ts";
 

@@ -22,6 +22,7 @@
     "./mirror": "./mirror.ts",
     "./rotation": "./rotation.ts",
     "./search": "./search.ts",
+    "./slot": "./slot.ts",
     "./snapshot": "./snapshot.ts",
     "./storage": "./storage.ts",
     "./storage-authority": "./storage-authority.ts",
