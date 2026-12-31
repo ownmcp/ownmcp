@@ -1,18 +1,12 @@
 import { createHash } from "node:crypto";
 import { Clock, Effect, Exit, Fiber, Schema } from "effect";
 import { SqlClient, type SqlError } from "effect/sql";
+import { dirty, index, type Slot, slots, text } from "./slot.ts";
 import type { BoundReached, Growth } from "./storage-authority.ts";
 import { pragmaNumber } from "./store.ts";
 import type { UnicodeService } from "./unicode.ts";
 
-export const slots = ["a", "b"] as const;
-export type Slot = (typeof slots)[number];
-
 export const batchRows = 500;
-
-export const text = (slot: Slot) => `search_text_${slot}`;
-export const index = (slot: Slot) => `search_${slot}`;
-export const dirty = (slot: Slot) => `search_dirty_${slot}`;
 
 export const triggers = (slot: Slot) => [
   `CREATE TRIGGER ${text(slot)}_insert AFTER INSERT ON ${text(slot)} BEGIN INSERT INTO ${index(slot)} (rowid, text) VALUES (new.entry, new.text); END`,
