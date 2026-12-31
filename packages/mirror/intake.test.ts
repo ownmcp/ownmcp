@@ -422,11 +422,12 @@ describe("a large store", () => {
               ),
             ),
           );
-          return { asked: intakePlans.length, whole: intakePlans.filter((detail) => /^SCAN (?!n\b|json_each\b|CONSTANT ROW)/u.test(detail)), today: today.filter((detail) => /^(?:SCAN|SEARCH) (?:e|entity|search_a)\b|TEMP B-TREE/u.test(detail)) };
+          return { byAuthor: intakePlans.filter((detail) => detail.includes("INDEX entity_author")).length, asked: intakePlans.length, whole: intakePlans.filter((detail) => /^SCAN (?!n\b|json_each\b|CONSTANT ROW)/u.test(detail)), today: today.filter((detail) => /^(?:SCAN|SEARCH) (?:e|entity|search_a)\b|TEMP B-TREE/u.test(detail)) };
         }),
       watched,
     );
     expect(found.asked).toBeGreaterThan(20);
+    expect(found.byAuthor).toBeGreaterThan(0);
     expect(found.whole).toEqual([]);
     expect(found.today).toEqual([
       expect.stringMatching(/^SCAN search_a VIRTUAL TABLE/u),
