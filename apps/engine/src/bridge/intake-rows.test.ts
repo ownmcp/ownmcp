@@ -714,6 +714,7 @@ describe("a second id of a message means two chats", () => {
   for (const [name, saved, change] of [
     ["a late key", concealed("new", "withheld"), said("new", "Edited", { chat: "garden-hidden" })],
     ["a text that can be seen once", said("new", "First"), concealed("new", "view_once", { chat: "garden-hidden" })],
+    ["the news that an unread text can be seen once", concealed("new", "withheld"), concealed("new", "view_once", { chat: "garden-hidden" })],
   ] as const) {
     test(`${name} under the second id of the chat leaves a gap with the alias first and last`, () => {
       for (const isFirst of [true, false]) {
