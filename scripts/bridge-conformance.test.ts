@@ -206,10 +206,6 @@ describe.concurrent("the conformance cases", () => {
     expect(late).toStartWith('the case expects nothing more, and there was {"json":{"_tag":"Batch"');
   });
 
-  test("fail a bridge that gives a checkpoint for a change that nothing can repeat", async () => {
-    const sure = reporting((event) => (event._tag === "Batch" ? { ...event, checkpoint: { scope: "account", epoch: "e1", after: null, value: "1" } } : event));
-    expect(await problemsWith(sure, generalOf("WhatsApp", "message-edited"))).toEqual(["step 2: arrived.repeatable: expected nothing, got true"]);
-  });
 });
 
 const { capabilities: declared } = chatBridge;

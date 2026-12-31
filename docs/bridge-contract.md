@@ -135,6 +135,7 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - `Submitted` says that the provider took the write. Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient. With `upTo` the state holds for all earlier messages of the thread too.
 - A write ends with its connection. One that has not left answers `Rejected` with `Transport` and `retry: "retry"`, and one that may have left answers `Unknown`.
 - A bridge links a message to a write by an id, never by equal text, author or time.
+- The message of a write may also arrive as `MessageCreated`, with the id that `PostLinked` names, before or after it. The engine keeps one message per id.
 
 ### Look up a post
 

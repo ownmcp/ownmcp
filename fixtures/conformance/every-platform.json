@@ -72,6 +72,7 @@
       "starts": "linked",
       "changeKinds": [],
       "needs": { "has": ["renewal"] },
+      "allows": ["disconnected", "signed_out"],
       "steps": [
         { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "kept" } },
         { "service": { "_tag": "TokenEnds", "next": "token-3", "answer": "given" } },

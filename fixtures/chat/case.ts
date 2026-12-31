@@ -61,6 +61,7 @@ export const BridgeCase = Schema.Struct({
   starts: Schema.Literals(["signed out", "linked", "locked"]),
   changeKinds: Schema.UniqueArray(ChangeKind),
   needs: Schema.optionalKey(Needs),
+  allows: Schema.optionalKey(Schema.NonEmptyArray(Schema.Literals(["disconnected", "signed_out"]))),
   steps: Schema.NonEmptyArray(CaseStep),
 }).annotate({ identifier: "BridgeCase" });
 
