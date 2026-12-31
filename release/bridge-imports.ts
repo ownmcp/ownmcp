@@ -7,7 +7,7 @@ import { Schema } from "effect";
 import ts from "typescript";
 import { replacedByBun } from "../apps/engine/src/bridge/replaced.ts";
 
-export const knownKinds = ["import() of a computed name", "require() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "node:child_process", "node:cluster", "bun:ffi", "dlopen", "loadExtension", "execve", "Bun", "BUN_BE_BUN", "BUN_OPTIONS", "a syntax error"] as const;
+export const knownKinds = ["import() of a computed name", "require() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "node:child_process", "node:cluster", "bun:ffi", "dlopen", "loadExtension", "setCustomSQLite", "execve", "Bun", "BUN_BE_BUN", "BUN_OPTIONS", "a syntax error"] as const;
 type KnownKind = (typeof knownKinds)[number];
 
 export const KnownPlace = Schema.Struct({ file: Schema.NonEmptyString, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), kind: Schema.Literals(knownKinds), places: Schema.Int.check(Schema.isGreaterThan(0)) });
@@ -28,7 +28,23 @@ const octalsOfCommonJs = [1121, 1487, 1488, 1489];
 const syntaxErrors = (file: string, text: string) =>
   (ts.transpileModule(text, { fileName: file, reportDiagnostics: true, compilerOptions: { allowJs: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.Preserve } }).diagnostics ?? []).filter(({ code }) => !octalsOfCommonJs.includes(code));
 
-const isAssigned = ({ parent }: ts.Node) => ts.isBinaryExpression(parent.parent) && parent.parent.left === parent && parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+const isTarget = (node: ts.Node): boolean => {
+  const { parent } = node;
+  if (ts.isBinaryExpression(parent)) return parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+  if (ts.isForOfStatement(parent)) return parent.initializer === node;
+  if (ts.isPropertyAssignment(parent)) return parent.initializer === node && isTarget(parent.parent);
+  return (ts.isArrayLiteralExpression(parent) || ts.isSpreadElement(parent)) && isTarget(parent);
+};
+
+const isAssigned = ({ parent }: ts.Node) => isTarget(parent);
+
+const isTaken = (node: ts.Node): boolean => {
+  const { parent } = node;
+  if (ts.isComputedPropertyName(parent)) return isTaken(parent);
+  if (ts.isBindingElement(parent)) return (parent.propertyName ?? parent.name) === node && ts.isObjectBindingPattern(parent.parent);
+  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) return (parent.propertyName ?? parent.name) === node;
+  return (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) && parent.name === node && isAssigned(parent);
+};
 
 const isKey = (node: ts.Identifier) => ((ts.isPropertyAssignment(node.parent) && !isAssigned(node.parent)) || ts.isMethodDeclaration(node.parent) || ts.isPropertyDeclaration(node.parent)) && node.parent.name === node;
 
@@ -40,17 +56,20 @@ const memberOf = (node: ts.Node): string | undefined => {
   return ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
 };
 
+const takenBy = (node: ts.Node) => ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && isTaken(node) ? node.text : undefined);
+
 const nameIn = (node: ts.Node): string | undefined => {
-  if (!ts.isIdentifier(node)) return ts.isElementAccessExpression(node) ? memberOf(node) : undefined;
+  if (!ts.isIdentifier(node)) return ts.isElementAccessExpression(node) ? memberOf(node) : takenBy(node);
   return isKey(node) || (node.text === "Function" && isTypeCheck(node)) ? undefined : node.text;
 };
 
 const dangerous = ["Worker", "eval", "Function", "_compile", "dlopen", "execve"] as const;
 const modules = ["node:vm", "node:child_process", "node:cluster", "bun:ffi"] as const;
+const extensions = ["loadExtension", "setCustomSQLite"] as const;
 const variables = ["BUN_BE_BUN", "BUN_OPTIONS"] as const;
 const escaping = ["spawn", "spawnSync", "$", "cron", "openInEditor", "WebView", "ModuleGraph", "plugin"];
 
-const isBun = (node: ts.Node) => (ts.isIdentifier(node) ? node.text === "Bun" && !isKey(node) : memberOf(node) === "Bun");
+const isBun = (node: ts.Node) => (ts.isIdentifier(node) ? node.text === "Bun" && !isKey(node) : (memberOf(node) ?? takenBy(node)) === "Bun");
 
 const readsTruth = (node: ts.Node): boolean => {
   const { parent } = node;
@@ -110,11 +129,14 @@ const dangerOfText = (node: ts.StringLiteralLike): KnownKind | undefined => {
 };
 
 const dangerIn = (node: ts.Node): KnownKind | undefined => {
-  if (ts.isStringLiteralLike(node)) return dangerOfText(node);
+  const ofText = ts.isStringLiteralLike(node) ? dangerOfText(node) : undefined;
+  if (ofText !== undefined) return ofText;
   const ofBun = dangerOfBun(node);
   if (ofBun !== undefined) return ofBun;
   if (hidesItsName(node)) return "require() of a computed name";
-  if (memberOf(node) === "loadExtension") return "loadExtension";
+  const ofDatabase = memberOf(node) ?? takenBy(node);
+  const extension = extensions.find((word) => word === ofDatabase);
+  if (extension !== undefined) return extension;
   if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && memberOf(node.expression) === "constructor") return "Function";
   const name = nameIn(node);
   return dangerous.find((word) => word === name);
