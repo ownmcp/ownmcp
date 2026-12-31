@@ -27,6 +27,8 @@ export const idsOf = (set: Migrations) =>
 
 export const before = <Known extends Migrations>(set: Known, name: keyof Known & string) => chosen(set, (id) => id < idOf(name));
 
+export const through = <Known extends Migrations>(set: Known, name: keyof Known & string) => chosen(set, (id) => id <= idOf(name));
+
 export const after = <Known extends Migrations>(set: Known, name: keyof Known & string) => chosen(set, (id) => id > idOf(name));
 
 export const alreadyApplied = (set: Migrations): Migrations => Object.fromEntries(Object.keys(set).map((name) => [name, Effect.void]));

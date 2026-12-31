@@ -12,7 +12,7 @@ import { digestOf } from "./snapshot.ts";
 import { volumeGrowth } from "./storage-authority.ts";
 import { type Migrations, migrationsTable, open, opened } from "./store.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, type Provided, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
-import { baseSet, before, chainSet, directSet, foldedHits, history, idsOf, nextSet } from "./test/migration-sets.ts";
+import { baseSet, before, chainSet, directSet, foldedHits, history, idsOf, nextSet, through } from "./test/migration-sets.ts";
 import { batch, event, newsOf } from "./test/changelog-support.ts";
 import { columnsWith, logOf, mirrorAt, observation as rowOf, runMirror } from "./test/mirror-support.ts";
 import { fillingGrowth, fixedGrowth, keyOf, limitedVolumes, onVolume, scratch } from "./test/support.ts";
@@ -142,7 +142,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
               return yield* seen(sql);
             }),
           );
-          const later = yield* Effect.scoped(Effect.flatMap(opening("retained", mirrorMigrations), seen));
+          const later = yield* Effect.scoped(Effect.flatMap(opening("retained", through(mirrorMigrations, "0009_change_times")), seen));
           const { mirror, sql } = yield* mirrorAt(file, "retained");
           const cleared = yield* sql`SELECT id, cleared_at AS clearedAt, source_at AS sourceAt FROM entity ORDER BY id`;
           yield* mirror.put(rowOf("gone", "back", { readAt: 40, revision: 40 }));
