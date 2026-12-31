@@ -538,7 +538,7 @@ export const App = Html.component({
                       Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-3.5 shrink-0" }),
                     )
                   : null,
-                h.h1.ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parent !== null ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(model.route._tag === "Registration" ? h.bdi.children(title) : title),
+                h.h1.key("heading").ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parent !== null ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(model.route._tag === "Registration" ? h.bdi.children(title) : title),
                 model.offers.length > 0
                   ? h.div.attr("data-part", "more").class("ml-auto shrink-0").children(
                       AccountPageMenu(h, {
