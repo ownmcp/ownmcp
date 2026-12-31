@@ -214,7 +214,7 @@ fn a_start_that_the_running_app_does_not_answer_shows_one_message_box_and_a_back
     std::thread::sleep(Duration::from_secs(2));
     let mut running = Apps::arguments();
     running.sort();
-    assert_eq!(running, ["--background", "--tell-no-answer"]);
+    assert_eq!(running, ["--background", "--tell"]);
     assert_eq!(powershell("@(Get-Process ownmcp-engine -ErrorAction SilentlyContinue).Count"), "1");
 
     assert_ne!(unsafe { PostMessageW(message_box(), WM_CLOSE, 0, 0) }, 0, "the message box cannot be closed");
@@ -317,7 +317,7 @@ fn a_start_beside_an_app_that_never_ends_tells_a_person_and_stays_silent_in_the_
 
     assert_eq!(code(&["ownmcp://settings"]), Some(4));
     wait_until("the message box", || !message_box().is_null());
-    assert_eq!(Apps::arguments(), ["--tell-no-answer"]);
+    assert_eq!(Apps::arguments(), ["--tell"]);
     drop(held);
     drop(apps);
 }
@@ -451,7 +451,7 @@ fn a_browser_that_never_answers_stops_the_start_after_one_new_try_and_the_next_s
     assert_eq!(code(&["ownmcp://settings"]), Some(0));
     wait_until("the message box", || !message_box().is_null());
     std::thread::sleep(limit * 2);
-    assert_eq!((engines(), Apps::arguments()), ("0".to_owned(), vec!["--tell-no-answer".to_owned()]));
+    assert_eq!((engines(), Apps::arguments()), ("0".to_owned(), vec!["--tell".to_owned()]));
     assert_eq!(powershell(&format!("@(Get-Process -Id {old} -ErrorAction SilentlyContinue).Count")), "1");
 
     drop(browser);
@@ -459,6 +459,42 @@ fn a_browser_that_never_answers_stops_the_start_after_one_new_try_and_the_next_s
     wait_for_the_engine_of(&mut next);
     next.kill().expect("the next app ends");
     next.wait().expect("the next app can be awaited");
+    drop(apps);
+}
+
+#[test]
+fn a_click_beside_the_message_of_a_failed_start_opens_the_only_app() {
+    let _one = one_app();
+    let apps = Apps;
+    let without_a_browser = tempfile::tempdir().expect("a folder");
+    let failed = Command::new(SHELL)
+        .env("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", without_a_browser.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .expect("the app starts");
+    assert_eq!(failed.code(), Some(0), "the start without a browser made no new try");
+    wait_until("the message box", || !message_box().is_null());
+
+    let told = powershell(&format!(
+        "Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; [Windows.Automation.AutomationElement]::FromHandle([IntPtr]{}).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object {{ $_.Current.Name }}",
+        message_box() as usize
+    ));
+    assert!(
+        told.contains("open OwnMCP again") && !told.contains("does not respond"),
+        "the message box says {told:?}"
+    );
+
+    let mut clicked = start(&["ownmcp://settings"]);
+    wait_for_the_engine_of(&mut clicked);
+    assert_eq!(start(&["ownmcp://settings"]).wait().expect("the start can be awaited").code(), Some(0));
+    let mut running = Apps::arguments();
+    running.sort();
+    assert_eq!(
+        (running, engines()),
+        (vec!["--tell".to_owned(), "ownmcp://settings".to_owned()], "1".to_owned())
+    );
+    assert!(!message_box().is_null(), "the message box closed by itself");
     drop(apps);
 }
 
