@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import linux from "../../apps/desktop/src-tauri/tauri.linux.conf.json";
 import { expectedControl, expectedDepends, expectedFiles, floor, gstPlugin, highestGlibc, imageProblems, type Inventory, inventoryProblems, parseOsRelease } from "./deb.ts";
 
 const versionReferences = `
@@ -23,6 +24,10 @@ const sound: Inventory = {
 describe("the DEB inventory", () => {
   test("accepts the package the release lays out", () => {
     expect(inventoryProblems(sound)).toEqual([]);
+  });
+
+  test("has the desktop file under the product name, which a notification names", () => {
+    expect(expectedFiles.filter((file) => file.endsWith(".desktop")).map(String)).toEqual([`usr/share/applications/${linux.productName}.desktop`]);
   });
 
   test("names a missing repair.txt, a plugin with other bytes, an extra dependency and a binary above the glibc floor", () => {

@@ -106,7 +106,7 @@ impl Service {
 
     fn show(&self, notice: Notice) -> zbus::Result<()> {
         let text = if self.reads_markup { escaped(&notice.text) } else { notice.text.clone() };
-        let hints = HashMap::<&str, Value>::new();
+        let hints = HashMap::from([("desktop-entry", Value::from("ownmcp"))]);
         let words = (
             "OwnMCP",
             0_u32,
