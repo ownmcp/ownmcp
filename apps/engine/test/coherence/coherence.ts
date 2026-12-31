@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import path from "node:path";
 import { Refused } from "@ownmcp.dev/browser/errors";
 import { Effect, Schema } from "effect";
+import { programless } from "../../src/lease.ts";
 import { type Browser, compare, differing, leaksIn, redactRows, type Row, type Rule, type Signal, store } from "./compare.ts";
 import { asListed, deviations, knownInReadTab, type Known, notShown } from "./known.ts";
 import { startSite, startWire, type Site, type WireServer } from "./servers.ts";
@@ -186,8 +187,11 @@ const movedMouse: Fault = { whileCounting: (chrome, sessionId) => chrome.call("I
 
 const Described = Schema.Struct({ targetInfo: Schema.Record(Schema.String, Schema.Json) });
 
+const loggedByShell = `void fetch(${JSON.stringify(programless)}).catch(() => {})`;
+
 const shellAsHiddenTarget: Fault["call"] = (chrome) => (method, params, sessionId, within) => {
   if (process.platform === "darwin" && method === "Target.setDiscoverTargets") return Effect.succeed({});
+  if (method === "Runtime.evaluate" && String(Reflect.get(params ?? {}, "expression")).includes(programless)) return chrome.call(method, { expression: loggedByShell }, sessionId, within);
   const answer = chrome.call(method, params, sessionId, within);
   if (process.platform !== "darwin" || method !== "Target.getTargetInfo") return answer;
   return Effect.map(answer, (reply) => ({ targetInfo: { ...Schema.decodeUnknownSync(Described)(reply).targetInfo, type: "other" } }));

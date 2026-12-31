@@ -19,6 +19,8 @@ const counted = (candidates: ReadonlyArray<Candidate>) => {
   return { chromes, begun: () => begun };
 };
 
+const now = process.platform === "darwin" ? "$(date +%s)000" : "$(date +%s%3N)";
+
 const wrapper = (directory: string, chrome: string) => `#!/bin/sh
 left=$(cat "${directory}/silent")
 silent=false
@@ -37,7 +39,7 @@ for pid in $(cat "${directory}/pids"); do
   if kill -0 "$pid" 2>/dev/null; then beside=$((beside + 1)); fi
 done
 echo $$ >> "${directory}/pids"
-echo "{\\"pid\\":$$,\\"at\\":$(date +%s%3N),\\"silent\\":$silent,\\"beside\\":$beside}" >> "${directory}/launches"
+echo "{\\"pid\\":$$,\\"at\\":${now},\\"silent\\":$silent,\\"beside\\":$beside}" >> "${directory}/launches"
 if [ $silent = true ]; then
   mkfifo "${directory}/unread-$$"
   exec 9<&3 3<>"${directory}/unread-$$"
@@ -60,7 +62,8 @@ const wrapped = (directory: string): SilentChrome => {
   hold(0);
   writeFileSync(launches, "");
   writeFileSync(path.join(directory, "pids"), "");
-  writeFileSync(executable, wrapper(directory, "/opt/google/chrome/chrome"));
+  const [chrome] = candidatesFor(process.platform);
+  writeFileSync(executable, wrapper(directory, process.platform === "darwin" && chrome !== undefined ? chrome.executable : "/opt/google/chrome/chrome"));
   chmodSync(executable, 0o755);
   return {
     ...counted([{ executable, channel: "stable", version: () => "999.0.0.0" }]),
