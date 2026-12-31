@@ -266,7 +266,7 @@ describe("a changing action", () => {
 
   test.each([
     ["answers nothing at the end", () => Effect.never, ["delivered", "sent", "lost"], 1],
-    ["answers nothing and ends", (page) => Effect.andThen(page.publish([{ method: "Target.detachedFromTarget", params: { sessionId: "w" }, sessionId: tab.session }]), Effect.never), ["delivered", "sent", "lost"], 1],
+    ["answers nothing and ends", (page) => Effect.andThen(page.publish([{ method: "Target.detachedFromTarget", params: { sessionId: "w" }, sessionId: tab.session }]), Effect.never), ["delivered", "sent", "complete"], 0],
     ["refuses the last question and stays", () => Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Cannot find default execution context" })), ["delivered", "sent", "lost"], 1],
     ["is gone for Chrome at the end", () => Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Session with given id not found." })), ["delivered", "sent", "lost"], 1],
     ["loses its connection to Chrome at the end", () => Effect.fail(new PipeEnded({ detail: "end of input" })), ["delivered", "sent", "lost"], 1],
@@ -275,7 +275,7 @@ describe("a changing action", () => {
       at({}, ({ act, session: own, browser }) =>
         Effect.gen(function* () {
           browser.during.before = (method, _index, _params, sessionId) => (method === "Runtime.evaluate" && sessionId === "w" ? last(browser) : Effect.void);
-          browser.during.onSend = browser.publish([joining("w", "worker")]);
+          browser.during.onSend = browser.publish([joining("w", "worker", "w", tab.session, true)]);
           const clicked = yield* act(changing.click(own));
           return { receipt: brief(clicked), unheard: clicked.capture.holds?.unheard };
         }),
@@ -1297,7 +1297,7 @@ describe("the binding of an action", () => {
   });
 });
 
-const joining = (sessionId: string, type: string, targetId = sessionId, within: string = tab.session): Event => ({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { type, targetId, url: "" } }, sessionId: within });
+const joining = (sessionId: string, type: string, targetId = sessionId, within: string = tab.session, waitingForDebugger = false): Event => ({ method: "Target.attachedToTarget", params: { sessionId, waitingForDebugger, targetInfo: { type, targetId, url: "" } }, sessionId: within });
 
 const answeredWith = (status: number, headers: object, url = `${fixture}/api`): Event => event("Network.responseReceived", { requestId: "r", response: { status, headers, url } });
 

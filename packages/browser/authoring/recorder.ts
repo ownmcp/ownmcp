@@ -13,6 +13,7 @@ import { markerOf, type Marks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { bareOf, batchesIn, type Observation, observing } from "./observation.ts";
 import { type Document, makeProofs } from "./proofs.ts";
+import { framesIn, unreported } from "./reported.ts";
 import { makeRoom } from "./room.ts";
 import { makeScope } from "./scope.ts";
 import { type Earlier, makeTabs } from "./tabs.ts";
@@ -131,7 +132,11 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const answers = (of: string) => atMost(of, generation.call("Runtime.evaluate", { expression: "0" }, of));
     const opens = (of: string) => generation.call("Page.enable", {}, of);
     const documentOf = (of: string): Effect.Effect<Document | undefined, BrowserFailure | Schema.SchemaError> =>
-      proofs.hasDocument(of) ? Effect.map(Effect.flatMap(generation.call("Page.getFrameTree", {}, of), Tree), ({ frameTree }) => ({ loader: frameTree.frame.loaderId, url: frameTree.frame.url ?? "" })) : Effect.succeed(undefined);
+      proofs.hasDocument(of) ? Effect.map(Effect.flatMap(generation.call("Page.getFrameTree", {}, of), Tree), ({ frameTree }) => {
+          for (const id of framesIn(frameTree)) frames.add(id);
+          return { loader: frameTree.frame.loaderId, url: frameTree.frame.url ?? "" };
+        }) : Effect.succeed(undefined);
+    const [frames, reported] = [new Set([frame.id]), new Map<string, string>()];
     let skipped = 0;
     const counted = (event: Event) => {
       if (event.skipped === true && scope.hears(event)) skipped += 1;
@@ -139,7 +144,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const heard = (of: string) =>
       Effect.map(Effect.all([watched(of), joined(of), proofs.hasDocument(of) ? opens(of) : Effect.void, documentOf(of), goesOn(of)], { concurrency: 5, mode: "result" }), ([network, others, pages, document]) => {
         if ([network, others, pages].every(Result.isSuccess) && Result.isSuccess(document)) proofs.answers(of, document.success);
-        else proofs.leaves(of);
+        else proofs.fails(of);
       });
 
     const work = yield* FiberSet.make();
@@ -178,7 +183,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         proofs.joins(sessionId, { frame: isTab ? targetId : undefined, isApart: true });
         scope.follow(sessionId);
         yield* heard(sessionId);
-      }).pipe(Effect.catch(() => Effect.sync(() => proofs.leaves(targetId))));
+      }).pipe(Effect.catch(() => Effect.sync(() => proofs.fails(targetId))));
 
     const seen = (event: Event) =>
       Effect.gen(function* () {
@@ -186,10 +191,11 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         const other = scope.see(event);
         proofs.see(event);
         if (other !== undefined) paused.add(other.session);
+        if (other?.target !== undefined) reported.set(other.session, other.target);
         if (other?.asks === false) yield* FiberSet.run(work, goesOn(other.session));
         else if (other !== undefined) {
           listening.add(other.session);
-          proofs.joins(other.session, other);
+          proofs.joins(other.session, { ...other, parent: event.sessionId });
           yield* FiberSet.run(work, Effect.ignore(whileThere(other.session, heard(other.session))));
         }
         tabs.see(event);
@@ -222,7 +228,8 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         tabs.see(event);
         yield* leftBy(event);
         if (other === undefined) return;
-        if (other.asks && !answered.has(event.sessionId ?? "")) proofs.joins(other.session, {});
+        if (other.target !== undefined) reported.set(other.session, other.target);
+        if (other.asks && !answered.has(event.sessionId ?? "")) proofs.joins(other.session, { parent: event.sessionId });
         paused.add(other.session);
         yield* FiberSet.run(work, goesOn(other.session));
       });
@@ -239,7 +246,9 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       yield* FiberSet.clear(work);
       yield* meanwhile(lastEvents, Effect.forEach([...listening], lastWord, { concurrency: "unbounded", discard: true }));
       yield* lastEvents;
-      missing = proofs.missing();
+      const listed = yield* Effect.option(inTime("", generation.call("Target.getTargets", { filter: [{ type: "iframe" }, { type: "worker" }] })));
+      yield* lastEvents;
+      missing = proofs.missing() + (Option.isSome(listed) ? unreported(listed.value, frames, reported) : 1);
       yield* Effect.forEach([...paused], (of) => atMost(of, goesOn(of)), { concurrency: "unbounded", discard: true });
       yield* Effect.forEach([session, ...attached], (of) => atMost(of, joining(of, false, false)), { concurrency: "unbounded", discard: true });
       isLeft = true;
@@ -268,7 +277,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         generation.ended,
         Effect.sync(() => {
           scope.close();
-          proofs.leaves(session);
+          proofs.fails(session);
         }),
       ),
     );

@@ -12,13 +12,14 @@ export interface Birth {
   readonly wasPaused?: boolean;
   readonly goesOn?: boolean;
   readonly isApart?: boolean;
+  readonly parent?: string | undefined;
 }
 
 export interface Proofs {
   readonly joins: (session: string, birth: Birth) => void;
   readonly forget: (session: string) => void;
   readonly see: (event: Event) => void;
-  readonly leaves: (session: string) => void;
+  readonly fails: (session: string) => void;
   readonly hasDocument: (session: string) => boolean;
   readonly answers: (session: string, document: Document | undefined) => void;
   readonly awaits: () => boolean;
@@ -49,16 +50,18 @@ export const makeProofs = (page: string): Proofs => {
   const proofs = new Map<string, Proof>();
   let hasBegun = false;
 
-  const leaves = (session: string) => {
+  const leaves = (session: string, isEnd: boolean) => {
     const proof = proofs.get(session);
-    if (proof?.isOfPageBefore === true) proofs.delete(session);
-    else if (proof !== undefined) proof.hasLeft = true;
+    if (proof === undefined) return;
+    if (proof.isOfPageBefore && proof.hasStarted) proofs.delete(session);
+    else if (isEnd && proof.frame === undefined && proof.wasPaused && proof.hasStarted) proof.hasEnded = true;
+    else proof.hasLeft = true;
   };
 
   const followed = () => {
     for (const [session, proof] of proofs) {
       if (session === page || proof.isApart) continue;
-      if (proof.frame !== undefined || proof.hasLeft) proofs.delete(session);
+      if (proof.frame !== undefined || (proof.hasLeft && proof.hasStarted)) proofs.delete(session);
       else proof.isOfPageBefore = true;
     }
   };
@@ -76,16 +79,19 @@ export const makeProofs = (page: string): Proofs => {
   };
 
   return {
-    joins: (session, { frame, document, wasPaused = false, goesOn = wasPaused, isApart = false }) => {
-      proofs.set(session, { frame, wasPaused, isApart, known: document, last: undefined, goesOn, hasStarted: document !== undefined, hasEnded: false, hasLeft: false, isOfPageBefore: false });
+    joins: (session, { frame, document, wasPaused = false, goesOn = wasPaused, isApart = false, parent }) => {
+      proofs.set(session, { frame, wasPaused, isApart: isApart || proofs.get(parent ?? "")?.isApart === true, known: document, last: undefined, goesOn, hasStarted: document !== undefined, hasEnded: false, hasLeft: false, isOfPageBefore: false });
     },
     forget: (session) => void proofs.delete(session),
     see: (event) => {
-      if (event.method === "Target.detachedFromTarget") leaves(Option.getOrUndefined(Detached(event.params))?.sessionId ?? "");
+      if (event.method === "Target.detachedFromTarget") leaves(Option.getOrUndefined(Detached(event.params))?.sessionId ?? "", true);
       if (event.method === "Page.frameNavigated") navigated(event);
-      if (event.method === "Inspector.targetCrashed" || event.method === "Inspector.detached") leaves(event.sessionId ?? "");
+      if (event.method === "Inspector.targetCrashed" || event.method === "Inspector.detached") leaves(event.sessionId ?? "", false);
     },
-    leaves,
+    fails: (session) => {
+      const proof = proofs.get(session);
+      if (proof !== undefined) Object.assign(proof, { hasStarted: false, hasLeft: true });
+    },
     hasDocument: (session) => proofs.get(session)?.frame !== undefined,
     answers: (session, document) => {
       const proof = proofs.get(session);
