@@ -5,6 +5,7 @@ import { Clock, Effect, Layer, Predicate, Schema, type Scope, Semaphore, Stream 
 import { Reactivity } from "effect/reactivity";
 import { Migrator, SqlClient, type SqlConnection, SqlError, Statement } from "effect/sql";
 import { Carrier } from "./carrier.ts";
+import type { Slot } from "./slot.ts";
 import { cleaningPages, copiedPages, corrupt, isDamagedPage, limits, mostLoggedPages, notADatabase, provingPages, settings, waitedPages } from "./store-settings.ts";
 import { makeStoreThread, type StoreThread, type ThreadOptions, within } from "./store-thread.ts";
 
@@ -419,6 +420,8 @@ export const readOpened = (options: StoreOptions) =>
 
 export const openWithThread = (options: StoreOptions) =>
   Effect.flatMap(connected(options), ({ client, judge, thread, whole }) => Effect.as(Effect.catch(migrated(client, options.migrations, options.atRebuild), proven(judge)), { sql: client, thread, whole }));
+
+export const proverOf = (thread: StoreThread) => (slot: Slot) => Effect.promise(() => thread.proven(slot));
 
 export const open = (options: StoreOptions) => Effect.map(openWithThread(options), ({ sql }) => sql);
 

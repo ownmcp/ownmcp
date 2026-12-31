@@ -8,7 +8,7 @@ import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp.de
 import { makeEraser, ownedParts } from "@ownmcp.dev/mirror/erase";
 import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
 import { makeHandles, mirrorAcquire } from "@ownmcp.dev/mirror/lifetime";
-import { makeMirror, mirrorMigrations } from "@ownmcp.dev/mirror/mirror";
+import { openMirror, mirrorMigrations } from "@ownmcp.dev/mirror/mirror";
 import { makeRotator, type RotationStep, selected } from "@ownmcp.dev/mirror/rotation";
 import { exported } from "@ownmcp.dev/mirror/snapshot";
 import { selectedFrom } from "@ownmcp.dev/mirror/storage";
@@ -18,7 +18,6 @@ import { makeReclaimer, ownerAdmits } from "@ownmcp.dev/mirror/storage-reclaim";
 import { open } from "@ownmcp.dev/mirror/store";
 import { Context, Effect, Layer } from "effect";
 import type { Reactivity } from "effect/reactivity";
-import { SqlClient } from "effect/sql";
 import { layerAccountRegistry } from "../src/account-registry.ts";
 import { AccountRegistry, unreadRegistry } from "../src/accounts.ts";
 import { type MirrorPlace, openFence, reclaimSecret, stores } from "../src/daemon.ts";
@@ -123,8 +122,7 @@ const seed = Effect.gen(function* () {
         const file = layout.fileOf(name, "g1");
         mkdirSync(path.dirname(file), { recursive: true });
         const key = yield* keyFor({ purpose: "mirror", account: name, generation: "g1" }, "fresh");
-        const sql = yield* open({ path: file, key, identity: name, generation: "fresh", migrations: mirrorMigrations });
-        const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+        const { mirror } = yield* openMirror({ path: file, key, identity: name, generation: "fresh", migrations: mirrorMigrations });
         yield* mirror.put(marker(name));
       }),
     );
@@ -140,8 +138,7 @@ const held = Effect.gen(function* () {
   const key = yield* keyFor({ purpose: "mirror", account, generation: "g1" }, "retained");
   const copy = migrationCopy(root, account);
   yield* Effect.scoped(Effect.flatMap(open({ path: layout.fileOf(account, "g1"), key, identity: account, generation: "retained", migrations: mirrorMigrations }), (sql) => exported(sql, copy, key)));
-  const sql = yield* open({ path: copy, key, identity: account, generation: "retained", migrations: mirrorMigrations });
-  const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+  const { mirror } = yield* openMirror({ path: copy, key, identity: account, generation: "retained", migrations: mirrorMigrations });
   yield* mirror.put({ ...marker(account), id: "copy-write" });
   yield* killed;
 });
