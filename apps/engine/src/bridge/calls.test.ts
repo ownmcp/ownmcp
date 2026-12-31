@@ -203,10 +203,10 @@ describe("the events of a worker", () => {
     const taken: BridgeNews[] = [];
     const { worker: { connection } } = await probe({}, (event) => Effect.sync(() => void taken.push(event)));
     await Effect.runPromise(ownRead(connection, "oddFiles"));
-    const gap = { _tag: "SyncGap", source: "live", changeKinds: ["MessageCreated"] };
+    const gap = () => ({ _tag: "SyncGap", source: "live", changeKinds: ["MessageCreated"] });
     expect(taken).toMatchObject([
-      { ...gap, thread },
-      gap,
+      { ...gap(), thread },
+      gap(),
       { _tag: "Batch", changes: [{ message: { id: "1" } }, { message: { id: "3" } }], checkpoint: { value: "c" } },
     ]);
     expect(taken.slice(0, 2).map((event) => Object.keys(event).toSorted())).toEqual([["_tag", "changeKinds", "source", "thread"], ["_tag", "changeKinds", "source"]]);
