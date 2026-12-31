@@ -48,6 +48,9 @@ public static class Setup {
     }, IntPtr.Zero);
     return choices;
   }
+  static void Choose(IntPtr window, int button) {
+    PostMessageW(window, 0x0111, (IntPtr)button, GetDlgItem(window, button));
+  }
   static string Reason(IntPtr window) {
     var reason = "";
     if (IsWindowEnabled(GetDlgItem(window, 1)) || !IsWindowEnabled(GetDlgItem(window, 2))) return reason;
@@ -82,12 +85,11 @@ public static class Setup {
       var reason = Reason(window);
       if (reason != "") {
         seen.Add(reason);
-        PostMessageW(GetDlgItem(window, 2), 0x00F5, IntPtr.Zero, IntPtr.Zero);
+        Choose(window, 2);
         return true;
       }
       seen.Add((Title(window) + " " + string.Join(" ", Choices(window))).Trim());
-      var next = GetDlgItem(window, 1);
-      if (IsWindowEnabled(next)) PostMessageW(next, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+      if (IsWindowEnabled(GetDlgItem(window, 1))) Choose(window, 1);
       return true;
     }, IntPtr.Zero);
     return seen.ToArray();
