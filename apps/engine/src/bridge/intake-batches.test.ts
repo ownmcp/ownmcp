@@ -72,6 +72,16 @@ describe("the place of a file", () => {
     expect(outcome).toEqual([["f1 place-of-the-picture", "f2 place-of-the-letter"], ["f1 place-of-the-picture"], ["f1 place-of-the-picture"], ["f1 place-of-the-picture", "f2 place-of-the-photo"], []]);
   });
 
+  test("goes with the files that a row no longer has", async () => {
+    const outcome = await inOneLife((life) =>
+      Effect.gen(function* () {
+        const after = (change: Change) => Effect.andThen(life.live(change), kept(life));
+        return [yield* after(row("r1", "First", { files })), yield* after(row("r1", "Second", { files: ["f1"] })), yield* after(row("r1", "Third")), yield* found(life)];
+      }),
+    );
+    expect(outcome).toEqual([["f1 place-of-the-picture", "f2 place-of-the-letter"], ["f1 place-of-the-picture"], [], []]);
+  });
+
   test("stays when a page brings the same files without it, and is the new one when the page has one", async () => {
     const outcome = await inOneLife((life) =>
       Effect.gen(function* () {
