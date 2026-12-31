@@ -285,6 +285,8 @@ const isDeletedUnderOtherId = (saved: Saved, place: Place, author: string | null
 
 const contentOf = (body: MessageBody) => (body.contentState === "normal" ? { text: body.text, files: body.attachments, reactions: body.reactions } : "gone");
 
+const hasContent = (before: MessageBody | null | undefined, after: MessageBody) => before !== undefined && before !== null && before.contentState === after.contentState && Equal.equals(contentOf(before), contentOf(after));
+
 const isChangedUnderOtherId = (saved: Saved, row: Present) => {
   const { rows, traces } = besideIn(saved, row, authorOf(row.body));
   return traces.length > 0 || (row.body.contentState !== "withheld" && rows.some(({ body }) => body.contentState !== "withheld" && !Equal.equals(contentOf(body), contentOf(row.body))));
@@ -551,11 +553,12 @@ const applyChange = (draft: Draft, change: Change, { source, request }: Arrival)
   const time = change.timestamp ?? null;
   switch (change._tag) {
     case "MessageCreated": {
-      const entity = messageEntity(change.message.id, change.message.thread.id);
-      const before = draft.messages.get(entity);
+      const { id, thread } = change.message;
+      const place = { id, thread: thread.id };
+      const before = new Map(messagesAt(draft, place).map((row) => [messageEntity(row.id, row.thread), row.body]));
       created(draft, change.message, request);
-      const after = draft.messages.get(entity);
-      if (after !== undefined && after !== before && isPresent(after) && isChangedUnderOtherId(draft, after)) loseIn(draft, after.thread, ["message"]);
+      const changed = messagesAt(draft, place).filter(isPresent).filter((row) => !hasContent(before.get(messageEntity(row.id, row.thread)), row.body));
+      if (changed.some((row) => isChangedUnderOtherId(draft, row))) loseIn(draft, thread.id, ["message"]);
       return;
     }
     case "MessageEdited":
