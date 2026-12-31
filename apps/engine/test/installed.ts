@@ -677,7 +677,7 @@ const setupByHandCase = async (target: Target, setup: string) => {
 const setupLock = path.join(process.env.LOCALAPPDATA ?? "", "OwnMCP-setup.lock");
 const anotherSetupRuns = 1618;
 const lastByteInBun = anotherSetupRuns & 0xff;
-const waitForTheOther = "OwnMCP is being installed or removed right now. Wait a minute, then start this setup again.";
+const waitForTheOther = "OwnMCP is being installed or removed right now. Wait a minute or close the other OwnMCP setup, then start this setup again.";
 
 const wholeExitCode = async (setup: string, flags: readonly string[]) => {
   const ran = await powershell(`$setup = Start-Process -FilePath '${setup}' -ArgumentList '${flags.join(" ")}' -PassThru; $null = $setup.Handle; $setup.WaitForExit(); $setup.ExitCode`);
@@ -766,16 +766,22 @@ const standingSetupCase = async (target: Target, setup: string) => {
 };
 
 const passiveSetupCase = async (target: Target, setup: string) => {
+  const { startup } = target;
+  if (startup === undefined) throw new Error("The passive setup needs a Run value to show the removal.");
   await endPrograms(target);
+  const written = await startup.write(`${target.shell} --background`);
+  if (written.exitCode !== 0) throw new Error(`The Run value was not written: ${shown(written)}`);
   const before = identities(programsOf(target));
   const installed = await run([setup, "/P"], { timeoutMs: long });
   await row("passive setup over the same version: it removes the old programs, installs the new ones and frees the lock", async () => {
     const after = identities(programsOf(target));
+    const left = await startup.read();
     return verdict(
-      installed.exitCode === 0 && before.every((id, index) => id !== after[index] && after[index] !== "missing") && !fs.existsSync(setupLock),
-      `${shown(installed)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, lock ${fs.existsSync(setupLock)}`,
+      installed.exitCode === 0 && left === "" && before.every((id, index) => id !== after[index] && after[index] !== "missing") && !fs.existsSync(setupLock),
+      `${shown(installed)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, lock ${fs.existsSync(setupLock)}, Run value ${JSON.stringify(left)}`,
     );
   });
+  await startup.clear();
   await endPrograms(target);
 };
 
