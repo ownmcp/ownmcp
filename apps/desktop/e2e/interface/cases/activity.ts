@@ -133,7 +133,7 @@ test.describe("with a second account", () => {
     await engine.ask("account disconnect", { account: ben });
     await engine.ask("account delete-data", { account: ben, classes: ["mirror", "browser"] });
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(page.getByText("This account is no longer in OwnMCP. What was sent with it stays in this list.")).toBeVisible();
+    await expect(page.getByText("This account is no longer in OwnMCP. What was done with it stays in this list.")).toBeVisible();
     await expect(entries.last()).toHaveText(/Used “Send message” on Fixture site$/u);
     await expect(page.locator("[data-entry^=settings]")).toHaveCount(0);
   });
