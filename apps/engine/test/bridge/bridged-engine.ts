@@ -1,4 +1,3 @@
-import { onTestFinished } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { RegistryShown } from "@ownmcp.dev/contracts/grant";
@@ -12,10 +11,10 @@ import { Candidates } from "../../src/candidates.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import { productToolbox } from "../../src/product.ts";
 import { followRegistry, layerRegistryRecipes } from "../../src/registry.ts";
-import { scratch } from "../harness.ts";
 import { callAction, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../platform-engine.ts";
 import { enrolmentWith, inRegistry } from "../registered-accounts.ts";
 import { standInRegistry } from "../stand-in-registry.ts";
+import { endsBefore, scratch } from "./folder.ts";
 import { bridge, target } from "./library.ts";
 import { appOf, type EntryOptions, isAlive, linesOf, placeOf, programWith } from "./worker.ts";
 
@@ -62,7 +61,7 @@ export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved
   const stop = () => (stopping ??= engine.stop());
   const pids = () => linesOf(starts).map(Number);
   const running = () => pids().filter(isAlive);
-  onTestFinished(async () => {
+  endsBefore(root, async () => {
     await stop();
     for (const pid of running()) process.kill(pid, "SIGKILL");
   });
