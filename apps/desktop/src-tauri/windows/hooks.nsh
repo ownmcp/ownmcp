@@ -300,6 +300,15 @@ Var SetupLock
   FindClose $R8
 !macroend
 
+!macro CLOSE_THE_APP
+  !insertmacro RestartManager_StartSession $RestartManagerSession
+  ${If} $RestartManagerSession != ""
+    !insertmacro RestartManager_RegisterFile $RestartManagerSession "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro RestartManager_Shutdown $RestartManagerSession
+    !insertmacro RestartManager_EndSession $RestartManagerSession
+  ${EndIf}
+!macroend
+
 !macro END_PROGRAMS programs
   InitPluginsDir
   FileOpen $R9 "$PLUGINSDIR\end-programs.ps1" w
