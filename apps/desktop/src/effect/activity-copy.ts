@@ -93,7 +93,7 @@ const resultOf = (state: ListedWrite["state"], site: string) => {
 export const writeTold = ({ tool, integration, state }: Pick<ListedWrite, "tool" | "integration" | "state">, names: Names): Told => {
   const site = names.site(integration);
   return {
-    sentence: tool === null ? `Changed something${onSite(site)}` : `${verbs[state]} ${quoted(actionTitle(tool))}${onSite(site)}`,
+    sentence: tool === null ? `Changed something${onSite(site)}` : `${verbs[state]} ${quoted(actionTitle(integration, tool))}${onSite(site)}`,
     named: null,
     word: words[state],
     result: resultOf(state, site ?? "the site"),

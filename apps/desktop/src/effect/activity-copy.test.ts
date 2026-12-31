@@ -38,6 +38,10 @@ describe("a write", () => {
     expect(JSON.stringify([unsent, rejected])).not.toMatch(/paus/iu);
   });
 
+  test("names the site once", () => {
+    expect(writeTold({ tool: "example_add_note", integration: "example", state: "committed" }, { ...names, site: () => "Example" }).sentence).toBe("Used “Add note” on Example");
+  });
+
   test("without a known site or tool still has a sentence", () => {
     expect([writeTold({ tool: "send_message", integration: null, state: "committed" }, names).sentence, writeTold({ tool: null, integration: "linkedin", state: "committed" }, names).sentence]).toEqual(["Used “Send message”", "Changed something on LinkedIn"]);
   });
