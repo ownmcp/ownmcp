@@ -604,9 +604,10 @@ describe("a changing action", () => {
           const first = yield* act(changing.click(own));
           browser.during.before = () => Effect.void;
           const repeating = (repeatOf: string) => runner({ chain: { ...chain, lookup: (action) => chain.lookup({ ...action, repeatOf }), dispatch: (action, step) => chain.dispatch({ ...action, repeatOf }, step) } });
+          const [repeats, invents] = [yield* repeating(first.id), yield* repeating("invented")];
           const before = { commands: browser.calls.length, recordings: opens() };
-          const repeat = yield* told(repeating(first.id)(changing.click(first.id)));
-          const invented = yield* told(repeating("invented")(changing.click(first.id)));
+          const repeat = yield* told(repeats(changing.click(first.id)));
+          const invented = yield* told(invents(changing.click(first.id)));
           const after = { commands: browser.calls.length, recordings: opens() };
           const next = "next" in repeat ? repeat.next : undefined;
           yield* act(snapshot);
@@ -633,7 +634,7 @@ describe("a changing action", () => {
           browser.during.before = () => Effect.void;
           const second = yield* act(changing.press(first.id));
           const before = browser.sent();
-          const repeating = runner({ chain: { ...chain, lookup: (action) => chain.lookup({ ...action, repeatOf: first.id }), dispatch: (action, step) => chain.dispatch({ ...action, repeatOf: first.id }, step) } });
+          const repeating = yield* runner({ chain: { ...chain, lookup: (action) => chain.lookup({ ...action, repeatOf: first.id }), dispatch: (action, step) => chain.dispatch({ ...action, repeatOf: first.id }, step) } });
           const repeat = yield* told(repeating(changing.click(second.id)));
           const during = browser.sent() - before;
           const next = "next" in repeat ? repeat.next : undefined;
