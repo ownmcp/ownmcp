@@ -55,11 +55,16 @@ export const read = (file: string) => (fs.existsSync(file) ? fs.readFileSync(fil
 
 const absolute = (value: string | undefined) => (value !== undefined && path.isAbsolute(value) ? value : undefined);
 
-export const processCount = async (file: string) => {
+export const processIds = async (file: string) => {
   const name = path.basename(file);
   const found = process.platform === "win32" ? await run(["tasklist.exe", "/FI", `IMAGENAME eq ${name}`, "/FO", "CSV", "/NH"]) : await run(["pgrep", "-x", name]);
-  return found.stdout.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("INFO:")).length;
+  return found.stdout.split("\n").flatMap((line) => {
+    const [, pid] = /^(?:"[^"]*",")?(\d+)/u.exec(line) ?? [];
+    return pid === undefined ? [] : [Number(pid)];
+  });
 };
+
+export const processCount = async (file: string) => (await processIds(file)).length;
 
 export const endAll = async (file: string) => {
   const name = path.basename(file);
