@@ -3,8 +3,10 @@ import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { Cause, Duration, Effect, Fiber, Option, Queue, Redacted, Result, Schema } from "effect";
 import { type Answered, type Engine, engineWith, firstOf, interfaceMajor, isOffered, type Observed } from "../apps/engine/test/bridge/harness.ts";
-import { type BridgeCase, BridgeCases, type Candidate, type CaseStep, type EngineAction, type ExistingCase, expectationOf, type Feature, GeneralCases, problemsOf, type Sample, shortestSearched, type Stage, stringsIn, textsOf, type Write } from "../fixtures/chat/case.ts";
+import { Behind, type BridgeCase, BridgeCases, type Candidate, type CaseStep, type EngineAction, type ExistingCase, expectationOf, type Feature, GeneralCases, problemsOf, type Sample, shortestSearched, type Stage, stringsIn, textsOf, type Write } from "../fixtures/chat/case.ts";
+import { chatBridge } from "../fixtures/chat/bridge.ts";
 import type { Happening, Sent } from "../fixtures/chat/happening.ts";
+import { inventedDomain } from "../fixtures/chat/service.ts";
 import { type ChatOperation, ChatOperation as ChatOperations, Capabilities, rowEntities } from "../packages/bridge-sdk/capabilities.ts";
 import { HistoryRequest } from "../packages/bridge-sdk/history.ts";
 import { type Bridge, defineBridge } from "../packages/bridge-sdk/index.ts";
@@ -32,6 +34,8 @@ const command = "test:bridge-conformance";
 export const patience = Duration.seconds(30);
 
 export const resendWatch = Duration.seconds(3);
+
+export const controlPatience = Duration.seconds(10);
 
 const closingTime = Duration.seconds(5);
 
@@ -287,7 +291,10 @@ const isAway = (arrived: Arrived | undefined) => arrived !== undefined && "event
 
 class CaseEnded {
   readonly _tag = "CaseEnded";
-  constructor(readonly problems: ReadonlyArray<string>) {}
+  constructor(
+    readonly problems: ReadonlyArray<string>,
+    readonly end: "check" | "time" = "check",
+  ) {}
 }
 
 const ended = (...problems: ReadonlyArray<string>) => Effect.fail(new CaseEnded(problems));
@@ -303,7 +310,7 @@ const waitsOf = (longest: Duration.Duration): Waits => {
     within: (effect, late, when = "") =>
       Effect.suspend(() => {
         last = late;
-        return Effect.flatMap(withinTurns(effect, longest), Option.match({ onNone: () => ended(`${late()} within ${Duration.toSeconds(longest)} s${when}`), onSome: Effect.succeed }));
+        return Effect.flatMap(withinTurns(effect, longest), Option.match({ onNone: () => Effect.fail(new CaseEnded([`${late()} within ${Duration.toSeconds(longest)} s${when}`], "time")), onSome: Effect.succeed }));
       }),
     last: () => last(),
   };
@@ -335,9 +342,14 @@ const decodeDelete = Schema.decodeUnknownSync(DeleteRequest);
 
 const bytesOf = (value: Json) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
+const ends = { check: "at a check of the case", time: "by the time limit", error: "by an error", start: "before its first step, which proves nothing" } as const;
+
+type End = keyof typeof ends;
+
 export interface CaseVerdict {
   readonly problems: ReadonlyArray<string>;
   readonly undeclared: ReadonlyArray<string>;
+  readonly end?: End;
 }
 
 const missingFor = (candidate: Candidate, bridgeCase: BridgeCase, route: string): ReadonlyArray<string> => {
@@ -596,11 +608,11 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         yield* compare(...comparableArrival(step, arrived, capabilities), "arrived");
       });
 
-    if (bridgeCase.starts === "linked") yield* connected.pipe(Effect.mapError(({ problems }) => new CaseEnded(problems.map((problem) => `${beforeAll}: ${problem}`))));
+    if (bridgeCase.starts === "linked") yield* connected.pipe(Effect.mapError(({ problems, end }) => new CaseEnded(problems.map((problem) => `${beforeAll}: ${problem}`), end)));
     for (const [index, step] of bridgeCase.steps.entries()) {
       at(`step ${index + 1}`);
       const played = "service" in step ? play(step.service) : "engine" in step ? act(step.engine) : expectNext(step);
-      yield* played.pipe(Effect.mapError(({ problems }) => new CaseEnded(problems.map((problem) => `step ${index + 1}: ${problem}`))));
+      yield* played.pipe(Effect.mapError(({ problems, end }) => new CaseEnded(problems.map((problem) => `step ${index + 1}: ${problem}`), end)));
     }
     at("after the last step");
     yield* writes > 0 ? turnsOf(resendWatch) : settled;
@@ -611,6 +623,23 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     if (problems.length > 0) return yield* ended(...problems);
   }).pipe(Effect.scoped);
 
+type Played = Pick<CaseVerdict, "problems" | "end">;
+
+interface Judged {
+  readonly route: string;
+  readonly bridgeCase: BridgeCase;
+  readonly verdict: CaseVerdict;
+  readonly control?: CaseVerdict;
+}
+
+interface Tally {
+  readonly cases: number;
+  readonly passed: number;
+  readonly recorded: number;
+  readonly undeclared: number;
+  readonly unreached: number;
+}
+
 export const runCase = (candidate: Candidate, bridgeCase: BridgeCase, route: string, longest = patience, isOneReaction = false): Effect.Effect<CaseVerdict> => {
   const missing = missingFor(candidate, bridgeCase, route);
   if (missing.length > 0) return Effect.succeed({ problems: [], undeclared: missing });
@@ -619,12 +648,61 @@ export const runCase = (candidate: Candidate, bridgeCase: BridgeCase, route: str
   const waits = waitsOf(longest);
   let place = beforeAll;
   const playing = playedCase(candidate, bridge, bridgeCase, route, waits, isOneReaction, (next) => (place = next)).pipe(
-    Effect.match({ onSuccess: (): ReadonlyArray<string> => [], onFailure: ({ problems }) => problems }),
-    Effect.catchCause((cause) => Effect.succeed([Cause.pretty(cause)])),
+    Effect.match({ onSuccess: (): Played => ({ problems: [] }), onFailure: ({ problems, end }): Played => ({ problems, end }) }),
+    Effect.catchCause((cause) => Effect.succeed<Played>({ problems: [Cause.pretty(cause)], end: "error" })),
   );
-  return limited(playing, longest, (late) => [`${place}: ${waits.last()}, and the case ${late}`]).pipe(
-    Effect.map((problems) => ({ problems, undeclared: [] })),
+  return limited(playing, longest, (late): Played => ({ problems: [`${place}: ${waits.last()}, and the case ${late}`], end: "time" })).pipe(
+    Effect.map(({ problems, end }) => ({ problems, undeclared: [], ...(end === undefined ? {} : { end: place === beforeAll ? "start" : end }) })),
   );
+};
+
+const controlOf = ({ bridge: { capabilities }, ...candidate }: Candidate): Candidate => {
+  const { requests, site, state } = chatBridge.capabilities;
+  const file: Schema.JsonObject = JSON.parse(JSON.stringify(encodeCapabilities({ ...capabilities, requests: [...capabilities.requests, ...requests], site, state })));
+  return { ...candidate, bridge: defineBridge({ ...chatBridge, capabilities: file }) };
+};
+
+const judgedCase = (candidate: Candidate, platform: string, bridgeCase: BridgeCase, route: string, longest: Duration.Duration, isOneReaction = false): Effect.Effect<Judged> => {
+  const running = runCase(candidate, bridgeCase, route, longest, isOneReaction);
+  if (candidate.platforms === "all" || missingFor(candidate, bridgeCase, route).length > 0) return Effect.map(running, (verdict) => ({ route, bridgeCase, verdict }));
+  const controlling = runCase(controlOf(candidate), bridgeCase, route, Duration.min(longest, controlPatience), isOneReaction);
+  return Effect.map(Effect.all([running, controlling], { concurrency: "unbounded" }), ([verdict, control]) => {
+    const isEmpty = control.problems.length === 0;
+    return { route, bridgeCase, control, verdict: isEmpty ? { ...verdict, problems: [...verdict.problems, `the invented bridge passes this case too, so it proves nothing about ${platform}`] } : verdict };
+  });
+};
+
+const controlLines = (label: string, judged: ReadonlyArray<Judged>) =>
+  judged.flatMap(({ route, bridgeCase: { id }, control }) => (control?.end === undefined ? [] : [`control: ${label}, route ${route}, case ${id}: the invented bridge ended ${ends[control.end]}: ${control.problems[0] ?? ""}`]));
+
+const tallyOf = (judged: ReadonlyArray<Judged>, recorded: ReadonlySet<string> = new Set()): Tally => {
+  const passed = judged.filter(({ verdict }) => verdict.problems.length === 0 && verdict.undeclared.length === 0);
+  return {
+    cases: judged.length,
+    passed: passed.length,
+    recorded: passed.filter(({ bridgeCase }) => recorded.has(bridgeCase.id)).length,
+    undeclared: judged.filter(({ verdict }) => verdict.undeclared.length > 0).length,
+    unreached: judged.filter(({ control }) => control?.end === "start").length,
+  };
+};
+
+const isInvented = (destination: string) => new RegExp(`^[a-z]+://(?:[^/]*[.])?${RegExp.escape(inventedDomain)}(?=[:/]|$)`, "u").test(destination);
+
+const originProblems = ({ behind, platforms }: Candidate): ReadonlyArray<string> => {
+  const own = Behind.literals.filter((held) => held !== "invented service");
+  if (!Behind.literals.includes(behind)) return [`the candidate does not say what stands behind its bridge, and behind has to be ${own.map((held) => `"${held}"`).join(" or ")}`];
+  return (behind === "invented service") === (platforms === "all") ? [] : [`"invented service" stands behind the bridge of ${path.relative(root, inventedFile)} alone, which has the platforms "all"`];
+};
+
+const borrowedProblems = ({ bridge: { capabilities }, platforms }: Candidate): ReadonlyArray<string> => {
+  const borrowed = platforms === "all" ? [] : [...new Set(capabilities.requests.map(({ destination }) => destination).filter(isInvented))];
+  return borrowed.length === 0 ? [] : [`requests in capabilities.json names ${borrowed.join(" and ")}, which is the invented service and no part of a platform`];
+};
+
+const resultLine = ({ behind, platforms }: Candidate, tallies: ReadonlyArray<Tally>) => {
+  const total = (of: keyof Tally) => tallies.reduce((sum, tally) => sum + tally[of], 0);
+  const unreached = platforms === "all" ? "" : `, ${total("unreached")} whose control ended before its first step`;
+  return `Behind the bridge: ${behind}. ${total("passed")} of ${total("cases")} cases pass, ${total("recorded")} recorded, ${total("undeclared")} not declared${unreached}.`;
 };
 
 export const refusalsOf = ({ bridge: { capabilities } }: Candidate, suites: ReadonlyArray<Suite>): ReadonlyArray<string> => {
@@ -940,7 +1018,7 @@ export const suiteReport = (candidate: Candidate, suite: Suite, now: number, lon
     const replayed = yield* recipeCases(existing, recipes);
     const routes = routesOf(candidate.bridge.capabilities);
     const played = routes.flatMap((route) => cases.map((bridgeCase) => ({ route, bridgeCase })));
-    const verdicts = yield* Effect.forEach(played, ({ route, bridgeCase }) => Effect.map(runCase(candidate, bridgeCase, route, longest, hasOneReaction([suite])), (verdict) => ({ route, bridgeCase, verdict })), { concurrency: 8 });
+    const verdicts = yield* Effect.forEach(played, ({ route, bridgeCase }) => judgedCase(candidate, platform, bridgeCase, route, longest, hasOneReaction([suite])), { concurrency: 8 });
     const failed = verdicts.filter(({ verdict }) => verdict.problems.length > 0);
     const failedIds = new Set(failed.map(({ bridgeCase }) => bridgeCase.id));
     const own = cases.map((bridgeCase) => [bridgeCase.id, { value: jsonOf(bridgeCase), expectation: jsonOf(expectationOf(bridgeCase)), passed: !failedIds.has(bridgeCase.id) }] as const);
@@ -952,6 +1030,8 @@ export const suiteReport = (candidate: Candidate, suite: Suite, now: number, lon
     const broken = existing.filter((named) => replayed.get(named.case)?.passed === false);
     const unproven = entries.filter(({ state, case: id }) => state === "failed" && !failedIds.has(id) && ![...absent, ...broken].some((named) => named.case === id));
     const declined = verdicts.filter(({ verdict }) => verdict.undeclared.length > 0);
+    const observed = new Set(claims.entries.filter(({ source }) => source.class === "observation").map(({ id }) => id));
+    const recorded = new Set(entries.filter(({ id, state }) => state === "current" && observed.has(id)).map((entry) => entry.case));
     const lines = [
       ...absent.map((named) => `FAIL ${platform}: ${named.recipe} has no case ${named.case}, which stands for "${named.differs}"`),
       ...broken.map((named) => `FAIL ${platform}, recipe ${named.recipe}, case ${named.case}, ${levelOf(named.case)}: the case fails`),
@@ -960,6 +1040,7 @@ export const suiteReport = (candidate: Candidate, suite: Suite, now: number, lon
       ...uncovered.map((name) => `FAIL ${platform}, case ${name}: no evidence entry names it`),
       ...declined.map(({ route, bridgeCase: { id }, verdict }) => `not declared: ${platform}, route ${route}, case ${id}: ${verdict.undeclared.join(", and ")}`),
       ...entries.filter(({ state }) => state === "expired").map(({ id, case: name, reviewBy = "", reasons }) => `expired: ${platform}, case ${name}, evidence ${id}: ${reasons.join(", ") || `the review was due by ${reviewBy}`}`),
+      ...controlLines(platform, verdicts),
     ];
     const currentOf = (names: ReadonlyArray<string>) => names.filter((id) => stateOf(id).some(({ state }) => state === "current")).length;
     const countOf = (of: string, passed: number, names: ReadonlyArray<string>) => (names.length === 0 ? [] : [{ passed, line: `${of}: ${passed} of ${names.length} cases pass, ${currentOf(names)} with current evidence` }]);
@@ -968,18 +1049,20 @@ export const suiteReport = (candidate: Candidate, suite: Suite, now: number, lon
       ...routes.flatMap((route) => countOf(`${platform}, route ${route}`, cases.length - [...failed, ...declined].filter((held) => held.route === route).length, ids)),
       ...countOf(platform, existing.length - absent.length - broken.length, existing.map((named) => named.case)),
     ];
-    return { lines: [...lines, ...counts.map(({ line }) => line)], passed: counts.reduce((sum, { passed }) => sum + passed, 0), failures: absent.length + broken.length + failed.length + unproven.length + uncovered.length };
+    return { tally: tallyOf(verdicts, recorded), lines: [...lines, ...counts.map(({ line }) => line)], passed: counts.reduce((sum, { passed }) => sum + passed, 0), failures: absent.length + broken.length + failed.length + unproven.length + uncovered.length };
   });
 
 const generalReport = (candidate: Candidate, route: string, cases: ReadonlyArray<BridgeCase>, longest: Duration.Duration, isOneReaction: boolean) =>
   Effect.gen(function* () {
-    const verdicts = yield* Effect.forEach(cases, (bridgeCase) => Effect.map(runCase(candidate, bridgeCase, route, longest, isOneReaction), (verdict) => ({ bridgeCase, verdict })), { concurrency: 8 });
+    const verdicts = yield* Effect.forEach(cases, (bridgeCase) => judgedCase(candidate, "its platform", bridgeCase, route, longest, isOneReaction), { concurrency: 8 });
     const failed = verdicts.filter(({ verdict }) => verdict.problems.length > 0);
     const declined = verdicts.filter(({ verdict }) => verdict.undeclared.length > 0);
     return {
+      tally: tallyOf(verdicts),
       lines: [
         ...failed.flatMap(({ bridgeCase: { id, rule }, verdict }) => [`FAIL ${general}, route ${route}, case ${id}`, `     rule: ${rule}`, ...verdict.problems.map((problem) => `     ${problem}`)]),
         ...declined.map(({ bridgeCase: { id }, verdict }) => `not declared: ${general}, route ${route}, case ${id}: ${verdict.undeclared.join(", and ")}`),
+        ...controlLines(general, verdicts),
         `${general}, route ${route}: ${cases.length - failed.length - declined.length} of ${cases.length} cases pass`,
       ],
       failures: failed.length,
@@ -1005,7 +1088,7 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const wanted = only ?? candidate.platforms;
     const suites = wanted === "all" ? held : [...new Set(wanted)].flatMap((platform) => held.filter((suite) => suite.platform === platform));
     const unknown = wanted === "all" ? [] : wanted.filter((platform) => !contract.platforms.has(platform));
-    const refused = [...unknown.map((platform) => `the contract names no platform ${platform}`), ...(suites.length === 0 && unknown.length === 0 ? ["no platform with cases is chosen"] : []), ...refusalsOf(candidate, suites)];
+    const refused = [...originProblems(candidate), ...unknown.map((platform) => `the contract names no platform ${platform}`), ...(suites.length === 0 && unknown.length === 0 ? ["no platform with cases is chosen"] : []), ...refusalsOf(candidate, suites)];
     if (refused.length > 0) return { lines: [...refused.map((problem) => `REFUSED ${problem}`), "No case ran."], failures: refused.length };
     const sample = sampleOf(suites);
     const cases = generalCases(sample);
@@ -1020,9 +1103,9 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const unasked = [...(isWithoutConnection(candidate) ? leaving("connection", connectProbes) : []), ...(isWithoutRenewal(candidate) ? leaving("renewal", [...renewalProbes, ...sessionProbes]) : [])];
     const hasPassed = reports.some(({ passed }) => passed > 0);
     const failures = [...reports, ...shared, ...files].reduce((sum, report) => sum + report.failures, 0);
-    const problems = [...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
+    const problems = [...borrowedProblems(candidate), ...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
     return {
-      lines: [...reports.flatMap(({ lines }) => lines), ...shared.flatMap(({ lines }) => lines), ...files.flatMap(({ lines }) => lines), ...unasked, ...problems.map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`],
+      lines: [...reports.flatMap(({ lines }) => lines), ...shared.flatMap(({ lines }) => lines), ...files.flatMap(({ lines }) => lines), ...unasked, ...problems.map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`, resultLine(candidate, [...reports, ...shared].map(({ tally }) => tally))],
       failures: failures + problems.length,
     };
   });
@@ -1033,8 +1116,10 @@ export const casesFolder = path.join(root, "fixtures", "conformance");
 
 const generalFile = path.join(casesFolder, "every-platform.json");
 
+const inventedFile = path.join(root, "fixtures", "chat", "candidate.ts");
+
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { bridge: { type: "string", default: path.join(root, "fixtures", "chat", "candidate.ts") }, platform: { type: "string", multiple: true } } });
+  const { values } = parseArgs({ options: { bridge: { type: "string", default: inventedFile }, platform: { type: "string", multiple: true } } });
   const { default: candidate }: { readonly default: Candidate } = await import(path.resolve(values.bridge));
   const { lines, failures } = await Effect.runPromise(conformance(candidate, readContract(readFileSync(contractFile, "utf8")), readSuites(casesFolder), { ...(values.platform === undefined ? {} : { only: values.platform }), now: Date.now() }));
   for (const line of lines) console.log(line);
