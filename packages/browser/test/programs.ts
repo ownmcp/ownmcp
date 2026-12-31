@@ -42,22 +42,28 @@ const onWindows = async (directory: string, starts: string): Promise<Program> =>
 
 const launchServices = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister";
 
-const onMac = async (starts: string): Promise<Program> => {
+const placeThatMacOSTakesProgramsFrom = () => {
   const applications = path.join(homedir(), "Applications");
   mkdirSync(applications, { recursive: true });
-  const place = mkdtempSync(path.join(applications, "ownmcp-programs-"));
+  return mkdtempSync(path.join(applications, "ownmcp-programs-"));
+};
+
+const onMac = async (starts: string): Promise<Program> => {
+  const place = placeThatMacOSTakesProgramsFrom();
   const app = path.join(place, `${probeScheme}.app`);
   const list = path.join(app, "Contents", "Info.plist");
   const remove = async () => {
     try {
       if (existsSync(app)) await ran([launchServices, "-u", app]);
+      await ran(["pkill", "-f", app]).catch(() => undefined);
     } finally {
       rmSync(place, { recursive: true, force: true });
     }
   };
   const startsOf = startsIn(starts);
   try {
-    await ran(["osacompile", "-o", app, "-e", "on open location theLink", "-e", `do shell script "printf '%s\\\\n' " & quoted form of theLink & " >> '${starts}'"`, "-e", "end open location"]);
+    const staysOpen = "-s";
+    await ran(["osacompile", staysOpen, "-o", app, "-e", "on open location theLink", "-e", `do shell script "printf '%s\\\\n' " & quoted form of theLink & " >> '${starts}'"`, "-e", "end open location"]);
     await ran(["plutil", "-replace", "CFBundleIdentifier", "-string", `page.invented.${probeScheme}`, list]);
     await ran(["plutil", "-replace", "CFBundleURLTypes", "-json", JSON.stringify([{ CFBundleURLName: probeScheme, CFBundleURLSchemes: [probeScheme] }]), list]);
     await ran(["plutil", "-replace", "LSUIElement", "-bool", "YES", list]);
