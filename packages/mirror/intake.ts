@@ -100,6 +100,8 @@ const entitiesNamed = (id: string) => {
   return [`${start},`, `${start}-`];
 };
 
+const sortable = (time: DateTime.Utc) => DateTime.formatIso(time).replace("+", "~");
+
 const timeOf = (millis: number | null): Time => (millis === null ? null : DateTime.makeUnsafe(millis));
 
 const millisOf = (time: Time) => (time === null ? null : DateTime.toEpochMillis(time));
@@ -164,8 +166,8 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
   const messagesIn = ({ thread, since = null, until, limit }: { readonly thread: string; readonly since?: Time; readonly until: DateTime.Utc; readonly limit: number }) =>
     Effect.gen(function* () {
       const threads = withGroups([thread], yield* groupsOf("thread", [thread]));
-      const time = sql.literal("e.body ->> '$.timestamp'");
-      return yield* sql<SavedEntity>`SELECT ${saved} FROM ${inScopes(threads)} WHERE ${time} >= ${since === null ? "" : DateTime.formatIso(since)} AND ${time} <= ${DateTime.formatIso(until)} LIMIT ${limit}`;
+      const time = sql.literal("replace(e.body ->> '$.timestamp', '+', '~')");
+      return yield* sql<SavedEntity>`SELECT ${saved} FROM ${inScopes(threads)} WHERE ${time} >= ${since === null ? "" : sortable(since)} AND ${time} <= ${sortable(until)} LIMIT ${limit}`;
     });
 
   const inSmallerChats = (groups: ReadonlyArray<ReadonlyArray<string>>) =>
