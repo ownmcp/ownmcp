@@ -1,17 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Effect } from "effect";
-import { type Mirror, mirrorMigrations } from "./mirror.ts";
+import { Deferred, Effect, Logger } from "effect";
+import { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
+import type { AtCommitPoint } from "./generation.ts";
+import { type Mirror, type MirrorOptions, mirrorMigrations } from "./mirror.ts";
 import { search } from "./search.ts";
 import { searchChecked } from "./snapshot.ts";
 import { open, openWithThread, type StoreOptions } from "./store.ts";
 import { storeWorker } from "./store-thread.ts";
 import type { Answer, Request } from "./store-worker.ts";
 import { batch, change } from "./test/changelog-support.ts";
+import { columnsWith, mirrorAt, runMirror } from "./test/mirror-support.ts";
 import type { Misreading } from "./test/misread-worker.ts";
-import { mirrorAt, runMirror } from "./test/mirror-support.ts";
 import { openFilesOf, outlasting } from "./test/outlasting.ts";
 import { keyOf, optionsOf, scratch } from "./test/support.ts";
 
@@ -269,6 +272,102 @@ describe("the proof of a search index", () => {
         }),
       );
       expect(outcome).toEqual([{ _tag: "Failed" }, sound]);
+    });
+  });
+});
+
+const opened = (file: string, options: Partial<MirrorOptions> = {}) => mirrorAt(file, "retained", mirrorMigrations, options);
+
+const removed = (mirror: Mirror) => mirror.commit(batch(gone.map((id) => change(null, { id, at: 5 }))));
+
+const inTurn = Effect.promise(() => new Promise<void>((resolve) => void setImmediate(resolve)));
+
+const state = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly slot: string; readonly state: string }>`SELECT slot, state FROM search_generation ORDER BY slot`, (rows) => rows.map((row) => `${row.slot} ${row.state}`));
+
+describe("a cleaning that waits for its proof", () => {
+  test("gives way to the end of the app, serves the old index until then, and begins again at the next start", async () => {
+    await scratch(async (directory) => {
+      const file = await template(directory);
+      const reached = Deferred.makeUnsafe<void>();
+      const during = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* opened(file, { proven: () => Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) });
+          yield* removed(mirror);
+          yield* Deferred.await(reached);
+          yield* mirror.commit(batch([change(bodyOf("new"), { id: "new" })]));
+          return { hits: yield* found(mirror), state: yield* state(sql) };
+        }),
+      );
+      const log = `${file}-wal`;
+      const isLogEmpty = !existsSync(log) || statSync(log).size === 0;
+      const after = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* opened(file);
+          const atOnce = { hits: yield* found(mirror) };
+          yield* mirror.cleaned;
+          yield* searchChecked(sql);
+          return { atOnce, hits: yield* found(mirror), words: yield* columnsWith(sql, secret), state: yield* state(sql) };
+        }),
+      );
+      const hits = [...kept, turned, "new"].toSorted();
+      expect({ during, isLogEmpty, after }).toEqual({ during: { hits, state: ["a validated", "b building"] }, isLogEmpty: true, after: { atOnce: { hits }, hits, words: [], state: ["b validated"] } });
+    });
+  });
+
+  test("keeps serving the old index when the proof of the new one fails, and tries again later", async () => {
+    await scratch(async (directory) => {
+      const file = await template(directory);
+      let proofs = 0;
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const damaged: AtCommitPoint = (point) =>
+            Effect.gen(function* () {
+              if (point !== "before C*") return;
+              proofs += 1;
+              const sql = yield* SqlClient.SqlClient;
+              if (proofs === 1) yield* sql`DELETE FROM search_b_docsize WHERE id = 9`;
+            });
+          const { mirror, sql } = yield* opened(file, { atCommitPoint: damaged });
+          yield* removed(mirror);
+          for (let turn = 0; turn < 2_000 && !(yield* state(sql)).includes("b failed"); turn += 1) yield* Effect.promise(() => new Promise<void>((resolve) => void setImmediate(resolve)));
+          const during = { hits: yield* found(mirror), active: (yield* mirror.active).slot };
+          yield* Effect.race(mirror.cleaned, Effect.forever(Effect.andThen(TestClock.adjust("30 seconds"), Effect.promise(() => new Promise<void>((resolve) => void setImmediate(resolve))))));
+          yield* searchChecked(sql);
+          return { during, proofs, hits: yield* found(mirror), words: yield* columnsWith(sql, secret), active: (yield* mirror.active).slot };
+        }),
+      );
+      const hits = [...kept, turned].toSorted();
+      expect(outcome).toEqual({ during: { hits, active: "a" }, proofs: 2, hits, words: [], active: "b" });
+    });
+  });
+
+  test("keeps serving the old index while no thread can prove the new one, tries once, and is done at the next start", async () => {
+    await scratch(async (directory) => {
+      const file = await template(directory);
+      let proofs = 0;
+      const warnings: Array<unknown> = [];
+      const listening = Logger.layer([Logger.make(({ message }) => void warnings.push(message))]);
+      const failing = () => Effect.sync((): Answer => ((proofs += 1), { _tag: "Failed" }));
+      const during = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* opened(file, { proven: failing });
+          yield* removed(mirror);
+          while (proofs === 0) yield* inTurn;
+          yield* mirror.commit(batch([change(bodyOf("new"), { id: "new" }), change(null, { id: "stay1", at: 9 })]));
+          for (let turn = 0; turn < 20; turn += 1) yield* Effect.andThen(TestClock.adjust("1 hour"), inTurn);
+          return { hits: yield* found(mirror), state: yield* state(sql), proofs };
+        }).pipe(Effect.provide(listening)),
+      );
+      const after = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* opened(file);
+          yield* mirror.cleaned;
+          yield* searchChecked(sql);
+          return { hits: yield* found(mirror), words: yield* columnsWith(sql, secret), state: yield* state(sql) };
+        }),
+      );
+      const hits = [...kept.filter((id) => id !== "stay1"), turned, "new"].toSorted();
+      expect({ during, warnings: warnings.length, after }).toEqual({ during: { hits, state: ["a validated", "b building"], proofs: 1 }, warnings: 1, after: { hits, words: [], state: ["b validated"] } });
     });
   });
 });
