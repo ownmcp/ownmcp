@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { onFinish, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict } from "./harness.ts";
-import { type Target, targets } from "./installed-targets.ts";
+import { processIds, type Target, targets } from "./installed-targets.ts";
 import { unlockedKeyring } from "./login-keyring.ts";
 
 const port = Number(process.env["DRILL_PORT"] ?? "47811");
@@ -36,7 +36,7 @@ const pages = (): readonly Shown[] =>
 const states = (pid?: number) =>
   lines().flatMap((line) => (line.kind === "state" && (pid === undefined || line.pid === pid) ? [JSON.parse(line.text).update] : [])) as readonly { readonly kind: string; readonly version?: string; readonly at?: string; readonly unreached?: boolean }[];
 
-const reaches = async (what: string, condition: () => boolean, ms = 3 * minute) => {
+const reaches = async (what: string, condition: () => boolean | Promise<boolean>, ms = 3 * minute) => {
   try {
     await until(async () => condition(), ms, what);
     return true;
@@ -186,7 +186,7 @@ const click = async (target: Target, feed: ReturnType<typeof serve>, connected: 
   await row(`a click installs ${next}${name}, and the window returns to Settings`, async () => {
     const replaced = await reaches("The start of the new version", () => restarted(pressing), 6 * minute);
     const back = await reaches("The window at Settings", () => pages().some((shown) => shown.pid === successor()?.pid && settingsOf(next)(shown)), minute);
-    return verdict(created.exitCode === 0 && heard && replaced && back && !running(pressing.pid), observed());
+    return verdict(created.exitCode === 0 && heard && replaced && back && !(await processIds(target.shell)).includes(pressing.pid), observed());
   });
   await row(`the engine of ${next} opens the data of ${installed}${name}`, async () => {
     const read = await readsBack(target);
@@ -224,15 +224,17 @@ const calledMeanwhile = async (target: Target, feed: ReturnType<typeof serve>, p
         await Bun.sleep(50);
       }
     }
+    const finished = await reaches("The end of the setup", async () => (await processIds(`OwnMCP-${next}-installer.exe`)).length === 0);
     await Bun.sleep(5_000);
-    const shells = versionsOf().filter(({ pid }) => running(pid));
+    const open = await processIds(target.shell);
+    const shells = versionsOf().filter(({ pid }) => open.includes(pid));
     const last = assistant(target);
     const answered = await reaches("The answer after the install", last.answered, minute);
     last.end();
     const back = pages().some((shown) => shown.pid === successor()?.pid && settingsOf(next)(shown));
     const wrong = pages().filter(({ page }) => page.words.some((words) => words.includes("did not install")));
     const mixed = packaged === undefined ? [] : strangers(target, packaged);
-    return verdict(calls > 0 && answered && back && wrong.length === 0 && mixed.length === 0 && shells.length === 1 && shells[0]?.version === next, `other files ${JSON.stringify(mixed)}, back ${back}, ${wrong.length} times "did not install", ${calls} starts, ${absent} times without a program, answered ${answered}, ${observed()}`);
+    return verdict(calls > 0 && finished && answered && back && wrong.length === 0 && mixed.length === 0 && shells.length === 1 && shells[0]?.version === next, `setup ended ${finished}, open ${JSON.stringify(shells)}, other files ${JSON.stringify(mixed)}, back ${back}, ${wrong.length} times "did not install", ${calls} starts, ${absent} times without a program, answered ${answered}, ${observed()}`);
   });
 };
 
@@ -246,6 +248,21 @@ const freshly = async (target: Target, newer: Target) => {
 };
 
 const anotherSetupRuns = 1618;
+const longestWait = 4_000;
+
+type Setup = { readonly code: number; readonly started: number; readonly ended: number };
+
+const setupRuns = async (file: string): Promise<Setup> => {
+  const started = Date.now();
+  const ran = await run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$setup = Start-Process -FilePath '${file}' -ArgumentList '/S','/UPDATE','/R','/ARGS' -PassThru; $null = $setup.Handle; $setup.WaitForExit(); $setup.ExitCode`], { timeoutMs: 3 * minute });
+  return { code: Number.parseInt(ran.stdout, 10), started, ended: Date.now() };
+};
+
+const oneAtATime = (first: Setup, second: Setup) => {
+  const [refused, done] = first.code === 0 ? [second, first] : [first, second];
+  if (refused.code === 0) return Math.min(first.ended, second.ended) - second.started < longestWait;
+  return done.code === 0 && refused.code === anotherSetupRuns && refused.ended < done.ended;
+};
 
 const twoSetups = (target: Target, newer: Target, packaged: Digests) =>
   row(`two setups at the same time leave each file of ${next} and start no ${installed}`, async () => {
@@ -254,19 +271,13 @@ const twoSetups = (target: Target, newer: Target, packaged: Digests) =>
       await again(target);
       fs.rmSync(log, { force: true });
       wanted(null);
-      const setup = async (after: number) => {
-        await Bun.sleep(after);
-        return run([newer.setup ?? "", "/S", "/UPDATE", "/R", "/ARGS"], { timeoutMs: 3 * minute });
-      };
-      const codes = (await Promise.all([setup(0), setup(later)])).map(({ exitCode }) => exitCode);
+      const [first, second] = await Promise.all([setupRuns(newer.setup ?? ""), Bun.sleep(later).then(() => setupRuns(newer.setup ?? ""))]);
       const opened = await reaches("The start of the new version", () => successor() !== undefined, minute);
       const mixed = strangers(target, packaged);
       const versions = versionsOf().map(({ version }) => version);
+      const times = [first, second].map(({ code, started, ended }) => `${code} after ${ended - started} ms`);
       outcomes.push(
-        verdict(
-          codes.includes(0) && codes.includes(anotherSetupRuns) && opened && mixed.length === 0 && versions.every((version) => version === next),
-          `${later} ms later: codes ${JSON.stringify(codes)}, other files ${JSON.stringify(mixed)}, started ${JSON.stringify(versions)}`,
-        ),
+        verdict(oneAtATime(first, second) && opened && mixed.length === 0 && versions.every((version) => version === next), `${later} ms later: codes ${JSON.stringify(times)}, other files ${JSON.stringify(mixed)}, started ${JSON.stringify(versions)}`),
       );
     }
     return verdict(
