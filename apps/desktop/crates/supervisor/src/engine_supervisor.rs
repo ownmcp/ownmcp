@@ -96,6 +96,7 @@ type Listener = Arc<dyn Fn(&Status) + Send + Sync>;
 
 enum Msg {
     Line(u64, String),
+    Reply(u64, String),
     Pause(Sender<Paused>),
     Resume,
     Restart,
@@ -398,6 +399,13 @@ impl Worker {
         running.input.as_ref().is_none_or(|input| input.try_send(line).is_ok())
     }
 
+    fn later(&self, generation: u64) -> impl FnOnce(String) + Send + 'static {
+        let tx = self.tx.clone();
+        move |reply| {
+            let _ = tx.send(Msg::Reply(generation, reply));
+        }
+    }
+
     fn read(&self, running: &Running, ready: bool, line: &str, heartbeat: &mut Heartbeat) -> Read {
         if line == "pong" {
             heartbeat.answer(Instant::now());
@@ -416,7 +424,7 @@ impl Worker {
             });
             Read::Ready
         } else if line.starts_with('{')
-            && let Some(reply) = answer(line, self.handler.as_ref())
+            && let Some(reply) = answer(line, self.handler.as_ref(), self.later(running.generation))
             && !Self::write(running, reply)
         {
             Read::Stalled
@@ -438,6 +446,11 @@ impl Worker {
                     Read::Late | Read::Stalled => return End::Hung,
                     Read::Other => {}
                 },
+                Ok(Msg::Reply(generation, reply)) if generation == running.generation => {
+                    if !Self::write(running, reply) {
+                        return End::Hung;
+                    }
+                }
                 Ok(Msg::Pause(reply)) => return End::Pause(reply),
                 Ok(Msg::Restart) => return End::Requested,
                 Ok(Msg::RestartStopped { reply, .. }) => {
@@ -544,7 +557,7 @@ impl Worker {
                         });
                         return None;
                     }
-                    Ok(Msg::Line(..) | Msg::Resume) => {}
+                    Ok(Msg::Line(..) | Msg::Reply(..) | Msg::Resume) => {}
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return None,
                 }
@@ -632,7 +645,7 @@ impl Worker {
                     let _ = reply.send(Retirement::Retired(None));
                     return Parked::Quit;
                 }
-                (Msg::Line(..) | Msg::Resume, _) => {}
+                (Msg::Line(..) | Msg::Reply(..) | Msg::Resume, _) => {}
             }
         }
     }
@@ -718,8 +731,8 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::{Msg, deliver};
-    use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, RegistryState};
-    use ownmcp_control::{Arrivals, Autostart, Needs, Registry};
+    use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, FolderOpenResultResult, RegistryState};
+    use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry};
     use std::sync::mpsc::{self, TryRecvError};
     use std::time::Duration;
 
@@ -754,6 +767,10 @@ mod tests {
         fn arrived(&self, _: AssistantArrivedParams) -> bool {
             false
         }
+    }
+
+    impl Folders for Off {
+        fn open_folder(&self, _: String, _: Box<dyn FnOnce(FolderOpenResultResult) + Send>) {}
     }
 
     #[cfg(unix)]

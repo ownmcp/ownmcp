@@ -74,6 +74,7 @@ enum Step {
     Gate(String),
     Need(Vec<(String, String)>, bool),
     Arrive(String, String),
+    Folder(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +141,9 @@ fn step(line: &[u8]) -> Option<Step> {
             if let Some(arrival) = line.strip_prefix(b"arrive ") {
                 let (place, label) = std::str::from_utf8(arrival).ok()?.split_once('=')?;
                 return Some(Step::Arrive(place.to_owned(), label.to_owned()));
+            }
+            if let Some(folder) = line.strip_prefix(b"folder ") {
+                return Some(Step::Folder(std::str::from_utf8(folder).ok()?.to_owned()));
             }
             if let Some(point) = line.strip_prefix(b"hit ") {
                 let (x, y) = std::str::from_utf8(point).ok()?.split_once(' ')?;
@@ -258,6 +262,9 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
             );
             eprintln!("driver arrival taken {taken}");
         }
+        Step::Folder(path) => app
+            .state::<crate::folder::Folders>()
+            .open(path.into(), |outcome| eprintln!("driver folder {outcome:?}")),
         Step::Gate(name) => page(app, &format!("void window.__OWNMCP_GATE__?.run(\"{name}\")")),
         Step::Tray => {
             let app = app.clone();

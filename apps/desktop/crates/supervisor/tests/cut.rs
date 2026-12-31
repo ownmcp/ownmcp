@@ -1,4 +1,5 @@
 use ownmcp_control::Autostart;
+use ownmcp_control::generated::FolderOpenResultResult;
 use ownmcp_supervisor::{Engine, Phase, Supervisor, Timing};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,10 @@ const WITHIN: Duration = Duration::from_secs(30);
 struct Entry {
     enabled: Mutex<bool>,
     writes: Mutex<Vec<bool>>,
+    folders: Mutex<Vec<FolderAnswer>>,
 }
+
+type FolderAnswer = Box<dyn FnOnce(FolderOpenResultResult) + Send>;
 
 impl Autostart for Entry {
     fn enabled(&self) -> Result<bool, String> {
@@ -47,6 +51,12 @@ impl ownmcp_control::Needs for Entry {
 impl ownmcp_control::Arrivals for Entry {
     fn arrived(&self, _: ownmcp_control::generated::AssistantArrivedParams) -> bool {
         false
+    }
+}
+
+impl ownmcp_control::Folders for Entry {
+    fn open_folder(&self, _: String, answer: FolderAnswer) {
+        self.folders.lock().expect("the entry").push(answer);
     }
 }
 
@@ -111,6 +121,67 @@ fn an_unfinished_request_at_the_end_of_the_engine_output_reaches_no_handler_and_
         (reply, writes(&entry)),
         (Some(json!({ "jsonrpc": "2.0", "id": 1, "result": { "enabled": false } })), Vec::new())
     );
+}
+
+fn eventually<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        if let Some(value) = found() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "no {what} within {WITHIN:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_folder_that_does_not_open_holds_up_no_other_answer_and_its_late_answer_reaches_only_the_engine_that_asked() {
+    let state = scratch("folder");
+    let entry = Arc::new(Entry::default());
+    let engine = Engine {
+        program: PathBuf::from(env!("CARGO_BIN_EXE_fixture-engine")),
+        args: vec!["folder".into(), state.0.clone().into()],
+        envs: Vec::new(),
+        log: None,
+    };
+    let timing = Timing {
+        ready_within: WITHIN,
+        ping_every: Duration::from_millis(100),
+        hang_after: Duration::from_secs(5),
+        ..Timing::PRODUCT
+    };
+    let desktop = desktop(engine, timing, entry.clone());
+    let started = |spawns: u32| {
+        desktop
+            .supervisor
+            .wait_until(WITHIN, |status| status.phase == Phase::Running && status.spawns == spawns)
+            .and_then(|status| status.engine)
+            .unwrap_or_else(|| panic!("engine {spawns} is not ready: {:?}", desktop.supervisor.status()))
+    };
+    let folder = || eventually("request for a folder", || entry.folders.lock().expect("the entry").pop());
+    let replies = |engine: u32, count: usize| {
+        eventually("reply", || {
+            let written = std::fs::read_to_string(state.0.join(format!("replies-{engine}"))).unwrap_or_default();
+            let lines: Vec<Value> = written.lines().map_while(|line| serde_json::from_str(line).ok()).collect();
+            (lines.len() >= count).then_some(lines)
+        })
+    };
+    let shown = json!({ "jsonrpc": "2.0", "id": 2, "result": { "enabled": false } });
+    let opened = json!({ "jsonrpc": "2.0", "id": 1, "result": { "result": "opened" } });
+
+    let first = started(1);
+    let of_the_first = folder();
+    assert_eq!(replies(first, 1), std::slice::from_ref(&shown));
+    std::thread::sleep(timing.hang_after + Duration::from_secs(1));
+    assert_eq!(started(1), first, "the folder that does not open ended the engine");
+
+    desktop.supervisor.restart();
+    let second = started(2);
+    let of_the_second = folder();
+    replies(second, 1);
+    of_the_first(FolderOpenResultResult::Failed);
+    of_the_second(FolderOpenResultResult::Opened);
+    assert_eq!(replies(second, 2), [shown, opened]);
 }
 
 const CUTTER: &str = r#"
