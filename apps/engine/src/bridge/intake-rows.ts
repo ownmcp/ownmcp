@@ -536,8 +536,6 @@ const rowOf = ({ entity, key, row, attachments: files }: Named<"RowObserved">, u
 
 const messageNamedBy = (change: Change) => {
   switch (change._tag) {
-    case "MessageCreated":
-      return emptiedAs(change.message) === undefined ? undefined : { place: { id: change.message.id, thread: change.message.thread.id }, author: authorOf(change.message) };
     case "MessageEdited":
     case "MessageDeleted":
       return change.thread === undefined ? undefined : { place: { id: change.messageId, thread: change.thread.id }, author: change.authorId ?? null };
@@ -552,8 +550,14 @@ const applyChange = (draft: Draft, change: Change, { source, request }: Arrival)
   if (named !== undefined && besideIn(draft, named.place, named.author).rows.length > 0) loseIn(draft, named.place.thread, ["message"]);
   const time = change.timestamp ?? null;
   switch (change._tag) {
-    case "MessageCreated":
-      return created(draft, change.message, request);
+    case "MessageCreated": {
+      const entity = messageEntity(change.message.id, change.message.thread.id);
+      const before = draft.messages.get(entity);
+      created(draft, change.message, request);
+      const after = draft.messages.get(entity);
+      if (after !== undefined && after !== before && isPresent(after) && isChangedUnderOtherId(draft, after)) loseIn(draft, after.thread, ["message"]);
+      return;
+    }
     case "MessageEdited":
       return edited(draft, change);
     case "MessageDeleted":
