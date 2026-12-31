@@ -203,13 +203,13 @@ const click = async (target: Target, feed: ReturnType<typeof serve>, connected: 
     });
 };
 
-const calledMeanwhile = async (target: Target, feed: ReturnType<typeof serve>, packaged: Digests | undefined) => {
+const calledMeanwhile = async (target: Target, feed: ReturnType<typeof serve>, packaged: Digests | undefined, clicks: "once" | "in every app") => {
   await again(target);
   feed.turn("offered");
   const pressing = await start(target, { press: "Restart to update" });
-  await row(`assistants that start during the install leave ${next} running`, async () => {
+  await row(`assistants that start during the install leave ${next} running, with a click ${clicks}`, async () => {
     await reaches("The click", () => states(pressing.pid).some(({ kind }) => kind === "installing"));
-    wanted(null);
+    if (clicks === "once") wanted(null);
     const deadline = Date.now() + 6 * minute;
     let calls = 0;
     let absent = 0;
@@ -435,7 +435,8 @@ if (import.meta.main)
     if (process.platform === "win32") await nothingLeft(target);
     if (process.platform === "darwin") await signature(target);
     await click(target, feed, true);
-    await calledMeanwhile(target, feed, packaged);
+    await calledMeanwhile(target, feed, packaged, "once");
+    await calledMeanwhile(target, feed, packaged, "in every app");
     if (packaged !== undefined) await twoSetups(target, await read(newer), packaged);
     await brokenEngine(target, feed);
     await refusals(target, feed);
