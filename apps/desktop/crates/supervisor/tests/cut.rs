@@ -50,7 +50,7 @@ impl ownmcp_control::Needs for Entry {
 
 impl ownmcp_control::UpdateSetting for Entry {
     fn updates(&self) -> bool {
-        true
+        false
     }
 
     fn set_updates(&self, _: bool) -> Result<(), String> {
