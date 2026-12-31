@@ -1,0 +1,389 @@
+import type { Capabilities, Delivery } from "@ownmcp.dev/bridge-sdk/capabilities";
+import type { BridgeEvent, Change, Checkpoint } from "@ownmcp.dev/bridge-sdk/connect";
+import type { HistoryAnswer, HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
+import type { Alias, Coverage } from "@ownmcp.dev/bridge-sdk/identity";
+import type { Message } from "@ownmcp.dev/bridge-sdk/message";
+import type { Journal } from "@ownmcp.dev/core/journal";
+import { scopeFenceOf } from "@ownmcp.dev/core/mirror-answers";
+import { type Batch, checkpoint as savedCheckpoint, type SourceGap } from "@ownmcp.dev/mirror/changelog";
+import { type Answered, makeIntakeStore, messageScope, type Named, type Note } from "@ownmcp.dev/mirror/intake";
+import type { Mirror } from "@ownmcp.dev/mirror/mirror";
+import { Clock, DateTime, Effect, Schema, Semaphore } from "effect";
+import type { SqlClient } from "effect/sql";
+import { type Account, addressOf, applyBounds, boundIn, lacksProof, mayShow, type Question, savedOf, takeAlias, takeChanges, takeGap, takeLoss, type Taken, withoutPlaces } from "./intake-rows.ts";
+
+export type BridgeNews = Exclude<BridgeEvent, { readonly _tag: "Health" }>;
+
+type News<Tag extends BridgeNews["_tag"]> = Extract<BridgeNews, { readonly _tag: Tag }>;
+
+export class IntakeRefused extends Schema.TaggedError<IntakeRefused>()("IntakeRefused", { reason: Schema.Literals(["batch", "replaced", "store"]) }) {}
+
+export interface Intake {
+  readonly begins: Effect.Effect<ReadonlyArray<Checkpoint>, IntakeRefused>;
+  readonly takes: (news: BridgeNews, isCurrent: () => boolean) => Effect.Effect<void, IntakeRefused>;
+  readonly asks: (request: HistoryRequest, isCurrent: () => boolean) => Effect.Effect<void, IntakeRefused>;
+  readonly answers: (request: HistoryRequest, answer: HistoryAnswer | undefined, isCurrent: () => boolean) => Effect.Effect<HistoryAnswer | undefined, IntakeRefused>;
+  readonly shows: (message: Message) => Effect.Effect<Message | undefined, IntakeRefused>;
+  readonly neverConnected: Effect.Effect<void>;
+}
+
+export interface IntakeOptions {
+  readonly account: Account & { readonly capabilities: Pick<Capabilities, "deliveries"> };
+  readonly mirror: Mirror;
+  readonly sql: SqlClient.SqlClient;
+  readonly journal: Pick<Journal, "fenceOf">;
+  readonly partSize?: number;
+  readonly betweenParts?: Effect.Effect<void>;
+}
+
+interface Asked extends Question {
+  readonly at: number;
+  readonly fenceEpoch: number;
+}
+
+interface Part {
+  questions: ReadonlyMap<string, Question>;
+}
+
+interface Emptied {
+  readonly thread: string;
+  readonly through: DateTime.Utc;
+}
+
+interface Saving {
+  readonly source: News<"Batch">["source"];
+  readonly request?: string | undefined;
+  readonly at: number;
+  readonly isCurrent: () => boolean;
+}
+
+const source = "bridge";
+
+const mostChanges = 500;
+
+const refused = (reason: IntakeRefused["reason"]) => new IntakeRefused({ reason });
+
+const always = () => true;
+
+const present = (id: string | null | undefined) => (id === null || id === undefined ? [] : [id]);
+
+const namedByMessage = (message: Message): Named => ({ messages: [message.id], threads: [message.thread.id], people: present(message.contentState === "normal" ? message.author.id : message.authorId) });
+
+const namedBy = (change: Change): Named => {
+  const threads = present(addressOf(change)?.id);
+  switch (change._tag) {
+    case "MessageCreated":
+      return namedByMessage(change.message);
+    case "MessageEdited":
+    case "MessageDeleted":
+      return { messages: [change.messageId], threads, people: present(change.authorId) };
+    case "ReactionAdded":
+    case "ReactionRemoved":
+      return { messages: [change.messageId], threads, people: present(change.userId) };
+    case "ThreadUpdated":
+    case "ThreadCleared":
+    case "ThreadDeleted":
+      return { threads };
+    case "PersonUpdated":
+      return { people: [change.person.id] };
+    case "RowObserved":
+    case "RowRemoved":
+      return { rows: [{ kind: change.entity, id: change.key }] };
+  }
+};
+
+const namedByAll = (named: ReadonlyArray<Named>): Named => ({
+  messages: named.flatMap(({ messages = [] }) => messages),
+  threads: named.flatMap(({ threads = [] }) => threads),
+  people: named.flatMap(({ people = [] }) => people),
+  rows: named.flatMap(({ rows = [] }) => rows),
+});
+
+const emptiedBy = (change: Change | undefined): Emptied | undefined => {
+  if ((change?._tag !== "ThreadCleared" && change?._tag !== "ThreadDeleted") || ("keepsStarred" in change && change.keepsStarred === true)) return undefined;
+  const through = boundIn(change);
+  return through === null ? undefined : { thread: change.thread.id, through };
+};
+
+const settledLists = (lists: Taken["lists"]) => {
+  const settled = new Map<string, Array<Taken["lists"][number]>>();
+  for (const list of lists) {
+    const key = JSON.stringify([list.kind, list.id]);
+    if (list.files === null) settled.delete(key);
+    else settled.set(key, [...(settled.get(key) ?? []), list]);
+  }
+  return [...settled.values()].flat();
+};
+
+export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChanges, betweenParts = Effect.yieldNow }: IntakeOptions): Intake => {
+  const store = makeIntakeStore(sql);
+  const asked = new Map<string, Asked>();
+  const oneAtATime = Semaphore.makeUnsafe(1).withPermit;
+
+  const answered = <A>(work: Effect.Effect<A, unknown>): Effect.Effect<A, IntakeRefused> =>
+    work.pipe(
+      Effect.catchDefect(() => Effect.fail(refused("store"))),
+      Effect.mapError((error) => (error instanceof IntakeRefused ? error : refused("store"))),
+    );
+
+  const kindsWith = (delivery: Delivery) => account.capabilities.deliveries.filter((rule) => rule.delivery === delivery).flatMap(({ changeKinds }) => changeKinds);
+
+  const inPart = <A>(isCurrent: () => boolean, work: (part: Part) => Effect.Effect<A, unknown>) =>
+    Effect.gen(function* () {
+      const part: Part = { questions: asked };
+      const outcome = yield* mirror.atomically(Effect.suspend(() => (isCurrent() ? work(part) : Effect.fail(refused("replaced")))));
+      for (const [request, question] of part.questions) {
+        const before = asked.get(request);
+        if (before !== undefined) asked.set(request, { ...before, ...question });
+      }
+      return outcome;
+    });
+
+  const committed = (batch: Omit<Batch, "source">) => Effect.flatMap(mirror.commit({ source, ...batch }), (outcome) => (outcome._tag === "Stale" ? Effect.fail(refused("batch")) : Effect.void));
+
+  const write = (part: Part, { saved, changes, lists, gaps, notes, ended }: Taken) =>
+    Effect.gen(function* () {
+      part.questions = saved.questions;
+      yield* store.keep(notes);
+      yield* Effect.forEach(ended, store.end, { discard: true });
+      if (changes.length > 0 || gaps.length > 0) yield* committed({ changes, gaps });
+      yield* Effect.forEach(settledLists(lists), (list) => store.saveFiles(list, list.files ?? []), { discard: true });
+    });
+
+  const savedAround = (part: Part, named: Named) => Effect.map(store.around(named), (around) => savedOf({ ...around, questions: part.questions }));
+
+  const upTo = (part: Part, { thread, through }: Emptied, most: number) =>
+    Effect.gen(function* () {
+      const rows = yield* store.messagesIn({ thread, until: through, limit: most + 1 });
+      const { entities, ...around } = yield* store.around({ threads: [thread] });
+      return { held: { ...around, entities: [...entities, ...rows.slice(0, most)], questions: part.questions }, isWhole: rows.length <= most };
+    });
+
+  const applied = ({ thread, through }: Emptied): Note => ({ _tag: "BoundApplied", thread, through });
+
+  const finishes = (part: Part, left: Emptied, most: number, at: number) =>
+    Effect.gen(function* () {
+      const { held, isWhole } = yield* upTo(part, left, most);
+      const taken = applyBounds(savedOf({ ...held, markers: [{ kind: "thread", id: left.thread, removedAt: null, isUnsure: false, through: left.through }] }), at);
+      yield* write(part, { ...taken, notes: isWhole ? [...taken.notes, applied(left)] : taken.notes });
+      return { written: taken.changes.length, isLeft: !isWhole };
+    });
+
+  const empties = (part: Part, change: Change, bound: Emptied, most: number, arrival: Saving) =>
+    Effect.gen(function* () {
+      const { held, isWhole } = yield* upTo(part, bound, most);
+      const occurrences = yield* store.recorded(source, present(change.occurrence));
+      const taken = takeChanges(account, savedOf({ ...held, occurrences }), [change], arrival);
+      const isBound = taken.notes.some(({ _tag }) => _tag === "MarkerSaved");
+      yield* write(part, { ...taken, notes: isBound && isWhole ? [...taken.notes, applied(bound)] : taken.notes });
+      return { written: taken.changes.length, isLeft: isBound && !isWhole };
+    });
+
+  const takesNext = (part: Part, changes: ReadonlyArray<Change>, most: number, arrival: Saving) =>
+    Effect.gen(function* () {
+      const saved = yield* store.around(namedByAll(changes.map(namedBy)));
+      const occurrences = yield* store.recorded(source, changes.flatMap(({ occurrence }) => present(occurrence)));
+      const { used, ...taken } = takeChanges(account, savedOf({ ...saved, occurrences, questions: part.questions }), changes, arrival, most);
+      yield* write(part, taken);
+      return { used, written: taken.changes.length };
+    });
+
+  const saves = (changes: ReadonlyArray<Change>, arrival: Saving, { first = () => Effect.succeed(true), last }: { readonly first?: (part: Part) => Effect.Effect<boolean, unknown>; readonly last: (part: Part) => Effect.Effect<void, unknown> }) =>
+    Effect.gen(function* () {
+      let at = 0;
+      let left: Emptied | undefined;
+      const isDone = () => left === undefined && at >= changes.length;
+      const next = (part: Part, room: number) =>
+        Effect.gen(function* () {
+          if (left !== undefined) {
+            const { written, isLeft } = yield* finishes(part, left, room, arrival.at);
+            if (!isLeft) left = undefined;
+            return written;
+          }
+          const change = changes[at];
+          const bound = emptiedBy(change);
+          if (change !== undefined && bound !== undefined) {
+            const { written, isLeft } = yield* empties(part, change, bound, room, arrival);
+            if (isLeft) left = bound;
+            at += 1;
+            return Math.max(written, 1);
+          }
+          const some = changes.slice(at, at + room);
+          const end = some.findIndex((one) => emptiedBy(one) !== undefined);
+          const { used, written } = yield* takesNext(part, end < 0 ? some : some.slice(0, end), room, arrival);
+          at += used;
+          return Math.max(written, used);
+        });
+      let isFirst = true;
+      do {
+        if (!isFirst) yield* betweenParts;
+        const goesOn = yield* inPart(arrival.isCurrent, (part) =>
+          Effect.gen(function* () {
+            if (isFirst && !(yield* first(part))) return false;
+            let room = partSize;
+            while (room > 0 && !isDone()) room -= yield* next(part, room);
+            if (isDone()) yield* last(part);
+            return true;
+          }),
+        );
+        if (!goesOn) return;
+        isFirst = false;
+      } while (!isDone());
+    });
+
+  const batched = ({ source: from, request, changes, checkpoint }: News<"Batch">, isCurrent: () => boolean) =>
+    Effect.gen(function* () {
+      const arrival = { source: from, request, at: yield* Clock.currentTimeMillis, isCurrent };
+      if (checkpoint === undefined) return yield* saves(changes, arrival, { last: () => Effect.void });
+      const { scope, epoch, after, value } = checkpoint;
+      let gaps: ReadonlyArray<SourceGap> = [];
+      let predecessor: string | null = null;
+      const first = (part: Part) =>
+        Effect.gen(function* () {
+          const saved = yield* savedCheckpoint(sql, { source, scope });
+          predecessor = saved?.token ?? null;
+          const isSameEpoch = saved === null || saved.epoch === epoch;
+          if (after !== (isSameEpoch ? predecessor : null)) {
+            if (isSameEpoch && value === predecessor) return false;
+            return yield* refused("batch");
+          }
+          if (saved !== null && !isSameEpoch) {
+            const lost = takeLoss(account, savedOf({ questions: part.questions }), kindsWith("checkpointed"), arrival.at, { from: saved.token, epoch });
+            gaps = lost.gaps;
+            yield* write(part, lost);
+          }
+          return true;
+        });
+      return yield* saves(changes, arrival, { first, last: () => committed({ changes: [], gaps, checkpoint: { scope, epoch, token: value, predecessor } }) });
+    });
+
+  const aliased = (alias: Alias, isCurrent: () => boolean) =>
+    Effect.gen(function* () {
+      const at = yield* Clock.currentTimeMillis;
+      const { kind, from, to } = alias;
+      yield* inPart(isCurrent, (part) =>
+        Effect.gen(function* () {
+          const both = [from, to];
+          const { entities, ...around } = yield* store.around({ messages: yield* store.joinedBy(alias), ...(kind === "thread" ? { threads: both } : {}), ...(kind === "person" ? { people: both } : {}) });
+          const bounds = kind === "thread" ? (yield* store.around({ threads: both })).markers.flatMap(({ kind: marked, through }) => (marked === "thread" && through !== null ? [through] : [])) : [];
+          const [first, ...rest] = bounds;
+          const until = first === undefined ? undefined : rest.reduce((latest, bound) => DateTime.max(latest, bound), first);
+          const covered = until === undefined ? [] : yield* Effect.forEach(both, (thread) => store.messagesIn({ thread, until, limit: Number.MAX_SAFE_INTEGER }));
+          yield* write(part, takeAlias(savedOf({ ...around, entities: [...entities, ...covered.flat()], questions: part.questions }), alias, at));
+        }),
+      );
+    });
+
+  const lostBy = (news: News<"SyncGap">, isCurrent: () => boolean) =>
+    Effect.gen(function* () {
+      const at = yield* Clock.currentTimeMillis;
+      yield* inPart(isCurrent, (part) => Effect.flatMap(savedAround(part, { threads: present(news.thread?.id) }), (saved) => write(part, takeGap(account, saved, news, at))));
+    });
+
+  const claims = (part: Part, request: string, coverage: Coverage | undefined) =>
+    Effect.gen(function* () {
+      const [question, record] = [part.questions.get(request), asked.get(request)];
+      if (question === undefined || record === undefined || question.isInDoubt) return;
+      if (coverage?.since === undefined || coverage.until === undefined || !coverage.covered.includes("text")) return;
+      const start = DateTime.toEpochMillis(coverage.since);
+      const end = Math.min(DateTime.toEpochMillis(coverage.until) + 1, record.at);
+      if (start >= end) return;
+      const { aliases } = yield* store.around({ threads: [question.thread] });
+      const threads = [...new Set([question.thread, ...aliases.map(({ id }) => id)])];
+      const held = yield* store.heldIn(threads, { since: coverage.since, until: DateTime.makeUnsafe(end - 1) });
+      if (held.some(({ isReadable }) => !isReadable)) return;
+      yield* committed({
+        changes: [],
+        coverage: threads.map(messageScope).map((scope) => ({ scope, entity: "message", kind: "searchable", start, end, fenceEpoch: record.fenceEpoch, members: held.filter((one) => one.scope === scope).map(({ id }) => id) })),
+      });
+    });
+
+  const ends = (part: Part, request: string, answer: Answered, coverage: Coverage | undefined) => Effect.andThen(claims(part, request, coverage), store.answered(request, answer));
+
+  const done = ({ request, more, coverage }: News<"HistoryDone">, isCurrent: () => boolean) =>
+    Effect.gen(function* () {
+      if (request === undefined) return;
+      yield* inPart(isCurrent, (part) => ends(part, request, { reached: null, more, isDone: true }, coverage));
+      asked.delete(request);
+    });
+
+  const taken = (news: BridgeNews, isCurrent: () => boolean): Effect.Effect<void, unknown> => {
+    switch (news._tag) {
+      case "Batch":
+        return lacksProof(news) ? Effect.fail(refused("batch")) : batched(news, isCurrent);
+      case "HistoryDone":
+        return done(news, isCurrent);
+      case "SyncGap":
+        return lostBy(news, isCurrent);
+      case "AliasFound":
+        return aliased(news.alias, isCurrent);
+      case "PostLinked":
+      case "PostUpdated":
+        return Effect.void;
+    }
+  };
+
+  const visible = (messages: ReadonlyArray<Message>) =>
+    mirror.atomically(
+      Effect.map(store.around(namedByAll(messages.map(namedByMessage))), (around) => {
+        const saved = savedOf(around);
+        return messages.filter((message) => mayShow(saved, message)).map(withoutPlaces);
+      }),
+    );
+
+  const finishesBounds = Effect.gen(function* () {
+    const at = yield* Clock.currentTimeMillis;
+    for (const { id: thread, through } of yield* store.unfinishedBounds) {
+      if (through === null) continue;
+      while ((yield* inPart(always, (part) => finishes(part, { thread, through }, partSize, at))).isLeft) yield* betweenParts;
+    }
+  });
+
+  const marksOpen = Effect.gen(function* () {
+    const early = kindsWith("acknowledged_early");
+    if (early.length === 0) return;
+    const at = yield* Clock.currentTimeMillis;
+    yield* inPart(always, (part) => Effect.flatMap(store.markOpen, ({ wasOpen }) => (wasOpen ? write(part, takeLoss(account, savedOf({ questions: part.questions }), early, at)) : Effect.void)));
+  });
+
+  const begins = Effect.gen(function* () {
+    asked.clear();
+    yield* finishesBounds;
+    yield* marksOpen;
+    return (yield* store.checkpoints(source)).map(({ scope, epoch, token }): Checkpoint => ({ scope, epoch, after: null, value: token }));
+  });
+
+  const asks = ({ id, thread, direction }: HistoryRequest, isCurrent: () => boolean) =>
+    Effect.gen(function* () {
+      const at = yield* Clock.currentTimeMillis;
+      const fenceEpoch = yield* journal.fenceOf(account.id, scopeFenceOf("message"));
+      yield* inPart(isCurrent, () => store.asked({ request: id, thread: thread.id, direction }));
+      asked.set(id, { thread: thread.id, isInDoubt: false, changed: [], at, fenceEpoch });
+    });
+
+  const paged = ({ id }: HistoryRequest, answer: Extract<HistoryAnswer, { readonly _tag: "Page" }>, isCurrent: () => boolean) =>
+    Effect.gen(function* () {
+      const { rows, reached = null, more, coverage } = answer;
+      const at = yield* Clock.currentTimeMillis;
+      yield* saves(rows.map((message): Change => ({ _tag: "MessageCreated", message })), { source: "history", request: id, at, isCurrent }, { last: (part) => ends(part, id, { reached, more, isDone: true }, coverage) });
+      asked.delete(id);
+      const shown: Array<Message> = [];
+      for (let from = 0; from < rows.length; from += partSize) {
+        if (from > 0) yield* betweenParts;
+        shown.push(...(yield* visible(rows.slice(from, from + partSize))));
+      }
+      return { ...answer, rows: shown };
+    });
+
+  return {
+    begins: oneAtATime(answered(begins)),
+    takes: (news, isCurrent) => oneAtATime(answered(taken(news, isCurrent))),
+    asks: (request, isCurrent) => answered(asks(request, isCurrent)),
+    answers: (request, answer, isCurrent) => {
+      if (answer === undefined) return Effect.sync(() => void asked.delete(request.id));
+      return answer._tag === "Pending" ? Effect.succeed(answer) : oneAtATime(answered(paged(request, answer, isCurrent)));
+    },
+    shows: (message) => answered(Effect.map(visible([message]), ([shown]) => shown)),
+    neverConnected: Effect.ignore(answered(store.unmarkOpen)),
+  };
+};
