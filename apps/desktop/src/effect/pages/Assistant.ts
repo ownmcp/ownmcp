@@ -7,10 +7,11 @@ import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
+import { firstTurn, Turn } from "$lib/turn.ts";
 import { Holder, integrationHref } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
-import { accessReads, accountRows, accountsOf, allowsEverything, Changed, changedLine, DraftModel, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
+import { accessReads, accountRows, accountsOf, allowsEverything, Changed, changedLine, DraftModel, isCurrent, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { StateBadge } from "../account-state.ts";
 import { nameOf } from "../assistant-programs.ts";
 import { clientOf, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine } from "../assistant-state.ts";
@@ -43,14 +44,14 @@ const AssistantMessage = UiSchema.TaggedEnum({
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   Toggled: { desktopControl: Schema.Boolean },
   Grouped: { profile: Schema.NullOr(ClientProfile), failure: Schema.NullOr(Schema.String), at: Schema.Number },
-  AccessRead: { snapshot: Snapshot },
+  AccessRead: { snapshot: Snapshot, asked: Turn },
   AccessFailed: { failure: Schema.NullOr(Schema.String) },
   ChangedMenu: { open: Schema.Boolean },
   PickedNewAccounts: { level: Level },
   Cancelled: {},
   SaveRequested: {},
-  Saved: { access: GrantAccess },
-  SaveRefused: { error: CatalogError, snapshot: Schema.NullOr(Snapshot) },
+  Saved: { access: GrantAccess, at: Turn },
+  SaveRefused: { error: CatalogError, snapshot: Schema.NullOr(Snapshot), at: Turn },
   ClickedConnect: { client: ConnectRequest.fields.client },
   ClosedQuestion: {},
   Removed: {},
@@ -93,9 +94,9 @@ class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
     Effect.map(save(payload), (saving) => {
       switch (saving._tag) {
         case "Saved":
-          return AssistantMessage.Saved({ access: saving.access });
+          return AssistantMessage.Saved({ access: saving.access, at: saving.at });
         case "Refused":
-          return AssistantMessage.SaveRefused({ error: saving.error, snapshot: saving.snapshot });
+          return AssistantMessage.SaveRefused({ error: saving.error, snapshot: saving.snapshot, at: saving.at });
       }
     }),
   );
@@ -145,12 +146,13 @@ export const AssistantNoDeps = Html.component({
     accessFailure: Schema.NullOr(Schema.String),
     accessUnread: Schema.NullOr(Schema.String),
     saving: Schema.Boolean,
+    savedAt: Turn,
     menuOpen: Schema.Boolean,
   }),
   message: AssistantMessage,
   events: AssistantEvents,
 }).make({
-  init: () => ({ shown: null, registration: null, isNew: false, listUnread: null, failure: null, unread: null, pending: false, now: 0, access: null, accessFailure: null, accessUnread: null, saving: false, menuOpen: false }),
+  init: () => ({ shown: null, registration: null, isNew: false, listUnread: null, failure: null, unread: null, pending: false, now: 0, access: null, accessFailure: null, accessUnread: null, saving: false, savedAt: firstTurn, menuOpen: false }),
   update: ($, message) => {
     const { access, shown: held, registration } = $.model;
     return AssistantMessage.match(message, {
@@ -168,7 +170,10 @@ export const AssistantNoDeps = Html.component({
         profile === null || held === null
           ? $.evolve({ failure, unread: null, pending: false, now: at })
           : $.evolve({ shown: { ...held, profile: { ...held.profile, ...profile } }, failure: null, unread: null, pending: false, now: at }).emit(AssistantEvents.Named(namedIn({ ...held, profile: { ...held.profile, ...profile } }))),
-      AccessRead: ({ snapshot }) => $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered }, accessFailure: null, accessUnread: null }),
+      AccessRead: ({ snapshot, asked }) =>
+        isCurrent(asked, $.model)
+          ? $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered }, accessFailure: null, accessUnread: null })
+          : $,
       AccessFailed: ({ failure }) => $.evolve({ accessUnread: failure }),
       ChangedMenu: ({ open }) => $.evolve({ menuOpen: open }),
       PickedNewAccounts: ({ level }) =>
@@ -177,13 +182,14 @@ export const AssistantNoDeps = Html.component({
           : $.evolve({ menuOpen: false, access: { ...access, draft: setNewAccounts(access.draft, accountsOf(access.accounts), level) } }),
       Cancelled: () => (access === null ? $ : $.evolve({ access: { ...access, draft: start(access.draft.saved, access.draft.revision, accountsOf(access.accounts)), changed: [] } }).run(KeepFocus.make().pipe(Command.asNoop))),
       SaveRequested: () => (access === null || $.model.saving ? $ : $.evolve({ saving: true }).run(SaveAccess.make({ payload: payload(access.draft) }))),
-      Saved: ({ access: saved }) =>
+      Saved: ({ access: saved, at }) =>
         access === null
-          ? $.evolve({ saving: false })
-          : $.evolve({ saving: false, accessFailure: null, accessUnread: null, access: { ...access, draft: start(saved.grant, saved.revision, accountsOf(access.accounts)), changed: [] } }).run(KeepFocus.make().pipe(Command.asNoop)),
-      SaveRefused: ({ error, snapshot }) =>
+          ? $.evolve({ saving: false, savedAt: at })
+          : $.evolve({ saving: false, savedAt: at, accessFailure: null, accessUnread: null, access: { ...access, draft: start(saved.grant, saved.revision, accountsOf(access.accounts)), changed: [] } }).run(KeepFocus.make().pipe(Command.asNoop)),
+      SaveRefused: ({ error, snapshot, at }) =>
         $.evolve({
           saving: false,
+          savedAt: at,
           accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess),
           accessUnread: null,
           access: snapshot === null ? access : { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered },
@@ -219,7 +225,7 @@ export const AssistantNoDeps = Html.component({
         : [
             Subscription.make(
               `access ${id}`,
-              accessReads(principal, place).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.AccessFailed(read) : AssistantMessage.AccessRead({ snapshot: read.answer })))),
+              accessReads(principal, place).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.AccessFailed(read) : AssistantMessage.AccessRead(read.answer)))),
             ),
           ]),
     ];
