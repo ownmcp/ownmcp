@@ -483,7 +483,7 @@ test.describe("a hidden sign-in", () => {
   });
 
   test("lets every other page load while its follow waits", async ({ page }) => {
-    await page.addInitScript(() => (window.ownmcpShell.followsWithin = 25_000));
+    await page.addInitScript(() => Object.assign(window.ownmcpShell, { followsWithin: 25_000, profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }] }));
     await repairing(page);
     await page.keyboard.press("Escape");
     await visit(page, "Assistants");

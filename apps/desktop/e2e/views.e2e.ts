@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { desktopCopy } from "../src/effect/access/copy.ts";
 import { expect, running, settle, test } from "./fixture.ts";
+import { workplace } from "./workplace.ts";
+
+test.use({ given: workplace });
 
 test("Assistants lists each client profile as a link to its page", async ({ page }) => {
   await page.goto("/assistants");
