@@ -64,13 +64,13 @@ describe("the proof exchange behind a simulated page", () => {
     });
   });
 
-  test("a proof answered 429 is Throttled and sends no operation request, also where the probe itself would read the account from that reply", async () => {
+  test.each(routes)("%s Chrome: a proof answered 429 is Throttled and sends no operation request, also where the probe itself would read the account from that reply", async (route) => {
     const readsAnyReply: ProbeRole = { ...probeAt(origin), decode: () => Effect.succeed({ _tag: "Subject", subject: "a" }) };
-    expect(await counted([reply(429, { account: { id: "a" } })], conversation, readsAnyReply)).toEqual({ result: { proof: "Throttled", until: 60_000 }, fetches: 1 });
+    expect(await countedOver(route)([reply(429, { account: { id: "a" } })], conversation, readsAnyReply)).toEqual({ result: { proof: "Throttled", until: 60_000 }, fetches: 1 });
   });
 
-  test("a read whose own reply names another account gives SessionChanged, and one that names the account gives its reply", async () => {
-    const after = (id: string) => counted([signedInA, reply(200, { account: { id }, items: [] })]);
+  test.each(routes)("%s Chrome: a read whose own reply names another account gives SessionChanged, and one that names the account gives its reply", async (route) => {
+    const after = (id: string) => countedOver(route)([signedInA, reply(200, { account: { id }, items: [] })]);
     expect({ other: await after("b"), own: await after("a") }).toEqual({ other: { result: { failure: "SessionChanged" }, fetches: 2 }, own: { result: { status: 200 }, fetches: 2 } });
   });
 
