@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Redacted } from "effect";
 import type { SqlClient } from "effect/sql";
 import { Carrier } from "./carrier.ts";
 import type { Change } from "./changelog.ts";
@@ -9,7 +9,7 @@ import { type Mirror, mirrorMigrations } from "./mirror.ts";
 import { open } from "./store.ts";
 import { batch, event } from "./test/changelog-support.ts";
 import { before } from "./test/migration-sets.ts";
-import { mirrorAt, runMirror } from "./test/mirror-support.ts";
+import { columnsWith, mirrorAt, observation, runMirror } from "./test/mirror-support.ts";
 import { carrier, keyOf, scratch } from "./test/support.ts";
 
 const at = (time: string) => DateTime.makeUnsafe(`2026-12-01T${time}:00.000Z`);
@@ -295,6 +295,52 @@ describe("a question for the history", () => {
   });
 });
 
+describe("the place of a file", () => {
+  const message = { kind: "message", id: messageEntity("m1", "garden") };
+  const file = (id: string, locator?: string) => ({ id, ...(locator === undefined ? {} : { locator: Redacted.make(locator) }) });
+
+  test("is replaced by a new one, stays without one, and goes with its file", async () => {
+    const found = await onDesk(({ intake, commit }) =>
+      Effect.gen(function* () {
+        const places = Effect.forEach(["f1", "f2"], (id) => Effect.map(intake.locatorOf(message, id), (held) => held && Redacted.value(held)));
+        yield* commit(said("m1"));
+        yield* intake.saveFiles(message, [file("f1", "first"), file("f2", "second")]);
+        const states = [yield* places];
+        for (const files of [[file("f1"), file("f2", "newer")], [file("f2")], []]) {
+          yield* intake.saveFiles(message, files);
+          states.push(yield* places);
+        }
+        return states;
+      }),
+    );
+    expect(found).toEqual([["first", "second"], ["first", "newer"], [undefined, "newer"], [undefined, undefined]]);
+  });
+
+  test("goes with its message, and a removed message takes none", async () => {
+    const found = await onDesk(({ intake, mirror, sql, commit }) =>
+      Effect.gen(function* () {
+        const cached = observation("m9", "a copy", { retention: { class: "cache", maxAgeMs: 60_000 } });
+        const save = (name: { readonly kind: string; readonly id: string }) => intake.saveFiles(name, [file("f1", "secret place")]);
+        const held = Effect.map(columnsWith(sql, "secret place"), (columns) => columns.length);
+        const counts: Array<number> = [];
+        const after = (step: Effect.Effect<unknown, unknown>) => Effect.andThen(step, Effect.map(held, (count) => void counts.push(count)));
+        yield* commit(said("m1"));
+        yield* after(save(message));
+        yield* after(commit(gone("m1")));
+        yield* after(save(message));
+        yield* commit(said("m1", { number: 3 }));
+        yield* after(save(message));
+        yield* after(mirror.remove(message.kind, message.id, messageScope("garden"), 9));
+        yield* mirror.put(cached);
+        yield* after(save(cached));
+        yield* after(mirror.invalidate(cached.kind, cached.id));
+        return counts;
+      }),
+    );
+    expect(found).toEqual([1, 0, 0, 1, 0, 1, 0]);
+  });
+});
+
 describe("a large store", () => {
   test("no question of the intake reads a whole table of messages, notes or occurrences, and the reads of today stay as they are", async () => {
     const texts = new Set<string>();
@@ -329,6 +375,8 @@ describe("a large store", () => {
               intake.asked({ request: "q1", thread: "garden", direction: "older" }),
               intake.answered("q1", { reached: null, more: null, isDone: true }),
               intake.question("q1"),
+              intake.saveFiles({ kind: "message", id: "m1" }, [{ id: "f1", locator: Redacted.make("place") }]),
+              intake.locatorOf({ kind: "message", id: "m1" }, "f1"),
             ]),
           );
           const today = yield* Effect.flatMap(mirror.active, (generation) =>

@@ -1,5 +1,5 @@
 import { mirrorScope } from "@ownmcp.dev/core/mirror-pages";
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect, Redacted, Schema } from "effect";
 import type { SqlClient } from "effect/sql";
 
 export type Time = DateTime.Utc | null;
@@ -73,6 +73,11 @@ export interface Answered {
   readonly reached: string | null;
   readonly more: string | null;
   readonly isDone: boolean;
+}
+
+interface EntityName {
+  readonly kind: string;
+  readonly id: string;
 }
 
 type MarkerRow = Omit<Marker, "removedAt" | "isUnsure" | "through"> & { readonly removedAt: number | null; readonly unsure: number; readonly through: number | null };
@@ -264,7 +269,23 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
 
   const unmarkOpen = Effect.asVoid(sql`DELETE FROM intake_open`);
 
-  return { around, joinedBy, messagesIn, bounds, recorded, keep, end, asked, answered, question, markOpen, unmarkOpen };
+  const saveFiles = ({ kind, id }: EntityName, files: ReadonlyArray<{ readonly id: string; readonly locator?: Redacted.Redacted | undefined }>) =>
+    Effect.gen(function* () {
+      yield* sql`DELETE FROM intake_file WHERE entry = (SELECT entry FROM entity WHERE kind = ${kind} AND id = ${id}) AND attachment NOT IN ${listed(files.map((file) => file.id))}`;
+      for (const { id: attachment, locator } of files) {
+        if (locator === undefined) continue;
+        yield* sql`INSERT INTO intake_file (entry, attachment, locator) SELECT entry, ${attachment}, ${Redacted.value(locator)} FROM entity WHERE kind = ${kind} AND id = ${id} AND removed_at IS NULL
+          ON CONFLICT (entry, attachment) DO UPDATE SET locator = excluded.locator`;
+      }
+    });
+
+  const locatorOf = ({ kind, id }: EntityName, attachment: string) =>
+    Effect.map(
+      sql<{ readonly locator: string }>`SELECT f.locator FROM entity e CROSS JOIN intake_file f ON f.entry = e.entry AND f.attachment = ${attachment} WHERE e.kind = ${kind} AND e.id = ${id}`,
+      ([row]) => (row === undefined ? undefined : Redacted.make(row.locator, { label: "locator" })),
+    );
+
+  return { around, joinedBy, messagesIn, bounds, recorded, keep, end, asked, answered, question, markOpen, unmarkOpen, saveFiles, locatorOf };
 };
 
 export type IntakeStore = ReturnType<typeof makeIntakeStore>;
