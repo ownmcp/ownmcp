@@ -71,7 +71,8 @@ const BY_ASSISTANT: &str = "--by-assistant";
 const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
 const CANNOT_START: &str = "OwnMCP cannot start";
 const NO_ANSWER: &str = "OwnMCP does not respond. Restart your device, then open OwnMCP again.";
-const TELL_NO_ANSWER: &str = "--tell-no-answer";
+const TELL: &str = "--tell";
+const REASON: &str = "OWNMCP_REASON";
 #[cfg(not(target_os = "macos"))]
 const STARTED_AGAIN: &str = "OWNMCP_STARTED_AGAIN";
 #[cfg(windows)]
@@ -1298,6 +1299,10 @@ fn refuse(reason: &str) -> ! {
     if background() {
         leave(1)
     }
+    #[cfg(not(target_os = "macos"))]
+    if tell_apart(reason) {
+        leave(1)
+    }
     tell(reason, 1)
 }
 
@@ -1378,20 +1383,28 @@ fn arguments_again(arguments: impl Iterator<Item = String>, links: Vec<String>, 
         .collect()
 }
 
-fn unanswered(quiet: bool) -> ! {
-    if !quiet
-        && let Ok(program) = std::env::current_exe()
-        && let Ok(_teller) = std::process::Command::new(program)
-            .arg(TELL_NO_ANSWER)
+fn tell_apart(reason: &str) -> bool {
+    let teller = std::env::current_exe().and_then(|program| {
+        std::process::Command::new(program)
+            .arg(TELL)
+            .env(REASON, reason)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
-    {
-        #[cfg(windows)]
+    });
+    #[cfg(windows)]
+    if let Ok(teller) = &teller {
         unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(_teller.id());
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(teller.id());
         }
+    }
+    teller.is_ok()
+}
+
+fn unanswered(quiet: bool) -> ! {
+    if !quiet {
+        tell_apart(NO_ANSWER);
     }
     leave(4)
 }
@@ -1455,12 +1468,14 @@ fn install_at_start(app: &App) -> SetUp {
 }
 
 fn main() {
-    if std::env::args().any(|argument| argument == TELL_NO_ANSWER) {
+    if std::env::args().any(|argument| argument == TELL)
+        && let Ok(reason) = std::env::var(REASON)
+    {
         #[cfg(target_os = "linux")]
         if !has_display() {
             leave(1)
         }
-        tell(NO_ANSWER, 0)
+        tell(&reason, 0)
     }
     #[cfg(not(target_os = "macos"))]
     let started_again = std::env::var_os(STARTED_AGAIN).is_some();
