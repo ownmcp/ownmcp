@@ -45,6 +45,7 @@ export type Binding = {
 };
 
 export type AppChromeExecutor = {
+  readonly name: "desktop";
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
@@ -338,6 +339,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
     return {
       identify: (watched) => Effect.flatMap(authority(probe.operation), (context) => Effect.map(probed(context, true, watched), ({ proof }) => proof)),
       executorFor: (identity) => ({
+        name: "desktop",
         prepare: (request) => Effect.asVoid(run(identity, request, false, "write")),
         read: (request) => replied(identity, request, "read"),
         write: (request) => replied(identity, request, "write"),

@@ -1,6 +1,6 @@
 import { Clock, Context, Effect, Latch, Option, Schema } from "effect";
 import { SqlClient, type SqlError } from "effect/sql";
-import { AttemptRecord } from "@ownmcp.dev/contracts/attempt";
+import { type AttemptExecutor, AttemptRecord } from "@ownmcp.dev/contracts/attempt";
 import type { Origin } from "@ownmcp.dev/contracts/errors";
 import { LimitKey } from "@ownmcp.dev/contracts/settings";
 import type { CursorExpired } from "./activity.ts";
@@ -169,6 +169,10 @@ export const journalMigrations = {
     yield* sql`ALTER TABLE claim_role ADD COLUMN unit TEXT NOT NULL DEFAULT 'request' CHECK (unit IN ('request', 'call'))`;
     yield* sql`ALTER TABLE history ADD COLUMN unit TEXT NOT NULL DEFAULT 'request' CHECK (unit IN ('request', 'call'))`;
   }),
+  "13_executor": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE claim ADD COLUMN executor TEXT`;
+  }),
 };
 
 export const renewedAtIn = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => renewal?.at);
@@ -306,6 +310,12 @@ export interface Occurrence {
   readonly place: string;
 }
 
+export interface Marker {
+  readonly occurrence?: Occurrence | undefined;
+  readonly tool?: string | undefined;
+  readonly executor?: AttemptExecutor | undefined;
+}
+
 export interface HistoryRow {
   readonly account: string;
   readonly operation: string;
@@ -353,6 +363,8 @@ type ActionRow = Pick<ClaimRow, "id" | "state" | "outcome" | "repeat_of"> & { re
 const actionReceiptOf = ({ id, after, attempt, capture, disposition }: ActionRow): ActionReceipt => ({ id, after, attempt: decodeAttempt(attempt), capture: { id: capture, disposition } });
 
 type CoolingCall = { readonly account: string; readonly origin: string } & ({ readonly effect: "read" } | ({ readonly effect: "write" } & Pick<ClaimRow, "scope" | "operation" | "identity">));
+
+const executorOf = (executor: AttemptExecutor | null) => (executor === null ? {} : { executor });
 
 const claimOf = (row: ClaimRow): Claim => ({ id: row.id, account: row.account, scope: row.scope, operation: row.operation, state: row.state, outcome: row.outcome, repeatOf: row.repeat_of });
 
@@ -610,14 +622,14 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const attemptInScope = (scope: string, claim: string) =>
     Effect.map(
-      sql<{ readonly tool: string | null; readonly account: string; readonly attempt: string; readonly settled_at: number | null }>`SELECT tool, account, attempt, settled_at FROM claim WHERE id = ${claim} AND scope = ${scope}`,
-      ([row]) => Option.map(Option.fromNullishOr(row), ({ tool, account, attempt, settled_at }) => ({ tool, account, attempt: decodeAttempt(attempt), settledAt: settled_at })),
+      sql<{ readonly tool: string | null; readonly account: string; readonly attempt: string; readonly settled_at: number | null; readonly executor: AttemptExecutor | null }>`SELECT tool, account, attempt, settled_at, executor FROM claim WHERE id = ${claim} AND scope = ${scope}`,
+      ([row]) => Option.map(Option.fromNullishOr(row), ({ tool, account, attempt, settled_at, executor }) => ({ tool, account, attempt: decodeAttempt(attempt), settledAt: settled_at, ...executorOf(executor) })),
     );
 
   const attemptByIntent = (account: string, scope: string, intent: string) =>
     Effect.map(
-      sql<{ readonly tool: string | null; readonly attempt: string; readonly settled_at: number | null }>`SELECT tool, attempt, settled_at FROM claim WHERE account = ${account} AND scope = ${scope} AND intent = ${intent}`,
-      ([row]) => Option.map(Option.fromNullishOr(row), ({ tool, attempt, settled_at }) => ({ tool, attempt: decodeAttempt(attempt), settledAt: settled_at })),
+      sql<{ readonly tool: string | null; readonly attempt: string; readonly settled_at: number | null; readonly executor: AttemptExecutor | null }>`SELECT tool, attempt, settled_at, executor FROM claim WHERE account = ${account} AND scope = ${scope} AND intent = ${intent}`,
+      ([row]) => Option.map(Option.fromNullishOr(row), ({ tool, attempt, settled_at, executor }) => ({ tool, attempt: decodeAttempt(attempt), settledAt: settled_at, ...executorOf(executor) })),
     );
 
   const accountsOf = (scope: string, intent: string) =>
@@ -656,11 +668,11 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       return page;
     });
 
-  const marked = (claim: string, occurrence: Occurrence | undefined, tool: string | undefined) =>
+  const marked = (claim: string, { occurrence, tool, executor }: Marker) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const [row] = yield* sql<{ readonly account: string; readonly effect: "read" | "write"; readonly operation: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, settled_at = NULL, attempt = ${encodeAttempt(pending)}, tool = COALESCE(${tool ?? null}, tool)
+        const [row] = yield* sql<{ readonly account: string; readonly effect: "read" | "write"; readonly operation: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, settled_at = NULL, attempt = ${encodeAttempt(pending)}, tool = COALESCE(${tool ?? null}, tool), executor = ${executor ?? null}
           WHERE id = ${claim} AND state = 'claimed' RETURNING account, effect, operation`;
         if (row === undefined) return yield* new NotDispatchable({ claim, state: yield* stateOf(claim) });
         if (row.effect === "write") {
@@ -678,8 +690,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
-  const handoff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, occurrence?: Occurrence, tool?: string) =>
-    Effect.flatMap(marked(claim, occurrence, tool), (account) => Effect.provideService(send, Admitted, { claim, account }));
+  const handoff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, marker: Marker = {}) =>
+    Effect.flatMap(marked(claim, marker), (account) => Effect.provideService(send, Admitted, { claim, account }));
 
   const settle = (claim: string, settlement: Settlement, result: HistoryResult) =>
     sql.withTransaction(
