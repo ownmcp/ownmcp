@@ -265,13 +265,13 @@ What the engine has to do, because the package cannot:
 
 ## How the platforms fit
 
-Read from the published code and documents of each platform between 24 November and 30 December 2026. A row is proven once a case in `fixtures/conformance/` has it. The cases of Moodle come with its own bridge, and every other platform has its cases there.
+Read from the published code and documents of each platform between 24 November and 31 December 2026. A row is proven once a case in `fixtures/conformance/` has it. The cases of Moodle come with its own bridge, and every other platform has its cases there.
 
 | Platform | What differs from a plain chat | Where the contract has it |
 | --- | --- | --- |
 | LinkedIn | It runs in the browser of the person, as a recipe. It has pages and no live events. | `Descriptor` and `Limits`, no bridge |
 | WhatsApp | A code is replaced several times before it is scanned. Older messages arrive in pushed parts. A person has a phone id and a hidden id. The library confirms a message before OwnMCP has saved it. The server names the hosts for files. | `Display`, `Pending`, `HistoryDone`, `AliasFound`, `acknowledged_early`, a family of hosts in `requests`, `headers` of `webSocket`, `ThreadCleared`, `ThreadDeleted` |
-| LINE | After the code, the person types a PIN on the phone. A second desktop session can end this one. The access token changes. A new device has no key for some old messages. A receipt holds for all earlier messages. | two `Display` steps, `replaced`, `transact`, `withheld`, `upTo`, `fileWithoutText` in `Limits` |
+| LINE | After the code, the person types a PIN on the phone. A second desktop session can end this one. The access token changes. A new device has no key for some old messages. A receipt holds for all earlier messages. | two `Display` steps, `signed_out`, `transact`, `withheld`, `upTo`, `fileWithoutText` in `Limits` |
 | Telegram | A code can be followed by a password. A deletion in a private chat names the message and no chat. A long absence needs a repair, or leaves a gap. | `Display`, `Input`, `messageIds`, `repair`, `SyncGap` |
 | Discord | A server has channels, and a channel has threads. A person can use a channel for reading only. The server names the address for a new connection. | `ThreadParent`, `capabilities` in `ThreadInfo`, a family of hosts in `requests` |
 | X | An encrypted chat needs a PIN on this device. Its keys come back only with that PIN. | `Unlock`, `locked`, `withheld` |
