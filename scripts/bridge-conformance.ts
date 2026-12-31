@@ -23,6 +23,7 @@ import { connectProbes } from "./bridge-conformance-connect.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
 import { lookupProbes } from "./bridge-conformance-lookup.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
+import { turnsOf, withinTurns } from "./bridge-conformance-time.ts";
 
 const root = path.resolve(import.meta.dir, "..");
 
@@ -302,7 +303,7 @@ const waitsOf = (longest: Duration.Duration): Waits => {
     within: (effect, late, when = "") =>
       Effect.suspend(() => {
         last = late;
-        return Effect.flatMap(Effect.timeoutOption(effect, longest), Option.match({ onNone: () => ended(`${late()} within ${Duration.toSeconds(longest)} s${when}`), onSome: Effect.succeed }));
+        return Effect.flatMap(withinTurns(effect, longest), Option.match({ onNone: () => ended(`${late()} within ${Duration.toSeconds(longest)} s${when}`), onSome: Effect.succeed }));
       }),
     last: () => last(),
   };
@@ -316,7 +317,7 @@ const limited = <A, E>(run: Effect.Effect<A, E>, longest: Duration.Duration, lat
   Effect.gen(function* () {
     const total = Duration.sum(Duration.times(longest, waitsInARow), spareTime);
     const fiber = yield* Effect.forkDetach(run);
-    const exit = yield* Effect.timeoutOption(Fiber.await(fiber), total).pipe(Effect.onInterrupt(() => Effect.sync(() => fiber.interruptUnsafe())));
+    const exit = yield* withinTurns(Fiber.await(fiber), total).pipe(Effect.onInterrupt(() => Effect.sync(() => fiber.interruptUnsafe())));
     if (Option.isSome(exit)) return yield* exit.value;
     fiber.interruptUnsafe();
     return late(`did not end within ${Duration.toSeconds(total)} s`);
@@ -398,7 +399,7 @@ const askedWith = (engine: Engine, action: WriteAction): Effect.Effect<Answered>
 const stillOpen = ({ open }: Pick<Stage, "open">) =>
   Effect.sleep(Duration.millis(10)).pipe(
     Effect.repeat({ while: () => open() > 0 }),
-    Effect.timeoutOption(closingTime),
+    withinTurns(closingTime),
     Effect.map(() => (open() === 0 ? [] : [`${open()} connections stay open after the bridge has ended`])),
   );
 
@@ -495,7 +496,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
       Effect.gen(function* () {
         if (happening._tag === "HistoryHeld" && happening.later !== true) older.push(...happening.messages);
         yield* within(stage.play(happening), () => `the bridge did not take ${happening._tag}`);
-        if (happening._tag === "TokenEnds" && happening.answer === "lost") yield* Effect.sleep(resendWatch);
+        if (happening._tag === "TokenEnds" && happening.answer === "lost") yield* turnsOf(resendWatch);
       });
 
     const written = (action: WriteAction) =>
@@ -602,7 +603,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
       yield* played.pipe(Effect.mapError(({ problems }) => new CaseEnded(problems.map((problem) => `step ${index + 1}: ${problem}`))));
     }
     at("after the last step");
-    yield* writes > 0 ? Effect.sleep(resendWatch) : settled;
+    yield* writes > 0 ? turnsOf(resendWatch) : settled;
     const sent = stage.count("writes");
     yield* within(engine.stop, theEnd);
     const left = [...waiting, ...(yield* Queue.clear(engine.events)), ...(yield* Queue.clear(engine.steps)), ...answers];
@@ -732,7 +733,7 @@ const sentOnce = (action: WriteAction, ends: Ending, sample: Sample): Trial => (
     const after = `after ${endings[ends].after}`;
     yield* stage.play({ _tag: "NextWrite", ends, ...(ends === "accepted" && operation === "post" ? sample.later : {}) });
     const answer = yield* within(askedWith(engine, action), () => `${operation} did not answer`, ` ${after}`);
-    yield* Effect.sleep(resendWatch);
+    yield* turnsOf(resendWatch);
     const sent = stage.count("writes");
     const given = "json" in answer && isObject(answer.json) ? answer.json : undefined;
     const asked = differences(action.id, given?.["request"], `${operation} ${after}: request`);
@@ -777,7 +778,7 @@ const waitsForAnAnswer = (outage: keyof typeof outages): Trial => (engine, stage
     const stopped = yield* stoppedWhileRenewing(engine, stage, within, "held");
     if (stopped.length > 0) return stopped;
     yield* stage.play({ _tag: outage });
-    const connected = yield* Effect.timeoutOption(engine.connect, outageTime);
+    const connected = yield* withinTurns(engine.connect, outageTime);
     const refusal = Option.getOrUndefined(connected);
     if (refusal !== undefined && "refused" in refusal && refusal.refused === "Unauthenticated") return [`connect ended with Unauthenticated ${when}`];
     yield* Effect.sleep(outageTime);
@@ -821,7 +822,7 @@ const restsAtTheEnd: Trial = (engine, stage, within) =>
     const before = engine.traffic.asked();
     yield* within(engine.stop, theEnd);
     yield* stillOpen(stage);
-    yield* Effect.sleep(resendWatch);
+    yield* turnsOf(resendWatch);
     yield* settled;
     const calls = engine.traffic.asked() - before;
     return [...(calls === 0 ? [] : [`the bridge called the service ${calls} times after its end began`]), ...(stage.open() === 0 ? [] : [`${stage.open()} connections are open after the end of the bridge`])];

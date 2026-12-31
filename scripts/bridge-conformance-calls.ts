@@ -6,6 +6,7 @@ import { HistoryRequestId } from "../packages/bridge-sdk/history.ts";
 import { MessageId, PersonId } from "../packages/bridge-sdk/identity.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { apart, type Asked, besideAFile, fetched, held, isObject, known, lateAfter, outgoing, shared } from "./bridge-conformance-files.ts";
+import { withinTurns } from "./bridge-conformance-time.ts";
 
 const text = "An invented text of a call";
 
@@ -45,13 +46,13 @@ export const hasAnswered = (answer: Answered | Downloaded) => {
   return "json" in answer && !(isObject(answer.json) && ["Rejected", "Unknown"].includes(String(answer.json["_tag"])));
 };
 
-export const withPatience = ({ longest }: Asked, asking: Effect.Effect<Answered | Downloaded>) => Effect.map(Effect.timeoutOption(asking, longest), Option.getOrElse((): Answered => ({ refused: lateAfter(longest) })));
+export const withPatience = ({ longest }: Asked, asking: Effect.Effect<Answered | Downloaded>) => Effect.map(withinTurns(asking, longest), Option.getOrElse((): Answered => ({ refused: lateAfter(longest) })));
 
 export const stopLimit = Duration.seconds(10);
 
 export const stopped = ({ engine }: Pick<Asked, "engine">, when: string) =>
   Effect.gen(function* () {
     const stopping = yield* apart(engine.stop);
-    const ended = yield* Effect.timeoutOption(Fiber.join(stopping), stopLimit);
+    const ended = yield* withinTurns(Fiber.join(stopping), stopLimit);
     return Option.isSome(ended) ? [] : [`${when}: the connection did not end within ${Duration.toSeconds(stopLimit)} s`];
   }).pipe(Effect.scoped);

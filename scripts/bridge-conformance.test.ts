@@ -18,6 +18,7 @@ import { fileProbes } from "./bridge-conformance-files.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
 import { lookupProbes } from "./bridge-conformance-lookup.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
+import { withinTurns } from "./bridge-conformance-time.ts";
 import { casesFolder, conformance, contractFile, coverageProblems, generalCases, operationProblems, readContract, readSuites, resendWatch, runCase, sampleOf, type Suite, suiteReport } from "./bridge-conformance.ts";
 
 const contract = readContract(readFileSync(contractFile, "utf8"));
@@ -124,7 +125,7 @@ describe.concurrent("the conformance cases", () => {
     expect(await Effect.runPromise(operationProblems(away, "linked", { longest: Duration.millis(100) }))).toEqual(["connect did not end within 0.1 s"]);
   });
 
-  const atMost = <A>(run: Effect.Effect<A>) => Effect.runPromise(Effect.map(Effect.timeoutOption(run, "40 seconds"), Option.getOrElse(() => "the check goes on")));
+  const atMost = <A>(run: Effect.Effect<A>) => Effect.runPromise(Effect.map(withinTurns(run, Duration.seconds(40)), Option.getOrElse(() => "the check goes on")));
   const problemsIn = (candidate: Candidate, steps: BridgeCase["steps"], longest: Duration.Duration) => atMost(Effect.map(runCase(candidate, invented(steps), "linked", longest), ({ problems }) => problems));
 
   const endOf = (candidate: Candidate, longest: Duration.Duration) => Promise.all([problemsIn(candidate, [{ service: { _tag: "NextWrite", ends: "accepted" } }], longest), atMost(operationProblems(candidate, "linked", { longest }))]);
@@ -366,7 +367,7 @@ describe.concurrent("a wrong bridge fails", () => {
           return host.fetch(address, options);
         };
         return Effect.andThen(
-          Effect.addFinalizer(() => Effect.sleep(isRenewing ? "12 seconds" : 0)),
+          Effect.addFinalizer(() => (isRenewing ? withinTurns(Effect.never, Duration.seconds(12)) : Effect.void)),
           chatBridge.connect({ ...host, fetch }, checkpoints),
         );
       },

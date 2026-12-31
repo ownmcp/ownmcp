@@ -6,6 +6,7 @@ import type { Capabilities, ChangeKind, ChatOperation } from "../packages/bridge
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
 import { BridgeAttachment, FileStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
+import { turnsOf, withinTurns } from "./bridge-conformance-time.ts";
 
 export interface Judged {
   readonly problems: ReadonlyArray<string>;
@@ -79,7 +80,7 @@ export const shared = ({ engine, stage, sample, longest }: Asked) =>
     const arrived = yield* Queue.take(engine.events).pipe(
       Effect.map((seen) => ("json" in seen ? givenIn(seen.json)[0] : undefined)),
       Effect.repeat({ until: (found) => found !== undefined }),
-      Effect.timeoutOption(longest),
+      withinTurns(longest),
     );
     const found = Option.getOrUndefined(arrived);
     if (found === undefined) return [`the message with the file: ${lateAfter(longest)}`];
@@ -89,7 +90,7 @@ export const shared = ({ engine, stage, sample, longest }: Asked) =>
 
 export const fetched = ({ engine, sample, longest }: Asked, part?: HeldPart, { size, maxBytes = partBytes * changed.length }: { readonly size?: number; readonly maxBytes?: number } = {}): Effect.Effect<Downloaded> => {
   const source = { thread: engine.address(sample.chat), messageId: MessageId.make(sample.one.id) };
-  return engine.fetchFile({ source, attachment: { ...file, ...given.get(engine), ...(size === undefined ? {} : { size }) }, maxBytes }, part).pipe(Effect.timeoutOption(longest), Effect.map(Option.getOrElse((): Downloaded => ({ refused: lateAfter(longest) }))));
+  return engine.fetchFile({ source, attachment: { ...file, ...given.get(engine), ...(size === undefined ? {} : { size }) }, maxBytes }, part).pipe(withinTurns(longest), Effect.map(Option.getOrElse((): Downloaded => ({ refused: lateAfter(longest) }))));
 };
 
 export const said = (seen: Exclude<Downloaded, { readonly arrival: unknown }>) => ("malformed" in seen ? seen.malformed : [seen.refused, seen.detail].filter((part) => part !== undefined).join(" "));
@@ -239,7 +240,7 @@ const poll = Duration.millis(10);
 
 const steadyPolls = 50;
 
-export const isSoon = (isSo: () => boolean, limit: Duration.Duration) => Effect.sync(isSo).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced(poll) }), Effect.timeoutOption(limit), Effect.map(Option.isSome));
+export const isSoon = (isSo: () => boolean, limit: Duration.Duration) => Effect.sync(isSo).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced(poll) }), withinTurns(limit), Effect.map(Option.isSome));
 
 export const withoutStalls = "the stage counts no open download after FileHeld with stalls";
 
@@ -281,13 +282,13 @@ export const outgoing = (content: OutgoingFile["content"] = streamOf(known), let
 
 const asking = ({ engine, sample }: Asked, id: string, files: ReadonlyArray<OutgoingFile>, limit: Duration.Duration, own: string): Effect.Effect<Answered> =>
   engine.post({ id: WriteRequestId.make(id), thread: engine.address(sample.chat), content: { text: own, files } }).pipe(
-    Effect.timeoutOption(limit),
+    withinTurns(limit),
     Effect.map(Option.getOrElse((): Answered => ({ refused: lateAfter(limit) }))),
   );
 
 const sending = (asked: Asked, id: string, files: ReadonlyArray<OutgoingFile>, limit: Duration.Duration, own = text) => asking(asked, id, files, limit, besideAFile(asked, own));
 
-const posted = (asked: Asked, files: ReadonlyArray<OutgoingFile>) => Effect.tap(sending(asked, "write-1", files, asked.longest), Effect.sleep(asked.resendWatch));
+const posted = (asked: Asked, files: ReadonlyArray<OutgoingFile>) => Effect.tap(sending(asked, "write-1", files, asked.longest), turnsOf(asked.resendWatch));
 
 export const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -345,7 +346,7 @@ const refusesATextBesideAFile = (asked: Asked) =>
     const when = "a text beside a file";
     let readings = 0;
     const answer = yield* asking(asked, "write-1", [outgoing(Stream.suspend(() => ((readings += 1), streamOf(known))))], asked.longest, text);
-    yield* Effect.sleep(asked.resendWatch);
+    yield* turnsOf(asked.resendWatch);
     const reason = outcomeIn(answer)?.["reason"];
     const isInvalid = isObject(reason) && reason["_tag"] === "InvalidRequest";
     return judged([
@@ -378,7 +379,7 @@ const sendsAnotherAfter = (asked: Asked) =>
     const first = yield* sentAs(asked, { id: "write-1", said: text, file: outgoing(), when: "the first of two posts" });
     yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...sample.later });
     const second = yield* sentAs(asked, { id: "write-2", said: text, file: outgoing(streamOf(changed), changed, other), when: "the second of two posts" });
-    yield* Effect.sleep(resendWatch);
+    yield* turnsOf(resendWatch);
     return judged([...first, ...second, ...wrongCount(asked, 2, "two posts")]);
   });
 
@@ -386,7 +387,7 @@ const sendsAnotherDuring = (asked: Asked) =>
   Effect.gen(function* () {
     const { stage, sample, longest, resendWatch } = asked;
     const [reached, going] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
-    const waiting = Stream.drain(Stream.fromEffect(Effect.andThen(Deferred.succeed(reached, undefined), Effect.andThen(Effect.timeoutOption(Deferred.await(going), longest), Deferred.succeed(going, undefined)))));
+    const waiting = Stream.drain(Stream.fromEffect(Effect.andThen(Deferred.succeed(reached, undefined), Effect.andThen(withinTurns(Deferred.await(going), longest), Deferred.succeed(going, undefined)))));
     const content = Stream.concat(Stream.take(streamOf(known), 1), Stream.concat(waiting, Stream.drop(streamOf(known), 1)));
     const overtaken = { id: "write-1", said: text, file: outgoing(content), when: "a post that another one overtakes" };
     const overtaking = { id: "write-2", said: "Another invented text with a file", file: outgoing(streamOf(changed), changed), when: "a post during the upload of another one" };
@@ -397,7 +398,7 @@ const sendsAnotherDuring = (asked: Asked) =>
     yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...sample.mine });
     yield* Deferred.succeed(going, undefined);
     const first = yield* Fiber.join(sent);
-    yield* Effect.sleep(resendWatch);
+    yield* turnsOf(resendWatch);
     return judged([...first, ...second, ...wrongCount(asked, 2, "two posts at the same time")]);
   }).pipe(Effect.scoped);
 
