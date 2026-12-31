@@ -700,6 +700,22 @@ const borrowedProblems = ({ bridge: { capabilities }, platforms }: Candidate): R
   return borrowed.length === 0 ? [] : [`requests in capabilities.json names ${borrowed.join(" and ")}, which is the invented service and no part of a platform`];
 };
 
+const PackageVersion = Schema.fromJsonString(Schema.Struct({ version: Schema.String }));
+
+const installedVersion = (name: string, folder: string): string | undefined => {
+  const file = path.join(folder, "node_modules", name, "package.json");
+  if (existsSync(file)) return Schema.decodeUnknownSync(PackageVersion)(readFileSync(file, "utf8")).version;
+  const above = path.dirname(folder);
+  return above === folder ? undefined : installedVersion(name, above);
+};
+
+const libraryProblems = ({ bridge: { capabilities } }: Candidate, folder: string | undefined): ReadonlyArray<string> => {
+  const { library, runtime } = capabilities;
+  if (library === undefined || runtime !== "library" || folder === undefined) return [];
+  const installed = installedVersion(library.name, folder);
+  return installed === library.version ? [] : [`library in capabilities.json names ${library.name} ${library.version}, and ${installed === undefined ? "it is not installed" : `${installed} is installed`}`];
+};
+
 const resultLine = ({ behind, platforms }: Candidate, tallies: ReadonlyArray<Tally>) => {
   const total = (of: keyof Tally) => tallies.reduce((sum, tally) => sum + tally[of], 0);
   const unreached = platforms === "all" ? "" : `, ${total("unreached")} whose control ended before its first step`;
@@ -1084,7 +1100,7 @@ const hiddenProblems = ({ bridge: { capabilities }, without = [] }: Candidate, c
   });
 };
 
-export const conformance = (candidate: Candidate, contract: Contract, held: ReadonlyArray<Suite>, { only, now, longest = patience }: { readonly only?: ReadonlyArray<string>; readonly now: number; readonly longest?: Duration.Duration }): Effect.Effect<Report> =>
+export const conformance = (candidate: Candidate, contract: Contract, held: ReadonlyArray<Suite>, { only, now, longest = patience, folder }: { readonly only?: ReadonlyArray<string>; readonly now: number; readonly longest?: Duration.Duration; readonly folder?: string }): Effect.Effect<Report> =>
   Effect.gen(function* () {
     const wanted = only ?? candidate.platforms;
     const suites = wanted === "all" ? held : [...new Set(wanted)].flatMap((platform) => held.filter((suite) => suite.platform === platform));
@@ -1104,7 +1120,7 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const unasked = [...(isWithoutConnection(candidate) ? leaving("connection", connectProbes) : []), ...(isWithoutRenewal(candidate) ? leaving("renewal", [...renewalProbes, ...sessionProbes]) : [])];
     const hasPassed = reports.some(({ passed }) => passed > 0);
     const failures = [...reports, ...shared, ...files].reduce((sum, report) => sum + report.failures, 0);
-    const problems = [...borrowedProblems(candidate), ...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
+    const problems = [...borrowedProblems(candidate), ...libraryProblems(candidate, folder), ...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
     return {
       lines: [...reports.flatMap(({ lines }) => lines), ...shared.flatMap(({ lines }) => lines), ...files.flatMap(({ lines }) => lines), ...unasked, ...problems.map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`, resultLine(candidate, [...reports, ...shared].map(({ tally }) => tally))],
       failures: failures + problems.length,
@@ -1121,8 +1137,9 @@ const inventedFile = "fixtures/chat/candidate.ts";
 
 if (import.meta.main) {
   const { values } = parseArgs({ options: { bridge: { type: "string", default: path.join(root, inventedFile) }, platform: { type: "string", multiple: true } } });
-  const { default: candidate }: { readonly default: Candidate } = await import(path.resolve(values.bridge));
-  const { lines, failures } = await Effect.runPromise(conformance(candidate, readContract(readFileSync(contractFile, "utf8")), readSuites(casesFolder), { ...(values.platform === undefined ? {} : { only: values.platform }), now: Date.now() }));
+  const file = path.resolve(values.bridge);
+  const { default: candidate }: { readonly default: Candidate } = await import(file);
+  const { lines, failures } = await Effect.runPromise(conformance(candidate, readContract(readFileSync(contractFile, "utf8")), readSuites(casesFolder), { ...(values.platform === undefined ? {} : { only: values.platform }), now: Date.now(), folder: path.dirname(file) }));
   for (const line of lines) console.log(line);
   process.exit(failures === 0 ? 0 : 1);
 }
