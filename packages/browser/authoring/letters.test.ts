@@ -24,6 +24,6 @@ test.each([
   expect(runs.filter((run) => !isScattered(run)).length / runs.length).toBeLessThanOrEqual(percent / 100);
 });
 
-test.each(["internationalization", "Geschwindigkeitsbegrenzung", "Kraftfahrzeughaftpflichtversicherung", "zhonghuarenmingongheguo", "getAuthenticationTokenProvider", "ApplicationConfigurationService", "correcthorsebatterystaple", "kqjwhexzplm"])("%s stays", (run) => {
+test.each(["internationalization", "Geschwindigkeitsbegrenzung", "Kraftfahrzeughaftpflichtversicherung", "zhonghuarenmingongheguo", "getAuthenticationTokenProvider", "withPlatformTools", "addGlobalMiddleware", "ApplicationConfigurationService", "correcthorsebatterystaple", "kqjwhexzplm"])("%s stays", (run) => {
   expect(isScattered(run)).toBe(false);
 });
