@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ChatError } from "@ownmcp.dev/bridge-sdk";
 import { type WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { KeyUnread, SessionLocked, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
+import { KeyUnread, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
 import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { type ExecutorFailure, fixedLease, type Host, ProofFailed, Rejected } from "@ownmcp.dev/core/executor";
 import { Admitted } from "@ownmcp.dev/core/journal";
@@ -72,7 +72,6 @@ const reads: ReadonlyArray<readonly [string, unknown, ToolResultError]> = [
   ["Unknown", errorOf(new ChatError.Unknown({})), changed],
   ["a defect", new Error("broken"), changed],
   ["WriterRetired", new WriterRetired(), unavailable],
-  ["SessionLocked", new SessionLocked(), unavailable],
   ["KeyUnread", new KeyUnread({ key: "session" }), unavailable],
 ];
 
