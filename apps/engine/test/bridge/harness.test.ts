@@ -99,6 +99,29 @@ describe("the small engine of the conformance cases", () => {
     expect(readings).toEqual(["whole", "FileStopped"]);
   });
 
+  test("gets a repeatable refusal from the invented bridge if an upload meets an error of the server", async () => {
+    const sent: Array<string> = [];
+    const refusing: typeof chatBridge = {
+      ...chatBridge,
+      connect: (host, checkpoints) =>
+        chatBridge.connect(
+          {
+            ...host,
+            fetch: (input, init) => {
+              const { pathname } = new URL(input instanceof Request ? input.url : input);
+              if (init?.method === "POST") sent.push(pathname);
+              return pathname === "/part" ? Promise.resolve(new Response("", { status: 502 })) : host.fetch(input, init);
+            },
+          },
+          checkpoints,
+        ),
+    };
+    const bytes = new Uint8Array([1, 2, 3]);
+    const file = { name: "invented.bin", contentType: "application/octet-stream", size: 3, sha256: digestOf(bytes), content: Stream.make(bytes) };
+    const answer = await Effect.runPromise(Effect.flatMap(engineOf(refusing), (engine) => engine.post({ id: WriteRequestId.make("write-1"), thread: engine.address("chat-1"), content: { text: "", files: [file] } })).pipe(Effect.scoped));
+    expect({ answer, sent }).toEqual({ answer: { json: { _tag: "Rejected", request: "write-1", reason: { _tag: "Transport", retry: "retry" } } }, sent: ["/part"] });
+  });
+
   const asked = (method: string, status: number, redirect: "follow" | "error" | "manual") =>
     Effect.gen(function* () {
       const requests: Array<string> = [];

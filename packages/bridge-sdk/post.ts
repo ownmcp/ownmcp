@@ -41,7 +41,10 @@ export const DeleteRequest = Schema.Struct({
 
 export type DeleteRequest = typeof DeleteRequest.Type;
 
-const isProof = (reason: ChatError.ChatErrorReason) => reason.retry !== "uncertain" && reason._tag !== "InvalidResponse";
+const isProof = (reason: ChatError.ChatErrorReason) => {
+  if (reason._tag === "PlatformUnavailable" || reason._tag === "InvalidResponse") return false;
+  return reason._tag === "Transport" ? reason.retry === "retry" : reason.retry !== "uncertain";
+};
 
 export const WriteOutcome = Schema.TaggedUnion({
   Submitted: { request: WriteRequestId, reference: Schema.optionalKey(Schema.NonEmptyString) },
