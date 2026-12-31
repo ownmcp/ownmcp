@@ -63,14 +63,14 @@ const endApps = async () => {
   for (const { pid } of versionsOf()) await stopPid(pid);
 };
 
-const wanted = (press: string | null, minimize = false) => {
+const wanted = (press: string | null, window: { readonly minimize?: boolean; readonly hide?: boolean } = {}) => {
   fs.mkdirSync(drill, { recursive: true });
-  fs.writeFileSync(path.join(drill, "request.json"), JSON.stringify({ from: installed, press, minimize }));
+  fs.writeFileSync(path.join(drill, "request.json"), JSON.stringify({ from: installed, press, ...window }));
 };
 
-const start = async (target: Target, { press = null, minimize = false, args = [], keepLog = false }: { readonly press?: string | null; readonly minimize?: boolean; readonly args?: readonly string[]; readonly keepLog?: boolean } = {}) => {
+const start = async (target: Target, { press = null, minimize = false, hide = false, args = [], keepLog = false }: { readonly press?: string | null; readonly minimize?: boolean; readonly hide?: boolean; readonly args?: readonly string[]; readonly keepLog?: boolean } = {}) => {
   if (!keepLog) fs.rmSync(log, { force: true });
-  wanted(press, minimize);
+  wanted(press, { minimize, hide });
   const child = Bun.spawn([target.shell, ...args], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   tracked(child.pid);
   return child;
@@ -417,6 +417,15 @@ const whileIdle = async (target: Target, feed: ReturnType<typeof serve>) => {
     const ready = await reaches("A package that waits", () => states(old.pid).some(({ kind }) => kind === "ready"));
     await Bun.sleep(2.5 * minute);
     return verdict(ready && running(old.pid) && versionsOf().every(({ version }) => version === installed), observed());
+  });
+  if (process.platform !== "darwin") return;
+  await again(target);
+  await row("Hide OwnMCP holds the idle restart back", async () => {
+    const old = await start(target, { hide: true });
+    const ready = await reaches("A package that waits", () => states(old.pid).some(({ kind }) => kind === "ready"));
+    await Bun.sleep(2.5 * minute);
+    const visible = pages().at(-1)?.visible;
+    return verdict(ready && visible === false && running(old.pid) && versionsOf().every(({ version }) => version === installed), `visible ${visible}, ${observed()}`);
   });
 };
 

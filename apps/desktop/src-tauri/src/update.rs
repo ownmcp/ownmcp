@@ -530,6 +530,7 @@ impl Apply for Installer {
     fn apply(&self, update: &Update, bytes: &[u8], cause: Cause) -> tauri_plugin_updater::Result<()> {
         let comeback = Comeback::after(
             cause,
+            crate::is_open(&self.app),
             self.app.package_info().version.to_string(),
             self.app.state::<Links>().kept(),
             now_millis(),
