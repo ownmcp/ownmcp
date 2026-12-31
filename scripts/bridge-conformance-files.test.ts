@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { Duration, Effect, Queue, Semaphore, Stream } from "effect";
-import { digestOf, engineWith } from "../apps/engine/test/bridge/harness.ts";
+import { digestOf, engineWith, firstOf } from "../apps/engine/test/bridge/harness.ts";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
 import { digestHeader, sizeHeader } from "../fixtures/chat/service.ts";
@@ -528,7 +528,7 @@ describe.concurrent("the invented bridge", () => {
       const stage = yield* defaultCandidate.stage({ self: "person-1", starts: "linked", route: "linked" });
       const engine = yield* engineWith({ bridge, account: "account-1", route: "linked", reach: stage.reach, session: stage.session });
       yield* engine.connect;
-      yield* Queue.take(engine.events);
+      yield* firstOf(engine);
       yield* stage.play({ _tag: "FileHeld", id: "file-1", host: "media-invented-1", content: "An invented drawing", version: "version-1" });
       const request = { source: { thread: engine.address("chat-1"), messageId: MessageId.make("message-1") }, attachment: { id: "file-1" }, maxBytes: 100 };
       return { engine, stage, request };

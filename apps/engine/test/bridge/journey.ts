@@ -4,7 +4,7 @@ import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import { type Service, startService } from "../../../../fixtures/chat/service.ts";
 import { HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { type Answered, type Engine, engineWith, type Observed } from "./harness.ts";
+import { type Answered, type Engine, engineWith, firstOf, type Observed } from "./harness.ts";
 
 export const Rows = Schema.Array(Schema.Struct({ name: Schema.String, passed: Schema.Boolean, observed: Schema.String }));
 
@@ -93,7 +93,7 @@ const journey = Effect.gen(function* () {
     const first = yield* signedIn(engine, service);
     yield* closedAgain(service);
     yield* engine.connect;
-    yield* nextOf(engine.events);
+    yield* firstOf(engine);
     open = service.open();
     return [...first, ...(yield* read(engine, service)), ...(yield* written(engine, service))];
   }).pipe(Effect.scoped);

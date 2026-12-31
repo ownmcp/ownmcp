@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { DateTime, Schema } from "effect";
 import { ChatEvent } from "effect/chat";
 
 const Id = Schema.NonEmptyString;
@@ -61,7 +61,16 @@ export const Alias = Schema.Union([
 
 export type Alias = typeof Alias.Type;
 
-export const Coverage = Schema.Struct({ from: Position, to: Position, covered: Schema.Array(Schema.String) }).annotate({ identifier: "Coverage" });
+export const Coverage = Schema.Struct({
+  from: Position,
+  to: Position,
+  since: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  until: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  covered: Schema.Array(Schema.String),
+})
+  .check(Schema.makeFilter(({ since, until }) => (since === undefined) === (until === undefined), { expected: "since and until together, or neither of them" }))
+  .check(Schema.makeFilter(({ since, until }) => since === undefined || until === undefined || DateTime.isLessThanOrEqualTo(since, until), { expected: "a since that is not after until" }))
+  .annotate({ identifier: "Coverage" });
 
 export type Coverage = typeof Coverage.Type;
 

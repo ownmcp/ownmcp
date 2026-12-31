@@ -231,6 +231,8 @@ export const BridgeEvent: Schema.TaggedUnion<{
         readonly coverage: Schema.optionalKey<Schema.Struct<{
             readonly from: Schema.brand<Schema.NonEmptyString, "Position">;
             readonly to: Schema.brand<Schema.NonEmptyString, "Position">;
+            readonly since: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+            readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
             readonly covered: Schema.$Array<Schema.String>;
         }>>;
     }>;

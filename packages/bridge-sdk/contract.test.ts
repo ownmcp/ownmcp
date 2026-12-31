@@ -15,6 +15,10 @@ const place = { device: "other_device", destination: "Linked devices", action: "
 
 const message = { id: "message-1", thread, timestamp: at, contentState: "withheld" };
 
+const later = "2026-12-01T10:00:00.001Z";
+
+const covering = (times: object) => ({ _tag: "Page", rows: [message], more: "unknown", coverage: { from: "p-1", to: "p-9", ...times, covered: ["text"] } });
+
 type Known = Schema.Codec<unknown, unknown>;
 
 const returned = (schema: Known, value: unknown): unknown => {
@@ -40,6 +44,8 @@ describe("what crosses between the engine and a bridge comes back unchanged from
     ["a PIN to type on the phone", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" } })],
     ["the end of a sign-in", LoginAttempt, step({ _tag: "Complete", identity: { authority: "fixture", subject: "person-1", displayName: "Zoë" } })],
     ["a page with its coverage", HistoryAnswer, { _tag: "Page", rows: [message], reached: "p-1", more: "unknown", coverage: { from: "p-1", to: "p-9", covered: ["text"] } }],
+    ["a page whose coverage names a time", HistoryAnswer, covering({ since: at, until: later })],
+    ["a page whose coverage names one moment", HistoryAnswer, covering({ since: at, until: at })],
     ["an empty last page", HistoryAnswer, { _tag: "Page", rows: [], reached: "p-9", more: "no" }],
     ["a history that comes later", HistoryAnswer, { _tag: "Pending", request: "history-1" }],
     ["a request for what is older than a known message", HistoryRequest, { id: "history-1", thread, direction: "backward", from: { messageId: "message-1", timestamp: at, isSelf: false }, limit: 50 }],
@@ -89,6 +95,9 @@ describe("what crosses between the engine and a bridge comes back unchanged from
 
 describe("the contract refuses", () => {
   test.each([
+    ["a coverage with a start of its time and no end", HistoryAnswer, covering({ since: at })],
+    ["a coverage with an end of its time and no start", HistoryAnswer, covering({ until: at })],
+    ["a coverage whose time starts after its end", HistoryAnswer, covering({ since: later, until: at })],
     ["a gap with one end", BridgeEvent, { _tag: "SyncGap", source: "live", changeKinds: ["MessageCreated"], range: { from: "p-1" } }],
     ["a gap that names no kind of change", BridgeEvent, { _tag: "SyncGap", source: "live", changeKinds: [] }],
     ["a receipt for no message and no write", PostUpdate, { state: "read", thread }],

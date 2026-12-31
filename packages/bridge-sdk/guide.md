@@ -6,6 +6,8 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    Each read operation names in `entities` the kinds of data that it returns, such as `course`. The list may be empty. A person can turn off an operation for an assistant, and OwnMCP then closes the saved data of its kinds too. So each kind that your bridge delivers needs an operation that returns it. The kind `person` is internal: no operation names it.
 2. **Write `signIn`.** Offer the steps with `signIn.offer`, and return what the provider says about the account. Name each page and each app that a step opens under `signIn` in the file.
 3. **Write `connect`.** Return `events` and one function for each operation in the file. Put each open socket and timer into the scope, so that it closes with the account. Start from the checkpoints in `saved`.
+   `connect` may return before the connection to the provider is open. Report `disconnected` then, and `ready` once it is open. Confirm no event to the provider before `connect` has returned. If your library confirms on receipt, connect it only when OwnMCP begins to read `events`, as `fixtures/chat/bridge.ts` does.
+   Give `ThreadCleared` and `ThreadDeleted` the time of the last message in `lastMessageAt`, or the time of the change in `timestamp`. Take both from the provider, never from the clock of the device. Without a time OwnMCP deletes nothing.
    A row holds no content of another kind. Leave the text of a message out of a thread and out of your own rows.
 4. **Keep the session in `host.store`.** Name every key that a change depends on in `reads`. Keep in `host.directory` only what you can make again from the session.
    If your provider renews tokens, run the renewal in a fiber of its own that all calls join, and let a finalizer of the connection wait at most 3 seconds for its answer. `fixtures/chat/bridge.ts` is the example.
@@ -38,6 +40,12 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    - `count("requests for a range")` counts the requests that ask for a part of a file.
    - `lastWrite` has the `files` of the message as the service holds them, with their size and SHA-256.
 
+   The check sends a message while no connection is open, and it connects while the provider is away. Your `stage` then has to do this:
+   - After `MessageSent` without a connection the service keeps the message for the next one, and `play` returns once the bridge has taken it.
+   - `count("confirmations")` counts what the bridge has confirmed to the service.
+
+   The check sees a confirmation that leaves while `connect` still runs, such as in a bridge that waits in `connect` for its provider. A bridge that opens its connection in a fiber of its own can confirm too early in rare cases, and the check does not see that. Check yourself that nothing connects before OwnMCP reads `events`.
+
    If your file names `findPost`, the service has to keep the id of the write beside each message, also after `NextWrite` with `lost` and for a later connection. After `NextLookup` the next lookup ends as `ends` says: `lost` is an answer that nobody can read, `unavailable` is the status 502, and `cut` is a cut connection.
 
    If your platform renews tokens, the check also ends the session. Your `stage` then has to do this after `TokenEnds`:
@@ -52,7 +60,7 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    The check also ends the connection during an upload, a write and a download, and it calls the functions of the connection again after the end. The end may take 10 seconds in this check, and from its beginning the bridge sends no new request. The engine is stricter: it ends the worker 5 seconds after the end began. A save that still runs then is lost, and the mark stays. The check allows more time than the engine because some machines are slow. After `NextWrite` with `held` the service takes the write and gives no answer.
 
    A bridge for whole files alone passes, and so does one without a version or without files. The report has a line for each probe that this leaves out.
-   The check does not compare the range in `coverage`, so check it yourself.
+   For `since` and `until` in the `coverage` of a page, the check looks for a message of that time that did not arrive. It does not compare `from` and `to`, and it does not see the `coverage` of `HistoryDone`, so check these yourself.
    Before a renewal the check sees that the store changed, and not what changed. Check yourself that this is the mark.
    The check reads only the newest message at the service. If a second post overtakes a wrong message before either post has an answer, the check does not see it.
    A passed check shows that the named cases are right. It does not prove a bridge free of faults.
