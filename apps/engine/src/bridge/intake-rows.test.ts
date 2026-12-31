@@ -4,9 +4,10 @@ import type { Page } from "@ownmcp.dev/bridge-sdk/history";
 import { Alias, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { Message } from "@ownmcp.dev/bridge-sdk/message";
 import type { SourceGap } from "@ownmcp.dev/mirror/changelog";
+import type { EndedClaim, Marker, Recorded, SavedAlias, SavedEntity, Trace } from "@ownmcp.dev/mirror/intake";
 import { DateTime, Schema } from "effect";
 import { caseFiles, caseNamed, eventsOf, readCases } from "../../test/bridge/case-events.ts";
-import { type Account, applyBounds, type EndedClaim, lacksProof, type Marker, mayShow, type Question, type Recorded, type Saved, type SavedAlias, type SavedEntity, savedOf, takeAlias, takeChange, takeGap, type Taken, type Trace } from "./intake-rows.ts";
+import { type Account, applyBounds, lacksProof, mayShow, type Question, type Saved, savedOf, takeAlias, takeChange, takeGap, type Taken } from "./intake-rows.ts";
 
 const operation = { name: "list_rooms", effect: "read", input: {}, output: {}, entities: ["room"] } as const;
 
