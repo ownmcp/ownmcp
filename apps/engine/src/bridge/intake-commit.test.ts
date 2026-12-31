@@ -183,10 +183,13 @@ describe("what a person deleted", () => {
       Effect.gen(function* () {
         let later = Effect.void;
         yield* starts(
-          (life) => {
-            later = Effect.orDie(makeIntakeStore(life.sql).keep([{ _tag: "MarkerSaved", marker: { kind: "thread", id: "garden", removedAt: null, isUnsure: false, through: DateTime.makeUnsafe(at("11:00")) } }]));
-            return life.live(...many(1_000), said("between", "Between", { sent: "10:30" }), emptied("ThreadCleared", "garden", { last: "10:00" }));
-          },
+          (life) =>
+            Effect.gen(function* () {
+              yield* life.live(...many(1_000), said("between", "Between", { sent: "10:30" }));
+              later = Effect.orDie(makeIntakeStore(life.sql).keep([{ _tag: "MarkerSaved", marker: { kind: "thread", id: "garden", removedAt: null, isUnsure: false, through: DateTime.makeUnsafe(at("11:00")) } }]));
+              yield* life.live(emptied("ThreadCleared", "garden", { last: "10:00" }));
+              expect(yield* life.held).toEqual(['between@garden "Between"']);
+            }),
           { betweenParts: Effect.suspend(() => later) },
         );
         return yield* starts((life) => life.held);
