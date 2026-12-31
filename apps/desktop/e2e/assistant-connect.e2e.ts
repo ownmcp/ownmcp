@@ -48,10 +48,9 @@ const answered = async (page: Page, connects: MockedShell["connects"], name = "C
 
 test.describe("the list of the assistants on this device", () => {
   test("offers the ones that OwnMCP can connect, says why the others are left out, and leads to the page of a connected one", async ({ page }) => {
-    const { dialog, row, connect } = await openDialog(page, { found: foundHere("grok-terminal", "claude-desktop", "claude-code", "codex-cli"), ...connected("codex-cli") });
+    const { dialog, found, row, connect } = await openDialog(page, { found: foundHere("grok-terminal", "claude-desktop", "claude-code", "codex-cli"), ...connected("codex-cli") });
     await expect(dialog).toHaveAccessibleDescription("Choose the AI assistant you use.");
-    await expect(dialog.getByRole("list", { name: "Found on this device" }).or(dialog.getByRole("region", { name: "Found on this device" })).first()).toBeVisible();
-    await expect(dialog.getByRole("listitem")).toHaveText(["Claude CodeFor codingConnect", "CodexFor codingConnected", "ClaudeOwnMCP does not work with the Claude app yet", "Grok BuildIts terminal version is too old for OwnMCP"]);
+    await expect(found.getByRole("listitem")).toHaveText(["Claude CodeFor codingConnect", "CodexFor codingConnected", "ClaudeOwnMCP does not work with the Claude app yet", "Grok BuildIts terminal version is too old for OwnMCP"]);
     await expect(connect("Claude Code")).toBeEnabled();
     await expect(dialog.getByRole("button", { name: /^Connect / })).toHaveCount(1);
     await row("Codex").getByRole("link").click();
@@ -77,15 +76,15 @@ test.describe("the list of the assistants on this device", () => {
   });
 
   test("says what to install when it can connect none of the ones it found", async ({ page }) => {
-    const { dialog } = await openDialog(page, { found: foundHere("claude-desktop") });
-    await expect(dialog.getByRole("listitem")).toHaveText(["ClaudeOwnMCP does not work with the Claude app yet"]);
+    const { dialog, found } = await openDialog(page, { found: foundHere("claude-desktop") });
+    await expect(found.getByRole("listitem")).toHaveText(["ClaudeOwnMCP does not work with the Claude app yet"]);
     await expect(dialog).toContainText("Install Claude Code or Codex, then return to this window.");
     await expect(dialog).not.toContainText("did not find");
   });
 
   test("names Codex once when its command and the ChatGPT app are both here", async ({ page }) => {
-    const { dialog } = await openDialog(page, { found: foundHere("codex-cli", "codex-desktop") });
-    await expect(dialog.getByRole("listitem")).toHaveText(["CodexFor codingConnect"]);
+    const { found } = await openDialog(page, { found: foundHere("codex-cli", "codex-desktop") });
+    await expect(found.getByRole("listitem")).toHaveText(["CodexFor codingConnect"]);
   });
 
   test("keeps its rows under the reason while the engine does not answer, until the next good read", async ({ page }) => {
@@ -461,7 +460,7 @@ test.describe("a connect that gives another assistant its access back", () => {
 
   test("takes no answer in the first second, neither from a second press at the same point nor from the keyboard", async ({ page }) => {
     await page.clock.install();
-    const { dialog, connect, press } = await openDialog(page, { ...ended, connects: askedAbout(["claude-code"], [], "codex-cli") });
+    const { dialog, connect, press } = await openDialog(page, { ...ended, holding: ["tailscale show"], connects: askedAbout(["claude-code"], [], "codex-cli") });
     await expect(connect("Codex")).toBeVisible();
     await settle(page);
     await pauseClock(page);

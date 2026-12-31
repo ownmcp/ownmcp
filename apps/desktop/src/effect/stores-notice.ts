@@ -10,6 +10,7 @@ import { readLimits } from "./limits.ts";
 import { LockedNotice, Notice as PlainNotice, TryAgain } from "./locked.ts";
 import { failureLine } from "./pages/lines.ts";
 import { rereading } from "./pages/reads.ts";
+import { assistantsUnloaded } from "./registration-words.ts";
 import { dailySpentUntil, dataOf, journalIsNew, LostStore, type Notice, noticeOf, ownLimitsGone, sameLost, signInAgain, startedOf, stateOf, type Stores, subjectOf, usedText } from "./stores.ts";
 import { followStores, RenewStores, Shared, sharedStores, tryStores } from "./stores-run.ts";
 import { Button } from "./ui/button.ts";
@@ -25,7 +26,6 @@ const copy = {
   limits: "Limits",
   then: "Then",
   stays: "Stays",
-  assistants: "The assistants on your private network did not load.",
 };
 
 const facts = {
@@ -339,7 +339,7 @@ export const StoresNoticeNoDeps = Html.component({
         );
         return h.div.class("contents").children(
           told,
-          hidesAssistants && notice?.about.includes("registrations") !== true ? h.p.key("hidden").attr("role", "status").class("text-muted-foreground text-sm").children(copy.assistants) : null,
+          hidesAssistants && notice?.about.includes("registrations") !== true ? h.p.key("hidden").attr("role", "status").class("text-muted-foreground text-sm").children(assistantsUnloaded) : null,
           asking === null
             ? null
             : asking.way === "without"
