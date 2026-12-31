@@ -175,6 +175,7 @@ describe("a recording in Chrome", () => {
   const issues = (issued: string) => `fetch("/typing/json", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "${issued}" }) }).then((response) => response.text())`;
   const uses = (issued: string, more = "") => `fetch("/open/status", { ${more} headers: { authorization: "Bearer ${issued}" } })`;
   const framed = `new Promise((resolve) => { const frame = Object.assign(document.createElement("iframe"), { src: "FAR/obeying", onload: () => resolve(1) }); document.body.append(frame); })`;
+  const moves = `new Promise((resolve) => void Object.assign(document.querySelector("iframe"), { onload: () => resolve(1), src: "FAR/home" }))`;
   const sharing = `const text = "onconnect = ({ ports: [port] }) => { port.onmessage = ({ data: [address, bearer] }) => fetch(address, { headers: { authorization: 'Bearer ' + bearer } }); };"; globalThis.shared = new SharedWorker(URL.createObjectURL(new Blob([text], { type: "text/javascript" }))); shared.port.start();`;
   const asksShared = (issued: string) => `shared.port.postMessage(["SITE/open/status", "${issued}"])`;
   const link = (attributes: string) => `document.body.append(Object.assign(document.createElement("a"), { href: "/home", textContent: "x", style: "position:fixed;inset:0;z-index:9", ${attributes} }))`;
@@ -196,7 +197,8 @@ describe("a recording in Chrome", () => {
   const ways: ReadonlyArray<readonly [string, Way]> = [
     ["the page uses it as it leaves", { expression: `addEventListener("pagehide", () => void ${uses(mixed, "keepalive: true,")}); location.href = "/home"`, uses: 1, unheard: 1 }],
     ["the page uses it as it leaves for another site", { expression: `document.addEventListener("visibilitychange", () => void ${uses(mixed, "keepalive: true,")}); location.href = "FAR/home"`, uses: 1, unheard: 1 }],
-    ["a frame of another site goes to another document", { before: framed, expression: `new Promise((resolve) => void Object.assign(document.querySelector("iframe"), { onload: () => resolve(1), src: "FAR/home" }))`, unheard: 1 }],
+    ["a frame of another site goes to another document", { before: framed, expression: moves, unheard: 1 }],
+    ["a frame of another site is busy when the recording begins and goes to another document", { before: `${framed}.then(() => void document.querySelector("iframe").contentWindow.postMessage({ ask: "/home", busy: 1000 }, "*"))`, expression: moves, unheard: 1 }],
     ["a frame of another site is removed", { before: framed, expression: `document.querySelector("iframe").remove()`, unheard: 1 }],
     ["a new frame of another site loads", { expression: framed, unheard: 0 }],
     ["the tab closes", { closes: true, unheard: 1 }],
