@@ -453,6 +453,12 @@ Section Install
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
 
+  !macro EACH_RESOURCE action
+    {{#each resources}}
+      !insertmacro ${action} "{{this.[1]}}"
+    {{/each}}
+  !macroend
+
   !ifmacrodef NSIS_HOOK_FILESWRITTEN
     !insertmacro NSIS_HOOK_FILESWRITTEN
   !endif

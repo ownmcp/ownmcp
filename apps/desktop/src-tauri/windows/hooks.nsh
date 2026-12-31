@@ -136,6 +136,16 @@ Var SetupLock
   FindClose $R8
 !macroend
 
+!macro NAME_PROGRAM file
+  !define "PROGRAM_${file}"
+!macroend
+
+!macro FLUSH_COPIED file
+  !ifndef "PROGRAM_${file}"
+    !insertmacro FLUSH "$INSTDIR\${file}"
+  !endif
+!macroend
+
 !macro FLUSH_NEW file
   ${If} ${FileExists} "$INSTDIR\ownmcp-new\${file}"
     !insertmacro FLUSH "$INSTDIR\ownmcp-new\${file}"
@@ -407,6 +417,8 @@ FunctionEnd
   !insertmacro EACH_PROGRAM_FILE_APP_LAST FLUSH_NEW
   !insertmacro EACH_PROGRAM_FILE_APP_LAST WHOLE_NEW
   !insertmacro COPY_NEW_TEXTS
+  !insertmacro EACH_PROGRAM_FILE_APP_LAST NAME_PROGRAM
+  !insertmacro EACH_RESOURCE FLUSH_COPIED
   ${If} ${FileExists} "$INSTDIR\ownmcp-desktop.exe"
     !insertmacro PUT_BACK_AT_LOGON
   ${EndIf}
