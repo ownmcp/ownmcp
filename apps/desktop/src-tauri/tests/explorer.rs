@@ -16,9 +16,11 @@ use windows::core::{HSTRING, PCWSTR};
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_SUSPEND_RESUME, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    CreateMutexW, OpenMutexW, OpenProcess, PROCESS_SUSPEND_RESUME, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SYNCHRONIZATION_SYNCHRONIZE, TerminateProcess,
+    WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetShellWindow, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
+use windows_sys::w;
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 static ONE_APP: Mutex<()> = Mutex::new(());
@@ -110,11 +112,16 @@ fn start(arguments: &[&str]) -> Child {
 }
 
 fn start_with_a_window_within(limit: Duration, arguments: &[&str]) -> Child {
+    start_writing_to(Stdio::inherit(), limit, arguments)
+}
+
+fn start_writing_to(errors: Stdio, limit: Duration, arguments: &[&str]) -> Child {
     Command::new(SHELL)
         .args(arguments)
         .env("OWNMCP_TEST_WINDOW_WITHIN_MS", limit.as_millis().to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
+        .stderr(errors)
         .spawn()
         .expect("the app starts")
 }
@@ -176,7 +183,7 @@ fn wait_for_the_engine_of(app: &mut Child) {
     }
 }
 
-fn wait_until(what: &str, holds: impl Fn() -> bool) {
+fn wait_until(what: &str, mut holds: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(90);
     while !holds() {
         assert!(Instant::now() < deadline, "{what} did not happen, the apps are {:?}", Apps::arguments());
@@ -213,6 +220,105 @@ fn a_start_that_the_running_app_does_not_answer_shows_one_message_box_and_a_back
     assert_ne!(unsafe { PostMessageW(message_box(), WM_CLOSE, 0, 0) }, 0, "the message box cannot be closed");
     wait_until("the end of the message box", || Apps::arguments() == ["--background"]);
     drop(hanging);
+    drop(apps);
+}
+
+const MUTEX: windows_sys::core::PCWSTR = w!("dev.ownmcp.desktop-sim");
+
+fn runs_as_the_one_app() -> (bool, bool) {
+    let mutex = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, MUTEX) };
+    let window = unsafe { FindWindowW(w!("dev.ownmcp.desktop-sic"), w!("dev.ownmcp.desktop-siw")) };
+    let held = !mutex.is_null();
+    if held {
+        drop(unsafe { OwnedHandle::from_raw_handle(mutex) });
+    }
+    (held, !window.is_null())
+}
+
+fn mutex_without_a_window() -> OwnedHandle {
+    let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, MUTEX) };
+    assert!(!mutex.is_null(), "the mutex cannot be opened");
+    unsafe { OwnedHandle::from_raw_handle(mutex) }
+}
+
+fn wait_for_the_last_app() -> Vec<String> {
+    wait_until("the end of every other start", || Apps::arguments().len() < 2);
+    Apps::arguments()
+}
+
+#[test]
+fn starts_beside_an_ending_app_leave_exactly_one_app() {
+    let _one = one_app();
+    let apps = Apps;
+    let mut ending = start(&["--background"]);
+    wait_for_the_engine_of(&mut ending);
+    assert_eq!(runs_as_the_one_app(), (true, true));
+    let mut held = Some(mutex_without_a_window());
+    ending.kill().expect("the app ends");
+    ending.wait().expect("the app can be awaited");
+    for round in 0..36 {
+        if round == 24 {
+            assert_eq!(runs_as_the_one_app(), (true, false));
+            held.take();
+        }
+        start(&["--background"]);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(wait_for_the_last_app(), ["--background"]);
+    wait_until("the engine of the one app", || engines() == "1");
+    let beside = start(&["ownmcp://settings"]).wait().expect("the start can be awaited");
+    assert_eq!(beside.code(), Some(0));
+    drop(apps);
+}
+
+#[test]
+fn starts_at_once_after_an_ending_app_become_one_app_with_every_link() {
+    let _one = one_app();
+    let apps = Apps;
+    let folder = tempfile::tempdir().expect("a folder");
+    let errors = folder.path().join("errors.txt");
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(&errors).expect("a file");
+    let held = mutex_without_a_window();
+    let mut starts: Vec<Child> = (0..8)
+        .map(|_| {
+            let errors = file.try_clone().expect("the file twice");
+            start_writing_to(errors.into(), Duration::from_secs(60), &["ownmcp://settings"])
+        })
+        .collect();
+    std::thread::sleep(Duration::from_secs(3));
+    let mut ended = || {
+        let codes = starts.iter_mut().filter_map(|start| start.try_wait().expect("the start can be awaited"));
+        codes.map(|status| status.code()).collect::<Vec<_>>()
+    };
+    assert_eq!(ended(), [], "a start ended while it had to wait");
+    drop(held);
+    wait_until("the end of seven starts", || ended().len() > 6);
+    assert_eq!(ended()[..7], [Some(0); 7]);
+    assert_eq!(wait_for_the_last_app(), ["ownmcp://settings"]);
+    let written = std::fs::read_to_string(&errors).expect("the errors");
+    let links: Vec<&str> = written
+        .lines()
+        .filter(|line| line.starts_with("admitted ") || line.starts_with("refused "))
+        .collect();
+    assert_eq!(links, (1..=8).map(|number| format!("admitted {number}")).collect::<Vec<_>>(), "{written}");
+    wait_until("the engine of the one app", || engines() == "1");
+    drop(apps);
+}
+
+#[test]
+fn a_start_beside_an_app_that_never_ends_tells_a_person_and_stays_silent_in_the_background() {
+    let _one = one_app();
+    let apps = Apps;
+    let held = mutex_without_a_window();
+    let code = |arguments: &[&str]| start(arguments).wait().expect("the start can be awaited").code();
+    assert_eq!(code(&["--background"]), Some(4));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((message_box().is_null(), Apps::arguments()), (true, vec![]));
+
+    assert_eq!(code(&["ownmcp://settings"]), Some(4));
+    wait_until("the message box", || !message_box().is_null());
+    assert_eq!(Apps::arguments(), ["--tell-no-answer"]);
+    drop(held);
     drop(apps);
 }
 
