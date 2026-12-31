@@ -1,5 +1,6 @@
-import { preface } from "@ownmcp.dev/protocol/interface";
+import { fencePreface, newFenceToken, preface } from "@ownmcp.dev/protocol/interface";
 import { Clock, Duration, Effect, Schedule, Schema } from "effect";
+import { fencedOutput, type Handoff, pairingWindow } from "./control-link.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, InputEnded, OutputUnread } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
@@ -7,7 +8,7 @@ import { type Duplex, endMarker, paced, type Sleep, sleepOn } from "./session.ts
 import { dial } from "./transport.ts";
 import { stdoutPipe } from "./windows/pipe.ts";
 
-const stdioWindow = Duration.seconds(25);
+const stdioWindow = pairingWindow;
 
 export const commandWindow = Duration.seconds(30);
 
@@ -41,12 +42,12 @@ export const reach = <E, R>(resolved: Effect.Effect<Endpoint, E, R>, window: Dur
 
 type Write = (bytes: Uint8Array) => Promise<void>;
 
-const streamWrite: Write = (bytes) =>
+const streamWrite: Handoff = (bytes) =>
   new Promise((resolve, reject) => {
     process.stdout.write(bytes, (error) => (error ? reject(error) : resolve()));
   });
 
-const stdout = (): Write => {
+const stdout = (): Handoff => {
   process.stdout.on("error", () => undefined);
   return (process.platform === "win32" ? stdoutPipe() : undefined) ?? streamWrite;
 };
@@ -73,8 +74,8 @@ export const readAhead = (source: AsyncIterable<Uint8Array>) => {
   };
 };
 
-const forwardInput = async (input: ReturnType<typeof readAhead>, duplex: Duplex, profile: string | undefined, installation: string | undefined) => {
-  await duplex.write(preface("mcp", profile, installation));
+const forwardInput = async (input: ReturnType<typeof readAhead>, duplex: Duplex, profile: string | undefined, installation: string | undefined, fence: string) => {
+  await duplex.write(preface("mcp", profile, installation, fence));
   await input.forward((chunk) => duplex.write(chunk));
   await duplex.write(Uint8Array.of(endMarker));
 };
@@ -92,13 +93,26 @@ export const forwardOutput = async (readable: ReadableStream<Uint8Array>, write:
   return "lost";
 };
 
+const linked = (target: Endpoint, fence: string) =>
+  dial(target).pipe(
+    Effect.retry(absentRetry),
+    Effect.tap((link) => Effect.tryPromise(() => link.write(fencePreface(fence)))),
+    Effect.timeout(stdioWindow),
+  );
+
 export const stdio = Effect.fnUntraced(function* (grace: number, profile?: string, installation?: string) {
   const input = readAhead(process.stdin);
   const callerLeft = Effect.andThen(Effect.promise(() => input.ended), Effect.fail(new InputEnded()));
   const { target, duplex } = yield* Effect.acquireRelease(reach(endpoint, stdioWindow, callerLeft), (reached) => Effect.sync(reached.duplex.destroy));
-  forwardInput(input, duplex, profile, installation).catch(() => undefined);
+  const fence = newFenceToken();
+  forwardInput(input, duplex, profile, installation, fence).catch(() => undefined);
   const sleep = sleepOn(yield* Effect.context<never>());
-  const forwarded = yield* Effect.promise(() => forwardOutput(duplex.readable, stdout(), grace, sleep));
+  const output = fencedOutput(stdout(), sleep);
+  yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(linked(target, fence), (link) => Effect.promise(() => output.follow(link)))));
+  const forwarded = yield* Effect.raceFirst(
+    Effect.promise(() => forwardOutput(duplex.readable, output.hand, grace, sleep)),
+    Effect.promise(() => output.stopped),
+  );
   if (forwarded === "lost") return yield* new EndpointUnavailable({ endpoint: target.path, reason: "the engine closed the connection before the session ended" });
   if (forwarded === "unread") return yield* new OutputUnread();
 });

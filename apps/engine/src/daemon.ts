@@ -13,7 +13,7 @@ import { scheduleMigrations } from "@ownmcp.dev/core/schedule-store";
 import { type Front, openConnection, refuseConnection, useInterval } from "@ownmcp.dev/front/server";
 import { type Captures, makeCaptures } from "@ownmcp.dev/mirror/capture";
 import { type Carrier, CarrierUnavailable } from "@ownmcp.dev/mirror/carrier";
-import { makeWakes } from "@ownmcp.dev/mirror/changelog";
+import { follow, makeWakes } from "@ownmcp.dev/mirror/changelog";
 import { type CredentialRef, Credentials, isMalformed, isUnreadable, keyFor, newKeyFor, removedWith } from "@ownmcp.dev/mirror/credential";
 import { keyringLocked, StoreLocked } from "@ownmcp.dev/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp.dev/mirror/fence";
@@ -31,7 +31,10 @@ import { accountFilesOver, deletionsAt, type FilesOfAccounts, type FileStore } f
 import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { ownTest } from "./clients/programs.ts";
+import { FeedUpdatesOnStdio, makePairs, type Paired, UpToDate, upToDate } from "./control-link.ts";
 import { withoutAccount } from "./dispatch.ts";
+import { type Carrier as Delivery, CurrentCarrier, EventAuthority } from "./events/authority.ts";
+import { stdioCarrier } from "./events/stdio-carrier.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { type Files, holdsFiles, installationGrowth, makeFiles } from "./files/store.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
@@ -48,7 +51,9 @@ import { issuerMigrations } from "./tailscale-route/issuer/migrations.ts";
 import type { Listener } from "./tailscale-route/listener.ts";
 import { atOnce, type Options as RegistryOptions } from "./tailscale-route/registries.ts";
 import { openRoute, type Route } from "./tailscale-route/route.ts";
-import { ReadingSession, type Session, sessionOf } from "./events/delivered.ts";
+import { Delivered, ReadingSession, type Session, sessionOf } from "./events/delivered.ts";
+import { Feeds } from "./events/feed.ts";
+import { besideLink, type Entrance, makeDelivery, underOneAnswer } from "./events/mcp-delivery.ts";
 import { feedResources } from "./events/surface.ts";
 import type { Toolbox } from "./tools.ts";
 import { SupervisorChannel } from "./supervised.ts";
@@ -314,6 +319,10 @@ type Served = {
   readonly answered: Effect.Effect<void>;
   readonly cut: Effect.Effect<void>;
   readonly session: Session;
+  readonly current: Effect.Effect<void, ToolResultError>;
+  readonly carrier?: Delivery;
+  readonly entrance: Entrance;
+  readonly updates: boolean;
   readonly onError: (error: Error) => void;
 };
 
@@ -332,7 +341,10 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
     const sessions = yield* SessionTransport;
     const services = yield* Effect.context<ActionServices>();
     const front = { identity: { name: "ownmcp", version, instructions }, catalog };
-    yield* Effect.logInfo(mirrorLine(yield* (yield* Mirror).current));
+    const mirror = yield* Mirror;
+    const feeds = yield* Feeds;
+    const updatesOnStdio = yield* FeedUpdatesOnStdio;
+    yield* Effect.logInfo(mirrorLine(yield* mirror.current));
 
     const decided = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>) => {
       const granted = new Set(listed(grant, resources, tools).map(({ name }) => name));
@@ -342,6 +354,12 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
 
     const grantedTo = (grant: Grant, resources: Effect.Effect<ReadonlyArray<Resource>> = accounts.current) =>
       Effect.map(Effect.all({ resources, tools: platform.current }), ({ resources, tools }) => decided(grant, resources, tools));
+
+    const pairs = yield* Effect.acquireRelease(Effect.sync(makePairs), ({ close }) => close);
+    const authority = yield* EventAuthority;
+    const headsOf = (account: string) =>
+      Stream.unwrap(Effect.map(Effect.andThen(mirror.opened, mirror.current), (state) => (state._tag === "Started" ? follow(state, account) : Stream.fail(storeMissing("accounts")))));
+    const deliver = makeDelivery({ feeds, delivered: yield* Delivered, authority, follow: headsOf });
 
     const closedVariants = new WeakMap<PublishedTool, PublishedTool>();
 
@@ -384,25 +402,29 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
     };
 
     const frontOf = (served: Served): Front => {
-      const { caller, connection, cut, session, grants, onError } = served;
+      const { caller, connection, cut, carrier, session, grants, onError } = served;
+      const carried = <A, E, R>(work: Effect.Effect<A, E, R>) => (carrier === undefined ? work : Effect.provideService(work, CurrentCarrier, carrier));
       const answered = throttled(served.answered);
+      const changes = Stream.merge(grants, accounts.changes);
+      const added = feedResources(caller, session, changes);
       return {
         ...front,
         onError,
         catalog: { ...catalog, tools: visibleTo(served) },
         dispatcher: {
           dispatch: (call) => {
-            const work = Effect.tap(dispatcher.dispatch(call).pipe(Effect.provideService(Principal, caller), Effect.provideService(ReadingSession, session), Effect.provideService(Stopping, Deferred.await(stopping))), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
+            const work = Effect.tap(dispatcher.dispatch(call).pipe(carried, Effect.provideService(Principal, caller), Effect.provideService(ReadingSession, session), Effect.provideService(Stopping, Deferred.await(stopping)), Effect.provideService(UpToDate, served.current)), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
             return untilCut(call.tool, cut, provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join));
           },
         },
         onClient: (name) => (Option.contains(name, ownTest) ? Effect.void : served.used(name)),
         visible: allowed(caller),
-        added: feedResources(caller, session, Stream.merge(grants, accounts.changes)),
+        added,
+        listens: deliver({ caller, session, changes, entrance: served.entrance, updates: served.updates, publish: added.publish }),
       };
     };
 
-    const frontOfProfile = (profile: string, onError: Served["onError"]) =>
+    const frontOfProfile = (profile: string, paired: Paired, carrier: Delivery, onError: Served["onError"]) =>
       Effect.map(profiles.connectionOf(profile), (connection) => {
         const caller = { _tag: "Profile", profile } as const;
         return frontOf({
@@ -414,6 +436,10 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           used: (name) => profiles.used(profile, name),
           answered: profiles.answered(profile),
           cut: Effect.never,
+          current: upToDate(paired),
+          carrier,
+          entrance: besideLink(upToDate(paired), carrier, authority),
+          updates: updatesOnStdio,
           onError,
         });
       });
@@ -432,22 +458,30 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           used: () => registrations.note(registration, "used"),
           answered: Effect.asVoid(Effect.forkIn(registrations.note(registration, "answered"), lifetime)),
           cut,
+          current: Effect.void,
+          entrance: underOneAnswer(caller, feeds, authority),
+          updates: true,
           onError: (error) => void log(Effect.logError(error)),
         });
       });
 
-    const profileServed = ({ streams, endInput, forceEnd }: SessionHandle, profile: string, onError: (error: Error) => void) =>
+    const profileServed = (session: SessionHandle, profile: string, paired: Paired, onError: (error: Error) => void) =>
       Effect.gen(function* () {
+        const { streams, sent, endInput, forceEnd } = session;
+        const carrier = yield* stdioCarrier(authority, stdio(profile), paired, session);
         const held = yield* profiles.find(profile);
+        if (Option.isNone(held) || held.value.disconnected === true) authority.over(carrier);
         if (Option.isNone(held)) return yield* refuseConnection(streams, { message: `No client profile is named ${profile} on this device. Run ownmcp client connect for this assistant again.` });
         if (held.value.disconnected === true) return yield* refuseConnection(streams, toRefusal({ _tag: "AssistantDisconnected" }));
         const disconnected = Stream.runHead(Stream.filter(profiles.changes(profile), (current) => current.disconnected === true));
-        yield* Effect.forkScoped(Effect.andThen(disconnected, Effect.andThen(endInput, Effect.andThen(Effect.sleep(closeGrace), forceEnd))));
-        const { ended } = yield* openConnection(yield* frontOfProfile(profile, onError), streams);
+        let undone = false;
+        yield* Effect.addFinalizer(() => Effect.sync(() => void (undone && paired.current()?.mark(sent()))));
+        yield* Effect.forkScoped(Effect.andThen(Effect.tap(disconnected, () => Effect.sync(() => (undone = true))), Effect.andThen(endInput, Effect.andThen(Effect.sleep(closeGrace), forceEnd))));
+        const { ended } = yield* openConnection(yield* frontOfProfile(profile, paired, carrier, onError), streams);
         yield* ended;
       });
 
-    const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Pick<Routed, "profile" | "installation">) =>
+    const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Pick<Routed, "profile" | "installation">, paired: Paired) =>
       Effect.gen(function* () {
         const session = yield* sessions.open(duplex);
         const log = Effect.runForkWith(yield* Effect.context<never>());
@@ -456,7 +490,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           onSuccess: (own) => (own === named ? undefined : toRefusal({ _tag: "InstallationUnavailable" })),
           onFailure: toRefusal,
         });
-        const served = refusal === undefined ? profileServed(session, profile, (error) => void log(Effect.logError(error))) : refuseConnection(session.streams, refusal);
+        const served = refusal === undefined ? profileServed(session, profile, paired, (error) => void log(Effect.logError(error))) : refuseConnection(session.streams, refusal);
         yield* Effect.scoped(Effect.onInterrupt(served, () => session.forceEnd));
       });
 
@@ -475,8 +509,9 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           if (yield* Deferred.isDone(stopping)) return duplex.destroy();
           const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
           if (Option.isNone(routed)) return duplex.destroy();
-          const { route, readable } = routed.value;
-          if (route === "mcp") return yield* serveMcp({ ...duplex, readable }, routed.value);
+          const { route, readable, fence } = routed.value;
+          if (route === "fence") return yield* pairs.control(fence, { ...duplex, readable }, Deferred.await(stopping));
+          if (route === "mcp") return yield* serveMcp({ ...duplex, readable }, routed.value, yield* pairs.data(fence));
           yield* serveRpcUntilStop({ ...duplex, readable });
         }),
       );

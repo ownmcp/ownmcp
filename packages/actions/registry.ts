@@ -5,7 +5,7 @@ import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ow
 import { DeviceAttemptsShown } from "@ownmcp.dev/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp.dev/contracts/errors";
 import { FeedRead, FeedSnapshot, Position } from "@ownmcp.dev/contracts/feed";
-import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal, Registration, RegistryShown } from "@ownmcp.dev/contracts/grant";
+import { AccountChange, AccountEnd, AccountList, GrantAccess, GrantSave, GrantSaved, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal, Registration, RegistryShown, Unconfirmed } from "@ownmcp.dev/contracts/grant";
 import { SettingsExported, SettingsImported } from "@ownmcp.dev/contracts/portable-settings";
 import { ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Observation } from "@ownmcp.dev/contracts/result";
@@ -243,7 +243,7 @@ export const settingsSet = action("settings set", {
   error: CatalogError,
 });
 
-export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), answeredAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean, disconnected: Schema.optionalKey(Schema.Literal(true)) });
+export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), answeredAt: Schema.optionalKey(Schema.DateTimeUtcFromString), connectionEndedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean, disconnected: Schema.optionalKey(Schema.Literal(true)) });
 
 export type ClientProfile = typeof ClientProfile.Type;
 
@@ -261,13 +261,15 @@ export const ClientRegistration = Schema.Struct({
 
 export type ClientRegistration = typeof ClientRegistration.Type;
 
+export const RemovedRegistration = Schema.Struct({ ...ClientRegistration.fields, ...Unconfirmed });
+
 export const RegistrationsUnread = Schema.Literals(["locked", "lost", "unknown"]);
 
 export type RegistrationsUnread = typeof RegistrationsUnread.Type;
 
 export const clientList = action("client list", {
   description:
-    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch, and for the owner the assistant programs that client connect gave it to and answeredAt, the last time a read or a confirmed write on an account succeeded. registrations lists the assistants that registered over the private network in the same way: every one for the owner, and for such an assistant itself alone. Each has its issuer and clientId, the name it gave, the time it registered, the start of its last sign-in, its last use, its desktop-control switch, and endsAt, the time at which the sign-in ends unless the assistant uses it before. disconnected marks one that a change of the owner closed for good. registrations is absent while they cannot be read, and registrationsUnread then says why: locked while the keychain or keyring is locked, lost when their store or its key is gone or damaged, and unknown for everything else, such as a key service that gives no answer. Reading them can take 5 seconds then. With profilesOnly the answer holds the profiles alone and comes at once.",
+    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch, and for the owner the assistant programs that client connect gave it to and answeredAt, the last time a read or a confirmed write on an account succeeded. connectionEndedAt is the time at which OwnMCP ended the connection of a client that did not confirm a change, and it is absent once that client has used OwnMCP again. registrations lists the assistants that registered over the private network in the same way: every one for the owner, and for such an assistant itself alone. Each has its issuer and clientId, the name it gave, the time it registered, the start of its last sign-in, its last use, its desktop-control switch, and endsAt, the time at which the sign-in ends unless the assistant uses it before. disconnected marks one that a change of the owner closed for good. registrations is absent while they cannot be read, and registrationsUnread then says why: locked while the keychain or keyring is locked, lost when their store or its key is gone or damaged, and unknown for everything else, such as a key service that gives no answer. Reading them can take 5 seconds then. With profilesOnly the answer holds the profiles alone and comes at once.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -302,23 +304,23 @@ export const clientAccess = action("client access", {
 
 export const clientGrant = action("client grant", {
   description:
-    "Replaces the grant of one client profile, of one registration or of the desktop against the revision that client access returned, and returns the saved grant with its new revision. edit names, per account or connection, the new tools the user accepted, and the accounts that leave the selection.",
+    "Replaces the grant of one client profile, of one registration or of the desktop against the revision that client access returned, and returns the saved grant with its new revision. edit names, per account or connection, the new tools the user accepted, and the accounts that leave the selection. unconfirmed names each assistant that did not confirm the end within 10 seconds. It may still show stored data that it had already received.",
   effect: "write",
   audience: "owner",
   mcp: "none",
   revisionRead: "client access",
   payload: GrantSave,
-  success: GrantAccess,
+  success: GrantSaved,
   error: CatalogError,
 });
 
 export const clientRemove = action("client remove", {
-  description: "Removes one registration, named by its clientId, and returns it as it was. Its tokens and its grant end at once. The assistant has to register and sign in again.",
+  description: "Removes one registration, named by its clientId, and returns it as it was. Its tokens and its grant end at once. The assistant has to register and sign in again. unconfirmed names each assistant that did not confirm the end within 10 seconds. It may still show stored data that it had already received.",
   effect: "write",
   audience: "owner",
   mcp: "none",
   payload: Schema.Struct({ registration: Registration.fields.clientId }),
-  success: ClientRegistration,
+  success: RemovedRegistration,
   error: CatalogError,
 });
 
@@ -357,7 +359,7 @@ export const clientConnect = action("client connect", {
 
 export const clientUndo = action("client undo", {
   description:
-    "Ends the access of one assistant program: every profile that client connect gave it since its last undo, and every one that its settings or its extension from OwnMCP name, is closed until client connect opens it again with the rights it had. Its running sessions end, no waiting call of it is sent, and the answer comes once no step of it runs any more, after 60 seconds at most. When another assistant uses one of these profiles, it changes nothing and names it, unless others is true. It names the default profile when a program that gave the same name used it in the last 30 days, which is a hint at a setup by hand and no proof. Then it removes the entry for OwnMCP from the assistant's settings file, leaving everything else as it is. An entry that OwnMCP did not write stays. Where OwnMCP cannot remove its entry safely, it leaves the file untouched and prints the step to do by hand. It deletes the file it made for the Claude app, and an extension that is still installed there stays until the person removes it.",
+    "Ends the access of one assistant program: every profile that client connect gave it since its last undo, and every one that its settings or its extension from OwnMCP name, is closed until client connect opens it again with the rights it had. Its running sessions end, no waiting call of it is sent, and the answer comes once no step of it runs any more, after 60 seconds at most. When another assistant uses one of these profiles, it changes nothing and names it, unless others is true. It names the default profile when a program that gave the same name used it in the last 30 days, which is a hint at a setup by hand and no proof. Then it removes the entry for OwnMCP from the assistant's settings file, leaving everything else as it is. An entry that OwnMCP did not write stays. Where OwnMCP cannot remove its entry safely, it leaves the file untouched and prints the step to do by hand. It deletes the file it made for the Claude app, and an extension that is still installed there stays until the person removes it. unconfirmed names each assistant that did not confirm the end within 10 seconds. It may still show stored data that it had already received.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -381,12 +383,12 @@ const AccountRequest = Schema.Struct({ account: AccountSelector });
 
 export const accountPause = action("account pause", {
   description:
-    "Pauses one account and returns it with its state. Until account resume no tool of its site runs on it, and a call ends with the error AccountPaused. A repeated write still returns its receipt. The account keeps its place in every list, its grants and its stored data, and its limits and active times can still change. Requests that are already at the site end first, within 60 seconds.",
+    "Pauses one account and returns it with its state. Until account resume no tool of its site runs on it, and a call ends with the error AccountPaused. A repeated write still returns its receipt. The account keeps its place in every list, its grants and its stored data, and its limits and active times can still change. Requests that are already at the site end first, within 60 seconds. unconfirmed names each assistant that did not confirm the end within 10 seconds. It may still show stored data that it had already received.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
   payload: AccountRequest,
-  success: AccountChange,
+  success: AccountEnd,
   error: CatalogError,
 });
 
@@ -402,12 +404,12 @@ export const accountResume = action("account resume", {
 
 export const accountDisconnect = action("account disconnect", {
   description:
-    "Disconnects one account and returns it with its state. Requests that are already at the site have 5 seconds to end, then the browser of the account and its sign-in window close. A read that still runs ends with AccountDisconnected. A write that ends in this time answers as usual, a later one with OutcomeUnknown, and attempt show says what became of it. From then on no tool runs on the account, and a call on it ends with the error AccountDisconnected. Its stored data, its grants, its limits and active times stay. A call on a disconnected account changes nothing. The tools of a site with no connected account leave the tool list.",
+    "Disconnects one account and returns it with its state. Requests that are already at the site have 5 seconds to end, then the browser of the account and its sign-in window close. A read that still runs ends with AccountDisconnected. A write that ends in this time answers as usual, a later one with OutcomeUnknown, and attempt show says what became of it. From then on no tool runs on the account, and a call on it ends with the error AccountDisconnected. Its stored data, its grants, its limits and active times stay. A call on a disconnected account changes nothing. The tools of a site with no connected account leave the tool list. unconfirmed names each assistant that did not confirm the end within 10 seconds. It may still show stored data that it had already received.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
   payload: AccountRequest,
-  success: AccountChange,
+  success: AccountEnd,
   error: CatalogError,
 });
 
@@ -427,7 +429,7 @@ export const accountConnect = action("account connect", {
 
 export const accountDeleteData = action("account delete-data", {
   description:
-    "Deletes stored data of one disconnected account by class and returns each class with its result. The class mirror is the stored content of the site with its search index and its key. The class browser is the browser folder of the account with its sign-in. The class capture is every recording of the account. The saved files of an account are not deleted here: while it has some, the class file is retained with their folder and their number, and the OwnMCP app ends the deletion. When account delete already waits to delete them, this call tries that again, and emptied names their folder once they are deleted. A class that cannot be deleted yet is held with its cause. ownmcp tries it again every 30 seconds and at its next start. A class that still has data and was not named is retained: the account stays disconnected, and it cannot be connected while another class is held. Once nothing but held classes is left, the state is deleting: the account takes no call, no pause and no connection, and a new sign-in makes a new account. Once no class has data left, the state is erased, and the account leaves account list for good. The record of its writes, its grants, its limits and their history stay. A connected account is refused. Disconnect it first.",
+    "Deletes stored data of one disconnected account by class and returns each class with its result. The class mirror is the stored content of the site with its search index and its key. The class browser is the browser folder of the account with its sign-in. The class capture is every recording of the account. The saved files of an account are not deleted here: while it has some, the class file is retained with their folder and their number, and the OwnMCP app ends the deletion. When account delete already waits to delete them, this call tries that again, and emptied names their folder once they are deleted. A class that cannot be deleted yet is held with its cause. ownmcp tries it again every 30 seconds and at its next start. A class that still has data and was not named is retained: the account stays disconnected, and it cannot be connected while another class is held. Once nothing but held classes is left, the state is deleting: the account takes no call, no pause and no connection, and a new sign-in makes a new account. Once no class has data left, the state is erased, and the account leaves account list for good. The record of its writes, its grants, its limits and their history stay. A connected account is refused. Disconnect it first. unconfirmed names each assistant that may still show stored data of the account that it had already received.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -462,7 +464,7 @@ export const accountOpenFolder = action("account open-folder", {
 
 export const accountDelete = action("account delete", {
   description:
-    "Deletes everything that OwnMCP saved for one disconnected account. files decides about its saved files, and without it the call is refused. With delete, the folder of the account goes with every file in it, and while the folder or a file cannot be deleted, files in the answer names what is left. With keep, OwnMCP forgets its files, every file stays where it is, and the deletion does not wait for the folder. While a deletion waits for its files, a second call with keep ends the wait. After keep, a call with delete is refused. In the class file of the answer, emptied names the folder whose files are deleted, and folder names the folder whose files stay. kept is true once the account is erased and its folder still holds a file. A call for an erased account deletes nothing and returns the same answer.",
+    "Deletes everything that OwnMCP saved for one disconnected account. files decides about its saved files, and without it the call is refused. With delete, the folder of the account goes with every file in it, and while the folder or a file cannot be deleted, files in the answer names what is left. With keep, OwnMCP forgets its files, every file stays where it is, and the deletion does not wait for the folder. While a deletion waits for its files, a second call with keep ends the wait. After keep, a call with delete is refused. In the class file of the answer, emptied names the folder whose files are deleted, and folder names the folder whose files stay. kept is true once the account is erased and its folder still holds a file. A call for an erased account deletes nothing and returns the same answer. unconfirmed names each assistant that may still show stored data of the account that it had already received.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -757,7 +759,7 @@ export const tailscaleRoute = action("tailscale route", {
 
 export const eventRead = action("event read", {
   description:
-    "Returns what changed in one account since a position, oldest first, and the position to read on from. Take the first position from feed snapshot. after is the position of the last result, or the position of one of its items. Each item is an event, or an entity whose stored content changed (updated). It has its kind, its id and its whole body, or removed is true. Apply an item only when its sequence is above the one you hold for the same kind and id, and leave the entity as it is when projection is kept. skipped says that a body is too large for a result. An empty list of items with the same position means that nothing changed. gap says that the site did not hand over everything there: read on from its resumeAfterGap, or take a new feed snapshot when it has none. notSearched names the kinds that the tools you may use here do not cover. The read sends nothing to the site and returns only what OwnMCP has stored. A position is refused once your rights, the integration or the stored data changed, and you then take a new feed snapshot.",
+    "Returns what changed in one account since a position, oldest first, and the position to read on from. Take the first position from feed snapshot. after is the position of the last result, or the position of one of its items. Each item is an event, or an entity whose stored content changed (updated). It has its kind, its id and its whole body, or removed is true. Apply an item only when its sequence is above the one you hold for the same kind and id, and leave the entity as it is when projection is kept. skipped says that a body is too large for a result, read it with a tool of the site. An empty list of items with the same position means that nothing changed. gap says that the site did not hand over everything there: read on from its resumeAfterGap, or take a new feed snapshot when it has none. notSearched names the kinds that the tools you may use here do not cover. The read sends nothing to the site and returns only what OwnMCP has stored. A position is refused once your rights, the integration or the stored data changed, and you then take a new feed snapshot.",
   effect: "read",
   audience: "client",
   mcp: "client",

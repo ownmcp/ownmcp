@@ -17,11 +17,12 @@ import { type CredentialRef, Credentials, unavailable } from "@ownmcp.dev/mirror
 import type { LockCause } from "@ownmcp.dev/mirror/gate";
 import type { Observation } from "@ownmcp.dev/mirror/mirror";
 import { Unicode } from "@ownmcp.dev/mirror/unicode";
-import { preface } from "@ownmcp.dev/protocol/interface";
+import { fencePreface, newFenceToken, preface } from "@ownmcp.dev/protocol/interface";
 import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { AccountRegistry, AccountSource, type Enrolled, type Integration, type Known, Recipes, unreadRegistry } from "../src/accounts.ts";
 import { Candidates, layerCandidates } from "../src/candidates.ts";
+import { controlFrame, controlTags, FeedUpdatesOnStdio } from "../src/control-link.ts";
 import { type MirrorPlace, type RouteDriver, type Stores, stores } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { AccountLease } from "../src/dispatch.ts";
@@ -249,6 +250,7 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
         const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => announced.resolve() });
         const served = fencedDaemon(toolbox, place, { target, ...(wait === undefined ? {} : { wait }), ...(enrolment === undefined ? {} : { enrolment }), ...(follow === undefined ? {} : { follow }), ...(route === undefined ? {} : { route }) }).pipe(
           Effect.provideService(SupervisorChannel, channel),
+          Effect.provideService(FeedUpdatesOnStdio, true),
           Effect.provideService(ShellControl, instead ?? shell),
           Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), logger)),
         );
@@ -264,17 +266,17 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
   return { logs, announced: announced.promise, exit, stop };
 };
 
-export const callAction = <Name extends ActionName>(target: Endpoint, name: Name, input: Input<Name>, face?: Face) =>
-  Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const duplex = yield* connect(target);
-        if (duplex === "absent") return yield* Effect.die(new Error("The daemon does not listen."));
-        const call = yield* callerOver(duplex, actions, face);
-        return yield* call(name, input);
-      }),
-    ),
+export const actionCall = <Name extends ActionName>(target: Endpoint, name: Name, input: Input<Name>, face?: Face) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const duplex = yield* connect(target);
+      if (duplex === "absent") return yield* Effect.die(new Error("The daemon does not listen."));
+      const call = yield* callerOver(duplex, actions, face);
+      return yield* call(name, input);
+    }),
   );
+
+export const callAction = <Name extends ActionName>(target: Endpoint, name: Name, input: Input<Name>, face?: Face) => Effect.runPromise(actionCall(target, name, input, face));
 
 export const fixtureRecipe = Result.getOrThrow(validateRecipe(new TextEncoder().encode(recipeSource("recipe"))));
 
@@ -643,7 +645,13 @@ export const installationServedAt = (target: Endpoint) => {
 export const mcpAt = async (target: Endpoint, profile: string, capabilities: Schema.JsonObject = {}) => {
   const duplex = await Effect.runPromise(connect(target));
   if (duplex === "absent") throw new Error("The daemon does not listen.");
-  await duplex.write(preface("mcp", profile, installationServedAt(target)));
+  const fence = newFenceToken();
+  await duplex.write(preface("mcp", profile, installationServedAt(target), fence));
+  const control = await Effect.runPromise(connect(target));
+  if (control === "absent") throw new Error("The daemon does not listen.");
+  await control.write(fencePreface(fence));
+  void Array.fromAsync(control.readable).catch(() => undefined);
+  let received = 0;
   const waiting = new Map<number, (reply: McpReply) => void>();
   const notices: Array<{ readonly method: string; readonly params?: unknown }> = [];
   const reader = duplex.readable.getReader();
@@ -652,6 +660,8 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
     let held = "";
     for (let read = await reader.read(); !read.done; read = await reader.read()) {
       held += decoder.decode(read.value, { stream: true });
+      received += read.value.length;
+      void control.write(controlFrame(controlTags.handed, received)).catch(() => undefined);
       for (let end = held.indexOf("\n"); end !== -1; end = held.indexOf("\n")) {
         const message: McpReply | (typeof notices)[number] = JSON.parse(held.slice(0, end));
         held = held.slice(end + 1);
@@ -659,7 +669,9 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
         else notices.push(message);
       }
     }
-  })().catch(() => undefined);
+  })()
+    .catch(() => undefined)
+    .then(control.destroy);
   let next = 0;
   const notify = (method: string, params: { readonly [key: string]: unknown }) => void duplex.write(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`));
   const request = (method: string, { _meta = {}, ...params }: { readonly [key: string]: unknown; readonly _meta?: object } = {}) =>
@@ -683,7 +695,10 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
   const listen = () => void request("subscriptions/listen", { notifications: { toolsListChanged: true } });
   const told = (kind: string) => notices.filter(({ method }) => method === kind);
   const changes = () => told("notifications/tools/list_changed").length;
-  return { request, notify, tools, listed, accountSchemaOf, called, listen, changes, told, notices: (): ReadonlyArray<string> => notices.map(({ method }) => method), ended, close: () => duplex.destroy() };
+  return { request, notify, tools, listed, accountSchemaOf, called, listen, changes, told, notices: (): ReadonlyArray<string> => notices.map(({ method }) => method), ended, close: () => {
+    duplex.destroy();
+    control.destroy();
+  } };
 };
 
 export const testEngineOf = (program: string): readonly string[] => [...withOwnEndpoint, program];

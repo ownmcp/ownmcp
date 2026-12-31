@@ -204,6 +204,7 @@ const texts: Texts = {
   DesktopAppNotRunning: () => "A part of OwnMCP is not running right now. Quit OwnMCP and open it again.",
   InstallationUnavailable: () => "This assistant is set up for another installation of OwnMCP. Connect the assistant to OwnMCP again.",
   AssistantDisconnected: () => "This assistant is disconnected from OwnMCP. Connect it again to use it.",
+  AssistantOutdated: () => "This assistant's connection to OwnMCP is not up to date, so it gets no stored data. Nothing was changed. Quit the assistant and open it again.",
   RecipeRemoved: () => "OwnMCP no longer has this integration, so nothing can run with it.",
   IntegrationUnavailable: ({ reason }) => integrationTexts[reason],
   CursorExpired: () => "This list is out of date, so start from the beginning.",

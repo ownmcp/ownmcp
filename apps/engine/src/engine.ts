@@ -25,6 +25,7 @@ import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, type RouteD
 import { layerDeviceActivity } from "./device-activity.ts";
 import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
+import { layerEventAuthority } from "./events/authority.ts";
 import { callProbe, probeIssuer } from "./probe-issuer.ts";
 import { probeCarrier, probeStore } from "./probe-store.ts";
 import { probeLifecycle } from "./probe-lifecycle.ts";
@@ -164,6 +165,7 @@ export const platformOf = (place: MirrorPlace, installation: OwnInstallation, en
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(Layer.provideMerge(layerPlatform(place), layerIssuer(place)), layerCandidates))),
     Layer.provideMerge(layerAccountRegistry(place.installation)),
+    Layer.provideMerge(layerEventAuthority),
   );
 
 export const fencedDaemon = (

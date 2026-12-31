@@ -87,6 +87,7 @@ export const CatalogError = Schema.Union([
     DesktopAppNotRunning: {},
     InstallationUnavailable: {},
     AssistantDisconnected: {},
+    AssistantOutdated: {},
     AccountPaused: {},
     AccountDisconnected: { accounts: Schema.NonEmptyArray(Schema.String) },
     AccountRequired: { choices: Schema.optionalKey(Schema.Array(Schema.String)) },
@@ -276,6 +277,7 @@ export const catalog = {
     summary: "The user disconnected this assistant from OwnMCP on purpose. This is no fault, so do not try again. Only the user can connect it again, in the OwnMCP app under Assistants.",
     next: askTheUser,
   },
+  AssistantOutdated: { code: "assistant_outdated", summary: "This assistant's connection to OwnMCP is not up to date, so it gets no stored data. Nothing was changed. Quit the assistant and open it again.", next: askTheUser },
   AccountPaused: { code: "account_paused", summary: "The account is paused.", next: askTheUser },
   AccountDisconnected: {
     code: "account_disconnected",
