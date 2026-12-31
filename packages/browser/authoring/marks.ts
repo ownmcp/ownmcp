@@ -99,9 +99,9 @@ const opaqueIn = (word: string, from: number): ReadonlyArray<Run> => {
     const [first, last] = [taken[0], taken.at(-1)];
     return first === undefined || last === undefined ? { text: "", at: from } : { text: word.slice(first.index, last.index + last[0].length), at: from + first.index };
   };
-  const hidden = spanOf(segments.filter(({ 0: run }) => !readable.test(run)));
-  const run = isTangled(hidden.text) ? hidden : spanOf(opaque.length > 1 ? segments.filter(({ 0: one }) => isOpaque(one) || isMixed(one)) : opaque);
-  return run.text.length < floor ? [] : [run];
+  const isBroken = isTangled(spanOf(segments.filter(({ 0: run }) => !readable.test(run))).text);
+  const hidden = spanOf(segments.filter(({ 0: run }) => isOpaque(run) || (isBroken ? !readable.test(run) : opaque.length > 1 && isMixed(run))));
+  return hidden.text.length < floor ? [] : [hidden];
 };
 
 const tokenIn = (word: string, from: number): ReadonlyArray<Run> => {
