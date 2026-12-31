@@ -681,6 +681,15 @@ describe("a second id of a message means two chats", () => {
     });
   }
 
+  test("a message that comes a second time leaves no second gap", () => {
+    const desk = startDesk();
+    desk.alias(...alias);
+    desk.live(...before, said("new", "Edited"));
+    expect(desk.gaps()).toEqual([inChat("garden")]);
+    desk.live(said("new", "Edited"));
+    expect(desk.gaps()).toEqual([inChat("garden")]);
+  });
+
   test("two rows that differ in a reaction alone leave a gap once the alias arrives", () => {
     const desk = startDesk();
     desk.live(...before, said("new", "First"), reacted("new", "bo", "👍"));
