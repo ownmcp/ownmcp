@@ -856,6 +856,17 @@ const sameVersionUpdateCase = async (target: Target, setup: string) => {
     });
   }
   await endPrograms(target);
+  for (const flags of [["/S"], ["/P", "/UPDATE"]]) {
+    const found = identities(programsOf(target));
+    const { exitCode, pages, stderr } = await withPages([setup, ...flags]);
+    await row(`setup with ${flags.join(" ")} over the same version: it installs every program`, async () => {
+      const after = identities(programsOf(target));
+      return verdict(
+        exitCode === 0 && found.every((id, index) => id !== after[index] && after[index] !== "missing") && unfinished(target).length === 0,
+        `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}, before ${JSON.stringify(found)}, after ${JSON.stringify(after)}, left ${JSON.stringify(unfinished(target))}`,
+      );
+    });
+  }
 };
 
 const endedSetupCase = async (target: Target, setup: string) => {
