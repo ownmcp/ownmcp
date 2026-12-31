@@ -321,7 +321,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;
 
 export const mirrorAcquire =
-  (pathOf: (account: string, generation: string) => string, migrations: Migrations = mirrorMigrations, growth?: Growth, fence?: FenceCheck) =>
+  (pathOf: (account: string, generation: string) => string, migrations: Migrations = mirrorMigrations, growth?: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>) =>
   (key: HandleKey) =>
     Effect.gen(function* () {
       const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
@@ -335,6 +335,7 @@ export const mirrorAcquire =
         storage,
         ...(growth === undefined ? {} : { growth: { reserve: growth.reserve, pool: growth.poolOf(file) } }),
         ...(fence === undefined ? {} : { fence: { account: key.account, check: fence } }),
+        ...(wake === undefined ? {} : { wake: wake(key.account) }),
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       return { sql, read, mirror } satisfies Lifetime;
     });

@@ -1,6 +1,6 @@
 import { Clock, Effect, Schema } from "effect";
 import { SqlClient, SqlError } from "effect/sql";
-import { makeNumbers } from "./changelog.ts";
+import { type Batch, type Committed, type Hidden, makeCommit, makeNumbers, type Shown } from "./changelog.ts";
 import type { Migrations } from "./store.ts";
 import { type AtCommitPoint, type Generation, index, makeGenerations, type RebuildGrowth, slotSchema, slots, unindexed } from "./generation.ts";
 import type { StorageFull } from "./storage-authority.ts";
@@ -187,6 +187,12 @@ export const mirrorMigrations = {
     "CREATE UNIQUE INDEX change_gap_identity ON change_gap (source, epoch, json_array(scope, kinds, start, end, CASE WHEN start IS NULL OR end IS NULL THEN noticed_at END))",
     "CREATE TABLE change_checkpoint (source TEXT NOT NULL, scope TEXT NOT NULL, epoch TEXT NOT NULL, token TEXT NOT NULL, PRIMARY KEY (source, scope))",
   ),
+  "0009_change_times": run(
+    "ALTER TABLE change_occurrence ADD COLUMN arrived_at INTEGER NOT NULL",
+    "ALTER TABLE entity ADD COLUMN cleared_at INTEGER",
+    "ALTER TABLE entity ADD COLUMN source_at INTEGER",
+    "UPDATE entity SET cleared_at = removed_at WHERE removed_at IS NOT NULL",
+  ),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
@@ -203,14 +209,19 @@ interface EntityRow extends Verdicted {
   readonly body: string;
   readonly revision: number;
   readonly removedAt: number | null;
+  readonly clearedAt: number | null;
   readonly conflict: number;
   readonly digest: string | null;
   readonly seq: number;
+  readonly source: string | null;
+  readonly sourceEpoch: string | null;
+  readonly sourceRevision: number | null;
+  readonly sourceAt: number | null;
 }
 
 const stale = (known: EntityRow | undefined, revision: number) => known !== undefined && (revision < known.revision || (known.removedAt !== null && revision <= known.revision));
 
-const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest, e.seq";
+const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.cleared_at AS clearedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest, e.seq, e.source, e.source_epoch AS sourceEpoch, e.source_revision AS sourceRevision, e.source_at AS sourceAt";
 
 const newStamp = "random() & 9007199254740991";
 
@@ -218,6 +229,7 @@ const reconcileBatch = 500;
 
 export interface MirrorOptions {
   readonly epoch?: number;
+  readonly wake?: Effect.Effect<void>;
   readonly fence?: Fenced;
   readonly atCommitPoint?: AtCommitPoint;
   readonly beforeRange?: Effect.Effect<void>;
@@ -257,7 +269,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       yield* sql.unsafe(`INSERT INTO ${index(slot)} (${index(slot)}) VALUES ('optimize')`);
     }
 
-    const numbers = makeNumbers(sql);
+    const numbers = makeNumbers(sql, options.wake);
     yield* transacted(options.epoch === undefined ? Effect.void : numbers.started(options.epoch));
 
     const { active, indexed, opened, checked, reindexed } = makeGenerations(sql, unicode, transacted, options.growth);
@@ -307,6 +319,33 @@ export const makeMirror = (options: MirrorOptions = {}) =>
 
     const existing = (kind: string, id: string) => Effect.map(sql<EntityRow>`SELECT ${sql.literal(columns)} FROM entity e WHERE e.kind = ${kind} AND e.id = ${id}`, (rows) => rows[0]);
 
+    const shown = (row: Shown & { readonly retentionClass?: Retention["class"]; readonly maxAgeMs?: number | null; readonly readAt?: number; readonly fenceEpoch?: number | null }) =>
+      Effect.gen(function* () {
+        const { kind, id, scope, retentionClass = "log", maxAgeMs = null, time, readAt = time, attribution, body, conflict, fenceEpoch = null, digest, text, seq } = row;
+        const [stored] = yield* sql<{ readonly entry: number }>`
+          INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, digest, text, seq, stamp)
+          VALUES (${kind}, ${id}, ${scope}, ${retentionClass}, ${maxAgeMs}, ${readAt}, ${encodeAttribution(attribution)}, ${body}, ${Buffer.byteLength(body, "utf8")}, ${time}, NULL, ${conflict}, ${fenceEpoch}, ${digest}, ${text}, ${seq}, ${sql.literal(newStamp)})
+          ON CONFLICT (kind, id) DO UPDATE SET scope = excluded.scope, class = excluded.class, max_age_ms = excluded.max_age_ms, read_at = excluded.read_at,
+            attribution = excluded.attribution, body = excluded.body, body_bytes = excluded.body_bytes, revision = excluded.revision, removed_at = NULL, conflict = excluded.conflict,
+            fence_epoch = excluded.fence_epoch, digest = excluded.digest, text = excluded.text, seq = excluded.seq, stamp = excluded.stamp
+          RETURNING entry`;
+        if (stored === undefined) return yield* Effect.die(new Error("the entity insert returned no entry"));
+        yield* indexed(stored.entry, text ?? body);
+      });
+
+    const hidden = (known: EntityRow | undefined, { kind, id, scope, removedAt, revision, seq }: Hidden) =>
+      Effect.gen(function* () {
+        if (known === undefined) {
+          yield* sql`INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, cleared_at, seq) VALUES (${kind}, ${id}, ${scope}, 'log', NULL, ${removedAt}, ${encodeAttribution({ author: null })}, '', 0, ${revision}, ${removedAt}, ${removedAt}, ${seq})`;
+          return;
+        }
+        yield* unindexed(sql, known.entry);
+        yield* sql`UPDATE entity SET class = 'log', max_age_ms = NULL, attribution = ${encodeAttribution({ author: null })}, body = '', body_bytes = 0, text = NULL, digest = NULL, revision = ${revision}, removed_at = ${removedAt}, cleared_at = ${removedAt}, conflict = 0, seq = ${seq}, source = NULL, source_epoch = NULL, source_revision = NULL, source_at = NULL WHERE entry = ${known.entry}`;
+        yield* sql`UPDATE change_occurrence SET body = NULL, digest = NULL WHERE kind = ${kind} AND id = ${id} AND body IS NOT NULL`;
+      });
+
+    const contradicted = ({ entry }: EntityRow) => Effect.asVoid(sql`UPDATE entity SET conflict = 1, stamp = ${sql.literal(newStamp)} WHERE entry = ${entry}`);
+
     const put = (observation: Observation): Effect.Effect<Written, SqlError.SqlError | StorageFull> =>
       written(
         Effect.gen(function* () {
@@ -324,25 +363,33 @@ export const makeMirror = (options: MirrorOptions = {}) =>
           }
           const same = known !== undefined && revision === known.revision;
           if (same && known.body !== body) {
-            yield* sql`UPDATE entity SET conflict = 1, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
+            yield* contradicted(known);
             return "conflict";
           }
           const changed = retention.class === "log" && (known === undefined || known.removedAt !== null || known.body !== body || known.digest !== digest);
           const seq = changed ? yield* numbers.next : (known?.seq ?? 0);
+          const text = observation.text ?? null;
           if (same) {
-            yield* sql`UPDATE entity SET read_at = ${observation.readAt}, attribution = ${encodeAttribution(observation.attribution)}, digest = ${digest}, seq = ${seq}, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
+            yield* sql`UPDATE entity SET read_at = ${observation.readAt}, attribution = ${encodeAttribution(observation.attribution)}, digest = ${digest}, text = ${text}, seq = ${seq}, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
+            yield* indexed(known.entry, text ?? body);
             return "unchanged";
           }
-          const maxAge = retention.class === "cache" ? retention.maxAgeMs : null;
-          const [stored] = yield* sql<{ readonly entry: number }>`
-            INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, digest, text, seq, stamp)
-            VALUES (${kind}, ${id}, ${observation.scope}, ${retention.class}, ${maxAge}, ${observation.readAt}, ${encodeAttribution(observation.attribution)}, ${body}, ${Buffer.byteLength(body, "utf8")}, ${revision}, NULL, 0, ${observation.fenceEpoch ?? null}, ${digest}, ${observation.text ?? null}, ${seq}, ${sql.literal(newStamp)})
-            ON CONFLICT (kind, id) DO UPDATE SET scope = excluded.scope, class = excluded.class, max_age_ms = excluded.max_age_ms, read_at = excluded.read_at,
-              attribution = excluded.attribution, body = excluded.body, body_bytes = excluded.body_bytes, revision = excluded.revision, removed_at = NULL, conflict = 0,
-              fence_epoch = excluded.fence_epoch, digest = excluded.digest, text = excluded.text, seq = excluded.seq, stamp = excluded.stamp
-            RETURNING entry`;
-          if (stored === undefined) return yield* Effect.die(new Error("the entity insert returned no entry"));
-          yield* indexed(stored.entry, observation.text ?? body);
+          yield* shown({
+            kind,
+            id,
+            scope: observation.scope,
+            retentionClass: retention.class,
+            maxAgeMs: retention.class === "cache" ? retention.maxAgeMs : null,
+            readAt: observation.readAt,
+            attribution: observation.attribution,
+            body,
+            digest,
+            text,
+            time: revision,
+            conflict: 0,
+            fenceEpoch: observation.fenceEpoch ?? null,
+            seq,
+          });
           return "stored";
         }),
       );
@@ -352,14 +399,8 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         Effect.gen(function* () {
           const known = yield* existing(kind, id);
           if (stale(known, revision)) return "stale";
-          const at = yield* now;
           const seq = known === undefined || known.removedAt === null ? yield* numbers.next : known.seq;
-          if (known === undefined) {
-            yield* sql`INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, seq) VALUES (${kind}, ${id}, ${scope}, 'log', NULL, ${at}, ${encodeAttribution({ author: null })}, '', 0, ${revision}, ${at}, ${seq})`;
-            return "stored";
-          }
-          yield* unindexed(sql, known.entry);
-          yield* sql`UPDATE entity SET class = 'log', max_age_ms = NULL, body = '', body_bytes = 0, text = NULL, digest = NULL, revision = ${revision}, removed_at = ${at}, conflict = 0, seq = ${seq} WHERE entry = ${known.entry}`;
+          yield* hidden(known, { kind, id, scope, removedAt: yield* now, revision, seq });
           return "stored";
         }),
       );
@@ -416,34 +457,24 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         (rows) => rows[0]?.body,
       );
 
-    const occurrence = (scope: string, occurrenceId: string, kind: string, id: string) =>
-      written(
-        Effect.gen(function* () {
-          const [known] = yield* sql<{ readonly position: number }>`SELECT position FROM occurrence WHERE scope = ${scope} AND occurrence_id = ${occurrenceId}`;
-          if (known !== undefined) return known.position;
-          const position = (yield* checkpoint(scope)) + 1;
-          yield* sql`INSERT INTO occurrence (scope, occurrence_id, position, kind, id) VALUES (${scope}, ${occurrenceId}, ${position}, ${kind}, ${id})`;
-          yield* sql`INSERT INTO checkpoint (scope, head) VALUES (${scope}, ${position}) ON CONFLICT (scope) DO UPDATE SET head = excluded.head`;
-          return position;
-        }),
-      );
+    const proved = (range: Verified): Effect.Effect<boolean, SqlError.SqlError> =>
+      Effect.gen(function* () {
+        const { scope, entity, start, end, fenceEpoch, kind } = range;
+        if (kind === "searchable") {
+          const members = [...new Set(range.members)];
+          const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND scope = ${scope} AND class = 'log' AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
+          if (held?.live !== members.length) return false;
+          yield* options.beforeRange ?? Effect.void;
+        }
+        yield* sql`INSERT INTO coverage (scope, entity, kind, start, end, verified_at, fence_epoch) VALUES (${scope}, ${entity}, ${kind}, ${start}, ${end}, ${yield* now}, ${fenceEpoch})`;
+        return true;
+      });
 
-    const checkpoint = (scope: string) => Effect.map(sql<{ readonly head: number }>`SELECT head FROM checkpoint WHERE scope = ${scope}`, (rows) => rows[0]?.head ?? 0);
+    const verified = (range: Verified): Effect.Effect<boolean, SqlError.SqlError | StorageFull> => written(proved(range));
 
-    const verified = (range: Verified): Effect.Effect<boolean, SqlError.SqlError | StorageFull> =>
-      written(
-        Effect.gen(function* () {
-          const { scope, entity, start, end, fenceEpoch, kind } = range;
-          if (kind === "searchable") {
-            const members = [...new Set(range.members)];
-            const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND scope = ${scope} AND class = 'log' AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
-            if (held?.live !== members.length) return false;
-            yield* options.beforeRange ?? Effect.void;
-          }
-          yield* sql`INSERT INTO coverage (scope, entity, kind, start, end, verified_at, fence_epoch) VALUES (${scope}, ${entity}, ${kind}, ${start}, ${end}, ${yield* now}, ${fenceEpoch})`;
-          return true;
-        }),
-      );
+    const committed = makeCommit(sql, numbers, { existing, shown, hidden, contradicted, proved });
+
+    const commit = (batch: Batch): Effect.Effect<Committed, SqlError.SqlError | StorageFull> => written(committed(batch));
 
     const covers = (scope: string, start: number, end: number, { verifiedSince = Number.MIN_SAFE_INTEGER, kinds }: { readonly verifiedSince?: number | undefined; readonly kinds?: ReadonlyArray<string> | undefined } = {}) =>
       Effect.gen(function* () {
@@ -482,7 +513,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         });
       });
 
-    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, occurrence, checkpoint, verified, covers, versions, atomically, checked, reindexed };
+    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, commit, verified, covers, versions, atomically, checked, reindexed };
   });
 
 export type Mirror = Effect.Success<ReturnType<typeof makeMirror>>;
