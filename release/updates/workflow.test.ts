@@ -107,6 +107,24 @@ test.each<[string, Readonly<Record<string, string>>, Parameters<typeof started>[
   expect(started(inputs, state).toSorted()).toEqual([...expected].toSorted());
 });
 
+test.each<[string, Readonly<Record<string, string>>, number]>([
+  ["the second start", second, 0],
+  ["an offer", { offer: "0.1.0" }, 0],
+  ["an offer with a yes", { offer: "0.1.0", yes: second.yes }, 0],
+  ["a start with both", { ...second, offer: "0.1.0" }, 1],
+])("%s has the right inputs or ends before a download, when GitHub leaves out each input that the start does not name", async (_, named, expected) => {
+  const steps = publish.jobs.admit?.steps ?? [];
+  const checks = steps.slice(0, steps.findIndex(({ run }) => run?.includes("gh run download"))).filter(({ run }) => run !== undefined);
+  const inputs = { run: "", version: "", text: "", yes: "", offer: "", ...named };
+  const codes = [];
+  for (const { run = "", if: condition = "true" } of checks) {
+    if (new Function("inputs", `return (${condition});`)(inputs) !== true) continue;
+    codes.push((await Bun.$`bash -eo pipefail -c ${run}`.env({ ...process.env, INPUTS: JSON.stringify(named), GITHUB_STEP_SUMMARY: "/dev/null" }).nothrow().quiet()).exitCode);
+  }
+  expect(codes.length).toBeGreaterThan(0);
+  expect(Math.max(...codes)).toBe(expected);
+});
+
 const needsOf = ({ needs = [] }: Job) => (typeof needs === "string" ? [needs] : needs);
 
 const rerun = (red: string, given: Readonly<Record<string, string>>) => {
