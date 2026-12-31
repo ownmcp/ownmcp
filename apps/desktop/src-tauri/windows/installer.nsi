@@ -240,7 +240,20 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; 4. Custom page to ask user if he wants to reinstall/uninstall
 ;    only if a previous installation was detected
 !include "pages\reinstall.nsh"
-Page custom PageReinstall PageLeaveReinstall
+Page custom PageReinstallUnlessOlder PageLeaveReinstall
+
+Function PageReinstallUnlessOlder
+  Call FindWixInstall
+  ${If} $WixSearchResult == ""
+    ReadRegStr $ExistingVersion SHCTX "${UNINSTKEY}" "DisplayVersion"
+    ${If} $ExistingVersion != ""
+      nsis_tauri_utils::SemverCompare "${VERSION}" $ExistingVersion
+      Pop $VersionCompareResult
+      ${IfThen} $VersionCompareResult = 1 ${|} Abort ${|}
+    ${EndIf}
+  ${EndIf}
+  Call PageReinstall
+FunctionEnd
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
@@ -363,13 +376,7 @@ Function .onInit
     !insertmacro MULTIUSER_INIT
   !endif
 
-  ; Abort downgrades if they are disabled, in the modes that skip the reinstall page choice:
-  ; silent, passive and update
   !if "${ALLOWDOWNGRADES}" == "false"
-  ${If} ${Silent}
-  ${OrIf} $PassiveMode = 1
-  ${OrIf} $UpdateMode = 1
-    ; Compare with the same installation the reinstall page would: a WiX one first
     Call FindWixInstall
     ${If} $WixSearchResult != ""
       ReadRegStr $ExistingVersion HKLM "$WixSearchResult" "DisplayVersion"
@@ -378,16 +385,14 @@ Function .onInit
     ${EndIf}
     nsis_tauri_utils::SemverCompare "${VERSION}" $ExistingVersion
     Pop $VersionCompareResult
-    ; If downgrading
     ${If} $VersionCompareResult = -1
       ${If} ${Silent}
-        !insertmacro WriteErrorToConsole "$(silentDowngrades)"
+        !insertmacro WriteErrorToConsole "${PRODUCTNAME} $ExistingVersion is installed, and this setup has the older version ${VERSION}. Nothing was changed."
       ${Else}
-        MessageBox MB_ICONSTOP "$(silentDowngrades)"
+        MessageBox MB_ICONINFORMATION "You already have a newer version of ${PRODUCTNAME}.$\r$\n$\r$\nInstalled: $ExistingVersion$\r$\nThis setup: ${VERSION}$\r$\n$\r$\nOpen ${PRODUCTNAME} from the Start menu to use it. This setup changed nothing, and you can delete its file."
       ${EndIf}
       Abort
     ${EndIf}
-  ${EndIf}
   !endif
 FunctionEnd
 
