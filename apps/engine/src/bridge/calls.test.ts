@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import path from "node:path";
 import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
+import { HistoryRequestId } from "@ownmcp.dev/bridge-sdk/history";
 import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { FileStopped } from "@ownmcp.dev/bridge-sdk/media";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { Deferred, Effect, Exit, Fiber, Scope, Stream } from "effect";
+import { Deferred, Effect, Exit, Fiber, Queue, Scope, Stream } from "effect";
 import { scratch } from "../../test/harness.ts";
 import { appOf, linesOf, placeOf, programWith, settled } from "../../test/bridge/worker.ts";
 import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
@@ -42,13 +43,14 @@ const ownRead = ({ operations }: BridgeCalls, name: string, input: Parameters<Ex
 };
 const post = ({ post: send }: BridgeCalls, text: string, files?: Parameters<NonNullable<Connection["post"]>>[0]["content"]["files"]) =>
   send === undefined ? Effect.die(new Error("no post")) : send({ id: WriteRequestId.make(text), thread, content: { text, ...(files === undefined ? {} : { files }) } });
+const history = ({ history: read }: BridgeCalls) => read?.({ id: HistoryRequestId.make("h"), thread, direction: "backward", limit: 3 }) ?? Effect.die(new Error("no history"));
 const download = ({ download: open }: BridgeCalls, maxBytes: number) => open?.({ source: { thread, messageId: MessageId.make("m") }, attachment: { id: "f", name: "f" }, maxBytes }) ?? Effect.die(new Error("no download"));
 const reasonOf = (call: Effect.Effect<unknown, { readonly _tag: string }>) => Effect.match(call, { onSuccess: () => "answered", onFailure: (failure) => ("reason" in failure && typeof failure.reason === "object" && failure.reason !== null && "_tag" in failure.reason ? failure.reason._tag : failure._tag) });
 
 describe("the calls of a worker", () => {
   test("name what the bridge offers, and answer side by side", async () => {
     const { worker: { connection } } = await probe();
-    expect(Object.keys(connection).toSorted()).toEqual(["download", "operations", "post"]);
+    expect(Object.keys(connection).toSorted()).toEqual(["download", "history", "operations", "post"]);
     const answers = await Effect.runPromise(Effect.all([1, 2, 3].map((value) => ownRead(connection, "echo", { value })), { concurrency: "unbounded" }));
     expect(answers).toEqual([{ value: 1 }, { value: 2 }, { value: 3 }]);
   });
@@ -211,6 +213,45 @@ describe("the events of a worker", () => {
     ]);
     expect(taken.slice(0, 2).map((event) => Object.keys(event).toSorted())).toEqual([["_tag", "changeKinds", "source", "thread"], ["_tag", "changeKinds", "source"]]);
     expect(await Effect.runPromise(ownRead(connection, "echo", 1))).toBe(1);
+  });
+
+  test("lose a row of a page that nobody can write, and name the gap before the page", async () => {
+    const taken: BridgeNews[] = [];
+    const { worker: { connection } } = await probe({}, (event) => Effect.sync(() => void taken.push(event)));
+    const page = await Effect.runPromise(history(connection));
+    expect({ page, taken: [...taken] }).toMatchObject({ page: { _tag: "Page", rows: [{ id: "1" }, { id: "3" }], reached: "p", more: "yes" }, taken: [{ _tag: "SyncGap", source: "history", thread, changeKinds: ["MessageCreated"] }] });
+  });
+
+  test("bring half of a surrogate pair as a replacement character, and each whole text unchanged", async () => {
+    const taken: BridgeNews[] = [];
+    const { worker: { connection } } = await probe({}, (event) => Effect.sync(() => void taken.push(event)));
+    const answer = await Effect.runPromise(ownRead(connection, "oddTexts", ["cut \ud83d", "\ude00 cut", "whole 😀 👩‍💻 é \u0000"]));
+    const texts = ["cut \ufffd", "\ufffd cut", "whole 😀 👩‍💻 é \u0000"];
+    expect({ answer, taken }).toMatchObject({ answer: texts, taken: [{ _tag: "Batch", changes: texts.map((text) => ({ message: { text } })) }] });
+  });
+
+  test("hold back the answer behind them after the gap of a page has left", async () => {
+    const turns = await Effect.runPromise(Queue.unbounded<null>());
+    let taken = 0;
+    const { worker: { connection }, notes } = await probe({}, () => Effect.map(Queue.take(turns), () => void (taken += 1)));
+    const filling = Effect.runPromise(ownRead(connection, "flood", { events: 64, bytes: 10 }));
+    await settled(() => notes().includes("left 0"));
+    const reading = Effect.runPromise(history(connection));
+    await settled(() => notes().includes("history read"));
+    await Bun.sleep(300);
+    let isAnswered = false;
+    const flooding = Effect.runPromise(Effect.map(ownRead(connection, "flood", { events: 2, bytes: 10 }), () => void (isAnswered = true)));
+    await settled(() => notes().includes("left 1"));
+    Queue.offerUnsafe(turns, null);
+    await settled(() => taken === 1);
+    await Bun.sleep(300);
+    Queue.offerAllUnsafe(turns, Array.from({ length: 64 }, () => null));
+    await settled(() => taken === 65);
+    await Bun.sleep(300);
+    const before = isAnswered;
+    Queue.offerAllUnsafe(turns, [null, null]);
+    await Promise.all([filling, reading, flooding]);
+    expect({ before, isAnswered, taken }).toEqual({ before: false, isAnswered: true, taken: 67 });
   });
 
   test("in a steady flow hold back an answer for about a second at most", async () => {
