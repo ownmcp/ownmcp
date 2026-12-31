@@ -11,7 +11,9 @@ export const packageUrl = (version: string, file: string) => `${downloads}v${ver
 
 export const redirects = [
   { from: "/updates/targets/:digest/stable/:system/:arch/:kind/:version/:file", to: `${downloads}v:version/:file` },
-  { from: "/updates/*", to: `${pages}:splat` },
+  { from: "/updates/targets/:digest/:file", to: `${pages}targets/:digest/:file` },
+  { from: "/updates/metadata/*", to: `${pages}metadata/:splat` },
+  { from: "/updates/stable.json", to: `${pages}stable.json` },
 ] as const;
 
 if (import.meta.main) for (const { from, to } of redirects) console.log(`${from} ${to} 302`);
