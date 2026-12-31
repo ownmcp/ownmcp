@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { account, enroll, heldReplies, release, reread, set, sites } from "./accounts.ts";
+import { account, enroll, enter, heldReplies, release, reread, set, sites } from "./accounts.ts";
 import { clipboard, copiedTexts, expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
@@ -188,6 +188,14 @@ test("a new device waits for its list, and shows it without a press", async ({ p
   await expect(dialog.getByRole("listitem")).toHaveText(["LinkedInOpens a browser window", "XOpens a browser window"]);
 });
 
+test("the Accounts page of a new device names its only site without a press", async ({ page }) => {
+  await open(page, { registry: { integrations: [] } });
+  await expect(page.getByText("Sign in to a site once to connect your account.")).toBeVisible();
+  await enroll(page, [], { linkedin });
+  await set(page, { registry: { integrations: [linkedinEntry], checkedAt } });
+  await expect(page.getByText("Sign in to LinkedIn once to connect your account.")).toBeVisible();
+});
+
 test("an account waits for its site, and its page opens without a press", async ({ page }) => {
   const { row } = await open(page, { registry: { integrations: [xEntry] }, accounts: [xAccount] });
   await expect(row("@alexmorgan").locator("[data-slot=badge]")).toHaveText("Getting ready");
@@ -345,6 +353,36 @@ test.describe("Settings", () => {
     await answer(page, { integrations: [], checkedAt: "2026-12-28T15:00:00.000Z" }, null);
     await expect(line).toHaveText("Checked today at 15:00");
     await expect(button).toBeEnabled();
+  });
+
+  for (const { name, ended, text, button } of [
+    { name: "worked", ended: { integrations: [], checkedAt }, text: "Checked today at 14:10", button: "Check now" },
+    { name: "failed", ended: { integrations: [], failure: "offline" }, text: "No connection, no check has worked yet", button: "Try again" },
+  ] as const) {
+    test(`tells how the first check ended when it ${name} after the window opened`, async ({ page }) => {
+      const shown = await at(page, { integrations: [] });
+      await expect(shown.line).toHaveText("Checking now");
+      await expect(shown.button).toBeDisabled();
+      await set(page, { registry: ended });
+      await expect(shown.line).toHaveText(text);
+      await expect(shown.button).toHaveText(button);
+      await expect(shown.button).toBeEnabled();
+    });
+  }
+
+  test("asks a stopped engine nothing, and tells how the check ended once the engine runs again", async ({ page }) => {
+    await page.clock.install();
+    await open(page, { registry: { integrations: [] }, path: "/settings" });
+    const line = page.getByRole("status").filter({ hasText: /^(?:Checking now|Checked )/u });
+    await expect(line).toHaveText("Checking now");
+    await enter(page, "stopped");
+    await page.clock.runFor(1_500);
+    const asked = await page.evaluate(() => window.ownmcpShell.refused());
+    await page.clock.runFor(10_000);
+    expect(await page.evaluate(() => window.ownmcpShell.refused())).toBe(asked);
+    await set(page, { registry: { integrations: [], checkedAt } });
+    await running(page);
+    await expect(line).toContainText("Checked ");
   });
 
   test("leaves the row out in a version without a list", async ({ page }) => {

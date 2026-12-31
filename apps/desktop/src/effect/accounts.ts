@@ -63,6 +63,7 @@ const loadingPause = 1_000;
 export const untilLoaded = Effect.gen(function* () {
   while (isLoading(now().registry)) {
     yield* Effect.sleep(loadingPause);
+    yield* running;
     const shown = yield* status;
     if (Option.isSome(shown) && !isLoading(shown.value.registry ?? null)) yield* Effect.ignore(readAccounts);
   }
