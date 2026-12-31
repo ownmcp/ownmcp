@@ -440,7 +440,7 @@ export const makeCaptures = (options: CaptureOptions) =>
         ),
       );
 
-    const reading = <A>(owner: CaptureOwner, none: A, read: (live: Live, since: number) => Effect.Effect<A, SqlError.SqlError>) =>
+    const reading = <A>(owner: CaptureOwner, none: A, read: (live: Live, since: number) => Effect.Effect<A, SqlError.SqlError | CaptureRefused>) =>
       refusing(
         Effect.scoped(
           Effect.gen(function* () {
@@ -461,7 +461,7 @@ export const makeCaptures = (options: CaptureOptions) =>
           const [found] = yield* sql<{ readonly number: number }>`SELECT number FROM capture WHERE id = ${id} AND opened > ${since}`;
           if (found === undefined) return undefined;
           const rows = yield* sql<object>`SELECT at, kind, detail, sent_state AS sentState, sent, received_state AS receivedState, received FROM entry WHERE capture = ${found.number} ORDER BY number`;
-          return rows.map(entryOf);
+          return yield* Effect.try({ try: () => rows.map(entryOf), catch: () => new CaptureRefused({ cause: "unreadable" }) });
         }),
       );
 
