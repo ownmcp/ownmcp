@@ -1,4 +1,4 @@
-import type { BridgeEvent, Change } from "@ownmcp.dev/bridge-sdk/connect";
+import type { BatchSource, BridgeEvent, Change } from "@ownmcp.dev/bridge-sdk/connect";
 import { Result } from "effect";
 import { workerFrame } from "./wire.ts";
 
@@ -12,15 +12,19 @@ const threadOf = (change: Change) => {
   return "thread" in change ? change.thread : undefined;
 };
 
+const gapOf = (source: BatchSource, change: Change): SyncGap => {
+  const gap: SyncGap = { _tag: "SyncGap", source, changeKinds: [change._tag] };
+  const thread = threadOf(change);
+  const inThread = thread === undefined ? gap : { ...gap, thread };
+  return Result.isSuccess(frameOf(inThread)) ? inThread : gap;
+};
+
+export const unwritable = (source: BatchSource, changes: ReadonlyArray<Change>): ReadonlyMap<Change, SyncGap> =>
+  new Map(changes.filter((change) => Result.isFailure(frameOf({ _tag: "Batch", source, changes: [change] }))).map((change) => [change, gapOf(source, change)]));
+
 export const eventFrames = (event: BridgeEvent): ReadonlyArray<Uint8Array> => {
   const whole = frameOf(event);
   if (Result.isSuccess(whole) || event._tag !== "Batch") return [Result.getOrThrow(whole)];
-  const { source, changes } = event;
-  const lost = new Set(changes.filter((change) => Result.isFailure(frameOf({ _tag: "Batch", source, changes: [change] }))));
-  const gaps = [...lost].map((change) => {
-    const gap: SyncGap = { _tag: "SyncGap", source, changeKinds: [change._tag] };
-    const thread = threadOf(change);
-    return Result.getOrElse(frameOf(thread === undefined ? gap : { ...gap, thread }), () => Result.getOrThrow(frameOf(gap)));
-  });
-  return [...gaps, Result.getOrThrow(frameOf({ ...event, changes: changes.filter((change) => !lost.has(change)) }))];
+  const lost = unwritable(event.source, event.changes);
+  return [...lost.values(), { ...event, changes: event.changes.filter((change) => !lost.has(change)) }].map((each) => Result.getOrThrow(frameOf(each)));
 };

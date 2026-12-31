@@ -2,7 +2,8 @@ import { appendFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import type { Bridge } from "@ownmcp.dev/bridge-sdk";
 import type { BridgeEvent, BridgeFailure, Change } from "@ownmcp.dev/bridge-sdk/connect";
-import { MessageId, PersonId, RouteId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import { MessageId, PersonId, Position, RouteId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import type { Message } from "@ownmcp.dev/bridge-sdk/message";
 import { WriteOutcome } from "@ownmcp.dev/bridge-sdk/post";
 import { Cause, DateTime, Effect, Option, Queue, Schema, Stream } from "effect";
 import { ChatError } from "effect/chat";
@@ -11,6 +12,8 @@ import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 
 const Flood = Schema.decodeUnknownSync(Schema.Struct({ events: Schema.Int, bytes: Schema.Int, limited: Schema.optionalKey(Schema.Boolean) }));
 const Kept = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String, add: Schema.String, size: Schema.optionalKey(Schema.Int) }));
+
+const Texts = Schema.decodeUnknownSync(Schema.Array(Schema.String));
 
 const at = DateTime.makeUnsafe("2026-12-01T12:00:00.000Z");
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -44,10 +47,8 @@ export const probeBridge = (mark: string): Bridge => {
           source: "live",
           changes: [{ _tag: "MessageDeleted", thread: { platform: "probe", account: binding.account, id: ThreadId.make("x".repeat(Math.max(1, bytes))) }, messageId: MessageId.make(String(number)) }],
         });
-        const file = (id: string, inThread: string, size: number): Change => ({
-          _tag: "MessageCreated",
-          message: { id: MessageId.make(id), thread: { platform: "probe", account: binding.account, id: inThread as ThreadId }, timestamp: at, contentState: "normal", author: { id: PersonId.make("p"), isSelf: false }, text: "canary-of-a-message", mentions: [], attachments: [{ id: "f", size }] },
-        });
+        const message = (id: string, inThread: string, size: number, said = "canary-of-a-message"): Message => ({ id: MessageId.make(id), thread: { platform: "probe", account: binding.account, id: inThread as ThreadId }, timestamp: at, contentState: "normal", author: { id: PersonId.make("p"), isSelf: false }, text: said, mentions: [], attachments: [{ id: "f", size }] });
+        const created = (...given: Parameters<typeof message>): Change => ({ _tag: "MessageCreated", message: message(...given) });
         const lost = new ChatError.ChatError({ platform: "probe", op: "flood", reason: new ChatError.Transport({ retry: "retry" }) });
         const added = (key: string, add: string, size: number) =>
           store.transact([key], (held) => {
@@ -64,6 +65,11 @@ export const probeBridge = (mark: string): Bridge => {
         return {
           events: Stream.concat(existsSync(path.join(directory, "speaks-first")) ? Stream.make<BridgeEvent[]>(batch(1, 1), { _tag: "Health", state: "rate_limited", until: at }) : Stream.empty, Stream.fromEffectRepeat(Queue.take(events))),
           download: ({ maxBytes }) => Effect.succeed({ from: 0, size: maxBytes, content: Stream.map(Stream.rechunk(Stream.range(1, Math.ceil(maxBytes / 524_288)), 1), () => new Uint8Array(524_288).fill(7)).pipe(Stream.ensuring(Effect.sync(() => noted("download over")))) }),
+          history: () =>
+            Effect.sync(() => {
+              noted("history read");
+              return { _tag: "Page", rows: [message("1", "t", 1), message("2", "t", 2 ** 53), message("3", "t", 3)], reached: Position.make("p"), more: "yes" };
+            }),
           post: ({ id, content }) => {
             if (content.text === "throws") throw new Error("canary-of-an-exception");
             return Effect.gen(function* () {
@@ -102,8 +108,16 @@ export const probeBridge = (mark: string): Bridge => {
               effect: "read",
               run: () =>
                 Effect.sync(() => {
-                  Queue.offerUnsafe(events, { _tag: "Batch", source: "live", changes: [file("1", "t", 1), file("2", "t", 2 ** 53), file("3", "t", 3), file("4", "", 4)], checkpoint: { scope: "account", epoch: "e", after: null, value: "c" } });
+                  Queue.offerUnsafe(events, { _tag: "Batch", source: "live", changes: [created("1", "t", 1), created("2", "t", 2 ** 53), created("3", "t", 3), created("4", "", 4)], checkpoint: { scope: "account", epoch: "e", after: null, value: "c" } });
                   return null;
+                }),
+            },
+            oddTexts: {
+              effect: "read",
+              run: (input) =>
+                Effect.sync(() => {
+                  Queue.offerUnsafe(events, { _tag: "Batch", source: "live", changes: Texts(input).map((said, index) => created(String(index), "t", 1, said)) });
+                  return input;
                 }),
             },
             flood: {

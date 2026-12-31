@@ -86,9 +86,11 @@ const moreFollows = 0x8000_0000;
 const encodeEngine = Schema.encodeSync(FromEngine);
 const encodeWorker = Schema.encodeSync(FromWorker);
 
-const framed = (message: typeof FromEngine.Encoded | typeof FromWorker.Encoded): Uint8Array => {
+const wellFormed = (_: string, value: unknown) => (typeof value === "string" ? value.toWellFormed() : value);
+
+const framed = (message: typeof FromEngine.Encoded | typeof FromWorker.Encoded, replacer?: typeof wellFormed): Uint8Array => {
   const bytes = "bytes" in message ? message.bytes : new Uint8Array(0);
-  const text = Buffer.from(JSON.stringify("bytes" in message ? { ...message, bytes: true } : message));
+  const text = Buffer.from(JSON.stringify("bytes" in message ? { ...message, bytes: true } : message, replacer));
   const total = lengthBytes + text.length + bytes.length;
   if (total > limits.messageBytes) throw new BrokenFrame({ reason: "too large" });
   const textLength = Buffer.alloc(lengthBytes);
@@ -106,7 +108,7 @@ const framed = (message: typeof FromEngine.Encoded | typeof FromWorker.Encoded):
 
 export const engineFrame = (message: FromEngine): Uint8Array => framed(encodeEngine(message));
 
-export const workerFrame = (message: FromWorker): Uint8Array => framed(encodeWorker(message));
+export const workerFrame = (message: FromWorker): Uint8Array => framed(encodeWorker(message), wellFormed);
 
 const broken = (reason: BrokenReason) => Result.fail(new BrokenFrame({ reason }));
 

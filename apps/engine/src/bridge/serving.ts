@@ -1,11 +1,12 @@
-import type { BridgeEvent, Connection } from "@ownmcp.dev/bridge-sdk/connect";
+import type { BridgeEvent, Change, Connection } from "@ownmcp.dev/bridge-sdk/connect";
+import type { HistoryAnswer } from "@ownmcp.dev/bridge-sdk/history";
 import { FileStopped, type OutgoingFile } from "@ownmcp.dev/bridge-sdk/media";
 import type { WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { KeyUnread, type SessionStore, type SessionStoreError } from "@ownmcp.dev/bridge-sdk/session-store";
 import { Cause, Deferred, Duration, Effect, Fiber, FiberSet, Latch, Option, Schema, Semaphore, Stream } from "effect";
 import { ChatError } from "effect/chat";
 import { type CallFailure, type Offers, type Operation, operations } from "./calls.ts";
-import { eventFrames } from "./event-frames.ts";
+import { eventFrames, unwritable } from "./event-frames.ts";
 import { decoded, failed, notSent } from "./failures.ts";
 import { makeFlow } from "./flow.ts";
 import { limits } from "./limits.ts";
@@ -89,20 +90,26 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
 
     const roomFor = (size: number): Effect.Effect<void> => Effect.suspend(() => (hasRoom(size) ? Effect.void : Effect.andThen(freed.await, roomFor(size))));
 
-    const leaves = (frame: Uint8Array, isHealth: boolean) =>
+    const oneEventWaits = yield* Semaphore.make(1);
+
+    const leaves = (frame: Uint8Array) =>
       Effect.suspend(() => {
         seen += 1;
-        const leave = Effect.sync(() => write(frame));
-        if (isHealth) return leave;
         noEventWaits.closeUnsafe();
-        return roomFor(frame.length).pipe(
-          Effect.andThen(Effect.sync(() => void unconfirmed.push(frame.length))),
-          Effect.andThen(leave),
-          Effect.ensuring(Effect.sync(() => void noEventWaits.openUnsafe())),
-        );
-      });
+        const leave = Effect.sync(() => {
+          unconfirmed.push(frame.length);
+          write(frame);
+        });
+        return Effect.ensuring(Effect.andThen(roomFor(frame.length), leave), Effect.sync(() => void noEventWaits.openUnsafe()));
+      }).pipe(oneEventWaits.withPermit);
 
-    const report = (event: BridgeEvent) => Effect.suspend(() => Effect.forEach(eventFrames(event), (frame) => leaves(frame, event._tag === "Health"), { discard: true }));
+    const report = (event: BridgeEvent): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        const frames = eventFrames(event);
+        if (event._tag !== "Health") return Effect.forEach(frames, leaves, { discard: true });
+        seen += 1;
+        return Effect.sync(() => frames.forEach(write));
+      });
 
     const eventsSent = (left = limits.settleMillis): Effect.Effect<void> =>
       Effect.flatMap(noEventWaits.await, () => {
@@ -137,6 +144,15 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
         return yield* jsonOf(op, operation, value);
       });
 
+    const withoutLostRows = (answer: HistoryAnswer) =>
+      Effect.gen(function* () {
+        if (answer._tag !== "Page") return answer;
+        const created = answer.rows.map((message): Extract<Change, { readonly _tag: "MessageCreated" }> => ({ _tag: "MessageCreated", message }));
+        const lost = unwritable("history", created);
+        yield* Effect.forEach(lost.values(), report, { discard: true });
+        return { ...answer, rows: created.filter((change) => !lost.has(change)).map(({ message }) => message) };
+      });
+
     const writing = <Input extends { readonly id: WriteRequestId }>(asked: Asked, operation: Operation<Input, WriteOutcome>, use: ((input: Input) => Effect.Effect<WriteOutcome>) | undefined): Effect.Effect<Schema.Json, CallFailure> =>
       Effect.gen(function* () {
         const input = yield* inputOf(asked, operation);
@@ -169,10 +185,10 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
       ).pipe(Effect.catchCause((cause) => answered(asked, Effect.failCause(cause))));
 
     const served = (asked: Asked, connection: Connection): Effect.Effect<void> => {
-      const { fetchMessage, post } = connection;
+      const { fetchMessage, history, post } = connection;
       switch (asked.operation) {
         case "history":
-          return answered(asked, reading(asked, operations.history, connection.history));
+          return answered(asked, reading(asked, operations.history, history && ((request) => Effect.flatMap(history(request), withoutLostRows))));
         case "post":
           return answered(asked, writing(asked, operations.post, post && (({ content: { files, ...content }, ...request }) => post({ ...request, content: { ...content, ...(files === undefined ? {} : { files: files.map((file, index) => fileOf(asked.call, index, file)) }) } }))));
         case "edit":
