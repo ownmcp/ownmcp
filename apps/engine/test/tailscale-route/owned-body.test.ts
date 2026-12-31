@@ -3,7 +3,7 @@ import net from "node:net";
 import { Effect, Exit, Fiber } from "effect";
 import { confirmed, type EventAuthority, makeAuthority } from "../../src/events/authority.ts";
 import { lastPieceBytes, ownBody, pieceBytes, piecesOf, type Source } from "../../src/tailscale-route/owned-body.ts";
-import { call, closeRoutes, headersOf, onEnd, openRoute, prefix, raw, type Route, rpc, toolOf, until } from "./harness.ts";
+import { call, closeRoutes, headersOf, onEnd, openRoute, prefix, raw, readOn, type Route, rpc, toolOf, until } from "./harness.ts";
 
 afterEach(closeRoutes);
 
@@ -65,7 +65,7 @@ describe("a body of Bun whose client does not read", () => {
     const client = await silent(port);
     finish(await written.promise);
     for (let turn = 0; turn < 20; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
-    client.socket.resume();
+    readOn(client.socket);
     await client.over();
     return { late: client.seen.late, whole: client.seen.early === 16 * mib, complete: client.complete() };
   };
@@ -142,7 +142,7 @@ describe("an owned body", () => {
     made.cut();
     made.cut();
     expect(() => give?.enqueue(new Uint8Array(300).fill(late))).toThrow();
-    client.socket.resume();
+    readOn(client.socket);
     await client.over();
     expect({ overs: made.overs(), late: client.seen.late, whole: client.seen.early === 32 * mib, complete: client.complete() }).toEqual({ overs: 1, late: 0, whole: false, complete: false });
   }, 30_000);
@@ -216,7 +216,7 @@ describe("a stored answer over the private network", () => {
     const client = await unread(route);
     const pausing = pause(authority);
     const exit = await Effect.runPromise(Fiber.await(pausing));
-    client.socket.resume();
+    readOn(client.socket);
     await client.until(({ closed }) => closed);
     expect({ exit, whole: client.state.text.length >= large, next: (await rpc(call(route, "quick"))).status }).toEqual({ exit: Exit.succeed(answered.value), whole: false, next: 200 });
     await route.end("A", { grace: 0, refusals: 0 });

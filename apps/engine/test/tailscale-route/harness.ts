@@ -238,6 +238,13 @@ const connected = async (port: number) => {
 
 const mcp = `/${prefix}/mcp`;
 
+const startOfNextRequest = "G";
+
+export const readOn = (socket: net.Socket) => {
+  socket.resume();
+  socket.write(startOfNextRequest);
+};
+
 export const dialled = async ({ port }: Port) => {
   const socket = await connected(port);
   const state = { text: "", closed: false };

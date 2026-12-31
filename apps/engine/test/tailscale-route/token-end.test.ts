@@ -8,7 +8,7 @@ import { grantOver } from "../platform-engine.ts";
 import { joinedIn, until } from "../registered-accounts.ts";
 import { withStoredEvents } from "../stored-event.ts";
 import { countingDirectWrites } from "./direct-writes.ts";
-import { closeRoutes, raw } from "./harness.ts";
+import { closeRoutes, raw, readOn } from "./harness.ts";
 import { levelled, otherOwner, servedAt } from "./served.ts";
 import { owner } from "./sign-in.ts";
 
@@ -74,7 +74,7 @@ describe("a stored answer whose client does not read", () => {
       await until(async () => waits());
       await change(asked);
       const leftSince = mark();
-      client.socket.resume();
+      readOn(client.socket);
       await client.until(({ closed }) => closed);
       expect({ status: await client.status(), whole: client.state.text.length > length, left: leftSince() }).toEqual({ status: 200, whole: false, left: 0 });
     } finally {
