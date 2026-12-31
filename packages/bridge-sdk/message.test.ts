@@ -22,6 +22,10 @@ describe("validMentions", () => {
     expect(idsOf("hello", mention(1, 1), mention(3, 2), mention(-1, 2), mention(4, 6), mention(0, 5))).toEqual(["0-5"]);
   });
 
+  test("leaves out a range that starts or ends between two units", () => {
+    expect(idsOf("hello", mention(0.5, 2), mention(3, 4.5), mention(2, 3))).toEqual(["2-3"]);
+  });
+
   test("leaves out both of two ranges that overlap, and keeps two that touch", () => {
     expect(idsOf("hello world", mention(0, 5), mention(4, 8), mention(8, 9), mention(9, 11))).toEqual(["8-9", "9-11"]);
   });

@@ -26,7 +26,7 @@ const isLow = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
 
 const splitsCharacter = (text: string, at: number) => isHigh(text.charCodeAt(at - 1)) && isLow(text.charCodeAt(at));
 
-const isWhole = (text: string, { start, end }: Mention) => start >= 0 && start < end && end <= text.length && !splitsCharacter(text, start) && !splitsCharacter(text, end);
+const isWhole = (text: string, { start, end }: Mention) => Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= text.length && !splitsCharacter(text, start) && !splitsCharacter(text, end);
 
 export const validMentions = (text: string, mentions: ReadonlyArray<Mention>): ReadonlyArray<Mention> => {
   const whole = mentions.filter((mention) => isWhole(text, mention));
