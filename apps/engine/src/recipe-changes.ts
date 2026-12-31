@@ -1,6 +1,6 @@
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
-import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schedule, type Scope } from "effect";
+import { Context, Duration, Effect, Exit, Fiber, Layer, Option, Schedule, type Scope } from "effect";
 import { AccountRegistry, type Integration, Recipes } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";
 import { Connects } from "./connect.ts";
@@ -36,12 +36,7 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
       const accountsOf = (integrations: ReadonlyArray<string>) => Effect.map(registry.known, (rows) => rows.flatMap((row) => (integrations.includes(row.integration) ? [row.account] : [])));
       const renewed = (integration: string, accounts: ReadonlyArray<string>, commit: () => void) =>
         Effect.gen(function* () {
-          const committed = Deferred.makeUnsafe<void>();
-          const renewing = leases.renew(accounts, () => {
-            commit();
-            Deferred.doneUnsafe(committed, Exit.void);
-          });
-          const started = Effect.tap(Effect.forkChild(renewing, { startImmediately: true }), (fiber) => (Deferred.isDoneUnsafe(committed) ? Effect.void : Effect.raceFirst(Deferred.await(committed), Fiber.await(fiber))));
+          const started = Effect.forkChild(leases.renew(accounts, commit), { startImmediately: true });
           yield* Fiber.join(yield* authority.change<Fiber.Fiber<void>, never>("every", () => toolsOf([integration]))(started));
         });
       const installed = (integration: string, next: Integration, begun: number) =>
