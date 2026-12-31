@@ -397,6 +397,8 @@ describe("a message is deleted", () => {
     ["a text of nobody stays with a gap if the deletion names an author", (desk) => desk.live(said("m1", "First", { by: null }), deleted("m1", { by: "ada" })), { messages: [first], gaps: [inChat("garden")] }],
     ["without a chat it reaches the one row with the id", (desk) => desk.live(said("m1", "First"), deleted("m1", { isChatNamed: false }), said("m1", "First")), {}],
     ["without a chat it deletes nothing if two chats have the id", (desk) => desk.live(said("m1", "First"), said("m1", "Other", { chat: "kitchen" }), deleted("m1", { isChatNamed: false })), { messages: [first, "m1 in kitchen: Other"], gaps: ["anywhere message"] }],
+    ["under a second id that later means two chats it keeps the message away with a gap", (desk) => { desk.live(deleted("old")); desk.alias("message", "old", "new"); desk.live(said("new", "Other", { chat: "kitchen" }), said("new", "First")); }, { messages: ["new in kitchen: Other"], gaps: [inChat("garden")] }],
+    ["under a second id that turns out to mean two chats it leaves a gap beside the message", (desk) => { desk.live(deleted("old"), said("new", "First"), said("new", "Other", { chat: "kitchen" })); desk.alias("message", "old", "new"); }, { messages: [first.replace("m1", "new"), "new in kitchen: Other"], gaps: [inChat("garden")] }],
     ["under a second id that means two chats it deletes nothing and leaves a gap", (desk) => { desk.live(said("old", "First"), said("old", "Other", { chat: "kitchen" })); desk.alias("message", "old", "new"); desk.live(deleted("new")); }, { messages: ["old in garden: First", "old in kitchen: Other"], gaps: [inChat("garden")] }],
   ]);
 
