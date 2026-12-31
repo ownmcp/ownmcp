@@ -82,7 +82,16 @@ const takesObject = ({ definition }: BridgeTool) => {
   return Result.isSuccess(read) && read.success;
 };
 
-const offerRefusalOf = (integration: BridgeIntegration, tool: BridgeTool) => refusalOf(integration, tool) ?? (takesObject(tool) ? undefined : `takes no JSON object as the input of the tool ${tool.definition.name}`);
+const findingOf = (tool: string, request: string): BridgeReadTool => ({
+  definition: { name: tool, description: "", input: Schema.Struct({}), output: FoundPost, annotations: { readOnlyHint: true, openWorldHint: true } },
+  entities: [],
+  read: { operation: "findPost", input: () => ({ request }) },
+});
+
+const lookupRefusalOf = (integration: BridgeIntegration, tool: BridgeTool) =>
+  isWrite(tool) && tool.write.operation === "post" && effectIn(integration.bridge.capabilities, "findPost") === "read" ? refusalOf(integration, findingOf(tool.definition.name, "")) : undefined;
+
+const offerRefusalOf = (integration: BridgeIntegration, tool: BridgeTool) => refusalOf(integration, tool) ?? lookupRefusalOf(integration, tool) ?? (takesObject(tool) ? undefined : `takes no JSON object as the input of the tool ${tool.definition.name}`);
 
 const inHost = Effect.flatMap(SessionExecutor, ({ host }) => (host === undefined ? Effect.die(new Error("The session of a bridge has no host.")) : Effect.succeed(host)));
 
@@ -147,15 +156,9 @@ const operationOf = (integration: BridgeIntegration, tool: BridgeTool, account: 
   };
 };
 
-const findingOf = (request: string): BridgeReadTool => ({
-  definition: { name: "findPost", description: "", input: Schema.Struct({}), output: FoundPost, annotations: { readOnlyHint: true, openWorldHint: true } },
-  entities: [],
-  read: { operation: "findPost", input: () => ({ request }) },
-});
-
 const lookupIn = (integration: BridgeIntegration, { busy }: BridgeConnections, { tool, account, attempt }: WriteAt): ReadOperation | undefined => {
   const wrote = integration.tools.find(({ definition }) => definition.name === tool);
-  const finding = findingOf(attempt);
+  const finding = findingOf(tool, attempt);
   if (wrote === undefined || !isWrite(wrote) || wrote.write.operation !== "post" || refusalOf(integration, finding) !== undefined) return undefined;
   const operation = operationOf(integration, finding, account, busy);
   return operation.effect === "read" ? operation : undefined;
