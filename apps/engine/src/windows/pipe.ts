@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import type { PipeEndpoint } from "../endpoint.ts";
 import { patient } from "../dial.ts";
 import { EndpointForeign, EndpointUnavailable, EngineAlreadyRunning, PipeBusy } from "../errors.ts";
+import type { Handoff } from "../control-link.ts";
 import type { Duplex } from "../session.ts";
 import type { Listener } from "../socket.ts";
 import { errors, flags, handleOf, win32 } from "./ffi.ts";
@@ -159,13 +160,14 @@ const pipeDuplex = (handle: number): Duplex => {
   };
 };
 
-export const stdoutPipe = () => {
+export const stdoutPipe = (): Handoff | undefined => {
   const api = win32();
   const handle = api.GetStdHandle(flags.stdOutputHandle);
   if (!api.SetNamedPipeHandleState(handle, Uint32Array.of(flags.pipeNowait), null, null)) return undefined;
   const written = new Uint32Array(1);
-  return async (bytes: Uint8Array) => {
+  return async (bytes, stopped) => {
     for (let offset = 0; ; await Bun.sleep(pollInterval)) {
+      stopped.throwIfAborted();
       const part = bytes.subarray(offset);
       if (!api.WriteFile(handle, part, part.length, written, null)) throw said`WriteFile failed with error ${api.GetLastError()}.`;
       offset += written[0] ?? 0;

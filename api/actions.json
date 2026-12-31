@@ -355,6 +355,9 @@
                 "answeredAt": {
                   "type": "string"
                 },
+                "connectionEndedAt": {
+                  "type": "string"
+                },
                 "desktopControl": {
                   "type": "boolean"
                 },
@@ -484,6 +487,9 @@
                 "type": "string"
               },
               "answeredAt": {
+                "type": "string"
+              },
+              "connectionEndedAt": {
                 "type": "string"
               },
               "desktopControl": {
@@ -1447,6 +1453,152 @@
           },
           "revision": {
             "type": "string"
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -1510,6 +1662,152 @@
             "enum": [
               true
             ]
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -2028,6 +2326,152 @@
               },
               "build": {
                 "type": "string"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2195,6 +2639,152 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2308,6 +2898,152 @@
               "maybeByHand": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2379,6 +3115,152 @@
               "maybeByHand": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2580,6 +3462,152 @@
               "maybeByHand": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2781,6 +3809,152 @@
               "maybeByHand": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2857,6 +4031,152 @@
               "maybeByHand": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -3031,6 +4351,152 @@
               "deleting",
               "unsupported"
             ]
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -3117,6 +4583,152 @@
               "deleting",
               "unsupported"
             ]
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -3579,6 +5191,152 @@
                 }
               ]
             }
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -3898,6 +5656,152 @@
                     "name",
                     "result",
                     "cause"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
                   ],
                   "additionalProperties": false
                 }

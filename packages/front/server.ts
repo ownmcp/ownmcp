@@ -5,9 +5,10 @@ import { describe } from "@ownmcp.dev/core/describe";
 import type { Dispatched, Dispatcher } from "@ownmcp.dev/core/dispatcher";
 import { Said, said } from "@ownmcp.dev/core/log";
 import { isJournaled, type Meta, outputOf, type ToolDefinition, uriOf, type View } from "@ownmcp.dev/core/tool";
-import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
+import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, Layer, Metric, Option, Queue, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { type HttpServerError, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { type Asking, type Calls, callsOf, CurrentCall, type Listens, noticeIn, openEndedMethods, type Updates, urisIn } from "./leaving.ts";
 import { lines, LineTooLong } from "./lines.ts";
 import { viewSentence } from "./sentence.ts";
 
@@ -31,6 +32,7 @@ export type Front = {
   readonly onClient?: (name: Option.Option<string>) => Effect.Effect<void>;
   readonly visible?: (name: string) => Effect.Effect<boolean>;
   readonly added?: Added;
+  readonly listens?: Listens;
 };
 
 export type Registry = McpServer.McpServer["Service"];
@@ -133,7 +135,21 @@ const withProgress =
       return yield* call;
     }).pipe(Effect.scoped);
 
-const registrationOf = (registry: Registry, dispatcher: Dispatcher, report: Report, definition: ToolDefinition) =>
+const inCall =
+  (calls: Calls | undefined) =>
+  <E, R>(work: Effect.Effect<McpSchema.CallToolResult, E, R>) =>
+    Effect.gen(function* () {
+      const { requestMetadata } = yield* McpSchema.McpRequestContext;
+      const asked = calls?.callIn(requestMetadata);
+      if (asked === undefined) return yield* work;
+      return yield* work.pipe(
+        Effect.provideService(CurrentCall, asked.call),
+        Effect.map(asked.answered),
+        Effect.onError(() => Effect.sync(asked.left)),
+      );
+    });
+
+const registrationOf = (registry: Registry, dispatcher: Dispatcher, report: Report, calls: Calls | undefined, definition: ToolDefinition) =>
   Effect.gen(function* () {
     const { name, input, annotations, revisionRead, view } = definition;
     const invalid = invalidInputFor(revisionRead);
@@ -174,12 +190,13 @@ const registrationOf = (registry: Registry, dispatcher: Dispatcher, report: Repo
         return call.pipe(
           Effect.matchEffect({ onFailure: (error) => Effect.succeed(failed(error, undefined, view?.refusal(viewSentence(error)))), onSuccess: answered }),
           withProgress(registry),
+          inCall(calls),
         );
       },
     };
   });
 
-const follower = (front: Front, id: string, report: Report) =>
+const follower = (front: Front, id: string, report: Report, calls: Calls | undefined) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const registry = yield* McpServer.McpServer;
@@ -216,7 +233,7 @@ const follower = (front: Front, id: string, report: Report) =>
           let changed = false;
           for (const [name, definition] of tools) {
             if (registered.get(name) === definition) continue;
-            yield* registry.addTool(yield* registrationOf(registry, front.dispatcher, report, definition));
+            yield* registry.addTool(yield* registrationOf(registry, front.dispatcher, report, calls, definition));
             registered.set(name, definition);
             retired.delete(name);
             if (definition.view !== undefined) yield* offer(definition.view);
@@ -274,19 +291,42 @@ const encoder = new TextEncoder();
 
 const envelopeOf = (bytes: Uint8Array | string) => Schema.decodeUnknownOption(Envelope)(typeof bytes === "string" ? bytes : decoder.decode(bytes));
 
+type Listening = { readonly scope: Scope.Closeable; updates: Updates | undefined };
+
+type Live = { readonly finite: boolean; readonly asking: Asking | undefined; readonly listening: Listening | undefined };
+
 const keyOf = (id: typeof RequestId.Type) => JSON.stringify(id);
 
-const openEnded = new Set(["subscriptions/listen"]);
+type Opening = { readonly listens: Listens; readonly scope: Scope.Scope; readonly refused: (message: string) => Effect.Effect<void>; readonly passed: (line: Uint8Array) => Effect.Effect<unknown> };
 
-const admission = (report: Report, used: (name: Option.Option<string>) => Effect.Effect<void>) =>
+const admission = (report: Report, calls: Calls, used: (name: Option.Option<string>) => Effect.Effect<void>, opening: Opening | undefined) =>
   Effect.gen(function* () {
     const slots = yield* Semaphore.make(maxOpenRequests);
-    const live = new Map<string, { readonly finite: boolean }>();
-    const release = (key: string, entry: { readonly finite: boolean } | undefined) =>
+    const live = new Map<string, Live>();
+    const release = (key: string, entry: Live | undefined) =>
       Effect.suspend(() => {
         if (entry === undefined || live.get(key) !== entry) return Effect.void;
         live.delete(key);
-        return entry.finite ? slots.release(1) : Effect.void;
+        entry.asking?.answered();
+        return Effect.andThen(entry.finite ? slots.release(1) : Effect.void, entry.listening === undefined ? Effect.void : Scope.close(entry.listening.scope, Exit.void));
+      });
+    const listening = (id: typeof RequestId.Type, line: Uint8Array, uris: ReadonlyArray<string>, { listens, scope, refused, passed }: Opening) =>
+      Effect.gen(function* () {
+        const own: Listening = { scope: yield* Scope.fork(scope), updates: undefined };
+        const key = keyOf(id);
+        const entry: Live = { finite: false, asking: undefined, listening: own };
+        live.set(key, entry);
+        const opened = Effect.gen(function* () {
+          const answer = yield* Scope.provide(listens({ subscription: String(id), uris }), own.scope);
+          if (live.get(key) !== entry) return;
+          if (Result.isFailure(answer)) {
+            const { message, data } = answer.failure;
+            return yield* refused(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: invalidParams, message, data } })}\n`);
+          }
+          own.updates = answer.success;
+          yield* passed(line);
+        });
+        yield* Effect.forkIn(opened, scope);
       });
     const passed = Result.succeed;
     const admit = (line: Uint8Array): Effect.Effect<Result.Result<Uint8Array, void>> =>
@@ -295,13 +335,19 @@ const admission = (report: Report, used: (name: Option.Option<string>) => Effect
         onSome: ({ id, method, params }) => {
           if (method === "notifications/cancelled" && params?.requestId !== undefined) {
             const key = keyOf(params.requestId);
-            return Effect.as(release(key, live.get(key)), passed(line));
+            const entry = live.get(key);
+            entry?.asking?.cancelled();
+            return Effect.as(release(key, entry), passed(line));
           }
           if (method === undefined || id === undefined || id === null) return Effect.succeed(passed(line));
           const key = keyOf(id);
           if (live.has(key)) return Effect.as(report(said`Dropped a request with a live id.`), Result.failVoid);
-          const entry = { finite: !openEnded.has(method) };
-          return (entry.finite ? slots.take(1) : Effect.void).pipe(Effect.andThen(Effect.sync(() => live.set(key, entry))), Effect.andThen(used(nameOf(params))), Effect.as(passed(line)));
+          const text = decoder.decode(line);
+          const uris = opening === undefined || !openEndedMethods.has(method) ? [] : urisIn(text);
+          if (opening !== undefined && uris.length > 0) return Effect.as(Effect.andThen(used(nameOf(params)), listening(id, line, uris, opening)), Result.failVoid);
+          const asking = calls.ask(text);
+          const entry: Live = { finite: !openEndedMethods.has(method), asking, listening: undefined };
+          return (entry.finite ? slots.take(1) : Effect.void).pipe(Effect.andThen(Effect.sync(() => live.set(key, entry))), Effect.andThen(used(nameOf(params))), Effect.as(passed(asking === undefined ? line : encoder.encode(asking.line))));
         },
       });
     const answered = (chunk: Uint8Array | string) =>
@@ -314,10 +360,12 @@ const admission = (report: Report, used: (name: Option.Option<string>) => Effect
         },
       });
     const calling = () => [...live.values()].some(({ finite }) => finite);
-    return { admit, answered, calling };
+    const updatesOf = (subscription: typeof RequestId.Type) => live.get(keyOf(subscription))?.listening?.updates;
+    const ended = (subscription: typeof RequestId.Type) => Effect.suspend(() => release(keyOf(subscription), live.get(keyOf(subscription))));
+    return { admit, answered, calling, updatesOf, ended };
   });
 
-const serverOf = (front: Front, id: string, report: Report) => ({ ...front.identity, protocols, extensions: { [uiExtension]: {} }, registrations: follower(front, id, report) });
+const serverOf = (front: Front, id: string, report: Report, calls?: Calls) => ({ ...front.identity, protocols, extensions: { [uiExtension]: {} }, registrations: follower(front, id, report, calls) });
 
 const reportOf = (front: Front): Report => (error) => Effect.ignore(Effect.try(() => front.onError?.(error)));
 
@@ -334,15 +382,18 @@ const clientsOf = (front: Front) => {
     });
 };
 
-const connectionLayer = (front: Front, stdio: Stdio.Stdio, id: string, report: Report) =>
-  Layer.fresh(McpServer.layerStdio(serverOf(front, id, report))).pipe(Layer.provide(Layer.succeed(Stdio.Stdio, stdio)));
+const connectionLayer = (front: Front, stdio: Stdio.Stdio, id: string, report: Report, calls: Calls) =>
+  Layer.fresh(McpServer.layerStdio(serverOf(front, id, report, calls))).pipe(Layer.provide(Layer.succeed(Stdio.Stdio, stdio)));
 
 export const openConnection = (front: Front, streams: ByteStreams): Effect.Effect<Connection, never, Scope.Scope> =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const id = crypto.randomUUID();
     const report = reportOf(front);
-    const { admit, answered, calling } = yield* admission(report, clientsOf(front));
+    const calls = callsOf();
+    const admitted = yield* Queue.unbounded<Uint8Array>();
+    const opening: Opening | undefined = front.listens === undefined ? undefined : { listens: front.listens, scope, refused: (message) => write(message), passed: (line) => Queue.offer(admitted, line) };
+    const { admit, answered, calling, updatesOf, ended: listenEnded } = yield* admission(report, calls, clientsOf(front), opening);
     const ended = yield* Deferred.make<void>();
     const writer = yield* Effect.acquireRelease(
       Effect.sync(() => streams.writable.getWriter()),
@@ -351,11 +402,20 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
     let broken = false;
     let inputEnded = false;
     const end = Deferred.succeed(ended, undefined);
-    const write = (chunk: Uint8Array | string) =>
+    const write = (chunk: Uint8Array | string): Effect.Effect<void> =>
       Effect.suspend(() => {
         if (broken) return Effect.void;
-        return Effect.tryPromise({ try: () => writer.write(typeof chunk === "string" ? encoder.encode(chunk) : chunk), catch: (cause) => new WriteFailed({ error: toError(cause) }) }).pipe(
-          Effect.andThen(answered(chunk)),
+        const message = typeof chunk === "string" ? chunk : decoder.decode(chunk);
+        const notice = opening === undefined ? undefined : noticeIn(message);
+        const updates = notice === undefined ? undefined : updatesOf(notice.subscription);
+        const owned = notice?._tag === "Updated" && updates?.owns(notice.uri) === true ? { update: updates.taken(notice.uri) } : undefined;
+        if (owned !== undefined && owned.update === undefined) return Effect.void;
+        const taken = calls.taken(message, owned?.update);
+        if (taken === undefined) return Effect.void;
+        const noticed = notice?._tag === "Cancelled" ? listenEnded(notice.subscription) : notice?._tag === "Acknowledged" ? (updates?.acknowledged ?? Effect.void) : Effect.void;
+        return Effect.tryPromise({ try: () => writer.write(taken.bytes), catch: (cause) => new WriteFailed({ error: toError(cause) }) }).pipe(
+          Effect.andThen(answered(taken.text)),
+          Effect.andThen(noticed),
           Effect.catch(({ error }) =>
             Effect.suspend(() => {
               broken = true;
@@ -364,15 +424,16 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
           ),
         );
       });
-    const stdin = lines(Stream.fromReadableStream({ evaluate: () => streams.readable, onError: toError })).pipe(
+    const asked = lines(Stream.fromReadableStream({ evaluate: () => streams.readable, onError: toError })).pipe(
       Stream.filterMapEffect(admit),
       Stream.catch((error) => Stream.fromEffectDrain(report(error instanceof LineTooLong ? said`A line is longer than ${error.limit} bytes.` : error))),
       Stream.ensuring(Effect.sync(() => (inputEnded = true))),
     );
+    const stdin = opening === undefined ? asked : Stream.merge(asked, Stream.fromQueue(admitted), { haltStrategy: "left" });
     const stdio = Stdio.make({ args: Effect.succeed([]), stdin, stdout: () => Sink.forEach(write), stderr: () => Sink.drain });
     const registry = yield* Deferred.make<Registry>();
     const server = yield* Effect.forkIn(
-      Layer.buildWithScope(connectionLayer(front, stdio, id, report), scope).pipe(
+      Layer.buildWithScope(connectionLayer(front, stdio, id, report, calls), scope).pipe(
         Effect.flatMap((context) => Deferred.succeed(registry, Context.get(context, McpServer.McpServer))),
         Effect.andThen(Effect.never),
         Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : report(toError(Cause.squash(cause))))),
@@ -423,6 +484,8 @@ export const openHttp = (front: Front, allowedOrigins: ReadonlyArray<string> = [
     const handler = yield* Effect.orDie(HttpRouter.toHttpEffect(Layer.fresh(layerHttp(httpOptionsOf(front, allowedOrigins)))));
     return Effect.map(checkedMetadata(handler, clientsOf(front), yield* Effect.scope), withoutStore);
   });
+
+export const refusedRequest = (request: string, refusal: Refusal) => ({ jsonrpc: "2.0", id: Option.getOrUndefined(envelopeOf(request))?.id ?? null, error: { code: invalidParams, ...refusal } });
 
 export type Refusal = { readonly message: string; readonly data?: { readonly code: string; readonly nextAction: { readonly kind: string } } };
 

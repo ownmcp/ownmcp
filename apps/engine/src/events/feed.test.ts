@@ -337,6 +337,61 @@ describe("a gap in what the source sent", () => {
   });
 });
 
+describe("a listen that has read up to a gap", () => {
+  const gapWith = (end: string | null) => ({ gaps: [{ scope: null, epoch: "e1", start: "s1", end, noticedAt: 0, kinds: [] }] });
+
+  const isBehindAt = (engine: FeedEngine, who: Who, sequence: number) => engine.within(engine.feeds.isBehind(callers[who].caller, "a", () => sequence));
+
+  const readUpToGap = async (end: string | null) => {
+    const engine = await feedsAt();
+    const starts = await forBoth((who) => startOf(engine, who));
+    await engine.commit([written("m1", "before")]);
+    const read = await forBoth(async (who) => answerOf(await readFrom(engine, who, starts[who].position)));
+    const caughtUp = await forBoth((who) => isBehindAt(engine, who, read[who].sequence));
+    await engine.commit([], gapWith(end));
+    return { engine, read, caughtUp };
+  };
+
+  test.each(["s9", null])("is behind for the gap alone and with a message after it, when the gap ends at %p", async (end) => {
+    const { engine, read, caughtUp } = await readUpToGap(end);
+    const alone = await forBoth((who) => isBehindAt(engine, who, read[who].sequence));
+    await engine.commit([written("m2", "after")]);
+    const followed = await forBoth((who) => isBehindAt(engine, who, read[who].sequence));
+    expect({ caughtUp, alone, followed }).toEqual({ caughtUp: both(false), alone: both(true), followed: both(true) });
+  });
+
+  test("has caught up once it has read on from the end of the gap", async () => {
+    const { engine, read } = await readUpToGap("s9");
+    await engine.commit([written("m2", "after")]);
+    const observed = await forBoth(async (who) => {
+      const refused = errorOf(await readFrom(engine, who, read[who].position));
+      const beyond = refused._tag === "EventRangeUnavailable" && refused.reason === "source_gap" ? (refused.gap.resumeAfterGap ?? "") : "";
+      const page = answerOf(await readFrom(engine, who, beyond));
+      return { lines: linesOf(page), isBehind: await isBehindAt(engine, who, page.sequence) };
+    });
+    expect(observed).toEqual(both({ lines: ["message/m2 after"], isBehind: false }));
+  });
+
+  test("has caught up once it has taken a new snapshot and read to its end, when the gap has no known end", async () => {
+    const { engine } = await readUpToGap(null);
+    await engine.commit([written("m2", "after")]);
+    const observed = await forBoth(async (who) => {
+      const again = await startOf(engine, who);
+      const page = answerOf(await readFrom(engine, who, again.position));
+      return { held: heldIn(again), items: page.items, isBehind: await isBehindAt(engine, who, page.sequence) };
+    });
+    expect(observed).toEqual(both({ held: ["message/m1 before", "message/m2 after"], items: [], isBehind: false }));
+  });
+
+  test("is not behind for a gap when it may read no kind", async () => {
+    const engine = await feedsAt();
+    await closedTo(engine, everyReader);
+    const starts = await forBoth((who) => startOf(engine, who));
+    await engine.commit([], gapWith("s9"));
+    expect(await forBoth((who) => isBehindAt(engine, who, starts[who].sequence))).toEqual(both(false));
+  });
+});
+
 describe("a position that no longer leads on", () => {
   test("a text OwnMCP did not give out, a position of another assistant and one of another account are refused as input", async () => {
     const engine = await feedsAt();
@@ -607,9 +662,9 @@ describe("a change of the rights", () => {
       await Bun.sleep(50);
       const waited = !isSaved;
       Deferred.doneUnsafe(released, Effect.void);
-      const lines = linesOf(answerOf(await reading));
+      const read = await reading;
       await saving;
-      return { waited, lines, next: refusalOf(await readFrom(engine, who, starts[who].position)) };
+      return { waited, lines: Result.isSuccess(read) ? linesOf(read.success) : refusalOf(read), next: refusalOf(await readFrom(engine, who, starts[who].position)) };
     });
     expect(observed).toEqual(both({ waited: true, lines: ["message/m1 one"], next: "EventHistoryExpired" }));
   });

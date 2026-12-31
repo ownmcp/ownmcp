@@ -74,7 +74,9 @@ export const watchedTools = (catalog: Catalog, seen: (registry: Registry) => voi
     }),
   );
 
-const sideOf = (tools: readonly ToolDefinition[]): Side & { readonly frontWith: (cut: Effect.Effect<void>) => Front } => {
+type Reads = (tool: string) => Effect.Effect<string> | undefined;
+
+const sideOf = (tools: readonly ToolDefinition[], reads: Reads): Side & { readonly frontWith: (cut: Effect.Effect<void>) => Front } => {
   const catalog = Effect.runSync(makeCatalog({ tools }));
   const calls: string[] = [];
   const holds = new Map<string, Deferred.Deferred<void>>();
@@ -95,6 +97,8 @@ const sideOf = (tools: readonly ToolDefinition[]): Side & { readonly frontWith: 
           calls.push(tool);
           for (const waiter of [...waiters]) waiter();
           const value = { value: { tool } };
+          const read = reads(tool);
+          if (read !== undefined) return Effect.map(read, (text) => ({ value: { tool: text } }));
           return tool.startsWith("held") ? Effect.raceFirst(Effect.as(Deferred.await(holdOf(tool)), value), Effect.andThen(cut, Effect.fail({ _tag: "GrantDenied" as const }))) : Effect.succeed(value);
         }),
     },
@@ -126,6 +130,7 @@ const sideOf = (tools: readonly ToolDefinition[]): Side & { readonly frontWith: 
 
 export type RouteOptions = {
   readonly tools?: Partial<Record<Name, readonly ToolDefinition[]>>;
+  readonly reads?: Reads;
   readonly bodyWithin?: Duration.Input;
   readonly built?: (name: Name) => Effect.Effect<void>;
   readonly verified?: Effect.Effect<void>;
@@ -146,9 +151,9 @@ export const closeRoutes = async () => {
   for (const close of closers.splice(0).reverse()) await close();
 };
 
-export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.void, verified = Effect.void, verify, standingOf, onEnd: watch = () => Effect.void, routes, clock = Clock.Clock.defaultValue() }: RouteOptions = {}) => {
+export const openRoute = async ({ tools = {}, reads = () => undefined, bodyWithin, built = () => Effect.void, verified = Effect.void, verify, standingOf, onEnd: watch = () => Effect.void, routes, clock = Clock.Clock.defaultValue() }: RouteOptions = {}) => {
   const common = ["quick", "held", "held_apart"].map((name) => toolOf(name));
-  const sides = { A: sideOf(tools.A ?? common), B: sideOf(tools.B ?? common) };
+  const sides = { A: sideOf(tools.A ?? common, reads), B: sideOf(tools.B ?? common, reads) };
   const names = Object.keys(sides).filter((name): name is Name => name === "A" || name === "B");
   const nameOf = ({ clientId }: Registration) => (clientId === registrations.A.clientId ? "A" : "B");
   const bearers = new Map<string, Bearer>(names.map((name) => [`Bearer ${tokenOf(name)}`, { registration: registrations[name], family: `family-${name}`, generation: 1, token: tokenOf(name), expiresAt: 0 }]));

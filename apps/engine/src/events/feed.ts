@@ -1,5 +1,6 @@
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { FeedChange, FeedEntity, FeedHead, FeedRead, FeedSnapshot, Gap } from "@ownmcp.dev/contracts/feed";
+import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { type Authorities, grantDenied, owner, principalOf, type Resource } from "@ownmcp.dev/core/grant";
 import { type ChangeItem, changes, entities, type EntityCursor, type EntityItem, head } from "@ownmcp.dev/mirror/changelog";
 import { Context, Data, Effect, Layer, Result } from "effect";
@@ -13,6 +14,7 @@ import { Offered, recipeOf } from "../offered.ts";
 import { DeviceStores } from "../platform.ts";
 import { type OpenKinds, openKinds, sees } from "../policy.ts";
 import { type ActionCaller, type Assistant, stdio, tailscale } from "../profiles.ts";
+import { EventAuthority, type Subject } from "./authority.ts";
 import type { Feed, Rank } from "./delivered.ts";
 import { pageOf } from "./page.ts";
 import { makePositions, type Opened, type Place, type Positions, type Reader } from "./position.ts";
@@ -21,13 +23,15 @@ class Refused extends Data.TaggedError("Refused")<{ readonly error: CatalogError
 
 type Held = Pick<Authorities, "accounts" | "tools">;
 
-type Checked = OpenKinds & { readonly reader: Reader; readonly installation: string; readonly grant: number };
+type Checked = OpenKinds & { readonly reader: Reader; readonly installation: string; readonly grant: number; readonly opens: (grant: Grant) => boolean };
 
 type Retained = Place & { readonly retained: number };
 
-type Cut = { readonly read: SqlClient.SqlClient; readonly log: Retained; readonly checked: Checked; readonly positions: Positions };
+type Cut = { readonly read: SqlClient.SqlClient; readonly log: Retained; readonly checked: Omit<Checked, "opens">; readonly positions: Positions };
 
 export type Shown = Exclude<ChangeItem, { readonly _tag: "gap" }>;
+
+const plain: Side = (work) => work;
 
 type Work<A> = (cut: Cut) => Effect.Effect<A, Refused | SqlError.SqlError>;
 
@@ -45,11 +49,14 @@ export type Feeds = {
   readonly snapshot: (caller: ActionCaller, request: { readonly account: string; readonly continuation?: string }) => Effect.Effect<FeedSnapshot, CatalogError>;
   readonly head: (caller: ActionCaller, account: string, delivered?: (now: Rank) => number | undefined) => Effect.Effect<FeedHead, CatalogError>;
   readonly granted: (caller: ActionCaller) => Effect.Effect<ReadonlyArray<Feed>>;
+  readonly followed: (caller: ActionCaller) => Effect.Effect<ReadonlyArray<Feed>>;
+  readonly isBehind: (caller: ActionCaller, account: string, delivered: (now: Rank) => number | undefined) => Effect.Effect<boolean, CatalogError>;
+  readonly subject: (caller: ActionCaller, account: string) => Effect.Effect<Subject, CatalogError>;
 };
 
 const closed = Effect.fail<CatalogError>({ _tag: "StoreLocked" });
 
-export const Feeds = Context.Reference<Feeds>("ownmcp/engine/Feeds", { defaultValue: () => ({ read: () => closed, snapshot: () => closed, head: () => closed, granted: () => Effect.succeed([]) }) });
+export const Feeds = Context.Reference<Feeds>("ownmcp/engine/Feeds", { defaultValue: () => ({ read: () => closed, snapshot: () => closed, head: () => closed, granted: () => Effect.succeed([]), followed: () => Effect.succeed([]), isBehind: () => closed, subject: () => closed }) });
 
 const refuse = (error: CatalogError) => Effect.fail(new Refused({ error }));
 
@@ -107,22 +114,29 @@ const gapAfter = ({ log: { generation }, positions }: Cut, { sequence, end }: Lo
   return { after, resumeAfterGap: beyond, sourceExtent: { through: beyond } };
 };
 
+const releasedAfter = ({ read, log, checked }: Cut, start: number, onGap: (gap: Lost | undefined) => void) => {
+  const isReleased = releases(checked);
+  return inBatches(start, (cursor: number, limit) =>
+    Effect.map(changes(read, { after: cursor, through: log.sequence, kinds: checked.open, limit }), ({ items, complete }) => {
+      const lost = checked.open.length === 0 ? undefined : items.find((item) => item._tag === "gap");
+      onGap(lost);
+      const end = lost?.sequence ?? Infinity;
+      const rows = items.filter((item): item is Shown => item._tag !== "gap" && item.sequence < end && isReleased(item));
+      return { rows, next: lost !== undefined || complete >= log.sequence ? undefined : complete };
+    }),
+  );
+};
+
 export const readPage =
   (after: string, most?: number): Work<ReadCut> =>
   (cut) =>
     Effect.gen(function* () {
-      const { read, log, checked, positions } = cut;
+      const { log, checked, positions } = cut;
       const { sequence: start } = yield* judged(cut, positions.openPosition(after), "after");
-      const isReleased = releases(checked);
       let lost: Lost | undefined;
-      const pull = inBatches(start, (cursor: number, limit) =>
-        Effect.map(changes(read, { after: cursor, through: log.sequence, kinds: checked.open, limit }), ({ items, complete }) => {
-          lost = checked.open.length === 0 ? undefined : items.find((item) => item._tag === "gap");
-          const end = lost?.sequence ?? Infinity;
-          const rows = items.filter((item): item is Shown => item._tag !== "gap" && item.sequence < end && isReleased(item));
-          return { rows, next: lost !== undefined || complete >= log.sequence ? undefined : complete };
-        }),
-      );
+      const pull = releasedAfter(cut, start, (gap) => {
+        lost = gap;
+      });
       const positionAt = (sequence: number) => positions.position({ generation: log.generation, sequence });
       const at = (sequence: number) => ({ position: positionAt(sequence), sequence, logGeneration: log.generation });
       const headOf = (row: Shown) => (row._tag === "event" ? { _tag: row._tag, ...at(row.sequence), projection: row.projection } : { _tag: row._tag, ...at(row.sequence) });
@@ -173,13 +187,21 @@ const headOf =
     return Effect.succeed({ _tag: "head", head: at(sequence), retained: at(retained), logGeneration: generation, delivered: reached === undefined ? null : at(reached) });
   };
 
+const behind =
+  (delivered: (now: Rank) => number | undefined): Work<boolean> =>
+  (cut) => {
+    let lost: Lost | undefined;
+    const pull = releasedAfter(cut, delivered({ logGeneration: cut.log.generation, grant: cut.checked.grant }) ?? 0, (gap) => {
+      lost = gap;
+    });
+    return Effect.map(pull, (row) => row !== undefined || lost !== undefined);
+  };
+
 const ownerGrant = 0;
 
-const resourcesOf = (enrolled: ReadonlyArray<{ readonly account: string; readonly integration: string }>) => enrolled.map(({ account, integration }): Resource => ({ kind: "account", account, integration }));
-
-const plain: Side = (work) => work;
-
 const assistantOf = (caller: Assistant) => (caller._tag === "Profile" ? stdio(caller.profile) : tailscale(caller));
+
+const resourcesOf = (enrolled: ReadonlyArray<{ readonly account: string; readonly integration: string }>) => enrolled.map(({ account, integration }): Resource => ({ kind: "account", account, integration }));
 
 export const makeFeeds = Effect.fnUntraced(function* (ownInstallation: OwnInstallation) {
   const gate = yield* AuthorityGate;
@@ -190,6 +212,7 @@ export const makeFeeds = Effect.fnUntraced(function* (ownInstallation: OwnInstal
   const platform = yield* PlatformTools;
   const mirror = yield* Mirror;
   const { resume } = yield* DeviceStores;
+  const events = yield* EventAuthority;
 
   const rightsOf = (caller: ActionCaller) =>
     Effect.gen(function* () {
@@ -214,43 +237,62 @@ export const makeFeeds = Effect.fnUntraced(function* (ownInstallation: OwnInstal
       const recipe = offer === undefined ? undefined : recipeOf(offer.provider);
       if (recipe === undefined) return yield* refuse(recipes.missing(integration));
       const installation = yield* Effect.mapError(ownInstallation, (error) => new Refused({ error }));
-      return { ...openKinds(current, account, recipe), reader: { ...reader, integration, account }, installation, grant };
+      const kinds = openKinds(current, account, recipe);
+      const opens = (next: Grant) => {
+        if (!("grant" in current)) return true;
+        const left = new Set(openKinds({ ...current, grant: next }, account, recipe).open);
+        return kinds.open.every((kind) => left.has(kind));
+      };
+      return { ...kinds, opens, reader: { ...reader, integration, account }, installation, grant };
+    });
+
+  const subjectOf = ({ reader: { integration }, open, opens }: Checked, account: string): Subject => ({ account, integration, kinds: new Set(open), opens });
+
+  const cutFor = <A>(caller: ActionCaller, account: string, reopened: Result.Result<unknown, CatalogError>, work: Work<A>) =>
+    Effect.gen(function* () {
+      const state = yield* mirror.current;
+      if (state._tag === "Absent") return yield* refuse(grantDenied);
+      if (state._tag === "Unavailable") return yield* Result.isFailure(reopened) ? refuse(reopened.failure) : Effect.fail(state.cause);
+      return yield* state.handles.borrow(account, ({ read }) =>
+        read.withTransaction(
+          Effect.gen(function* () {
+            const { generation, sequence } = yield* head(read);
+            if (generation === null) return yield* Effect.die(new Error("The change log of this account has no generation."));
+            const checked = yield* checkedFor(caller, account);
+            const positions = makePositions(state.positionSecret, checked.reader, { installation: checked.installation, grant: checked.grant, kinds: checked.open, accepted: checked.accepted });
+            return yield* work({ read, log: { generation, sequence, retained: 0 }, checked, positions });
+          }),
+        ),
+      );
     });
 
   const heldFor = (caller: ActionCaller): Side => (caller._tag === "Owner" ? plain : gate.holding(assistantOf(caller)));
 
-  const answered = <A>(caller: ActionCaller, account: string, work: Work<A>): Effect.Effect<A, CatalogError> =>
+  const answered = <A>(caller: ActionCaller, account: string, work: Work<A>, isRead = false): Effect.Effect<A, CatalogError> =>
     Effect.flatMap(Effect.result(resume), (reopened) =>
       heldFor(caller)(
         Effect.gen(function* () {
-          yield* checkedFor(caller, account);
-          const state = yield* mirror.current;
-          if (state._tag === "Absent") return yield* refuse(grantDenied);
-          if (state._tag === "Unavailable") return yield* Result.isFailure(reopened) ? refuse(reopened.failure) : Effect.fail(state.cause);
-          return yield* state.handles.borrow(account, ({ read }) =>
-            read.withTransaction(
-              Effect.gen(function* () {
-                const { generation, sequence } = yield* head(read);
-                if (generation === null) return yield* Effect.die(new Error("The change log of this account has no generation."));
-                const checked = yield* checkedFor(caller, account);
-                const positions = makePositions(state.positionSecret, checked.reader, { installation: checked.installation, grant: checked.grant, kinds: checked.open, accepted: checked.accepted });
-                return yield* work({ read, log: { generation, sequence, retained: 0 }, checked, positions });
-              }),
-            ),
-          );
+          const first = yield* checkedFor(caller, account);
+          return yield* (isRead ? events.reading(subjectOf(first, account)) : plain)(cutFor(caller, account, reopened, work));
         }),
       ),
     ).pipe(Effect.mapError((error) => (error instanceof Refused ? error.error : storeLockedBy(error))));
 
+  const feedsOf = (caller: ActionCaller, withPaused: boolean) =>
+    Effect.matchEffect(rightsOf(caller), {
+      onFailure: () => Effect.succeed([]),
+      onSuccess: ({ over }) =>
+        Effect.map(source.current, (enrolled) => enrolled.flatMap(({ account, integration, paused }) => ((withPaused || !paused) && sees(over({ accounts: resourcesOf(enrolled), tools: [] }), account) ? [{ integration, account }] : []))),
+    });
+
   const feeds: Feeds = {
-    read: (caller, { account, after, limit }) => answered(caller, account, readPage(after, limit)),
-    snapshot: (caller, { account, continuation }) => answered(caller, account, snapshotPage(continuation)),
+    read: (caller, { account, after, limit }) => answered(caller, account, readPage(after, limit), true),
+    snapshot: (caller, { account, continuation }) => answered(caller, account, snapshotPage(continuation), true),
     head: (caller, account, delivered = () => undefined) => answered(caller, account, headOf(delivered)),
-    granted: (caller) =>
-      Effect.matchEffect(rightsOf(caller), {
-        onFailure: () => Effect.succeed([]),
-        onSuccess: ({ over }) => Effect.map(source.current, (enrolled) => enrolled.flatMap(({ account, integration }) => (sees(over({ accounts: resourcesOf(enrolled), tools: [] }), account) ? [{ integration, account }] : []))),
-      }),
+    granted: (caller) => feedsOf(caller, true),
+    followed: (caller) => feedsOf(caller, false),
+    isBehind: (caller, account, delivered) => answered(caller, account, behind(delivered)),
+    subject: (caller, account) => Effect.mapBoth(checkedFor(caller, account), { onFailure: ({ error }) => error, onSuccess: (checked) => subjectOf(checked, account) }),
   };
   return feeds;
 });

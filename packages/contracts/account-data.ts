@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { Unconfirmed } from "./grant.ts";
 
 export const DataClass = Schema.Literals(["browser", "mirror", "capture"]);
 
@@ -24,7 +25,7 @@ export const ClassResult = Schema.Union([
 
 export type ClassResult = typeof ClassResult.Type;
 
-export const DataDeletion = Schema.Struct({ account: Schema.String, state: Schema.Literals(["disconnected", "deleting", "erased"]), classes: Schema.Array(ClassResult) });
+export const DataDeletion = Schema.Struct({ account: Schema.String, state: Schema.Literals(["disconnected", "deleting", "erased"]), classes: Schema.Array(ClassResult), ...Unconfirmed });
 
 export type DataDeletion = typeof DataDeletion.Type;
 

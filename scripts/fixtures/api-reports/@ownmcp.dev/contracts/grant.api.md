@@ -16,6 +16,27 @@ export const AccountChange: Schema.Struct<{
 export type AccountChange = typeof AccountChange.Type;
 
 // @public (undocumented)
+export const AccountEnd: Schema.Struct<{
+    readonly unconfirmed: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
+    }>]>>>;
+    readonly account: Schema.String;
+    readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
+}>;
+
+// @public (undocumented)
+export type AccountEnd = typeof AccountEnd.Type;
+
+// @public (undocumented)
 export const AccountList: Schema.Struct<{
     readonly accounts: Schema.$Array<Schema.Struct<{
         readonly selector: Schema.String;
@@ -233,6 +254,61 @@ export const GrantSave: Schema.Struct<{
 export type GrantSave = typeof GrantSave.Type;
 
 // @public (undocumented)
+export const GrantSaved: Schema.Struct<{
+    readonly unconfirmed: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
+    }>]>>>;
+    readonly grant: Schema.Struct<{
+        readonly principal: Schema.Union<readonly [Schema.Struct<{
+            readonly entry: Schema.Literal<"stdio">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly entry: Schema.Literal<"desktop">;
+            readonly profile: Schema.optionalKey<Schema.Never>;
+        }>, Schema.Struct<{
+            readonly profile: Schema.optionalKey<Schema.Never>;
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly entry: Schema.Literal<"tailscale">;
+        }>]>;
+        readonly selection: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"allAccounts">;
+            readonly defaultLevel: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"namedAccounts">;
+        }>]>;
+        readonly newTools: Schema.Literals<readonly ["level", "off"]>;
+        readonly known: Schema.$Array<Schema.String>;
+        readonly entries: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
+            readonly integration: Schema.String;
+            readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+            readonly exceptions: Schema.$Array<Schema.String>;
+            readonly kind: Schema.withDecodingDefaultKey<Schema.Literal<"account">, never>;
+            readonly account: Schema.String;
+        }>, Schema.Struct<{
+            readonly integration: Schema.String;
+            readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+            readonly exceptions: Schema.$Array<Schema.String>;
+            readonly kind: Schema.Literal<"connection">;
+            readonly connection: Schema.String;
+        }>]>>;
+    }>;
+    readonly revision: Schema.String;
+}>;
+
+// @public (undocumented)
+export type GrantSaved = typeof GrantSaved.Type;
+
+// @public (undocumented)
 export const IntegrationAction: Schema.Struct<{
     readonly name: Schema.String;
     readonly effect: Schema.Literals<readonly ["read", "write"]>;
@@ -373,6 +449,22 @@ export const Resource: Schema.Union<readonly [Schema.Struct<{
 
 // @public (undocumented)
 export type Resource = typeof Resource.Type;
+
+// @public (undocumented)
+export const Unconfirmed: {
+    unconfirmed: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
+    }>]>>>;
+};
 
 // (No @packageDocumentation comment for this package)
 
