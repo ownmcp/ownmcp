@@ -4,11 +4,12 @@ import { GrantAccess, GrantSave, type IntegrationAction } from "@ownmcp.dev/cont
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { firstTurn, Turn } from "$lib/turn.ts";
 import { actionOf, commonOrigin, matches, ownOrigins, siteOf, touches } from "../access/actions.ts";
 import { AccountChips, revealChip } from "../access/chips.ts";
 import { Holder } from "../access/contract.ts";
 import { type Account, type Action, cycle, type Draft, dirty, keyOf, levelLine, mixedReason, payload, saveNote, start, stateOf } from "../access/draft.ts";
-import { accessReads, accountsOf, Changed, changedLine, DraftModel, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
+import { accessReads, accountsOf, Changed, changedLine, DraftModel, isCurrent, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
 import { collectiveState, type Group, type SectionLevel, sectionLevel, sectionsOf, setSection } from "../access/sections.ts";
 import { nameOf } from "../assistant-programs.ts";
 import { failureText, places } from "../catalog.ts";
@@ -36,7 +37,7 @@ const IntegrationMessage = UiSchema.TaggedEnum({
   Read: { profile: ClientProfile },
   ReadRegistration: { read: RegistrationRead, at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String) },
-  AccessRead: { snapshot: Snapshot },
+  AccessRead: { snapshot: Snapshot, asked: Turn },
   AccessFailed: { failure: Schema.NullOr(Schema.String) },
   PickedAccount: { key: Schema.String, checked: Schema.Boolean },
   PickedAll: { checked: Schema.Boolean },
@@ -47,8 +48,8 @@ const IntegrationMessage = UiSchema.TaggedEnum({
   Cycled: { names: Schema.Array(Schema.String) },
   Cancelled: {},
   SaveRequested: {},
-  Saved: { access: GrantAccess },
-  SaveRefused: { error: CatalogError, snapshot: Schema.NullOr(Snapshot) },
+  Saved: { access: GrantAccess, at: Turn },
+  SaveRefused: { error: CatalogError, snapshot: Schema.NullOr(Snapshot), at: Turn },
 });
 
 const IntegrationEvents = UiSchema.TaggedEnum({
@@ -60,7 +61,7 @@ class SaveIntegration extends Command.Service<SaveIntegration>()("ownmcp/SaveInt
   success: IntegrationMessage,
 }) {
   static readonly layer = this.toLayer(({ payload }) =>
-    Effect.map(save(payload), (saving) => (saving._tag === "Saved" ? IntegrationMessage.Saved({ access: saving.access }) : IntegrationMessage.SaveRefused({ error: saving.error, snapshot: saving.snapshot }))),
+    Effect.map(save(payload), (saving) => (saving._tag === "Saved" ? IntegrationMessage.Saved({ access: saving.access, at: saving.at }) : IntegrationMessage.SaveRefused({ error: saving.error, snapshot: saving.snapshot, at: saving.at }))),
   );
 }
 
@@ -120,13 +121,14 @@ export const AssistantIntegrationNoDeps = Html.component({
     accessFailure: Schema.NullOr(Schema.String),
     accessUnread: Schema.NullOr(Schema.String),
     saving: Schema.Boolean,
+    savedAt: Turn,
     query: Schema.String,
     open: Schema.NullOr(Side),
   }),
   message: IntegrationMessage,
   events: IntegrationEvents,
 }).make({
-  init: () => ({ profile: null, registration: null, listUnread: null, now: 0, unread: null, access: null, accessFailure: null, accessUnread: null, saving: false, query: "", open: null }),
+  init: () => ({ profile: null, registration: null, listUnread: null, now: 0, unread: null, access: null, accessFailure: null, accessUnread: null, saving: false, savedAt: firstTurn, query: "", open: null }),
   update: ($, message) => {
     const access = $.model.access;
     const { integration } = $.props;
@@ -154,7 +156,8 @@ export const AssistantIntegrationNoDeps = Html.component({
         return "registration" in read && access === null && $.model.accessUnread === null && principalOf(read.registration) !== null ? evolved : evolved.emit(named(registration, access));
       },
       Failed: ({ failure }) => $.evolve({ unread: failure }).emit(named(holder, access)),
-      AccessRead: ({ snapshot }) => {
+      AccessRead: ({ snapshot, asked }) => {
+        if (!isCurrent(asked, $.model)) return $;
         const next = refreshed(snapshot);
         const evolved = $.evolve({ access: next, accessFailure: null, accessUnread: null });
         return titleOf(holder) !== null && (access === null || label(access) !== label(next)) ? evolved.emit(named(holder, next)) : evolved;
@@ -176,10 +179,10 @@ export const AssistantIntegrationNoDeps = Html.component({
       Cycled: ({ names }) => edit((draft, accounts) => cycle(draft, accounts, actionsNamed(names))),
       Cancelled: () => (access === null ? $ : $.evolve({ access: { ...access, draft: start(access.draft.saved, access.draft.revision, access.draft.checked), changed: [] } }).run(KeepFocus.make().pipe(Command.asNoop))),
       SaveRequested: () => (access === null || $.model.saving ? $ : $.evolve({ saving: true }).run(SaveIntegration.make({ payload: payload(access.draft) }))),
-      Saved: ({ access: saved }) =>
-        access === null ? $.evolve({ saving: false }) : $.evolve({ saving: false, accessFailure: null, accessUnread: null, access: { ...access, draft: start(saved.grant, saved.revision, access.draft.checked), changed: [] } }).run(KeepFocus.make().pipe(Command.asNoop)),
-      SaveRefused: ({ error, snapshot }) =>
-        $.evolve({ saving: false, accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess), accessUnread: null, access: snapshot === null ? access : refreshed(snapshot) }),
+      Saved: ({ access: saved, at }) =>
+        access === null ? $.evolve({ saving: false, savedAt: at }) : $.evolve({ saving: false, savedAt: at, accessFailure: null, accessUnread: null, access: { ...access, draft: start(saved.grant, saved.revision, access.draft.checked), changed: [] } }).run(KeepFocus.make().pipe(Command.asNoop)),
+      SaveRefused: ({ error, snapshot, at }) =>
+        $.evolve({ saving: false, savedAt: at, accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess), accessUnread: null, access: snapshot === null ? access : refreshed(snapshot) }),
     });
   },
   subscriptions: ({ props: { holder }, model: { registration } }) => {
@@ -208,7 +211,7 @@ export const AssistantIntegrationNoDeps = Html.component({
         : [
             Subscription.make(
               `access ${id}`,
-              accessReads(principal, place).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.AccessFailed(read) : IntegrationMessage.AccessRead({ snapshot: read.answer })))),
+              accessReads(principal, place).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.AccessFailed(read) : IntegrationMessage.AccessRead(read.answer)))),
             ),
           ]),
     ];

@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { heldReplies, release, reread } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 
 const site = "https://www.linkedin.com";
@@ -18,7 +19,7 @@ type Setup = { readonly accounts?: number; readonly newTools?: "level" | "off"; 
 
 const labelled = (selector: string) => selector.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 
-const open = async (page: Page, path: string, { accounts = 8, newTools = "level", known = [], labelled: named = false, inboxOff = false }: Setup = {}) => {
+const start = async (page: Page, path: string, { accounts = 8, newTools = "level", known = [], labelled: named = false, inboxOff = false }: Setup = {}) => {
   await page.goto(path);
   await page.evaluate(
     ({ held, actions, newTools, known, inboxOff }) => {
@@ -34,6 +35,10 @@ const open = async (page: Page, path: string, { accounts = 8, newTools = "level"
     { held: selectors.slice(0, accounts).map((selector) => [selector, named ? labelled(selector) : selector] as const), actions, newTools, known, inboxOff },
   );
   await running(page);
+};
+
+const open = async (page: Page, path: string, setup: Setup = {}) => {
+  await start(page, path, setup);
   await expect(page.getByRole("heading", { level: 2, name: "LinkedIn" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / LinkedIn");
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
@@ -434,6 +439,65 @@ for (const width of [1120, 390]) {
       await expect(page.getByText("1 action matches", { exact: true })).toBeVisible();
       await expect(section(page, "write").getByRole("heading", { level: 4, name: "Jobs" })).toBeVisible();
       await expect(row(page, "save_job")).toBeVisible();
+    });
+  });
+}
+
+const pages = [
+  {
+    name: "an integration",
+    path: "/assistant/claude-desktop/linkedin?account=alex-morgan",
+    control: (page: Page) => row(page, "read_inbox").getByRole("checkbox"),
+    edit: (page: Page) => row(page, "read_inbox").getByRole("checkbox").click(),
+    edited: (page: Page) => expect(row(page, "read_inbox").getByRole("checkbox")).not.toBeChecked(),
+  },
+  {
+    name: "an assistant",
+    path: "/assistant/claude-desktop",
+    control: (page: Page) => page.getByRole("button", { name: "Read and write", exact: true }),
+    edit: async (page: Page) => {
+      await page.getByRole("button", { name: "Read and write", exact: true }).click();
+      await page.getByRole("menuitem", { name: "No access" }).click();
+    },
+    edited: (page: Page) => expect(page.getByRole("button", { name: "No access", exact: true })).toBeVisible(),
+  },
+];
+
+for (const { name, path, control, edit, edited } of pages) {
+  test.describe(`a Save on the page of ${name}`, () => {
+    const save = (page: Page) => page.getByRole("button", { name: "Save" });
+    const reads = (page: Page) => page.evaluate(() => window.ownmcpShell.requests.filter((tag) => tag === "client access").length);
+    const hold = (page: Page, tag: string) => page.evaluate((held) => void (window.ownmcpShell.holding = [held]), tag);
+
+    test("outlasts a read that was asked before it and is answered after it", async ({ page }) => {
+      await start(page, path);
+      await expect(control(page)).toBeVisible();
+      await hold(page, "client access");
+      await reread(page);
+      await expect.poll(() => heldReplies(page)).toBe(1);
+      await edit(page);
+      await save(page).click();
+      await expect(save(page)).toHaveCount(0);
+      await release(page);
+      await settle(page);
+      await edited(page);
+      await expect(save(page)).toHaveCount(0);
+    });
+
+    test("lets the page read on while it waits, and keeps the draft and the locked buttons", async ({ page }) => {
+      await start(page, path);
+      await edit(page);
+      await hold(page, "client grant");
+      await save(page).click();
+      await expect.poll(() => heldReplies(page)).toBe(1);
+      const before = await reads(page);
+      await reread(page);
+      await expect.poll(() => reads(page)).toBeGreaterThan(before);
+      await settle(page);
+      await expect(save(page)).toBeDisabled();
+      await release(page);
+      await expect(save(page)).toHaveCount(0);
+      await edited(page);
     });
   });
 }
