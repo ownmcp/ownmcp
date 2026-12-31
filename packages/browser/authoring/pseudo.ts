@@ -3,13 +3,17 @@ import type { Bare, World } from "./binding.ts";
 import { failed, NoPicture } from "./no-picture.ts";
 
 interface PageElement {
+  readonly clientHeight: number;
+  readonly clientWidth: number;
+  readonly scrollHeight: number;
+  readonly scrollWidth: number;
   readonly assignedSlot: PageElement | null;
   readonly parentElement: PageElement | null;
   readonly getRootNode: () => { readonly host?: PageElement };
   readonly matches: (selector: string) => boolean;
 }
 
-type Styled = Readonly<Record<"appearance" | "filter" | "textShadow" | "webkitBoxReflect" | "webkitTextStrokeWidth", string>>;
+type Styled = Readonly<Record<"appearance" | "filter" | "overflowX" | "overflowY" | "textShadow" | "webkitBoxReflect" | "webkitTextStrokeWidth", string>>;
 
 declare const CSS: { readonly escape: (name: string) => string; readonly supports: (condition: string) => boolean; readonly highlights: { readonly keys: () => Iterable<string> } };
 
@@ -30,7 +34,11 @@ function pseudoInPage(this: { readonly bare: Bare }, count: number, ...elements:
         if (webkitTextStrokeWidth !== "0px") return "stroke";
       }
       const own: PageElement = this.bare(element);
-      if (own.matches("select") && own.matches(":open") && getComputedStyle(element).appearance === "base-select") return "place";
+      if (own.matches("select")) {
+        const { appearance, overflowX, overflowY } = getComputedStyle(element);
+        if (own.matches(":open") && appearance === "base-select") return "place";
+        if ([overflowX, overflowY].includes("visible") && (own.scrollWidth > own.clientWidth || own.scrollHeight > own.clientHeight)) return "place";
+      }
       const { filter, webkitBoxReflect } = hasContent && own.matches("details") ? getComputedStyle(element, "::details-content") : { filter: "none", webkitBoxReflect: "none" };
       if (filter !== "none") return "filter";
       if (webkitBoxReflect !== "none") return "reflection";

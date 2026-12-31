@@ -99,7 +99,7 @@ describe("a page without areas", () => {
   });
 
   test.each<[string, Partial<Page>]>([
-    ["name", { names: Effect.succeed({ names: ["Password: correcthorse"], isBehind: false }), textsOf: () => Effect.succeed([[{ data: "Password:", boxes: [] }]]) }],
+    ["name", { names: Effect.succeed({ names: ["Password: correcthorse"], isBehind: false }), textsOf: () => Effect.succeed([{ texts: [{ data: "Password:", boxes: [] }], undrawn: [] }]) }],
     ["size", { names: Effect.succeed({ names: ["words ".repeat(20_000).trim()], isBehind: false }) }],
     ["failed", { placesOf: () => Effect.die(new Error("The page is gone.")) }],
   ])("says %s when the page answers otherwise", async (reason, page) => {
@@ -144,4 +144,33 @@ test("a page with 30,000 texts holds the thread for less than the 100 ms that a 
   const answers = lengthened(recorded().one, 30_000);
   await run(read(answers));
   expect(await longestTurn(() => run(read(answers)))).toBeLessThan(noticed);
+});
+
+test("a page with 4,000 equal texts below names that hold a credential holds the thread for less than that too", async () => {
+  const answers = recorded().one;
+  const [document] = answers.snapshot.documents;
+  if (document === undefined) throw new Error("The recorded page has no document.");
+  const model = document.textBoxes.layoutIndex[0] ?? 0;
+  const from = document.layout.nodeIndex[model] ?? 0;
+  const text = answers.snapshot.strings.push(pictureSecret) - 1;
+  const count = 4_000;
+  const at = (index: number): Array<number> => [20, 100 + 30 * index, 200, 20];
+  for (let index = 0; index < count; index += 1) {
+    const { nodes, layout, textBoxes } = document;
+    layout.nodeIndex.push(nodes.parentIndex.push(nodes.parentIndex[from] ?? 0) - 1);
+    nodes.nodeName.push(nodes.nodeName[from] ?? 0);
+    nodes.nodeValue.push(text);
+    nodes.backendNodeId.push(100_000 + index);
+    nodes.attributes.push([]);
+    layout.styles.push([]);
+    layout.text.push(text);
+    textBoxes.layoutIndex.push(layout.bounds.push(at(index)) - 1);
+    textBoxes.bounds.push(at(index));
+  }
+  const [drawn] = await run(Effect.flatMap(viewOf(answers.metrics), (view) => documentsOf(answers.snapshot, view)));
+  const texts = drawn?.laid.flatMap(({ text: data, lines }) => (data === pictureSecret ? [{ data, boxes: lines }] : [])) ?? [];
+  const page: Partial<Page> = { names: Effect.succeed({ names: [pictureSecret], isBehind: false }), textsOf: () => Effect.succeed([{ texts, undrawn: [] }]) };
+  await run(read(answers, { page }));
+  expect(texts.length).toBeGreaterThanOrEqual(count);
+  expect(await longestTurn(() => run(read(answers, { page })))).toBeLessThan(noticed);
 });

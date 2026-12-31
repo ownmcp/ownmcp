@@ -28,3 +28,8 @@ export const isGlass = (laid: Laid) => isPictured(laid.style("backdrop-filter"))
 const pictures = new Set(["applet", "canvas", "embed", "image", "img", "object", "video"]);
 
 export const isPicture = (name: string, type: string | undefined) => pictures.has(name) || (name === "input" && type?.toLowerCase() === "image");
+
+export const isOpen = (laid: Laid) => laid.style("overflow-x") === "visible" || laid.style("overflow-y") === "visible";
+
+export const isDrawnOutside = (laid: Laid, isOfPicture: boolean) =>
+  (isPictured(laid.style("border-image-source")) && /[1-9]/u.test(laid.style("border-image-outset"))) || (isOfPicture && isOpen(laid) && (laid.style("object-fit") !== "fill" || laid.style("object-view-box") !== "none"));

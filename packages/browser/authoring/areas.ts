@@ -9,7 +9,7 @@ import { namedIn } from "./named.ts";
 import { failed, NoPicture } from "./no-picture.ts";
 import type { Page } from "./page.ts";
 import { makePause, type Pause } from "./pause.ts";
-import { hasPicture, isGlass, isPicture, isPicturedListItem, isSmall } from "./pictures.ts";
+import { hasPicture, isDrawnOutside, isGlass, isOpen, isPicture, isPicturedListItem, isSmall } from "./pictures.ts";
 import { type Box, isInside, spanning, type View, viewOf } from "./view.ts";
 
 export type Reason = "field" | "frame" | "password" | "picture" | "text";
@@ -161,9 +161,9 @@ const elementsAt = (drawn: Drawn, text: number): ReadonlyArray<number> => {
   return [element, ...slots].map(drawn.identity);
 };
 
-const letteredIn = (drawn: Drawn, { laid: { node }, shown }: Piece): Lettered => {
+const letteredIn = (drawn: Drawn, { laid: { node }, shown, field }: Piece): Lettered => {
   const [own, above] = [drawn.name(node), drawn.name(drawn.parent(node))];
-  return { elements: elementsAt(drawn, node), pseudo: [own, above].find((name) => name.startsWith("::")) ?? "", text: shown };
+  return { elements: elementsAt(drawn, node), pseudo: [own, above].find((name) => name.startsWith("::")) ?? "", text: own === "select" ? (field?.texts.join(" ") ?? "") : shown };
 };
 
 const skippedIn = (drawn: Drawn) => {
@@ -223,11 +223,14 @@ const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, mat
     const worded = new Set(pieces.flatMap(({ laid, shown: text }) => (text.trim() === "" ? [] : [svgs[laid.node]])));
     const fields = new Map(pieces.map(({ laid, field }) => [laid.node, field]));
     const markers = new Map(drawn.laid.flatMap((laid) => (drawn.name(laid.node) === "::marker" ? [[drawn.parent(laid.node), laid] as const] : [])));
+    const openDrawings = new Map(drawn.laid.flatMap((laid) => (svgs[laid.node] === laid.node && !worded.has(laid.node) && isOpen(laid) ? [[laid.node, laid.box] as const] : [])));
     for (const laid of drawn.laid) {
       yield* pause;
       if (laid.text !== undefined) continue;
       const { node, box } = laid;
       const name = drawn.name(node);
+      const drawing = openDrawings.get(svgs[node] ?? -1);
+      if (isDrawnOutside(laid, isPicture(name, drawn.attribute(node, "type"))) || (drawing !== undefined && !isInside(box, [drawing], rounding))) return yield* displaced;
       if (frames.has(name)) {
         const inner = documents[drawn.inner(node) ?? documents.length]?.address;
         if (inner === undefined || !isSameOrigin(inner, address)) wanted.push({ node, box, reason: "frame" });
@@ -278,7 +281,7 @@ const readShown = (shown: Shown, index: number, around: Around) =>
     if (yield* holdsCopied(shown, isCopied, matching)) return yield* new NoPicture({ reason: "use" });
     const { names, isBehind } = frame === undefined ? yield* page.names : { names: [], isBehind: true };
     const found = yield* matchedIn(drawn, pieces, isRead, { isFrame: frame !== undefined, isWhole: isBehind }, around);
-    if (frame === undefined) for (const index of yield* namedIn({ drawn, pieces, svgs, names }, page, matching, placesIn(shown, around).slack)) found.add(index);
+    if (frame === undefined) for (const index of yield* namedIn({ drawn, pieces, svgs, names }, page, matching, placesIn(shown, around).slack, pause)) found.add(index);
     const matched = [...found].toSorted((one, other) => one - other).flatMap((at) => pieces[at] ?? []).filter(({ field, shown: text }) => field !== undefined || text.trim() !== "");
     for (const { laid } of matched) {
       yield* drawnInPlace(laid.node);
@@ -298,7 +301,8 @@ const readShown = (shown: Shown, index: number, around: Around) =>
     const holders = drawn.laid.filter(({ node }) => frames.has(drawn.name(node)));
     const elementsOf = (nodes: ReadonlyArray<number>) => [...new Set(nodes.flatMap((node) => elementsAt(drawn, node)))];
     yield* page.withoutPseudo(elementsOf(matched.map(({ laid }) => laid.node)), elementsOf([...covered, ...holders].map(({ node }) => node)));
-    yield* page.withinLines(matched.map((piece) => letteredIn(drawn, piece)));
+    const read = new Set([...matched.map(({ laid }) => laid.node), ...covered.map(({ node }) => node)]);
+    yield* page.withinLines(pieces.filter(({ laid }) => read.has(laid.node) && (drawn.name(laid.node) === "select" || matched.some((piece) => piece.laid === laid))).map((piece) => letteredIn(drawn, piece)));
     const { placesOf, ofElement, ofText } = placesIn(shown, around);
     const textNode = ({ laid: { node } }: Piece) => (drawn.name(node) === "::first-letter" ? (pieces[pieces.findIndex(({ laid }) => laid.node === node) + 1]?.laid.node ?? node) : node);
     const placeOf = yield* placesOf(matched.map(textNode));
