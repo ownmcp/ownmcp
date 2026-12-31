@@ -16231,10 +16231,18 @@
                       "exclusiveMinimum": 0
                     },
                     "projection": {
-                      "type": "string",
-                      "enum": [
-                        "applied",
-                        "kept"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "applied",
+                            "kept"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
                       ]
                     },
                     "kind": {
@@ -16247,9 +16255,17 @@
                       "type": "boolean"
                     },
                     "skipped": {
-                      "type": "string",
-                      "enum": [
-                        "ResultTooLarge"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "ResultTooLarge"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
                       ]
                     }
                   },
@@ -16289,10 +16305,18 @@
                       "exclusiveMinimum": 0
                     },
                     "projection": {
-                      "type": "string",
-                      "enum": [
-                        "applied",
-                        "kept"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "applied",
+                            "kept"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
                       ]
                     },
                     "kind": {
@@ -16347,10 +16371,18 @@
                       "exclusiveMinimum": 0
                     },
                     "projection": {
-                      "type": "string",
-                      "enum": [
-                        "applied",
-                        "kept"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "applied",
+                            "kept"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
                       ]
                     },
                     "kind": {
@@ -16410,9 +16442,17 @@
                       "type": "boolean"
                     },
                     "skipped": {
-                      "type": "string",
-                      "enum": [
-                        "ResultTooLarge"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "ResultTooLarge"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
                       ]
                     }
                   },
@@ -16564,6 +16604,10 @@
                     ]
                   },
                   {
+                    "type": "string",
+                    "description": "A name that a newer version of OwnMCP added"
+                  },
+                  {
                     "type": "object",
                     "properties": {
                       "through": {
@@ -16652,9 +16696,17 @@
                       "type": "boolean"
                     },
                     "skipped": {
-                      "type": "string",
-                      "enum": [
-                        "ResultTooLarge"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "ResultTooLarge"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
                       ]
                     }
                   },
