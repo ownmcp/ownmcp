@@ -10,7 +10,7 @@ import type { BridgeCase, Candidate, CaseStep } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import type { BridgeEvent, Change, Connection } from "../packages/bridge-sdk/connect.ts";
 import { type Bridge, ChatError, defineBridge } from "../packages/bridge-sdk/index.ts";
-import { MessageId, Position, RouteId } from "../packages/bridge-sdk/identity.ts";
+import { MessageId, PersonId, Position, RouteId } from "../packages/bridge-sdk/identity.ts";
 import { type DeleteRequest, type WriteOutcome, WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { ceilings } from "../packages/core/dispatcher.ts";
 import { fileProbes } from "./bridge-conformance-files.ts";
@@ -991,6 +991,25 @@ describe.concurrent("a peculiarity of one platform", () => {
     const bridgeCase = caseOf("Signal", "program-of-its-own");
     expect(await problemsWith(own, bridgeCase)).toEqual(['capabilities.json.runtime: expected "process", got "library"']);
     expect(await problemsWith({ ...own, bridge: { ...chatBridge, capabilities: { ...capabilities, runtime: "process" } } }, bridgeCase)).toEqual([]);
+  });
+
+  test("is an edit and a deletion that name the author of the message", async () => {
+    const named = changing((change) => (change._tag === "MessageEdited" || change._tag === "MessageDeleted" ? { ...change, authorId: PersonId.make("person-2") } : change));
+    expect(await Promise.all(["message-edited", "message-deleted"].map((id) => problemsWith(named, generalOf("Signal", id))))).toEqual([[], []]);
+  });
+
+  test("is the author of a message that shows no text, which a case can leave out and a bridge too", async () => {
+    const unnamed = changing((change) => {
+      if (change._tag !== "MessageCreated" || change.message.contentState === "normal") return change;
+      const { authorId: _, ...message } = change.message;
+      return { ...change, message };
+    });
+    expect(await problemsWith(unnamed, caseOf("WhatsApp", "hidden-content-keeps-its-thread"))).toEqual([]);
+    const sent = { chat: "chat-1", id: "message-1", at: "2026-12-29T10:00:00.000Z", from: "person-2", mine: false, hides: "key" } as const;
+    const message = { id: "message-1", thread: "chat-1", timestamp: sent.at, contentState: "withheld" };
+    const naming = (named: object) => invented([{ service: { _tag: "MessageSent", message: sent } }, { change: { _tag: "MessageCreated", message: { ...message, ...named } }, source: "live" }, { engine: { _tag: "FetchMessage", chat: "chat-1", message: "message-1" } }, { answer: message }], { changeKinds: ["MessageCreated"] });
+    expect(await problemsWith(defaultCandidate, naming({}))).toEqual([]);
+    expect(await problemsWith(defaultCandidate, naming({ authorId: "person-3" }))).toEqual(['step 2: arrived.change.message.authorId: expected "person-3", got "person-2"']);
   });
 
   test("is a gap, which may name more kinds than the case and not fewer", async () => {

@@ -47,6 +47,9 @@ describe("Message", () => {
     ["one that expires", { ...shown, contentState: "expiring", expiresAt: "2026-12-02T10:00:00.000Z" }],
     ["one that can be opened once", { ...shown, contentState: "view_once" }],
     ["one that the bridge cannot show", { ...shown, contentState: "withheld" }],
+    ["one that expires and names its author", { ...shown, authorId: "person-2", contentState: "expiring" }],
+    ["one that can be opened once and names its author", { ...shown, authorId: "person-2", contentState: "view_once" }],
+    ["one that the bridge cannot show and names its author", { ...shown, authorId: "person-2", contentState: "withheld" }],
   ])("comes back unchanged from JSON: %s", (_, message) => {
     expect(Schema.encodeSync(Message)(Schema.decodeUnknownSync(Message)(message, { onExcessProperty: "error" }))).toEqual(message as typeof Message.Encoded);
   });
