@@ -7,9 +7,15 @@ on:
   schedule:
     - cron: "17 11 * * *"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      production:
+        description: Builds the packages for users. They trust the real roots in place of the test roots.
+        required: true
+        type: boolean
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && github.event_name == 'push' && 'main' || github.run_attempt == 1 && github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  group: ${{ inputs.production && 'production' || github.workflow }}-${{ github.run_attempt == 1 && github.event_name == 'push' && 'main' || github.run_attempt == 1 && github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 permissions:
@@ -234,8 +240,10 @@ jobs:
           bun run tauri icon src-tauri/icons/macos/app-icon.png --output "$RUNNER_TEMP/macos-icons"
           cp "$RUNNER_TEMP/macos-icons/icon.icns" src-tauri/icons/macos/icon.icns
       - name: Sign the registry that the test packages trust
+        if: ${{ !inputs.production }}
         run: bun scripts/release/test-registry.ts "$RUNNER_TEMP/registry"
       - name: Bundle the negative package without the addon
+        if: ${{ !inputs.production }}
         working-directory: apps/desktop
         run: |
           read -ra bundles <<< "$BUNDLES"
@@ -244,11 +252,9 @@ jobs:
           key=()
           if [ "$RUNNER_OS" = macOS ]; then
             sign=()
-            if [[ " ${features[*]} " == *" fixture-root "* ]]; then
-              file=$(mktemp -d "$RUNNER_TEMP/updater.XXXXXX")/throwaway.key
-              bun run tauri signer generate --ci -p '' -w "$file"
-              key=(env "TAURI_SIGNING_PRIVATE_KEY=$file")
-            fi
+            file=$(mktemp -d "$RUNNER_TEMP/updater.XXXXXX")/throwaway.key
+            bun run tauri signer generate --ci -p '' -w "$file"
+            key=(env "TAURI_SIGNING_PRIVATE_KEY=$file")
           fi
           "${key[@]}" ${IN_IMAGE:+"$IN_IMAGE"} bun run tauri build --ci "${sign[@]}" --config src-tauri/tauri.release.json --bundles "${bundles[@]}" "${features[@]}" -- --locked
           mkdir -p "$RUNNER_TEMP/negative"
@@ -257,7 +263,7 @@ jobs:
           done
           rm -rf target/release/bundle
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.os != 'macOS'
+        if: runner.os != 'macOS' && !inputs.production
         with:
           name: negative-${{ runner.os }}
           path: ${{ runner.temp }}/negative
@@ -265,18 +271,19 @@ jobs:
           retention-days: 7
       - name: Bundle the shell, the engine and the addon
         working-directory: apps/desktop
+        env:
+          PRODUCTION: ${{ inputs.production }}
         run: |
           read -ra bundles <<< "$BUNDLES"
-          features=(--features fixture-root)
+          features=()
+          if [ "$PRODUCTION" != true ]; then features=(--features fixture-root); fi
           sign=(--no-sign)
           key=()
           if [ "$RUNNER_OS" = macOS ]; then
             sign=()
-            if [[ " ${features[*]} " == *" fixture-root "* ]]; then
-              file=$(mktemp -d "$RUNNER_TEMP/updater.XXXXXX")/throwaway.key
-              bun run tauri signer generate --ci -p '' -w "$file"
-              key=(env "TAURI_SIGNING_PRIVATE_KEY=$file")
-            fi
+            file=$(mktemp -d "$RUNNER_TEMP/updater.XXXXXX")/throwaway.key
+            bun run tauri signer generate --ci -p '' -w "$file"
+            key=(env "TAURI_SIGNING_PRIVATE_KEY=$file")
           fi
           "${key[@]}" ${IN_IMAGE:+"$IN_IMAGE"} bun run tauri build --ci "${sign[@]}" --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/native.json" --bundles "${bundles[@]}" "${features[@]}" -- --locked
       - name: Record the makensis that built both setups and refuse a fallback toolchain
@@ -323,12 +330,15 @@ jobs:
             done < <(grep -viE "$known" <<< "$imports" | grep . || true)
           done <<< "$setup"$'\n'"$files"
           exit "$foreign"
-      - name: Check the ad hoc signature and resource seal of both DMGs
+      - name: Check the ad hoc signature and resource seal of each DMG
         if: runner.os == 'macOS'
-        run: bun scripts/release/seal.ts apps/desktop/target/release/bundle/dmg/*.dmg "$RUNNER_TEMP"/negative/dmg/*.dmg
+        run: |
+          shopt -s nullglob
+          bun scripts/release/seal.ts apps/desktop/target/release/bundle/dmg/*.dmg "$RUNNER_TEMP"/negative/dmg/*.dmg
       - name: Check that only the positive package holds the addon, once, at its member path
         run: |
           listing() {
+            [ -d "$1" ] || return 0
             case "$RUNNER_OS" in
               macOS)
                 mount=$(mktemp -d)
@@ -388,6 +398,7 @@ jobs:
           name: positive-${{ runner.os }}
           path: |
             apps/desktop/target/release/bundle/dmg/*.dmg
+            ${{ inputs.production && 'apps/desktop/target/release/bundle/macos/*.app.tar.gz' || '' }}
             apps/desktop/target/release/bundle/nsis/*-setup.exe
             apps/desktop/target/release/bundle/deb/*.deb
           if-no-files-found: error
@@ -420,6 +431,7 @@ jobs:
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle
       - name: Install, update and withdraw a recipe in the installed app
+        if: ${{ !inputs.production }}
         timeout-minutes: 10
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun apps/engine/test/installed-registry.ts apps/desktop/target/release/bundle "$RUNNER_TEMP/registry"
       - name: Quit the app from the menu bar, then move it to the Trash in Finder
@@ -430,9 +442,11 @@ jobs:
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:command apps/desktop/target/release/bundle
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !inputs.production }}
         with:
           node-version: 24
       - name: Read the installed engine's store and the closed fixtures with Signal 4.1.0 and multiple-ciphers 13.2.0
+        if: ${{ !inputs.production }}
         run: |
           controls="$RUNNER_TEMP/controls"
           mkdir -p "$controls"
@@ -443,12 +457,12 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund @signalapp/sqlcipher@4.1.0 better-sqlite3-multiple-ciphers@13.2.0
           node cross-open-controls.mjs "$RUNNER_TEMP/cross-open/ours.db" signal.db sqlcipher4.db sqlite3mc.db
       - name: Download the released Claude Code and Codex
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: ${{ !inputs.production && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: |
           npm install --global --prefix "$RUNNER_TEMP/assistants" --ignore-scripts --no-audit --no-fund @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0
           node "$(npm root --global --prefix "$RUNNER_TEMP/assistants")/@anthropic-ai/claude-code/install.cjs"
       - name: Connect the released Claude Code and Codex to the installed package
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: ${{ !inputs.production && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         timeout-minutes: 10
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun apps/engine/test/installed-assistants.ts apps/desktop/target/release/bundle "$RUNNER_TEMP/assistants"
       - name: Remove the positive package before the checks of the negative one
@@ -461,11 +475,11 @@ jobs:
             exit 1
           fi
       - name: Install the negative package and check that the store refuses typed
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !inputs.production
         timeout-minutes: 10
         run: bun apps/engine/test/installed-store.ts negative "$RUNNER_TEMP/negative"
       - name: Install the negative package again and check that the Unicode service refuses typed
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !inputs.production
         timeout-minutes: 10
         run: bun apps/engine/test/installed-unicode.ts negative "$RUNNER_TEMP/negative" packages/icu/test
 
@@ -496,6 +510,7 @@ jobs:
   negative_windows:
     name: negative windows-latest
     needs: package_windows
+    if: ${{ !inputs.production }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps: &negative
@@ -526,6 +541,7 @@ jobs:
   negative_linux:
     name: negative ubuntu-latest
     needs: package_linux
+    if: ${{ !inputs.production }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps: *negative
@@ -533,7 +549,7 @@ jobs:
   drill:
     name: update drill macos-latest
     needs: inputs
-    if: ${{ !cancelled() && needs.inputs.outputs.macos != 'false' && (github.event_name != 'pull_request' || needs.inputs.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
+    if: ${{ !inputs.production && !cancelled() && needs.inputs.outputs.macos != 'false' && (github.event_name != 'pull_request' || needs.inputs.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: macos-latest
     timeout-minutes: 75
     env:

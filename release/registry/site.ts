@@ -7,8 +7,8 @@ export const line = "1";
 export const targetName = "recipes.json";
 export const sizeLimit = 4_000_000;
 export const freshnessDays = 14;
-const metadataLimit = 1_000_000;
-const notFound = { name: "404.html", text: "Not found\n" } as const;
+export const metadataLimit = 1_000_000;
+export const notFound = { name: "404.html", text: "Not found\n" } as const;
 
 type Meta = Readonly<Record<string, { readonly version: number; readonly hashes?: { readonly sha256: string } } | undefined>>;
 export type Metadata = {
@@ -27,9 +27,9 @@ export type Document = { readonly text: string; readonly signed: Metadata["signe
 export type Root = Document & { readonly name: string };
 export type Served = { readonly timestamp: Document; readonly snapshot: Document; readonly targets: Document };
 
-const documentOf = (text: string): Document => ({ text, signed: (JSON.parse(text) as Metadata).signed });
+export const documentOf = (text: string): Document => ({ text, signed: (JSON.parse(text) as Metadata).signed });
 
-const versionIn = ({ signed }: Document, name: string) => {
+export const versionIn = ({ signed }: Document, name: string) => {
   const version = signed.meta?.[name]?.version;
   if (!Number.isSafeInteger(version)) throw new Error(`The metadata names no version of ${name}.`);
   return version;
@@ -60,9 +60,9 @@ const servedBy = async (read: Reader): Promise<Served | undefined> => {
 };
 
 export const fileReader =
-  (tree: string): Reader =>
+  (tree: string, folder: string = line): Reader =>
   (name) =>
-    readFile(path.join(tree, line, name)).then(
+    readFile(path.join(tree, folder, name)).then(
       (bytes) => new Uint8Array(bytes),
       (error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return undefined;
@@ -73,13 +73,13 @@ export const fileReader =
 export class Unreachable extends Error {}
 
 export const webReader =
-  (address: string): Reader =>
+  (address: string, redirect: "error" | "follow" = "error"): Reader =>
   async (name, limit) => {
     const url = new URL(name, address);
     const unanswered = (error: unknown) => {
       throw new Unreachable(`${url} gives no whole answer: ${String(error)}`);
     };
-    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) }).catch(unanswered);
+    const response = await fetch(url, { redirect, signal: AbortSignal.timeout(30_000) }).catch(unanswered);
     if (response.status === 404) return undefined;
     if (!response.ok) throw new Unreachable(`${url} answers ${response.status}.`);
     const bytes = new Uint8Array(await response.arrayBuffer().catch(unanswered));
@@ -93,15 +93,17 @@ export const ed25519Of = (hex: string) => createPublicKey({ key: { kty: "OKP", c
 
 export type OnlineRole = "targets" | "snapshot" | "timestamp";
 
-const isSigned = ({ text }: Document, role: OnlineRole, { signed: { keys, roles } }: Document) => {
+export const isSignedBy = ({ text }: Document, keyids: readonly string[], keys: Metadata["signed"]["keys"]) => {
   const { signed, signatures } = JSON.parse(text) as Metadata;
   const [signature] = signatures;
   if (signature === undefined) return false;
   const { keyid, sig } = signature;
-  const key = roles?.[role]?.keyids.includes(keyid) === true ? keys?.[keyid]?.keyval.public : undefined;
+  const key = keyids.includes(keyid) ? keys?.[keyid]?.keyval.public : undefined;
   if (key === undefined || text !== `${JSON.stringify({ signed, signatures: [{ keyid, sig }] }, null, 2)}\n`) return false;
   return verify(null, Buffer.from(canonical(signed as unknown as Json)), ed25519Of(key), Buffer.from(sig, "hex"));
 };
+
+const isSigned = (document: Document, role: OnlineRole, { signed: { keys, roles } }: Document) => isSignedBy(document, roles?.[role]?.keyids ?? [], keys);
 
 const isLinked = ({ timestamp, snapshot, targets }: Served, root: Document) =>
   timestamp.signed.meta?.["snapshot.json"]?.hashes?.sha256 === sha256(snapshot.text) &&
