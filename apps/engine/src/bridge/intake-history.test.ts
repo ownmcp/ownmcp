@@ -157,18 +157,20 @@ describe("the text of a page", () => {
     expect({ direct, later, unasked }).toEqual({ direct: [['one@garden "Second" ada+'], [proven]], later: [['one@garden "Second" ada+'], [proven]], unasked: ['one@garden "First" ada+'] });
   });
 
-  for (const [name, chatId, ranges] of [
-    ["", "garden", [proven]],
-    [" under the other id of the chat", "yard", []],
+  for (const [name, chatId, joins, ranges] of [
+    ["", "garden", "never", [proven]],
+    [" under the other id of the chat", "yard", "behind it", []],
+    [" under the known second id of the chat", "yard", "first", [proven, "yard 09:00-11:00:00.001"]],
   ] as const)
     test(`does not replace an edit${name} that came after the question, also when the clock goes back`, async () => {
       const outcome = await inOneLife((life) =>
         Effect.gen(function* () {
+          if (joins === "first") yield* life.takes(joined("thread", "garden", "yard"));
           yield* life.live(said("one", "First", { chat: chatId }));
           yield* life.asks("q1");
           yield* TestClock.setTime(millis(now) - 3_600_000);
           yield* life.live(edited("one", "Changed", { chat: chatId }));
-          if (chatId === "yard") yield* life.takes(joined("thread", "garden", "yard"));
+          if (joins === "behind it") yield* life.takes(joined("thread", "garden", "yard"));
           const shown = yield* life.answers("q1", page([text("one", "First")], morning));
           return { held: yield* life.held, ranges: yield* claimed(life), shown };
         }),
