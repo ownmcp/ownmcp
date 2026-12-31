@@ -266,13 +266,13 @@
       "steps": [
         { "service": { "_tag": "ChatEmptied", "chat": "12025550102@s.whatsapp.net", "at": "2026-12-01T12:00:00.000Z", "upTo": "2026-12-01T10:00:00.000Z", "keepsStarred": true } },
         { "change": { "_tag": "ThreadCleared", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T12:00:00.000Z", "lastMessageAt": "2026-12-01T10:00:00.000Z", "keepsStarred": true }, "source": "live" },
-        { "service": { "_tag": "ChatEmptied", "chat": "12025550103@s.whatsapp.net" } },
-        { "change": { "_tag": "ThreadCleared", "thread": "12025550103@s.whatsapp.net" }, "source": "live" }
+        { "service": { "_tag": "ChatEmptied", "chat": "12025550103@s.whatsapp.net", "at": "2026-12-01T12:05:00.000Z" } },
+        { "change": { "_tag": "ThreadCleared", "thread": "12025550103@s.whatsapp.net", "timestamp": "2026-12-01T12:05:00.000Z" }, "source": "live" }
       ]
     },
     {
       "id": "chat-deleted",
-      "rule": "Both hold for the messages up to `lastMessageAt`, or for all that arrived before if it is missing.",
+      "rule": "Both hold for the messages up to `lastMessageAt`, or up to `timestamp` if it is missing.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",
       "changeKinds": ["MessageCreated", "ThreadDeleted"],
