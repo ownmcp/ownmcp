@@ -20,6 +20,8 @@ The author of a pull request with a `feat` or `fix` title, or a breaking one (`t
 
 `<type>` is the type of the title: `feat`, `fix` or `breaking`. The fragment holds one line of at most 90 characters that says what changes for a user, and ends in a newline. The file name carries the number of the pull request that adds it. The text names no pull request, because the release pull request adds the link. A fragment stays in `changelog.d/` until its release.
 
+Run the check before you open the pull request with `bun scripts/changelog.ts local origin/main HEAD "<title>" <PR number>`. For a train, add the numbers of its pull requests.
+
 The pull request `chore(release): Release vX.Y.Z` from the branch `release/next` holds the next release. GitHub Actions updates it after each merge with a new fragment and overwrites every other commit on its branch.
 
 The `changelog` check of that pull request is red until a maintainer clears the release: run `bun scripts/changelog.ts clearance desktop` on `release/next` and merge the output to `main` as `release/cleared.json`. A new fragment changes the release, so it needs a new clearance.
