@@ -3487,7 +3487,31 @@
                     "result": {
                       "type": "string",
                       "enum": [
-                        "erased",
+                        "erased"
+                      ]
+                    },
+                    "emptied": {
+                      "type": "string"
+                    },
+                    "folder": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "result"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
                         "retained"
                       ]
                     },
@@ -3787,7 +3811,31 @@
                     "result": {
                       "type": "string",
                       "enum": [
-                        "erased",
+                        "erased"
+                      ]
+                    },
+                    "emptied": {
+                      "type": "string"
+                    },
+                    "folder": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "result"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
                         "retained"
                       ]
                     },
@@ -11566,6 +11614,10 @@
                                     "interface",
                                     "command"
                                   ]
+                                },
+                                {
+                                  "type": "string",
+                                  "description": "A name that a newer version of OwnMCP added"
                                 },
                                 {
                                   "type": "null"

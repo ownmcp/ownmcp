@@ -1577,7 +1577,86 @@ describe("the folder of an account that is deleted with its files", () => {
     expect(observed).toEqual({ removed: 1, left: [] });
   });
 
-  test("goes after its disk came back with another device number", async () => {
+  const personsAlone = () => {
+    const root = scratch();
+    mkdirSync(accountFolder(root), { recursive: true });
+    writeFileSync(path.join(accountFolder(root), "mine.txt"), "mine");
+    return { root, media: realpathSync(mirrorLayout(root).media) };
+  };
+
+  const otherDisk = (media: string, differs: Partial<Record<"dev" | "ino" | "birthtimeNs", bigint>>) => {
+    const { dev, ino, birthtimeNs } = nodeHost.lstat(media);
+    const known = { dev, ino, birthtimeNs };
+    let isAway = false;
+    const lstat: typeof nodeHost.lstat = (file) => Object.assign(nodeHost.lstat(file), isAway && file === media ? { ...known, ...differs } : {});
+    return {
+      host: { lstat },
+      comes: () => {
+        renameSync(media, `${media}-away`);
+        mkdirSync(media);
+        isAway = true;
+      },
+      goes: () => {
+        rmSync(media, { recursive: true });
+        renameSync(`${media}-away`, media);
+        isAway = false;
+      },
+    };
+  };
+
+  describe.each([
+    ["device number", { dev: 1n }],
+    ["number of its root", { ino: 1n }],
+    ["birth of its root", { birthtimeNs: 1n }],
+  ] as const)("without a record, while another disk with another %s is in the place of its disk", (_, differs) => {
+    test.each([
+      ["and has no folder of the account", false],
+      ["and a new file made the folder there", true],
+    ])("%s, is held, and goes once its disk is back", async (_way, hasNew) => {
+      const { root, media } = personsAlone();
+      const disk = otherDisk(media, differs);
+      const observed = await using(
+        root,
+        ({ files, fence }) =>
+          Effect.gen(function* () {
+            disk.comes();
+            if (hasNew) yield* files.finished(wanted(serving(photo).open));
+            const error = yield* Effect.flip(files.erase("a"));
+            const records = (yield* fence.files).length;
+            const kept = readdirSync(path.join(`${media}-away`, "a"));
+            disk.goes();
+            return { error, records, kept, removed: yield* files.erase("a") };
+          }),
+        { host: disk.host },
+      );
+      expect(observed).toMatchObject({ error: { _tag: "FilesHeld" }, records: hasNew ? 1 : 0, kept: ["mine.txt"], removed: 1 });
+    });
+  });
+
+  test.each([1, 2, 3, 4])("is held when its disk goes after look %i at the folder for all files", async (last) => {
+    const { root, media } = personsAlone();
+    let looks: number | undefined;
+    const lstat: typeof nodeHost.lstat = (file) => {
+      const stats = nodeHost.lstat(file);
+      if (looks !== undefined && file === media && ++looks === last) {
+        renameSync(media, `${media}-away`);
+        mkdirSync(media);
+      }
+      return stats;
+    };
+    const observed = await using(
+      root,
+      ({ files }) =>
+        Effect.gen(function* () {
+          looks = 0;
+          return { error: yield* Effect.flip(files.erase("a")), kept: readdirSync(path.join(`${media}-away`, "a")) };
+        }),
+      { host: { lstat } },
+    );
+    expect(observed).toMatchObject({ error: { _tag: "FilesHeld" }, kept: ["mine.txt"] });
+  });
+
+  test.skipIf(process.platform === "win32")("goes after its disk came back with another device number", async () => {
     const { root, folder } = await filled();
     let shift = 0n;
     const lstat: typeof nodeHost.lstat = (file) => {

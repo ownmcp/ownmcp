@@ -25,7 +25,12 @@ export const AccountDeletion: Schema.Struct<{
     readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
     readonly classes: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
         readonly name: Schema.String;
-        readonly result: Schema.Literals<readonly ["erased", "retained"]>;
+        readonly result: Schema.Literal<"erased">;
+        readonly emptied: Schema.optionalKey<Schema.String>;
+        readonly folder: Schema.optionalKey<Schema.String>;
+    }>, Schema.Struct<{
+        readonly name: Schema.String;
+        readonly result: Schema.Literal<"retained">;
         readonly folder: Schema.optionalKey<Schema.String>;
         readonly files: Schema.optionalKey<Schema.Int>;
         readonly others: Schema.optionalKey<Schema.Literals<readonly ["none", "some", "unknown"]>>;
@@ -84,7 +89,12 @@ export type AccountFilesRequest = typeof AccountFilesRequest.Type;
 // @public (undocumented)
 export const ClassResult: Schema.Union<readonly [Schema.Struct<{
     readonly name: Schema.String;
-    readonly result: Schema.Literals<readonly ["erased", "retained"]>;
+    readonly result: Schema.Literal<"erased">;
+    readonly emptied: Schema.optionalKey<Schema.String>;
+    readonly folder: Schema.optionalKey<Schema.String>;
+}>, Schema.Struct<{
+    readonly name: Schema.String;
+    readonly result: Schema.Literal<"retained">;
     readonly folder: Schema.optionalKey<Schema.String>;
     readonly files: Schema.optionalKey<Schema.Int>;
     readonly others: Schema.optionalKey<Schema.Literals<readonly ["none", "some", "unknown"]>>;
@@ -109,7 +119,12 @@ export const DataDeletion: Schema.Struct<{
     readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
     readonly classes: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
         readonly name: Schema.String;
-        readonly result: Schema.Literals<readonly ["erased", "retained"]>;
+        readonly result: Schema.Literal<"erased">;
+        readonly emptied: Schema.optionalKey<Schema.String>;
+        readonly folder: Schema.optionalKey<Schema.String>;
+    }>, Schema.Struct<{
+        readonly name: Schema.String;
+        readonly result: Schema.Literal<"retained">;
         readonly folder: Schema.optionalKey<Schema.String>;
         readonly files: Schema.optionalKey<Schema.Int>;
         readonly others: Schema.optionalKey<Schema.Literals<readonly ["none", "some", "unknown"]>>;
