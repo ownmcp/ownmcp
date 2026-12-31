@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import type { Change } from "@ownmcp.dev/bridge-sdk/connect";
+import { OccurrenceId } from "@ownmcp.dev/bridge-sdk/identity";
 import type { Message } from "@ownmcp.dev/bridge-sdk/message";
 import { mirrorScope } from "@ownmcp.dev/core/mirror-pages";
 import { entities } from "@ownmcp.dev/mirror/changelog";
 import { makeIntakeStore, messageEntity, messageScope } from "@ownmcp.dev/mirror/intake";
 import { DateTime, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { carrier } from "../../../../packages/mirror/test/support.ts";
 import { caseNamed } from "../../test/bridge/case-events.ts";
 import { account as invented, at, chat, concealed, created, deleted, edited, emptied, hidden, said, text } from "../../test/bridge/changes.ts";
@@ -145,7 +148,7 @@ describe("what a person deleted", () => {
         return { refusal, between: between.length, held: yield* starts((life) => life.held) };
       }),
     );
-    expect(outcome).toEqual({ refusal: "store", between: 701, held: ['later@garden "Later"'] });
+    expect(outcome).toEqual({ refusal: "store", between: 1_076, held: ['later@garden "Later"'] });
   });
 
   const shownIn = ({ mirror, read }: Pick<Life, "mirror" | "read">) =>
@@ -196,6 +199,51 @@ describe("what a person deleted", () => {
         }),
       );
       expect(outcome).toEqual({ parts, edits: count, all: count + 20 });
+    });
+
+  const numbered = (changes: ReadonlyArray<Change>) => changes.map((change, index) => (index % 2 === 0 ? { ...change, occurrence: OccurrenceId.make(`o${index}`) } : change));
+
+  for (const [kind, checkpoint] of [
+    ["goes on from the last one", step("1", "2")],
+    ["starts a new epoch", step(null, "2", { epoch: "second" })],
+  ] as const)
+    test(`a batch that ${kind} and comes again after a stop behind any of its parts is saved once`, async () => {
+      const news = batch(
+        numbered([
+          ...many(200, { from: 1_000 }),
+          ...many(3).map((_, index) => edited(`n${index}`, `Edit ${index}`)),
+          emptied("ThreadDeleted", "yard", { last: "10:00" }),
+          ...many(150, { from: 2_000, chat: "hall" }),
+          deleted("n9"),
+        ]),
+        { checkpoint },
+      );
+      const savedWith = (stopsAt: number) =>
+        onStore((starts) =>
+          Effect.gen(function* () {
+            yield* starts((life) => life.takes(batch([...many(10), ...many(180, { from: 500, chat: "yard" })], { checkpoint: step(null, "1") })));
+            let parts = 1;
+            const seen: Array<ReadonlyArray<string>> = [];
+            const stops = Effect.suspend(() => ((parts += 1) > stopsAt ? Effect.die(new Error("the store closed")) : Effect.void));
+            const refusal = yield* starts((life) => Effect.tap(refusalOf(life.takes(news)), () => Effect.map(life.checkpoints, (saved) => seen.push(saved))), { betweenParts: stops });
+            const again = yield* starts((life) =>
+              Effect.gen(function* () {
+                yield* TestClock.adjust(1_000);
+                yield* life.takes(news);
+                yield* life.takes(news);
+                return { held: yield* life.held, lost: yield* life.lost, checkpoints: yield* life.checkpoints, occurrences: yield* life.occurrences, sequence: yield* life.sequence };
+              }),
+            );
+            return { parts, refusal, seen: seen.flat(), again };
+          }),
+        );
+      const whole = await savedWith(Number.POSITIVE_INFINITY);
+      expect(whole.refusal).toBeUndefined();
+      expect(whole.parts).toBeGreaterThan(4);
+      expect(whole.again.held.length).toBe(9 + 200 + 150);
+      expect(whole.again.lost.length).toBe(checkpoint.epoch === "second" ? 1 : 0);
+      const stopped = await Promise.all(Array.from({ length: whole.parts - 1 }, (_, index) => savedWith(index + 1)));
+      expect(stopped.map(({ refusal, seen, again }) => ({ refusal, seen, again }))).toEqual(stopped.map(() => ({ refusal: "store", seen: ["all first 1"], again: whole.again })));
     });
 
   const watching = () => {
@@ -369,7 +417,7 @@ describe("what a person deleted", () => {
         return { refusal, between: between.length, held: yield* starts((life) => life.held) };
       }),
     );
-    expect(outcome).toEqual({ refusal: "store", between: 702, held: ['later@yard "Later"', "thread yard: Yard"] });
+    expect(outcome).toEqual({ refusal: "store", between: 1_077, held: ['later@yard "Later"', "thread yard: Yard"] });
   });
 
   test("the alias of an emptied chat hides the messages of the other one when it fills its first part alone, and the next start takes them", async () => {
@@ -460,7 +508,7 @@ describe("what a person deleted", () => {
         yield* starts(
           (life) => {
             look = Effect.orDie(Effect.asVoid(Effect.tap(Effect.all([Effect.map(life.held, (held) => held.filter((line) => line.startsWith("secret@"))), life.columns("Violet harbour")]), (found) => Effect.sync(() => seen.push(found)))));
-            return Effect.andThen(life.live(said("secret", "Violet harbour")), Effect.andThen(life.live(...many(499), concealed("secret", "expiring"), ...many(200, { from: 500 })), look));
+            return Effect.andThen(life.live(said("secret", "Violet harbour")), Effect.andThen(life.live(...many(124), concealed("secret", "expiring"), ...many(75, { from: 500 })), look));
           },
           { betweenParts: Effect.suspend(() => look) },
         );
