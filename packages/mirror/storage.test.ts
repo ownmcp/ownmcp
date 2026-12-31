@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { linkSync, lstatSync, mkdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
 import { keyFor } from "./credential.ts";
@@ -12,15 +10,7 @@ import { installedRoots } from "./storage-doctor.ts";
 import { open } from "./store.ts";
 import { handlesAt, makeLog, openFence, runLifetime, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { installed, migrationCopyOf, pageReader, refs, rootsOf, selectedIn, treeHashes } from "./test/storage-support.ts";
-
-const scratch = async <A>(use: (directory: string) => Promise<A>) => {
-  const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-storage-test-"));
-  try {
-    return await use(directory);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-};
+import { scratch } from "./test/support.ts";
 
 const extra = process.env["OWNMCP_TEST_DESTINATIONS"]?.split(",").filter((entry) => entry.length > 0) ?? [];
 

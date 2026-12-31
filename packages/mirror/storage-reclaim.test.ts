@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { Deferred, Effect, Fiber } from "effect";
 import { keyFor } from "./credential.ts";
@@ -14,15 +12,7 @@ import { type Lease, makeReclaimer, ownerAdmits, type ReclaimOptions } from "./s
 import { open as openStore } from "./store.ts";
 import { handlesAt, makeLog, observation, openFence, type Provided, runLifetime, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { installed, migrationCopyOf, mirrorRootOf, refs, secret, selectedIn, treeHashes } from "./test/storage-support.ts";
-
-const scratch = async <A>(use: (directory: string) => Promise<A>) => {
-  const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-reclaim-test-"));
-  try {
-    return await use(directory);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-};
+import { scratch } from "./test/support.ts";
 
 const open = [refs[0], refs[2]] as const;
 
