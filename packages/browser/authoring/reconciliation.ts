@@ -1,10 +1,12 @@
 import type { CaptureCause, CaptureDisposition, CaptureHoldings } from "@ownmcp.dev/contracts/authoring";
 import type { Journal, SessionOwner } from "@ownmcp.dev/core/journal";
 import { Effect, Result } from "effect";
+import type { Receipt } from "./recorder.ts";
 import { type Ending, endingOf } from "./runner.ts";
 
 export interface StoredCapture extends Partial<Pick<CaptureHoldings, "hops" | "sockets">> {
   readonly ended: boolean;
+  readonly closed?: Receipt["closed"];
 }
 
 export interface StoredCaptures {
@@ -12,7 +14,7 @@ export interface StoredCaptures {
   readonly settled: (owner: SessionOwner, capture: string, ending: Ending) => Effect.Effect<StoredCapture | undefined, { readonly cause: CaptureCause }>;
 }
 
-export interface Reconciled extends Omit<StoredCapture, "ended"> {
+export interface Reconciled extends Omit<StoredCapture, "ended" | "closed"> {
   readonly id: string;
   readonly disposition: CaptureDisposition;
 }
@@ -28,8 +30,8 @@ export const reconcile = (journal: Pick<Journal, "pendingCaptures" | "captureEnd
         reconciled.push({ id, disposition: "pending" });
         continue;
       }
-      const { ended = false, ...counts } = found.success ?? {};
-      const disposition = ended ? "complete" : "lost";
+      const { ended = false, closed, ...counts } = found.success ?? {};
+      const disposition = ended && closed !== "lost" ? "complete" : "lost";
       yield* journal.captureEnded(owner, receipt.id, disposition);
       reconciled.push({ id, disposition, ...counts });
     }

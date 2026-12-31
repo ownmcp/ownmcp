@@ -106,6 +106,7 @@ export interface CaptureSummary {
 
 export interface SettledCapture {
   readonly ended: boolean;
+  readonly closed?: RecordedObserved["closed"];
   readonly hops?: number;
   readonly sockets?: RecordedObserved["sockets"];
 }
@@ -481,7 +482,7 @@ export const makeCaptures = (options: CaptureOptions) =>
           const observed = Option.getOrUndefined(storedObserved(entries.find(({ kind }) => kind === "observed")?.detail));
           return {
             ended: ended !== null,
-            ...(observed === undefined ? {} : { sockets: observed.sockets }),
+            ...(observed === undefined ? {} : { closed: observed.closed, sockets: observed.sockets }),
             ...(observed === undefined || ended === null || uncounted > 0 ? {} : { hops: entries.filter(({ kind }) => kind === "request").length }),
           };
         }),
