@@ -424,6 +424,49 @@ describe("a checkpoint of a bridge", () => {
     expect(outcome).toEqual([["everywhere message", "everywhere message second 1-?"], ["events second 2"]]);
   });
 
+  test.each([
+    ["in the same millisecond", 0],
+    ["an hour apart", 3_600_000],
+  ])("two scopes that stood at the same place and count anew %s leave a gap each, and a reader behind the first one meets the second", async (_, pause) => {
+    const outcome = await inOneLife((life) =>
+      Effect.gen(function* () {
+        const places = ["chats", "people"] as const;
+        yield* life.takes(...places.map((scope) => batch([], { checkpoint: step(null, "1", { scope }) })));
+        const seen: Array<number> = [];
+        for (const scope of places) {
+          yield* TestClock.adjust(pause);
+          const after = (yield* life.sequence) ?? 0;
+          yield* life.takes(batch([], { checkpoint: step(null, "1", { scope, epoch: "second" }) }));
+          seen.push((yield* newsAfter(life.read, { after, limit: 50 })).items.filter(({ _tag }) => _tag === "gap").length);
+        }
+        return { seen, lost: yield* life.lost, checkpoints: yield* life.checkpoints };
+      }),
+    );
+    const lost = `${everything} second 1-?`;
+    expect(outcome).toEqual({ seen: [1, 1], lost: [lost, lost], checkpoints: ["chats second 1", "people second 1"] });
+  });
+
+  test("a new count in parts ends what was proven as complete with its first part", async () => {
+    const outcome = await onStore((starts) =>
+      Effect.gen(function* () {
+        yield* starts((life) =>
+          Effect.gen(function* () {
+            yield* life.takes(batch([], { checkpoint: step(null, "5") }));
+            yield* life.asks("q1");
+            yield* life.answers("q1", page([text("one", "First", { sent: "10:10" })], { since: "10:00", until: "10:59" }));
+          }),
+        );
+        const stopped = yield* starts((life) => Effect.gen(function* () {
+          const before = (yield* life.ranges).length;
+          const refusal = yield* refusalOf(life.takes(batch(many(1_200), { checkpoint: renumbered("1") })));
+          return { before, refusal, after: yield* life.ranges };
+        }), closes);
+        return stopped;
+      }),
+    );
+    expect(outcome).toEqual({ before: 1, refusal: "store", after: [] });
+  });
+
   test("a new count without a word of the bridge is a gap, beside the one of a broken row", async () => {
     const outcome = await inOneLife((life) =>
       Effect.andThen(
@@ -431,7 +474,7 @@ describe("a checkpoint of a bridge", () => {
         Effect.all([life.held, life.lost]),
       ),
     );
-    expect(outcome).toEqual([[], [`${everything} second 1-?`, "everywhere room"]]);
+    expect(outcome).toEqual([[], ["everywhere room", `${everything} second 1-?`]]);
   });
 
   test("one change under two scopes with the same place is one row and two checkpoints", async () => {
@@ -493,7 +536,7 @@ describe("a checkpoint of a bridge", () => {
     expect(outcome).toEqual({ numbers: [1, 2, 3, 4].map((number) => ({ epoch: "bridge", number })), held: [], columns: [] });
   });
 
-  test("a new count in 1,200 changes keeps the old checkpoint until the last part, and its gap from the first", async () => {
+  test("a new count in 1,200 changes keeps the old checkpoint until the last part, and its gap comes with the new one", async () => {
     const count = batch(many(1_200), { checkpoint: renumbered("1") });
     const outcome = await onStore((starts) =>
       Effect.gen(function* () {
@@ -505,7 +548,7 @@ describe("a checkpoint of a bridge", () => {
     );
     const whole = await inOneLife((life) => Effect.andThen(life.takes(batch([], { checkpoint: step(null, "5") }), count), Effect.all([life.lost, life.checkpoints])));
     const lost = `${everything} second 5-?`;
-    expect({ outcome, whole }).toEqual({ outcome: { stopped: [[lost], ["all first 5"], 500], again: [[lost, lost], ["all second 1"], 1_200] }, whole: [[lost], ["all second 1"]] });
+    expect({ outcome, whole }).toEqual({ outcome: { stopped: [[], ["all first 5"], 125], again: [[lost], ["all second 1"], 1_200] }, whole: [[lost], ["all second 1"]] });
   });
 
   test("a read that arrives with 12,367 changes answers before their third part", async () => {

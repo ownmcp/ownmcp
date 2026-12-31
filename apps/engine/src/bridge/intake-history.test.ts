@@ -67,7 +67,7 @@ describe("the place of a question", () => {
     );
     expect(outcome).toEqual({
       stopped: "store",
-      after: { held: 500, questions: ["q1 open - -"], ranges: [] },
+      after: { held: 125, questions: ["q1 open - -"], ranges: [] },
       again: { shown: 1_200, held: 1_200, questions: ["q1 open - -", "q2 closed early yes"], ranges: [proven] },
     });
   });

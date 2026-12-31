@@ -61,7 +61,7 @@ interface Saving {
 
 const source = "bridge";
 
-const mostChanges = 500;
+const mostChanges = 125;
 
 const mostCareful = 2;
 
@@ -127,6 +127,7 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
   const store = makeIntakeStore(sql);
   const asked = new Map<string, Asked>();
   const oneAtATime = Semaphore.makeUnsafe(1).withPermit;
+  let lostAt = 0;
 
   const answered = <A>(work: Effect.Effect<A, unknown>): Effect.Effect<A, IntakeRefused> =>
     work.pipe(
@@ -266,9 +267,10 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
             return yield* refused("batch");
           }
           if (saved !== null && !isSameEpoch) {
-            const lost = takeLoss(account, savedOf({ questions: part.questions }), kindsWith("checkpointed"), arrival.at, { from: saved.token, epoch });
+            lostAt = Math.max(arrival.at, lostAt + 1);
+            const lost = takeLoss(account, savedOf({ questions: part.questions }), kindsWith("checkpointed"), lostAt, { from: saved.token, epoch });
             gaps = lost.gaps;
-            yield* write(part, lost);
+            yield* write(part, { ...lost, gaps: [] });
           }
           return true;
         });
