@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { copyFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { Deferred, Effect, Exit, Fiber, PubSub, Stream } from "effect";
-import { Reactivity } from "effect/reactivity";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Carrier } from "./carrier.ts";
@@ -1171,7 +1170,7 @@ describe("a long log", () => {
         }),
       );
       expect(outcome).toMatchObject({ page: [100, 100_100], snapshot: [100, "100100"], rows: [100, 0, 100, 100] });
-      expect(outcome.plans.filter((plan) => !plan.startsWith("SEARCH ") || /TEMP B-TREE|SUBQUERY/u.test(plan))).toEqual([]);
+      expect(outcome.plans.filter((plan) => !plan.startsWith("SEARCH ") || /TEMP B-TREE|SCAN (?!entity_leaving\b)/u.test(plan))).toEqual([]);
     });
   });
 

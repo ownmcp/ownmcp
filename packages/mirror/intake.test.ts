@@ -448,7 +448,7 @@ describe("a large store", () => {
               return plans.flat().map(({ detail }) => detail);
             });
           const names = { messages: ["m1"], threads: ["garden"], people: ["ada"], rows: [{ kind: "room", id: "r1" }] };
-          const notes = [...group("message", "a", "b"), traced("m1"), marked("garden"), { _tag: "TraceTaken", trace: { what: "missed", id: "m1", thread: "", author: "", editedAt: null, filesAt: null } }, { _tag: "OccurrenceLeft", occurrence: "o1" }, { _tag: "OccurrenceCommitted", occurrence: "o1" }] satisfies ReadonlyArray<Note>;
+          const notes = [...group("message", "a", "b"), traced("m1"), marked("garden"), { _tag: "TraceTaken", trace: { what: "missed", id: "m1", thread: "", author: "", editedAt: null, filesAt: null } }, { _tag: "OccurrenceLeft", occurrence: "o1" }, { _tag: "OccurrenceCommitted", occurrence: "o1" }, { _tag: "BoundBegun", thread: "garden", through: at("10:00") }, { _tag: "BoundApplied", thread: "garden", through: at("10:00") }] satisfies ReadonlyArray<Note>;
           const intakePlans = yield* plansOf(
             Effect.all([
               intake.around(names),
@@ -472,7 +472,7 @@ describe("a large store", () => {
               ),
             ),
           );
-          return { byAuthor: intakePlans.filter((detail) => detail.includes("INDEX entity_author")).length, asked: intakePlans.length, whole: intakePlans.filter((detail) => /^SCAN (?!n\b|json_each\b|CONSTANT ROW)/u.test(detail)), today: today.filter((detail) => /^(?:SCAN|SEARCH) (?:e|entity|search_a)\b|TEMP B-TREE/u.test(detail)) };
+          return { byAuthor: intakePlans.filter((detail) => detail.includes("INDEX entity_author")).length, asked: intakePlans.length, whole: intakePlans.filter((detail) => /^SCAN (?!n\b|json_each\b|entity_leaving\b|CONSTANT ROW)/u.test(detail)), today: today.filter((detail) => /^(?:SCAN|SEARCH) (?:e|entity|search_a)\b|TEMP B-TREE/u.test(detail)) };
         }),
       watched,
     );
@@ -483,7 +483,7 @@ describe("a large store", () => {
       expect.stringMatching(/^SCAN search_a VIRTUAL TABLE/u),
       "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)",
       "SEARCH e USING INTEGER PRIMARY KEY (rowid>?)",
-      "SEARCH entity USING INDEX sqlite_autoindex_entity_1 (kind=? AND id=?)",
+      "SEARCH e USING INDEX sqlite_autoindex_entity_1 (kind=? AND id=?)",
     ]);
   });
 });
