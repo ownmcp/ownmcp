@@ -45,13 +45,13 @@ export const lookupService = (kept: ReadonlyArray<Message> = []) => {
     return wait === undefined ? Effect.fail(new ReplyLost({ operation })) : Effect.map(DateTime.now, (now) => new Throttled({ operation, until: DateTime.toEpochMillis(now) + Duration.toMillis(wait), untilOrigin: "provider", zeroEffect: false })).pipe(Effect.flatMap(Effect.fail));
   };
   const host: Host = {
-    read: ({ operation, input, unpaused }) =>
+    read: ({ operation, input, account, unpaused }) =>
       Effect.gen(function* () {
         const { request } = Schema.decodeUnknownSync(Asked)(input);
         yield* unpaused;
         counts.reads += 1;
         yield* script.looking;
-        const answer = reconciled(request, yield* Effect.result(script.answer ?? found(request)));
+        const answer = reconciled({ request, account }, yield* Effect.result(script.answer ?? found(request)));
         if (answer._tag === "Failed") return yield* failed(operation, answer.error);
         return answer._tag === "Found" ? answer.value : null;
       }),
