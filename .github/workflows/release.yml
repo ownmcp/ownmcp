@@ -330,7 +330,10 @@ jobs:
             done < <(grep -viE "$known" <<< "$imports" | grep . || true)
           done <<< "$setup"$'\n'"$files"
           exit "$foreign"
-      - name: Check the ad hoc signature and resource seal of each DMG
+      - name: Check that the setup refuses a Windows older than 10 version 1809
+        if: runner.os == 'Windows'
+        run: bun scripts/release/nsis.ts refuses apps/desktop/target/release/bundle/nsis/*-setup.exe
+      - name: Check the signature, the resource seal and the lowest macOS of each DMG
         if: runner.os == 'macOS'
         run: |
           shopt -s nullglob

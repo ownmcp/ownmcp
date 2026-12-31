@@ -244,7 +244,7 @@ const flagsOf = (manifest: Manifest, root: string, source: string) => [...manife
 const linkArguments = (work: string, output: string, objects: ReadonlyArray<string>): ReadonlyArray<string> => {
   switch (process.platform) {
     case "darwin":
-      return ["-shared", `-Wl,-install_name,@rpath/${libraryName()}`, ...exportedSymbols.flatMap((name) => ["-Wl,-exported_symbol", `-Wl,_${name}`]), "-o", output, ...objects];
+      return ["-shared", "-mmacosx-version-min=15.2", `-Wl,-install_name,@rpath/${libraryName()}`, ...exportedSymbols.flatMap((name) => ["-Wl,-exported_symbol", `-Wl,_${name}`]), "-o", output, ...objects];
     case "win32":
       return ["-shared", "-fms-runtime-lib=static", "-o", output, ...objects, "-ladvapi32", "-Wl,/Brepro"];
     default:
@@ -311,7 +311,7 @@ export const build = async (root = packageRoot, output = outputDirectory(root)):
   const work = await mkdtemp(path.join(tmpdir(), "ownmcp-icu-"));
   try {
     await writeFile(path.join(work, "exports.map"), `{ global: ${exportedSymbols.join("; ")}; local: *; };\n`);
-    const common = ["-O2", ...positionFlags(), `-ffile-prefix-map=${root}=.`, `-ffile-prefix-map=${work}=.`];
+    const common = ["-O2", ...(process.platform === "darwin" ? ["-mmacosx-version-min=15.2"] : []), ...positionFlags(), `-ffile-prefix-map=${root}=.`, `-ffile-prefix-map=${work}=.`];
     const objects = manifest.sources.map((_, index) => path.join(work, `${String(index).padStart(3, "0")}.o`));
     await limited(
       manifest.sources.map((source, index) => () => run([isCpp(source) ? cxxCompilerOf() : compilerOf(), ...common, ...flagsOf(manifest, root, source), "-c", path.join(root, source), "-o", objects[index] ?? ""], work)),

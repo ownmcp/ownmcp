@@ -28,6 +28,7 @@ ManifestDPIAwareness PerMonitorV2
 !include FileFunc.nsh
 !include x64.nsh
 !include WordFunc.nsh
+!include WinVer.nsh
 !include "FileAssociation.nsh"
 !include "Win\COM.nsh"
 !include "Win\Propkey.nsh"
@@ -305,6 +306,12 @@ LangString choowHowToInstall 0 ""
 {{/each}}
 
 Function .onInit
+  ${IfNot} ${AtLeastBuild} 17763
+    MessageBox MB_ICONSTOP|MB_OK "OwnMCP needs Windows 10 version 1809 or newer." /SD IDOK
+    SetErrorLevel 1150
+    Quit
+  ${EndIf}
+
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1

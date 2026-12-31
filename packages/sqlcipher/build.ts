@@ -99,7 +99,7 @@ const machineOf = (arch: string) => (arch === "arm64" ? "arm64" : "i386:x86-64")
 const linkArguments = (root: string, work: string, output: string, objects: ReadonlyArray<string>): ReadonlyArray<string> => {
   switch (process.platform) {
     case "darwin":
-      return ["-shared", "-undefined", "dynamic_lookup", "-Wl,-install_name,@rpath/sqlcipher.node", "-o", output, ...objects];
+      return ["-shared", "-mmacosx-version-min=15.2", "-undefined", "dynamic_lookup", "-Wl,-install_name,@rpath/sqlcipher.node", "-o", output, ...objects];
     case "win32":
       return ["-shared", "-o", output, ...objects, path.join(work, "node.lib"), "-ldelayimp", "-lbcrypt", "-Wl,/DELAYLOAD:node.exe", "-Wl,/Brepro", "-Wl,/emittoolversioninfo:no"];
     default:
@@ -155,7 +155,7 @@ export const build = async (root = packageRoot, output = outputDirectory(root)):
   const work = await mkdtemp(path.join(tmpdir(), "ownmcp-sqlcipher-"));
   try {
     const position = process.platform === "win32" ? [] : ["-fPIC", "-fvisibility=hidden"];
-    const common = ["-O2", ...position, `-ffile-prefix-map=${root}=.`, `-ffile-prefix-map=${work}=.`];
+    const common = ["-O2", ...(process.platform === "darwin" ? ["-mmacosx-version-min=15.2"] : []), ...position, `-ffile-prefix-map=${root}=.`, `-ffile-prefix-map=${work}=.`];
     const objects = manifest.sources.map((_, index) => path.join(work, `${String(index).padStart(3, "0")}.o`));
     await limited(
       manifest.sources.map((source, index) => () => run([compiler, ...common, ...flagsOf(manifest, root, source), "-c", path.join(root, source), "-o", objects[index] ?? ""], work)),

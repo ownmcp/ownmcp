@@ -14,8 +14,8 @@
       "../../../docs/guides/start-fresh.md": "guides/start-fresh.txt",
       "../../../docs/guides/signed-out.md": "guides/signed-out.txt"
     },
-    "macOS": { "signingIdentity": "-", "hardenedRuntime": false },
-    "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "postRemoveScript": "linux/postrm", "depends": ["libayatana-appindicator3-1", "xvfb", "xauth", "openbox"] } },
+    "macOS": { "minimumSystemVersion": "15.2", "signingIdentity": "-", "hardenedRuntime": false },
+    "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "postRemoveScript": "linux/postrm", "depends": ["libc6 (>= 2.41)", "libayatana-appindicator3-1", "xvfb", "xauth", "openbox"] } },
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": {
