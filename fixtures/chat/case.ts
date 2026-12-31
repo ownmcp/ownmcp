@@ -1,5 +1,5 @@
 import type { Bridge } from "@ownmcp.dev/bridge-sdk";
-import { ChangeKind, Target } from "@ownmcp.dev/bridge-sdk/capabilities";
+import { ChangeKind, type SiteAddress, Target } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { BatchSource } from "@ownmcp.dev/bridge-sdk/connect";
 import { type Effect, Schema, type Scope } from "effect";
 import { Happening, type Sent } from "./happening.ts";
@@ -45,7 +45,7 @@ export const CaseStep = Schema.Union([
 
 export type CaseStep = typeof CaseStep.Type;
 
-export const Feature = Schema.Literals(["connection", "renewal", "mentions", "withheld messages", "history pages", "pushed history", "file types", "confirmations", "open downloads"]).annotate({ identifier: "Feature" });
+export const Feature = Schema.Literals(["connection", "renewal", "mentions", "withheld messages", "history pages", "pushed history", "file types", "confirmations", "open downloads", "returned address"]).annotate({ identifier: "Feature" });
 
 export type Feature = typeof Feature.Type;
 
@@ -109,6 +109,8 @@ export interface Write {
 export interface Stage {
   readonly reach: (address: URL) => string;
   readonly session: ReadonlyMap<string, Uint8Array>;
+  readonly site?: SiteAddress;
+  readonly returned?: (page: string) => string;
   readonly play: (happening: Happening) => Effect.Effect<void>;
   readonly count: (of: "renewals" | "writes" | "connections to a named address" | "requests for a range" | "open downloads" | "confirmations") => number;
   readonly calls: () => number;

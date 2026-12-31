@@ -1,4 +1,4 @@
-import { Duration, Effect, Function, Option } from "effect";
+import { Duration, Effect, Fiber, Function, Option } from "effect";
 
 const turnsOfAWatch = 10;
 
@@ -24,3 +24,17 @@ export const withinTurns: {
   const turns = Math.max(1, Math.ceil(Duration.toMillis(limit) / Duration.toMillis(turnOfALimit)));
   return Effect.raceFirst(Effect.asSome(running), Effect.as(passed(limit, turns), Option.none<A>()));
 });
+
+const waitsInARow = 3;
+
+const spareTime = Duration.seconds(10);
+
+export const limited = <A, E>(run: Effect.Effect<A, E>, longest: Duration.Duration, late: (total: string) => A): Effect.Effect<A, E> =>
+  Effect.gen(function* () {
+    const total = Duration.sum(Duration.times(longest, waitsInARow), spareTime);
+    const fiber = yield* Effect.forkDetach(run);
+    const exit = yield* withinTurns(Fiber.await(fiber), total).pipe(Effect.onInterrupt(() => Effect.sync(() => fiber.interruptUnsafe())));
+    if (Option.isSome(exit)) return yield* exit.value;
+    fiber.interruptUnsafe();
+    return late(`did not end within ${Duration.toSeconds(total)} s`);
+  });

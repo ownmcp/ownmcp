@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { Cause, Duration, Effect, Fiber, Option, Queue, Redacted, Result, Schema } from "effect";
+import { Cause, Duration, Effect, Option, Queue, Redacted, Result, Schema } from "effect";
 import { type Answered, type Engine, engineWith, firstOf, interfaceMajor, isOffered, type Observed } from "../apps/engine/test/bridge/harness.ts";
 import { Behind, type BridgeCase, BridgeCases, type Candidate, type CaseStep, type EngineAction, type ExistingCase, expectationOf, type Feature, GeneralCases, problemsOf, type Sample, shortestSearched, type Stage, stringsIn, textsOf, type Write } from "../fixtures/chat/case.ts";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
@@ -21,12 +21,13 @@ import { casesFile, recipeFile } from "../packages/format/directory.ts";
 import { type CompiledRecipe, type Refusals, validateRecipe } from "../packages/format/document.ts";
 import type { Json } from "../packages/format/source.ts";
 import { type NamedProbe, fileProbes, isTextRefusedWithFile, leftOut } from "./bridge-conformance-files.ts";
+import { attemptProbe, attemptProblems, isWithoutAddress, opensApp } from "./bridge-conformance-attempt.ts";
 import { stopped } from "./bridge-conformance-calls.ts";
 import { connectProbes } from "./bridge-conformance-connect.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
 import { lookupProbes } from "./bridge-conformance-lookup.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
-import { turnsOf, withinTurns } from "./bridge-conformance-time.ts";
+import { limited, turnsOf, withinTurns } from "./bridge-conformance-time.ts";
 
 const root = path.resolve(import.meta.dir, "..");
 
@@ -322,20 +323,6 @@ const waitsOf = (longest: Duration.Duration): Waits => {
   };
 };
 
-const waitsInARow = 3;
-
-const spareTime = Duration.seconds(10);
-
-const limited = <A, E>(run: Effect.Effect<A, E>, longest: Duration.Duration, late: (total: string) => A): Effect.Effect<A, E> =>
-  Effect.gen(function* () {
-    const total = Duration.sum(Duration.times(longest, waitsInARow), spareTime);
-    const fiber = yield* Effect.forkDetach(run);
-    const exit = yield* withinTurns(Fiber.await(fiber), total).pipe(Effect.onInterrupt(() => Effect.sync(() => fiber.interruptUnsafe())));
-    if (Option.isSome(exit)) return yield* exit.value;
-    fiber.interruptUnsafe();
-    return late(`did not end within ${Duration.toSeconds(total)} s`);
-  });
-
 const beforeAll = "before the first step";
 
 const theEnd = () => "the bridge did not end its connection";
@@ -465,7 +452,7 @@ const hasOneReaction = (suites: ReadonlyArray<Suite>) => suites.length > 0 && su
 const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: BridgeCase, route: string, { within }: Waits, isOneReaction: boolean, at: (place: string) => void) =>
   Effect.gen(function* () {
     const stage = yield* staged({ ...bridgeCase, route });
-    const engine = yield* engineWith({ bridge, account: "account-1", route, reach: stage.reach, session: stage.session });
+    const engine = yield* engineWith({ ...stage, bridge, account: "account-1", route });
     const { capabilities } = bridge;
     const texts = textsOf(bridgeCase);
     const answers: Array<Answered> = [];
@@ -830,7 +817,7 @@ const undeclaredName = "an operation that no file names";
 
 const named = (id: string, minute: string) => ({ id, at: `2026-12-01T10:${minute}:00.000Z` });
 
-const invented: Sample = { self: "person-1", person: "person-2", other: "person-3", chat: "chat-1", one: named("message-1", "00"), two: named("message-2", "05"), three: named("message-3", "10"), mine: named("message-4", "15"), later: named("message-5", "20") };
+export const invented: Sample = { self: "person-1", person: "person-2", other: "person-3", chat: "chat-1", one: named("message-1", "00"), two: named("message-2", "05"), three: named("message-3", "10"), mine: named("message-4", "15"), later: named("message-5", "20") };
 
 export const sampleOf = (suites: ReadonlyArray<Suite>): Sample => suites.flatMap(({ cases: { sample } }) => (sample === undefined ? [] : [sample]))[0] ?? invented;
 
@@ -866,7 +853,7 @@ const probing = ({ bridge, stage: staged }: Candidate, route: string, { longest 
   const { within, last } = waitsOf(longest);
   const run = Effect.gen(function* () {
     const stage = yield* staged({ self: sample.self, starts: "linked", route });
-    const engine = yield* engineWith({ bridge, account: "account-1", route, reach: stage.reach, session: stage.session });
+    const engine = yield* engineWith({ ...stage, bridge, account: "account-1", route });
     const connected = yield* within(engine.connect, () => "connect did not end");
     if (connected !== undefined) return [`connect ended with ${JSON.stringify(connected)}`];
     yield* Effect.option(within(firstOf(engine), () => "no event arrived after connect"));
@@ -1191,12 +1178,13 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const running = Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now, longest), { concurrency: "unbounded" });
     const everywhere = Effect.forEach(routes, (route) => generalReport(candidate, route, cases, longest, hasOneReaction(suites)), { concurrency: "unbounded" });
     const moving = Effect.forEach(routes, (route) => probeReport(candidate, route, { longest, sample }), { concurrency: "unbounded" });
-    const [operations, reports, shared, files] = yield* Effect.all([asking, running, everywhere, moving], { concurrency: "unbounded" });
+    const attempts = Effect.forEach(routes, (route) => Effect.map(attemptProblems(candidate, route, { longest, resendWatch, sample }), (problems) => problems.map((problem) => `${general}, route ${route}, probe ${attemptProbe}: ${problem}`)), { concurrency: "unbounded" });
+    const [operations, reports, shared, files, attempted] = yield* Effect.all([asking, running, everywhere, moving, attempts], { concurrency: "unbounded" });
     const leaving = (feature: Feature, probes: ReadonlyArray<{ readonly name: string }>) => routes.flatMap((route) => probes.map(({ name }) => `not declared: ${general}, route ${route}, probe ${name}: the candidate is without ${feature}`));
-    const unasked = [...(isWithoutConnection(candidate) ? leaving("connection", connectProbes) : []), ...(isWithoutRenewal(candidate) ? leaving("renewal", [...renewalProbes, ...sessionProbes]) : [])];
+    const unasked = [...(isWithoutConnection(candidate) ? leaving("connection", connectProbes) : []), ...(isWithoutRenewal(candidate) ? leaving("renewal", [...renewalProbes, ...sessionProbes]) : []), ...(opensApp(candidate.bridge.capabilities) && isWithoutAddress(candidate) ? leaving("returned address", [{ name: attemptProbe }]) : [])];
     const hasPassed = reports.some(({ passed }) => passed > 0);
     const failures = [...reports, ...shared, ...files].reduce((sum, report) => sum + report.failures, 0);
-    const problems = [...borrowedProblems(candidate), ...libraryProblems(candidate, folder), ...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
+    const problems = [...borrowedProblems(candidate), ...libraryProblems(candidate, folder), ...uncovered, ...operations.flat(), ...attempted.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
     return {
       lines: [...reports.flatMap(({ lines }) => lines), ...shared.flatMap(({ lines }) => lines), ...files.flatMap(({ lines }) => lines), ...unasked, ...problems.map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`, resultLine(candidate, [...reports, ...shared].map(({ tally }) => tally))],
       failures: failures + problems.length,
