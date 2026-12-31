@@ -2,9 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ChatError } from "@ownmcp.dev/bridge-sdk";
 import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
 import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
-import { DateTime, Effect, Exit, Layer, Result, Schema, Scope, SubscriptionRef } from "effect";
+import { DateTime, Duration, Effect, Exit, Layer, Result, Schema, Scope, SubscriptionRef } from "effect";
 import type { Happening } from "../../../../fixtures/chat/happening.ts";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import type { Enrolled } from "../../src/accounts.ts";
@@ -103,22 +104,18 @@ describe("a check of a post to a chat", () => {
     expect({ sent: await send("i-1"), checked: await check("i-1"), shown: await show("i-1"), counts: counts() }).toEqual({ sent: "OutcomeUnknown", checked: maybe, shown: maybe, counts: { looked: 1, sent: 1 } });
   });
 
-  test.each([
-    ["lost", "UpstreamChanged"],
-    ["unavailable", "UpstreamChanged"],
-    ["cut", "NetworkUnavailable"],
-  ] as const)("answers a lookup that ends as %s with its error, and the next one finds the message", async (ends, error) => {
+  test.each(["lost", "unavailable", "cut"] as const)("leaves a post unclear when its lookup ends as %s, and the next one finds the message", async (ends) => {
     const { play, send, check, show, counts } = await started();
     await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) }, { _tag: "NextLookup", ends });
     await send("i-1");
-    expect({ failed: await check("i-1"), between: await show("i-1"), next: await check("i-1"), counts: counts() }).toEqual({ failed: error, between: maybe, next: committed("m-1", at(1)), counts: { looked: 2, sent: 1 } });
+    expect({ failed: await check("i-1"), between: await show("i-1"), next: await check("i-1"), counts: counts() }).toEqual({ failed: maybe, between: maybe, next: committed("m-1", at(1)), counts: { looked: 2, sent: 1 } });
   });
 
   test("leaves a post unclear when the bridge names a message of another account", async () => {
     const posted = { id: MessageId.make("m-1"), thread: { platform: "invented", account: "d", id: ThreadId.make(room) }, timestamp: DateTime.makeUnsafe(at(1)) };
     const { play, send, check, show } = await started(finding(), (connection) => ({ ...connection, findPost: () => Effect.succeed(posted) }));
     await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) });
-    expect({ sent: await send("i-1"), checked: await check("i-1"), shown: await show("i-1") }).toEqual({ sent: "OutcomeUnknown", checked: "UpstreamChanged", shown: maybe });
+    expect({ sent: await send("i-1"), checked: await check("i-1"), shown: await show("i-1") }).toEqual({ sent: "OutcomeUnknown", checked: maybe, shown: maybe });
   });
 
   test("asks the connection of the newest sign-in, and leaves a post unclear that it does not know", async () => {
@@ -129,6 +126,16 @@ describe("a check of a post to a chat", () => {
     const before = await check("i-1");
     await signInAgain();
     expect({ before, after: await check("i-1"), asked }).toEqual({ before: maybe, after: maybe, asked: [1, 2] });
+  });
+
+  test.each([
+    ["Cooldown", new ChatError.RateLimited({ retryAfter: Duration.minutes(5) })],
+    ["SignedOut", new ChatError.Unauthenticated({})],
+  ] as const)("answers %s when the lookup ends so, because the person can act on it or wait", async (error, reason) => {
+    const { play, send, check, show } = await started(finding(), (connection) => ({ ...connection, findPost: () => Effect.fail(new ChatError.ChatError({ platform: "invented", op: "findPost", reason })) }));
+    await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) });
+    await send("i-1");
+    expect({ checked: await check("i-1"), shown: await show("i-1") }).toEqual({ checked: error, shown: maybe });
   });
 
   test("stores the found message under the receipt of the write", async () => {
@@ -145,12 +152,12 @@ describe("a check of a post to a chat", () => {
     expect({ sent: await send("i-1", editInRoom), checked: await check("i-1", editInRoom), looked: counts().looked }).toEqual({ sent: "OutcomeUnknown", checked: maybe, looked: 0 });
   });
 
-  test("is refused while the queue of the account is full, like every other call", async () => {
+  test("asks nothing while the queue of the account is full", async () => {
     const { play, send, check, show, counts, fill } = await started();
     await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) });
     await send("i-1");
     fill();
-    expect({ checked: await check("i-1"), shown: await show("i-1"), looked: counts().looked }).toEqual({ checked: "DeviceBusy", shown: maybe, looked: 0 });
+    expect({ checked: await check("i-1"), shown: await show("i-1"), looked: counts().looked }).toEqual({ checked: maybe, shown: maybe, looked: 0 });
   });
 
   test("asks nothing of a bridge that declares no lookup", async () => {
