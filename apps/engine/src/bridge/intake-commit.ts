@@ -6,6 +6,7 @@ import type { Message } from "@ownmcp.dev/bridge-sdk/message";
 import type { Journal } from "@ownmcp.dev/core/journal";
 import { scopeFenceOf } from "@ownmcp.dev/core/mirror-answers";
 import { type Batch, checkpoint as savedCheckpoint, type SourceGap } from "@ownmcp.dev/mirror/changelog";
+import { largeDeletion } from "@ownmcp.dev/mirror/generation";
 import { type Answered, makeIntakeStore, messageScope, type Named, type Note } from "@ownmcp.dev/mirror/intake";
 import type { Mirror } from "@ownmcp.dev/mirror/mirror";
 import { Clock, DateTime, Effect, Schema, Semaphore } from "effect";
@@ -43,6 +44,7 @@ interface Asked extends Question {
 
 interface Part {
   questions: ReadonlyMap<string, Question>;
+  careful: number;
 }
 
 interface Emptied {
@@ -60,6 +62,8 @@ interface Saving {
 const source = "bridge";
 
 const mostChanges = 500;
+
+const mostCareful = 2;
 
 const refused = (reason: IntakeRefused["reason"]) => new IntakeRefused({ reason });
 
@@ -134,7 +138,7 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
 
   const inPart = <A>(isCurrent: () => boolean, work: (part: Part) => Effect.Effect<A, unknown>) =>
     Effect.gen(function* () {
-      const part: Part = { questions: asked };
+      const part: Part = { questions: asked, careful: 0 };
       const outcome = yield* mirror.atomically(Effect.suspend(() => (isCurrent() ? work(part) : Effect.fail(refused("replaced")))));
       for (const [request, question] of part.questions) {
         const before = asked.get(request);
@@ -145,9 +149,10 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
 
   const committed = (batch: Omit<Batch, "source">) => Effect.flatMap(mirror.commit({ source, ...batch }), (outcome) => (outcome._tag === "Stale" ? Effect.fail(refused("batch")) : Effect.void));
 
-  const write = (part: Part, { saved, changes, lists, gaps, notes, ended }: Taken) =>
+  const write = (part: Part, { saved, changes, lists, gaps, notes, ended, leaving }: Taken) =>
     Effect.gen(function* () {
       part.questions = saved.questions;
+      if (leaving <= largeDeletion) part.careful += leaving;
       yield* store.keep(notes);
       yield* Effect.forEach(ended, store.end, { discard: true });
       if (changes.length > 0 || gaps.length > 0) yield* committed({ changes, gaps });
@@ -156,11 +161,14 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
 
   const savedAround = (part: Part, named: Named) => Effect.map(store.around(named), (around) => savedOf({ ...around, questions: part.questions }));
 
-  const upTo = (part: Part, { thread, through }: Emptied, most: number) =>
+  const isCut = (part: Part, leaving: number) => leaving <= largeDeletion && part.careful + leaving > mostCareful;
+
+  const upTo = (part: Part, { thread, through }: Emptied, room: number) =>
     Effect.gen(function* () {
-      const rows = yield* store.messagesIn({ thread, until: through, limit: most + 1 });
+      const rows = yield* store.messagesIn({ thread, until: through, limit: room + 1 });
       const { entities, ...around } = yield* store.around({ threads: [thread] });
-      return { held: { ...around, entities: [...entities, ...rows.slice(0, most)], questions: part.questions }, isWhole: rows.length <= most };
+      const most = isCut(part, Math.min(rows.length, room)) ? Math.max(mostCareful - part.careful, 0) : room;
+      return { held: { ...around, entities: [...entities, ...rows.slice(0, most)], questions: part.questions }, isLeft: rows.length > most, isTaken: rows.length === 0 || most > 0 };
     });
 
   const begun = ({ thread, through }: Emptied): Note => ({ _tag: "BoundBegun", thread, through });
@@ -168,29 +176,33 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
 
   const finishes = (part: Part, left: Emptied, most: number, at: number) =>
     Effect.gen(function* () {
-      const { held, isWhole } = yield* upTo(part, left, most);
+      const { held, isLeft } = yield* upTo(part, left, most);
       const taken = applyBounds(savedOf({ ...held, markers: [{ kind: "thread", id: left.thread, removedAt: null, isUnsure: false, through: left.through }] }), at);
-      yield* write(part, { ...taken, notes: [...taken.notes, isWhole ? applied(left) : begun(left)] });
-      return { written: taken.changes.length, isLeft: !isWhole };
+      yield* write(part, { ...taken, notes: [...taken.notes, isLeft ? begun(left) : applied(left)] });
+      return { written: isLeft ? most : taken.changes.length, isLeft };
     });
 
   const empties = (part: Part, change: Change, bound: Emptied, most: number, arrival: Saving) =>
     Effect.gen(function* () {
-      const { held, isWhole } = yield* upTo(part, bound, most);
+      const { held, isLeft, isTaken } = yield* upTo(part, bound, most);
+      if (!isTaken) return { written: most, isLeft: false, isTaken };
       const occurrences = yield* store.recorded(source, present(change.occurrence));
       const taken = takeChanges(account, savedOf({ ...held, occurrences }), [change], arrival);
       const isBound = taken.notes.some(({ _tag }) => _tag === "MarkerSaved");
-      yield* write(part, { ...taken, notes: isBound ? [...taken.notes, isWhole ? applied(bound) : begun(bound)] : taken.notes });
-      return { written: taken.changes.length, isLeft: isBound && !isWhole };
+      yield* write(part, { ...taken, notes: isBound ? [...taken.notes, isLeft ? begun(bound) : applied(bound)] : taken.notes });
+      return { written: isBound && isLeft ? most : taken.changes.length, isLeft: isBound && isLeft, isTaken };
     });
 
   const takesNext = (part: Part, changes: ReadonlyArray<Change>, most: number, arrival: Saving) =>
     Effect.gen(function* () {
       const saved = yield* store.around(namedByAll(changes.map(namedBy)));
       const occurrences = yield* store.recorded(source, changes.flatMap(({ occurrence }) => present(occurrence)));
-      const { used, ...taken } = takeChanges(account, savedOf({ ...saved, occurrences, questions: part.questions }), changes, arrival, most);
+      const take = (mostLeaving?: number) => takeChanges(account, savedOf({ ...saved, occurrences, questions: part.questions }), changes, arrival, most, mostLeaving);
+      const whole = take();
+      const isTooMuch = isCut(part, whole.leaving);
+      const { used, ...taken } = isTooMuch ? take(mostCareful - part.careful) : whole;
       yield* write(part, taken);
-      return { used, written: taken.changes.length };
+      return { used, written: isTooMuch ? most : taken.changes.length };
     });
 
   const saves = (changes: ReadonlyArray<Change>, arrival: Saving, { first = () => Effect.succeed(true), last }: { readonly first?: (part: Part) => Effect.Effect<boolean, unknown>; readonly last: (part: Part) => Effect.Effect<void, unknown> }) =>
@@ -208,7 +220,8 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
           const change = changes[at];
           const bound = emptiedBy(change);
           if (change !== undefined && bound !== undefined) {
-            const { written, isLeft } = yield* empties(part, change, bound, room, arrival);
+            const { written, isLeft, isTaken } = yield* empties(part, change, bound, room, arrival);
+            if (!isTaken) return written;
             if (isLeft) left = bound;
             at += 1;
             return Math.max(written, 1);

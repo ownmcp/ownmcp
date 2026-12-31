@@ -159,6 +159,7 @@ describe("what a person deleted", () => {
 
   for (const { name, before, deletion } of [
     { name: "a deleted chat", before: violet(1_200, "garden"), deletion: batch([emptied("ThreadDeleted", "garden", { at: "10:00", occurrence: "d1" })]) },
+    { name: "a chat of eight messages", before: violet(8, "garden"), deletion: batch([emptied("ThreadDeleted", "garden", { at: "10:00", occurrence: "d1" })]) },
     { name: "the second id of a deleted chat", before: [...violet(1_200, "yard"), emptied("ThreadCleared", "garden", { last: "10:00" })], deletion: joined("thread", "garden", "yard") },
   ])
     test(`${name} gives none of its messages between two parts, nor after a restart there`, async () => {
@@ -182,6 +183,19 @@ describe("what a person deleted", () => {
       );
       const only = ['["last","yard"]', '["later","garden"]'];
       expect(outcome).toEqual({ refusal: "store", seen: [{ found: only, listed: only }], again: { found: only, listed: only } });
+    });
+
+  for (const [count, parts] of [[2, 1], [3, 2], [8, 4], [40, 1]] as const)
+    test(`${count} edits of one batch are saved in ${parts === 1 ? "one part" : `${parts} parts`}, and new messages beside them add none`, async () => {
+      const outcome = await onStore((starts) =>
+        Effect.gen(function* () {
+          let between = 0;
+          yield* starts((life) => life.live(...many(count)));
+          const held = yield* starts((life) => Effect.andThen(life.live(...many(count).map((_, at) => edited(`n${at}`, `Edit ${at}`)), ...many(20, { from: 100 })), life.held), { betweenParts: Effect.sync(() => void (between += 1)) });
+          return { parts: between + 1, edits: held.filter((line) => line.includes('"Edit ')).length, all: held.length };
+        }),
+      );
+      expect(outcome).toEqual({ parts, edits: count, all: count + 20 });
     });
 
   const watching = () => {
