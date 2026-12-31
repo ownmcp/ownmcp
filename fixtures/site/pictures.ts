@@ -204,10 +204,13 @@ const refused = {
   labelAroundText: `<button class="r" aria-label="Password: correcthorse">«correcthorse»</button>`,
   labelOnButton: `<input type="button" class="r" aria-label="Password: correcthorse" value="Copy correcthorse">`,
   labelOnSelect: `<select class="r" aria-label="Password: correcthorse"><option>my correcthorse</select>`,
+  labelAroundGroup: `<div role="button" aria-label="Password: correcthorse"><select class="r" multiple size="3"><optgroup label="my correcthorse"><option>one</optgroup></select></div>`,
   labelOverPlaceholder: `<style>input::placeholder { color: red; opacity: 1 }</style><input aria-label="Password: correcthorse" placeholder="my correcthorse">`,
   imageClippedFar: `<img src="${large}" alt="" style="width:60px;height:30px;object-fit:none;overflow:clip;overflow-clip-margin:300px">`,
   drawingClippedFar: `<svg width="60" height="60" style="overflow:clip;overflow-clip-margin:300px"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
   selectClippedFar: `${baseSelect}<select class="r" style="max-width:120px;overflow:clip;overflow-clip-margin:300px"><option>${pictureSecret}</select>`,
+  selectToStart: `${baseSelect}<p style="padding-left:300px"><select class="r" style="width:300px;text-indent:-150px"><option>${pictureSecret}</select></p>`,
+  listToStart: `<p style="padding-left:300px"><select class="r" multiple size="3" style="overflow:visible;width:300px;text-indent:-150px"><option>${pictureSecret}</select></p>`,
   textAreaClippedFar: `<textarea class="r" style="width:60px;height:20px;overflow:clip;overflow-clip-margin:300px">${pictureSecret}</textarea>`,
   labelAsAlternative: `<img width="20" height="20" src="${small}" aria-label="Password: correcthorse" alt="Password: correcthorse">`,
   wideSelect: `${baseSelect}<select class="r" style="max-width:120px"><option>${pictureSecret}</select>`,
@@ -296,7 +299,7 @@ const scrolled = `<div style="height:300px"></div><p style="margin-left:100px">$
 const page = (body: string) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Picture</title><style>body { font: 20px sans-serif; margin: 8px; color: aqua } svg { fill: aqua } .r { color: red } .kept { color: blue } input, textarea, select, button { font-size: 20px; color: inherit } #control { position: fixed; right: 4px; bottom: 4px; width: 60px; height: 30px; background: #00aa00 }</style></head><body>${body}<div id="control"></div></body></html>`;
 
-const listed = (options: string) => `<style>select, ::picker(select) { appearance: base-select } option, optgroup { color: red }</style><select aria-label="words"><button>pick</button>${options}</select>`;
+const listed = (options: string) => `<style>select, ::picker(select) { appearance: base-select } select { overflow: hidden } option, optgroup { color: red }</style><select aria-label="words"><button>pick</button>${options}</select>`;
 
 const lists = {
   listOfLabel: listed(`<option value="1" label="${pictureSecret}">a<option>two`),
