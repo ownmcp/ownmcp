@@ -1,10 +1,50 @@
 !define AT_EACH_LOGON "Software\Microsoft\Windows\CurrentVersion\Run"
 !define ONCE_AT_LOGON "Software\Microsoft\Windows\CurrentVersion\RunOnce"
 !define LONGEST_COMMAND_AT_LOGON 260
+!define ANOTHER_SETUP_RUNS 1618
 
 Var AsideNumber
 Var PutBackCommand
 Var StillAside
+Var SetupLock
+
+!macro TAKE_SETUP_LOCK
+  StrCpy $R9 20
+  ${DoWhile} $R9 > 0
+    System::Call 'kernel32::CreateFileW(w "$LOCALAPPDATA\OwnMCP-setup.lock", i 0x40000000, i 0, p 0, i 4, i 0x04000080, p 0) p .R8'
+    StrCpy $SetupLock $R8
+    ${If} $SetupLock <> -1
+      ${Break}
+    ${EndIf}
+    IntOp $R9 $R9 - 1
+    Sleep 100
+  ${Loop}
+!macroend
+
+!macro LET_ANOTHER_SETUP_START
+  System::Call 'kernel32::CloseHandle(p $SetupLock)'
+!macroend
+
+!macro ONE_SETUP
+  !insertmacro TAKE_SETUP_LOCK
+  ${If} $SetupLock = -1
+    ${If} ${Silent}
+    ${OrIf} $PassiveMode = 1
+      !insertmacro WriteErrorToConsole "Another OwnMCP setup is running. Nothing was changed."
+    ${Else}
+      MessageBox MB_ICONINFORMATION "Another OwnMCP setup is running. Finish it first."
+    ${EndIf}
+    SetErrorLevel ${ANOTHER_SETUP_RUNS}
+    Quit
+  ${EndIf}
+!macroend
+
+!macro ONE_SETUP_FROM_THE_START
+  !insertmacro ONE_SETUP
+  ${IfNot} ${Silent}
+    !insertmacro LET_ANOTHER_SETUP_START
+  ${EndIf}
+!macroend
 
 !macro EACH_PROGRAM_FILE_APP_LAST action
   !insertmacro ${action} "ownmcp-sqlcipher.node"
@@ -92,9 +132,27 @@ Var StillAside
   ${EndIf}
 !macroend
 
+!macro WHOLE_NEW file
+  !tempfile SIZE_FILE
+  !system 'for %I in ("${SOURCE_OF_${file}}") do @(echo !define SIZE %~zI)>"${SIZE_FILE}"' = 0
+  !include "${SIZE_FILE}"
+  !delfile "${SIZE_FILE}"
+  !undef SIZE_FILE
+  StrCpy $R7 "missing"
+  ClearErrors
+  FileOpen $R8 "$INSTDIR\ownmcp-new\${file}" r
+  ${IfNot} ${Errors}
+    FileSeek $R8 0 END $R7
+    FileClose $R8
+  ${EndIf}
+  ${If} $R7 != ${SIZE}
+    Abort "A new file is not complete. Start the setup again: $INSTDIR\ownmcp-new\${file}"
+  ${EndIf}
+  !undef SIZE
+!macroend
+
 !macro SET_ASIDE file
-  ${If} ${FileExists} "$INSTDIR\ownmcp-new\${file}"
-  ${AndIf} ${FileExists} "$INSTDIR\${file}"
+  ${If} ${FileExists} "$INSTDIR\${file}"
     !insertmacro TRY_MOVE "$INSTDIR\${file}" "$INSTDIR\${file}.$AsideNumber.old"
     ${If} $R9 != "moved"
       Abort "A program still uses OwnMCP. Close it, then try again: $INSTDIR\${file}"
@@ -103,11 +161,9 @@ Var StillAside
 !macroend
 
 !macro TAKE_NEW file
-  ${If} ${FileExists} "$INSTDIR\ownmcp-new\${file}"
-    !insertmacro TRY_MOVE "$INSTDIR\ownmcp-new\${file}" "$INSTDIR\${file}"
-    ${If} $R9 != "moved"
-      Abort "OwnMCP could not move a new file into its place: $INSTDIR\${file}"
-    ${EndIf}
+  !insertmacro TRY_MOVE "$INSTDIR\ownmcp-new\${file}" "$INSTDIR\${file}"
+  ${If} $R9 != "moved"
+    Abort "OwnMCP could not move a new file into its place: $INSTDIR\${file}"
   ${EndIf}
 !macroend
 
@@ -176,6 +232,15 @@ Var StillAside
   ClearErrors
   FileOpen $R9 "$INSTDIR\ownmcp-put-back-$AsideNumber.cmd" w
   FileWrite $R9 `@echo off$\r$\n`
+  FileWrite $R9 `set tries=60$\r$\n`
+  FileWrite $R9 `:setup$\r$\n`
+  FileWrite $R9 `if not exist "%LOCALAPPDATA%\OwnMCP-setup.lock" goto alone$\r$\n`
+  FileWrite $R9 `2>nul (>>"%LOCALAPPDATA%\OwnMCP-setup.lock" type nul) && goto alone$\r$\n`
+  FileWrite $R9 `set /a tries-=1$\r$\n`
+  FileWrite $R9 `if %tries% equ 0 exit /b 1$\r$\n`
+  FileWrite $R9 `ping -n 2 127.0.0.1 >nul$\r$\n`
+  FileWrite $R9 `goto setup$\r$\n`
+  FileWrite $R9 `:alone$\r$\n`
   FileWrite $R9 `if exist ownmcp-desktop.exe if not exist ownmcp-new\ownmcp-desktop.exe goto done$\r$\n`
   FileWrite $R9 `set tries=60$\r$\n`
   FileWrite $R9 `:again$\r$\n`
@@ -314,8 +379,9 @@ FunctionEnd
     Abort "OwnMCP could not write every new file to $INSTDIR\ownmcp-new."
   ${EndIf}
   SetOutPath $INSTDIR
-  !insertmacro COPY_NEW_TEXTS
   !insertmacro EACH_PROGRAM_FILE_APP_LAST FLUSH_NEW
+  !insertmacro EACH_PROGRAM_FILE_APP_LAST WHOLE_NEW
+  !insertmacro COPY_NEW_TEXTS
   ${If} ${FileExists} "$INSTDIR\ownmcp-desktop.exe"
     !insertmacro PUT_BACK_AT_LOGON
   ${EndIf}
