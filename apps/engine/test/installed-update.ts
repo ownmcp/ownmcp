@@ -429,7 +429,9 @@ const whileIdle = async (target: Target, feed: ReturnType<typeof serve>) => {
     await Bun.sleep(3_000);
     const hidden = pages().every(({ visible }) => !visible);
     const after = await inFront();
-    return verdict(replaced && opened && hidden && before === after, `${before} and ${after}, ${observed()}`);
+    const apps = await processIds(target.shell);
+    const alone = apps.length === 1 && apps[0] === successor()?.pid;
+    return verdict(replaced && opened && hidden && alone && before === after, `apps ${apps.join(" ")}, hidden ${hidden}, ${before} and ${after}, ${observed()}`);
   });
   await again(target);
   await row("a connected assistant holds the idle restart back until it leaves", async () => {
