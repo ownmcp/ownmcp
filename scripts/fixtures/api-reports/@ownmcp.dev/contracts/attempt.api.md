@@ -7,6 +7,12 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const AttemptExecutor: Schema.Literals<readonly ["companion", "desktop"]>;
+
+// @public (undocumented)
+export type AttemptExecutor = typeof AttemptExecutor.Type;
+
+// @public (undocumented)
 export const AttemptId: Schema.String;
 
 // @public (undocumented)
@@ -49,6 +55,7 @@ export type AttemptRequest = typeof AttemptRequest.Type;
 
 // @public (undocumented)
 export const AttemptState: Schema.Union<readonly [Schema.Struct<{
+    readonly executor: Schema.optionalKey<Schema.Literals<readonly ["companion", "desktop"]>>;
     readonly principal: Schema.Union<readonly [Schema.Struct<{
         readonly entry: Schema.Literal<"owner">;
     }>, Schema.Union<readonly [Schema.Struct<{
@@ -83,6 +90,7 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
     readonly state: Schema.Literal<"not_sent">;
     readonly retry: Schema.Literals<readonly ["as_is", "never"]>;
 }>, Schema.Struct<{
+    readonly executor: Schema.optionalKey<Schema.Literals<readonly ["companion", "desktop"]>>;
     readonly settledAt: Schema.DateTimeUtcFromString;
     readonly principal: Schema.Union<readonly [Schema.Struct<{
         readonly entry: Schema.Literal<"owner">;
@@ -102,6 +110,7 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
     readonly retry: Schema.Literal<"check_first">;
 }>, Schema.Struct<{
     readonly valueTooLarge: Schema.optionalKey<Schema.Literal<true>>;
+    readonly executor: Schema.optionalKey<Schema.Literals<readonly ["companion", "desktop"]>>;
     readonly settledAt: Schema.DateTimeUtcFromString;
     readonly principal: Schema.Union<readonly [Schema.Struct<{
         readonly entry: Schema.Literal<"owner">;
@@ -122,6 +131,7 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
     readonly value: Schema.Codec<Schema.Json, Schema.Json, never, never>;
     readonly continuation: Schema.Codec<Schema.Json, Schema.Json, never, never>;
 }>, Schema.Struct<{
+    readonly executor: Schema.optionalKey<Schema.Literals<readonly ["companion", "desktop"]>>;
     readonly settledAt: Schema.DateTimeUtcFromString;
     readonly principal: Schema.Union<readonly [Schema.Struct<{
         readonly entry: Schema.Literal<"owner">;
