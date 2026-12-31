@@ -413,13 +413,24 @@ const deletedData = (payload: unknown): unknown => {
   const { access, deletion, deletions } = window.ownmcpShell;
   deletions.push(payload);
   const { account } = payload;
-  const held = access.accounts.find(({ selector }) => selector === account);
-  if (held === undefined) return { refused: unknownAccount(account) };
-  if (held.state !== "disconnected" && held.state !== "deleting") return { refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "This account is connected. Disconnect it before you delete its data." }], paths: ["/account"] } };
+  const found = access.accounts.find(({ selector }) => selector === account);
+  if (found === undefined) return { refused: unknownAccount(account) };
+  if (found.state !== "disconnected" && found.state !== "deleting") return { refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "This account is connected. Disconnect it before you delete its data." }], paths: ["/account"] } };
   if ("refused" in deletion) return deletion;
-  const { state } = deletion;
-  window.ownmcpShell.access = { ...access, accounts: access.accounts.flatMap((other) => (other !== held ? [other] : state === "erased" ? [] : [{ ...other, state }])) };
-  return { account, ...deletion };
+  const moveTo = (state: typeof deletion.state) => {
+    const { access } = window.ownmcpShell;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.flatMap((other) => (other.selector !== account ? [other] : state === "erased" ? [] : [{ ...other, state }])) };
+  };
+  const tag = "account delete-data";
+  const isHeld = window.ownmcpShell.holding.includes(tag);
+  if (isHeld) moveTo("deleting");
+  return { later: (answer: () => void) => {
+      if (isHeld) held = [...held, { tag, send: answer }];
+      else answer();
+    }, answer: () => {
+      moveTo(deletion.state);
+      return { account, ...deletion };
+    } } satisfies Later;
 };
 
 type MockedSignIn = { readonly attempt: string; readonly target: SignInTarget; state: SignInMove; waiting: ReadonlyArray<() => void> };
