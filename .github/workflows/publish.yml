@@ -12,7 +12,7 @@ on:
       text:
         description: Second start. The SHA-256 of the release notes that the owner read.
         required: false
-      yes:
+      "yes":
         description: The link to the owner's yes for exactly this version and text. An offer of an older version needs none.
         required: false
       offer:
@@ -203,7 +203,7 @@ jobs:
           RUN: ${{ inputs.run }}
           VERSION: ${{ inputs.version }}
           TEXT: ${{ inputs.text }}
-          YES: ${{ inputs.yes }}
+          "YES": ${{ inputs.yes }}
           OFFER: ${{ inputs.offer }}
         run: |
           if [ -n "$OFFER" ]; then
