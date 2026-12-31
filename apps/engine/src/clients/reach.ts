@@ -14,11 +14,12 @@ export type Reach = {
   readonly ready: Effect.Effect<void>;
   readonly answers: (path: string) => Effect.Effect<boolean>;
   readonly whenAnswers: (path: string) => Effect.Effect<void>;
+  readonly askAgain: (path: string) => Effect.Effect<void>;
 };
 
 type Running = { helper: Helper | undefined; readonly ready: Promise<void>; isReady: boolean; isProving: boolean; repeats: number };
 
-type Asked = { readonly from: Promise<number>; readonly answer: Promise<void>; readonly resolve: () => void; by: Running | undefined; isAnswered: boolean; isSilent: boolean; isLost: boolean; pause: number; timer: ReturnType<typeof setTimeout> | undefined };
+type Asked = { from: Promise<number>; readonly answer: Promise<void>; readonly resolve: () => void; by: Running | undefined; at: number; isAnswered: boolean; isSilent: boolean; isLost: boolean; pause: number; timer: ReturnType<typeof setTimeout> | undefined };
 
 const startWait = 10_000;
 
@@ -28,7 +29,7 @@ const mostThreads = system === "win32" ? 40 : 256;
 
 const mostRepeats = Math.floor(mostThreads / 5);
 
-type Waits = { readonly wait?: number; readonly freshFor?: number; readonly idle?: number; readonly again?: number; readonly repeats?: number };
+type Waits = { readonly wait?: number; readonly freshFor?: number; readonly idle?: number; readonly again?: number; readonly between?: number; readonly repeats?: number };
 
 const later = (after: number, use: () => void) => {
   const timer = setTimeout(use, after);
@@ -36,7 +37,7 @@ const later = (after: number, use: () => void) => {
   return timer;
 };
 
-export const makeReach = (start: StartHelper, { wait = 3000, freshFor = 100, idle = 90_000, again = 30_000, repeats = mostRepeats }: Waits = {}): Reach => {
+export const makeReach = (start: StartHelper, { wait = 3000, freshFor = 100, idle = 90_000, again = 30_000, between = 10_000, repeats = mostRepeats }: Waits = {}): Reach => {
   const known = new Map<string, Asked>();
   let current: Running | undefined;
   let rest: ReturnType<typeof setTimeout> | undefined;
@@ -85,7 +86,7 @@ export const makeReach = (start: StartHelper, { wait = 3000, freshFor = 100, idl
       },
       answered: (path) => {
         if (path === proof) started.isProving = false;
-        else answered(path);
+        else if (current === started) answered(path);
       },
       gone: () => {
         resolve();
@@ -106,14 +107,23 @@ export const makeReach = (start: StartHelper, { wait = 3000, freshFor = 100, idl
     });
   };
 
+  const renew = (used: Running) => {
+    current = undefined;
+    for (const [path, asked] of [...known]) if (!asked.isAnswered) ask(path, asked);
+    used.helper?.end();
+  };
+
   const ask = (path: string, asked: Asked) => {
+    if (current !== undefined && asked.by === current) {
+      if (current.repeats >= repeats) return renew(current);
+      current.repeats += 1;
+    }
     const by = running();
-    const isRepeat = asked.by === by;
     asked.by = by;
+    asked.at = performance.now();
     clearTimeout(rest);
     clearTimeout(asked.timer);
-    if (isRepeat) by.repeats += 1;
-    if (!isRepeat || by.repeats <= repeats) by.helper?.ask(path);
+    by.helper?.ask(path);
     void by.ready.then(() => {
       if (asked.isAnswered || asked.by !== by) return;
       asked.timer = later(wait, () => {
@@ -129,7 +139,7 @@ export const makeReach = (start: StartHelper, { wait = 3000, freshFor = 100, idl
     const held = known.get(path);
     if (held !== undefined) return held;
     const { promise, resolve } = Promise.withResolvers<void>();
-    const asked: Asked = { from: running().ready.then(() => performance.now()), answer: promise, resolve, by: undefined, isAnswered: false, isSilent: false, isLost: false, pause: again, timer: undefined };
+    const asked: Asked = { from: running().ready.then(() => performance.now()), answer: promise, resolve, by: undefined, at: 0, isAnswered: false, isSilent: false, isLost: false, pause: again, timer: undefined };
     known.set(path, asked);
     ask(path, asked);
     return asked;
@@ -143,6 +153,13 @@ export const makeReach = (start: StartHelper, { wait = 3000, freshFor = 100, idl
       return asked.isAnswered;
     });
 
+  const askedAgain = (path: string) => {
+    const asked = known.get(path);
+    if (asked === undefined || asked.isAnswered || performance.now() - asked.at < between) return;
+    ask(path, asked);
+    asked.from = running().ready.then(() => performance.now());
+  };
+
   return {
     ready: Effect.promise(() => {
       const { ready } = running();
@@ -151,6 +168,7 @@ export const makeReach = (start: StartHelper, { wait = 3000, freshFor = 100, idl
     }),
     answers: (file) => Effect.flatMap(answersWithin(path.dirname(file)), (answered) => (answered ? answersWithin(file) : Effect.succeed(false))),
     whenAnswers: (file) => Effect.andThen(Effect.promise(() => askedFor(path.dirname(file)).answer), Effect.promise(() => askedFor(file).answer)),
+    askAgain: (file) => Effect.sync(() => [path.dirname(file), file].forEach(askedAgain)),
   };
 };
 

@@ -154,7 +154,9 @@ export const moveAside = (file: string, aside: string) =>
 
 export class Silent extends Data.TaggedError("Silent")<{ readonly file: string }> {}
 
-const isLost = (error: unknown) => typeof error === "object" && error !== null && "syscall" in error && !isRefusal(error);
+const lost = new Set(["ECONNABORTED", "ECONNRESET", "EHOSTDOWN", "EHOSTUNREACH", "EIO", "ENETDOWN", "ENETUNREACH", "ENODEV", "ENOTCONN", "ENXIO", "ESTALE", "ETIMEDOUT", ...(system === "win32" ? ["EFAULT", "EUNKNOWN"] : [])]);
+
+const isLost = (error: unknown) => lost.has(codeOf(error) ?? "");
 
 export const filesThrough = (answers: (file: string) => Effect.Effect<boolean>) => {
   const through =

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { Effect, Fiber, Option, Result, Schedule } from "effect";
@@ -280,20 +280,27 @@ describe("a settings folder that does not answer", () => {
     expect(seen).toEqual({ state: "not_answering", then: "absent", entry: false });
   });
 
-  test.skipIf(system === "win32")("a connect waits when the drive answers with an error after the entry was written, and counts once the drive is back", async () => {
+  test.each([
+    { code: "ENOTCONN", state: "not_answering" },
+    { code: "ENOSPC", state: "valid" },
+  ])("a connect that meets $code after the entry was written leaves the page at $state", async ({ code, state }) => {
     const { file, life } = onDrive();
-    let back: Effect.Effect<void> = Effect.void;
+    const { rmSync } = fs;
+    const broken = spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      if (path.dirname(String(target)) === path.dirname(file)) throw Object.assign(new Error(code), { code, syscall: "rm" });
+      rmSync(target, options);
+    });
     const seen = await life(
       (configurator) =>
         Effect.gen(function* () {
-          const connect = yield* answerOf(configurator.connect(request));
-          const { state } = yield* shown(configurator);
-          yield* back;
-          return { connect, state, then: yield* settled(configurator), entry: entryIn(file) };
+          yield* Effect.exit(configurator.connect(request));
+          const during = yield* shown(configurator);
+          broken.mockRestore();
+          return { state: during.state, then: yield* settled(configurator), entry: entryIn(file) };
         }),
-      { retryAfter: 20, reached: (point) => (point === "connect:linked" ? Effect.map(takenAway(file, "answers with an error"), (undo) => void (back = undo)) : Effect.void) },
-    );
-    expect(seen).toEqual({ connect: "ConfigUnreadable", state: "not_answering", then: "valid", entry: true });
+      { retryAfter: 20 },
+    ).finally(() => broken.mockRestore());
+    expect(seen).toEqual({ state, then: "valid", entry: true });
   });
 
   test("another undo or connect goes on at once when the drive is back, and says that it cannot read the settings before", async () => {
@@ -316,6 +323,26 @@ describe("a settings folder that does not answer", () => {
       { retryAfter: 60_000 },
     );
     expect(seen).toEqual({ before: ["ConfigUnreadable", "ConfigUnreadable"], undo: "already_absent", entry: false, connect: "applied" });
+  });
+
+  test("a click finds another drive under the same path, for a waiting undo and for the settings of every program", async () => {
+    const { file, drive, life } = onDrive();
+    const seen = await life(
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          yield* drive.stop;
+          const silent = yield* configurator.profilesIn(codex);
+          yield* drive.replace;
+          const found = yield* configurator.profilesIn(codex);
+          yield* drive.stop;
+          yield* answerOf(configurator.undo({ client: codex }));
+          yield* drive.replace;
+          return { silent: silent.unread, found: found.named, undo: yield* answerOf(configurator.undo({ client: codex })), entry: entryIn(file) };
+        }),
+      { retryAfter: 60_000 },
+    );
+    expect(seen).toEqual({ silent: true, found: ["codex-cli"], undo: "already_absent", entry: false });
   });
 
   test("an undo that the user repeats ends when the folder is gone for good", async () => {

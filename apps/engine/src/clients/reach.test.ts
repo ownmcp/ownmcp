@@ -108,6 +108,16 @@ describe("whether a path answers", () => {
     expect({ answer: await answer, asked: started.map(({ asked }) => asked) }).toEqual({ answer: false, asked: [[drive], [drive]] });
   });
 
+  test("a helper that was replaced answers for nothing any more", async () => {
+    const { started, start } = helpers();
+    const reach = makeReach(start, { wait: 200 });
+    const answer = run(reach.answers(`${drive}/codex`));
+    await Bun.sleep(20);
+    started[0]?.told.gone();
+    started[0]?.told.answered(drive);
+    expect(await answer).toBe(false);
+  });
+
   test("a helper that gives no sign any more is replaced, and healthy paths answer again", async () => {
     const { started, start } = helpers({ isDeafAt: 0 });
     const reach = makeReach(start, { wait: 30, freshFor: 0 });
@@ -130,14 +140,48 @@ describe("whether a path answers", () => {
     expect({ first: await run(reach.answers(`${drive}/codex`)), then: await run(Effect.timeoutOption(reach.whenAnswers(drive), 4000)).then(Option.isSome) }).toEqual({ first: false, then: true });
   });
 
-  test("asking again stops before it takes every thread of the helper", async () => {
+  test("a new helper goes on before asking again takes every thread of one, and another drive still counts", async () => {
     const { started, start } = helpers();
-    const reach = makeReach(start, { wait: 1, again: 1, repeats: 5 });
-    await run(Effect.forEach(Array.from({ length: 10 }, (_, at) => `${drive}/${at}/codex`), reach.answers, { concurrency: "unbounded" }));
-    const asked = () => started[0]?.asked.length ?? 0;
-    await eventually(() => asked() >= 15);
-    await Bun.sleep(100);
-    expect(asked()).toBe(15);
+    let isBack = false;
+    const reach = makeReach((told) => {
+      const { ask, end } = start(told);
+      return {
+        ask: (file) => {
+          ask(file);
+          if (isBack && file !== proof) told.answered(file);
+        },
+        end,
+      };
+    }, { wait: 5, again: 5, repeats: 5 });
+    const folders = Array.from({ length: 10 }, (_, at) => `${drive}/${at}`);
+    await run(Effect.forEach(folders, (folder) => reach.answers(`${folder}/codex`), { concurrency: "unbounded" }));
+    const isRenewed = await eventually(() => started.length >= 3);
+    const seen = { isRenewed, most: Math.max(...started.map(({ asked }) => asked.length)), alive: started.filter(({ isEnded }) => !isEnded).length };
+    isBack = true;
+    const back = await run(Effect.timeoutOption(Effect.forEach(folders, reach.whenAnswers, { concurrency: "unbounded" }), 4000));
+    expect({ ...seen, back: Option.isSome(back) }).toEqual({ isRenewed: true, most: 15, alive: 1, back: true });
+  });
+
+  test("a click asks for a silent path at once, and again only after a while", async () => {
+    const { started, start } = helpers();
+    let isBack = false;
+    const reach = makeReach((told) => {
+      const { ask, end } = start(told);
+      return {
+        ask: (file) => {
+          ask(file);
+          if (isBack && file !== proof) told.answered(file);
+        },
+        end,
+      };
+    }, { wait: 50, between: 200 });
+    const click = () => run(Effect.andThen(reach.askAgain(`${drive}/codex`), reach.answers(`${drive}/codex`)));
+    const first = await click();
+    isBack = true;
+    const soon = await click();
+    const asked = started[0]?.asked.length;
+    await Bun.sleep(200);
+    expect({ first, soon, asked, then: await click() }).toEqual({ first: false, soon: false, asked: 1, then: true });
   });
 
   test("a clock that is set back makes no question longer", async () => {

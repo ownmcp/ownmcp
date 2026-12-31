@@ -22,11 +22,12 @@ export const driveAt = (folder: string) => {
   };
   return {
     asked,
-    reach: (wait = 40, startsIn = 0) => makeReach(startedAfter(startsIn), { wait, freshFor: 0 }),
+    reach: (wait = 40, startsIn = 0) => makeReach(startedAfter(startsIn), { wait, freshFor: 0, between: 0 }),
     stop: Effect.andThen(
       Effect.sync(() => void (back ??= Promise.withResolvers<void>())),
       Effect.sleep(noticed),
     ),
+    replace: Effect.sync(() => void (back = undefined)),
     answer: Effect.andThen(
       Effect.sync(() => {
         back?.resolve();

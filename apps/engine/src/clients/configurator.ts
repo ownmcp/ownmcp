@@ -3,6 +3,7 @@ import { alias, type AlsoThere, type Connected, type Launch, launchOf, type Left
 import type { ClientProfile } from "@ownmcp.dev/actions/registry";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
+import { classOf } from "@ownmcp.dev/core/log";
 import { Context, Deferred, Duration, Effect, Option, Result, Schema, Semaphore } from "effect";
 import { bundledIn, bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
 import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
@@ -387,7 +388,10 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const profilesIn: Configurator["profilesIn"] = (client) =>
     Effect.gen(function* () {
       const current = destinationOf(client, system, settings.surroundings);
-      if (current !== undefined) yield* Effect.catchCause(journal.remember(osUser, client.id, alias, current), () => Effect.void);
+      if (current !== undefined) {
+        yield* settings.reach.askAgain(current);
+        yield* Effect.catchCause(journal.remember(osUser, client.id, alias, current), () => Effect.void);
+      }
       const written = yield* Effect.option(settingsEntryIn(client));
       const held = yield* elsewhereIn(client);
       const named = [Option.getOrUndefined(written), ...held.map(({ entry }) => entry)].map(profileOf).filter((profile) => profile !== undefined);
@@ -452,6 +456,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
           yield* journal.wantUndone(busy.operation, wanted);
           waiting.set(planned.path, { ...held, waits: "undo" });
         }
+        yield* settings.reach.askAgain(planned.path);
         if (!(yield* settings.reach.answers(planned.path))) return yield* Effect.fail(new Silent({ file: planned.path }));
         const tried = yield* Deferred.make<boolean>();
         yield* settings.later(Effect.flatMap(held.settle(true), (isSettled) => Effect.asVoid(Deferred.succeed(tried, isSettled))));
@@ -666,7 +671,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     return wanted === undefined ? settled : Effect.andThen(settled, unlessSilent(undoing({ client, ...wanted, onlyRecorded: true })));
   };
 
-  const leftOpen = (id: string, defect: unknown) => Effect.logWarning(`client operation ${id} stays open: ${isRefusal(defect) ? "the system refused access to its folder" : "it failed"}`);
+  const leftOpen = (id: string, defect: unknown) => Effect.logWarning(`client operation ${id} stays open: ${isRefusal(defect) ? "the system refused access to its folder" : classOf(defect)}`);
 
   const openOperation = (id: string) => Effect.map(journal.open, (operations) => operations.find((operation) => operation.id === id));
 
