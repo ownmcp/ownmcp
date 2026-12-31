@@ -623,6 +623,26 @@ describe("a credential in a recording", () => {
     expect(JSON.stringify(requests)).not.toContain(mixed);
   });
 
+  test.each([
+    ["nothing", "Content-Length", "0", 0],
+    ["nothing over a newer connection", "content-length", "0", 0],
+    ["something", "Content-Length", "31", 1],
+  ])("a form that Chrome keeps no body of counts as missed only when it sent something: %s", async (_, name, length, unheard) => {
+    const { receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set("Network.getRequestPostData s", Effect.fail(new Refused({ method: "Network.getRequestPostData", detail: "No post data available for the request" })));
+        return yield* recordedOn(feed, {}, () =>
+          feed.publish([
+            ...exchange({ id: "form", loader: "form", frame: "child", type: "Document", method: "POST", sent: "omitted" }),
+            { method: "Network.requestWillBeSentExtraInfo", params: { requestId: "form", headers: { [name]: length } }, sessionId: tab.session },
+          ]),
+        );
+      }),
+    );
+    expect(receipt.unheard).toBe(unheard);
+  });
+
   const issued = mixed;
   const bearer = { authorization: `Bearer ${issued}` };
   const extra = (method: string, headers: Readonly<Record<string, string>>) => ({ method: `Network.${method}ExtraInfo`, params: { requestId: "x", headers }, sessionId: tab.session });
