@@ -7,9 +7,10 @@ import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal, type Registration } from "@ownmcp.dev/contracts/grant";
 import { type CurrentTool, grantDenied, idOf, type Resource, resourceLevel } from "@ownmcp.dev/core/grant";
 import { fullOf } from "@ownmcp.dev/mirror/storage-authority";
-import { Clock, Context, Data, DateTime, Effect, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Clock, Context, Data, DateTime, Effect, Exit, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Inventory } from "./accounts.ts";
 import { Accounts } from "./admission.ts";
+import { type Affected, EventAuthority } from "./events/authority.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
 import { type CurrentGrant, GrantGeneration, keyOf } from "./grant-generation.ts";
 import { copyOf, isAbsent, keepCopy, replaceFile } from "./staged-file.ts";
@@ -418,7 +419,7 @@ const isActionCaller = (caller: Caller): caller is ActionCaller => caller._tag =
 
 export const actionCaller = Principal.use((caller: Caller) => (isActionCaller(caller) ? Effect.succeed(caller) : Effect.fail(grantDenied)));
 
-const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Numbered) => Effect.Effect<void, CatalogError>, gate: AuthorityGate): Profiles => {
+const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Numbered) => Effect.Effect<void, CatalogError>, gate: AuthorityGate, authority: EventAuthority): Profiles => {
   const find = (id: string) => Effect.map(SubscriptionRef.get(held), ({ profiles }) => Option.fromNullishOr(profiles.find((profile) => profile.id === id)));
   const current = (principal: GrantPrincipal) => {
     const closed = closedGrant(principal);
@@ -436,6 +437,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
   };
   const turns = new Map<string, Turn>();
   const leaving = new Map<string, ReadonlyArray<Turn>>();
+  const closedBy = new Map<string, Set<string>>();
   const oneEnding = Semaphore.makeUnsafe(1);
   const oneConnect = Semaphore.makeUnsafe(1);
   const onTrial = new Set<string>();
@@ -466,6 +468,13 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
       for (const id of ids) turns.set(id, idleTurn());
       for (const program of programs) leaving.set(program, [...(leaving.get(program) ?? []).filter(({ running }) => running > 0), ...ended]);
     });
+  const remembered = (programs: ReadonlyArray<string>, ids: ReadonlyArray<string>) =>
+    Effect.sync(() => {
+      for (const program of programs) closedBy.set(program, new Set([...(closedBy.get(program) ?? []), ...ids]));
+    });
+  const connectedAgain = (id: string) => {
+    if (!onTrial.has(id)) for (const ids of closedBy.values()) ids.delete(id);
+  };
   const quietOf = (program: string) => Effect.suspend(() => Effect.forEach(leaving.get(program) ?? [], ({ quiet }) => quiet.await, { discard: true }));
   const stored = (state: Numbered) => renumbered(state, { ...state, profiles: closedIn(state.profiles, (each) => onTrial.has(each)) });
   const commit = <A, E = never>(update: (state: Held) => Effect.Effect<readonly [A, Held], CatalogError | E>) =>
@@ -488,7 +497,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
   const open: Profiles["open"] = (id, program) =>
     Effect.flatMap(SubscriptionRef.get(held), (state) =>
       isOpen(state, id) && chosenIn(state, program) === id && state.connected?.[program]?.includes(id) === true ? Effect.void : commit((current) => Effect.succeed([undefined, chosenBy(current, id, program)] as const)),
-    );
+    ).pipe(Effect.tap(() => Effect.sync(() => connectedAgain(id))));
   return {
     all: Effect.map(SubscriptionRef.get(held), ({ profiles }) => profiles),
     find,
@@ -518,13 +527,21 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
     disconnect: (ending, leaving) =>
       Effect.gen(function* () {
         const { program, withOthers } = ending;
-        const settling = commit<{ readonly ended: Ended; readonly given: ReadonlyArray<string>; readonly holders: ReadonlyArray<string> }, ProfileShared>((state) => {
+        type Settled = { readonly ended: Ended; readonly given: ReadonlyArray<string>; readonly holders: ReadonlyArray<string> };
+        const lost = (exit: Exit.Exit<Settled, CatalogError | ProfileShared>): ReadonlyArray<Affected> => {
+          const state = SubscriptionRef.getUnsafe(held);
+          if (Exit.isFailure(exit)) return [];
+          const { ended, given } = exit.value;
+          const ids = unionOf(given, [chosenIn(state, program)], ...[program, ...ended.others].map((each) => [...(closedBy.get(each) ?? [])]));
+          return ids.flatMap((id) => (isDisconnected(state, id) ? [{ _tag: "AssistantEnded", principal: stdio(id), connections: true } as const] : []));
+        };
+        const settling = authority.change("every", lost)(commit<Settled, ProfileShared>((state) => {
           const ended = endingIn(state, ending);
           if (ended.others.length > 0 && !withOthers) return Effect.fail(new ProfileShared({ others: ended.others }));
           const given = unionOf(ended.profiles, connectedTo(state, program), ending.entries[program] ?? []);
           return Effect.succeed([{ ended, given, holders: unionOf([program], ended.others, holdersOf(state, ended.profiles)) }, endedIn(state, program, ended.profiles)] as const);
-        });
-        const end = oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ ended: { profiles, others }, given, holders }) => Effect.andThen(dropped(holders, profiles), counted([program, ...others], given)))));
+        }));
+        const end = oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ ended: { profiles, others }, given, holders }) => Effect.all([dropped(holders, profiles), counted([program, ...others], given), remembered([program, ...others], given)], { discard: true }))));
         const { others: sharing } = endingIn(yield* SubscriptionRef.get(held), ending);
         const removals = [program, ...(withOthers ? sharing : [])].toSorted();
         const result = yield* removals.reduce(
@@ -564,6 +581,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
                           SubscriptionRef.modifyEffect(held, (state) =>
                             Effect.map(save(state), () => {
                               onTrial.delete(id);
+                              connectedAgain(id);
                               saved = true;
                               return [undefined, state] as const;
                             }),
@@ -572,9 +590,12 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
                       : Effect.void,
                   );
                   const returned = (state: Held) => returnedTo(before, state, id, program);
+                  const leavingAgain = Effect.catch(
+                    commit((state) => Effect.succeed([undefined, returned(state)] as const)),
+                    () => SubscriptionRef.update(held, (state) => renumbered(state, returned(state))),
+                  );
                   const wayBack = Effect.flatMap(SubscriptionRef.get(held), (opened) =>
-                    commit((state) => Effect.succeed([undefined, returned(state)] as const)).pipe(
-                      Effect.catch(() => SubscriptionRef.update(held, (state) => renumbered(state, returned(state)))),
+                    authority.change<void, never>("every", () => (closed ? [{ _tag: "AssistantEnded", principal: stdio(id), connections: false }] : []))(leavingAgain).pipe(
                       Effect.andThen(closed ? dropped(unionOf([program], holdersOf(opened, [id])), [id]) : Effect.void),
                     ),
                   );
@@ -603,18 +624,22 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
       Effect.flatMap(SubscriptionRef.get(held), (state) => (admits(state, principal) ? Effect.succeed(accessOf(grantOf(state, principal) ?? closedGrant(principal))) : Effect.fail(unknownPrincipal(principal)))),
     save: (request, inventory) => {
       const { principal } = request.grant;
-      return gate.changing(principal)(
+      const narrowed = (): ReadonlyArray<Affected> => {
+        const state = SubscriptionRef.getUnsafe(held);
+        return [{ _tag: "Narrowed", principal, grant: effective(state, principal, closedGrant(principal)) ?? closedGrant(principal) }];
+      };
+      return gate.changing(principal)(authority.change<GrantAccess, CatalogError>("every", narrowed)(
         commit((state) => {
           if (!admits(state, principal)) return Effect.fail(unknownPrincipal(principal));
           return Effect.map(regrantOf(grantOf(state, principal) ?? closedGrant(principal), request, inventory), (next) => [accessOf(next), { ...state, grants: [...state.grants.filter((other) => !holds(other, principal)), next] }] as const);
         }),
-      );
+      ));
     },
   };
 };
 
 export const Profiles = Context.Reference<Profiles>("ownmcp/engine/Profiles", {
-  defaultValue: () => make(Effect.runSync(Effect.flatMap(Clock.currentTimeMillis, (now) => SubscriptionRef.make(numbered(initial, now)))), () => Effect.void, Context.get(Context.empty(), AuthorityGate)),
+  defaultValue: () => make(Effect.runSync(Effect.flatMap(Clock.currentTimeMillis, (now) => SubscriptionRef.make(numbered(initial, now)))), () => Effect.void, Context.get(Context.empty(), AuthorityGate), Context.get(Context.empty(), EventAuthority)),
 });
 
 class StoreUnread extends Data.TaggedError("StoreUnread")<{ readonly absent: boolean; readonly bytes?: Uint8Array }> {}
@@ -660,6 +685,6 @@ export const layerProfiles = (file: string) =>
       const save = saving(file, unread);
       if (migrated) yield* Effect.catch(save(held), () => Effect.logWarning(`The migrated client grants in ${file} cannot be saved, so the next start migrates them again.`));
       const gate = makeGate();
-      return Context.make(Profiles, make(yield* SubscriptionRef.make(held), save, gate)).pipe(Context.add(AuthorityGate, gate));
+      return Context.make(Profiles, make(yield* SubscriptionRef.make(held), save, gate, yield* EventAuthority)).pipe(Context.add(AuthorityGate, gate));
     }),
   );
