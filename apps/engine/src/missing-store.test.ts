@@ -73,20 +73,21 @@ const states = {
 
 type State = keyof typeof states;
 
-const worlds = new Map<State, Promise<{ readonly root: string; readonly account: string }>>();
+const worlds = new Map<State, Promise<{ readonly root: string; readonly account: string; readonly asked: number }>>();
 
 const templates = scratch("missing-templates");
 
-const madeWorld = async (state: State, name: string = state) => {
-  const root = path.join(templates, name);
+const madeWorld = async (state: State) => {
+  const root = path.join(templates, state);
   fs.mkdirSync(root, { mode: 0o700 });
   const engine = await signInEngine(root);
   const account = await connectedAs(engine, engine.browser, "ann");
   await engine.ask("tool call", send(account, "i-1"));
+  const asked = Date.now();
   await engine.ask("tool call", conversation(account));
   await states[state](engine, account);
   await engine.stop();
-  return { root, account };
+  return { root, account, asked };
 };
 
 const copyOf = (template: string) => {
@@ -98,8 +99,13 @@ const copyOf = (template: string) => {
 const worldOf = async (state: State) => {
   const made = worlds.get(state) ?? madeWorld(state);
   worlds.set(state, made);
-  const { root, account } = await made;
-  return { root: copyOf(root), account };
+  const { root, account, asked } = await made;
+  return { root: copyOf(root), account, asked };
+};
+
+const stopped = (at: number) => {
+  const nanos = BigInt(at) * 1_000_000n;
+  return { ...shifted().clock, currentTimeMillisUnsafe: () => at, currentTimeMillis: Effect.succeed(at), currentTimeNanosUnsafe: () => nanos, currentTimeNanos: Effect.succeed(nanos) };
 };
 
 const tagIn = (answer: unknown) => (typeof answer === "object" && answer !== null && "_tag" in answer ? `${answer._tag}${"store" in answer ? ` ${answer.store}` : ""}` : "answered");
@@ -178,12 +184,11 @@ describe("a store that is missing beside an account", () => {
   });
 
   test("a stored answer still comes without the settings store, and not without the journal", async () => {
-    const { root: template, account } = await madeWorld("connected", "just answered");
     const answers = [];
     for (const store of ["settings", "journal"] as const) {
-      const root = copyOf(template);
+      const { root, account, asked } = await worldOf("connected");
       lose(root, store);
-      const { ask } = await signInEngine(root);
+      const { ask } = await signInEngine(root, { clock: stopped(asked) });
       answers.push(await ask("tool call", conversation(account)));
     }
     expect(answers).toEqual([expect.objectContaining({ observation: expect.objectContaining({ source: "mirror" }) }), missing("journal")]);
