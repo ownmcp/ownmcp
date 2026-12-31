@@ -44,6 +44,8 @@ const decodeMessage = Schema.decodeUnknownSync(Schema.fromJsonString(MessageBody
 
 const encodeThread = Schema.encodeSync(Schema.fromJsonString(ThreadBody));
 
+const decodeThread = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadBody));
+
 const encodePerson = Schema.encodeSync(Schema.fromJsonString(PersonBody));
 
 const encodeRow = Schema.encodeSync(Schema.fromJsonString(RowBody));
@@ -126,6 +128,7 @@ export interface SavedEntity {
 }
 
 export type Note =
+  | { readonly _tag: "AliasSaved"; readonly alias: SavedAlias }
   | { readonly _tag: "MarkerSaved"; readonly marker: Marker }
   | { readonly _tag: "TraceSaved" | "TraceTaken"; readonly trace: Trace }
   | { readonly _tag: "OccurrenceLeft" | "OccurrenceCommitted"; readonly occurrence: string };
@@ -652,6 +655,88 @@ export const takeGap = (account: Account, saved: Saved, { thread, changeKinds, r
   const draft = drafted(saved, at);
   const kinds = [...new Set(changeKinds.flatMap((kind) => kindsOf(kind, account)))].toSorted();
   loseIn(draft, thread === undefined || isForeign(thread, account) ? null : thread.id, kinds, range);
+  return takenOf(draft);
+};
+
+const settleRows = (draft: Draft, rows: ReadonlyArray<Present>) => {
+  const [first] = rows;
+  if (first === undefined) return;
+  if (rows.some((row) => isDeleted(draft, row, row.body.timestamp, authorOf(row.body)))) {
+    for (const row of rows) writeMessage(draft, row, null);
+    return;
+  }
+  const emptied = rows.map(({ body }) => emptiedAs(body)).find((state) => state !== undefined);
+  if (emptied !== undefined) return emptyText(draft, rows.filter(({ body }) => emptiedAs(body) === undefined), emptied);
+  const readable = rows.filter(isReadable);
+  const [one] = readable;
+  if (one === undefined) return;
+  const { editedAt, filesAt } = settleMissed(draft, first, authorOf(one.body), undefined);
+  if (editedAt !== null || filesAt !== null) for (const row of readable) writeMessage(draft, row, { ...row.body, editedAt: later(row.body.editedAt, editedAt), filesAt: later(row.body.filesAt, filesAt) });
+  const contentOf = ({ body: { text, attachments: files, reactions } }: Present<Readable>) => ({ text, files, reactions });
+  if (readable.some((row) => !Equal.equals(contentOf(row), contentOf(one)))) loseIn(draft, first.thread, ["message"]);
+};
+
+const settleMessages = (draft: Draft, isConcerned: (row: Present) => boolean) => {
+  const done = new Set<string>();
+  for (const { id, thread } of [...draft.messages.values()].filter(isPresent).filter(isConcerned)) {
+    if (done.has(messageEntity(id, thread))) continue;
+    let left = messagesAt(draft, { id, thread }).filter(isPresent);
+    for (const row of left) done.add(messageEntity(row.id, row.thread));
+    while (left[0] !== undefined) {
+      const author = authorOf(left[0].body);
+      const own = left.filter((row) => !isOther(draft, author, authorOf(row.body)));
+      left = left.filter((row) => !own.includes(row));
+      settleRows(draft, own);
+    }
+  }
+};
+
+const settleThreads = (draft: Draft, one: ReadonlyArray<ThingRow>, other: ReadonlyArray<ThingRow>) => {
+  const [first, second] = [one.find(isShown), other.find(isShown)];
+  if (first !== undefined && second !== undefined) {
+    const infoOf = (body: string) => {
+      const { thread: _thread, updatedAt: _updatedAt, ...info } = decodeThread(body);
+      return info;
+    };
+    if (!Equal.equals(infoOf(first.shown.body), infoOf(second.shown.body))) loseThing(draft, "thread");
+    return;
+  }
+  const [present, markers] = first === undefined ? [other.filter(isShown), one] : [one.filter(isShown), other];
+  if (present.length === 0 || markers.length === 0) return;
+  const marker = markedOf(draft, markers);
+  for (const { id } of present) {
+    writeThing(draft, "thread", id, null);
+    saveMarker(draft, "thread", id, marker);
+  }
+  loseThing(draft, "thread");
+};
+
+const joinGroups = (draft: Draft, { kind, from, to }: Alias) => {
+  const [group, gone] = [groupOf(draft, kind, from), groupOf(draft, kind, to)];
+  const members = [...draft.aliases.values()].filter((alias) => alias.kind === kind && alias.group === gone).map(({ id }) => id);
+  for (const id of new Set([from, to, gone, ...members])) {
+    if (draft.aliases.get(keyOf(kind, id))?.group === group) continue;
+    const alias = { kind, id, group };
+    draft.aliases.set(keyOf(kind, id), alias);
+    draft.notes.push({ _tag: "AliasSaved", alias });
+  }
+};
+
+export const takeAlias = (saved: Saved, alias: Alias, at: number): Taken => {
+  const draft = drafted(saved, at);
+  const { kind, from, to } = alias;
+  if (sameAs(saved, kind, from)(to)) return takenOf(draft);
+  const [one, other] = [thingsAt(saved, "thread", from), thingsAt(saved, "thread", to)];
+  joinGroups(draft, alias);
+  const isJoined = sameAs(draft, kind, from);
+  if (kind === "message") settleMessages(draft, ({ id }) => isJoined(id));
+  if (kind === "person") settleMessages(draft, ({ body }) => isJoined(authorOf(body) ?? ""));
+  if (kind === "thread") {
+    removeUpTo(draft, from, boundOf(draft, from));
+    settleMessages(draft, ({ thread }) => isJoined(thread));
+    endClaims(draft, from);
+    settleThreads(draft, one, other);
+  }
   return takenOf(draft);
 };
 
