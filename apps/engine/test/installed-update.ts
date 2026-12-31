@@ -63,10 +63,14 @@ const endApps = async () => {
   for (const { pid } of versionsOf()) await stopPid(pid);
 };
 
-const start = async (target: Target, { press = null, args = [], keepLog = false }: { readonly press?: string | null; readonly args?: readonly string[]; readonly keepLog?: boolean } = {}) => {
+const wanted = (press: string | null) => {
   fs.mkdirSync(drill, { recursive: true });
-  if (!keepLog) fs.rmSync(log, { force: true });
   fs.writeFileSync(path.join(drill, "request.json"), JSON.stringify({ from: installed, press }));
+};
+
+const start = async (target: Target, { press = null, args = [], keepLog = false }: { readonly press?: string | null; readonly args?: readonly string[]; readonly keepLog?: boolean } = {}) => {
+  if (!keepLog) fs.rmSync(log, { force: true });
+  wanted(press);
   const child = Bun.spawn([target.shell, ...args], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   tracked(child.pid);
   return child;
@@ -139,6 +143,13 @@ const assistant = (target: Target) => {
   };
 };
 
+const programsOf = ({ shell, engine, command, stdio, addon, unicode }: Target) => [shell, engine, command, stdio, addon, unicode.library, unicode.data];
+const digests = (target: Target) =>
+  Object.fromEntries(programsOf(target).map((file) => [path.basename(file), fs.existsSync(file) ? new Bun.CryptoHasher("sha256").update(fs.readFileSync(file)).digest("hex") : "missing"]));
+type Digests = ReturnType<typeof digests>;
+const strangers = (target: Target, packaged: Digests) =>
+  Object.entries(digests(target)).flatMap(([name, digest]) => (packaged[name] === digest ? [] : [name]));
+
 const updateFolder = (target: Target) => path.join(target.dataRoots[0] ?? "", "update");
 
 const removed = async (target: Target) => {
@@ -192,12 +203,13 @@ const click = async (target: Target, feed: ReturnType<typeof serve>, connected: 
     });
 };
 
-const calledMeanwhile = async (target: Target, feed: ReturnType<typeof serve>) => {
+const calledMeanwhile = async (target: Target, feed: ReturnType<typeof serve>, packaged: Digests | undefined, clicks: "once" | "in every app") => {
   await again(target);
   feed.turn("offered");
   const pressing = await start(target, { press: "Restart to update" });
-  await row(`assistants that start during the install leave ${next} running`, async () => {
+  await row(`assistants that start during the install leave ${next} running, with a click ${clicks}`, async () => {
     await reaches("The click", () => states(pressing.pid).some(({ kind }) => kind === "installing"));
+    if (clicks === "once") wanted(null);
     const deadline = Date.now() + 6 * minute;
     let calls = 0;
     let absent = 0;
@@ -219,9 +231,49 @@ const calledMeanwhile = async (target: Target, feed: ReturnType<typeof serve>) =
     last.end();
     const back = pages().some((shown) => shown.pid === successor()?.pid && settingsOf(next)(shown));
     const wrong = pages().filter(({ page }) => page.words.some((words) => words.includes("did not install")));
-    return verdict(calls > 0 && answered && back && wrong.length === 0 && shells.length === 1 && shells[0]?.version === next, `back ${back}, ${wrong.length} times "did not install", ${calls} starts, ${absent} times without a program, answered ${answered}, ${observed()}`);
+    const mixed = packaged === undefined ? [] : strangers(target, packaged);
+    return verdict(calls > 0 && answered && back && wrong.length === 0 && mixed.length === 0 && shells.length === 1 && shells[0]?.version === next, `other files ${JSON.stringify(mixed)}, back ${back}, ${wrong.length} times "did not install", ${calls} starts, ${absent} times without a program, answered ${answered}, ${observed()}`);
   });
 };
+
+const freshly = async (target: Target, newer: Target) => {
+  await again(newer);
+  const packaged = digests(newer);
+  await again(target);
+  const changed = strangers(target, packaged);
+  if (!changed.includes(path.basename(target.shell)) || !changed.includes(path.basename(target.engine))) throw new Error(`Both versions share the app or the engine: ${JSON.stringify(changed)}`);
+  return packaged;
+};
+
+const anotherSetupRuns = 1618;
+
+const twoSetups = (target: Target, newer: Target, packaged: Digests) =>
+  row(`two setups at the same time leave each file of ${next} and start no ${installed}`, async () => {
+    const outcomes: Outcome[] = [];
+    for (const later of [0, 2_000, 5_000]) {
+      await again(target);
+      fs.rmSync(log, { force: true });
+      wanted(null);
+      const setup = async (after: number) => {
+        await Bun.sleep(after);
+        return run([newer.setup ?? "", "/S", "/UPDATE", "/R", "/ARGS"], { timeoutMs: 3 * minute });
+      };
+      const codes = (await Promise.all([setup(0), setup(later)])).map(({ exitCode }) => exitCode);
+      const opened = await reaches("The start of the new version", () => successor() !== undefined, minute);
+      const mixed = strangers(target, packaged);
+      const versions = versionsOf().map(({ version }) => version);
+      outcomes.push(
+        verdict(
+          codes.includes(0) && codes.includes(anotherSetupRuns) && opened && mixed.length === 0 && versions.every((version) => version === next),
+          `${later} ms later: codes ${JSON.stringify(codes)}, other files ${JSON.stringify(mixed)}, started ${JSON.stringify(versions)}`,
+        ),
+      );
+    }
+    return verdict(
+      outcomes.every(({ result }) => result === "pass"),
+      outcomes.map(({ observed }) => observed).join(" | "),
+    );
+  });
 
 const brokenEngine = async (target: Target, feed: ReturnType<typeof serve>) => {
   await again(target);
@@ -367,11 +419,14 @@ if (import.meta.main)
       await byHand(target, await read(newer), feed);
       return nothingOfThePerson(feed);
     }
+    const packaged = process.platform === "win32" ? await freshly(target, await read(newer)) : undefined;
     await click(target, feed, false);
     if (process.platform === "win32") await nothingLeft(target);
     if (process.platform === "darwin") await signature(target);
     await click(target, feed, true);
-    await calledMeanwhile(target, feed);
+    await calledMeanwhile(target, feed, packaged, "once");
+    await calledMeanwhile(target, feed, packaged, "in every app");
+    if (packaged !== undefined) await twoSetups(target, await read(newer), packaged);
     await brokenEngine(target, feed);
     await refusals(target, feed);
     await nextStarts(target, feed);
