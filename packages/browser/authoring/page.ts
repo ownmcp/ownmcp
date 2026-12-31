@@ -27,9 +27,13 @@ export interface Page {
 
 const limits: WalkLimits = { elements: 200_000, characters: structureLimits.characters, read: 1_048_576 };
 
+const longestHold = 100;
+
+const mostParts = 20;
+
 const Boxes = Schema.Array(Schema.Struct({ x: Schema.Number, y: Schema.Number, width: Schema.Number, height: Schema.Number }));
 
-const Drawn = Schema.Array(Schema.String);
+const Drawn = Schema.Struct({ texts: Schema.Array(Schema.String), isDone: Schema.Boolean });
 
 const Quads = Schema.decodeUnknownEffect(Schema.Struct({ quads: Schema.Array(Schema.Array(Schema.Number)) }));
 
@@ -51,14 +55,17 @@ interface InPage {
   readonly bare: Bare;
   boxesOf: (node: PageNode) => ReadonlyArray<Box>;
   readonly outlines: Outlines;
+  search: { readonly asked: ReadonlySet<string>; readonly open: Array<PageNode>; readonly outlined: Map<PageNode, boolean> };
 }
 
+declare const performance: { readonly now: () => number };
 declare const document: { readonly documentElement: PageNode | null };
 declare const visualViewport: Readonly<Record<"offsetLeft" | "offsetTop" | "width" | "height", number>>;
 declare const getComputedStyle: (node: PageNode) => Readonly<Record<"display" | "stroke" | "strokeWidth", string>>;
 declare const Range: new () => { readonly selectNodeContents: (node: PageNode) => void; readonly getClientRects: () => Iterable<Box> };
 
-function drawnInPage(this: InPage, texts: ReadonlyArray<string>): typeof Drawn.Type {
+function drawnInPage(this: InPage, within: number, texts: ReadonlyArray<string> | undefined): typeof Drawn.Type {
+  const until = performance.now() + within;
   this.boxesOf = (node) => {
     const seen = ({ x, y, width, height }: Box, more = 0): Box => ({ x: x - visualViewport.offsetLeft - more, y: y - visualViewport.offsetTop - more, width: width + 2 * more, height: height + 2 * more });
     if (node.nodeType !== 3) return [seen(this.bare(node).getBoundingClientRect())];
@@ -84,7 +91,9 @@ function drawnInPage(this: InPage, texts: ReadonlyArray<string>): typeof Drawn.T
     const own = node.nodeType === 1 ? this.bare(node) : node;
     return own.assignedSlot ?? own.parentElement ?? own.getRootNode().host;
   };
-  const [outlineOf, outlined] = [this.outlines(), new Map<PageNode, boolean>()];
+  if (texts !== undefined) this.search = { asked: new Set(texts), open: document.documentElement === null || texts.length === 0 ? [] : [document.documentElement], outlined: new Map() };
+  const { asked, open, outlined } = this.search;
+  const outlineOf = this.outlines();
   const isOutlined = (node: PageNode): boolean => {
     const element = around(node);
     if (element === undefined) return false;
@@ -95,16 +104,16 @@ function drawnInPage(this: InPage, texts: ReadonlyArray<string>): typeof Drawn.T
     return is;
   };
   const drawn = new Set<string>();
-  const asked = new Set(texts);
-  const open = document.documentElement === null || asked.size === 0 ? [] : [document.documentElement];
-  for (let node = open.pop(); node !== undefined; node = open.pop()) {
+  while (performance.now() < until) {
+    const node = open.pop();
+    if (node === undefined) break;
     const { nodeType, data = "" } = node;
     if (nodeType === 3 && asked.has(data) && !drawn.has(data) && isLaid(node) && (this.boxesOf(node).some(isNear) || isOutlined(node))) drawn.add(data);
     if (nodeType !== 1 && nodeType !== 11) continue;
     const { childNodes, shadowRoot } = nodeType === 1 ? this.bare(node) : node;
     open.push(...childNodes, ...(shadowRoot == null ? [] : [shadowRoot]));
   }
-  return [...drawn];
+  return { texts: [...drawn], isDone: open.length === 0 };
 }
 
 function placesInPage(this: InPage, ...nodes: ReadonlyArray<PageNode>): ReadonlyArray<typeof Boxes.Type> {
@@ -130,7 +139,14 @@ export const pageOf = (bound: Bound): Effect.Effect<Page, NoPicture> =>
       drawnAmong: (texts) =>
         Effect.gen(function* () {
           if (yield* asked(walkOf(world, limits))) return yield* new NoPicture({ reason: "size" });
-          return yield* asked(world.ask(drawnInPage, Drawn, [{ value: [...texts] }]));
+          const drawn = new Set<string>();
+          let part = yield* asked(world.ask(drawnInPage, Drawn, [{ value: longestHold }, { value: [...texts] }]));
+          for (let parts = 1; !part.isDone; parts += 1) {
+            if (parts === mostParts) return yield* new NoPicture({ reason: "size" });
+            for (const text of part.texts) drawn.add(text);
+            part = yield* asked(world.ask(drawnInPage, Drawn, [{ value: longestHold }]));
+          }
+          return [...drawn, ...part.texts];
         }),
       areClear: (texts, isChanged) => Effect.flatMap(asked(held(texts.map(({ node }) => node))), (given) => Effect.mapError(areClear(world, given.map(({ objectId }, at) => ({ objectId, text: texts[at]?.text ?? "" })), isChanged), (failure) => (failure._tag === "NoPicture" ? failure : failed))),
       placesOf: (nodes) =>

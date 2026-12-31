@@ -258,6 +258,7 @@ const refused = {
   filterAroundInnerFrame: `<iframe style="filter:drop-shadow(0 200px red);height:120px" srcdoc="<iframe srcdoc='<b>words</b>'></iframe>"></iframe>`,
   filterAroundObject: `<object data="data:text/html,<b>words</b>" type="text/html" style="filter:drop-shadow(0 200px red);height:120px"></object>`,
   columnsFar: `<div style="columns:2;column-fill:auto;height:2000px"><div style="height:1960px"></div><div class="r" aria-hidden="true" style="white-space:pre;orphans:1;widows:1">${Array.from({ length: 12 }, () => "correcthorse").join("\n")}</div></div>${copying}`,
+  columnsFarOnLongPage: `<div style="columns:2;column-fill:auto;height:2000px"><div style="height:1960px"></div><div class="r" aria-hidden="true" style="white-space:pre;orphans:1;widows:1">${Array.from({ length: 12 }, () => "correcthorse").join("\n")}</div></div>${copying}<div class="many"></div><script>document.querySelector(".many").innerHTML = Array.from({ length: 12000 }, (_, at) => "<p>line " + at + "</p>").join("")</script>`,
   iconName: `<a class="r" href="/next" style="text-decoration:none"><i role="img" aria-label="Password:" style="color:aqua">*</i> correcthorse</a>`,
   tightFont: `${tightFont}<p class="r tight">${pictureSecret}</p>`,
   tightFontBefore: `${tightFont}<style>.q::before { content: "${pictureSecret}"; font: 40px tight }</style><p class="r q" style="margin-top:60px"></p>`,

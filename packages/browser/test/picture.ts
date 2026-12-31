@@ -261,6 +261,7 @@ const refusals = {
   columnsScrolled: "place",
   columnsBefore: "place",
   columnsFar: "place",
+  columnsFarOnLongPage: "place",
   iconName: "place",
   farShadow: "shadow",
   farReflection: "reflection",
