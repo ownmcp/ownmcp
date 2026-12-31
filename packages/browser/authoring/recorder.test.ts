@@ -20,7 +20,7 @@ const received = async (body: string, setup: Parameters<typeof recorded>[0] = {}
 
 const detached = { method: "Target.detachedFromTarget", params: { sessionId: tab.session } };
 
-const worker = (sessionId: string, type = "worker", parent: string = tab.session) => ({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { type } }, sessionId: parent });
+const worker = (sessionId: string, type = "worker", parent: string = tab.session) => ({ method: "Target.attachedToTarget", params: { sessionId, waitingForDebugger: true, targetInfo: { type } }, sessionId: parent });
 
 const skipped = (sessionId: string, method: Extract<Event, { readonly skipped: true }>["method"] = "Network.requestWillBeSent") => ({ method, sessionId, skipped: true }) as const satisfies Event;
 
@@ -149,17 +149,27 @@ describe("the scope of a recording", () => {
   const frameGone = { method: "Target.detachedFromTarget", params: { sessionId: "f" }, sessionId: tab.session };
 
   test.each([
-    ["a new frame of another site loads", false, 0, [joinedFrame(true), inFrame("far", "f1")]],
-    ["a frame in a frame of another site goes to another document", false, 0, [joinedFrame(false), inFrame("inner", "i2")]],
-    ["a frame of another site goes to another document", false, 1, [joinedFrame(false), inFrame("far", "f2")]],
-    ["a new frame of another site goes to a second document", false, 1, [joinedFrame(true), inFrame("far", "f1"), inFrame("far", "f2")]],
-    ["a frame of another site goes to another document and is removed", false, 1, [joinedFrame(false), inFrame("far", "f2"), frameGone]],
-    ["a frame of another site is removed", false, 1, [joinedFrame(false), frameGone]],
-    ["a navigation takes a frame of another site away with its page", true, 0, [joinedFrame(false), navigated("l2"), frameGone]],
-    ["a navigation takes a frame of another site away before its page", true, 0, [joinedFrame(false), frameGone, navigated("l2")]],
-    ["a frame of another site leaves the next document", true, 1, [navigated("l2"), joinedFrame(true), inFrame("far", "f1"), frameGone]],
-  ] as const)("counts each document that leaves, since nobody hears its last requests: %s", async (_, navigates, unheard, events) => {
-    const { requests, receipt } = await recorded({ navigates }, [...events, { id: "r", loader: navigates ? "l2" : tab.loader, body: `{"a":1}` }]);
+    ["a new frame of another site loads", false, 0, false, [joinedFrame(true), inFrame("far", "f1")]],
+    ["a new frame of another site stays empty", false, 0, false, [joinedFrame(true)]],
+    ["a frame of another site stays", false, 0, true, []],
+    ["a frame in a frame of another site goes to another document", false, 0, true, [inFrame("inner", "i2")]],
+    ["a frame of another site goes to another document", false, 1, true, [inFrame("far", "f2")]],
+    ["a new frame of another site goes to a second document", false, 1, false, [joinedFrame(true), inFrame("far", "f1"), inFrame("far", "f2")]],
+    ["a frame of another site goes to another document and is removed", false, 1, true, [inFrame("far", "f2"), frameGone]],
+    ["a frame of another site is removed", false, 1, true, [frameGone]],
+    ["a navigation takes a frame of another site away with its page", true, 0, true, [navigated("l2"), frameGone]],
+    ["a navigation takes a frame of another site away before its page", true, 0, true, [frameGone, navigated("l2")]],
+    ["a navigation takes a worker away with its page", true, 0, false, [worker("w"), navigated("l2"), { ...frameGone, params: { sessionId: "w" } }]],
+    ["a frame of another site leaves the next document", true, 1, false, [navigated("l2"), joinedFrame(true), inFrame("far", "f1"), frameGone]],
+  ] as const)("counts each document that leaves, since nobody hears its last requests: %s", async (_, navigates, unheard, isThere, events) => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        if (isThere) feed.replies.set(`Target.setAutoAttach ${tab.session}`, Effect.suspend(() => (feed.replies.delete(`Target.setAutoAttach ${tab.session}`), Effect.as(feed.publish([joinedFrame(false)]), {}))));
+        feed.answer("r", `{"a":1}`);
+        return yield* recordedOn(feed, { navigates }, () => feed.publish([...events, ...exchange({ id: "r", loader: navigates ? "l2" : tab.loader })]));
+      }),
+    );
     expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : undefined]]);
   });
 
@@ -470,7 +480,6 @@ describe("a credential in a recording", () => {
 
   const nothing = Effect.never;
   const refused = Effect.fail(new Refused({ method: "Target.attachToTarget", detail: "No target with given id found" }));
-  const ended = Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Session with given id not found." }));
 
   const silences: ReadonlyArray<readonly [string, number, ReadonlyArray<Event>, ReadonlyArray<readonly [string, Effect.Effect<object, Refused>]>, ReadonlyArray<Event>?]> = [
     ["the page opens a tab", 1, [windowOpened, opened("two")], []],
@@ -491,7 +500,7 @@ describe("a credential in a recording", () => {
     ["a tab that was open before goes to another document", 1, [{ ...navigated("two2", "two"), sessionId: "session of two" }], [], [opened("two")]],
     ["a tab that was open before closes", 1, [{ method: "Target.detachedFromTarget", params: { sessionId: "session of two" } }], [], [opened("two")]],
     ["a worker refuses the last question and is still there", 1, [worker("w")], [["Runtime.evaluate w", refused]]],
-    ["a worker has ended before the last question", 0, [worker("w")], [["Runtime.evaluate w", ended]]],
+    ["a worker ends by itself", 1, [worker("w"), { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], []],
     ["a frame goes before it is heard", 1, [worker("f", "iframe")], [["Network.enable f", refused]]],
     ["a worker never answers", 1, [worker("w")], [["Network.enable w", nothing]]],
     ["the workers of a worker are not heard", 1, [worker("w")], [["Target.setAutoAttach w", refused]]],
@@ -499,13 +508,11 @@ describe("a credential in a recording", () => {
     ["a shared worker starts", 1, [shared("one")], []],
     ["a shared worker that ran before refuses", 1, [], [["Target.attachToTarget one", refused]], [shared("one")]],
     ["the network of a shared worker that ran before is not heard", 1, [], [["Network.enable session of one", refused]], [shared("one")]],
-    ["a shared worker that ran before has no pages to report", 0, [], [["Page.enable session of one", refused]], [shared("one")]],
     ["a shared worker ended before the action", 0, [], [["Target.attachToTarget one", refused]], [shared("one"), gone("one")]],
     ["a tab of the person opens", 0, [alone("two")], []],
     ["a tab of the person opens for a download of the page", 0, [requested("download"), alone("two")], []],
     ["another page opens a tab", 0, [{ ...windowOpened, sessionId: "of another page" }, requested("newTab", site, "of another page"), opened("two", "other")], []],
     ["a worklet, which has no network, refuses", 0, [worker("a", "worklet")], [["Target.setAutoAttach a", refused]]],
-    ["a worker has no pages to report", 0, [worker("w")], [["Page.enable w", refused]]],
     ["a tab closed before the action", 0, [], [["Target.attachToTarget two", refused]], [opened("two"), gone("two")]],
     ["the page opens nothing and does not answer", 1, [], [["Runtime.evaluate s", nothing]]],
     ["the page crashes and answers no more", 1, [{ method: "Inspector.targetCrashed", params: {}, sessionId: tab.session }], [["Runtime.evaluate s", nothing]]],
@@ -599,7 +606,7 @@ describe("a credential in a recording", () => {
         return ["Network.enable", "Target.setAutoAttach", "Page.enable"].map((name) => feed.calls.filter(({ method, params }) => method === name && Reflect.get(params ?? {}, "waitForDebuggerOnStart") !== false).map(({ sessionId }) => sessionId).toSorted());
       }),
     );
-    expect(asked).toEqual(Array.from({ length: 3 }, () => ["f", "g", tab.session, "v", "w"]));
+    expect(asked).toEqual([["f", "g", tab.session, "v", "w"], ["f", "g", tab.session, "v", "w"], ["f", "g", tab.session]]);
   });
 
   test.each([
@@ -614,7 +621,7 @@ describe("a credential in a recording", () => {
         return feed.calls;
       }),
     );
-    expect(calls.filter(({ sessionId }) => sessionId === "w").slice(0, 4).map(({ method }) => method)).toEqual(["Network.enable", "Target.setAutoAttach", "Page.enable", "Runtime.runIfWaitingForDebugger"]);
+    expect(calls.filter(({ sessionId }) => sessionId === "w").slice(0, 3).map(({ method }) => method)).toEqual(["Network.enable", "Target.setAutoAttach", "Runtime.runIfWaitingForDebugger"]);
   });
 
   test.each([
@@ -659,7 +666,7 @@ describe("a credential in a recording", () => {
         const feed = yield* makeFeed();
         feed.replies.set("Target.setAutoAttach w", Effect.as(feed.publish([worker("v", "worker", "w")]), {}));
         feed.replies.set("Runtime.evaluate s", Effect.as(feed.publish([worker("w")]), {}));
-        feed.replies.set("Page.enable w", Effect.as(feed.publish([worker("a", "worklet")]), {}));
+        feed.replies.set("Network.enable w", Effect.as(feed.publish([worker("a", "worklet")]), {}));
         yield* recordedOn(feed, {}, () => Effect.void);
         return feed.calls;
       }),
