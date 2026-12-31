@@ -122,7 +122,19 @@ import sys, time
 path, first, step, pause, rounds, stall = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]), int(sys.argv[5]), float(sys.argv[6])
 request = sys.stdin.buffer.read()
 if sys.platform == "win32":
-    pipe = open(path, "r+b", buffering=0)
+    import ctypes, errno
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    still_busy = 121
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            pipe = open(path, "r+b", buffering=0)
+            break
+        except OSError as refused:
+            if refused.errno != errno.EINVAL or (not kernel.WaitNamedPipeW(path, 100) and ctypes.get_last_error() != still_busy):
+                raise
+            if time.monotonic() > deadline:
+                raise TimeoutError("every instance of the pipe stayed busy for 5 s") from refused
     send, receive = pipe.write, pipe.read
 else:
     import socket
