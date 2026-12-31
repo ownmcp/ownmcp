@@ -18,7 +18,7 @@ export const catalog: {
         readonly details: (input: {
             readonly account?: string;
         }) => {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -29,10 +29,10 @@ export const catalog: {
         readonly details: (error: {
             readonly _tag: "InputInvalid";
             readonly details: readonly [{
-                readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+                readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
                 readonly text: string;
             }, ...{
-                readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+                readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
                 readonly text: string;
             }[]];
             readonly read?: "schedule show" | "limit show" | "client access";
@@ -45,7 +45,7 @@ export const catalog: {
             };
             readonly alsoEnds?: readonly string[];
         }) => {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -54,7 +54,7 @@ export const catalog: {
         readonly code: "rate_limited";
         readonly summary: "The call reached a limit of its action class.";
         readonly details: (error: Member<"RateLimited">) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: (error: Member<"RateLimited">) => {
@@ -63,7 +63,7 @@ export const catalog: {
             readonly kind: "correct_input";
         } | {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly untilOrigin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly kind: "wait_until";
         } | {
             readonly kind: "repair_integration";
@@ -87,7 +87,7 @@ export const catalog: {
         readonly code: "outside_schedule";
         readonly summary: "The call is outside the active times of its action class.";
         readonly details: (error: Member<"OutsideSchedule">) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: (error: Member<"OutsideSchedule">) => {
@@ -96,7 +96,7 @@ export const catalog: {
             readonly kind: "correct_input";
         } | {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly untilOrigin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly kind: "wait_until";
         } | {
             readonly kind: "repair_integration";
@@ -121,7 +121,7 @@ export const catalog: {
         readonly summary: "The site asked the device to slow down.";
         readonly next: (input: {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly untilOrigin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly _tag: "Cooldown";
             readonly attempted?: true;
         }) => {
@@ -130,7 +130,7 @@ export const catalog: {
             readonly kind: "correct_input";
         } | {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly untilOrigin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly kind: "wait_until";
         } | {
             readonly kind: "repair_integration";
@@ -170,7 +170,7 @@ export const catalog: {
             readonly _tag: "UpstreamChanged";
             readonly derived?: string;
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -204,7 +204,7 @@ export const catalog: {
             readonly _tag: "AttemptOpen";
             readonly attempt: string;
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => {
@@ -233,7 +233,7 @@ export const catalog: {
             readonly _tag: "IntegrationUnavailable";
             readonly reason: "not_loaded" | "app_outdated" | "not_saved";
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: (input: {
@@ -245,7 +245,7 @@ export const catalog: {
             readonly kind: "correct_input";
         } | {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly untilOrigin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly kind: "wait_until";
         } | {
             readonly kind: "repair_integration";
@@ -297,7 +297,7 @@ export const catalog: {
             readonly _tag: "AccountDisconnected";
             readonly accounts: readonly [string, ...string[]];
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -309,7 +309,7 @@ export const catalog: {
             readonly _tag: "AccountRequired";
             readonly choices?: readonly string[];
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -340,7 +340,7 @@ export const catalog: {
             readonly store: string;
             readonly accountRuns?: true;
         }) => {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -364,7 +364,7 @@ export const catalog: {
             readonly _tag: "StoreMissing";
             readonly store: "journal" | "settings" | "accounts" | "account_list" | "registrations";
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -425,7 +425,7 @@ export const catalog: {
             readonly reason?: "key_missing" | "key_malformed" | "unreadable" | "newer_version" | "installation_unreadable";
             readonly accountRuns?: true;
         }) => {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -436,7 +436,7 @@ export const catalog: {
         readonly details: (input: {
             readonly account?: string;
         }) => {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -458,7 +458,7 @@ export const catalog: {
             readonly _tag: "InvalidConfig";
             readonly reason: "malformed" | "duplicate_key" | "unsupported_syntax";
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -479,7 +479,7 @@ export const catalog: {
         readonly details: (input: {
             readonly accountRuns?: true;
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -501,7 +501,7 @@ export const catalog: {
             readonly _tag: "ClientRegistrationChanged";
             readonly receipt?: string;
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -513,7 +513,7 @@ export const catalog: {
             readonly _tag: "ClientRegistrationBusy";
             readonly operation: string;
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -545,7 +545,7 @@ export const catalog: {
             readonly _tag: "BrowserMissing";
             readonly reason: "absent" | "version" | "channel";
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -877,7 +877,7 @@ export const toRefusal: (error: CatalogError) => {
             readonly kind: "correct_input";
         } | {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly untilOrigin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly kind: "wait_until";
         } | {
             readonly kind: "repair_integration";

@@ -1,11 +1,11 @@
 import type { ClientProfile } from "@ownmcp.dev/actions/registry";
 import type { AccountConnectRequest } from "@ownmcp.dev/contracts/connect";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
-import type { DataDeletion, DataDeletionRequest } from "@ownmcp.dev/contracts/account-data";
+import { type AccountDeletion, type AccountDeletionRequest, type AccountFiles, DataClass, type DataDeletion, type DataDeletionRequest, type FilesChoice, type FolderOpened } from "@ownmcp.dev/contracts/account-data";
 import type { AccountChange, AccountState } from "@ownmcp.dev/contracts/grant";
 import type { Step } from "@ownmcp.dev/core/account";
 import { grantDenied, managesAccount, resourceLevel } from "@ownmcp.dev/core/grant";
-import { Effect, Option, Stream } from "effect";
+import { Effect, Option, Result, Stream } from "effect";
 import { AccountData } from "./account-data.ts";
 import { AccountTurns } from "./account-turns.ts";
 import { type Absent, Installed, type Known, stateOf, type Unsaved } from "./accounts.ts";
@@ -13,8 +13,9 @@ import { visibleTo } from "./catalog-actions.ts";
 import { Connects, type Guest, type View } from "./connect.ts";
 import { type Assistant, Principal, Profiles, stdio, Stopping } from "./profiles.ts";
 import { authorizedAmong, unknownAccount } from "./settings-actions.ts";
+import { ShellControl } from "./supervised.ts";
 
-const refusedAt = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/account"] });
+const refusedAt = (text: string, path = "/account"): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: [path] });
 
 const answerOf = (account: string, step: Step | Absent): Effect.Effect<AccountChange, CatalogError> => {
   switch (step._tag) {
@@ -108,19 +109,70 @@ export const connectAccount = (request: AccountConnectRequest) =>
     return yield* (guest === undefined ? connects.start(target) : connects.startFor(guest, target));
   });
 
-export const deleteAccountData = ({ account, classes }: DataDeletionRequest) =>
+const ownerAlone = Effect.flatMap(Principal, ({ _tag }) => (_tag === "Owner" ? Effect.void : Effect.fail(grantDenied)));
+
+const erasing = ({ account, classes }: DataDeletionRequest, choice?: FilesChoice) =>
   Effect.gen(function* () {
-    if ((yield* Principal)._tag !== "Owner") return yield* Effect.fail(grantDenied);
     yield* managed(account);
     const permitted = Effect.provideContext(Effect.asVoid(managed(account)), yield* Effect.context<Effect.Services<ReturnType<typeof managed>>>());
-    const answer = yield* (yield* AccountData).erase(account, classes, permitted);
+    const answer = yield* (yield* AccountData).erase(account, classes, permitted, choice);
     switch (answer._tag) {
       case "Refused":
         return yield* Effect.fail(answer.reason === "connected" ? refusedAt("This account is connected. Disconnect it before you delete its data.") : unknownAccount(account));
       case "Absent":
         return yield* Effect.fail(refusedAt("This version does not support this account."));
+      case "Kept":
+        return yield* Effect.fail(refusedAt("The files of this account stay on this device. Nothing was changed.", "/files"));
       case "Done":
         return { account, state: answer.state, classes: answer.classes } satisfies DataDeletion;
+    }
+  });
+
+export const deleteAccountData = (request: DataDeletionRequest) => Effect.andThen(ownerAlone, erasing(request));
+
+const everRegistered = (account: string) => Effect.flatMap(Installed, ({ ever }) => Effect.map(ever, (rows) => rows.find((row) => row.account === account)));
+
+const withFiles = ({ account, state, classes }: DataDeletion) =>
+  Effect.gen(function* () {
+    const { others, deletion } = yield* (yield* AccountData).filesOf(account);
+    return { account, state, classes, files: state === "erased" ? null : deletion, kept: state === "erased" && others === "some" } satisfies AccountDeletion;
+  });
+
+export const erasedBefore = (account: string) =>
+  Effect.gen(function* () {
+    if ((yield* Principal)._tag !== "Owner") return undefined;
+    const row = yield* Effect.orElseSucceed(everRegistered(account), () => undefined);
+    return row?.state === "erased" ? yield* withFiles({ account, state: "erased", classes: [] }) : undefined;
+  });
+
+export const deleteAccount = ({ account, files }: AccountDeletionRequest) =>
+  Effect.gen(function* () {
+    yield* ownerAlone;
+    const deletion = yield* Effect.result(erasing({ account, classes: DataClass.literals }, files));
+    if (Result.isSuccess(deletion)) return yield* withFiles(deletion.success);
+    return (yield* erasedBefore(account)) ?? (yield* Effect.fail(deletion.failure));
+  });
+
+export const showAccountFiles = (account: string) =>
+  Effect.gen(function* () {
+    yield* ownerAlone;
+    yield* managed(account);
+    const { folder, files, bytes, others, choice, deletion } = yield* (yield* AccountData).filesOf(account);
+    return { account, folder, files, bytes, others, choice, deletion } satisfies AccountFiles;
+  });
+
+export const openAccountFolder = (account: string) =>
+  Effect.gen(function* () {
+    yield* ownerAlone;
+    if ((yield* everRegistered(account)) === undefined) return yield* Effect.fail(unknownAccount(account));
+    const { folder, state } = yield* (yield* AccountData).filesOf(account);
+    switch (state) {
+      case "gone":
+        return { result: "unreachable" } satisfies FolderOpened;
+      case "refused":
+        return yield* Effect.fail(refusedAt("Something else is in the place of the folder of this account. Nothing was opened."));
+      case "there":
+        return yield* (yield* ShellControl).openFolder(folder);
     }
   });
 

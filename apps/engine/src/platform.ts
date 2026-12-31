@@ -1,6 +1,6 @@
 import { lstatSync, rmSync } from "node:fs";
 import path from "node:path";
-import type { DataDeletion } from "@ownmcp.dev/contracts/account-data";
+import type { DataDeletion, FilesChoice } from "@ownmcp.dev/contracts/account-data";
 import type { CatalogError, StoreName } from "@ownmcp.dev/contracts/errors";
 import { type CheckedStore, LostState } from "@ownmcp.dev/contracts/storage";
 import type { CursorExpired } from "@ownmcp.dev/core/activity";
@@ -22,7 +22,7 @@ import { mirrorStore, StoreRefused } from "@ownmcp.dev/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Result, Schema, Scope, Semaphore } from "effect";
 import { type SqlClient, SqlError } from "effect/sql";
-import { type Deletions, deletionsAt } from "./account-erasers.ts";
+import { type Deletions, deletionsAt, type ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { WriteHistory, type Written, WriteJournal, WrittenTools } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
@@ -68,7 +68,8 @@ export class DeviceStores extends Context.Service<
     readonly connect: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly remove: (row: Unnamed) => Effect.Effect<void, CatalogError>;
     readonly retire: (account: string) => Effect.Effect<void>;
-    readonly erase: (account: string, classes: ReadonlyArray<string>) => Effect.Effect<Omit<DataDeletion, "account">, CatalogError>;
+    readonly erase: (account: string, classes: ReadonlyArray<string>, choice?: FilesChoice) => Effect.Effect<Omit<DataDeletion, "account">, CatalogError>;
+    readonly filesOf: (account: string) => Effect.Effect<ShownFiles, CatalogError>;
     readonly finish: (account: string) => Effect.Effect<boolean, CatalogError>;
     readonly captureOwners: Effect.Effect<ReadonlyArray<OwnerSummary>, CatalogError>;
     readonly eraseCaptures: (owner: CaptureOwner) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
@@ -564,9 +565,9 @@ export const layerPlatform = (place: MirrorPlace) =>
         const barred = refused !== undefined || after.some(({ state }) => state === "locked");
         return yield* Effect.forEach([...after, yield* listSeen], (held) => Effect.map(renewedAts[held.store], (renewedAt) => ({ ...held, canRenew: held.canRenew && !barred, renewedAt })));
       });
-      const deleting = <A>({ handles, fence: register, captures }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
+      const deleting = <A>({ handles, fence: register, captures, files }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
         Effect.catch(
-          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry, captures))),
+          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry, captures, files))),
           refusedAs("the account register", fence),
         );
       const inCaptures = <A>(none: A, use: (captures: Captures) => Effect.Effect<A, unknown>) =>
@@ -595,7 +596,8 @@ export const layerPlatform = (place: MirrorPlace) =>
             return Effect.catch(gone, refusedAs(mirrorStore(store), fileOf(store, generation)));
           }),
         retire: (account) => Effect.flatMap(running, Option.match({ onNone: () => Effect.void, onSome: ({ handles }) => handles.retire(account, "Disconnected") })),
-        erase: (account, classes) => Effect.flatMap(registerAlone, (state) => deleting(state, ({ erase }) => erase(account, classes))),
+        erase: (account, classes, choice) => Effect.flatMap(registerAlone, (state) => deleting(state, ({ erase }) => erase(account, classes, choice))),
+        filesOf: (account) => Effect.flatMap(registerAlone, ({ files }) => Effect.catch(files.shown(account), refusedAs("the account register", fence))),
         finish: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ finish }) => finish(account)) : Effect.succeed(true))),
         captureOwners: inCaptures<ReadonlyArray<OwnerSummary>>([], ({ owners }) => owners),
         eraseCaptures: (owner) =>

@@ -1,18 +1,19 @@
 import { splitControls } from "@ownmcp.dev/contracts/controls";
+import type { DataDeletion } from "@ownmcp.dev/contracts/account-data";
 import type { AccountConnectRequest, AccountConnectState } from "@ownmcp.dev/contracts/connect";
 import type { AttemptedBy } from "@ownmcp.dev/contracts/device-activity";
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import type { RouteShown } from "@ownmcp.dev/contracts/tailscale";
 import type { JsonObject, ToolDefinition } from "@ownmcp.dev/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
+import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { type Connected, type Disconnected, type LeftReason, type LocalDefinition, localClients, type ManagedReason, type OtherEntry, type Undone } from "@ownmcp.dev/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp.dev/core/attempt";
 import { grantDenied } from "@ownmcp.dev/core/grant";
-import { accountEffective, connectAccount, deleteAccountData, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
+import { accountEffective, connectAccount, deleteAccount, deleteAccountData, disconnectAccount, erasedBefore, openAccountFolder, pauseAccount, resumeAccount, showAccountFiles } from "./account-actions.ts";
 import { accountsRead, inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { deleteCaptures } from "./capture-actions.ts";
@@ -260,6 +261,8 @@ const registrationTurned = (clientId: string, desktopControl: boolean) =>
 
 const changedAccount = endedOrFailed(({ state }: AccountChange) => ({ kind: "returned" as const, state }));
 
+const deletionEnded = endedOrFailed(({ state, classes }: DataDeletion) => ({ kind: "returned" as const, state, held: classes.flatMap(({ name, result }) => (result === "held" ? [name] : [])) }));
+
 const attemptedOn = ({ account, integration, attempt }: AccountConnectRequest) => {
   if (account !== undefined) return { account };
   return integration === undefined ? { attempt } : { integration };
@@ -420,9 +423,16 @@ const handlers = {
   "account delete-data": (request) =>
     recorded(
       deleteAccountData(request),
-      endedOrFailed(({ state, classes }) => ({ kind: "returned" as const, state, held: classes.flatMap(({ name, result }) => (result === "held" ? [name] : [])) })),
+      deletionEnded,
       (outcome) => ({ action: "account delete-data", target: request.account, asked: request.classes, outcome }),
     ),
+  "account files": ({ account }) => showAccountFiles(account),
+  "account open-folder": ({ account }) => openAccountFolder(account),
+  "account delete": (request) =>
+    Effect.gen(function* () {
+      const { account, files } = request;
+      return (yield* erasedBefore(account)) ?? (yield* recorded(deleteAccount(request), deletionEnded, (outcome) => ({ action: "account delete", target: account, files, outcome })));
+    }),
   "capture delete": (request) =>
     request.account === undefined && request.site === undefined
       ? deleteCaptures(request)
@@ -548,6 +558,9 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "account disconnect": toolOf(accountDisconnect, handlers["account disconnect"]),
   "account connect": toolOf(accountConnect, handlers["account connect"]),
   "account delete-data": toolOf(accountDeleteData, handlers["account delete-data"]),
+  "account files": toolOf(accountFiles, handlers["account files"]),
+  "account open-folder": toolOf(accountOpenFolder, handlers["account open-folder"]),
+  "account delete": toolOf(accountDelete, handlers["account delete"]),
   "capture delete": toolOf(captureDelete, handlers["capture delete"]),
   "integration list": toolOf(integrationList, handlers["integration list"]),
   "integration refresh": toolOf(integrationRefresh, handlers["integration refresh"]),
