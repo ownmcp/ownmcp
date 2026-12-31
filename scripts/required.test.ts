@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { field, type Get, GitHubError } from "./github.ts";
 import { type Check, ci, dependencyReview, headOf, type Job, packages, platform, report, verdict } from "./required.ts";
 
-const [expected] = ci.shapes;
+const expected = ci.jobs;
 const split = ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const oneWindowsJob = ["platform ubuntu-latest", "platform macos-latest", "windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const oneLinuxJob = ["platform ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
@@ -11,15 +11,7 @@ const passing = succeeded(expected);
 
 describe("the verdict of ci", () => {
   test("passes when every expected job succeeded", () => {
-    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 9 jobs of .github/workflows/ci.yml succeeded." });
-  });
-
-  test("passes with the conformance job of the bridges", () => {
-    expect(verdict(ci, [...passing, { name: "test:bridge-conformance", conclusion: "success" }])).toEqual({ state: "success", summary: "The 10 jobs of .github/workflows/ci.yml succeeded." });
-  });
-
-  test.each(["failure", "skipped"])("fails when the conformance job of the bridges ended with %s", (conclusion) => {
-    expect(verdict(ci, [...passing, { name: "test:bridge-conformance", conclusion }])).toEqual({ state: "failure", summary: `test:bridge-conformance ended with ${conclusion}.` });
+    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 10 jobs of .github/workflows/ci.yml succeeded." });
   });
 
   test.each([
@@ -37,7 +29,7 @@ describe("the verdict of ci", () => {
     expect(result.summary).toContain(message);
   });
 
-  test.each(["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", "check windows-latest", "browser windows-latest"])("fails when %s is missing, red or skipped", (name) => {
+  test.each(["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", "check windows-latest", "browser windows-latest", "test:bridge-conformance"])("fails when %s is missing, red or skipped", (name) => {
     expect(verdict(ci, passing.filter((job) => job.name !== name))).toEqual({ state: "failure", summary: `${name} did not run.` });
     for (const conclusion of ["failure", "skipped"]) expect(verdict(ci, passing.map((job) => (job.name === name ? { ...job, conclusion } : job)))).toEqual({ state: "failure", summary: `${name} ended with ${conclusion}.` });
   });
@@ -54,13 +46,6 @@ describe("the verdict of ci", () => {
     const result = verdict(ci, jobs);
     expect(result.state).toBe("failure");
     expect(result.summary).toContain(message);
-  });
-
-  test("passes a run only on a complete shape", () => {
-    const only: Check = { ...ci, shapes: [["a", "b"], ["a", "c"]] };
-    expect(verdict(only, succeeded(["a"])).state).toBe("failure");
-    expect(verdict(only, succeeded(["a", "b", "c"])).state).toBe("failure");
-    expect(verdict(only, succeeded(["a", "c"])).state).toBe("success");
   });
 });
 
@@ -91,7 +76,7 @@ const reviewed: readonly Job[] = [{ name: "dependency review", conclusion: "succ
 const conclude = (jobs: readonly Job[], name: string, conclusion: string) => jobs.map((job) => (job.name === name ? { ...job, conclusion } : job));
 const leftToTrain = conclude(passing, "platform macos-latest", "skipped");
 const inPlatform = "platform / platform macos-latest";
-const ranApart = [...succeeded(platform.shapes[0]), ...expected.filter((name) => name !== "platform macos-latest").map((name) => ({ name: `platform / ${name}`, conclusion: "skipped" }))];
+const ranApart = [...succeeded(platform.jobs), ...expected.filter((name) => name !== "platform macos-latest").map((name) => ({ name: `platform / ${name}`, conclusion: "skipped" }))];
 const testedBefore: readonly Job[] = [{ name: "tested tree", conclusion: "success" }, { name: "platform", conclusion: "skipped" }];
 
 const sessionsJob = ["desktop_sessions", "desktop sessions ubuntu-24.04"] as const;
@@ -104,6 +89,7 @@ const jobsBefore = [
   ["browser_windows", "browser windows-latest"],
   ["desktop_windows", "desktop windows-latest"],
   ["workflow_lint", "workflow lint"],
+  ["bridge_conformance", "test:bridge-conformance"],
 ] as const;
 const workflowWith = (jobs: readonly (readonly [string, string])[]) =>
   `name: ci\n\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n${jobs.map(([key, name]) => `  ${key}:\n    name: ${name}\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n`).join("")}`;
@@ -236,7 +222,7 @@ describe("the status required on the head commit", () => {
   test("passes a push to main on ci alone", async () => {
     const { posted, run } = github([{ id: 6, status: "completed", event: "push" }], { 6: passing }, [], ciNow);
     await run();
-    expect(posted).toEqual([status("success", "The 9 jobs of .github/workflows/ci.yml succeeded.", 6)]);
+    expect(posted).toEqual([status("success", "The 10 jobs of .github/workflows/ci.yml succeeded.", 6)]);
   });
 
   test("keeps a pull request head pending until dependency review runs on it", async () => {
@@ -305,7 +291,7 @@ describe("the status required on the head commit", () => {
   test("judges an older main commit by the jobs of its own ci.yml after main adds a job", async () => {
     const { posted, run } = github([{ id: 11, status: "completed", event: "push" }], { 11: passingBefore }, [], ciBefore);
     await run();
-    expect(posted).toEqual([status("success", "The 8 jobs of .github/workflows/ci.yml succeeded.", 11)]);
+    expect(posted).toEqual([status("success", "The 9 jobs of .github/workflows/ci.yml succeeded.", 11)]);
   });
 
   test("fails a main commit whose run lacks a job of its own ci.yml", async () => {
@@ -325,8 +311,8 @@ describe("the status required on the head commit", () => {
   });
 
   test.each<[string, readonly Job[], string, string]>([
-    ["passes a main commit after macOS passed in its own workflow", ranApart, "success", "The 9 jobs of .github/workflows/ci.yml succeeded."],
-    ["passes a main commit whose tree a train had tested", testedBefore, "success", "The 9 jobs of .github/workflows/ci.yml succeeded."],
+    ["passes a main commit after macOS passed in its own workflow", ranApart, "success", "The 10 jobs of .github/workflows/ci.yml succeeded."],
+    ["passes a main commit whose tree a train had tested", testedBefore, "success", "The 10 jobs of .github/workflows/ci.yml succeeded."],
     ["fails a main commit with a red Mac in its own workflow", conclude(ranApart, inPlatform, "failure"), "failure", `${inPlatform} ended with failure.`],
     ["fails a main commit whose macOS workflow was cancelled", conclude(testedBefore, "platform", "cancelled"), "failure", `${inPlatform} did not run. .github/workflows/platform.yml holds the job platform, which the verdict does not expect.`],
     ["fails a main commit whose question for a tested tree is red", conclude(testedBefore, "tested tree", "failure"), "failure", "tested tree ended with failure."],
@@ -354,7 +340,7 @@ describe("the status required on the head commit", () => {
   test.each(["identical", "ahead"])("judges a commit by its own ci.yml when main is %s", async (onMain) => {
     const { posted, run } = github([{ id: 15, status: "completed", event: "push" }], { 15: passingBefore }, [], ciBefore, onMain);
     await run();
-    expect(posted).toEqual([status("success", "The 8 jobs of .github/workflows/ci.yml succeeded.", 15)]);
+    expect(posted).toEqual([status("success", "The 9 jobs of .github/workflows/ci.yml succeeded.", 15)]);
   });
 
   test.each(["behind", "diverged"])("judges a push named main by the jobs main expects when main is %s", async (onMain) => {
@@ -396,7 +382,7 @@ describe("the status required on a head that leaves macOS to a train", () => {
   type Pull = { readonly number: number; readonly head: string; readonly branch: string; readonly repository?: string };
 
   const waiting: Commit = { ci: { jobs: leftToTrain }, review: { jobs: reviewed } };
-  const packaged = succeeded(packages.shapes[0]);
+  const packaged = succeeded(packages.jobs);
   const tested = (changes: Commit = {}): Commit => ({ ci: { branch: "train/1", jobs: passing }, review: { branch: "train/1", jobs: reviewed }, release: { branch: "train/1", jobs: packaged }, ...changes });
   const openTrain: Pull = { number: 440, head: train, branch: "train/1" };
 

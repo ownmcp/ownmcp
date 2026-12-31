@@ -3,29 +3,28 @@ import { client, field, type Get, GitHubError, isObject, pages, type Post, readE
 import { testedOnce } from "./mac-requests.ts";
 import { inRepository, isMember, isTrain, type Members, readMembers } from "./train-merges.ts";
 
-type Shape = readonly string[];
-export type Check = { readonly workflow: string; readonly shapes: readonly [Shape, ...Shape[]] };
+export type Check = { readonly workflow: string; readonly jobs: readonly string[] };
 
 const macos = "platform macos-latest";
 
-const checks: Shape = ["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", macos, "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
-
 export const ci: Check = {
   workflow: ".github/workflows/ci.yml",
-  shapes: [checks, [...checks, "test:bridge-conformance"]],
+  jobs: ["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", macos, "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint", "test:bridge-conformance"],
 };
 const inPlatform = `platform / ${macos}`;
-export const platform: Check = { workflow: ".github/workflows/platform.yml", shapes: [["tested tree", inPlatform]] };
-export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", shapes: [["dependency review"]] };
-const macosPackages: Shape = ["package macos-latest", "update drill macos-latest"];
-const everyPackage: Shape = ["macOS package inputs", "package windows-latest", "package ubuntu-latest", "negative windows-latest", "negative ubuntu-latest", "update drill windows-latest", "update drill ubuntu-latest", ...macosPackages];
-export const packages: Check = { workflow: ".github/workflows/release.yml", shapes: [everyPackage] };
+export const platform: Check = { workflow: ".github/workflows/platform.yml", jobs: ["tested tree", inPlatform] };
+export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", jobs: ["dependency review"] };
+const macosPackages: readonly string[] = ["package macos-latest", "update drill macos-latest"];
+export const packages: Check = {
+  workflow: ".github/workflows/release.yml",
+  jobs: ["macOS package inputs", "package windows-latest", "package ubuntu-latest", "negative windows-latest", "negative ubuntu-latest", "update drill windows-latest", "update drill ubuntu-latest", ...macosPackages],
+};
 
 export type Job = { readonly name: string; readonly conclusion: string | null };
 export type State = "success" | "failure" | "pending";
 export type Verdict = { readonly state: State; readonly summary: string; readonly url?: string };
 
-const judge = (workflow: string, required: Shape, jobs: readonly Job[]): Verdict => {
+export const verdict = ({ workflow, jobs: required }: Check, jobs: readonly Job[]): Verdict => {
   const problems = [
     ...required.flatMap((name) => {
       const runs = jobs.filter((job) => job.name === name);
@@ -37,11 +36,6 @@ const judge = (workflow: string, required: Shape, jobs: readonly Job[]): Verdict
     ...jobs.filter((job) => !required.includes(job.name)).map((job) => `${workflow} holds the job ${job.name}, which the verdict does not expect.`),
   ];
   return problems.length ? { state: "failure", summary: problems.join(" ") } : { state: "success", summary: `The ${required.length} jobs of ${workflow} succeeded.` };
-};
-
-export const verdict = ({ workflow, shapes }: Check, jobs: readonly Job[]): Verdict => {
-  const judged = shapes.map((shape) => ({ matches: shape.filter((name) => jobs.some((job) => job.name === name)).length, result: judge(workflow, shape, jobs) }));
-  return judged.find(({ result }) => result.state === "success")?.result ?? judged.reduce((closest, next) => (next.matches > closest.matches ? next : closest)).result;
 };
 
 export const headOf = (event: unknown): string => {
@@ -139,7 +133,7 @@ const jobNames = (workflow: unknown): readonly string[] => {
 const committed = async (get: Get, repo: string, { workflow }: Check, head: string): Promise<Check> => {
   const content = field((await get(`repos/${repo}/contents/${workflow}?ref=${head}`)).body, "content");
   if (typeof content !== "string") throw new GitHubError(`GitHub returned no content for ${workflow} at ${head}.`);
-  return { workflow, shapes: [jobNames(Bun.YAML.parse(Buffer.from(content, "base64").toString("utf8")))] };
+  return { workflow, jobs: jobNames(Bun.YAML.parse(Buffer.from(content, "base64").toString("utf8"))) };
 };
 
 const landed = async (get: Get, repo: string, head: string, branch: string): Promise<boolean> => {
