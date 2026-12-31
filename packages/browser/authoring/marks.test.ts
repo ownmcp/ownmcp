@@ -77,6 +77,8 @@ test.each([
   ["letters and a digit", "aQzVbKwXrTnLpGhJdMs7YcFe"],
   ["Base64 for addresses", "mVmUIGoC_TskobwWmLaSTQ"],
   ["Base64 for addresses in two short parts", "Pz03tuagrOnlq_dSwgOCFMDF"],
+  ["small letters in two parts of different length", "gepjetrdkvheuxlxqsorerbw_kqzvxwjhtrplgmcdbnfq"],
+  ["small letters beside letters and digits", "gepjetrdkvheuxlxqsorerbw_Pz03tuagrOnl"],
 ])("a random name has a mark from 20 characters on: %s", async (_, name) => {
   expect(await stored(JSON.stringify([{ [name]: 1 }]))).toBe('[{"[value:s:1]":1}]');
 });
