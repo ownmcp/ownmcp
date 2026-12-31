@@ -9,6 +9,8 @@ mod commands;
 mod accessibility;
 mod activity;
 mod bridge;
+#[cfg(windows)]
+mod browsers;
 #[cfg(target_os = "macos")]
 mod center;
 mod claude;
@@ -64,8 +66,10 @@ const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
 const CANNOT_START: &str = "OwnMCP cannot start";
 const NO_ANSWER: &str = "OwnMCP does not respond. Restart your device, then open OwnMCP again.";
 const TELL_NO_ANSWER: &str = "--tell-no-answer";
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 const STARTED_AGAIN: &str = "OWNMCP_STARTED_AGAIN";
+#[cfg(windows)]
+const WINDOW_WITHIN: Duration = Duration::from_secs(60);
 
 struct Shell {
     app: AppHandle,
@@ -1185,7 +1189,7 @@ fn bound(answered: Receiver<()>) {
             std::io::stderr(),
             "ForwardFailed: the running instance did not answer within {FORWARD_DEADLINE:?}, the link may not have arrived."
         );
-        unanswered()
+        unanswered(background())
     }
 }
 
@@ -1254,8 +1258,64 @@ fn start_again_if_the_running_app_ended(error: &str, started_again: bool) {
     }
 }
 
-fn unanswered() -> ! {
-    if !background()
+#[cfg(windows)]
+fn window_within() -> Duration {
+    cfg!(debug_assertions)
+        .then(|| std::env::var("OWNMCP_TEST_WINDOW_WITHIN_MS").ok()?.parse().ok())
+        .flatten()
+        .map_or(WINDOW_WITHIN, Duration::from_millis)
+}
+
+#[cfg(windows)]
+fn limit_the_wait_for_the_window(app: &AppHandle, started_again: bool) -> impl FnOnce() + use<> {
+    let decided = Arc::new(AtomicBool::new(false));
+    let late = Arc::clone(&decided);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(window_within());
+        if !late.swap(true, Ordering::SeqCst) {
+            leave_without_a_window(
+                &app,
+                started_again,
+                &format!("WindowLate: the window did not open within {:?}.", window_within()),
+            )
+        }
+    });
+    move || {
+        while decided.swap(true, Ordering::SeqCst) {
+            std::thread::park();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn leave_without_a_window(app: &AppHandle, started_again: bool, reason: &str) -> ! {
+    let _ = writeln!(std::io::stderr(), "{reason}");
+    browsers::end_own();
+    let quiet = app.state::<Background>().0.load(Ordering::SeqCst);
+    if started_again {
+        unanswered(quiet)
+    }
+    let arguments = arguments_again(std::env::args().skip(1), app.state::<Links>().kept(), quiet);
+    *app.state::<Owner>().lease() = Lease::Released;
+    tauri_plugin_single_instance::destroy(app);
+    let next = std::env::current_exe().and_then(|program| std::process::Command::new(program).args(arguments).env(STARTED_AGAIN, "1").spawn());
+    if next.is_err() {
+        unanswered(quiet)
+    }
+    leave(0)
+}
+
+#[cfg(windows)]
+fn arguments_again(arguments: impl Iterator<Item = String>, links: Vec<String>, quiet: bool) -> Vec<String> {
+    arguments
+        .filter(|argument| !argument.starts_with(links::SCHEME) && (quiet || argument != BACKGROUND))
+        .chain(links)
+        .collect()
+}
+
+fn unanswered(quiet: bool) -> ! {
+    if !quiet
         && let Ok(program) = std::env::current_exe()
         && let Ok(_teller) = std::process::Command::new(program)
             .arg(TELL_NO_ANSWER)
@@ -1324,14 +1384,14 @@ fn main() {
         }
         tell(NO_ANSWER, 0)
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     let started_again = std::env::var_os(STARTED_AGAIN).is_some();
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     unsafe {
         std::env::remove_var(STARTED_AGAIN)
     }
     #[cfg(windows)]
-    if explorer::starts_the_app() {
+    if !started_again && explorer::starts_the_app() {
         return;
     }
     #[cfg(target_os = "linux")]
@@ -1401,12 +1461,26 @@ fn main() {
                 release(webview);
             }
         })
-        .setup(or_refuse(|app| {
+        .setup(or_refuse(move |app| {
             #[cfg(target_os = "linux")]
             accessibility::guard_the_bridge();
-            for window in &app.config().app.windows {
-                WebviewWindowBuilder::from_config(app.handle(), window)?.build()?;
+            #[cfg(windows)]
+            let in_time = limit_the_wait_for_the_window(app.handle(), started_again);
+            let windows = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .try_for_each(|window| WebviewWindowBuilder::from_config(app.handle(), window)?.build().map(drop));
+            #[cfg(windows)]
+            in_time();
+            #[cfg(windows)]
+            if let Err(error) = &windows
+                && !started_again
+            {
+                leave_without_a_window(app.handle(), started_again, &format!("WindowFailed: {error}."))
             }
+            windows?;
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             #[cfg(target_os = "linux")]
@@ -1462,7 +1536,7 @@ fn main() {
             #[cfg(target_os = "linux")]
             start_again_if_the_running_app_ended(&error, started_again);
             eprintln!("ForwardFailed: {error}");
-            unanswered()
+            unanswered(background())
         }
         Err(error) => refuse(&failed(&error)),
     };
@@ -1872,6 +1946,22 @@ mod tests {
         ];
         let reached: Vec<&str> = outside.into_iter().filter(|command| granted(command, crate::WINDOW, &Origin::Local)).collect();
         assert_eq!(reached, Vec::<&str>::new());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_new_start_takes_the_arguments_and_every_link_and_stays_in_the_background_until_somebody_opens_the_app() {
+        let again = |arguments: &[&str], links: &[&str], quiet| {
+            let owned = |words: &[&str]| words.iter().map(ToString::to_string).collect::<Vec<_>>();
+            crate::arguments_again(owned(arguments).into_iter(), owned(links), quiet)
+        };
+        let through = ["--background", "--through-explorer"];
+        assert_eq!(again(&through, &[], true), through);
+        assert_eq!(again(&through, &["ownmcp://later"], false), ["--through-explorer", "ownmcp://later"]);
+        assert_eq!(
+            again(&["ownmcp://first"], &["ownmcp://first", "ownmcp://later"], false),
+            ["ownmcp://first", "ownmcp://later"]
+        );
     }
 
     #[test]
