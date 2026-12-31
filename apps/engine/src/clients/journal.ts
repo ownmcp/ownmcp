@@ -47,10 +47,20 @@ export type Finish = {
   readonly receiptState?: { readonly id: string; readonly state: ReceiptState };
 };
 
+const undoWanted = "undo_wanted";
+
+export type UndoWanted = { readonly onlyOn: ReadonlyArray<string> | undefined };
+
+export const undoWantedIn = (outcome: string | undefined): UndoWanted | undefined => {
+  const [name, profiles] = outcome?.split(":") ?? [];
+  return name === undoWanted ? { onlyOn: profiles?.split(",") } : undefined;
+};
+
 export type Journal = {
   readonly claim: (planned: Planned) => Effect.Effect<string, CatalogError>;
   readonly advance: (id: string, phase: "staged" | "removed", generation: string) => Effect.Effect<void, CatalogError>;
   readonly finish: (id: string, finish: Finish) => Effect.Effect<void, CatalogError>;
+  readonly wantUndone: (id: string, wanted: UndoWanted) => Effect.Effect<void, CatalogError>;
   readonly open: Effect.Effect<ReadonlyArray<Operation>, CatalogError>;
   readonly latestReceipt: (osUser: string, programs: ReadonlyArray<string>, alias: string) => Effect.Effect<Receipt | undefined, CatalogError>;
   readonly remember: (osUser: string, program: string, alias: string, path: string) => Effect.Effect<void, CatalogError>;
@@ -236,6 +246,7 @@ export const openJournal = (file: string, osUser: string): Effect.Effect<Journal
       return id;
     });
     const advanceStatement = db.query("UPDATE operation SET phase = ?, generation = ? WHERE id = ?");
+    const wantStatement = db.query("UPDATE operation SET outcome = ? WHERE id = ? AND id IN (SELECT operation FROM claim) AND outcome IS NOT ?");
     const finishStatement = db.query("UPDATE operation SET phase = ?, outcome = ?, generation = coalesce(?, generation) WHERE id = ?");
     const insertReceipt = db.query(
       "INSERT INTO receipt (id, os_user, scope, path, alias, program, installation, fingerprint, target, generation, state, at) VALUES ($id, $osUser, $scope, $path, $alias, $program, $installation, $fingerprint, $target, $generation, $state, $at)",
@@ -292,6 +303,7 @@ export const openJournal = (file: string, osUser: string): Effect.Effect<Journal
         ),
       advance: (id, phase, generation) => stored(() => void advanceStatement.run(phase, generation, id)),
       finish: (id, finish) => Effect.tapError(stored(() => finishTransaction.immediate(id, finish)), () => Effect.sync(() => void owed.set(id, finish))),
+      wantUndone: (id, { onlyOn }) => stored(() => void wantStatement.run(onlyOn === undefined ? undoWanted : `${undoWanted}:${onlyOn.join(",")}`, id, undoWanted)),
       open: stored(() => openOperations.all().map(operationOf)),
       latestReceipt: (osUser, programs, alias) =>
         stored(() => {

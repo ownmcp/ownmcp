@@ -5,6 +5,7 @@ import { checkedSignals } from "@ownmcp.dev/actions/signals";
 import { Effect, FileSystem, Option } from "effect";
 import { system } from "../system.ts";
 import { type Surroundings, surroundingsOf } from "./places.ts";
+import { Reached, silentAmong } from "./reach.ts";
 
 export const placesOf = (on: System, surroundings: Surroundings, signal: Signal): ReadonlyArray<string> => {
   const paths = on === "win32" ? path.win32 : path.posix;
@@ -24,15 +25,26 @@ export type Checks = ReadonlyArray<{ readonly client: string; readonly system: S
 export const detect = <Id extends string>(definitions: ReadonlyArray<LocalClient & { readonly id: Id }>, on: System, surroundings: Surroundings, checked: Checks = checkedSignals) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
+    const checkedPlaces = (client: LocalClient, signal: Signal) => {
+      const text = signalText(on, signal);
+      return checked.some((each) => each.client === client.id && each.system === on && each.signal === text) ? placesOf(on, surroundings, signal) : [];
+    };
+    const silent = yield* silentAmong(
+      yield* Reached,
+      definitions.flatMap((client) => client.systems[on].signals.flatMap((signal: Signal) => checkedPlaces(client, signal))),
+    );
     return yield* Effect.forEach(definitions, (client) =>
       Effect.gen(function* () {
         const signals: ReadonlyArray<Signal> = client.systems[on].signals;
         let complete = signals.length > 0;
         for (const signal of signals) {
-          const text = signalText(on, signal);
-          const places = checked.some((each) => each.client === client.id && each.system === on && each.signal === text) ? placesOf(on, surroundings, signal) : [];
+          const places = checkedPlaces(client, signal);
           if (places.length === 0 || signal.kind === "loginPath") complete = false;
           for (const place of places) {
+            if (silent.has(place)) {
+              complete = false;
+              continue;
+            }
             const info = yield* Effect.option(fs.stat(place));
             if (Option.isSome(info) && holds(on, signal.kind, info.value)) return { client: client.id, status: "found", signal: signal.kind } as const;
           }

@@ -13,7 +13,7 @@ import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draf
 import { accessReads, accountRows, accountsOf, allowsEverything, Changed, changedLine, DraftModel, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { StateBadge } from "../account-state.ts";
 import { nameOf } from "../assistant-programs.ts";
-import { clientOf, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine } from "../assistant-state.ts";
+import { clientOf, ListedProfile, readAssistants, SetupBadge, Silent, silentLines, silentOf, Standing, standingOf, useLine } from "../assistant-state.ts";
 import { failureText, type Place, places } from "../catalog.ts";
 import { KeepFocus } from "../keep-focus.ts";
 import { Logo, ProgramLogo } from "../logo.ts";
@@ -29,7 +29,7 @@ import { Switch } from "../ui/switch.ts";
 import { waitingOrFailure } from "./lines.ts";
 import { inTurn, type Read, rereading, rereadingAside } from "./reads.ts";
 
-const Shown = Schema.Struct({ profile: ListedProfile, standing: Standing, client: Schema.NullOr(ConnectRequest.fields.client) });
+const Shown = Schema.Struct({ profile: ListedProfile, standing: Standing, silent: Schema.NullOr(Silent), client: Schema.NullOr(ConnectRequest.fields.client) });
 
 type Shown = typeof Shown.Type;
 
@@ -74,7 +74,7 @@ const profileIn = (profiles: ReadonlyArray<ListedProfile>, id: string) => {
 
 export const profileOf = (id: string) => Effect.scoped(Effect.flatMap(engine, (client) => Effect.flatMap(client["client list"]({ profilesOnly: true }), ({ profiles }) => profileIn(profiles, id))));
 
-const shownOf = (id: string) => Effect.flatMap(readAssistants, ({ profiles, setup }) => Effect.map(profileIn(profiles, id), (profile): Shown => ({ profile, standing: standingOf(profile, setup), client: clientOf(profile, setup) })));
+const shownOf = (id: string) => Effect.flatMap(readAssistants, ({ profiles, setup }) => Effect.map(profileIn(profiles, id), (profile): Shown => ({ profile, standing: standingOf(profile, setup), silent: silentOf(profile, setup), client: clientOf(profile, setup) })));
 
 const grouped = (read: Read<ClientProfile | ClientRegistration>) => AssistantMessage.Grouped("failure" in read ? { profile: null, failure: read.failure, at: read.at } : { profile: "id" in read.answer ? read.answer : null, failure: null, at: read.at });
 
@@ -248,21 +248,30 @@ export const AssistantNoDeps = Html.component({
         )
       : null;
     const reason = shown === null ? undefined : lost(shown);
+    const noticeOf = (key: string, line: string, more: ReadonlyArray<string | Html.Element>, action: Html.Element | null = null) =>
+      h.div.key(key).attrs({ role: "alert", "data-part": key }).class("flex items-center gap-3 rounded-[10px] border px-4 py-3").children(
+        h.span.class("self-start pt-0.5").children(Icon(h, AlertCircleIcon, { class: "size-4 shrink-0" })),
+        h.div.class("flex min-w-0 grow flex-col").children(
+          h.p.class("text-sm leading-5 font-medium").children(line),
+          h.p.class("text-muted-foreground text-sm leading-5 text-pretty wrap-anywhere").children(...more),
+        ),
+        action,
+      );
     const notice =
       shown === null || reason === undefined
         ? null
-        : h.div.key("notice").attrs({ role: "alert", "data-part": "notice" }).class("flex items-center gap-3 rounded-[10px] border px-4 py-3").children(
-            h.span.class("self-start pt-0.5").children(Icon(h, AlertCircleIcon, { class: "size-4 shrink-0" })),
-            h.div.class("flex min-w-0 grow flex-col").children(
-              h.p.class("text-sm leading-5 font-medium").children(reason),
-              h.p.class("text-muted-foreground text-sm leading-5 text-pretty").children("It cannot reach your accounts until you connect it again."),
-            ),
+        : noticeOf(
+            "notice",
+            reason,
+            ["It cannot reach your accounts until you connect it again."],
             shown.client === null
               ? null
               : Button(h, { size: "sm", class: "shrink-0", props: { disabled: connecting, focusableWhenDisabled: true }, onPress: AssistantMessage.ClickedConnect({ client: shown.client }) })
                   .attr("aria-haspopup", "dialog")
                   .children("Connect again"),
           );
+    const silent = shown === null || shown.silent === null ? null : silentLines(shown.profile, shown.silent);
+    const silentNotice = silent === null ? null : noticeOf("silent", silent.reason, [silent.next[0], h.bdi.children(silent.next[1]), silent.next[2]]);
     return h.div.class("contents").children(
       held.kind === "registration" && registration === null && listUnread === null && model.unread === null && waiting === null ? LoadingLine(h) : null,
       listUnread === null ? null : UnreadNotice(h, { unread: listUnread, waits: waiting !== null }),
@@ -291,6 +300,7 @@ export const AssistantNoDeps = Html.component({
                     actions,
                   ),
             notice,
+            silentNotice,
             registration === null ? null : StateNotice(h, registration, now),
             registration === null || !isNew || (access === null && model.accessUnread === null) ? null : NewNotice(h, registration, { now, everything: access !== null && allowsEverything(access.draft, access.accounts, access.offered) }),
             access === null || principal === null

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fullOf, type StorageFull } from "@ownmcp.dev/mirror/storage-authority";
-import { Effect } from "effect";
+import { Data, Effect } from "effect";
 import { system } from "../system.ts";
 import { digestOf } from "./document.ts";
 
@@ -134,10 +134,6 @@ export const inodeOf = (file: string) =>
     return info === undefined ? undefined : `${info.dev}:${info.ino}`;
   });
 
-const reachableInode = (file: string) => Effect.catchDefect(inodeOf(file), () => Effect.succeed(undefined));
-
-export const isSameFile = (one: string, other: string) => (one === other ? Effect.succeed(true) : Effect.map(Effect.all([reachableInode(one), reachableInode(other)]), ([first, second]) => first !== undefined && first === second));
-
 export const generationAt = (file: string) => Effect.map(observe(file), (observed) => (observed._tag === "Present" ? observed.generation : undefined));
 
 export const exists = (file: string) => Effect.sync(() => fs.existsSync(file));
@@ -155,3 +151,25 @@ export const moveAside = (file: string, aside: string) =>
       return codeOf(error) === "ENOENT" ? { _tag: "Gone" } : failureAt(file, error);
     }
   });
+
+export class Silent extends Data.TaggedError("Silent")<{ readonly file: string }> {}
+
+export const filesThrough = (answers: (file: string) => Effect.Effect<boolean>) => {
+  const through =
+    <Rest extends ReadonlyArray<unknown>, A>(use: (file: string, ...rest: Rest) => Effect.Effect<A>) =>
+    (file: string, ...rest: Rest): Effect.Effect<A, Silent> =>
+      Effect.flatMap(answers(file), (answered) => (answered ? use(file, ...rest) : Effect.fail(new Silent({ file }))));
+  const reachable = (file: string) => Effect.catchDefect(Effect.orElseSucceed(through(inodeOf)(file), () => undefined), () => Effect.succeed(undefined));
+  return {
+    observe: through(observe),
+    generationAt: through(generationAt),
+    inodeOf: through(inodeOf),
+    mayWrite: through(mayWrite),
+    stage: through(stage),
+    publishVacant: through(publishVacant),
+    removeFile: through(removeFile),
+    moveAside: through(moveAside),
+    isSameFile: (one: string, other: string) => (one === other ? Effect.succeed(true) : Effect.map(Effect.all([reachable(one), reachable(other)], { concurrency: "unbounded" }), ([first, second]) => first !== undefined && first === second)),
+    contents: (read: (file: string) => Effect.Effect<Contents>) => (file: string) => Effect.flatMap(answers(file), (answered): Effect.Effect<Contents> => (answered ? read(file) : Effect.succeed({ _tag: "Unreadable" }))),
+  };
+};

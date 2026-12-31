@@ -480,6 +480,7 @@ export const Registration = Schema.Union([
   Schema.Struct({ state: Schema.Literal("valid"), profile: ProfileId }),
   Schema.Struct({ state: Schema.Literal("other_installation"), profile: ProfileId, step: Step }),
   Schema.Struct({ state: Schema.Literal("needs_version_after"), build: Schema.String, profile: ProfileId }),
+  Schema.Struct({ state: Schema.Literal("not_answering"), waits: Schema.Literals(["connect", "undo"]), destination: Schema.String }),
   Schema.Struct({ state: Schema.Literals(["changed", "absent", "unknown"]) }),
 ]);
 

@@ -1768,6 +1768,33 @@
                         "state": {
                           "type": "string",
                           "enum": [
+                            "not_answering"
+                          ]
+                        },
+                        "waits": {
+                          "type": "string",
+                          "enum": [
+                            "connect",
+                            "undo"
+                          ]
+                        },
+                        "destination": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "waits",
+                        "destination"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
                             "changed",
                             "absent",
                             "unknown"

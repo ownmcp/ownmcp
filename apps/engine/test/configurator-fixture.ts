@@ -10,6 +10,7 @@ import { copiesOf, journalIn, osUserOf } from "../src/clients/layer.ts";
 import { openJournal } from "../src/clients/journal.ts";
 import { destinationOf, resolve, type Surroundings } from "../src/clients/places.ts";
 import { writerIn } from "../src/clients/programs.ts";
+import type { Reach } from "../src/clients/reach.ts";
 import { system } from "../src/system.ts";
 import { scratch } from "./harness.ts";
 import { placeProgram } from "./stand-in-program.ts";
@@ -92,18 +93,22 @@ export const installVendor = (where: Root, id: VendorClient, { fault = "none", b
   placeProgram(folder, program, [process.execPath, path.join(import.meta.dir, "vendor-program.ts"), order]);
 };
 
-export type Options = { readonly qualified?: boolean; readonly unsupported?: Settings["unsupported"]; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly contents?: Settings["contents"]; readonly on?: System; readonly answers?: Settings["answers"]; readonly vendorWait?: number; readonly formerWait?: number };
+export type Options = { readonly qualified?: boolean; readonly unsupported?: Settings["unsupported"]; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly contents?: Settings["contents"]; readonly on?: System; readonly answers?: Settings["answers"]; readonly vendorWait?: number; readonly formerWait?: number; readonly reach?: Reach };
 
 export const environmentOf = ({ surroundings: { roots, loginPath, variables } }: Root) => {
   const { CODEX_HOME: _, CLAUDE_CONFIG_DIR: __, ...inherited } = process.env;
   return { ...inherited, HOME: roots.home, USERPROFILE: roots.home, PATH: [...loginPath, process.env["PATH"]].join(path.delimiter), ...variables };
 };
 
+export const alwaysAnswers: Reach = { answers: () => Effect.succeed(true), whenAnswers: () => Effect.void };
+
 export const configuratorIn = (where: Root, options: Options = {}) =>
   Effect.gen(function* () {
     const installation = yield* installationIn(where.data);
     const osUser = osUserOf(system);
     const journal = yield* openJournal(journalIn(where.data), osUser);
+    const lifetime = yield* Effect.scope;
+    const reach = options.reach ?? alwaysAnswers;
     return makeConfigurator({
       journal,
       system: options.on ?? system,
@@ -113,9 +118,11 @@ export const configuratorIn = (where: Root, options: Options = {}) =>
       command: where.command,
       unsupported: options.unsupported ?? (() => Effect.succeed(undefined)),
       qualifies: options.qualifies ?? (() => Effect.succeed(options.qualified ?? true)),
-      write: writerIn((client) => copiesOf(options.on ?? system, where.surroundings, client), environmentOf(where)),
+      write: writerIn((client) => copiesOf(options.on ?? system, where.surroundings, client, reach), environmentOf(where), reach),
       answers: options.answers ?? (() => Effect.succeed(true)),
       bundle: bundleIn(where.data),
+      reach,
+      later: (work) => Effect.asVoid(Effect.forkIn(work, lifetime)),
       ...(options.vendorWait === undefined ? {} : { vendorWait: options.vendorWait }),
       ...(options.formerWait === undefined ? {} : { formerWait: options.formerWait }),
       ...(options.reached === undefined ? {} : { reached: options.reached }),

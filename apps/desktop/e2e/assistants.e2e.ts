@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import type { AccountState, Grant } from "@ownmcp.dev/contracts/grant";
 import { readFile } from "node:fs/promises";
 import { enter, reread } from "./accounts.ts";
+import { assistant, change, inSettings, openAssistants } from "./assistants.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
@@ -292,6 +293,23 @@ test.describe("the profile that a program without its own setup uses", () => {
     await expect(page.locator("[data-location]").getByRole("link", { name: /LinkedIn/ })).toContainText("No access");
     await page.getByRole("link", { name: "Assistants", exact: true }).click();
     await expect(row(page, "Assistant without a name").getByText("No accounts", { exact: true })).toBeVisible();
+  });
+});
+
+test.describe("a settings folder that does not answer", () => {
+  test.use({ viewport: { width: 600, height: 480 } });
+
+  test("is named in full on the page of the assistant until it answers", async ({ page }) => {
+    const folder = `/mnt/${"department-files-".repeat(8)}/codex`;
+    const silent = (waits: "connect" | "undo") => [{ client: "codex-cli", registration: { state: "not_answering", waits, destination: `${folder}/config.toml` } }] as const;
+    await openAssistants(page, { path: "/assistant/codex-cli", profiles: [assistant("codex-cli", { disconnected: true })], setup: silent("undo") });
+    const line = page.locator("[data-part=silent]");
+    await expect(line).toHaveText(`The folder of Codex's settings does not answer.OwnMCP removes its entry there when ${folder} answers again.`);
+    expect(await line.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    await change(page, { setup: silent("connect") });
+    await expect(line).toContainText(`OwnMCP checks the connection when ${folder} answers again.`);
+    await change(page, { setup: [inSettings("codex-cli")] });
+    await expect(line).toHaveCount(0);
   });
 });
 
