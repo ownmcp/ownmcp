@@ -22,7 +22,9 @@ const styles = [
   "content-visibility",
   "overflow-x",
   "overflow-y",
+  "overflow-clip-margin",
   "object-fit",
+  "object-position",
   "object-view-box",
   "border-image-outset",
 ] as const;

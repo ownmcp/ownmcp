@@ -5,6 +5,8 @@ const largestIcon = 24;
 
 const sources = ["background-image", "border-image-source", "mask-image", "-webkit-mask-box-image-source", "content"] as const satisfies ReadonlyArray<Style>;
 
+const hasLength = (value: string) => /[1-9]/u.test(value);
+
 const isPictured = (value: string) => value.includes("url(");
 
 const isIconSize = (size: string) => {
@@ -29,7 +31,10 @@ const pictures = new Set(["applet", "canvas", "embed", "image", "img", "object",
 
 export const isPicture = (name: string, type: string | undefined) => pictures.has(name) || (name === "input" && type?.toLowerCase() === "image");
 
-export const isOpen = (laid: Laid) => laid.style("overflow-x") === "visible" || laid.style("overflow-y") === "visible";
+export const isOpen = (laid: Laid) => {
+  const overflow = [laid.style("overflow-x"), laid.style("overflow-y")];
+  return overflow.includes("visible") || (overflow.includes("clip") && hasLength(laid.style("overflow-clip-margin")));
+};
 
 export const isDrawnOutside = (laid: Laid, isOfPicture: boolean) =>
-  (isPictured(laid.style("border-image-source")) && /[1-9]/u.test(laid.style("border-image-outset"))) || (isOfPicture && isOpen(laid) && (laid.style("object-fit") !== "fill" || laid.style("object-view-box") !== "none"));
+  (isPictured(laid.style("border-image-source")) && hasLength(laid.style("border-image-outset"))) || (isOfPicture && isOpen(laid) && (laid.style("object-fit") !== "fill" || laid.style("object-position").includes("px") || laid.style("object-view-box") !== "none"));
