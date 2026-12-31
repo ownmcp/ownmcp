@@ -588,7 +588,7 @@ describe.concurrent("the report about files", () => {
 
   test("is a part of the whole run and of its count of failures", async () => {
     const suites = readSuites(casesFolder).filter(({ platform }) => platform === "E-mail");
-    const { lines, failures } = await Effect.runPromise(conformance({ ...claiming, platforms: ["E-mail"] }, readContract(readFileSync(contractFile, "utf8")), suites, { now: Date.parse("2026-12-30T00:00:00Z"), longest: briefly }));
+    const { lines, failures } = await Effect.runPromise(conformance(claiming, readContract(readFileSync(contractFile, "utf8")), suites, { only: ["E-mail"], now: Date.parse("2026-12-30T00:00:00Z"), longest: briefly }));
     expect(lines.filter((line) => line.startsWith("FAIL"))).toEqual(failing("download-with-an-unknown-version", "a file from byte 100 on, with a version that the bridge never gave: from is 100 with the version undefined, and resume has a version that nobody gave").lines);
     expect(failures).toBe(1);
   });

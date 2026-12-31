@@ -115,8 +115,13 @@ export interface Stage {
   readonly open: () => number;
 }
 
+export const Behind = Schema.Literals(["invented service", "scripted library", "local server"]).annotate({ identifier: "Behind" });
+
+export type Behind = typeof Behind.Type;
+
 export interface Candidate {
   readonly bridge: Bridge;
+  readonly behind: Behind;
   readonly platforms: "all" | ReadonlyArray<string>;
   readonly without?: ReadonlyArray<Feature>;
   readonly stage: (start: Pick<BridgeCase, "self" | "starts"> & { readonly route: string }) => Effect.Effect<Stage, never, Scope.Scope>;

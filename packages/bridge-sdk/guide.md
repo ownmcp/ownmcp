@@ -26,11 +26,15 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
 
    A relative `<file>` counts from the root of the checkout. It has a `Candidate` as its default export, whose type is in `fixtures/chat/case.ts`:
    - `bridge` is what `defineBridge` returned.
+   - `behind` says what stands behind your bridge in this check. `"scripted library"` means that your `stage` plays the events of the library itself. `"local server"` means that the real library talks to a server on your computer that your `stage` starts. The report repeats it in its last line. Without it no case runs.
    - `platforms` names the platforms whose cases it has to pass, such as `["Signal"]`.
    - `stage` starts an invented service for one case. It plays what the case says that the service does, and it counts what reaches it. `fixtures/chat/candidate.ts` and `fixtures/chat/service.ts` are the example.
    - `without` names what the platform does not have, such as `["mentions"]`. The report lists each case and each probe that this leaves out, and you answer for this list. A bridge fails if its `capabilities.json` names `history` and `without` names both forms of it, or if it has a rule in `deliveries` and `without` names `"connection"`.
 
    The cases in `fixtures/conformance/every-platform.json` hold for every bridge. They run with the ids of the first platform that you name. Each case runs on every route that `messaging` names. After a write the check waits 3 seconds for a second send.
+   The check also runs each case with the invented bridge of `fixtures/chat/bridge.ts` against your `stage`. If the invented bridge passes, the case fails for you too, because your `stage` then speaks the invented protocol and the case proves nothing about your platform. A line that begins with `control:` says where the invented bridge ended: at a check of the case, by the time limit, by an error, or before its first step. A control that ended before its first step proves nothing either way, so look at such a case yourself.
+   The run fails if `requests` in your `capabilities.json` names an address under `invented.example`.
+   The last line counts the cases that pass, that have an observation of the real platform as current evidence (`recorded`), that your bridge does not declare, and whose control ended before its first step. A case that is not declared leaves the exit code at 0.
    The check ends each case and each probe at a time limit. It cannot end a bridge that blocks the process itself, such as with `while (true) {}`. Only the time limit of your CI job ends that run.
    If your file names `download`, or `post` with more than 0 in `filesPerMessage`, the check also moves files of 250 to 400 bytes. Your `stage` then has to do this:
    - After `FileHeld` the service holds that `content` under that `version`. A second `FileHeld` with the same id replaces it. With `sends` the service states the size of `content` and sends that many bytes. With `unstated` it sends all bytes and states no size, also not as `Content-Length`. With `stalls` it sends the first half of `content` and keeps the answer open.

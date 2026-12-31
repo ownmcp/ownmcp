@@ -61,6 +61,8 @@ const failure = (op: string, reason: ChatError.ChatErrorReason) => new ChatError
 
 const away = (op: string) => failure(op, new ChatError.PlatformUnavailable({ retry: "retry" }));
 
+const readFrame = Schema.decodeUnknownOption(Frame);
+
 const opened = (host: Host, hello: (typeof Hello.Type)["hello"], origin = socketOrigin) =>
   Effect.gen(function* () {
     const frames = yield* Queue.unbounded<Frame, Cause.Done>();
@@ -68,7 +70,7 @@ const opened = (host: Host, hello: (typeof Hello.Type)["hello"], origin = socket
       Effect.sync(() => {
         const made = host.webSocket(`${origin}/socket`, { headers: { [clientHeader]: "1" } });
         made.addEventListener("open", () => made.send(JSON.stringify({ hello })));
-        made.addEventListener("message", ({ data }) => Queue.offerUnsafe(frames, Schema.decodeUnknownSync(Frame)(data)));
+        made.addEventListener("message", ({ data }) => Option.match(readFrame(data), { onNone: () => Queue.endUnsafe(frames), onSome: (frame) => Queue.offerUnsafe(frames, frame) }));
         for (const end of ["close", "error"]) made.addEventListener(end, () => Queue.endUnsafe(frames));
         return made;
       }),

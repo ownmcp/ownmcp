@@ -8,7 +8,9 @@ export const socketOrigin = "wss://chat.invented.example";
 
 export const namedAddress = (host: string) => socketOrigin.replace("//", `//${host}.`);
 
-export const callOrigin = "https://chat.invented.example";
+export const inventedDomain = "invented.example";
+
+export const callOrigin = `https://chat.${inventedDomain}`;
 
 export const fileHosts = "https://*.files.invented.example";
 
@@ -91,7 +93,7 @@ const placeOf = (happening: Happening) => ("place" in happening ? happening.plac
 
 const isKnownOnlyWhenOnline = (happening: Happening) => placeOf(happening) === undefined;
 
-export const startService = ({ token: firstToken = null }: { readonly token?: string | null } = {}): Effect.Effect<Service, never, Scope.Scope> =>
+export const startService = ({ token: firstToken = null, domain = inventedDomain }: { readonly token?: string | null; readonly domain?: string } = {}): Effect.Effect<Service, never, Scope.Scope> =>
   Effect.gen(function* () {
     let token: string | null = firstToken;
     let retired: string | null = null;
@@ -317,7 +319,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
           hostname: "127.0.0.1",
           idleTimeout: 0,
           fetch: async (request, listening) => {
-            const url = new URL(`https://${request.headers.get("host") ?? ""}${new URL(request.url).pathname}${new URL(request.url).search}`);
+            const url = new URL(`https://${(request.headers.get("host") ?? "").replace(domain, inventedDomain)}${new URL(request.url).pathname}${new URL(request.url).search}`);
             count(url.pathname);
             if (url.pathname !== "/socket") {
               requests += 1;
