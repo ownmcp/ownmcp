@@ -832,6 +832,22 @@ describe("late changes over a journal", () => {
 });
 
 describe("late changes without a journal", () => {
+  test("a row with a maximum age of 5,000 ms is given until 4,999 ms, and a page that already left keeps it", () =>
+    scratch((dir) =>
+      runMirror(
+        Effect.gen(function* () {
+          const { mirror } = yield* fencedAt(`${dir}/m`, (rows) => Effect.succeed(rows.map((): Verdict => "eligible")));
+          yield* mirror.put(row("k", "zebra", { retention: cache(5_000) }));
+          const found = Effect.all([Effect.map(mirror.get("message", "k"), (held) => held?.body), search({ query: "zebra", accounts: [{ account: "a", mirror, scopes }] })]);
+          yield* TestClock.setTime(4_999);
+          const [last, page] = yield* found;
+          yield* TestClock.setTime(5_000);
+          const [gone, later] = yield* found;
+          expect({ last, page: ids(page), gone, later: ids(later) }).toEqual({ last: "zebra", page: ["k"], gone: undefined, later: [] });
+        }),
+      ),
+    ));
+
   for (const moment of ["batch", "body", "presence", "final"] as const)
     test(`R3w an age that ends ${moment === "batch" ? "in the batch check" : moment === "body" ? "before the body read" : moment === "presence" ? "before the presence statement" : "inside the final check"} gives the page of a withheld row`, () =>
       scratch((dir) =>
