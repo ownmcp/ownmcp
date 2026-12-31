@@ -677,6 +677,7 @@ const setupByHandCase = async (target: Target, setup: string) => {
 const setupLock = path.join(process.env.LOCALAPPDATA ?? "", "OwnMCP-setup.lock");
 const anotherSetupRuns = 1618;
 const lastByteInBun = anotherSetupRuns & 0xff;
+const waitForTheOther = "OwnMCP is being installed or removed right now. Wait a minute, then start this setup again.";
 
 const wholeExitCode = async (setup: string, flags: readonly string[]) => {
   const ran = await powershell(`$setup = Start-Process -FilePath '${setup}' -ArgumentList '${flags.join(" ")}' -PassThru; $null = $setup.Handle; $setup.WaitForExit(); $setup.ExitCode`);
@@ -701,7 +702,7 @@ const besideAnotherSetupCase = async (target: Target, setup: string) => {
   });
   await row(`${label}: by hand it says so and changes no program`, async () => {
     const { exitCode, pages, stderr } = await withPages([setup]);
-    return verdict(exitCode === lastByteInBun && isUntouched() && isDeepStrictEqual(pages, ["Another OwnMCP setup is running. Finish it first."]), `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}, untouched ${isUntouched()}`);
+    return verdict(exitCode === lastByteInBun && isUntouched() && isDeepStrictEqual(pages, [waitForTheOther]), `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}, untouched ${isUntouched()}`);
   });
   const folder = path.dirname(target.shell);
   const removed = await run([path.join(folder, "uninstall.exe"), "/S", `_?=${folder}`], { timeoutMs: long });
@@ -726,19 +727,28 @@ const standingSetupCase = async (target: Target, setup: string) => {
     await endPrograms(target);
   }
   const before = identities(programsOf(target));
+  await launch(target);
+  const apps = await shellsNow(target);
   await listAs("0.0.1");
   const overtaken = await standingOn("Welcome to OwnMCP Setup", [setup]);
   const holder = await lockHolder();
-  await row(`${label} on its first page: it says so when another setup came first, and changes no program`, async () => {
+  await row(`${label} on its first page: it says so when another setup came first, changes no program and ends no app`, async () => {
     const { exitCode, pages, stderr } = await overtaken.goOn();
     const after = identities(programsOf(target));
+    const shells = await shellsNow(target);
     return verdict(
-      exitCode === lastByteInBun && isDeepStrictEqual(before, after) && isDeepStrictEqual(pages, ["OwnMCP Setup", "Another OwnMCP setup is running. Finish it first."]),
-      `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`,
+      exitCode === lastByteInBun &&
+        isDeepStrictEqual(before, after) &&
+        unfinished(target).length === 0 &&
+        isDeepStrictEqual(pages, ["OwnMCP Setup", waitForTheOther]) &&
+        apps.length === 1 &&
+        isDeepStrictEqual(apps, shells),
+      `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, apps before ${JSON.stringify(apps)}, after ${JSON.stringify(shells)}`,
     );
   });
   holder.kill();
   await ended([holder]);
+  await endPrograms(target);
   for (const page of ["Welcome to OwnMCP Setup", "Choose Install Location"]) {
     await listAs("0.0.1");
     const older = await standingOn(page, [setup]);
@@ -755,13 +765,29 @@ const standingSetupCase = async (target: Target, setup: string) => {
   await listAs(version);
 };
 
+const passiveSetupCase = async (target: Target, setup: string) => {
+  await endPrograms(target);
+  const before = identities(programsOf(target));
+  const installed = await run([setup, "/P"], { timeoutMs: long });
+  await row("passive setup over the same version: it removes the old programs, installs the new ones and frees the lock", async () => {
+    const after = identities(programsOf(target));
+    return verdict(
+      installed.exitCode === 0 && before.every((id, index) => id !== after[index] && after[index] !== "missing") && !fs.existsSync(setupLock),
+      `${shown(installed)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, lock ${fs.existsSync(setupLock)}`,
+    );
+  });
+  await endPrograms(target);
+};
+
 const twoSetupsCase = async (target: Target, setup: string) => {
   const label = "two silent setups at once";
   await launch(target);
   const before = identities(programsOf(target));
   const packaged = contents(programsOf(target));
   const both = await Promise.all([0, 1].map(() => run([setup, ...updateFlags().flags], { timeoutMs: long })));
-  const started = await startedShells(target);
+  await startedShells(target);
+  await Bun.sleep(5000);
+  const started = await shellsNow(target);
   await row(`${label}: one installs every program, the other one ends, and one app starts`, async () => {
     const after = identities(programsOf(target));
     const codes = both.map((ran) => ran.exitCode).toSorted((one, other) => one - other);
@@ -919,6 +945,7 @@ const updateCase = async (target: Target, setup: string) => {
   await setupByHandCase(target, setup);
   await besideAnotherSetupCase(target, setup);
   await standingSetupCase(target, setup);
+  await passiveSetupCase(target, setup);
   await twoSetupsCase(target, setup);
   await endedSetupCase(target, setup);
   await wayBackBesideSetupCase(target, setup);
