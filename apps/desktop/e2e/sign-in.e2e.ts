@@ -632,6 +632,51 @@ test.describe("the end of a sign-in", () => {
     }
   }
 
+  const upperEdge = (dialog: Locator) =>
+    dialog.evaluate((popup) => {
+      const surface = popup.querySelector("[data-slot=dialog-surface]")!;
+      return { moving: surface.getAnimations().length > 0, behind: Math.round(surface.getBoundingClientRect().top - popup.getBoundingClientRect().top) };
+    });
+
+  for (const [change, before, after] of [
+    ["grows for Show the window", { state: "opening" }, waitingToClose],
+    ["shrinks for the check", waitingToClose, { state: "checking" }],
+  ] as const)
+    test(`takes a press on Cancel while its upper edge ${change}`, async ({ page }) => {
+      const { dialog, press } = await repairing(page);
+      await move(page, before);
+      await settle(page);
+      const place = await placeOf(press("Cancel"));
+      await page.mouse.move(...(await centreOf(press("Cancel"))));
+      await page.evaluate(() => {
+        const { animate } = Element.prototype;
+        Element.prototype.animate = function (...how) {
+          const held = animate.apply(this, how);
+          held.pause();
+          held.currentTime = 80;
+          return held;
+        };
+      });
+      await move(page, after);
+      await expect.poll(async () => (await upperEdge(dialog)).behind).not.toBe(0);
+      expect(await placeOf(press("Cancel"))).toEqual(place);
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect.poll(async () => ({ open: await dialog.count(), cancels: (await calls(page)).cancels.length, presents: (await calls(page)).presents.length })).toEqual({ open: 0, cancels: 1, presents: 0 });
+    });
+
+  test("jumps to its new height for a person who asked for less motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { dialog, press } = await repairing(page);
+    await move(page, { state: "opening" });
+    await settle(page);
+    const height = (await dialog.boundingBox())!.height;
+    await move(page, waitingToClose);
+    await expect(press("Show the window")).toBeVisible();
+    expect((await dialog.boundingBox())!.height).toBeGreaterThan(height);
+    expect(await upperEdge(dialog)).toEqual({ moving: false, behind: 0 });
+  });
+
   for (const [name, size] of lowWindows)
     test(`keeps its buttons in view and in place in a window of ${name}`, async ({ page }) => {
       const { dialog, press } = await repairing(page);
