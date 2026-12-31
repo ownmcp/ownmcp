@@ -149,20 +149,16 @@ const takeLock = Effect.fnUntraced(function* (endpoint: SocketEndpoint) {
 
 const bind = (endpoint: SocketEndpoint, file: string, server: net.Server, report: (error: Error) => void) =>
   Effect.callback<void, EngineAlreadyRunning | EndpointUnavailable>((resume) => {
-    const previous = process.umask(0o177);
-    const refused = (error: NodeJS.ErrnoException) => {
-      process.umask(previous);
+    const refused = (error: NodeJS.ErrnoException) =>
       resume(
         Effect.fail(
           error.code === "EADDRINUSE" ? new EngineAlreadyRunning({ endpoint: endpoint.path }) : new EndpointUnavailable({ endpoint: endpoint.path, reason: reasonOf(error) }),
         ),
       );
-    };
     server.once("error", refused);
     server.listen(file, () => {
       server.off("error", refused);
       server.on("error", report);
-      process.umask(previous);
       resume(Effect.void);
     });
   });

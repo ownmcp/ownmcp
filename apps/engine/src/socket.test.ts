@@ -89,6 +89,31 @@ describe.skipIf(process.platform === "win32")("the engine socket", () => {
     expect([modeOf(endpoint.directory), modeOf(endpoint.path), fs.lstatSync(endpoint.path).isSocket()]).toEqual([0o700, 0o600, true]);
   });
 
+  test("gets mode 600 before it moves to its path, in a directory with mode 700, also for a caller whose files are open to everybody", async () => {
+    const endpoint = await endpointIn();
+    fs.rmdirSync(endpoint.directory);
+    const caller = process.umask(0);
+    cleanups.push(() => void process.umask(caller));
+    const moved: number[][] = [];
+    const rename = fs.renameSync;
+    const moves = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      moved.push([modeOf(endpoint.directory), modeOf(String(from))]);
+      rename(from, to);
+    });
+    cleanups.push(() => moves.mockRestore());
+    expect(Exit.isSuccess(await listened(endpoint))).toBe(true);
+    expect(moved).toEqual([[0o700, 0o600]]);
+  });
+
+  test("leaves the mode of a folder alone that somebody makes while it starts", async () => {
+    const endpoint = await endpointIn();
+    const starting = listened(endpoint);
+    const beside = path.join(path.dirname(endpoint.directory), "beside");
+    fs.mkdirSync(beside);
+    await starting;
+    expect(modeOf(beside)).toBe(0o777 & ~process.umask());
+  });
+
   test("is refused in a data directory with mode 755, and the directory keeps its mode", async () => {
     const endpoint = await endpointIn(0o755);
     expect(failure(await listened(endpoint))).toEqual([expect.objectContaining({ _tag: "EndpointUnsafe", path: endpoint.directory, reason: "has mode 755, not 700" })]);
