@@ -447,6 +447,7 @@ describe("a large store", () => {
               const plans = yield* Effect.forEach(asked, (text) => sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${text}`, text.match(/\?/gu)?.map(() => 1) ?? []).unprepared);
               return plans.flat().map(({ detail }) => detail);
             });
+          yield* mirror.cleaned;
           const names = { messages: ["m1"], threads: ["garden"], people: ["ada"], rows: [{ kind: "room", id: "r1" }] };
           const notes = [...group("message", "a", "b"), traced("m1"), marked("garden"), { _tag: "TraceTaken", trace: { what: "missed", id: "m1", thread: "", author: "", editedAt: null, filesAt: null } }, { _tag: "OccurrenceLeft", occurrence: "o1" }, { _tag: "OccurrenceCommitted", occurrence: "o1" }, { _tag: "BoundBegun", thread: "garden", through: at("10:00") }, { _tag: "BoundApplied", thread: "garden", through: at("10:00") }] satisfies ReadonlyArray<Note>;
           const intakePlans = yield* plansOf(
