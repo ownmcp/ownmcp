@@ -200,10 +200,10 @@ describe.concurrent("the conformance cases", () => {
   test("fail a bridge that reports more than the case expects", async () => {
     const [problem, ...more] = await problemsWith(defaultCandidate, invented([{ service: { _tag: "PersonSeen", who: "person-2" } }]));
     expect(more).toEqual([]);
-    expect(problem).toStartWith('the case expects nothing more, and there was {"json":{"_tag":"Batch"');
+    expect(problem).toStartWith('the case expects nothing more, and there was {"_tag":"Batch"');
     const slow = connectedAs(({ events }) => ({ events: Stream.mapEffect(events, (event) => Effect.delay(Effect.succeed(event), "20 millis")) }));
     const [late] = await problemsWith(slow, invented([{ service: { _tag: "PersonSeen", who: "person-2" } }]));
-    expect(late).toStartWith('the case expects nothing more, and there was {"json":{"_tag":"Batch"');
+    expect(late).toStartWith('the case expects nothing more, and there was {"_tag":"Batch"');
   });
 
 });

@@ -543,6 +543,16 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
       return isEmptyBatch(event.json) || (arrivals.length > 0 && arrivals.every((arrived) => isAllowed(arrived) && (!("change" in arrived) || kindProblems(arrived.change, arrived.repeatable === true, capabilities).length === 0)));
     };
 
+    const nameOf = (held: Arrived | Observed | Answered) => shown(withoutLocators("json" in held ? held.json : held));
+
+    const unexpected = Effect.map(Queue.clear(engine.events), (events) => [...waiting.splice(0).filter((arrived) => !isAllowed(arrived)), ...events.filter((event) => !isAllowedLast(event))]);
+
+    const restarted = Effect.gen(function* () {
+      const left = bridgeCase.allows === undefined ? [] : yield* unexpected;
+      if (left.length > 0) return yield* ended(`the case expects nothing before the restart, and there was ${left.map(nameOf).join(", ")}`);
+      yield* connected;
+    });
+
     const measured = (operation: string, asking: Effect.Effect<Answered>) =>
       Effect.gen(function* () {
         const answer = yield* within(asking, () => `${operation} did not answer`);
@@ -600,8 +610,9 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
           return Effect.flatMap(engine.answer(fields), (taken) => (taken ? Effect.void : ended("no step waits for an answer")));
         }
         case "Connect":
-        case "Restart":
           return connected;
+        case "Restart":
+          return restarted;
         case "Stop":
           return Effect.flatMap(Effect.andThen(within(engine.stop, theEnd), stillOpen(stage)), (left) => (left.length === 0 ? Effect.void : ended(...left)));
         case "History": {
@@ -684,8 +695,8 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     const sent = stage.count("writes");
     const renewed = stage.count("renewals");
     yield* within(engine.stop, theEnd);
-    const left = [...waiting.filter((arrived) => !isAllowed(arrived)), ...(yield* Queue.clear(engine.events)).filter((event) => !isAllowedLast(event)), ...(yield* Queue.clear(engine.steps)), ...answers];
-    const problems = [...(sent === writes ? [] : [`the case asked for ${writes} writes, and ${sent} reached the service`]), ...(renewals === undefined || renewals === renewed ? [] : [`the case counted ${renewals} renewals, and there were ${renewed} at its end`]), ...(left.length === 0 ? [] : [`the case expects nothing more, and there was ${left.map((held) => shown(withoutLocators(held))).join(", ")}`]), ...(yield* stillOpen(stage))];
+    const left = [...(yield* unexpected), ...(yield* Queue.clear(engine.steps)), ...answers];
+    const problems = [...(sent === writes ? [] : [`the case asked for ${writes} writes, and ${sent} reached the service`]), ...(renewals === undefined || renewals === renewed ? [] : [`the case counted ${renewals} renewals, and there were ${renewed} at its end`]), ...(left.length === 0 ? [] : [`the case expects nothing more, and there was ${left.map(nameOf).join(", ")}`]), ...(yield* stillOpen(stage))];
     if (problems.length > 0) return yield* ended(...problems);
   }).pipe(Effect.scoped);
 

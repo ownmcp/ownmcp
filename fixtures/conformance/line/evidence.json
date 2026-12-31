@@ -87,7 +87,7 @@
       "id": "line-token-renewal-without-an-answer",
       "suite": "cases.json",
       "case": "token-renewal-without-an-answer",
-      "caseSha256": "9747d60d1df3d77ec58a8eb92b06c14d5bee9be8539a97262f7062660b1bfb1a",
+      "caseSha256": "b553b9b8181bad08d910377aa24ba39f74c55626b54a5c4eb2a7c52119faf12f",
       "expectation": {
         "basis": "If it finds a mark at its start, it checks the saved session first and does not repeat the renewal.",
         "sha256": "613225221dbfbd42eff5749e0adbde616a2aafad0058afd17e16f1e26d740018"

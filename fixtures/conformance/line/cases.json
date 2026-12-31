@@ -70,6 +70,7 @@
       "self": "u00000000000000000000000000000001",
       "starts": "linked",
       "changeKinds": [],
+      "allows": ["disconnected", "ready"],
       "steps": [{ "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "lost" } }, { "engine": { "_tag": "Restart" } }, { "engine": { "_tag": "Count", "of": "renewals" } }, { "answer": 1 }]
     },
     {
