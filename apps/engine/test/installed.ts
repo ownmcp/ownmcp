@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { guides } from "./guides.ts";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
+import { withPages } from "./setup-pages.ts";
 import { dataIn, entryArguments, stdioIn } from "./stdio-arguments.ts";
 import { launch, long, type Removal, read, type Shell, shown, type Startup, type Target, targets } from "./installed-targets.ts";
 
@@ -474,16 +475,18 @@ const nextLogon = async (label: string, target: Target, before: readonly string[
   return commands;
 };
 
-const interruptedUpdateCase = async (target: Target, setup: string, what: string, moved: number, obstacle: () => Promise<Bun.Subprocess>) => {
+const interruptedUpdateCase = async (target: Target, setup: string, what: string, moved: number, obstacle: () => Promise<Bun.Subprocess>, isByHand = false) => {
   const label = `update that ends ${what}`;
   await launch(target);
   const before = identities(programsOf(target));
   const beside = await obstacle();
-  const updating = Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-  tracked(updating.pid);
-  await until(async () => setAside(target).length === moved, 120_000, `The ${moved} old files under their second names`);
-  updating.kill();
-  await ended([updating]);
+  const cut = async (updating: Bun.Subprocess) => {
+    tracked(updating.pid);
+    await until(async () => setAside(target).length === moved, 120_000, `The ${moved} old files under their second names`);
+    updating.kill();
+    await ended([updating]);
+  };
+  await (isByHand ? withPages([setup], cut) : cut(Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" })));
   beside.kill();
   await ended([beside]);
   await endPrograms(target);
@@ -605,6 +608,77 @@ const loadedUpdateCase = async (target: Target, setup: string, interrupted: read
   for (const pid of await startedShells(target)) await stopPid(pid);
 };
 
+const listAs = (listed: string) => powershell(`Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OwnMCP' -Name DisplayVersion -Value '${listed}'`);
+
+const setupByHandCase = async (target: Target, setup: string) => {
+  const label = "setup by hand";
+  await endPrograms(target);
+  const removed = await target.remove();
+  await row(`${label}: no program and no listed version is there before the first installation`, async () => {
+    const programs = identities(programsOf(target));
+    const listed = await powershell("Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OwnMCP'");
+    return verdict(removed.exitCode === 0 && programs.every((id) => id === "missing") && listed.stdout.trim() === "False", `${shown(removed)}, programs ${JSON.stringify(programs)}, listed ${shown(listed)}`);
+  });
+  for (const { over, listed, choices } of [
+    { over: "no version, as at the first installation", choices: [] },
+    { over: "an older version, which asks for no removal", listed: "0.0.1", choices: [] },
+    { over: "the same version, which offers the installation first", listed: version, choices: ["OwnMCP Setup chosen open"] },
+  ]) {
+    if (listed !== undefined) await listAs(listed);
+    const before = identities(programsOf(target));
+    const { exitCode, pages, stderr } = await withPages([setup]);
+    const shells = await startedShells(target);
+    await row(`${label}: the setup over ${over}, replaces every program and starts the app`, async () => {
+      const after = identities(programsOf(target));
+      const isReplaced = before.every((id, index) => id !== after[index] && after[index] !== "missing");
+      return verdict(
+        exitCode === 0 && isReplaced && isDeepStrictEqual(pages, ["OwnMCP Setup", ...choices]) && shells.length === 1,
+        `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, shells ${JSON.stringify(shells)}`,
+      );
+    });
+    await row(`${label}: the app answers discovery after the setup over ${over}`, () => answersAgain(target));
+    await endPrograms(target);
+  }
+  await listAs("999.0.0");
+  const data = dataIn(process.env);
+  const state = () => ({
+    programs: identities(programsOf(target)),
+    data: fs.readdirSync(data, { recursive: true, encoding: "utf8" }).filter((name) => !name.startsWith("EBWebView")).toSorted().map((name) => [name, fs.statSync(path.join(data, name)).mtimeMs]),
+  });
+  const before = state();
+  const byHand = await withPages([setup]);
+  const silent = await run([setup, "/S"], { timeoutMs: long });
+  await row(`${label}: the setup over a newer version says so, by hand and silent, and changes no program and no data`, async () => {
+    const after = state();
+    const [page = "", ...others] = byHand.pages;
+    return verdict(
+      isDeepStrictEqual(before, after) && before.data.length > 0 && byHand.exitCode !== 0 && silent.exitCode !== 0 && others.length === 0 && page.includes("999.0.0") && page.includes(version),
+      `by hand exit ${byHand.exitCode}, pages ${JSON.stringify(byHand.pages)}, silent ${shown(silent)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`,
+    );
+  });
+  await launch(target);
+  await row(`${label}: the newer version still answers discovery`, () => answersAgain(target));
+  await endPrograms(target);
+  await listAs("0.0.1");
+  await interruptedUpdateCase(target, setup, "by hand after its first move", 1, () => readersOf(target.engine, "ReadWrite"), true);
+  await listAs(version);
+};
+
+const engineAloneUpdateCase = async (target: Target, setup: string) => {
+  const label = "update while the engine runs without the app";
+  const engine = Bun.spawn([target.engine, "daemon"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  tracked(engine.pid);
+  await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 15_000 })).exitCode === 0, 60_000, "The engine without the app");
+  const wasRunning = running([engine]);
+  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  await row(`${label}: the old engine ends, and no old file stays`, async () =>
+    verdict(wasRunning && updated.exitCode === 0 && (await ended([engine])) && unfinished(target).length === 0, `ran before ${wasRunning}, ${shown(updated)}, engine end ${endOf(engine)}, left ${JSON.stringify(unfinished(target))}`),
+  );
+  const shells = await startedShells(target);
+  await row(`${label}: the new version answers discovery`, () => answersAgain(target));
+  for (const pid of shells) await stopPid(pid);
+};
+
 const oldFileRemovalCase = async (target: Target) => {
   const folder = path.dirname(target.shell);
   fs.copyFileSync(target.command, `${target.command}.1.old`);
@@ -615,6 +689,36 @@ const oldFileRemovalCase = async (target: Target) => {
   await ended([shim]);
   const installed = await target.install();
   if (installed.exitCode !== 0) throw new Error(`The install after the removal failed: ${shown(installed)}`);
+};
+
+const longFolderCase = async (target: Target, setup: string) => {
+  const usual = path.dirname(target.shell);
+  const longest = 140;
+  const [fits, refused] = [longest, longest + 1].map((length) => "C:\\".padEnd(length, "x"));
+  if (fits === undefined || refused === undefined) throw new Error("The case names no folder.");
+  await target.remove();
+  await row(`folder of ${refused.length} characters: the first installation refuses it and writes no file`, async () => {
+    const installed = await run([setup, "/S", `/D=${refused}`], { timeoutMs: long });
+    const files = fs.existsSync(refused) ? fs.readdirSync(refused, { recursive: true }) : [];
+    return verdict(installed.exitCode !== 0 && files.length === 0, `${shown(installed)}, files ${JSON.stringify(files)}`);
+  });
+  await row(`folder of ${refused.length} characters: the first installation by hand says so before the name of the folder`, async () => {
+    const { exitCode, pages, stderr } = await withPages([setup, `/D=${refused}`]);
+    return verdict(exitCode !== 0 && pages.at(-1) === `This folder name is too long. Choose a shorter one: ${refused}`, `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}`);
+  });
+  await row(`folder of ${fits.length} characters: the first installation and an update after it pass, as every later version has to`, async () => {
+    const installed = await run([setup, "/S", `/D=${fits}`], { timeoutMs: long });
+    const shell = path.join(fits, path.basename(target.shell));
+    const before = identities([shell]);
+    const updated = await run([setup, "/S", "/UPDATE"], { timeoutMs: long });
+    const after = identities([shell]);
+    return verdict(installed.exitCode === 0 && updated.exitCode === 0 && before[0] !== "missing" && after[0] !== "missing" && before[0] !== after[0], `${shown(installed)}, ${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
+  });
+  const uninstaller = path.join(fits, "uninstall.exe");
+  if (fs.existsSync(uninstaller)) await run([uninstaller, "/S", `_?=${fits}`], { timeoutMs: long });
+  for (const folder of [fits, refused]) fs.rmSync(folder, { recursive: true, force: true });
+  const installed = await run([setup, "/S", `/D=${usual}`], { timeoutMs: long });
+  if (installed.exitCode !== 0) throw new Error(`The install into the usual folder failed: ${shown(installed)}`);
 };
 
 const updateCase = async (target: Target, setup: string) => {
@@ -639,7 +743,10 @@ const updateCase = async (target: Target, setup: string) => {
   await finishedUpdateCase(target, setup, interrupted, "failing setup");
   await heldPutBackCase(target, setup);
   await loadedUpdateCase(target, setup, interrupted);
+  await setupByHandCase(target, setup);
+  await engineAloneUpdateCase(target, setup);
   await oldFileRemovalCase(target);
+  await longFolderCase(target, setup);
 };
 
 await script(async () => {
