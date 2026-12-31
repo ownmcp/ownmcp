@@ -175,12 +175,40 @@ describe("what a change leaves behind", () => {
     expect(found).toEqual([{ kind: "thread", id: "garden", removedAt: at("10:05"), isUnsure: true, through: null }]);
   });
 
+  test("an emptied chat is finished once its bound is applied, and a later bound opens it again", async () => {
+    const [early, late] = [at("10:05"), at("10:09")];
+    const found = await onDesk(({ intake, commit }) =>
+      Effect.gen(function* () {
+        const states: Array<ReadonlyArray<string>> = [];
+        const look = Effect.gen(function* () {
+          const unfinished = yield* intake.unfinishedBounds;
+          const rest = yield* Effect.forEach(unfinished, ({ id, through }) => (through === null ? Effect.succeed([]) : intake.messagesIn({ thread: id, until: through, limit: 10 })));
+          states.push([...unfinished.map(({ id }) => id), ...idsOf(rest.flat())]);
+        });
+        yield* commit(said("m1"), said("m2"));
+        yield* intake.keep([marked("garden", { through: early })]);
+        yield* commit(gone("m1"));
+        yield* look;
+        yield* commit(gone("m2"));
+        yield* intake.keep([{ _tag: "BoundApplied", thread: "garden", through: early }]);
+        yield* look;
+        const { markers } = yield* intake.around({ messages: ["m0"], threads: ["garden"] });
+        yield* intake.keep([marked("garden", { through: late })]);
+        yield* look;
+        yield* intake.keep([{ _tag: "BoundApplied", thread: "garden", through: late }, { _tag: "BoundApplied", thread: "garden", through: early }]);
+        yield* look;
+        return { states, bound: markers.map(({ through }) => through) };
+      }),
+    );
+    expect(found).toEqual({ states: [["garden", '["m2","garden"]'], [], ["garden"], []], bound: [early] });
+  });
+
   test("a chat keeps the later of two bounds in both orders, and a marker without one takes none away", async () => {
     const [early, late] = [at("10:01"), at("10:05")];
     const found = await onDesk(({ intake }) =>
       Effect.gen(function* () {
         yield* intake.keep([marked("garden", { through: early }), marked("garden", { through: late }), marked("kitchen", { through: late }), marked("kitchen", { through: early, removedAt: late, isUnsure: true }), marked("kitchen"), marked("cellar", { removedAt: early })]);
-        return yield* intake.bounds;
+        return yield* intake.unfinishedBounds;
       }),
     );
     expect(found.toSorted((left, right) => left.id.localeCompare(right.id))).toEqual([{ kind: "thread", id: "garden", removedAt: null, isUnsure: false, through: late }, { kind: "thread", id: "kitchen", removedAt: null, isUnsure: false, through: late }]);
@@ -416,7 +444,7 @@ describe("a large store", () => {
               intake.around(names),
               ...(["message", "person", "thread"] as const).map((kind) => intake.joinedBy({ kind, from: "a", to: "b" })),
               intake.messagesIn({ thread: "garden", until: at("10:00"), limit: 1 }),
-              intake.bounds,
+              intake.unfinishedBounds,
               intake.recorded("stream", ["o1"]),
               intake.keep(notes),
               intake.asked({ request: "q1", thread: "garden", direction: "older" }),
