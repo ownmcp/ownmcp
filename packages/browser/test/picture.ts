@@ -496,7 +496,7 @@ describe("two readings of a page", () => {
 
   test.each([
     ["still shows the credential that left it", ["page", "part", "partInRoot", "waiting"]],
-    ["showed the credential elsewhere between them", ["elsewhere"]],
+    ["showed the credential elsewhere between them", ["elsewhere", "elsewhereWithoutFrames"]],
   ])("end without a picture when the page %s", async (_, ways) => {
     const reasons = await onChrome(({ page, show, watching }) =>
       Effect.forEach(ways, (way) =>

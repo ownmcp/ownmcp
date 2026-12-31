@@ -84,6 +84,7 @@ interface Names {
     cut: boolean;
   };
   hasChanged: boolean;
+  lastFrame: number | null;
   readonly bare: Bare;
   readonly role: (node: PageNode) => string | null;
   readonly name: (node: PageNode) => string | null;
@@ -92,16 +93,19 @@ interface Names {
 
 declare const performance: { readonly now: () => number };
 declare const requestAnimationFrame: (next: () => void) => number;
-declare const document: { readonly title: string; readonly body: PageNode | null; readonly querySelector: Tree["querySelector"] };
+declare const setTimeout: (next: () => void, after: number) => number;
+declare const document: { readonly title: string; readonly body: PageNode | null; readonly visibilityState: string; readonly timeline: { readonly currentTime: number | null }; readonly querySelector: Tree["querySelector"] };
 declare const getComputedStyle: (node: PageNode) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string };
 
-function watchInPage(this: Names, within: number): boolean {
+async function watchInPage(this: Names, within: number, firstWithin: number): Promise<boolean> {
   const until = performance.now() + within;
   const look = () => {
+    this.lastFrame = document.timeline.currentTime;
     this.hasChanged ||= performance.now() > until || document.querySelector(":active-view-transition") !== null;
     if (!this.hasChanged) requestAnimationFrame(look);
   };
   this.hasChanged = false;
+  if (document.visibilityState === "visible") await Promise.race([new Promise<void>(requestAnimationFrame), new Promise<void>((over) => setTimeout(over, firstWithin))]);
   look();
   return true;
 }
@@ -117,7 +121,7 @@ function readInPage(this: Names, limits: WalkLimits, within: number | null, isFi
   if (isFirst) this.walk = { nodes: [], shown: new Map(), open: document.body === null ? [] : [{ node: document.body, depth: 1, said: "", isShown: true, above: [] }], left: limits.read, cut: false };
   const { walk } = this;
   const { nodes, shown, open } = walk;
-  let isChanging = isKept && this.hasChanged;
+  let isChanging = isKept && (this.hasChanged || (document.visibilityState === "visible" && this.lastFrame !== document.timeline.currentTime));
   const isApart = this.apart();
   const silent = new Set(["", "none", "generic"]);
   const plain = (text: string) => {
@@ -174,7 +178,7 @@ export interface ShownText extends Given {
   readonly text: string;
 }
 
-export const watched = (world: World, within: number) => Effect.acquireRelease(Effect.asVoid(world.ask(watchInPage, Schema.Boolean, [{ value: within }])), () => Effect.ignore(world.ask(leaveInPage, Schema.Boolean)));
+export const watched = (world: World, within: number, firstWithin: number) => Effect.acquireRelease(Effect.asVoid(world.ask(watchInPage, Schema.Boolean, [{ value: within }, { value: firstWithin }])), () => Effect.ignore(world.ask(leaveInPage, Schema.Boolean)));
 
 export const walkOf = (world: World, limits: WalkLimits, within: number, isFirst: boolean) => Effect.andThen(isFirst ? world.named : Effect.void, world.ask(readInPage, Read, [{ value: limits }, { value: within }, { value: isFirst }]));
 
