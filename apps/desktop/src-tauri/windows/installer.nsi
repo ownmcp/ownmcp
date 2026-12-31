@@ -280,7 +280,7 @@ FunctionEnd
 ; Use show readme button in the finish page as a button create a desktop shortcut
 !define MUI_FINISHPAGE_SHOWREADME
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
-!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateOrUpdateDesktopShortcut
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION WriteDesktopShortcut
 ; Show run app after installation.
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
@@ -290,6 +290,11 @@ FunctionEnd
   !insertmacro NSIS_HOOK_PREFINISHPAGE
 !endif
 !insertmacro MUI_PAGE_FINISH
+
+Function WriteDesktopShortcut
+  Call CreateOrUpdateDesktopShortcut
+  !insertmacro TRY_FLUSH_SHORTCUT "$DESKTOP\${PRODUCTNAME}.lnk"
+FunctionEnd
 
 Function RunMainBinary
   nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
@@ -526,12 +531,13 @@ Section Install
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
     Call CreateOrUpdateStartMenuShortcut
   !insertmacro MUI_STARTMENU_WRITE_END
+  !insertmacro TRY_FLUSH_SHORTCUT "$SMPROGRAMS\${PRODUCTNAME}.lnk"
 
   ; Create desktop shortcut for silent and passive installers
   ; because finish page will be skipped
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
-    Call CreateOrUpdateDesktopShortcut
+    Call WriteDesktopShortcut
   ${EndIf}
 
   System::Call "advapi32::RegFlushKey(p 0x80000001)"

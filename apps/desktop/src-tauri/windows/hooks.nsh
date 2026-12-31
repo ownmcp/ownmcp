@@ -110,6 +110,12 @@ Var SetupLock
   ${Loop}
 !macroend
 
+!macro TRY_FLUSH_SHORTCUT path
+  ${If} ${FileExists} "${path}"
+    !insertmacro TRY_FLUSH "${path}"
+  ${EndIf}
+!macroend
+
 !macro FLUSH path
   !insertmacro TRY_FLUSH "${path}"
   ${If} $R9 != "flushed"
