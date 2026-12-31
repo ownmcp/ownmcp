@@ -56,6 +56,7 @@ describe("a recording that missed an event", () => {
   test.each([
     "Page.windowOpen",
     "Page.frameRequestedNavigation",
+    "Page.downloadWillBegin",
     "Network.requestWillBeSent",
     "Network.requestWillBeSentExtraInfo",
     "Network.responseReceived",
@@ -191,6 +192,8 @@ describe("the scope of a recording", () => {
     ["a frame of an earlier tab goes to another document", [worker("f", "iframe", inTab), ...moves("f"), navigated("l2")], []],
     ["a frame in a frame of an earlier tab goes to another document", [worker("f", "iframe", inTab), worker("g", "iframe", "f"), ...moves("f").slice(0, 1), ...moves("g"), navigated("l2")], []],
     ["a worker of an earlier tab was never heard and ends", [worker("w", "worker", inTab), ...parted], ["Network.enable w"]],
+    ["a worker of the page was never heard", [worker("w"), navigated("l2")], ["Network.enable w"]],
+    ["a worker of the page was never heard and ends", [worker("w"), navigated("l2"), { ...frameGone, params: { sessionId: "w" } }], ["Network.enable w"]],
     ["a service worker was never heard", [worker("w", "service_worker"), navigated("l2")], ["Network.enable w"]],
     ["a service worker was never heard and ends", [worker("w", "service_worker"), ...parted], ["Network.enable w"]],
     ["a service worker does not answer at the end", [worker("w", "service_worker"), navigated("l2")], ["Runtime.evaluate w"]],
@@ -204,6 +207,25 @@ describe("the scope of a recording", () => {
       }),
     );
     expect([receipt.closed, receipt.unheard]).toEqual(["lost", 1]);
+  });
+
+  test.each([
+    ["the worker of the page before again", "target of w", false, 0],
+    ["another worker that was already running", "target of v", false, 1],
+  ] as const)("looks at what Chrome reports after a navigation during its last answer: %s", async (_, targetId, waitingForDebugger, unheard) => {
+    const { receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        const again = { method: "Target.attachedToTarget", params: { sessionId: "again", waitingForDebugger, targetInfo: { type: "worker", targetId } }, sessionId: tab.session };
+        return yield* recordedOn(feed, { navigates: true }, () =>
+          Effect.andThen(
+            feed.publish([worker("w"), { ...frameGone, params: { sessionId: "w" } }, navigated("l2")]),
+            Effect.andThen(Effect.sleep(20), Effect.sync(() => void feed.replies.set(`Target.setAutoAttach ${tab.session}`, Effect.as(feed.publish([again]), {})))),
+          ),
+        );
+      }),
+    );
+    expect([receipt.closed, receipt.unheard]).toEqual([unheard === 0 ? "ended" : "lost", unheard]);
   });
 
   const inWords = ["blue", "harbor", "seven"].join("-");
@@ -565,6 +587,42 @@ describe("a credential in a recording", () => {
     expect<unknown>(requests[1]?.headers).toEqual({ sent: { "x-handle": "[redacted:header]", accept: "*/*" }, received: { "content-type": "application/json" } });
   });
 
+  const said = JSON.stringify({ token: mixed });
+  const packed = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from(`\r\n${said}\r\n`)]).toString("base64");
+  test.each([
+    ["the page as text", tab.session, Effect.succeed({ postData: said, base64Encoded: false }), 0],
+    ["the page beside the bytes of a picture", tab.session, Effect.succeed({ postData: packed, base64Encoded: true }), 0],
+    ["a frame with a process of its own", "f", Effect.succeed({ postData: said, base64Encoded: false }), 0],
+    ["the page, and Chrome no longer has it", tab.session, Effect.fail(new Refused({ method: "Network.getRequestPostData", detail: "No post data available for the request" })), 1],
+    ["the page, and Chrome answers with something else", tab.session, Effect.succeed({}), 1],
+  ] as const)("that a response issues is masked there, when Chrome hands over the body of its use only on demand: %s", async (_, session, reply, unheard) => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("issue", JSON.stringify({ t: mixed }));
+        feed.replies.set(`Network.getRequestPostData ${session}`, reply);
+        return yield* recordedOn(feed, {}, () => feed.publish([worker("f", "iframe"), ...exchange({ id: "issue" }), ...exchange({ id: "use", session, method: "POST", sent: "omitted" })]));
+      }),
+    );
+    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(":s:1", "")]).toEqual([unheard, unheard === 0 ? `{"t":"[redacted:known]"}` : undefined]);
+    expect(JSON.stringify(requests)).not.toContain(mixed);
+  });
+
+  test("that a form uses in a frame is masked, though Chrome has its body only once the next document is there", async () => {
+    const asked = { method: "Network.getRequestPostData", detail: "No resource with given id was found" };
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        const left = [Effect.fail(new Refused(asked)), Effect.fail(new Refused(asked))];
+        feed.answer("issue", JSON.stringify({ t: mixed }));
+        feed.replies.set("Network.getRequestPostData s", Effect.suspend((): Effect.Effect<object, Refused> => left.pop() ?? Effect.succeed({ postData: said, base64Encoded: false })));
+        return yield* recordedOn(feed, {}, () => feed.publish([...exchange({ id: "issue" }), ...exchange({ id: "form", loader: "form", frame: "child", type: "Document", method: "POST", sent: "omitted", until: "sent" })]));
+      }),
+    );
+    expect(receipt.unheard).toBe(0);
+    expect(JSON.stringify(requests)).not.toContain(mixed);
+  });
+
   const issued = mixed;
   const bearer = { authorization: `Bearer ${issued}` };
   const extra = (method: string, headers: Readonly<Record<string, string>>) => ({ method: `Network.${method}ExtraInfo`, params: { requestId: "x", headers }, sessionId: tab.session });
@@ -585,6 +643,10 @@ describe("a credential in a recording", () => {
     ["in a header of a socket", [socket("webSocketWillSendHandshakeRequest", { request: { headers: { Cookie: `sid=${issued}` } } })]],
     ["as the protocol of a socket", [socket("webSocketWillSendHandshakeRequest", { request: { headers: { "Sec-WebSocket-Protocol": `graphql-ws, ${issued}` } } })]],
     ["in a message to a socket", [socket("webSocketFrameSent", { response: { opcode: 1, payloadData: JSON.stringify({ type: "hello", token: issued }) } })]],
+    ["in a message of bytes to a socket", [socket("webSocketFrameSent", { response: { opcode: 2, payloadData: Buffer.from(JSON.stringify({ type: "hello", token: issued })).toString("base64") } })]],
+    ["as the password of a basic scheme", [{ id: "u", headers: { authorization: `Basic ${Buffer.from(`me:${issued}`).toString("base64")}` } }]],
+    ["as the user of a basic scheme", [{ id: "u", headers: { authorization: `Basic ${Buffer.from(`${issued}:x`).toString("base64")}` } }]],
+    ["in the address of a download", [{ method: "Page.downloadWillBegin", params: { frameId: tab.frame, guid: "g", url: `${site}/file?access_token=${issued}`, suggestedFilename: "a.txt" }, sessionId: tab.session }]],
     ["behind a scheme in JSON", [{ id: "u", method: "POST", headers: { "content-type": "application/json" }, sent: JSON.stringify({ requests: [{ url: "/me", headers: { Authorization: `Bearer ${issued}` } }] }) }]],
     ["behind a scheme in an address", [{ id: "u", url: `${site}/me?authorization=Bearer%20${issued}` }]],
     ["as a cookie in JSON", [{ id: "u", method: "POST", headers: { "content-type": "application/json" }, sent: JSON.stringify({ cookie: `sid=${issued}; theme=dark` }) }]],

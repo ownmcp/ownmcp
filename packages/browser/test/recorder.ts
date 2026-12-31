@@ -252,6 +252,62 @@ describe("a recording in Chrome", () => {
     expect([receipt.closed, receipt.unheard, requests.some(({ received }) => "text" in received)]).toEqual([unheard === 0 ? "ended" : "lost", unheard, unheard === 0]);
   });
 
+  test("masks what an answer issues when Chrome shows its use neither in an address nor in a text", async () => {
+    const issued = ["blob", "form", "bytes", "basic", "file", "frame"].map((name) => [name, "harbor", "seven", "orchid"].join("-"));
+    const [blob, form, bytes, basic, file, frame] = issued;
+    const { stored, receipt } = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/typing");
+        const { requests, receipt: end } = yield* recording(
+          browser,
+          page,
+          {},
+          Effect.gen(function* () {
+            for (const one of issued) yield* page.evaluate(issues(one));
+            yield* page.evaluate(`navigator.sendBeacon("/open/status", new Blob([JSON.stringify({ token: "${blob}" })]))`);
+            yield* page.evaluate(`{ const form = new FormData(); form.set("token", "${form}"); form.set("file", new File([new Uint8Array([255, 216, 255])], "a.jpg")); void fetch("/open/status", { method: "POST", body: form }); }`);
+            yield* page.evaluate(`new Promise((resolve, reject) => { const socket = new WebSocket("${site.transportOrigin.replace("http", "ws")}/gateway"); socket.onerror = reject; socket.onopen = () => { socket.send(new TextEncoder().encode(JSON.stringify({ token: "${bytes}" }))); resolve(1); }; })`);
+            yield* page.evaluate(`void fetch("/open/status", { headers: { authorization: "Basic " + btoa("me:${basic}") } })`);
+            yield* page.evaluate(`Object.assign(document.createElement("a"), { href: "/open/status?access_token=${file}", download: "" }).click()`);
+            yield* page.evaluate(`{ document.body.insertAdjacentHTML("beforeend", '<iframe name="in"></iframe><form method="post" enctype="multipart/form-data" target="in" action="/open/status"><input name="token" value="${frame}"><input type="file" name="file"></form>'); const form = document.querySelector("form[target=in]"); const chosen = new DataTransfer(); chosen.items.add(new File(["a"], "a.txt")); form.elements[1].files = chosen.files; form.submit(); }`);
+            yield* waitFor("the uses of the credentials", site.count("status"), ({ requests: used }) => used >= 2, Duration.seconds(10));
+            yield* Effect.sleep(Duration.millis(400));
+          }),
+        );
+        return { stored: JSON.stringify(requests), receipt: end };
+      }),
+    );
+    expect([receipt.closed, receipt.unheard]).toEqual(["ended", 0]);
+    expect(issued.filter((one) => stored.includes(one))).toEqual([]);
+  });
+
+  test("keeps what a page brings that a navigation opens from a page with a worker, and hears a new worker with the same address", async () => {
+    const token = ["amber", "birch", "kelp"].join("-");
+    const { requests, receipt } = await run(
+      Effect.gen(function* () {
+        const { browser, page } = yield* at("/typing");
+        const address = `data:text/javascript,onmessage=({data:[address,bearer]})=>fetch(address,{headers:{authorization:"Bearer "+bearer}}).finally(()=>postMessage(1));postMessage(0)`;
+        const works = `new Promise((resolve) => { globalThis.own = new Worker(${JSON.stringify(address)}); own.onmessage = () => resolve(1); })`;
+        yield* page.evaluate(works);
+        return yield* recording(
+          browser,
+          page,
+          { navigates: true },
+          Effect.gen(function* () {
+            yield* page.evaluate(`location.href = "/home"`);
+            yield* page.until(`location.pathname === "/home" && document.readyState === "complete"`);
+            yield* page.evaluate(issues(token));
+            yield* page.evaluate(works);
+            yield* page.evaluate(`new Promise((resolve) => { own.onmessage = () => resolve(1); own.postMessage([location.origin + "/open/status", "${token}"]); })`);
+          }),
+        );
+      }),
+    );
+    expect([receipt.closed, receipt.unheard]).toEqual(["ended", 0]);
+    expect(JSON.stringify(requests)).not.toContain(token);
+    expect(JSON.stringify(requests)).toContain("[redacted:known");
+  });
+
   test("holds nothing beside a page that Chrome rendered before anybody attached to its tab", async () => {
     const receipt = await run(
       Effect.gen(function* () {
@@ -372,26 +428,14 @@ describe("a recording in Chrome", () => {
         const { site, browser, page } = yield* at("/typing");
         const send = (bytes: number) => `fetch("/large/2", { method: "POST", headers: { "content-type": "text/plain" }, body: String.fromCharCode(1).repeat(${bytes}) }).then((response) => response.text()).then(({ length }) => length)`;
         const read = (bytes: number) => `fetch("/large/${bytes}").then((response) => response.text()).then(({ length }) => length)`;
-        const { requests } = yield* recording(
-          browser,
-          page,
-          {},
-          Effect.andThen(
-            Effect.forEach([send(mebibyte), send(3 * mebibyte), read(2 * mebibyte), read(4 * mebibyte), read(8 * mebibyte + 1)], page.evaluate, { discard: true }),
-            Effect.sleep(Duration.seconds(1)),
-          ),
-        );
-        return { states: withoutIcon(requests, site.origin).map(({ sent, received }) => [sent.state, received.state]), alive: yield* page.evaluate("1 + 1") };
+        const states = (bodies: ReadonlyArray<string>) =>
+          Effect.map(recording(browser, page, {}, Effect.andThen(Effect.forEach(bodies, page.evaluate, { discard: true }), Effect.sleep(Duration.seconds(1)))), ({ requests, receipt }) => [receipt.closed, ...withoutIcon(requests, site.origin).map(({ sent, received }) => [sent.state, received.state])]);
+        return { read: yield* states([send(mebibyte), read(2 * mebibyte), read(4 * mebibyte), read(8 * mebibyte + 1)]), unread: yield* states([send(3 * mebibyte)]), alive: yield* page.evaluate("1 + 1") };
       }),
     );
     expect(seen).toEqual({
-      states: [
-        ["complete", "complete"],
-        ["unavailable", "complete"],
-        ["absent", "cut"],
-        ["absent", "unavailable"],
-        ["absent", "overLimit"],
-      ],
+      read: ["ended", ["complete", "complete"], ["absent", "cut"], ["absent", "unavailable"], ["absent", "overLimit"]],
+      unread: ["lost", ["unavailable", "unavailable"]],
       alive: 2,
     });
   });
