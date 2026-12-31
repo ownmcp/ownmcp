@@ -14,6 +14,7 @@ mod browsers;
 #[cfg(target_os = "macos")]
 mod center;
 mod claude;
+mod comeback;
 #[cfg(feature = "update-drill")]
 mod drill;
 #[cfg(windows)]
@@ -32,10 +33,12 @@ mod releases;
 #[cfg(windows)]
 mod toast;
 mod update;
+mod updating;
 
 use bridge::Bridge;
 #[cfg(target_os = "macos")]
 use center::ask;
+use comeback::Comeback;
 use links::{Delivery, Links, Place};
 use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, FolderOpenResultResult, RegistryState};
 use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry};
@@ -62,6 +65,7 @@ use tauri_plugin_deep_link::DeepLinkExt;
 const ENGINE: &str = if cfg!(windows) { "ownmcp-engine.exe" } else { "ownmcp-engine" };
 const WINDOW: &str = "main";
 const BACKGROUND: &str = "--background";
+const BY_ASSISTANT: &str = "--by-assistant";
 const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
 const CANNOT_START: &str = "OwnMCP cannot start";
 const NO_ANSWER: &str = "OwnMCP does not respond. Restart your device, then open OwnMCP again.";
@@ -616,13 +620,25 @@ impl From<RestartRefused> for Refusal {
 }
 
 #[tauri::command]
-async fn update_check(updates: State<'_, update::Shell>) -> Result<update::Checked, ()> {
-    Ok(updates.check().await)
+fn updates(listener: Channel<updating::Seen>, updating: State<'_, update::Shell>) -> u32 {
+    updating.subscribe(listener)
 }
 
 #[tauri::command]
-async fn update_apply(attempt: update::AttemptId, version: String, updates: State<'_, update::Shell>) -> Result<update::Applied, ()> {
-    Ok(updates.apply(attempt, &version).await)
+fn updates_close(id: u32, updating: State<'_, update::Shell>) {
+    updating.close(id);
+}
+
+#[tauri::command]
+async fn update_install(updating: State<'_, update::Shell>) -> Result<(), ()> {
+    updating.install().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn update_retry(updating: State<'_, update::Shell>) -> Result<(), ()> {
+    updating.retry().await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1022,6 +1038,15 @@ fn start_new(app: &AppHandle, links: Vec<String>) -> ! {
     tauri::process::restart(&env)
 }
 
+fn start_successor(app: &AppHandle) -> ! {
+    *app.state::<Owner>().lease() = Lease::Released;
+    tauri_plugin_single_instance::destroy(app);
+    #[cfg(target_os = "macos")]
+    start_new(Vec::new());
+    #[cfg(not(target_os = "macos"))]
+    start_new(app, Vec::new())
+}
+
 fn open_again(app: &AppHandle) {
     if has_an_engine(app) {
         if app.state::<Closing>().reopens.load(Ordering::SeqCst) {
@@ -1041,15 +1066,47 @@ fn open_again(app: &AppHandle) {
     start_new(app, links)
 }
 
+fn by_assistant() -> bool {
+    std::env::args().any(|argument| argument == BY_ASSISTANT)
+}
+
+fn comeback(folder: &std::path::Path, installed: &str, by_assistant: bool) -> Option<Comeback> {
+    let now = now_millis();
+    if by_assistant && Comeback::is_under_way(folder, now, installed) {
+        return None;
+    }
+    Comeback::take(folder, now)
+}
+
+fn come_back<R: tauri::Runtime>(app: &AppHandle<R>, comeback: Option<Comeback>) {
+    let links = app.state::<Links>();
+    let Some(Comeback {
+        hidden, settings, links: kept, ..
+    }) = comeback
+    else {
+        links.receive(std::env::args().skip(1));
+        return;
+    };
+    app.state::<Background>().0.store(hidden, Ordering::SeqCst);
+    if settings {
+        links.place(Place::Settings);
+    }
+    links.receive(kept);
+}
+
 fn own<R: tauri::Runtime>(app: &AppHandle<R>) -> std::io::Result<()> {
     let owner = app.state::<Owner>();
     let mut lease = owner.lease();
     if !matches!(*lease, Lease::Unclaimed) {
         return Ok(());
     }
-    match claim(&app.path().app_data_dir().map_err(std::io::Error::other)?) {
+    let directory = app.path().app_data_dir().map_err(std::io::Error::other)?;
+    match claim(&directory) {
         Ok(lock) => {
-            app.state::<Links>().receive(std::env::args().skip(1));
+            come_back(
+                app,
+                comeback(&directory.join(update::FOLDER), &app.package_info().version.to_string(), by_assistant()),
+            );
             *lease = Lease::Held { _lock: lock };
             Ok(())
         }
@@ -1126,6 +1183,11 @@ fn release(webview: &Webview) {
     let phases = webview.state::<Phases>().watched().listeners.drain().count();
     let connections = webview.state::<Bridge>().retire();
     let links = webview.state::<Links>().release();
+    if let Some(updating) = webview.try_state::<update::Shell>() {
+        updating.release();
+    }
+    #[cfg(feature = "update-drill")]
+    drill::listen(webview.app_handle());
     reported(phases, connections, links);
 }
 
@@ -1376,6 +1438,20 @@ fn or_refuse(set_up: impl FnOnce(&mut App) -> SetUp + Send + 'static) -> impl Fn
     }
 }
 
+fn install_at_start(app: &App) -> SetUp {
+    if by_assistant() {
+        return Ok(());
+    }
+    let mut links = app.state::<Links>().kept();
+    if cfg!(target_os = "macos")
+        && let Some(urls) = app.deep_link().get_current()?
+    {
+        links.extend(urls.iter().map(ToString::to_string));
+    }
+    let hidden = app.state::<Background>().0.load(Ordering::SeqCst);
+    update::install_at_start(app.handle(), hidden, links)
+}
+
 fn main() {
     if std::env::args().any(|argument| argument == TELL_NO_ANSWER) {
         #[cfg(target_os = "linux")]
@@ -1462,6 +1538,9 @@ fn main() {
             }
         })
         .setup(or_refuse(move |app| {
+            if let Err(error) = install_at_start(app) {
+                eprintln!("UpdateAtStartFailed: {error}");
+            }
             #[cfg(target_os = "linux")]
             accessibility::guard_the_bridge();
             #[cfg(windows)]
@@ -1500,10 +1579,14 @@ fn main() {
             }
             app.manage(Phases::new(app.package_info().version.to_string()));
             let supervisor = supervise(app.handle())?;
-            app.manage(update::shell(app.handle(), supervisor.clone())?);
+            let notices = app.handle().clone();
+            let tell = move |change| {
+                let _ = notices.state::<Notices>().0.send(change);
+            };
+            app.manage(update::shell(app.handle(), supervisor.clone(), Box::new(tell))?);
             app.manage(supervisor);
-            let resuming = app.handle().clone();
-            tauri::async_runtime::spawn(async move { resuming.state::<update::Shell>().resume().await });
+            let looking = app.handle().clone();
+            tauri::async_runtime::spawn(async move { looking.state::<update::Shell>().keep_looking().await });
             #[cfg(feature = "update-drill")]
             drill::start(app.handle());
             tray(app.handle())?;
@@ -1824,6 +1907,25 @@ mod tests {
     }
 
     #[test]
+    fn a_start_by_an_assistant_leaves_the_way_back_to_the_new_version() {
+        let folder = folder("comeback");
+        let left = crate::Comeback {
+            from: "0.1.0".to_owned(),
+            at: crate::now_millis(),
+            ..crate::Comeback::default()
+        };
+        let mut taken = [("0.1.0", true), ("0.1.1", true), ("0.1.1", false), ("0.1.0", false)].map(|(installed, by_assistant)| {
+            left.leave(folder.path()).unwrap();
+            crate::comeback(folder.path(), installed, by_assistant).is_some()
+        });
+        assert_eq!(taken, [false, true, true, true]);
+        left.leave(folder.path()).unwrap();
+        taken = [("0.1.0", true), ("0.1.0", true), ("0.1.1", false), ("0.1.1", false)]
+            .map(|(installed, by_assistant)| crate::comeback(folder.path(), installed, by_assistant).is_some());
+        assert_eq!(taken, [false, false, true, false]);
+    }
+
+    #[test]
     fn a_forward_that_the_bus_denies_names_its_error_without_the_link() {
         let message = r#"failed to forward arguments to the running instance: org.freedesktop.DBus.Error.AccessDenied: Rejected send message, 2 matched rules; type="method_call", sender=":1.5" (uid=1000 pid=2985068 comm="ownmcp ownmcp://tool/x/send?text=lunch-at-noon" label="unconfined") interface="org.SingleInstance.DBus" member="ExecuteCallback" error name="(unset)" requested_reply="0" destination="dev.ownmcp.desktop.SingleInstance" (uid=1000 pid=2983746 comm="dbus-test-tool black-hole --name=dev.ownmcp.deskto" label="unconfined")"#;
         let logged = crate::without_bus_details(message);
@@ -1961,6 +2063,42 @@ mod tests {
         assert_eq!(
             again(&["ownmcp://first"], &["ownmcp://first", "ownmcp://later"], false),
             ["ownmcp://first", "ownmcp://later"]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_second_start_after_an_update_stays_hidden_only_if_nobody_saw_the_window() {
+        use std::sync::atomic::Ordering;
+        let folder = folder("second-start");
+        let started = ["--background", "--by-assistant"].map(str::to_owned);
+        let again = [Some(true), Some(false), None].map(|left| {
+            if let Some(hidden) = left {
+                let note = crate::Comeback {
+                    from: "0.1.0".to_owned(),
+                    at: crate::now_millis(),
+                    hidden,
+                    links: vec!["ownmcp://later".to_owned()],
+                    ..crate::Comeback::default()
+                };
+                note.leave(folder.path()).unwrap();
+            }
+            let app = mock_builder()
+                .manage(crate::Links::default())
+                .manage(crate::Background(std::sync::atomic::AtomicBool::new(true)))
+                .build(tauri::generate_context!(test = true))
+                .expect("the app builds");
+            crate::come_back(app.handle(), crate::comeback(folder.path(), "0.1.1", true));
+            let quiet = app.state::<crate::Background>().0.load(Ordering::SeqCst);
+            crate::arguments_again(started.clone().into_iter(), app.state::<crate::Links>().kept(), quiet).join(" ")
+        });
+        assert_eq!(
+            again,
+            [
+                "--background --by-assistant ownmcp://later",
+                "--by-assistant ownmcp://later",
+                "--background --by-assistant"
+            ]
         );
     }
 

@@ -1,4 +1,4 @@
-use crate::BACKGROUND;
+use crate::{BACKGROUND, BY_ASSISTANT};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::mpsc::channel;
@@ -34,7 +34,13 @@ fn ask(program: &Path) -> Result<()> {
         let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
         let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
         let shell: IShellDispatch2 = background.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
-        shell.ShellExecute(&program, &VARIANT::from(BACKGROUND), &absent, &absent, &absent)
+        shell.ShellExecute(
+            &program,
+            &VARIANT::from(format!("{BACKGROUND} {BY_ASSISTANT}").as_str()),
+            &absent,
+            &absent,
+            &absent,
+        )
     }
 }
 
