@@ -24,7 +24,7 @@ const locked: ReadonlyArray<ClassResult> = [{ name: "browser", result: "erased" 
 
 const lost = { _tag: "OutcomeUnknown" } as const;
 
-const away = "If your files are on an external drive, connect it before you remove the account.";
+const away = "If your files are on an external drive, connect it before you delete the data.";
 
 const view = (page: Page) => {
   const dialog = page.getByRole("dialog");
@@ -517,6 +517,20 @@ test.describe("the data that the page lists while other data holds the deletion"
     test(title, async ({ page }) => {
       const { data } = await answered(page, files, { keeps });
       await expect(data).toHaveText(`Data on this device${stays}${row}OwnMCP also tries again by itself every 30 seconds.`);
+    });
+  }
+
+  for (const [title, files, row] of [
+    ["names saved files", many, "FilesStill on this device"],
+    ["names files that only the person put there", { ...none, others: "some" }, "FilesStill on this device"],
+    ["names no files of an account without any", none, ""],
+  ] as const) {
+    test(`${title} when an open key change let nothing be deleted`, async ({ page }) => {
+      const { confirm } = await ask(page, "disconnected", files);
+      await expect(confirm).toBeEnabled();
+      await set(page, { deletion: { state: "disconnected", classes: [{ name: "browser", result: "held", cause: "rotationOpen" }, { name: "mirror", result: "held", cause: "rotationOpen" }] } });
+      await confirm.click();
+      await expect(page.getByRole("region", { name: "Data on this device" })).toHaveText(`Data on this deviceSaved messages and profilesStill on this deviceSign-in and browserStill on this device${row}`);
     });
   }
 

@@ -8,7 +8,7 @@ import { nextTurn, Turn } from "$lib/turn.ts";
 
 const answerWait = "2 seconds";
 
-const ofFiles = { held: Schema.NullOr(FilesHeld), total: Schema.NullOr(Schema.Number) };
+const ofFiles = { held: Schema.NullOr(FilesHeld), total: Schema.NullOr(Schema.Number), hasFiles: Schema.Boolean };
 
 export const Deletion = Schema.Union([
   Schema.Struct({ step: Schema.Literal("removing"), late: Schema.Boolean }),
@@ -107,7 +107,7 @@ const removed = (account: string) =>
 
 const whileRemoving = (account: string, next: Effect.Effect<void>) => Effect.flatMap(current(account), (now) => (now?.step === "removing" ? next : Effect.void));
 
-type Sent = Pick<Extract<Deletion, { readonly step: "deleting" }>, "before" | "held" | "total">;
+type Sent = Pick<Extract<Deletion, { readonly step: "deleting" }>, "before" | "held" | "total" | "hasFiles">;
 
 const stopped = (account: string, error: CatalogError, how: Sent & { readonly during: "removing" | "deleting" }) =>
   Effect.suspend(() => record(account, { step: "stopped", at: nextTurn(), error, over: false, ...how }));
@@ -130,7 +130,7 @@ const deleted = (account: string, files: FilesChoice, sent: Sent, recordings: bo
       onSuccess: ({ state, classes, files: held, kept }) =>
         Effect.andThen(
           state === "erased" ? tell(account, () => Effect.succeed(kept)) : Effect.void,
-          Effect.suspend(() => record(account, { step: "answered", at: nextTurn(), state, classes: told(classes), held, total: sent.total })),
+          Effect.suspend(() => record(account, { step: "answered", at: nextTurn(), state, classes: told(classes), held, total: sent.total, hasFiles: sent.hasFiles })),
         ),
     });
   });
@@ -139,18 +139,18 @@ export class DeleteData extends Command.Service<DeleteData>()("ownmcp/DeleteData
   args: { ...named, connected: Schema.Boolean, recordings: Schema.Boolean, files: FilesChoice, ...ofFiles },
   success: Schema.Boolean,
 }) {
-  static readonly layer = this.toLayer(({ account, label, site, connected, recordings, files, held, total }) =>
+  static readonly layer = this.toLayer(({ account, label, site, connected, recordings, files, held, total, hasFiles }) =>
     Effect.gen(function* () {
       const before = yield* current(account);
       if (before?.step === "removing" || before?.step === "deleting") return false;
       untold.set(account, { account, label, site, files });
       const answered = before?.step === "answered" ? before.classes : (before?.before ?? []);
-      const sent = { before: answered, held, total };
+      const sent = { before: answered, held, total, hasFiles };
       const deletes = deleted(account, files, sent, recordings || answered.some(({ name }) => name === "capture"));
       const run = connected
         ? Effect.andThen(
             record(account, { step: "removing", late: false }),
-            Effect.matchEffect(removed(account), { onFailure: (error) => whileRemoving(account, stopped(account, error, { during: "removing", before: [], held: null, total: null })), onSuccess: () => whileRemoving(account, deletes) }),
+            Effect.matchEffect(removed(account), { onFailure: (error) => whileRemoving(account, stopped(account, error, { during: "removing", before: [], held: null, total: null, hasFiles: false })), onSuccess: () => whileRemoving(account, deletes) }),
           )
         : deletes;
       yield* Effect.forkDetach(run, { startImmediately: true });

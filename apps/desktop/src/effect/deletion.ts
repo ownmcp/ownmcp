@@ -225,20 +225,20 @@ const partName = (name: string) => (name === "mirror" || name === "browser" || n
 
 type Part = { readonly name: string; readonly result: keyof typeof copy.part };
 
-const filesPart = (classes: ReadonlyArray<ClassResult>, held: FilesHeld | null): ReadonlyArray<Part> => {
+const filesPart = (classes: ReadonlyArray<ClassResult>, { held, hasFiles }: { readonly held: FilesHeld | null; readonly hasFiles: boolean }): ReadonlyArray<Part> => {
   const part = classes.find(({ name }) => name === "file");
   if (part?.result === "erased" && part.emptied !== undefined) return [{ name: part.name, result: "erased" }];
   if (part?.result === "erased" && part.folder !== undefined) return [{ name: part.name, result: "kept" }];
-  return held === null ? [] : [{ name: "file", result: "held" }];
+  return held !== null || (hasFiles && part?.result === "held") ? [{ name: "file", result: "held" }] : [];
 };
 
 const partsIn = (deletion: Deletion | null): ReadonlyArray<Part> => {
-  if (deletion?.step === "answered") return [...besidesFiles(deletion.classes).map(({ name, result }) => ({ name, result: result === "erased" ? result : ("held" as const) })), ...filesPart(deletion.classes, deletion.held)];
+  if (deletion?.step === "answered") return [...besidesFiles(deletion.classes).map(({ name, result }) => ({ name, result: result === "erased" ? result : ("held" as const) })), ...filesPart(deletion.classes, deletion)];
   if (deletion?.step !== "deleting") return [];
   const isErased = (name: string) => deletion.before.some((part) => part.name === name && part.result === "erased");
   return [
     ...["mirror", "browser", ...(deletion.recordings ? ["capture"] : [])].map((name): Part => ({ name, result: isErased(name) ? "erased" : "running" })),
-    ...filesPart(deletion.before, deletion.held),
+    ...filesPart(deletion.before, deletion),
   ];
 };
 
