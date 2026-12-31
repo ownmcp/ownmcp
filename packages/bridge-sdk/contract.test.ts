@@ -105,6 +105,8 @@ describe("the contract refuses", () => {
     ["an edit with a mention outside of its text", BridgeEvent, update({ _tag: "MessageEdited", thread, messageId: "message-1", content: { text: "new", mentions: [{ kind: "user", id: "person-2", start: 0, end: 9, isSelf: false }] } })],
     ["a new reaction without a sign", BridgeEvent, update({ _tag: "ReactionAdded", thread, messageId: "message-1", userId: "person-2" })],
     ["a rejection after a lost answer", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "Transport", retry: "uncertain" } }],
+    ["a rejection after an error of the server", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "PlatformUnavailable", retry: "retry" } }],
+    ["a rejection after a lost answer that is not to be repeated", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "Transport", retry: "denied" } }],
     ["a rejection after an answer that nobody can read", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "InvalidResponse" } }],
     ["a rejection without a known reason", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "Unknown" } }],
     ["a display with nothing to show", LoginAttempt, step({ _tag: "Display", place, code: { text: "" } })],

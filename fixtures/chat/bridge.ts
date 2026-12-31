@@ -248,12 +248,12 @@ const reasonOf = (response: Response): ChatError.ChatErrorReason => {
   return new ChatError.InvalidResponse({});
 };
 
-const refusalOf = (response: Response) => {
-  const reason = reasonOf(response);
-  return reason._tag === "InvalidResponse" ? new ChatError.PlatformUnavailable({ retry: "retry" }) : reason;
-};
-
 const notSent = () => new ChatError.Transport({ retry: "retry" });
+
+const uploadRefusalOf = (response: Response) => {
+  const reason = reasonOf(response);
+  return reason._tag === "InvalidResponse" ? notSent() : reason;
+};
 
 const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Effect<Connection, BridgeFailure, Scope.Scope> =>
   Effect.gen(function* () {
@@ -442,7 +442,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         Effect.gen(function* () {
           const query = new URLSearchParams({ upload, from: String(from) });
           const response = yield* signed((given) => Effect.tryPromise({ try: (signal) => host.fetch(`${callOrigin}/part?${query}`, { signal, method: "POST", headers: { authorization: given }, body: part.slice() }), catch: notSent })).pipe(Effect.catchTag(["WriterRetired", "KeyUnread"], () => Effect.fail(notSent())));
-          if (!response.ok) return yield* Effect.fail(refusalOf(response));
+          if (!response.ok) return yield* Effect.fail(uploadRefusalOf(response));
           from += part.byteLength;
         }),
       );
