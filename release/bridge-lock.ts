@@ -153,7 +153,7 @@ export const lockOf = async (bridgesFile: string, fetchArchive: FetchArchive): P
       const { library } = await readAs(beside(capabilities), decodeCapabilities);
       const pins = packages === undefined ? [] : pinsOf(await frozenTree(beside(packages)));
       if (library === undefined && packages !== undefined) throw new Error(`${mapping.id} has packages, and its capabilities name no library.`);
-      if (library !== undefined && !pins.some(({ name, version }) => name === library.name && version === library.version)) throw new Error(`The packages of ${mapping.id} lack the library ${library.name} ${library.version} of its capabilities.`);
+      if (library !== undefined && !pins.some((pin) => pin.path === `node_modules/${library.name}` && pin.version === library.version)) throw new Error(`The packages of ${mapping.id} lack the library ${library.name} ${library.version} of its capabilities.`);
       const archives = await Promise.all(pins.map((pin) => opened(pin, fetchArchive)));
       const stops = await importStops(treesOf(archives), known);
       if (stops.length > 0) throw new Error(`The library of ${mapping.id} is refused:\n${stops.join("\n")}`);
