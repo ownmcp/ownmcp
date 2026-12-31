@@ -191,7 +191,7 @@ test.describe("the empty page", () => {
     await set(page, { accountsFailing: null });
     await reread(page);
     await expect(empty).toBeVisible();
-    await expect(page.getByText("Sign in to a site once to connect your account. Your AI assistant can then read and reply for you.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Sign in to a site once to connect your account. Your AI assistant can then read it for you.", { exact: true })).toBeVisible();
     await expect(failure).toHaveCount(0);
     await expect(page.locator("[data-location]").getByRole("button")).toHaveText(["Add account"]);
   });
