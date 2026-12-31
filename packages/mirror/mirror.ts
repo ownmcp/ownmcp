@@ -1,6 +1,7 @@
 import { Clock, Effect, Schema } from "effect";
 import { SqlClient, SqlError } from "effect/sql";
 import { type Batch, type Committed, type Hidden, makeCommit, makeNumbers, type Shown } from "./changelog.ts";
+import { leavingSchema, stays } from "./leaving.ts";
 import type { Migrations } from "./store.ts";
 import { type AtCommitPoint, type Generation, makeGenerations, type RebuildGrowth, slotSchema, unindexed } from "./generation.ts";
 import { index, slots } from "./slot.ts";
@@ -203,6 +204,7 @@ export const mirrorMigrations = {
     "CREATE TABLE intake_history (request TEXT PRIMARY KEY, thread TEXT NOT NULL, direction TEXT NOT NULL, reached TEXT, more TEXT, done INTEGER NOT NULL)",
     "CREATE TABLE intake_open (id INTEGER PRIMARY KEY CHECK (id = 1))",
     "CREATE TABLE intake_file (entry INTEGER NOT NULL, attachment TEXT NOT NULL, locator TEXT NOT NULL, PRIMARY KEY (entry, attachment))",
+    leavingSchema,
     "CREATE TRIGGER intake_file_removed AFTER UPDATE OF removed_at ON entity WHEN NEW.removed_at IS NOT NULL BEGIN DELETE FROM intake_file WHERE entry = NEW.entry; END",
     "CREATE TRIGGER intake_file_deleted AFTER DELETE ON entity BEGIN DELETE FROM intake_file WHERE entry = OLD.entry; END",
     "CREATE INDEX entity_scope ON entity (scope, kind) WHERE class = 'log' AND removed_at IS NULL",
@@ -213,7 +215,7 @@ export const mirrorMigrations = {
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
 
-const live = "e.removed_at IS NULL AND (e.class = 'log' OR e.read_at + e.max_age_ms > ?)";
+const live = `e.removed_at IS NULL AND (e.class = 'log' OR e.read_at + e.max_age_ms > ?) AND ${stays}`;
 
 interface EntityRow extends Verdicted {
   readonly entry: number;
@@ -469,7 +471,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
 
     const body = (candidate: Candidate, scopes: ReadonlyArray<string>) =>
       Effect.map(
-        sql<{ readonly body: string }>`SELECT COALESCE(text, body) AS body FROM entity WHERE entry = ${candidate.entry} AND kind = ${candidate.kind} AND id = ${candidate.id} AND revision = ${candidate.revision} AND read_at = ${candidate.readAt} AND body_bytes = ${candidate.bytes} AND removed_at IS NULL AND scope IN (SELECT value FROM json_each(${JSON.stringify(scopes)}))`,
+        sql<{ readonly body: string }>`SELECT COALESCE(text, body) AS body FROM entity e WHERE entry = ${candidate.entry} AND kind = ${candidate.kind} AND id = ${candidate.id} AND revision = ${candidate.revision} AND read_at = ${candidate.readAt} AND body_bytes = ${candidate.bytes} AND removed_at IS NULL AND ${sql.literal(stays)} AND scope IN (SELECT value FROM json_each(${JSON.stringify(scopes)}))`,
         (rows) => rows[0]?.body,
       );
 
@@ -478,7 +480,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         const { scope, entity, start, end, fenceEpoch, kind } = range;
         if (kind === "searchable") {
           const members = [...new Set(range.members)];
-          const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND +scope = ${scope} AND class = 'log' AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
+          const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity e WHERE kind = ${entity} AND +scope = ${scope} AND class = 'log' AND removed_at IS NULL AND ${sql.literal(stays)} AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
           if (held?.live !== members.length) return false;
           yield* options.beforeRange ?? Effect.void;
         }
@@ -518,7 +520,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       Effect.gen(function* () {
         if (candidates.length === 0) return [];
         const rows = yield* sql.unsafe<{ readonly entry: number; readonly stamp: number | null; readonly expiresAt: number | null }>(
-          "SELECT entry, stamp, CASE WHEN class = 'log' THEN NULL ELSE read_at + max_age_ms END AS expiresAt FROM entity WHERE removed_at IS NULL AND entry IN (SELECT value FROM json_each(?))",
+          `SELECT entry, stamp, CASE WHEN class = 'log' THEN NULL ELSE read_at + max_age_ms END AS expiresAt FROM entity e WHERE removed_at IS NULL AND ${stays} AND entry IN (SELECT value FROM json_each(?))`,
           [JSON.stringify(candidates.map((candidate) => candidate.entry))],
         );
         const at = yield* now;
