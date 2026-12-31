@@ -1401,10 +1401,9 @@ fn leave_without_a_window(app: &AppHandle, started_again: bool, reason: &str) ->
 
 #[cfg(windows)]
 fn arguments_again(arguments: impl Iterator<Item = String>, links: Vec<String>, quiet: bool) -> Vec<String> {
-    arguments
-        .filter(|argument| !argument.starts_with(links::SCHEME) && (quiet || argument != BACKGROUND))
-        .chain(links)
-        .collect()
+    let hidden = quiet.then(|| BACKGROUND.to_owned());
+    let kept = arguments.filter(|argument| !argument.starts_with(links::SCHEME) && argument != BACKGROUND);
+    hidden.into_iter().chain(kept).chain(links).collect()
 }
 
 fn unanswered(quiet: bool) -> ! {
@@ -2133,6 +2132,28 @@ mod tests {
                 "--background --by-assistant"
             ]
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_hidden_app_that_starts_again_for_an_update_stays_hidden_at_a_second_start() {
+        use std::sync::atomic::Ordering;
+        let folder = folder("second-start-idle");
+        let note = crate::Comeback {
+            from: "0.1.0".to_owned(),
+            at: crate::now_millis(),
+            hidden: true,
+            ..crate::Comeback::default()
+        };
+        note.leave(folder.path()).unwrap();
+        let app = mock_builder()
+            .manage(crate::Links::default())
+            .manage(crate::Background(std::sync::atomic::AtomicBool::new(false)))
+            .build(tauri::generate_context!(test = true))
+            .expect("the app builds");
+        crate::come_back(app.handle(), crate::comeback(folder.path(), "0.1.1", false));
+        let quiet = app.state::<crate::Background>().0.load(Ordering::SeqCst);
+        assert_eq!(crate::arguments_again(std::iter::empty(), Vec::new(), quiet), ["--background"]);
     }
 
     #[test]
