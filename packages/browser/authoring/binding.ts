@@ -2,6 +2,7 @@ import type { AuthorCause } from "@ownmcp.dev/contracts/authoring";
 import { type Duration, Effect, Option, Schema, type Scope } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Generation } from "../supervisor.ts";
+import { outlinesInPage } from "./pseudo.ts";
 
 export type Lost = Extract<AuthorCause, { readonly _tag: "OriginDenied" | "SessionChanged" | "SessionUnavailable" }>;
 
@@ -111,7 +112,7 @@ export const worldOf = ({ call: calls, frame, check }: Bound): Effect.Effect<Wor
     const call = (method: string, params: object, within?: Duration.Duration) => Effect.catch(calls(method, params, within), (failure) => Effect.andThen(check, Effect.fail(failure)));
     const { executionContextId } = yield* Effect.flatMap(call("Page.createIsolatedWorld", { frameId: frame }), World);
     const evaluated = (expression: string) => Effect.map(Effect.flatMap(call("Runtime.evaluate", { expression, contextId: executionContextId, includeCommandLineAPI: true }), Held), ({ result }) => result.objectId);
-    const objectId = yield* evaluated(`({ role: getAccessibleRole, name: getAccessibleName, bare: ${bareInPage.toString()}, apart: ${apartInPage.toString()} })`);
+    const objectId = yield* evaluated(`({ role: getAccessibleRole, name: getAccessibleName, bare: ${bareInPage.toString()}, apart: ${apartInPage.toString()}, outlines: ${outlinesInPage.toString()} })`);
     const run = (look: Function, given: ReadonlyArray<object>, returnByValue: boolean, within?: Duration.Duration) =>
       call("Runtime.callFunctionOn", { objectId, functionDeclaration: look.toString(), arguments: given, returnByValue, awaitPromise: true }, within);
     return {

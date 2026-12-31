@@ -3,7 +3,7 @@ import { type Bare, type Bound, worldOf } from "./binding.ts";
 import { type Lettered, withinLines } from "./lines.ts";
 import { failed, NoPicture } from "./no-picture.ts";
 import type { Matching } from "./matching.ts";
-import { withoutPseudo } from "./pseudo.ts";
+import { type Outlines, withoutPseudo } from "./pseudo.ts";
 import { areClear, structureLimits, walkOf, type WalkLimits } from "./snapshot.ts";
 import type { Box } from "./view.ts";
 
@@ -18,7 +18,7 @@ export interface Text {
 }
 
 export interface Page {
-  readonly drawnAmong: (texts: ReadonlySet<string>) => Effect.Effect<Readonly<Record<string, number>>, NoPicture>;
+  readonly drawnAmong: (texts: ReadonlySet<string>) => Effect.Effect<ReadonlyArray<string>, NoPicture>;
   readonly areClear: (texts: ReadonlyArray<Text>, isChanged: Matching["isMatch"]) => Effect.Effect<ReadonlyArray<boolean>, NoPicture>;
   readonly placesOf: (nodes: ReadonlyArray<Asked>) => Effect.Effect<ReadonlyArray<ReadonlyArray<Box>>, NoPicture>;
   readonly withoutPseudo: (texts: ReadonlyArray<number>, others: ReadonlyArray<number>) => Effect.Effect<void, NoPicture>;
@@ -29,7 +29,7 @@ const limits: WalkLimits = { elements: 200_000, characters: structureLimits.char
 
 const Boxes = Schema.Array(Schema.Struct({ x: Schema.Number, y: Schema.Number, width: Schema.Number, height: Schema.Number }));
 
-const Drawn = Schema.Record(Schema.String, Schema.Number);
+const Drawn = Schema.Array(Schema.String);
 
 const Quads = Schema.decodeUnknownEffect(Schema.Struct({ quads: Schema.Array(Schema.Array(Schema.Number)) }));
 
@@ -38,6 +38,8 @@ interface PageNode {
   readonly data?: string;
   readonly parentElement: PageNode | null;
   readonly shadowRoot: PageNode | null;
+  readonly assignedSlot: PageNode | null;
+  readonly getRootNode: () => { readonly host?: PageNode };
   readonly childNodes: Iterable<PageNode>;
   readonly closest: (selector: string) => PageNode | null;
   readonly getBoundingClientRect: () => Box;
@@ -48,6 +50,7 @@ interface PageNode {
 interface InPage {
   readonly bare: Bare;
   boxesOf: (node: PageNode) => ReadonlyArray<Box>;
+  readonly outlines: Outlines;
 }
 
 declare const document: { readonly documentElement: PageNode | null };
@@ -77,17 +80,27 @@ function drawnInPage(this: InPage, texts: ReadonlyArray<string>): typeof Drawn.T
     while (above !== null && !isSeen(above) && getComputedStyle(above).display === "contents") above = this.bare(above).parentElement;
     return above === null || isSeen(above);
   };
-  const drawn: Record<string, number> = Object.create(null);
+  const [outlineOf, outlined] = [this.outlines(), new Map<PageNode, boolean>()];
+  const isOutlined = (element: PageNode | null | undefined): boolean => {
+    if (element == null) return false;
+    const before = outlined.get(element);
+    if (before !== undefined) return before;
+    const own = this.bare(element);
+    const is = outlineOf(element) !== "none" || isOutlined(own.assignedSlot ?? own.parentElement ?? own.getRootNode().host);
+    outlined.set(element, is);
+    return is;
+  };
+  const drawn = new Set<string>();
   const asked = new Set(texts);
   const open = document.documentElement === null || asked.size === 0 ? [] : [document.documentElement];
   for (let node = open.pop(); node !== undefined; node = open.pop()) {
     const { nodeType, data = "" } = node;
-    if (nodeType === 3 && asked.has(data) && isLaid(node) && this.boxesOf(node).some(isNear)) drawn[data] = (drawn[data] ?? 0) + 1;
+    if (nodeType === 3 && asked.has(data) && !drawn.has(data) && isLaid(node) && (this.boxesOf(node).some(isNear) || isOutlined(node.parentElement))) drawn.add(data);
     if (nodeType !== 1 && nodeType !== 11) continue;
     const { childNodes, shadowRoot } = nodeType === 1 ? this.bare(node) : node;
     open.push(...childNodes, ...(shadowRoot == null ? [] : [shadowRoot]));
   }
-  return drawn;
+  return [...drawn];
 }
 
 function placesInPage(this: InPage, ...nodes: ReadonlyArray<PageNode>): ReadonlyArray<typeof Boxes.Type> {
