@@ -190,6 +190,7 @@ const highlighted = (name: string) => `<script>{ const range = new Range(); rang
 const kept = {
   closedDetails: `<details><summary style="list-style:none">More</summary><p>of these</p></details><p class="kept">words</p>`,
   endOfManyWords: `${manyLines}<p class="kept">words</p>${atTheEnd}`,
+  endOfManyParts: `<div id="many"></div><script>document.querySelector("#many").innerHTML = "<i></i>".repeat(40000)</script><p class="kept">words</p>`,
   longText: `<p class="kept">${words(200)}</p>`,
   idsInLabel: `<p class="kept">words</p><button aria-label="Orders ${pictureNewKey}, ${pictureNewKey.toUpperCase()}, ${pictureNewKey}">x</button>`,
   hiddenLabel: `<p class="kept">words</p><span id="hint" hidden>Order ${pictureNewKey}</span><button aria-labelledby="hint">x</button>`,
@@ -382,7 +383,21 @@ const lists = {
 
 export const pictureBodies = { text, field: { ...field, ...labelled }, picture, kept: { ...kept, ...drawings }, ordinary, refused, lists };
 
-const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...labelled, ...picture, ...kept, ...drawings, ...ordinary, ...refused, ...lists, deep, emphasisInLine, large: nested(20, 2000) + lines(5000), moving, scrolled, settings, underlined };
+const fading = `<style>::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 20s }</style><p id="part" class="r">${pictureSecret}</p><div id="host"></div><script>
+const part = document.querySelector("#part");
+const root = document.querySelector("#host").attachShadow({ mode: "open" });
+root.innerHTML = "<style>::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 20s }</style><p style='color:red'>${pictureSecret}</p>";
+const inRoot = root.querySelector("p");
+const leave = () => [part, inRoot].forEach((one) => (one.textContent = "words"));
+const fade = {
+  page: () => document.startViewTransition(leave).ready,
+  part: () => part.startViewTransition(leave).ready,
+  partInRoot: () => inRoot.startViewTransition(leave).ready,
+  waiting: () => new Promise((begun) => part.startViewTransition(() => (leave(), begun(), new Promise(() => {})))),
+};
+</script>`;
+
+const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...labelled, ...picture, ...kept, ...drawings, ...ordinary, ...refused, ...lists, deep, emphasisInLine, fading, large: nested(20, 2000) + lines(5000), moving, scrolled, settings, underlined };
 
 export const picturePage = (name: string, secondOrigin: string) => {
   const body = Object.hasOwn(bodies, name) ? bodies[name] : undefined;

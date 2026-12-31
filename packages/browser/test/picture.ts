@@ -486,6 +486,19 @@ describe("two readings of a page", () => {
     expect(reasons).toEqual(["a reading", "shadow"]);
   });
 
+  test.each(["page", "part", "partInRoot", "waiting"])("end without a picture while the page still shows the credential that left it: %s", async (way) => {
+    const reasons = await onChrome(({ page, read, show }) =>
+      Effect.gen(function* () {
+        yield* show("fading");
+        const reason = Effect.match(read, { onFailure: (failure) => (failure._tag === "NoPicture" ? failure.reason : failure._tag), onSuccess: () => "a reading" });
+        const before = yield* reason;
+        yield* page.evaluate(`fade.${way}().then(() => true)`);
+        return [before, yield* reason];
+      }),
+    );
+    expect(reasons).toEqual(["a reading", "transition"]);
+  });
+
   test("mask a picture that moves on its whole way", async () => {
     const left = await onChrome(({ page, read, shoot, show }) =>
       Effect.gen(function* () {
