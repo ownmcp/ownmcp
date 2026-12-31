@@ -132,7 +132,7 @@ const isName = (text: string, start: number, end: number) => {
 
 const isLongName = (run: string) => run.length >= nameFloor && (run.match(/\d/gu)?.length ?? 0) >= nameDigits;
 
-const isRandomName = (run: string, word: string) => word.length >= randomNameFloor && (isScattered(run.replace(/\d+/gu, "")) || isTangled(run) || isTangled(word));
+const isRandomName = (run: string, word: string) => word.length >= randomNameFloor && (run.split(/[_-]+/u).some((part) => isScattered(part.replace(/\d+/gu, ""))) || isTangled(run) || isTangled(word));
 
 const candidatesIn = (text: string) =>
   [...text.matchAll(words)].flatMap(({ 1: word, index }) => {
