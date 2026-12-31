@@ -104,14 +104,14 @@ public static class Setup {
 
 const longestOnePage = 120;
 
-type Stand = { readonly page: string; readonly marker: string };
+type Stand = { readonly page: string; readonly folder: string };
 
 export const withPages = async (command: readonly string[], work: (setup: Bun.Subprocess) => Promise<unknown> = (started) => started.exited, stand?: Stand) => {
   const started = Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   tracked(started.pid);
   const look = `${windows}$seen = @{}; $shown = ''; $since = Get-Date
 while (Get-Process -Id ${started.pid} -ErrorAction SilentlyContinue) {
-${stand === undefined ? "" : `  if ((Test-Path -LiteralPath '${stand.marker}') -and [Setup]::Shown().Contains('${stand.page}')) { if (-not $stood) { $stood = $true; Set-Content -LiteralPath '${stand.marker}' 'stands' }; $since = Get-Date; Start-Sleep -Milliseconds 300; continue }
+${stand === undefined ? "" : `  if ((Test-Path -LiteralPath '${stand.folder}') -and [Setup]::Shown().Contains('${stand.page}')) { if (-not $stood) { $stood = $true; $null = New-Item -ItemType Directory '${path.join(stand.folder, "stands")}' }; $since = Get-Date; Start-Sleep -Milliseconds 300; continue }
 `}  foreach ($page in [Setup]::Look()) { if (-not $seen[$page]) { $seen[$page] = $true; $page } }
   $now = [Setup]::Shown()
   if ($now -ne $shown) { $shown = $now; $since = Get-Date }
@@ -133,8 +133,6 @@ ${stand === undefined ? "" : `  if ((Test-Path -LiteralPath '${stand.marker}') -
 
 export const standingOn = async (page: string, command: readonly string[]) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-stand-"));
-  const marker = path.join(folder, "marker");
-  fs.writeFileSync(marker, "");
   const spawned = Promise.withResolvers<Bun.Subprocess>();
   const shown = withPages(
     command,
@@ -142,10 +140,10 @@ export const standingOn = async (page: string, command: readonly string[]) => {
       spawned.resolve(started);
       return started.exited;
     },
-    { page, marker },
+    { page, folder },
   );
   const setup = await spawned.promise;
-  await until(async () => fs.readFileSync(marker, "utf8").startsWith("stands"), 120_000, `The page "${page}"`);
+  await until(async () => fs.existsSync(path.join(folder, "stands")), 120_000, `The page "${page}"`);
   const goOn = () => {
     fs.rmSync(folder, { recursive: true, maxRetries: 10, retryDelay: 100 });
     return shown;
