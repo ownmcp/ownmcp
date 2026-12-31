@@ -9,6 +9,7 @@ import { type Batch, checkpoint as savedCheckpoint, type SourceGap } from "@ownm
 import { largeDeletion } from "@ownmcp.dev/mirror/generation";
 import { type Answered, makeIntakeStore, messageScope, type Named, type Note } from "@ownmcp.dev/mirror/intake";
 import type { Mirror } from "@ownmcp.dev/mirror/mirror";
+import { failureOf } from "@ownmcp.dev/mirror/storage-limit";
 import { Clock, DateTime, Effect, Schema, Semaphore } from "effect";
 import type { SqlClient } from "effect/sql";
 import { type Account, addressOf, applyBounds, boundIn, lacksProof, mayShow, type Question, savedOf, takeAlias, takeChanges, takeGap, takeLoss, type Taken, withoutPlaces } from "./intake-rows.ts";
@@ -66,6 +67,8 @@ const mostChanges = 125;
 const mostCareful = 2;
 
 const refused = (reason: IntakeRefused["reason"]) => new IntakeRefused({ reason });
+
+const failedInStore = (error: unknown) => Effect.logWarning(`The store failed while it kept what a chat bridge reported: ${failureOf(error)}.`);
 
 const always = () => true;
 
@@ -184,7 +187,7 @@ const makeParts = ({ mirror, sql, partSize = mostChanges, betweenParts = Effect.
   return { store, asked, partSize, betweenParts, inPart, committed, write, isCut, upTo, begun, applied, finishes, finishesBounds };
 };
 
-export const finishesDeletions = (options: PartsOptions): Effect.Effect<void, unknown> => makeParts(options).finishesBounds;
+export const finishesDeletions = (options: PartsOptions): Effect.Effect<void, unknown> => makeParts(options).finishesBounds.pipe(Effect.catchDefect(Effect.fail), Effect.tapError(failedInStore));
 
 export const makeIntake = ({ account, mirror, sql, journal, ...options }: IntakeOptions): Intake => {
   const { store, asked, partSize, betweenParts, inPart, committed, write, isCut, upTo, begun, applied, finishes, finishesBounds } = makeParts({ mirror, sql, ...options });
@@ -193,8 +196,8 @@ export const makeIntake = ({ account, mirror, sql, journal, ...options }: Intake
 
   const answered = <A>(work: Effect.Effect<A, unknown>): Effect.Effect<A, IntakeRefused> =>
     work.pipe(
-      Effect.catchDefect(() => Effect.fail(refused("store"))),
-      Effect.mapError((error) => (error instanceof IntakeRefused ? error : refused("store"))),
+      Effect.catchDefect(Effect.fail),
+      Effect.catch((error) => (error instanceof IntakeRefused ? Effect.fail(error) : Effect.andThen(failedInStore(error), Effect.fail(refused("store"))))),
     );
 
   const kindsWith = (delivery: Delivery) => account.capabilities.deliveries.filter((rule) => rule.delivery === delivery).flatMap(({ changeKinds }) => changeKinds);
