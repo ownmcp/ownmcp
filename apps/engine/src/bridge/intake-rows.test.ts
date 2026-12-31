@@ -6,7 +6,7 @@ import { Message } from "@ownmcp.dev/bridge-sdk/message";
 import type { SourceGap } from "@ownmcp.dev/mirror/changelog";
 import { DateTime, Schema } from "effect";
 import { caseFiles, caseNamed, eventsOf, readCases } from "../../test/bridge/case-events.ts";
-import { type Account, applyBounds, type EndedClaim, lacksProof, type Marker, type Question, type Recorded, type Saved, type SavedAlias, type SavedEntity, savedOf, takeAlias, takeChange, takeGap, type Taken, type Trace } from "./intake-rows.ts";
+import { type Account, applyBounds, type EndedClaim, lacksProof, type Marker, mayShow, type Question, type Recorded, type Saved, type SavedAlias, type SavedEntity, savedOf, takeAlias, takeChange, takeGap, type Taken, type Trace } from "./intake-rows.ts";
 
 const operation = { name: "list_rooms", effect: "read", input: {}, output: {}, entities: ["room"] } as const;
 
@@ -185,8 +185,9 @@ const startDesk = (own: Account = account) => {
       const rest = new Map(questions);
       rest.delete(request);
       questions = rest;
-      return { isInDoubt };
+      return { isInDoubt, rows: messages.filter((message) => mayShow(saved(), message)).map(({ id }): string => id) };
     },
+    shows: (message: Message) => mayShow(saved(), message),
     endsAfterItsFirstWrite: (change: Change) => {
       clock += 1;
       const taken = takeChange(own, saved(), change, { source: "live", at: clock });
@@ -520,7 +521,7 @@ describe("two ids are one", () => {
     desk.asks("q", "garden-hidden");
     desk.alias("thread", "garden", "garden-hidden");
     expect(desk.ended()).toEqual(["garden and garden-hidden"]);
-    expect(desk.answers("q", text("m1", "First"))).toEqual({ isInDoubt: true });
+    expect(desk.answers("q", text("m1", "First"))).toEqual({ isInDoubt: true, rows: ["m1"] });
   });
 });
 
@@ -613,11 +614,23 @@ describe("a change arrives twice", () => {
   });
 });
 
+describe("a tool asks for messages", () => {
+  test("it gets no message that is deleted here and no text that can be seen once here", () => {
+    const desk = startDesk();
+    desk.live(deleted("gone"), concealed("once", "view_once"), concealed("soon", "expiring", { by: "ada" }), deleted("doubtful", { by: "bo" }), emptied("ThreadCleared", "kitchen", { at: "10:05" }));
+    desk.asks("q");
+    const page = [text("gone", "One"), text("once", "Two"), text("soon", "Three"), text("doubtful", "Four", { by: null }), text("old", "Five", { chat: "kitchen" }), hidden("new", "expiring"), hidden("once", "view_once"), text("fine", "Six")];
+    expect(desk.answers("q", ...page).rows).toEqual(["new", "once", "fine"]);
+    expect(page.map(desk.shows)).toEqual([false, false, false, false, false, true, true, true]);
+  });
+});
+
 describe("an order that once went wrong", () => {
   plays([
     ["a chat is emptied, a later message follows, and a repair brings both", (desk) => desk.repair(said("m1", "First"), emptied("ThreadCleared", "garden", { at: "10:05" }), said("m3", "Third", { sent: "10:10" })), { messages: ["m3 in garden: Third"] }],
     ["the emptying of a chat is repeated behind a later message", (desk) => { const clear = emptied("ThreadCleared", "garden", { at: "10:05" }); desk.live(said("m1", "First"), clear, said("m3", "Third", { sent: "10:10" })); desk.live(clear); }, { messages: ["m3 in garden: Third"] }],
     ["an emptied chat with an occurrence takes each of its messages", (desk) => desk.live(said("m1", "First"), said("m3", "Third", { sent: "10:10" }), emptied("ThreadCleared", "garden", { last: "10:10", occurrence: "clear" })), {}],
+    ["a deletion without a chat overtakes the page that brings the message", (desk) => { desk.asks("q"); desk.live(deleted("m1", { isChatNamed: false })); expect(desk.answers("q", text("m1", "First")).rows).toEqual([]); }, {}],
     ["a deletion without a chat follows the page that brought the message", (desk) => { desk.asks("q"); desk.answers("q", text("m1", "First")); desk.live(deleted("m1", { isChatNamed: false })); }, {}],
     ["an edit is lost, and a page asked for after the gap brings its text", (desk) => { desk.live(said("m1", "First")); desk.gap({ chat: "garden", kinds: ["MessageEdited"] }); desk.asks("q"); expect(desk.answers("q", text("m1", "Edited")).isInDoubt).toBe(false); }, { messages: ["m1 in garden: Edited"], gaps: [inChat("garden")] }],
     ["a message in a claimed range loses its text", (desk) => { desk.live(said("m1", "First")); desk.asks("q"); desk.answers("q", text("m1", "First"), text("m3", "Third", { sent: "10:10" })); expect(desk.ended()).toEqual([]); desk.live(concealed("m1", "view_once", { by: "ada" })); expect(new Set(desk.ended())).toEqual(new Set(["garden at 10:00"])); }, { messages: ["m1 in garden: (view_once)", "m3 in garden: Third"] }],
@@ -628,6 +641,7 @@ describe("an order that once went wrong", () => {
     ["a message without an occurrence is repeated under a known edit", (desk) => { const changes = [said("m1", "First"), edited("m1", "Edited", { occurrence: "edit" })]; desk.live(...changes); desk.repair(...changes); }, { messages: ["m1 in garden: Edited"] }],
     ["a known deletion of a chat is repeated behind an update without an occurrence", (desk) => { const changes = [chat("garden", "Garden"), emptied("ThreadDeleted", "garden", { at: "10:05", occurrence: "gone" })]; desk.live(...changes); desk.repair(...changes); }, { gaps: ["thread thread"] }],
     ["a message without a key is edited, then the page brings the older text", (desk) => { desk.live(concealed("m1", "withheld", { by: "ada" })); desk.asks("q"); desk.live(edited("m1", "Edited", { at: "10:05" })); expect(desk.answers("q", text("m1", "First")).isInDoubt).toBe(true); }, { messages: [first], gaps: [inChat("garden")] }],
+    ["a text is fetched, and it can be seen once by the time it is shown", (desk) => { desk.live(said("m1", "First")); desk.live(concealed("m1", "view_once", { by: "ada" })); expect(desk.shows(text("m1", "First"))).toBe(false); }, { messages: ["m1 in garden: (view_once)"] }],
     ["a text that can be seen once stands under the other id until the alias", (desk) => { desk.live(said("m1", "First")); desk.history(said("m2", "First")); desk.live(concealed("m2", "view_once", { by: "ada" })); desk.alias("message", "m1", "m2"); expect(desk.holds("First")).toBe(false); }, { messages: ["m1 in garden: (view_once)", "m2 in garden: (view_once)"] }],
     ["the name of a deleted chat stands under its other id until the alias", (desk) => { desk.live(chat("garden", "Garden", { at: "10:00" }), chat("garden-hidden", "Garden", { at: "10:01" }), emptied("ThreadDeleted", "garden", { at: "10:05" })); desk.alias("thread", "garden", "garden-hidden"); expect(desk.holds("Garden")).toBe(false); }, { gaps: ["thread thread"] }],
     ["a known deletion of a chat is repeated behind an older update", (desk) => { const [update, gone] = [chat("garden", "Garden", { at: "10:00", occurrence: "named" }), emptied("ThreadDeleted", "garden", { at: "10:05", occurrence: "gone" })]; desk.live(gone); desk.repair(update); expect(desk.things("thread")).toEqual([]); desk.repair(gone); }, {}],
