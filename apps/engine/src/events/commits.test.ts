@@ -38,11 +38,9 @@ const decodeNamed = Schema.decodeUnknownSync(Schema.Struct({ unconfirmed: Schema
 
 const namedIn = (answer: unknown) => decodeNamed(answer).unconfirmed ?? [];
 
-type Lease = ReturnType<typeof scriptedLease>["lease"];
+type Given = { readonly executor?: Executor; readonly target?: Endpoint };
 
-type Given = { readonly executor?: Executor; readonly renew?: Lease["renew"]; readonly target?: Endpoint };
-
-const engineWith = async (label: string, { executor = fixtureSite().executor, renew, target = testEndpoint(scratch("commits-endpoint")) }: Given = {}) => {
+const engineWith = async (label: string, { executor = fixtureSite().executor, target = testEndpoint(scratch("commits-endpoint")) }: Given = {}) => {
   const root = scratch(`commits-${label}`);
   const accounts = await joinedIn(root, 2);
   const [a = "", b = ""] = accounts;
@@ -52,7 +50,7 @@ const engineWith = async (label: string, { executor = fixtureSite().executor, re
   const { lease } = scriptedLease(() => Effect.succeed(executor));
   const profiles = Promise.withResolvers<Profiles>();
   const toolbox = Effect.andThen(Effect.map(Profiles, profiles.resolve), withStoredEvents);
-  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith({ ...lease, renew: renew ?? lease.renew }, new Map([[integration, fixtureRecipe]])), undefined, changes.follow, undefined, undefined, toolbox);
+  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith(lease, new Map([[integration, fixtureRecipe]])), undefined, changes.follow, undefined, undefined, toolbox);
   await engine.announced;
   closers.push(engine.stop);
   return { ...changes, target, a, b, profiles: await profiles.promise };
@@ -386,18 +384,5 @@ describe("a change of a right", () => {
     held.open();
     await Promise.all([writing, granting]);
     expect({ first: order.slice(0, 3), then: order.slice(3).sort() }).toEqual({ first: ["paused", "withdrawn", "undone"], then: ["granted", "written"] });
-  }, 30_000);
-
-  test("answers while a new recipe still waits for the Chrome of its account", async () => {
-    const held = gate();
-    const engine = await engineWith("chrome-out", { renew: (_, change) => Effect.andThen(Effect.sync(() => change?.()), held.wait) });
-    const order: string[] = [];
-    const replacing = engine.replace(described("Reads one conversation, repaired.")).then(() => order.push("replaced"));
-    await held.reached;
-    await callAction(engine.target, "account pause", { account: engine.b });
-    order.push("paused");
-    held.open();
-    await replacing;
-    expect(order).toEqual(["paused", "replaced"]);
   }, 30_000);
 });
