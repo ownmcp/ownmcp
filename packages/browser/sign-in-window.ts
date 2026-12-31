@@ -108,6 +108,7 @@ const addressFrom = (chrome: Generation, { page, opened = () => Effect.void }: P
 
     const ended = Effect.andThen(chrome.ended, new SignInEnded({ reason: "chromeEnded" }));
 
+    yield* browser("Browser.setDownloadBehavior", { behavior: "deny" });
     yield* browser("Fetch.enable", { patterns: patternsOf(page) });
     const { targetId } = yield* browser("Target.createTarget", { url: page.address, newWindow: true });
     yield* Effect.forkScoped(opened(raised(chrome, targetId)));
