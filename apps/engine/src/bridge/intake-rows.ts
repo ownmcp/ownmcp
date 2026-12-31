@@ -564,7 +564,7 @@ const rowOf = ({ entity, key, row, attachments: files }: Named<"RowObserved">, u
   kind: entity,
   id: key,
   text: stringsIn(row).join("\n"),
-  files,
+  files: files ?? [],
   bodyOf: () => encodeRow({ entity, key, row, ...(files === undefined ? {} : { attachments: files }), updatedAt }),
 });
 
