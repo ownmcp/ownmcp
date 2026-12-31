@@ -94,7 +94,7 @@ describe("a masked picture", () => {
   });
 
   test("holds the thread for less than the 100 ms that a person notices", async () => {
-    const [width, height] = [1600, 1200];
+    const [width, height] = [2400, 1600];
     const rows = randomBytes(height * (width * 3 + 1));
     for (let row = 0; row < height; row += 1) rows[row * (width * 3 + 1)] = 4;
     const png = fileOf(width, height, 3, rows);

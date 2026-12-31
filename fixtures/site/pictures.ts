@@ -179,7 +179,6 @@ const refused = {
   tightWords: `<button class="r" style="word-spacing:-100px;padding-left:200px">Bearer correcthorse</button>`,
   tightFontAroundSlot: `${tightFont}<div id="host">${secret}</div><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML = "<style>p { margin-top: 60px } p::first-line { font: 40px tight }</style><p><slot></slot></p>"</script>`,
   emphasis: `<p class="r" style="text-emphasis:filled red;margin:30px">${pictureSecret}</p>`,
-  emphasisInLine: `<style>div::first-line { text-emphasis: filled red }</style><div class="r" style="margin:30px">${secret}</div>`,
   columns: `<div style="columns:3;width:900px"><p>${words(70)}${secret} ${words(50)}</p></div>`,
   columnsScrolled: `<div id="scrolled" style="width:400px;overflow:auto"><div style="columns:3;width:1400px"><p>${words(120)}${secret} ${words(20)}</p></div></div><script>document.querySelector("#scrolled").scrollLeft = 900</script>`,
   columnsBefore: `<style>.q::before { content: "${pictureSecret}" }</style><div style="columns:3;width:900px"><p>${words(70)}<i class="r q"></i> ${words(50)}</p></div>`,
@@ -248,6 +247,8 @@ const settings = `<h1>Settings</h1><form><input type="hidden" name="csrf_token" 
 
 const deep = `<div style="height:30000px"></div><p style="margin-left:100px">${secret}</p><div style="height:3000px"></div>`;
 
+const emphasisInLine = `<style>div::first-line { text-emphasis: filled red }</style><div class="r" style="margin:30px">${secret}</div>`;
+
 const underlined = `<p style="width:max-content;margin:30px;text-decoration:underline red;text-underline-offset:9px">${pictureSecret}</p>`;
 
 const scrolled = `<div style="height:300px"></div><p style="margin-left:100px">${secret}</p><div style="width:3000px;height:3000px"></div>`;
@@ -265,7 +266,7 @@ const lists = {
 
 export const pictureBodies = { text, field, picture, kept, ordinary, refused, lists };
 
-const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...picture, ...kept, ...ordinary, ...refused, ...lists, deep, large: nested(20, 2000) + lines(5000), moving, scrolled, settings, underlined };
+const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...picture, ...kept, ...ordinary, ...refused, ...lists, deep, emphasisInLine, large: nested(20, 2000) + lines(5000), moving, scrolled, settings, underlined };
 
 export const picturePage = (name: string, secondOrigin: string) => {
   const body = Object.hasOwn(bodies, name) ? bodies[name] : undefined;
