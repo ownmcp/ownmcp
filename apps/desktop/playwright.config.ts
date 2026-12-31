@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { server } from "./e2e/server.ts";
 
 const viewport = { width: 1120, height: 720 };
 const agents = {
@@ -25,7 +26,7 @@ export default defineConfig({
     { name: "webkit-release", testMatch: release, use: { ...devices["Desktop Safari"], viewport, userAgent: agents.other, baseURL: `http://localhost:${process.env["RELEASE_PORT"]}` } },
   ],
   webServer: [
-    { command: "bun run build:gate && bun run preview:gate", wait: { stdout: /localhost:(?<preview_port>\d+)\// } },
-    { command: "bun run build --outDir target/e2e-release && bun run preview --outDir target/e2e-release", wait: { stdout: /localhost:(?<release_port>\d+)\// } },
+    server("PREVIEW_PORT", "bun run build:gate && bun run preview:gate"),
+    server("RELEASE_PORT", "bun run build --outDir target/e2e-release && bun run preview --outDir target/e2e-release"),
   ],
 });
