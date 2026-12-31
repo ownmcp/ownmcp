@@ -1,10 +1,11 @@
-import { type Effect, Schema, type Scope } from "effect";
+import { type Effect, Result, Schema, type Scope } from "effect";
 import type { ChatError } from "effect/chat";
 import type { SignIn, WaitEnded } from "./attempt.ts";
 import { Capabilities, SiteAddress } from "./capabilities.ts";
 import type { BridgeFailure, Checkpoint, Connection } from "./connect.ts";
 import type { Binding, ProvenIdentity } from "./identity.ts";
 import type { SessionStore } from "./session-store.ts";
+import { migrationPath, type StateChanges } from "./state-format.ts";
 
 export { ChatError } from "effect/chat";
 
@@ -35,6 +36,7 @@ export type SiteAnswer = typeof SiteAnswer.Type;
 export interface Bridge {
   readonly capabilities: Capabilities;
   readonly checkSite?: (address: SiteAddress, network: Network) => Effect.Effect<SiteAnswer, ChatError.ChatError>;
+  readonly state?: StateChanges;
   readonly signIn: (host: Host, signIn: SignIn) => Effect.Effect<ProvenIdentity, BridgeFailure | WaitEnded, Scope.Scope>;
   readonly connect: (host: Host, saved: ReadonlyArray<Checkpoint>) => Effect.Effect<Connection, BridgeFailure, Scope.Scope>;
 }
@@ -45,5 +47,10 @@ export const defineBridge = (source: Omit<Bridge, "capabilities"> & { readonly c
   const capabilities = decodeCapabilities(source.capabilities);
   if (capabilities.site === "given" && source.checkSite === undefined) throw new Error("A bridge whose site is given has checkSite.");
   if (capabilities.site === "fixed" && source.checkSite !== undefined) throw new Error("A bridge whose site is fixed has no checkSite.");
+  const { state } = capabilities;
+  if (state.migrations.length > 0 && source.state === undefined) throw new Error("A bridge with migrations has state.");
+  if (state.migrations.length === 0 && source.state !== undefined) throw new Error("A bridge without migrations has no state.");
+  const stranded = state.reads.find((version) => Result.isFailure(migrationPath(state, version)));
+  if (stranded !== undefined) throw new Error(`The format ${stranded} has no path to the format ${state.writes}, which the bridge writes.`);
   return { ...source, capabilities };
 };

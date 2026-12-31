@@ -34,6 +34,8 @@ const renewalTime = Duration.seconds(6);
 
 const savingTime = Duration.millis(100);
 
+const dropped = ({ signal }: Request) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+
 const lookup = "/post";
 
 const sentAt = "2026-12-01T12:00:00.000Z";
@@ -92,6 +94,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
   Effect.gen(function* () {
     let token: string | null = firstToken;
     let retired: string | null = null;
+    let isExpired = false;
     let online = true;
     let isSilent = false;
     let numbering = "e1";
@@ -110,6 +113,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     let nextLookup: Case<"NextLookup">["ends"] | undefined;
     let renewal: Case<"TokenEnds"> | undefined;
     let renewalAsked = Promise.withResolvers<void>();
+    let renewalAnswered = Promise.withResolvers<void>();
     let lastWrite: Write | undefined;
     const counts = new Map<string, number>();
     const taken = new Map<number, () => void>();
@@ -158,13 +162,21 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       const { key, chat, id: message, text, scope, files: named } = decodeWrite(body);
       lastWrite = { operation, chat, ...(message === undefined ? {} : { message }), ...(text === undefined ? {} : { text }), ...(scope === undefined ? {} : { scope }), ...(named === undefined ? {} : { files: named.map(sentFile) }) };
       const { ends, id, at, reference } = nextWrite;
-      if (operation === "post" && ["accepted", "lost", "cut"].includes(ends)) posts.set(key, { id: id ?? `posted-${posts.size + 1}`, chat, at: at ?? sentAt });
+      if (operation === "post" && ["accepted", "lost", "cut", "held"].includes(ends)) posts.set(key, { id: id ?? `posted-${posts.size + 1}`, chat, at: at ?? sentAt });
       nextWrite = { _tag: "NextWrite", ends: "accepted" };
       if (ends === "refused") return new Response("", { status: 403 });
       if (ends === "paused") return new Response("", { status: 429, headers: { "retry-after": "30" } });
       if (ends === "lost") return unreadable();
       if (ends === "unavailable") return new Response("", { status: 502 });
       return Response.json({ ...(id === undefined ? {} : { id }), ...(at === undefined ? {} : { at }), ...(reference === undefined ? {} : { reference }) });
+    };
+
+    const takeWrite = async (request: Request, operation: Write["operation"]) => {
+      const body: unknown = await request.json();
+      const isHeld = nextWrite.ends === "held";
+      const answer = write(body, operation);
+      if (isHeld) await dropped(request);
+      return answer;
     };
 
     const lookedUp = (key: string | null) => {
@@ -197,11 +209,13 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       const { next, answer } = renewal;
       renewal = undefined;
       renewalAsked.resolve();
-      if (answer === "held") await new Promise<void>((resolve) => request.signal.addEventListener("abort", () => resolve()));
+      if (answer === "held") await dropped(request);
       if (answer === "held" || answer === "lost") return unreadable();
       retired = token;
       token = next;
+      isExpired = false;
       if (answer === "kept") return unreadable();
+      if (answer === "late") await renewalAnswered.promise;
       return Response.json({ token: next });
     };
 
@@ -222,12 +236,12 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
         if (request.headers.has("range")) forARange += 1;
         return file === undefined ? new Response("", { status: 404 }) : fileAnswer(file, request.headers, stalling);
       }
-      if (request.headers.get("authorization") !== token) return new Response("", { status: 401 });
+      if (request.headers.get("authorization") !== token || (isExpired && url.pathname !== "/renew")) return new Response("", { status: 401 });
       switch (url.pathname) {
         case "/send":
         case "/edit":
         case "/delete":
-          return write(await request.json(), operations[url.pathname]);
+          return takeWrite(request, operations[url.pathname]);
         case "/part":
           return takePart(url.searchParams, await request.bytes());
         case "/older":
@@ -299,6 +313,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
         Bun.serve({
           port: 0,
           hostname: "127.0.0.1",
+          idleTimeout: 0,
           fetch: async (request, listening) => {
             const url = new URL(`https://${request.headers.get("host") ?? ""}${new URL(request.url).pathname}${new URL(request.url).search}`);
             count(url.pathname);
@@ -348,6 +363,8 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
           return void held.set(happening.chat, happening);
         case "NextWrite":
           return void (nextWrite = happening);
+        case "RenewalAnswered":
+          return renewalAnswered.resolve();
         case "NextLookup":
           return void (nextLookup = happening.ends);
         case "FileHeld":
@@ -373,12 +390,13 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       if (!online) return isKnownOnlyWhenOnline(happening) ? void missed.push(happening) : undefined;
       if (placeOf(happening) !== undefined && sockets.size === 0) return;
       if (happening._tag === "SecretAsked") asked = happening;
-      if (happening._tag === "TokenEnds") [renewal, renewalAsked] = [happening, Promise.withResolvers<void>()];
+      if (happening._tag === "TokenEnds") [renewal, renewalAsked, renewalAnswered] = [happening, Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      if (happening._tag === "TokenEnds" && happening.unsaid === true) return void (isExpired = true);
       if (happening._tag === "SignedIn") token = happening.token;
       await greeted.promise;
       const taking = push(happening);
       if (happening._tag === "TokenEnds") await Promise.race([renewalAsked.promise.then(() => Bun.sleep(happening.answer === "given" ? Duration.toMillis(savingTime) : 0)), Bun.sleep(Duration.toMillis(renewalTime))]);
-      if (happening._tag !== "TokenEnds" || happening.answer !== "held") await taking;
+      if (happening._tag !== "TokenEnds" || (happening.answer !== "held" && happening.answer !== "late")) await taking;
       if (happening._tag !== "SessionEnded") return;
       const over = socket;
       hungUp();
