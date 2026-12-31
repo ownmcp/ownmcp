@@ -92,6 +92,7 @@ export const Message: Schema.Union<readonly [Schema.Struct<{
 }>, Schema.Struct<{
     readonly contentState: Schema.Literal<"expiring">;
     readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+    readonly authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
     readonly id: Schema.brand<Schema.NonEmptyString, "MessageId">;
     readonly thread: Schema.Struct<{
         readonly platform: Schema.NonEmptyString;
@@ -101,6 +102,7 @@ export const Message: Schema.Union<readonly [Schema.Struct<{
     readonly timestamp: Schema.DateTimeUtcFromString;
 }>, Schema.Struct<{
     readonly contentState: Schema.Literals<readonly ["view_once", "withheld"]>;
+    readonly authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
     readonly id: Schema.brand<Schema.NonEmptyString, "MessageId">;
     readonly thread: Schema.Struct<{
         readonly platform: Schema.NonEmptyString;

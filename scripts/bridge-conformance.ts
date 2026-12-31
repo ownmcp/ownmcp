@@ -142,17 +142,25 @@ const comparableCoverage = (expected: Json, actual: Schema.JsonObject): Schema.J
 
 const withOpen = (expected: Json | undefined, actual: Schema.JsonObject, keys: ReadonlyArray<string>): Schema.JsonObject => keys.reduce((held, key) => (isObject(expected) && expected[key] !== undefined ? held : without(held, key)), actual);
 
+const comparableMessage = (expected: Json | undefined, actual: Json): Json => (isObject(actual) && actual["contentState"] !== undefined ? withOpen(expected, actual, ["authorId"]) : actual);
+
+const comparableRows = (expected: Json | undefined, actual: Json | undefined) => (Array.isArray(actual) ? actual.map((row, index) => comparableMessage(Array.isArray(expected) ? expected[index] : undefined, row)) : actual);
+
 const comparableChange = (expected: Json, actual: Schema.JsonObject, { messageIds }: Capabilities): Schema.JsonObject => {
   const kind = actual["_tag"];
-  const named = withOpen(expected, actual, ["occurrence", ...(kind === "MessageEdited" ? [] : ["timestamp"]), ...(kind === "ReactionRemoved" ? ["emoji"] : [])]);
+  const named = withOpen(expected, actual, ["occurrence", "authorId", ...(kind === "MessageEdited" ? [] : ["timestamp"]), ...(kind === "ReactionRemoved" ? ["emoji"] : [])]);
+  if (kind === "MessageCreated" && named["message"] !== undefined) return { ...named, message: comparableMessage(isObject(expected) ? expected["message"] : undefined, named["message"]) };
   return kind === "MessageDeleted" && messageIds === "account" && isObject(expected) && named["thread"] === undefined ? withPart(named, "thread", expected["thread"]) : named;
 };
 
 const comparableAnswer = (expected: Json, actual: Json): Json => {
   if (!isObject(expected) || !isObject(actual)) return actual;
-  if (actual["_tag"] === "Page") return withOpen(expected, comparableCoverage(expected, expected["reached"] === true && actual["reached"] !== undefined ? { ...actual, reached: true } : actual), ["more"]);
+  if (actual["_tag"] === "Page") {
+    const page = withPart(actual, "rows", comparableRows(expected["rows"], actual["rows"]));
+    return withOpen(expected, comparableCoverage(expected, expected["reached"] === true && page["reached"] !== undefined ? { ...page, reached: true } : page), ["more"]);
+  }
   if (actual["_tag"] === "Submitted") return withOpen(expected, actual, ["reference"]);
-  return actual["_tag"] === "Rejected" ? withPart(actual, "reason", ifNamed(expected["reason"], actual["reason"], "detail")) : actual;
+  return actual["_tag"] === "Rejected" ? withPart(actual, "reason", ifNamed(expected["reason"], actual["reason"], "detail")) : comparableMessage(expected, actual);
 };
 
 const namesAll = (expected: Json | undefined, actual: Json | undefined) => Array.isArray(expected) && Array.isArray(actual) && expected.every((kind) => actual.includes(kind));

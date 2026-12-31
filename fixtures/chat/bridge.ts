@@ -128,8 +128,9 @@ const mentionsOf = ({ mine }: Known, text: string, marks: ReadonlyArray<Mark> = 
 
 const messageOf = (known: Known, { chat, id, at, from, name, mine, text = "", marks, answers, files = [], hides, until }: Sent): Message => {
   const shown = { id: MessageId.make(id), thread: addressIn(known.host, chat), timestamp: instant(at) };
-  if (hides === "timer") return { ...shown, contentState: "expiring", ...(until === undefined ? {} : { expiresAt: instant(until) }) };
-  if (hides !== undefined) return { ...shown, contentState: hides === "once" ? "view_once" : "withheld" };
+  const hidden = { ...shown, ...(from === undefined ? {} : { authorId: PersonId.make(from) }) };
+  if (hides === "timer") return { ...hidden, contentState: "expiring", ...(until === undefined ? {} : { expiresAt: instant(until) }) };
+  if (hides !== undefined) return { ...hidden, contentState: hides === "once" ? "view_once" : "withheld" };
   const isSelf = mine ?? (from === undefined ? null : known.mine.has(from));
   return {
     ...shown,

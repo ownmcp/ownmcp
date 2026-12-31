@@ -42,6 +42,8 @@ export const validMentions = (text: string, mentions: ReadonlyArray<Mention>): R
 
 const shown = { id: MessageId, thread: ThreadAddress, timestamp: Schema.DateTimeUtcFromString };
 
+const hidden = { ...shown, authorId: Schema.optionalKey(PersonId) };
+
 const hasValidMentions = Schema.makeFilter(({ text, mentions }: { readonly text: string; readonly mentions: ReadonlyArray<Mention> }) => validMentions(text, mentions).length === mentions.length, {
   expected: "mentions that are whole, apart from each other and inside the text",
 });
@@ -62,8 +64,8 @@ export const Message = Schema.Union([
     replyTo: Schema.optionalKey(ReplyTo),
     attachments: Schema.Array(Attachment),
   }).check(hasValidMentions),
-  Schema.Struct({ ...shown, contentState: Schema.Literal("expiring"), expiresAt: Schema.optionalKey(Schema.DateTimeUtcFromString) }),
-  Schema.Struct({ ...shown, contentState: Schema.Literals(["view_once", "withheld"]) }),
+  Schema.Struct({ ...hidden, contentState: Schema.Literal("expiring"), expiresAt: Schema.optionalKey(Schema.DateTimeUtcFromString) }),
+  Schema.Struct({ ...hidden, contentState: Schema.Literals(["view_once", "withheld"]) }),
 ]).annotate({ identifier: "Message" });
 
 export type Message = typeof Message.Type;

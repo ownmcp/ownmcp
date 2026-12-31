@@ -62,6 +62,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                 }>, Schema.Struct<{
                     readonly contentState: Schema.Literal<"expiring">;
                     readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+                    readonly authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
                     readonly id: Schema.brand<Schema.NonEmptyString, "MessageId">;
                     readonly thread: Schema.Struct<{
                         readonly platform: Schema.NonEmptyString;
@@ -71,6 +72,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                     readonly timestamp: Schema.DateTimeUtcFromString;
                 }>, Schema.Struct<{
                     readonly contentState: Schema.Literals<readonly ["view_once", "withheld"]>;
+                    readonly authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
                     readonly id: Schema.brand<Schema.NonEmptyString, "MessageId">;
                     readonly thread: Schema.Struct<{
                         readonly platform: Schema.NonEmptyString;
@@ -105,6 +107,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                         readonly size: Schema.optionalKey<Schema.Int>;
                     }>>>;
                 }>;
+                authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
                 occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
                 timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
             }>;
@@ -115,6 +118,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                     readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
                 }>>;
                 messageId: Schema.brand<Schema.NonEmptyString, "MessageId">;
+                authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
                 occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
                 timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
             }>;
@@ -341,6 +345,7 @@ export const Change: Schema.TaggedUnion<{
         }>, Schema.Struct<{
             readonly contentState: Schema.Literal<"expiring">;
             readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+            readonly authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
             readonly id: Schema.brand<Schema.NonEmptyString, "MessageId">;
             readonly thread: Schema.Struct<{
                 readonly platform: Schema.NonEmptyString;
@@ -350,6 +355,7 @@ export const Change: Schema.TaggedUnion<{
             readonly timestamp: Schema.DateTimeUtcFromString;
         }>, Schema.Struct<{
             readonly contentState: Schema.Literals<readonly ["view_once", "withheld"]>;
+            readonly authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
             readonly id: Schema.brand<Schema.NonEmptyString, "MessageId">;
             readonly thread: Schema.Struct<{
                 readonly platform: Schema.NonEmptyString;
@@ -384,6 +390,7 @@ export const Change: Schema.TaggedUnion<{
                 readonly size: Schema.optionalKey<Schema.Int>;
             }>>>;
         }>;
+        authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
         occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
         timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
     }>;
@@ -394,6 +401,7 @@ export const Change: Schema.TaggedUnion<{
             readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
         }>>;
         messageId: Schema.brand<Schema.NonEmptyString, "MessageId">;
+        authorId: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "PersonId">>;
         occurrence: Schema.optionalKey<Schema.brand<Schema.NonEmptyString, "OccurrenceId">>;
         timestamp: Schema.optionalKey<Schema.DateTimeUtcFromString>;
     }>;
