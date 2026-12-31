@@ -87,7 +87,7 @@ export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
   links: readonly Link[];
-  profiles: ReadonlyArray<{ readonly id: string; readonly label?: string; readonly usedAt?: string; readonly answeredAt?: string; readonly programs?: readonly string[]; readonly desktopControl: boolean; readonly disconnected?: true }>;
+  profiles: ReadonlyArray<{ readonly id: string; readonly label?: string; readonly usedAt?: string; readonly answeredAt?: string; readonly connectionEndedAt?: string; readonly programs?: readonly string[]; readonly desktopControl: boolean; readonly disconnected?: true }>;
   registrations: ReadonlyArray<typeof ClientRegistration.Encoded>;
   registrationsUnread: RegistrationsUnread | null;
   keptRegistrations: Readonly<Record<string, CatalogError>>;

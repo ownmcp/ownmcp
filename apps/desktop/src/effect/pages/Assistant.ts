@@ -14,9 +14,10 @@ import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draf
 import { accessReads, accountRows, accountsOf, allowsEverything, Changed, changedLine, DraftModel, isCurrent, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { StateBadge } from "../account-state.ts";
 import { nameOf } from "../assistant-programs.ts";
-import { clientOf, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine } from "../assistant-state.ts";
+import { clientOf, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine, wayBack } from "../assistant-state.ts";
 import { failureText, type Place, places } from "../catalog.ts";
 import { KeepFocus } from "../keep-focus.ts";
+import { Notice } from "../locked.ts";
 import { Logo, ProgramLogo } from "../logo.ts";
 import { openRegistration, RegistrationRead } from "../registration-reads.ts";
 import { RemoveQuestion } from "../registration-remove.ts";
@@ -25,7 +26,7 @@ import { About, LoadingLine, NeutralLogo, NewBadge, NewNotice, StateNotice, Unre
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
 import { Icon } from "../ui/icon.ts";
-import { AlertCircleIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.ts";
+import { AlertCircleIcon, ChevronDownIcon, ChevronRightIcon, InfoIcon, PlusIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
 import { waitingOrFailure } from "./lines.ts";
 import { inTurn, type Read, rereading, rereadingAside } from "./reads.ts";
@@ -262,6 +263,7 @@ export const AssistantNoDeps = Html.component({
                   .attr("aria-haspopup", "dialog")
                   .children("Connect again"),
           );
+    const back = shown === null || reason !== undefined ? null : wayBack(shown.profile, shown.client);
     return h.div.class("contents").children(
       held.kind === "registration" && registration === null && listUnread === null && model.unread === null && waiting === null ? LoadingLine(h) : null,
       listUnread === null ? null : UnreadNotice(h, { unread: listUnread, waits: waiting !== null }),
@@ -290,6 +292,7 @@ export const AssistantNoDeps = Html.component({
                     actions,
                   ),
             notice,
+            back === null ? null : Notice(h, { role: "status", icon: InfoIcon, title: back }).key("back"),
             registration === null ? null : StateNotice(h, registration, now),
             registration === null || !isNew || (access === null && model.accessUnread === null) ? null : NewNotice(h, registration, { now, everything: access !== null && allowsEverything(access.draft, access.accounts, access.offered) }),
             access === null || principal === null
