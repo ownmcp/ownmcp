@@ -1,0 +1,15 @@
+{
+  "name": "@ownmcp.dev/extension",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Elastic-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "bun test --timeout 60000"
+  },
+  "dependencies": {
+    "@ownmcp.dev/protocol": "workspace:*",
+    "@types/chrome": "0.3.10",
+    "effect": "4.2.0"
+  }
+}

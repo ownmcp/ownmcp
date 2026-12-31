@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "types": ["bun-types", "chrome"]
+  },
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules", "dist", "parity"]
+}
