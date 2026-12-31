@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { DateTime, Effect } from "effect";
 import type { Change } from "./changelog.ts";
+import { largeDeletion } from "./generation.ts";
 import { makeIntakeStore, messageEntity, messageScope, type Note } from "./intake.ts";
 import type { MirrorOptions } from "./mirror.ts";
 import { search } from "./search.ts";
@@ -22,7 +23,7 @@ interface Said {
   readonly minute: number;
 }
 
-const many: ReadonlyArray<Said> = Array.from({ length: 24 }, (_, minute) => ({ id: `early${minute}`, chat: "garden", minute }));
+const many: ReadonlyArray<Said> = Array.from({ length: 2 * largeDeletion + 4 }, (_, minute) => ({ id: `early${minute}`, chat: "garden", minute }));
 
 const other = { id: "other", chat: "garden-hidden", minute: 30 };
 
@@ -90,7 +91,9 @@ const only = (list: ReadonlyArray<Said>) => {
   return { get: ids, long: ids, short: ids, changes: ids, list: ids, covered: ids };
 };
 
-const onChats = <A>(use: (opened: (options?: MirrorOptions) => ReturnType<typeof loggedAt>) => Effect.Effect<A, unknown, Effect.Services<ReturnType<typeof loggedAt>>>) =>
+const inTurns = Effect.forEach(Array.from({ length: 30 }), () => Effect.promise(() => new Promise<void>((resolve) => void setImmediate(resolve))), { discard: true });
+
+const onChats = <A>(use: (opened: (options?: Partial<MirrorOptions>) => ReturnType<typeof loggedAt>) => Effect.Effect<A, unknown, Effect.Services<ReturnType<typeof loggedAt>>>) =>
   scratch((directory) => {
     const file = path.join(directory, "a.db");
     let isFresh = true;
@@ -125,6 +128,7 @@ describe("a chat that is emptied in parts", () => {
           Effect.flatMap(opened(), (log) =>
             Effect.gen(function* () {
               yield* part(log, [applied], early.slice(2));
+              yield* log.mirror.cleaned;
               return { ...(yield* reads(log)), words: yield* columnsWith(log.sql, secret), checked: yield* Effect.as(searchChecked(log.sql), true) };
             }),
           ),
@@ -157,6 +161,24 @@ describe("a chat that is emptied in parts", () => {
     expect(outcome.client).toEqual(outcome.stored);
     expect(outcome.late).toEqual(outcome.stored);
     expect({ backwards: outcome.backwards, twice: outcome.twice }).toEqual({ backwards: 0, twice: 0 });
+  });
+
+  test("has its words cleaned out of the index after its last part", async () => {
+    const outcome = await onChats((opened) =>
+      Effect.gen(function* () {
+        const points: Array<string> = [];
+        const log = yield* opened({ atCommitPoint: (point) => Effect.sync(() => void points.push(point)) });
+        yield* filled(log);
+        yield* log.mirror.cleaned;
+        yield* part(log, [begun], early.slice(0, largeDeletion + 1));
+        yield* inTurns;
+        const during = [...points];
+        yield* part(log, [applied], early.slice(largeDeletion + 1));
+        yield* log.mirror.cleaned;
+        return { during, runs: points.filter((point) => point === "C*").length, words: yield* columnsWith(log.sql, secret) };
+      }),
+    );
+    expect(outcome).toEqual({ during: [], runs: 1, words: [] });
   });
 
   test("shows a message again that arrives for it after its last part", async () => {

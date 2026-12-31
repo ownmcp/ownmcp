@@ -6,7 +6,7 @@ import { StoreLocked } from "./gate.ts";
 import { type FenceCheck, makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
 import type { Growth } from "./storage-authority.ts";
 import { diagnosed } from "./storage-limit.ts";
-import { type Migrations, mirrorStore, open, readOpened } from "./store.ts";
+import { type Migrations, mirrorStore, openWithThread, proverOf, readOpened } from "./store.ts";
 
 export const Retirement = Schema.Literals(["Disconnected", "Locked", "Shutdown"]);
 export type Retirement = typeof Retirement.Type;
@@ -327,10 +327,11 @@ export const mirrorAcquire =
       const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
       const file = pathOf(key.account, key.generation);
       const store = { path: file, key: value, identity: key.account, generation: "retained", migrations } as const;
-      const sql = yield* open(store);
+      const { sql, thread } = yield* openWithThread(store);
       const read = yield* readOpened(store);
       const storage = { store: mirrorStore(key.account), diagnose: (cause: unknown) => diagnosed(sql, file, cause) };
       const mirror = yield* makeMirror({
+        proven: proverOf(thread),
         epoch: key.epoch,
         storage,
         ...(growth === undefined ? {} : { growth: { reserve: growth.reserve, pool: growth.poolOf(file) } }),

@@ -4,10 +4,10 @@ import { existsSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { CarrierUnavailable, layerInstalled as carrierInstalled } from "@ownmcp.dev/mirror/carrier";
 import { type AtCommitPoint, generationRows, slotDigest, versionsOf } from "@ownmcp.dev/mirror/generation";
-import { makeMirror, type Mirror, type MirrorOptions, mirrorMigrations } from "@ownmcp.dev/mirror/mirror";
+import { type Mirror, type MirrorOptions, mirrorMigrations, openMirror } from "@ownmcp.dev/mirror/mirror";
 import { search } from "@ownmcp.dev/mirror/search";
 import { slots } from "@ownmcp.dev/mirror/slot";
-import { open } from "@ownmcp.dev/mirror/store";
+import { open, type StoreOptions } from "@ownmcp.dev/mirror/store";
 import { layerInstalled as unicodeInstalled, Unicode, UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
 import { Clock, Console, Effect, Layer, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
@@ -50,8 +50,9 @@ const keyOf = (create: boolean) =>
     catch: (cause) => new ProbeKeyUnavailable({ detail: cause instanceof Error ? cause.message : String(cause) }),
   });
 
-const opened = (store: string, generation: "fresh" | "retained") =>
-  Effect.flatMap(keyOf(generation === "fresh"), (key) => open({ path: path.join(store, "search.db"), key, identity: "account", generation, migrations: mirrorMigrations }));
+const storeAt = (store: string, generation: "fresh" | "retained") => Effect.map(keyOf(generation === "fresh"), (key): StoreOptions => ({ path: path.join(store, "search.db"), key, identity: "account", generation, migrations: mirrorMigrations }));
+
+const opened = (store: string) => Effect.flatMap(storeAt(store, "retained"), open);
 
 const halted = (point: string) =>
   Effect.sync(() => {
@@ -114,11 +115,10 @@ const reported = (step: Step, sql: SqlClient.SqlClient, mirror: Mirror | undefin
     yield* emit({ name: "search", step, info: unicode.info, loaded: versionsOf(unicode), active, generations: yield* generationRows(sql), counts: counted, digests, ...extra });
   });
 
-const withMirror = <E>(store: string, generation: "fresh" | "retained", options: MirrorOptions, use: (sql: SqlClient.SqlClient, mirror: Mirror, settled: string) => Effect.Effect<void, E, Unicode>) =>
+const withMirror = <E>(store: string, generation: "fresh" | "retained", options: Partial<MirrorOptions>, use: (sql: SqlClient.SqlClient, mirror: Mirror, settled: string) => Effect.Effect<void, E, Unicode>) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const sql = yield* opened(store, generation);
-      const mirror = yield* makeMirror(options).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      const { sql, mirror } = yield* openMirror(yield* storeAt(store, generation), options);
       yield* use(sql, mirror, yield* mirror.settled);
     }),
   );
@@ -132,7 +132,7 @@ const stepOf = (step: Step, corpus: Corpus, store: string, halt: string | undefi
     case "age-generation":
       return Effect.scoped(
         Effect.gen(function* () {
-          const sql = yield* opened(store, "retained");
+          const sql = yield* opened(store);
           yield* sql`UPDATE search_generation SET data = '79.0' WHERE state = 'validated'`;
           yield* reported(step, sql, undefined, {});
         }),
@@ -143,7 +143,7 @@ const stepOf = (step: Step, corpus: Corpus, store: string, halt: string | undefi
       return withMirror(store, "retained", { atCommitPoint: drift }, (sql, mirror, settled) => reported(step, sql, mirror, { settled }));
     case "restart-check":
       return Effect.gen(function* () {
-        const found = yield* Effect.scoped(Effect.flatMap(opened(store, "retained"), generationRows));
+        const found = yield* Effect.scoped(Effect.flatMap(opened(store), generationRows));
         yield* withMirror(store, "retained", {}, (sql, mirror, settled) => Effect.flatMap(answered(mirror, corpus), (answers) => reported(step, sql, mirror, { settled, found, corpus: answers })));
       });
   }
