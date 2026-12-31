@@ -78,7 +78,7 @@ const atOnce = 4;
 
 const lastBodies = Duration.seconds(5);
 
-const lastAnswer = Duration.seconds(1);
+const lastAnswer = Duration.seconds(2);
 
 const lastFrames = Duration.seconds(5);
 
@@ -220,10 +220,16 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const lastEvents = Effect.flatMap(waiting, Effect.forEach(overheard, { discard: true }));
 
     let isLeft = false;
+    const lastWord = (of: string) =>
+      whileThere(of, Effect.andThen(joining(of, true, false), generation.call("Runtime.evaluate", { expression: "0" }, of))).pipe(
+        Effect.catchIf((failure) => failure === "gone" || failure._tag === "Refused", () => Effect.void),
+        Effect.timeout(lastAnswer),
+        Effect.catch(() => Effect.sync(() => void unheard.add(of))),
+      );
     const leaves = Effect.gen(function* () {
       if (isLeft) return;
       yield* FiberSet.clear(work);
-      yield* meanwhile(lastEvents, Effect.forEach([...listening], (of) => atMost(of, Effect.andThen(joining(of, true, false), answers(of))), { concurrency: "unbounded", discard: true }));
+      yield* meanwhile(lastEvents, Effect.forEach([...listening], lastWord, { concurrency: "unbounded", discard: true }));
       yield* lastEvents;
       yield* Effect.forEach([...paused], (of) => atMost(of, goesOn(of)), { concurrency: "unbounded", discard: true });
       yield* Effect.forEach([session, ...attached], (of) => atMost(of, joining(of, false, false)), { concurrency: "unbounded", discard: true });
@@ -253,8 +259,8 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       yield* leaves;
       const isCaughtUp = yield* Effect.match(generation.call("Browser.getVersion", undefined, undefined, lastFrames), { onFailure: ({ _tag }) => _tag !== "NoAnswer", onSuccess: () => true });
       yield* lastEvents;
-      const missed = skipped + (isCaughtUp ? 0 : 1);
-      return { closed: missed > 0 ? ("lost" as const) : closed, unheard: unheard.size + tabs.unheard(answered) + missed };
+      const missed = unheard.size + tabs.unheard(answered) + skipped + (isCaughtUp ? 0 : 1);
+      return { closed: missed > 0 ? ("lost" as const) : closed, unheard: missed };
     });
 
     const established = Effect.gen(function* () {

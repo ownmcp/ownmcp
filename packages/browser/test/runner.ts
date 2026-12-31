@@ -14,7 +14,7 @@ import type { Runner, Tab } from "../authoring/runner.ts";
 import type { Generation } from "../supervisor.ts";
 import { type Desk, makeKeys, noRoom, type Post, refusing, seated, secret, told } from "./author.ts";
 import { after as heardAfter, data, opened, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
-import { echo, largeNames, largePageNames, largePages, larges } from "./large.ts";
+import { echo, largeNames, largePageNames, largePages, larges, largeText } from "./large.ts";
 
 printSamplesAtTheEnd();
 
@@ -220,6 +220,28 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual({ told: [["delivered", "newDocument", false], ["delivered", "none", true]], closed: "lost" });
+  });
+
+  test.each([
+    ["a shared worker with a name of 17 MiB ends the connection of each tab", (page: Page) => page.evaluate(`document.querySelector("#save").addEventListener("click", () => void new SharedWorker(URL.createObjectURL(new Blob([""])), { name: ${largeText} }))`), () => {}],
+    ["Chrome is killed", () => Effect.void, (pid: number) => process.kill(pid, "SIGKILL")],
+  ])("says that the recording is lost when a click has reached the site and %s", async (_, prepares, ends) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, browser, desk, effects, site } = yield* at("/controls", fresh);
+        yield* prepares(page);
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const clicking = yield* Effect.forkChild(act(click(own)));
+            yield* waitFor("the click at the site", site.count("saved"), ({ effects: count }) => count === 1);
+            ends(browser.pid);
+            const { capture } = yield* Fiber.join(clicking);
+            return { capture: [capture.disposition, capture.holds?.unheard === 0], count: yield* effects };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ capture: ["lost", false], count: 1 });
   });
 
   test("clicks nothing after a window with a name of 17 MiB opened between two calls, until a look", async () => {

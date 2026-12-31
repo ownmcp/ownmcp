@@ -567,7 +567,7 @@ test("a recording without an outcome gets the one that its action has, once, als
     answers: [{ ended: false }, { ended: false }, undefined],
     kept: [["request", undefined], ["outcome", unknown]],
     grew: true,
-    old: { ended: true, hops: 2, sockets: { sent: 3, received: 1 } },
+    old: { ended: true, closed: "ended", hops: 2, sockets: { sent: 3, received: 1 } },
   });
 });
 
@@ -586,7 +586,7 @@ test("a recording that left entries out gives back no count of its requests", as
       return yield* captures.settled(account, id, unknown);
     }),
   );
-  expect(seen).toEqual({ ended: true, sockets: { sent: 0, received: 0 } });
+  expect(seen).toEqual({ ended: true, closed: "ended", sockets: { sent: 0, received: 0 } });
 });
 
 test("a recording that is full to its last entry still says how its action ended", async () => {

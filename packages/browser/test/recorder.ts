@@ -286,6 +286,35 @@ describe("a recording in Chrome", () => {
     expect(stored).toContain("[redacted:known]");
   });
 
+  const obeys = (makes: string) => `new Promise((resolve) => { ${makes} })`;
+
+  test.each([
+    ["a worker of the page", obeys(`globalThis.busied = new Worker(URL.createObjectURL(new Blob(['onmessage = ({ data: { ask, bearer, busy } }) => { fetch(ask, { headers: { authorization: "Bearer " + bearer } }); const until = performance.now() + busy; while (performance.now() < until); }; postMessage(0)']))); busied.onmessage = () => resolve(1);`)],
+    ["a frame of another site", obeys(`const frame = document.createElement("iframe"); frame.src = "OTHER/obeying"; frame.onload = () => { globalThis.busied = { postMessage: (message) => frame.contentWindow.postMessage(message, "*") }; resolve(1); }; document.body.append(frame);`)],
+  ])("holds no answer whose credential only %s uses that then answers nothing for 12 s, and says that it missed something", async (_, starts) => {
+    const issued = mixed;
+    const { stored, receipt } = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/typing");
+        const other = site.origin.replace("127.0.0.1", "localhost");
+        yield* page.evaluate(starts.replace("OTHER", other));
+        const { requests, receipt: end } = yield* recording(
+          browser,
+          page,
+          {},
+          Effect.gen(function* () {
+            yield* page.evaluate(`fetch("/typing/json", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "${issued}" }) }).then((response) => response.text())`);
+            yield* page.evaluate(`busied.postMessage(${JSON.stringify({ ask: `${starts.includes("OTHER") ? other : site.origin}/open/status`, bearer: issued, busy: 12_000 })})`);
+            yield* Effect.sleep(Duration.millis(200));
+          }),
+        );
+        return { stored: JSON.stringify(requests), receipt: end };
+      }),
+    );
+    expect(stored).not.toContain(issued);
+    expect(receipt).toMatchObject({ closed: "lost", unheard: 1, hops: 1 });
+  }, 60_000);
+
   test("leaves the connection to Chrome open when a body takes its largest form", async () => {
     const seen = await run(
       Effect.gen(function* () {
