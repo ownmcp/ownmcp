@@ -877,7 +877,8 @@ window.ownmcpShell = {
   signInStartsElsewhere: (target) => startSignIn(target).attempt,
   moveSignIn: (move, attempt) => {
     const held = mockedSignIns.findLast((one) => attempt === undefined || one.attempt === attempt);
-    if (held !== undefined) settleSignIn(held, move);
+    if (held === undefined) throw new Error(attempt === undefined ? "No sign-in has started yet, so nothing can move." : `No sign-in has the attempt ${attempt}, so nothing can move.`);
+    settleSignIn(held, move);
   },
   followedAttempts: () => mockedSignIns.flatMap(({ attempt, waiting }) => (waiting.length === 0 ? [] : [attempt])),
   runningAttempts: () => runningSignIns().map(({ attempt }) => attempt),
