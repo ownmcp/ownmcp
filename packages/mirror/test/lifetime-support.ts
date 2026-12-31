@@ -2,12 +2,11 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { Cause, Effect, Exit, Layer, Option, Predicate, type Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { SqlClient } from "effect/sql";
 import { Carrier } from "../carrier.ts";
 import { type CredentialRef, Credentials, found, type Keyring, keyFor, type Lookup, missing, ready, removal, unavailable } from "../credential.ts";
 import { type Fence, fenceMigrations, makeFence } from "../fence.ts";
 import { type HandlesOptions, type LifetimeEvent, makeHandles, mirrorAcquire } from "../lifetime.ts";
-import { makeMirror, mirrorMigrations, type Observation } from "../mirror.ts";
+import { openMirror, mirrorMigrations, type Observation } from "../mirror.ts";
 import { open } from "../store.ts";
 import { Unicode } from "../unicode.ts";
 import { unicode } from "./mirror-support.ts";
@@ -148,8 +147,7 @@ export const seeded = (root: string, refs: ReadonlyArray<readonly [string, strin
           const file = storeFile(root, account, generation);
           mkdirSync(path.dirname(file), { recursive: true });
           const key = yield* keyFor({ purpose: "mirror", account, generation }, "retained");
-          const sql = yield* open({ path: file, key, identity: account, generation: "fresh", migrations: mirrorMigrations });
-          const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+          const { mirror } = yield* openMirror({ path: file, key, identity: account, generation: "fresh", migrations: mirrorMigrations });
           yield* mirror.put(observation(`marker-${account}-${generation}`, markerBody(account, generation)));
         }),
       ),
