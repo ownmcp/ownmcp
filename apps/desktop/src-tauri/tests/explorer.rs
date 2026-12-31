@@ -265,7 +265,8 @@ fn engines() -> String {
     powershell("@(Get-Process ownmcp-engine -ErrorAction SilentlyContinue).Count")
 }
 
-fn starts_again_after_its_browser_ends(limit: Duration, wait: Duration) -> bool {
+fn new_start_after_its_browser_ends(limit: Duration, wait: Duration) -> Option<Duration> {
+    let began = Instant::now();
     let mut app = start_with_a_window_within(limit, &["--background"]);
     let browser = browser_of(app.id());
     std::thread::sleep(wait);
@@ -274,16 +275,32 @@ fn starts_again_after_its_browser_ends(limit: Duration, wait: Duration) -> bool 
     loop {
         assert!(Instant::now() < deadline, "the start waits without a browser past its limit of {limit:?}");
         if let Some(status) = app.try_wait().expect("the start can be awaited") {
-            assert!(matches!(status.code(), Some(0 | 1)), "the start ended with {status}");
-            return status.success();
+            assert_eq!(status.code(), Some(0), "the start ended without a new one");
+            return Some(began.elapsed());
         }
         if has_an_engine(app.id()) {
             app.kill().expect("the app ends");
             app.wait().expect("the app can be awaited");
             wait_until("the end of the engine", || engines() == "0");
-            return false;
+            return None;
         }
     }
+}
+
+fn starts_again_with_its_arguments(limit: Duration, is_wanted: impl Fn(Duration) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let mut waits = (100..400).step_by(25).map(Duration::from_millis).cycle();
+    while !waits
+        .next()
+        .and_then(|wait| new_start_after_its_browser_ends(limit, wait))
+        .is_some_and(&is_wanted)
+    {
+        assert!(Instant::now() < deadline, "no start ended this way after its browser");
+        drop(Apps);
+    }
+    wait_until("the engine of the new start", || engines() == "1");
+    std::thread::sleep(limit + Duration::from_secs(5));
+    assert_eq!((engines(), Apps::arguments()), ("1".to_owned(), vec!["--background".to_owned()]));
 }
 
 #[test]
@@ -291,14 +308,16 @@ fn a_start_whose_browser_ends_before_the_window_opens_starts_again_with_its_argu
     let _one = one_app();
     let apps = Apps;
     let limit = Duration::from_secs(15);
-    let deadline = Instant::now() + Duration::from_secs(300);
-    let mut waits = (100..400).step_by(25).map(Duration::from_millis).cycle();
-    while !waits.next().is_some_and(|wait| starts_again_after_its_browser_ends(limit, wait)) {
-        assert!(Instant::now() < deadline, "no start waited for a browser that had ended");
-    }
-    wait_until("the engine of the new start", || engines() == "1");
-    std::thread::sleep(limit + Duration::from_secs(5));
-    assert_eq!((engines(), Apps::arguments()), ("1".to_owned(), vec!["--background".to_owned()]));
+    starts_again_with_its_arguments(limit, |ended_after| ended_after >= limit);
+    drop(apps);
+}
+
+#[test]
+fn a_start_in_the_background_whose_web_view_fails_starts_again_with_its_arguments() {
+    let _one = one_app();
+    let apps = Apps;
+    let limit = Duration::from_secs(15);
+    starts_again_with_its_arguments(limit, |ended_after| ended_after < limit);
     drop(apps);
 }
 
