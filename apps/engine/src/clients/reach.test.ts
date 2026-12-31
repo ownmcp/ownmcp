@@ -64,14 +64,20 @@ describe("whether a path answers", () => {
     expect({ silent: await silent, isWaitedFor: performance.now() - from > 80 }).toEqual({ silent: false, isWaitedFor: true });
   });
 
-  test("a helper without a question ends after a while, and one with an open question stays", async () => {
+  test("a helper stays while a folder is silent, and ends a while after its last question", async () => {
     const { started, start } = helpers();
-    const reach = makeReach(start, { wait: 10, idle: 30, freshFor: 0 });
+    const reach = makeReach(start, { wait: 10, idle: 50, freshFor: 0 });
+    const afterAWhile = async () => {
+      await Bun.sleep(150);
+      return started.map(({ isEnded }) => isEnded);
+    };
     await run(reach.answers("/home/a"));
-    await Bun.sleep(100);
     await run(reach.answers(`${drive}/codex`));
-    await Bun.sleep(100);
-    expect(started.map(({ isEnded }) => isEnded)).toEqual([true, false]);
+    const whileSilent = await afterAWhile();
+    await run(reach.answers("/home/b"));
+    const afterAnotherAnswer = await afterAWhile();
+    started[0]?.told.answered(drive);
+    expect({ whileSilent, afterAnotherAnswer, atTheEnd: await afterAWhile() }).toEqual({ whileSilent: [false], afterAnotherAnswer: [false], atTheEnd: [true] });
   });
 
   test("after a helper has died, the next question starts another one", async () => {
