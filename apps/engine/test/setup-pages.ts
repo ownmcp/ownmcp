@@ -1,4 +1,7 @@
-import { run, tracked } from "./harness.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { run, tracked, until } from "./harness.ts";
 import { long } from "./installed-targets.ts";
 
 const windows = `$ErrorActionPreference = 'Stop'
@@ -101,12 +104,15 @@ public static class Setup {
 
 const longestOnePage = 120;
 
-export const withPages = async (command: readonly string[], work: (setup: Bun.Subprocess) => Promise<unknown> = (started) => started.exited) => {
+type Stand = { readonly page: string; readonly folder: string };
+
+export const withPages = async (command: readonly string[], work: (setup: Bun.Subprocess) => Promise<unknown> = (started) => started.exited, stand?: Stand) => {
   const started = Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   tracked(started.pid);
   const look = `${windows}$seen = @{}; $shown = ''; $since = Get-Date
 while (Get-Process -Id ${started.pid} -ErrorAction SilentlyContinue) {
-  foreach ($page in [Setup]::Look()) { if (-not $seen[$page]) { $seen[$page] = $true; $page } }
+${stand === undefined ? "" : `  if ((Test-Path -LiteralPath '${stand.folder}') -and [Setup]::Shown().Contains('${stand.page}')) { if (-not $stood) { $stood = $true; $null = New-Item -ItemType Directory '${path.join(stand.folder, "stands")}' }; $since = Get-Date; Start-Sleep -Milliseconds 300; continue }
+`}  foreach ($page in [Setup]::Look()) { if (-not $seen[$page]) { $seen[$page] = $true; $page } }
   $now = [Setup]::Shown()
   if ($now -ne $shown) { $shown = $now; $since = Get-Date }
   if (((Get-Date) - $since).TotalSeconds -gt ${longestOnePage}) {
@@ -123,4 +129,30 @@ while (Get-Process -Id ${started.pid} -ErrorAction SilentlyContinue) {
   const looked = await looking;
   if (looked.exitCode !== 0) throw new Error(`The pages of the setup have no end: exit ${looked.exitCode}, pages ${JSON.stringify(looked.stdout)}, ${looked.stderr}`);
   return { exitCode: await started.exited, pages: looked.stdout.split(/\r?\n/).filter((line) => line !== ""), stderr: looked.stderr };
+};
+
+export const standingOn = async (page: string, command: readonly string[]) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-stand-"));
+  const spawned = Promise.withResolvers<Bun.Subprocess>();
+  const shown = withPages(
+    command,
+    (started) => {
+      spawned.resolve(started);
+      return started.exited;
+    },
+    { page, folder },
+  );
+  const setup = await spawned.promise;
+  await until(async () => fs.existsSync(path.join(folder, "stands")), 120_000, `The page "${page}"`);
+  const goOn = () => {
+    fs.rmSync(folder, { recursive: true, maxRetries: 10, retryDelay: 100 });
+    return shown;
+  };
+  return {
+    goOn,
+    end: () => {
+      setup.kill();
+      return goOn();
+    },
+  };
 };
