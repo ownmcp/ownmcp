@@ -1,6 +1,6 @@
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
-import { Context, Duration, Effect, Exit, Fiber, Layer, Option, Schedule, type Scope } from "effect";
+import { Context, Duration, Effect, Exit, Layer, Option, Schedule, type Scope } from "effect";
 import { AccountRegistry, type Integration, Recipes } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";
 import { Connects } from "./connect.ts";
@@ -34,17 +34,13 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
       const scope = yield* Effect.scope;
       let turn = 0;
       const accountsOf = (integrations: ReadonlyArray<string>) => Effect.map(registry.known, (rows) => rows.flatMap((row) => (integrations.includes(row.integration) ? [row.account] : [])));
-      const renewed = (integration: string, accounts: ReadonlyArray<string>, commit: () => void) =>
-        Effect.gen(function* () {
-          const started = Effect.forkChild(leases.renew(accounts, commit), { startImmediately: true });
-          yield* Fiber.join(yield* authority.change<Fiber.Fiber<void>, never>("every", () => toolsOf([integration]))(started));
-        });
       const installed = (integration: string, next: Integration, begun: number) =>
         Effect.gen(function* () {
           const kept = Option.exists(recipes.of(integration), (former) => sharesChrome(former, next.recipe));
-          yield* renewed(integration, kept ? [] : yield* accountsOf([integration]), () => {
+          const renewed = leases.renew(kept ? [] : yield* accountsOf([integration]), () => {
             if ((withdrawnAt.get(next.recipe) ?? 0) < begun) recipes.install(integration, next);
           });
+          yield* authority.change<void, never>("every", () => toolsOf([integration]))(renewed);
           yield* recipes.announced;
         });
       const changes: RecipeChanges["Service"] = {
