@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html";
 import { failureText, type Place } from "../catalog.ts";
 import type { Known } from "../connecting.ts";
+import { HandOnFocus } from "../keep-focus.ts";
 import { AppRoute } from "../routes.ts";
 
 const link = "Settings";
@@ -21,7 +22,7 @@ export const quietLine = <Msg>(h: Html.H<Msg>, text: string) => h.p.class("text-
 
 export const failureParts = <Msg>(h: Html.H<Msg>, text: string) => {
   const words = [stopped, outdated].find((held) => textOf(held) === text);
-  return words === undefined ? [text] : [words.before, h.a.class("underline underline-offset-4").attr("href", AppRoute.Settings.href()).children(link), words.after];
+  return words === undefined ? [text] : [words.before, h.a.class("underline underline-offset-4").attr("href", AppRoute.Settings.href()).onMount(HandOnFocus()).children(link), words.after];
 };
 
 export const failureLine = <Msg>(h: Html.H<Msg>, text: string) => h.p.attr("role", "alert").class("text-destructive text-sm wrap-anywhere").children(...failureParts(h, text));

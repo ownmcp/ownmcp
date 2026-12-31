@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { account, enroll } from "./accounts.ts";
+import { account, enroll, enter } from "./accounts.ts";
 import { expect, resize, running, settle, test } from "./fixture.ts";
 
 const pages = [
@@ -146,4 +146,55 @@ test("a page the shell opens at launch takes focus on its heading, as every laun
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
   await settle(page);
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();
+});
+
+test.describe("the way to Settings beside a stopped engine", () => {
+  const way = (page: Page) => page.locator("[data-location]").getByRole("alert").getByRole("link", { name: "Settings" }).first();
+
+  for (const path of ["/accounts", "/assistants", "/assistants/abcdefghijklmnopqrstuv", "/activity", "/settings/access", "/settings/storage", "/settings/connection-details"])
+    test(`on ${path} hands its focus to the heading when the engine runs again`, async ({ page }) => {
+      await page.goto(path);
+      await enter(page, "stopped");
+      await way(page).focus();
+      await running(page);
+      await expect(way(page)).toHaveCount(0);
+      await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    });
+
+  test("leaves the focus where a person moved it before the engine runs again", async ({ page }) => {
+    await page.goto("/accounts");
+    await enter(page, "stopped");
+    await way(page).focus();
+    const elsewhere = page.getByRole("button", { name: "Sidebar" });
+    await elsewhere.focus();
+    await running(page);
+    await expect(way(page)).toHaveCount(0);
+    await settle(page);
+    await expect(elsewhere).toBeFocused();
+  });
+
+  test("hands its focus to the dialog it stands in", async ({ page }) => {
+    await page.goto("/assistants");
+    await running(page);
+    await page.getByRole("button", { name: "Connect assistant" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await settle(page);
+    await enter(page, "stopped");
+    await dialog.getByRole("alert").getByRole("link", { name: "Settings" }).focus();
+    const holds = await dialog.evaluateHandle((element) => {
+      const seen: boolean[] = [];
+      new MutationObserver((_, watching) => {
+        if (element.querySelector("[role=alert]") !== null) return;
+        watching.disconnect();
+        seen.push(element.contains(document.activeElement));
+      }).observe(element, { childList: true, subtree: true });
+      return seen;
+    });
+    await running(page);
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    expect(await holds.jsonValue()).toEqual([true]);
+    await settle(page);
+    expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  });
 });
