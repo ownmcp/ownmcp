@@ -1,6 +1,7 @@
 import { type Capabilities, type ChangeKind, rowEntities } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { type BatchSource, type BridgeEvent, type Change, ThreadInfo } from "@ownmcp.dev/bridge-sdk/connect";
 import { type Alias, MessageId, Person, PersonId, type ThreadAddress, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import type { BridgeAttachment } from "@ownmcp.dev/bridge-sdk/media";
 import { Message } from "@ownmcp.dev/bridge-sdk/message";
 import type { Attribution } from "@ownmcp.dev/contracts/result";
 import { mirrorScope } from "@ownmcp.dev/core/mirror-pages";
@@ -25,9 +26,11 @@ const [Normal, Expiring, Hidden] = Message.members;
 
 const MessageBody = Schema.Union([Schema.Struct({ ...Normal.fields, attachments, ...added }), Schema.Struct({ ...Expiring.fields, ...added }), Schema.Struct({ ...Hidden.fields, ...added })]);
 
-export type MessageBody = typeof MessageBody.Type;
+type SavedBody = typeof MessageBody.Type;
 
-type Readable = Extract<MessageBody, { readonly contentState: "normal" }>;
+type Readable = Omit<Extract<SavedBody, { readonly contentState: "normal" }>, "attachments"> & { readonly attachments: ReadonlyArray<BridgeAttachment> };
+
+export type MessageBody = Exclude<SavedBody, { readonly contentState: "normal" }> | Readable;
 
 type Emptied = { readonly contentState: "view_once" } | { readonly contentState: "expiring"; readonly expiresAt?: DateTime.Utc };
 
@@ -94,9 +97,16 @@ export interface Saved {
   readonly questions: ReadonlyMap<string, Question>;
 }
 
+export interface FileList {
+  readonly kind: string;
+  readonly id: string;
+  readonly files: ReadonlyArray<BridgeAttachment> | null;
+}
+
 export interface Taken {
   readonly saved: Saved;
   readonly changes: ReadonlyArray<EntityChange>;
+  readonly lists: ReadonlyArray<FileList>;
   readonly gaps: ReadonlyArray<SourceGap>;
   readonly notes: ReadonlyArray<Note>;
   readonly ended: ReadonlyArray<EndedClaim>;
@@ -118,6 +128,7 @@ interface Draft extends Saved {
   readonly questions: Map<string, Question>;
   readonly at: number;
   readonly changes: Array<EntityChange>;
+  readonly lists: Array<FileList>;
   readonly gaps: Array<SourceGap>;
   readonly notes: Array<Note>;
   readonly ended: Array<EndedClaim>;
@@ -127,6 +138,7 @@ interface Thing {
   readonly kind: string;
   readonly id: string;
   readonly text: string;
+  readonly files?: ReadonlyArray<BridgeAttachment> | undefined;
   readonly bodyOf: (id: string) => string;
 }
 
@@ -208,12 +220,13 @@ const drafted = (saved: Saved, at: number): Draft => ({
   questions: new Map(saved.questions),
   at,
   changes: [],
+  lists: [],
   gaps: [],
   notes: [],
   ended: [],
 });
 
-const takenOf = ({ changes, gaps, notes, ended, at: _, ...saved }: Draft): Taken => ({ saved, changes, gaps, notes, ended });
+const takenOf = ({ changes, lists, gaps, notes, ended, at: _, ...saved }: Draft): Taken => ({ saved, changes, lists, gaps, notes, ended });
 
 const groupOf = (saved: Saved, kind: Alias["kind"], id: string) => saved.aliases.get(keyOf(kind, id))?.group ?? id;
 
@@ -283,7 +296,11 @@ const besideIn = (saved: Saved, place: Place, author: string | null) => {
 
 const isDeletedUnderOtherId = (saved: Saved, place: Place, author: string | null) => besideIn(saved, place, author).traces.some(({ what }) => what === "deleted");
 
-const contentOf = (body: MessageBody) => (body.contentState === "normal" ? { text: body.text, files: body.attachments, reactions: body.reactions } : "gone");
+const withoutLocators = (files: ReadonlyArray<BridgeAttachment>): ReadonlyArray<BridgeAttachment> => files.map(({ locator: _, ...file }) => file);
+
+export const withoutPlaces = (message: Message): Message => (message.contentState === "normal" ? { ...message, attachments: withoutLocators(message.attachments) } : message);
+
+const contentOf = (body: MessageBody) => (body.contentState === "normal" ? { text: body.text, files: withoutLocators(body.attachments), reactions: body.reactions } : "gone");
 
 const hasContent = (before: MessageBody | null | undefined, after: MessageBody) => before !== undefined && before !== null && before.contentState === after.contentState && Equal.equals(contentOf(before), contentOf(after));
 
@@ -304,12 +321,18 @@ const endClaims = (draft: Draft, thread: string | null, at: Time = null) => {
   for (const [request, question] of draft.questions) if (isThread(question.thread)) draft.questions.set(request, { ...question, isInDoubt: true });
 };
 
-const recordGap = (draft: Draft, scope: string | null, kinds: ReadonlyArray<string>, { from = null, to = null }: { readonly from?: string | null; readonly to?: string | null } = {}) => {
-  const gap = { scope, epoch: "", start: from, end: to, noticedAt: draft.at, kinds };
+interface Lost {
+  readonly from?: string;
+  readonly to?: string;
+  readonly epoch?: string;
+}
+
+const recordGap = (draft: Draft, scope: string | null, kinds: ReadonlyArray<string>, { from, to, epoch = "" }: Lost = {}) => {
+  const gap = { scope, epoch, start: from ?? null, end: to ?? null, noticedAt: draft.at, kinds };
   if (!draft.gaps.some((other) => Equal.equals(other, gap))) draft.gaps.push(gap);
 };
 
-const loseIn = (draft: Draft, thread: string | null, kinds: ReadonlyArray<string>, range?: { readonly from: string; readonly to: string }) => {
+const loseIn = (draft: Draft, thread: string | null, kinds: ReadonlyArray<string>, range?: Lost) => {
   if (thread === null) recordGap(draft, null, kinds, range);
   else for (const kind of kinds) recordGap(draft, kind === "message" ? messageScope(thread) : mirrorScope(kind), [kind], range);
   if (kinds.includes("message")) endClaims(draft, thread);
@@ -321,16 +344,20 @@ const revisionOf = (number: number) => ({ epoch: revisionEpoch, number });
 
 const writeMessage = (draft: Draft, { id, thread }: Place, body: MessageBody | null) => {
   const entity = messageEntity(id, thread);
-  const number = (draft.messages.get(entity)?.number ?? 0) + 1;
+  const before = draft.messages.get(entity);
+  const number = (before?.number ?? 0) + 1;
   draft.messages.set(entity, { id, thread, number, body });
+  const files = body?.contentState === "normal" ? body.attachments : [];
+  if (body === null || files.length > 0 || (before !== undefined && isReadable(before) && before.body.attachments.length > 0)) draft.lists.push({ kind: "message", id: entity, files: body === null ? null : files });
   const shared = { kind: "message", id: entity, scope: messageScope(thread), arrivedAt: draft.at, revision: revisionOf(number) };
   draft.changes.push(body === null ? { ...shared, removed: true } : { ...shared, removed: false, body: encodeMessage(body), attribution: attributionOf(body), text: body.contentState === "normal" ? body.text : "" });
 };
 
-const writeThing = (draft: Draft, kind: string, id: string, shown: { readonly body: string; readonly text: string } | null) => {
+const writeThing = (draft: Draft, kind: string, id: string, shown: { readonly body: string; readonly text: string; readonly files?: ReadonlyArray<BridgeAttachment> | undefined } | null) => {
   const key = keyOf(kind, id);
   const number = (draft.things.get(key)?.number ?? 0) + 1;
   draft.things.set(key, { kind, id, number, shown: shown === null ? null : { body: shown.body, updatedAt: decodeUpdated(shown.body).updatedAt } });
+  if (shown === null || shown.files !== undefined) draft.lists.push({ kind, id, files: shown?.files ?? null });
   const shared = { kind, id, scope: mirrorScope(kind), arrivedAt: draft.at, revision: revisionOf(number) };
   draft.changes.push(shown === null ? { ...shared, removed: true } : { ...shared, removed: false, body: shown.body, attribution: nobody, text: shown.text });
 };
@@ -412,7 +439,7 @@ const created = (draft: Draft, message: Message, request: string | undefined) =>
     for (const row of rows) writeMessage(draft, row, { ...filled(row), ...times });
     return;
   }
-  if (isNamedOnce && rows.some((row) => !isReadable(row) || row.body.text !== text || !Equal.equals(row.body.attachments, files))) return leaveOut();
+  if (isNamedOnce && rows.some((row) => !isReadable(row) || row.body.text !== text || !Equal.equals(withoutLocators(row.body.attachments), withoutLocators(files)))) return leaveOut();
   if (question === undefined || question.isInDoubt || isChangedSince(draft, question, place)) return;
   for (const row of rows) writeMessage(draft, row, filled(row));
 };
@@ -472,18 +499,18 @@ const markedOf = (saved: Saved, rows: ReadonlyArray<ThingRow>) => {
 
 const isShown = (row: ThingRow): row is ThingRow & { readonly shown: NonNullable<ThingRow["shown"]> } => row.shown !== null;
 
-const updated = (draft: Draft, { kind, id, text, bodyOf }: Thing, time: Time, source: BatchSource) => {
+const updated = (draft: Draft, { kind, id, text, files, bodyOf }: Thing, time: Time, source: BatchSource) => {
   const rows = thingsAt(draft, kind, id);
   const present = rows.filter(isShown);
   const arrives = () => {
-    writeThing(draft, kind, id, { body: bodyOf(id), text });
+    writeThing(draft, kind, id, { body: bodyOf(id), text, files });
     if (draft.markers.has(keyOf(kind, id))) saveMarker(draft, kind, id, { removedAt: null, isUnsure: false });
   };
   if (rows.length === 0) return arrives();
   if (source === "history") return;
   if (present.length > 0) {
     if (present.some(({ shown }) => isOlder(time, shown.updatedAt))) return;
-    for (const row of present) writeThing(draft, kind, row.id, { body: bodyOf(row.id), text });
+    for (const row of present) writeThing(draft, kind, row.id, { body: bodyOf(row.id), text, files });
     return;
   }
   const { removedAt, isUnsure } = markedOf(draft, rows);
@@ -509,10 +536,12 @@ const removeUpTo = (draft: Draft, thread: string, bound: Time) => {
   for (const row of [...draft.messages.values()]) if (isPresent(row) && isThread(row.thread) && isWithin(row.body.timestamp, bound)) writeMessage(draft, row, null);
 };
 
+export const boundIn = ({ lastMessageAt, timestamp }: Named<"ThreadCleared" | "ThreadDeleted">): Time => lastMessageAt ?? timestamp ?? null;
+
 const emptiedChat = (draft: Draft, change: Named<"ThreadCleared" | "ThreadDeleted">) => {
   const thread = change.thread.id;
   const time = change.timestamp ?? null;
-  const bound = change.lastMessageAt ?? time;
+  const bound = boundIn(change);
   if (change._tag === "ThreadCleared" && change.keepsStarred === true) return loseIn(draft, thread, ["message"]);
   if (bound === null) return loseIn(draft, thread, change._tag === "ThreadDeleted" ? ["message", "thread"] : ["message"]);
   saveMarker(draft, "thread", thread, { through: later(draft.markers.get(keyOf("thread", thread))?.through ?? null, bound) });
@@ -533,6 +562,7 @@ const rowOf = ({ entity, key, row, attachments: files }: Named<"RowObserved">, u
   kind: entity,
   id: key,
   text: stringsIn(row).join("\n"),
+  files,
   bodyOf: () => encodeRow({ entity, key, row, ...(files === undefined ? {} : { attachments: files }), updatedAt }),
 });
 
@@ -600,7 +630,7 @@ const kindsOf = (kind: ChangeKind, { capabilities }: Account): ReadonlyArray<str
 
 const isForeign = (address: ThreadAddress | undefined, { platform, id }: Account) => address !== undefined && (address.platform !== platform || address.account !== id);
 
-const addressOf = (change: Change) => {
+export const addressOf = (change: Change) => {
   if ("message" in change) return change.message.thread;
   if ("info" in change) return change.info.thread;
   return "thread" in change ? change.thread : undefined;
@@ -617,10 +647,10 @@ const doubtForeignOrHidden = (draft: Draft, { thread, contentState }: Message, r
   if (question !== undefined && (contentState !== "normal" || !sameAs(draft, "thread", question.thread)(thread.id))) draft.questions.set(request, { ...question, isInDoubt: true });
 };
 
-const recordOccurrence = (draft: Draft, { _tag, occurrence }: Change, recorded: Recorded | undefined) => {
+const recordOccurrence = (draft: Draft, { _tag, occurrence }: Change, recorded: Recorded | undefined, from: number) => {
   if (occurrence === undefined || recorded === "committed") return;
-  const carrier = _tag === "ThreadCleared" || _tag === "ThreadDeleted" ? 0 : draft.changes.length - 1;
-  const change = draft.changes[carrier];
+  const carrier = _tag === "ThreadCleared" || _tag === "ThreadDeleted" ? from : draft.changes.length - 1;
+  const change = draft.changes.length === from ? undefined : draft.changes[carrier];
   if (change === undefined) {
     if (recorded === "left") return;
     draft.occurrences.set(occurrence, "left");
@@ -632,21 +662,40 @@ const recordOccurrence = (draft: Draft, { _tag, occurrence }: Change, recorded: 
   if (recorded === "left") draft.notes.push({ _tag: "OccurrenceCommitted", occurrence });
 };
 
-export const takeChange = (account: Account, saved: Saved, change: Change, arrival: Arrival): Taken => {
-  const draft = drafted(saved, arrival.at);
-  const recorded = change.occurrence === undefined ? undefined : saved.occurrences.get(change.occurrence);
-  if (recorded !== undefined && arrival.source !== "repair") return takenOf(draft);
+const takeInto = (draft: Draft, account: Account, change: Change, arrival: Arrival) => {
+  const recorded = change.occurrence === undefined ? undefined : draft.occurrences.get(change.occurrence);
+  if (recorded !== undefined && arrival.source !== "repair") return;
   if (change._tag === "MessageCreated" && arrival.request !== undefined) doubtForeignOrHidden(draft, change.message, arrival.request);
+  const from = draft.changes.length;
   if (breaksContract(change, account)) loseIn(draft, null, kindsOf(change._tag, account));
   else applyChange(draft, change, arrival);
-  recordOccurrence(draft, change, recorded);
+  recordOccurrence(draft, change, recorded, from);
+};
+
+export const takeChanges = (account: Account, saved: Saved, changes: ReadonlyArray<Change>, arrival: Arrival, most = Number.POSITIVE_INFINITY): Taken & { readonly used: number } => {
+  const draft = drafted(saved, arrival.at);
+  let used = 0;
+  for (const change of changes) {
+    if (draft.changes.length >= most) break;
+    takeInto(draft, account, change, arrival);
+    used += 1;
+  }
+  return { ...takenOf(draft), used };
+};
+
+export const takeChange = (account: Account, saved: Saved, change: Change, arrival: Arrival): Taken => takeChanges(account, saved, [change], arrival);
+
+const kindsOfAll = (kinds: ReadonlyArray<ChangeKind>, account: Account) => [...new Set(kinds.flatMap((kind) => kindsOf(kind, account)))].toSorted();
+
+export const takeLoss = (account: Account, saved: Saved, changeKinds: ReadonlyArray<ChangeKind>, at: number, lost?: { readonly from: string; readonly epoch: string }): Taken => {
+  const draft = drafted(saved, at);
+  loseIn(draft, null, kindsOfAll(changeKinds, account), lost);
   return takenOf(draft);
 };
 
 export const takeGap = (account: Account, saved: Saved, { thread, changeKinds, range }: Extract<BridgeEvent, { readonly _tag: "SyncGap" }>, at: number): Taken => {
   const draft = drafted(saved, at);
-  const kinds = [...new Set(changeKinds.flatMap((kind) => kindsOf(kind, account)))].toSorted();
-  loseIn(draft, thread === undefined || isForeign(thread, account) ? null : thread.id, kinds, range);
+  loseIn(draft, thread === undefined || isForeign(thread, account) ? null : thread.id, kindsOfAll(changeKinds, account), range);
   return takenOf(draft);
 };
 
