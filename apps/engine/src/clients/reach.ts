@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Context, Effect } from "effect";
 import { bareEnvironment } from "../bridge/worker-process.ts";
+import { system } from "../system.ts";
 import { reachMode, ready } from "./reach-mode.ts";
 
 export type Told = { readonly ready: () => void; readonly answered: (path: string) => void; readonly gone: () => void };
@@ -103,7 +104,7 @@ const linesFrom = async (stream: ReadableStream<Uint8Array>, use: (line: string)
   }
 };
 
-const mostThreads = 256;
+const mostThreads = system === "win32" ? 32 : 256;
 
 export const helperOf =
   (program: ReadonlyArray<string>): StartHelper =>
@@ -122,8 +123,7 @@ export const helperOf =
         .catch(() => undefined)
         .then(told.gone);
       const tell = async (line: string) => {
-        child.stdin.write(line);
-        await child.stdin.flush();
+        await Promise.all([child.stdin.write(line), child.stdin.flush()]);
       };
       const end = async () => child.stdin.end();
       return {
