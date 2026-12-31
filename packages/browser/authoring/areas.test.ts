@@ -140,8 +140,8 @@ const lengthened = (answers: Written<Recorded>, texts: number) => {
   return answers;
 };
 
-test("a page with 20,000 texts holds the thread for less than the 100 ms that a person notices", async () => {
-  const answers = lengthened(recorded().one, 20_000);
+test("a page with 30,000 texts holds the thread for less than the 100 ms that a person notices", async () => {
+  const answers = lengthened(recorded().one, 30_000);
   await run(read(answers));
   expect(await longestTurn(() => run(read(answers)))).toBeLessThan(noticed);
 });

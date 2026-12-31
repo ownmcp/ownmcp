@@ -19,7 +19,6 @@ import { locate } from "../locator.ts";
 import { legacyLayout } from "../profile.ts";
 import { generation } from "../supervisor.ts";
 import { data, opened, printSamplesAtTheEnd } from "./chrome.ts";
-import { longestTurn, noticed } from "./turns.ts";
 
 printSamplesAtTheEnd();
 
@@ -251,7 +250,6 @@ const refusals = {
   tightWords: "place",
   tightFontAroundSlot: "place",
   emphasis: "place",
-  emphasisInLine: "place",
   columns: "place",
   columnsScrolled: "place",
   columnsBefore: "place",
@@ -323,6 +321,10 @@ for (const screen of screens)
       expect(await seenAs(name)).toEqual({ verdict: "masked", hides: hiddenTexts.has(name) });
     });
 
+    test("masks the hidden text below the marks of a first line, a picture that is not missing because Chrome reports no marks there", async () => {
+      expect(await seenAs("emphasisInLine")).toEqual({ verdict: "masked", hides: true });
+    });
+
     test.each(Object.keys({ ...pictureBodies.field, ...pictureBodies.picture }))("masks the field or picture %s", async (name) => {
       expect(await seenAs(name)).toMatchObject({ verdict: "masked" });
     });
@@ -339,11 +341,11 @@ for (const screen of screens)
       const seen = await onChrome((looked) =>
         Effect.gen(function* () {
           yield* looked.show("underlined");
-          const { width } = yield* boxOn(looked, "p");
           const reading = yield* looked.read;
           const picture = yield* maskedPicture(yield* looked.shoot(reading.view), reading.view, reading.areas);
           const { red, at } = pixelsOf(picture);
-          return { gaps: (at.right - at.left + 1) * (at.bottom - at.top + 1) - red, isLow: red > 0 && red <= 2 * width * (picture.width / reading.view.width) ** 2 };
+          const high = at.bottom - at.top + 1;
+          return { gaps: (at.right - at.left + 1) * high - red, isLow: red > 0 && high <= 2 * (picture.width / reading.view.width) };
         }),
       );
       expect(seen).toEqual({ gaps: 0, isLow: true });
@@ -401,17 +403,9 @@ describe.each([{ zoom: 1.5 }, ...(isWindows ? [] : [{ scale: 2, zoom: 1.5 }, { s
 describe("a page with 5,000 lines and 20 names around 2,000 words", () => {
   const onChrome = sharedChrome({});
 
-  test("is read while other calls are answered, and holds the thread for less than the 100 ms that a person notices", async () => {
-    const seen = await onChrome(({ read, show, version }) =>
-      Effect.gen(function* () {
-        yield* show("large");
-        const answers = yield* answersWhile(read, version);
-        const context = yield* Effect.context();
-        return { answers, longest: yield* Effect.promise(() => longestTurn(() => Effect.runPromiseWith(context)(read))) };
-      }),
-    );
-    expect(seen.answers).toBeGreaterThan(5);
-    expect(seen.longest).toBeLessThan(noticed);
+  test("is read while other calls are answered", async () => {
+    const answers = await onChrome(({ read, show, version }) => Effect.andThen(show("large"), answersWhile(read, version)));
+    expect(answers).toBeGreaterThan(5);
   });
 });
 
