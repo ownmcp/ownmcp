@@ -17,7 +17,7 @@ import { Logo } from "./logo.ts";
 import { type RemovalStep, signInItem } from "./removal.ts";
 import { sizeText } from "./storage.ts";
 import { Button } from "./ui/button.ts";
-import { DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
+import { DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle, LeaveButton } from "./ui/dialog.ts";
 import { DropdownMenu } from "./ui/dropdown-menu.ts";
 import { Icon } from "./ui/icon.ts";
 import { MoreHorizontalIcon, Trash2Icon } from "./ui/icons.ts";
@@ -112,6 +112,8 @@ export const AccountPageMenu = <Msg>(
     onPick: (value) => (value === "signIn" ? (onSignIn ?? undefined) : onPick(value)),
   });
 
+const filesBoxHeight = 210;
+
 export const DeletionContent = <Msg>(
   h: Html.H<Msg>,
   dialog: DialogParts,
@@ -140,23 +142,23 @@ export const DeletionContent = <Msg>(
   return DialogContent(
     h,
     dialog,
-    { closeLabel: accountCopy.close },
-    h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
-    DialogHeader(h).children(DialogTitle(h, dialog).children(copy.title[form]), DialogDescription(h, dialog).children(site === null ? label : accountCopy.removeWhich(label, site.label))),
-    DialogBody(
-      h,
-      { key: "facts", label: copy.title[form] },
-      ...(box === null ? [] : [h.div.key("box").class("mb-6").children(box)]),
-      h.dl.key("list").class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 leading-5 text-pretty").children(
-        ...(connected ? fact(accountCopy.ends, copy.endsText) : []),
-        ...fact(copy.deleted, copy.deletedText({ size: measured, recordings, files: goes })),
-        ...fact(accountCopy.stays, copy.staysText(site?.label ?? null, keeps && namesFiles(files))),
-        ...fact(copy.later, copy.laterText),
+    {
+      closeLabel: accountCopy.close,
+      label: copy.title[form],
+      awaits: files.step === "reading" ? filesBoxHeight : 0,
+      logo: h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
+      footer: DialogFooter(h, { apart: true }).children(
+        LeaveButton(h, dialog, accountCopy.cancel),
+        Button(h, { variant: "destructive", size: "sm", props: { disabled: waits || !armed || files.step === "reading", focusableWhenDisabled: true }, onPress: onDelete(choice) }).key(choice).children(copy.confirm[form]),
       ),
-    ),
-    DialogFooter(h).children(
-      Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).key("cancel").children(accountCopy.cancel),
-      Button(h, { variant: "destructive", size: "sm", props: { disabled: waits || !armed || files.step === "reading", focusableWhenDisabled: true }, onPress: onDelete(choice) }).key(choice).children(copy.confirm[form]),
+    },
+    DialogHeader(h).children(DialogTitle(h, dialog).children(copy.title[form]), DialogDescription(h, dialog).children(site === null ? label : accountCopy.removeWhich(label, site.label))),
+    box === null ? null : h.div.key("box").children(box),
+    h.dl.key("list").class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 leading-5 text-pretty").children(
+      ...(connected ? fact(accountCopy.ends, copy.endsText) : []),
+      ...fact(copy.deleted, copy.deletedText({ size: measured, recordings, files: goes })),
+      ...fact(accountCopy.stays, copy.staysText(site?.label ?? null, keeps && namesFiles(files))),
+      ...fact(copy.later, copy.laterText),
     ),
   );
 };

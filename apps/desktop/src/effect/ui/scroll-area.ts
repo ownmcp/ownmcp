@@ -35,7 +35,7 @@ export const ScrollArea = <Msg>(
     readonly class?: string | undefined
     readonly contentClass?: string | undefined
   },
-  ...children: ReadonlyArray<View.Content<NoInfer<Msg>>>
+  ...children: ReadonlyArray<View.Content<NoInfer<Msg>> | null>
 ) => {
   const orientation = options.orientation ?? "vertical"
   return ScrollAreaPrimitive(h, {
