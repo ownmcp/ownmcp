@@ -41,6 +41,11 @@ test.each([
   expect(requests[0]?.received).toEqual({ state: "complete", text: kept } as never);
 });
 
+test("letters in no order have a mark from 16 on, also with a few digits, and joined words stay", async () => {
+  const [small, both, ended] = [written("kqjwhexz", "plmoknij", "wbqx"), written("bQzXkWvJ", "rTgHyNpL"), written("kqjwhexz", "plmoknij", "wbqx7")];
+  expect(await stored(JSON.stringify({ small, both, ended, words: "correcthorsebatterystaple", name: "getAuthenticationTokenProvider" }))).toBe(`{"small":"[value:s:1]","both":"[value:s:2]","ended":"[value:s:3]","words":"correcthorsebatterystaple","name":"getAuthenticationTokenProvider"}`);
+});
+
 test("a value between percent signs has its mark in an address", async () => {
   expect(await addressOf(`${site}/coupons?code=ilike.%25a1b2c3d4%25`)).toBe(`${site}/coupons?code=ilike.%25[value:s:1]%25`);
 });
