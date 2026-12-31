@@ -235,6 +235,18 @@ describe("the messages of a chat", () => {
     expect(found).toEqual({ all: ['["m1","garden"]', '["m2","garden-hidden"]'], part: '["m1","garden"]', rest: ['["m2","garden-hidden"]'], since: ['["m2","garden-hidden"]', '["m3","garden"]'] });
   });
 
+  test("a time beyond the year 9999 is the latest one", async () => {
+    const far = DateTime.makeUnsafe(8_640_000_000_000_000);
+    const found = await onDesk(({ intake, commit }) =>
+      Effect.gen(function* () {
+        const remote = { ...said("far"), body: JSON.stringify({ id: "far", timestamp: DateTime.formatIso(far) }) };
+        yield* commit(said("near"), remote);
+        return yield* Effect.forEach([at("10:05"), far], (until) => Effect.map(intake.messagesIn({ thread: "garden", until, limit: 10 }), idsOf));
+      }),
+    );
+    expect(found).toEqual([['["near","garden"]'], ['["far","garden"]', '["near","garden"]']]);
+  });
+
   test("an ended claim takes the ranges over its time, of its chats alone, and the end of a range is outside", async () => {
     const minute = (time: string) => DateTime.toEpochMillis(at(time));
     const found = await onDesk(({ intake, mirror, sql }) =>
