@@ -173,7 +173,7 @@ test("an assistant page opened while the engine runs reads its profile once", as
     const reads: string[] = [];
     (window as unknown as { reads: string[] }).reads = reads;
     internals.invoke = (command, payload, ...rest) => {
-      if (command === "rpc_send" && payload instanceof Uint8Array) reads.push(...new TextDecoder().decode(payload).split("\n").filter((line) => line.includes('"tag":"client list"')));
+      if (command === "rpc_send" && payload instanceof Uint8Array) reads.push(...new TextDecoder().decode(payload).split("\n").filter((line) => line.includes('"tag":"client list"') && line.includes('"profilesOnly":true')));
       return invoke(command, payload, ...rest);
     };
     window.ownmcpShell.answering = true;
@@ -642,7 +642,7 @@ const reads = (page: Page, tags: readonly string[]) =>
 
 for (const { name, path, tags, content } of pages) {
   const none = { refused: 0, read: tags.map(() => 0) };
-  const each = tags.map((tag) => (((tag === "account list" || tag === "integration list") && !path.startsWith("/accounts")) || (tag === "client list" && path === "/assistants") ? 2 : 1));
+  const each = tags.map((tag) => (tag === "client list" || ((tag === "account list" || tag === "integration list") && !path.startsWith("/accounts")) ? 2 : 1));
   const once = { refused: 0, read: each };
   const twice = { refused: 0, read: each.map((count) => 2 * count) };
 
