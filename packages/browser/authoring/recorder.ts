@@ -1,6 +1,6 @@
 import { type Custodian, establish, memoryCustodian, redact } from "@ownmcp.dev/core/redact";
 import { Clock, Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Result, Schema, type Scope as Lifetime, Semaphore } from "effect";
-import type { BrowserFailure } from "../errors.ts";
+import { type BrowserFailure, NoAnswer } from "../errors.ts";
 import { frameBudget } from "../framing.ts";
 import type { Event, Generation } from "../supervisor.ts";
 import { type ActionSeen, attribute, automaticOperation } from "./attribution.ts";
@@ -152,7 +152,8 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const work = yield* FiberSet.make();
     const lane = yield* Semaphore.make(atOnce);
     const posted = makePosted({
-      ask: (requestId, of) => generation.call("Network.getRequestPostData", { requestId }, of),
+      ask: (requestId, of) =>
+        Effect.catchIf(whileThere(of ?? session, generation.call("Network.getRequestPostData", { requestId }, of)), (failure) => failure === "gone", () => Effect.fail(new NoAnswer({ method: "Network.getRequestPostData" }))),
       sessionOf: (of) => [...reported].findLast(([, shown]) => shown === of)?.[0],
       learn: compared.posted,
       document: scope.document,
