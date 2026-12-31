@@ -205,6 +205,7 @@ export const mirrorMigrations = {
     "CREATE TRIGGER intake_file_removed AFTER UPDATE OF removed_at ON entity WHEN NEW.removed_at IS NOT NULL BEGIN DELETE FROM intake_file WHERE entry = NEW.entry; END",
     "CREATE TRIGGER intake_file_deleted AFTER DELETE ON entity BEGIN DELETE FROM intake_file WHERE entry = OLD.entry; END",
     "CREATE INDEX entity_scope ON entity (scope, kind) WHERE class = 'log' AND removed_at IS NULL",
+    "CREATE INDEX entity_author ON entity (attribution ->> '$.author.id') WHERE kind = 'message' AND class = 'log' AND removed_at IS NULL AND attribution ->> '$.author.id' IS NOT NULL",
   ),
 } satisfies Migrations;
 
