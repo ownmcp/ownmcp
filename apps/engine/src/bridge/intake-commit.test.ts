@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { Message } from "@ownmcp.dev/bridge-sdk/message";
 import { mirrorScope } from "@ownmcp.dev/core/mirror-pages";
-import { makeIntakeStore, messageScope } from "@ownmcp.dev/mirror/intake";
+import { entities } from "@ownmcp.dev/mirror/changelog";
+import { makeIntakeStore, messageEntity, messageScope } from "@ownmcp.dev/mirror/intake";
 import { DateTime, Effect, Fiber } from "effect";
 import { carrier } from "../../../../packages/mirror/test/support.ts";
 import { caseNamed } from "../../test/bridge/case-events.ts";
@@ -10,6 +11,8 @@ import { batch, inOneLife, joined, type Life, onStore, page, question, refusalOf
 import type { BridgeNews } from "./intake-commit.ts";
 
 const garden = messageScope("garden");
+
+const idsOf = (rows: ReadonlyArray<{ readonly id: string }>) => rows.map(({ id }) => id).toSorted();
 
 const closes = { betweenParts: Effect.die(new Error("the store closed")) };
 
@@ -144,6 +147,42 @@ describe("what a person deleted", () => {
     );
     expect(outcome).toEqual({ refusal: "store", between: 701, held: ['later@garden "Later"'] });
   });
+
+  const shownIn = ({ mirror, read }: Pick<Life, "mirror" | "read">) =>
+    Effect.gen(function* () {
+      const found = yield* mirror.candidates(yield* mirror.active, { needle: "Violet", scopes: ["garden", "yard"].map(messageScope), after: 0, limit: 5_000 });
+      const { items } = yield* entities(read, { limit: 5_000 });
+      return { found: idsOf(found.rows), listed: idsOf(items.filter(({ kind, removed }) => kind === "message" && !removed)) };
+    });
+
+  const violet = (count: number, chat: string) => many(count, { chat }).map((change) => (change._tag === "MessageCreated" && change.message.contentState === "normal" ? { ...change, message: { ...change.message, text: `Violet ${change.message.text}` } } : change));
+
+  for (const { name, before, deletion } of [
+    { name: "a deleted chat", before: violet(1_200, "garden"), deletion: batch([emptied("ThreadDeleted", "garden", { at: "10:00", occurrence: "d1" })]) },
+    { name: "the second id of a deleted chat", before: [...violet(1_200, "yard"), emptied("ThreadCleared", "garden", { last: "10:00" })], deletion: joined("thread", "garden", "yard") },
+  ])
+    test(`${name} gives none of its messages between two parts, nor after a restart there`, async () => {
+      const later = [said("later", "Violet later", { sent: "10:30" }), said("last", "Violet last", { chat: "yard", sent: "10:30" })];
+      const outcome = await onStore((starts) =>
+        Effect.gen(function* () {
+          const seen: Array<unknown> = [];
+          let look: Effect.Effect<unknown, unknown> = Effect.void;
+          const stops = Effect.suspend(() => Effect.andThen(Effect.orDie(Effect.map(look, (shown) => seen.push(shown))), Effect.die(new Error("the store closed"))));
+          yield* starts((life) => life.live(...before, ...later));
+          const refusal = yield* starts(
+            (life) => {
+              look = shownIn(life);
+              return refusalOf(life.takes(deletion));
+            },
+            { betweenParts: stops },
+          );
+          const again = yield* starts((life) => Effect.flatMap(life.mirror.settled, () => shownIn(life)));
+          return { refusal, seen, again };
+        }),
+      );
+      const only = ['["last","yard"]', '["later","garden"]'];
+      expect(outcome).toEqual({ refusal: "store", seen: [{ found: only, listed: only }], again: { found: only, listed: only } });
+    });
 
   const watching = () => {
     const read: Array<string> = [];
@@ -317,6 +356,17 @@ describe("what a person deleted", () => {
       }),
     );
     expect(outcome).toEqual({ refusal: "store", between: 702, held: ['later@yard "Later"', "thread yard: Yard"] });
+  });
+
+  test("the alias of an emptied chat hides the messages of the other one when it fills its first part alone, and the next start takes them", async () => {
+    const outcome = await onStore((starts) =>
+      Effect.gen(function* () {
+        yield* starts((life) => life.live(emptied("ThreadDeleted", "garden", { last: "10:00", occurrence: "d1" }), chat("yard", "Yard", { at: "09:00" }), ...violet(3, "yard"), said("later", "Violet later", { chat: "yard", sent: "10:30" })));
+        const [refusal, between, shown] = yield* starts((life) => Effect.all([refusalOf(life.takes(joined("thread", "garden", "yard"))), life.held, shownIn(life)]), { ...closes, partSize: 1 });
+        return { refusal, between: between.length, shown, held: yield* starts((life) => life.held) };
+      }),
+    );
+    expect(outcome).toEqual({ refusal: "store", between: 4, shown: { found: [messageEntity("later", "yard")], listed: [messageEntity("later", "yard")] }, held: ['later@yard "Violet later"'] });
   });
 
   test("a chat that came back stays when a known alias comes again, and goes with a gap when the alias comes last", async () => {
