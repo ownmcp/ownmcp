@@ -255,7 +255,7 @@ describe.skipIf(process.platform === "win32")("the keys", () => {
 
   test("change with a new root only as far as the options say, and the list of the updates goes along", async () => {
     const macbook = await copy();
-    const now = Date.parse("2028-02-29T12:00:00Z");
+    const now = Date.parse("2024-02-29T12:00:00Z");
     for (const words of ["renew registry", "renew registry --online", "renew registry --root", "renew updates", "renew updates --online", "renew updates --root"]) expect(await macbook.keys(words, { now })).toMatchObject({ exitCode: 0, stderr: "" });
     const changes = async (line: Line) => {
       const roles = await rolesOf(macbook, line);
@@ -267,7 +267,26 @@ describe.skipIf(process.platform === "win32")("the keys", () => {
     expect([first === renewed, renewed === online, online === root]).toEqual([true, false, true]);
     const roots = await rootsOf(macbook, "updates");
     expect(lists.map(({ signed, signatures }) => [signed.version, signed.expires, signatures[0]?.keyid])).toEqual(roots.map(({ version, expires, roles }) => [version, expires, roles?.["targets"]?.keyids[0]]));
-    expect(roots.at(-1)?.expires).toBe("2030-02-28T00:00:00Z");
+    expect(roots.at(-1)?.expires).toBe("2026-02-28T00:00:00Z");
+  });
+
+  test("end on 2027-12-01 at the latest, for a first root and for each new one", async () => {
+    const macbook = await fresh();
+    for (const [words, clock] of [["make", "2026-12-31T00:00:00Z"], ["renew registry", "2027-11-30T23:59:59Z"], ["renew updates --root --online", "2027-11-30T23:59:59Z"]] as const) expect(await macbook.keys(words, { now: Date.parse(clock) })).toMatchObject({ exitCode: 0, stderr: "" });
+    const ends = async (line: Line) => (await rootsOf(macbook, line)).map(({ expires }) => expires);
+    const lists = (await Promise.all([1, 2].map((version) => listOf(macbook, version)))).map(({ signed }) => signed.expires);
+    const end = "2027-12-01T00:00:00Z";
+    expect({ registry: await ends("registry"), updates: await ends("updates"), lists }).toEqual({ registry: [end, end], updates: [end, end], lists: [end, end] });
+  });
+
+  test("get no root from 2027-12-01 on, and nothing changes", async () => {
+    const now = Date.parse("2027-12-01T00:00:00Z");
+    const stateOf = async (macbook: Macbook) => ({ files: await publicFiles(macbook), held: await Promise.all(lines.map((line) => heldIn(macbook, line))), calls: await macbook.calls() });
+    for (const [macbook, words] of [[await fresh(), "make"], ...(await Promise.all(["renew registry", "renew registry --online", "renew updates", "renew updates --root --online"].map(async (renew) => [await copy(), renew] as const)))] as const) {
+      const before = await stateOf(macbook);
+      const { exitCode, stderr } = await macbook.keys(words, { now });
+      expect({ words, exitCode, stderr, ...(await stateOf(macbook)) }).toEqual({ words, exitCode: 1, stderr: "A root of Ed25519 keys ends on 2027-12-01 at the latest, and that day has come. Nothing changed.", ...before });
+    }
   });
 
   test("sign no list again that somebody changed", async () => {
