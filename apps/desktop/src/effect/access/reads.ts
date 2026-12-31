@@ -1,6 +1,7 @@
 import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { AccountList, Grant, GrantAccess, IntegrationAction, type GrantSave, type Level, type Principal } from "@ownmcp.dev/contracts/grant";
 import { Effect, Result, Schema } from "effect";
+import { nextTurn, type Turn } from "$lib/turn.ts";
 import type { Place } from "../catalog.ts";
 import { readLimits } from "../limits.ts";
 import { inTurnResult, rereading } from "../pages/reads.ts";
@@ -53,7 +54,15 @@ const snapshotOf = (principal: Principal): Effect.Effect<Snapshot, CatalogError>
     Effect.map(Effect.all({ offered: offeredOn(accounts), refused: refusedOn(accounts) }), (found) => ({ access, accounts, ...found })),
   );
 
-export const accessReads = (principal: Principal, place: Place) => rereading(snapshotOf(principal), place);
+const askedNow = (principal: Principal) =>
+  Effect.suspend(() => {
+    const asked = nextTurn();
+    return Effect.map(snapshotOf(principal), (snapshot) => ({ snapshot, asked }));
+  });
+
+export const accessReads = (principal: Principal, place: Place) => rereading(askedNow(principal), place);
+
+export const isCurrent = (asked: Turn, { saving, savedAt }: { readonly saving: boolean; readonly savedAt: Turn }) => !saving && asked > savedAt;
 
 const hasEntry = (grant: Draft["grant"], account: Account) =>
   grant.entries.some((entry) => entry.kind === "account" && entry.account === account.account && entry.integration === account.integration);
@@ -92,13 +101,13 @@ export const received = (previous: Draft | null, changed: Changed, snapshot: Sna
 export const allowsEverything = (draft: Draft, listed: ReadonlyArray<Listed>, offered: Snapshot["offered"]) =>
   draft.saved.newTools === "level" && newAccountsLevel(draft.saved) === "readWrite" && accountRows({ ...draft, grant: draft.saved }, listed, offered).every(({ level, off }) => level === "readWrite" && off === 0);
 
-export type Saving = { readonly _tag: "Saved"; readonly access: GrantAccess } | { readonly _tag: "Refused"; readonly error: CatalogError; readonly snapshot: Snapshot | null };
+export type Saving = { readonly at: Turn } & ({ readonly _tag: "Saved"; readonly access: GrantAccess } | { readonly _tag: "Refused"; readonly error: CatalogError; readonly snapshot: Snapshot | null });
 
 export const save = (body: GrantSave): Effect.Effect<Saving> =>
-  Effect.flatMap(inTurnResult(saveGrant(body)), (result): Effect.Effect<Saving> =>
+  Effect.flatMap(Effect.result(saveGrant(body)), (result): Effect.Effect<Saving> =>
     Result.isSuccess(result)
-      ? Effect.succeed({ _tag: "Saved", access: result.success })
-      : Effect.map(inTurnResult(snapshotOf(body.grant.principal)), (reread): Saving => ({ _tag: "Refused", error: result.failure, snapshot: Result.isSuccess(reread) ? reread.success : null })),
+      ? Effect.sync(() => ({ _tag: "Saved", access: result.success, at: nextTurn() }))
+      : Effect.map(inTurnResult(askedNow(body.grant.principal)), (reread): Saving => ({ _tag: "Refused", error: result.failure, ...(Result.isSuccess(reread) ? { snapshot: reread.success.snapshot, at: reread.success.asked } : { snapshot: null, at: nextTurn() }) })),
   );
 
 export const newAccountsLevel = (grant: Draft["grant"]): Level => (grant.selection.kind === "allAccounts" ? grant.selection.defaultLevel : "none");
