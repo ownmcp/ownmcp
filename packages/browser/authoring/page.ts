@@ -130,6 +130,16 @@ const boxOf = (quad: ReadonlyArray<number>): Box => {
 
 const asked = <A, E>(question: Effect.Effect<A, E>) => Effect.mapError(question, () => failed);
 
+const inParts = <A extends { readonly isDone: boolean }, E>(ask: (isFirst: boolean) => Effect.Effect<A, E>, take: (part: A) => Effect.Effect<void, NoPicture>) =>
+  Effect.gen(function* () {
+    for (let part = 0; part < mostParts; part += 1) {
+      const answer = yield* asked(ask(part === 0));
+      yield* take(answer);
+      if (answer.isDone) return;
+    }
+    return yield* new NoPicture({ reason: "size" });
+  });
+
 export const pageOf = (bound: Bound): Effect.Effect<Page, NoPicture> =>
   Effect.map(asked(worldOf(bound)), (world) => {
     const held = (nodes: ReadonlyArray<number>) => Effect.forEach(nodes, (node) => Effect.filterOrFail(world.node(node), (one) => one !== undefined, () => failed), { concurrency: sideBySide });
@@ -138,15 +148,16 @@ export const pageOf = (bound: Bound): Effect.Effect<Page, NoPicture> =>
     return {
       drawnAmong: (texts) =>
         Effect.gen(function* () {
-          if (yield* asked(walkOf(world, limits))) return yield* new NoPicture({ reason: "size" });
           const drawn = new Set<string>();
-          let part = yield* asked(world.ask(drawnInPage, Drawn, [{ value: longestHold }, { value: [...texts] }]));
-          for (let parts = 1; !part.isDone; parts += 1) {
-            if (parts === mostParts) return yield* new NoPicture({ reason: "size" });
-            for (const text of part.texts) drawn.add(text);
-            part = yield* asked(world.ask(drawnInPage, Drawn, [{ value: longestHold }]));
-          }
-          return [...drawn, ...part.texts];
+          yield* inParts(
+            (isFirst) => walkOf(world, limits, longestHold, isFirst),
+            ({ cut, isChanging }) => (isChanging ? Effect.fail(new NoPicture({ reason: "transition" })) : cut ? Effect.fail(new NoPicture({ reason: "size" })) : Effect.void),
+          );
+          yield* inParts(
+            (isFirst) => world.ask(drawnInPage, Drawn, [{ value: longestHold }, ...(isFirst ? [{ value: [...texts] }] : [])]),
+            (part) => Effect.sync(() => part.texts.forEach((text) => drawn.add(text))),
+          );
+          return [...drawn];
         }),
       areClear: (texts, isChanged) => Effect.flatMap(asked(held(texts.map(({ node }) => node))), (given) => Effect.mapError(areClear(world, given.map(({ objectId }, at) => ({ objectId, text: texts[at]?.text ?? "" })), isChanged), (failure) => (failure._tag === "NoPicture" ? failure : failed))),
       placesOf: (nodes) =>

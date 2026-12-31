@@ -48,16 +48,21 @@ export interface WalkLimits {
 
 export const structureLimits = { elements: 1500, name: 512, characters: 65_536, read: 262_144 } as const;
 
-const Read = Schema.Struct({ nodes: Schema.Array(Schema.Struct({ depth: Schema.Number, role: Schema.String, name: Schema.String })), cut: Schema.Boolean });
+const Read = Schema.Struct({ nodes: Schema.Array(Schema.Struct({ depth: Schema.Number, role: Schema.String, name: Schema.String })), cut: Schema.Boolean, isDone: Schema.Boolean, isChanging: Schema.Boolean });
 
 const Said = Schema.Array(Schema.Array(Schema.String));
+
+interface Tree {
+  readonly childNodes: Iterable<PageNode>;
+  readonly querySelector: (selector: string) => PageNode | null;
+}
 
 interface PageNode {
   readonly nodeType: number;
   readonly data?: string;
   readonly localName: string;
   readonly label?: string;
-  readonly shadowRoot: { readonly childNodes: Iterable<PageNode> } | null;
+  readonly shadowRoot: Tree | null;
   readonly childNodes: Iterable<PageNode>;
   readonly assignedNodes?: (options: object) => ReadonlyArray<PageNode>;
   readonly isContentEditable?: boolean;
@@ -71,37 +76,48 @@ interface Walked {
 }
 
 interface Names {
-  walked: ReadonlyArray<Walked>;
-  shown: ReadonlyMap<PageNode, ReadonlyArray<number>>;
+  walk: {
+    readonly nodes: Array<Walked>;
+    readonly shown: Map<PageNode, ReadonlyArray<number>>;
+    readonly open: Array<{ readonly node: PageNode; readonly depth: number; readonly said: string; readonly isShown: boolean; readonly above: ReadonlyArray<number> }>;
+    left: number;
+    cut: boolean;
+  };
   readonly bare: Bare;
   readonly role: (node: PageNode) => string | null;
   readonly name: (node: PageNode) => string | null;
   readonly apart: Apart;
 }
 
-declare const document: { readonly title: string; readonly body: PageNode | null };
+declare const performance: { readonly now: () => number };
+declare const document: { readonly title: string; readonly body: PageNode | null; readonly querySelector: Tree["querySelector"] };
 declare const getComputedStyle: (node: PageNode) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string };
 
-function readInPage(this: Names, limits: WalkLimits, isKept: boolean): typeof Read.Type {
-  const nodes: Array<Walked> = [];
-  const shown = new Map<PageNode, ReadonlyArray<number>>();
-  let [left, cut]: [number, boolean] = [limits.read, false];
+function readInPage(this: Names, limits: WalkLimits, within: number | null, isFirst: boolean): typeof Read.Type {
+  const isKept = within !== null;
+  const until = performance.now() + (within ?? Number.POSITIVE_INFINITY);
+  if (isFirst) this.walk = { nodes: [], shown: new Map(), open: document.body === null ? [] : [{ node: document.body, depth: 1, said: "", isShown: true, above: [] }], left: limits.read, cut: false };
+  const { walk } = this;
+  const { nodes, shown, open } = walk;
+  const changing = ":active-view-transition";
+  let isChanging = isKept && document.querySelector(changing) !== null;
   const isApart = this.apart();
   const silent = new Set(["", "none", "generic"]);
   const plain = (text: string) => {
     if (text.length <= limits.characters) return text.replace(/\s+/gu, " ").trim();
-    cut = true;
+    walk.cut = true;
     return "";
   };
   const show = (depth: number, role: string, name: string) => {
-    left -= role.length + name.length;
-    if (nodes.length < limits.elements && left >= 0) return nodes.push({ depth, role, name }) > 0;
-    cut = true;
+    walk.left -= role.length + name.length;
+    if (nodes.length < limits.elements && walk.left >= 0) return nodes.push({ depth, role, name }) > 0;
+    walk.cut = true;
     return false;
   };
-  show(0, "RootWebArea", plain(document.title));
-  const open = document.body === null ? [] : [{ node: document.body, depth: 1, said: "", isShown: true, above: Array<number>() }];
-  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+  if (isFirst) show(0, "RootWebArea", plain(document.title));
+  while (performance.now() < until) {
+    const next = open.pop();
+    if (next === undefined) break;
     const { node, depth, said, isShown, above } = next;
     const element = this.bare(node);
     const { nodeType, localName, data = "" } = element;
@@ -109,7 +125,7 @@ function readInPage(this: Names, limits: WalkLimits, isKept: boolean): typeof Re
       const text = plain(data);
       if (!isShown || (text === "" && data.length <= limits.characters)) continue;
       if (text !== said && !show(depth, "StaticText", text)) break;
-      shown.set(node, text === said ? above : [...above, nodes.length - 1]);
+      if (isKept) shown.set(node, text === said ? above : [...above, nodes.length - 1]);
       continue;
     }
     if (nodeType !== 1) continue;
@@ -120,19 +136,19 @@ function readInPage(this: Names, limits: WalkLimits, isKept: boolean): typeof Re
     const isNamed = isSeen && role !== null && !silent.has(role);
     const name = isNamed ? plain(this.name(node) ?? element.label ?? "") : said;
     if (isNamed && !show(depth, role, name)) break;
-    const inner = isNamed ? [...above, nodes.length - 1] : above;
+    const inner = isNamed && isKept ? [...above, nodes.length - 1] : above;
+    if (isKept && element.shadowRoot !== null) isChanging ||= element.shadowRoot.querySelector(changing) !== null;
     if (contentVisibility === "hidden" || element.isContentEditable === true || element.matches("input, textarea, video, audio")) continue;
     const slotted = localName === "slot" ? element.assignedNodes?.({ flatten: true }) ?? [] : [];
     const all = [...(slotted.length > 0 ? slotted : (element.shadowRoot ?? element).childNodes)];
     const children = element.matches("details:not([open])") ? all.filter(({ localName: of }) => of === "summary").slice(0, 1) : all;
     for (const child of children.reverse()) open.push({ node: child, depth: isNamed ? depth + 1 : depth, said: name, isShown: isSeen && role !== null, above: inner });
   }
-  [this.walked, this.shown] = isKept ? [nodes, shown] : [[], new Map()];
-  return { nodes: isKept ? [] : nodes, cut };
+  return { nodes: isKept ? [] : nodes, cut: walk.cut, isDone: open.length === 0, isChanging };
 }
 
 function namesInPage(this: Names, ...nodes: ReadonlyArray<PageNode>): typeof Said.Type {
-  return nodes.map((node) => this.shown.get(node)?.flatMap((index) => this.walked[index]?.name ?? []) ?? []);
+  return nodes.map((node) => this.walk.shown.get(node)?.flatMap((index) => this.walk.nodes[index]?.name ?? []) ?? []);
 }
 
 const spaced = (text: string) => text.replace(/\s+/gu, " ").trim();
@@ -141,7 +157,7 @@ export interface ShownText extends Given {
   readonly text: string;
 }
 
-export const walkOf = (world: World, limits: WalkLimits) => Effect.andThen(world.named, Effect.map(world.ask(readInPage, Read, [{ value: limits }, { value: true }]), ({ cut }) => cut));
+export const walkOf = (world: World, limits: WalkLimits, within: number, isFirst: boolean) => Effect.andThen(isFirst ? world.named : Effect.void, world.ask(readInPage, Read, [{ value: limits }, { value: within }, { value: isFirst }]));
 
 export const areClear = <E>(world: World, texts: ReadonlyArray<ShownText>, isChanged: (text: string) => Effect.Effect<boolean, E>) =>
   Effect.gen(function* () {
@@ -160,7 +176,7 @@ export const areClear = <E>(world: World, texts: ReadonlyArray<ShownText>, isCha
 export const structureOf = (world: World, copied: Copied) =>
   Effect.gen(function* () {
     yield* world.named;
-    const read = yield* world.ask(readInPage, Read, [{ value: structureLimits }, { value: false }]);
+    const read = yield* world.ask(readInPage, Read, [{ value: structureLimits }, { value: null }, { value: true }]);
     const elements: Array<PageStructure["elements"][number]> = [];
     let characters = 0;
     for (const { depth, role, name } of read.nodes) {
