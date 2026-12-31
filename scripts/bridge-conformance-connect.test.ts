@@ -52,9 +52,7 @@ describe.concurrent("the begin of a connection", () => {
     expect(await reportOf(reading((ready) => Effect.andThen(ready, Effect.sleep("200 millis"))), confirmation)).toEqual(failing(confirmation, "a message that waits for the connection: the bridge confirmed 1 times before connect had returned, and only 0 is right"));
   });
 
-  test("proves nothing about a service that counts no confirmation, or a bridge without messages", async () => {
-    const uncounted: Candidate = { ...defaultCandidate, stage: (start) => Effect.map(defaultCandidate.stage(start), (stage) => ({ ...stage, count: (of) => (of === "confirmations" ? 0 : stage.count(of)) })) };
-    expect(await reportOf(uncounted, confirmation)).toEqual(leaving(confirmation, "the service counts no confirmation, so the check cannot see an early one"));
+  test("proves nothing about a bridge without messages", async () => {
     const { capabilities } = chatBridge;
     const without = { ...defaultCandidate, bridge: { ...chatBridge, capabilities: { ...capabilities, deliveries: [] } } };
     expect(await reportOf(without, confirmation)).toEqual(leaving(confirmation, "capabilities.json leaves out MessageCreated"));

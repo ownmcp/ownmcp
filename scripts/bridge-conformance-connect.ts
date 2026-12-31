@@ -1,7 +1,7 @@
 import { Duration, Effect, Fiber, Option, Queue } from "effect";
 import { type Observed, firstOf } from "../apps/engine/test/bridge/harness.ts";
 import { stopped } from "./bridge-conformance-calls.ts";
-import { apart, type Asked, isObject, isSoon, judged, lateAfter, type NamedProbe } from "./bridge-conformance-files.ts";
+import { apart, type Asked, isObject, isSoon, judged, lateAfter, type NamedProbe, uncounted } from "./bridge-conformance-files.ts";
 import { withinTurns } from "./bridge-conformance-time.ts";
 
 const outageTime = Duration.seconds(1);
@@ -20,8 +20,6 @@ const closed = (asked: Asked) =>
     return late;
   });
 
-const withoutConfirmations = "the service counts no confirmation, so the check cannot see an early one";
-
 const confirmsLater = (asked: Asked) =>
   Effect.gen(function* () {
     const { engine, stage, sample, longest } = asked;
@@ -37,7 +35,7 @@ const confirmsLater = (asked: Asked) =>
     if (connected.value !== undefined) return judged([`${when}: connect ended with ${JSON.stringify(connected.value)}`]);
     if (early > 0) return judged([`${when}: the bridge confirmed ${early} times before connect had returned, and only 0 is right`]);
     if (Option.isNone(yield* withinTurns(Fiber.join(sending), longest))) return judged([`${when}: the bridge did not take it, ${lateAfter(longest)}`]);
-    return judged([], stage.count("confirmations") === before ? [withoutConfirmations] : []);
+    return stage.count("confirmations") === before ? uncounted(asked, "confirmations", "confirmation of a message") : judged([]);
   }).pipe(Effect.scoped);
 
 const reportsAnOutage = (asked: Asked) =>

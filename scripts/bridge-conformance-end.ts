@@ -4,7 +4,7 @@ import { ChatError } from "../packages/bridge-sdk/index.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { KeyUnread, WriterRetired } from "../packages/bridge-sdk/session-store.ts";
 import { calls, stopped, withPatience } from "./bridge-conformance-calls.ts";
-import { apart, type Asked, besideAFile, fetched, held, isDownloading, isObject, isSoon, judged, known, lateAfter, type NamedProbe, outgoing, said, shared, streamOf, withoutStalls, wrongCount, wrongOutcome, wrongReason } from "./bridge-conformance-files.ts";
+import { apart, type Asked, besideAFile, fetched, held, isDownloading, isObject, isSoon, judged, known, lateAfter, type NamedProbe, outgoing, said, shared, stalled, streamOf, uncounted, wrongCount, wrongOutcome, wrongReason } from "./bridge-conformance-files.ts";
 import { turnsOf, withinTurns } from "./bridge-conformance-time.ts";
 
 const text = "An invented text at the end";
@@ -78,7 +78,7 @@ const endsADownload = (asked: Asked) =>
     if (problems.length > 0) return judged(problems);
     const before = stage.count("open downloads");
     const reading = yield* apart(fetched(asked));
-    if (!(yield* isDownloading(asked, before))) return judged([], [withoutStalls]);
+    if (!(yield* isDownloading(asked, before))) return uncounted(asked, "open downloads", stalled);
     const late = yield* endsQuietly(asked, when);
     const open = stage.open();
     const isOver = reading.pollUnsafe() !== undefined;
