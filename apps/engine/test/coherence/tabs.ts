@@ -128,7 +128,7 @@ const leased = async (name: string, reader: Reader, tab: Opened, fault: Fault, v
   const report = await use({
     account,
     bound,
-    bind: (leases) => Effect.flatMap(leases.leaseOf(account).acquire(tab.origin), (executor) => executor.read(request)),
+    bind: (leases) => Effect.flatMap(leases.leaseOf(account).acquire(tab.origin, { unpaused: Effect.void }), (executor) => executor.read(request)),
     run: (body) =>
       Effect.runPromise(
         Effect.scoped(
