@@ -76,8 +76,14 @@ test.each([
   ["small letters", "gepjetrdkvheuxlxqsorerbw"],
   ["letters and a digit", "aQzVbKwXrTnLpGhJdMs7YcFe"],
   ["Base64 for addresses", "mVmUIGoC_TskobwWmLaSTQ"],
+  ["Base64 for addresses in two short parts", "Pz03tuagrOnlq_dSwgOCFMDF"],
 ])("a random name has a mark from 20 characters on: %s", async (_, name) => {
   expect(await stored(JSON.stringify([{ [name]: 1 }]))).toBe('[{"[value:s:1]":1}]');
+});
+
+test("the mark of a random value in parts covers each part, and the readable words before it stay", async () => {
+  const random = "Pz03tuagrOnlq_dSwgOCFMDF";
+  expect(await stored(JSON.stringify({ random, order: `order-items-US-1234-${random}` }))).toBe('{"random":"[value:s:1]","order":"order-items-US-1234-[value:s:1]"}');
 });
 
 test.each(["allowObjectTypes", "decodeUnknownSync", "getAuthenticationTokenProvider", "Object_getPrototypeOf", "customer_shipping_address_line"])("a name of a program stays: %s", async (name) => {

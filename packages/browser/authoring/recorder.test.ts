@@ -589,6 +589,7 @@ describe("a credential in a recording", () => {
 
   const said = JSON.stringify({ token: mixed });
   const framed = { loader: "form", frame: "child", type: "Document", method: "POST", sent: "omitted" } as const;
+  const upload = { ...framed, id: "form", headers: { "Content-Type": "multipart/form-data; boundary=x" } } as const;
   const neverThere = Effect.fail(new Refused({ method: "Network.getRequestPostData", detail: "No resource with given id was found" }));
   const packed = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from(`\r\n${said}\r\n`)]).toString("base64");
   test.each([
@@ -647,8 +648,21 @@ describe("a credential in a recording", () => {
   });
 
   const message = (opcode: number, payloadData: string) => ({ method: "Network.webSocketFrameSent", params: { requestId: "socket", response: { opcode, payloadData } }, sessionId: tab.session });
+  const replaced = (of: Parameters<typeof exchange>[0]) => exchange({ ...of, until: "failed" }).filter(({ method }) => method !== "Network.responseReceived");
+  const next = { id: "form", loader: "form", frame: "child", type: "Document" } as const;
+  const sentOn = (status: number) => ({ redirects: { status, headers: {} } });
   test.each([
-    ["a form whose answer is no document", {}, exchange({ id: "form", ...framed, until: "failed" }), 0],
+    ["a form with a file whose answer is no document", {}, exchange({ ...upload, until: "failed" }), 0],
+    ["a form with a file that another navigation replaces before its answer", {}, replaced(upload), 1],
+    ["a form with a file that a 303 sends on", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 0],
+    ["a form with a file that a 302 sends on", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(302) })], 0],
+    ["a form with a file that a 303 sends on to a request that is replaced", {}, [...exchange({ ...upload, until: "sent" }), ...replaced({ ...next, ...sentOn(303) })], 1],
+    ["a form with a file that a 307 sends on to a request that is replaced", {}, [...exchange({ ...upload, until: "sent" }), ...replaced({ ...upload, ...sentOn(307) })], 2],
+    ["a form with a file that a 307 sends on and that has no answer yet", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...upload, ...sentOn(307), until: "sent" })], 2],
+    ["a form with a file beside another one that a 303 sends on", {}, [...exchange({ ...upload, id: "other", loader: "other", until: "sent" }), ...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 1],
+    ["a large form without a file that a 303 sends on", {}, [...exchange({ id: "form", ...framed, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 1],
+    ["a large form without a file whose answer is no document", {}, exchange({ id: "form", ...framed, until: "failed" }), 1],
+    ["a request of a script with a file that a 303 sends on", {}, [...exchange({ ...upload, loader: tab.loader, until: "sent" }), ...exchange({ ...next, loader: tab.loader, ...sentOn(303) })], 1],
     ["a form that still has no answer", {}, exchange({ id: "form", ...framed, until: "sent" }), 1],
     ["another request that failed", {}, exchange({ id: "post", method: "POST", sent: "omitted", until: "failed" }), 1],
     ["a message in bytes whose content Chrome leaves out", {}, [message(2, "")], 1],
@@ -667,6 +681,24 @@ describe("a credential in a recording", () => {
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
     expect([receipt.unheard, receipt.closed]).toEqual([unheard, unheard === 0 ? "ended" : "lost"]);
+  });
+
+  test.each([
+    ["a script", { id: "post", loader: "far", method: "POST", sent: "omitted" }],
+    ["a form with a file whose answer is no document", { ...upload, until: "failed" }],
+  ] as const)("the end waits for no body of a frame whose process is gone, and the body counts as missed: %s", async (_, of) => {
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set("Network.getRequestPostData f", Effect.never);
+        const recording = yield* Effect.forkChild(
+          recordedOn(feed, {}, () => feed.publish([worker("f", "iframe"), ...exchange({ ...of, session: "f", frame: "target of f" }), { method: "Target.detachedFromTarget", params: { sessionId: "f" }, sessionId: tab.session }])),
+        );
+        yield* Effect.replicateEffect(TestClock.adjust("1 second"), 4, { discard: true });
+        return recording.pollUnsafe();
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(taken).toMatchObject({ _tag: "Success", value: { receipt: { unheard: 2 } } });
   });
 
   const line = "name,city,number\n";

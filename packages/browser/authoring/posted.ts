@@ -19,13 +19,18 @@ const Unsaid = Schema.decodeUnknownOption(
     requestId: Schema.String,
     loaderId: Schema.optionalKey(Schema.String),
     frameId: Schema.optionalKey(Schema.String),
-    request: Schema.Struct({ url: Schema.String, hasPostData: Schema.Literal(true), postData: Schema.optionalKey(Schema.String) }),
+    request: Schema.Struct({ url: Schema.String, hasPostData: Schema.Literal(true), postData: Schema.optionalKey(Schema.String), headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
   }),
 );
 const Emptied = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, headers: Schema.Record(Schema.String, Schema.String) }));
-const Failed = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
+const Named = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
+const Redirected = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, redirectResponse: Schema.Struct({}), request: Schema.Struct({ hasPostData: Schema.optionalKey(Schema.Literal(false)) }) }));
 const Unshown = Schema.decodeUnknownOption(Schema.Struct({ response: Schema.Struct({ opcode: Schema.Literal(2), payloadData: Schema.Literal("") }) }));
 const Answer = Schema.decodeUnknownEffect(Schema.Struct({ postData: Schema.String, base64Encoded: Schema.optionalKey(Schema.Boolean) }));
+
+const isUpload = (headers: Readonly<Record<string, string>> = {}) => Object.entries(headers).some(([name, value]) => /^content-type$/iu.test(name) && /^multipart\/form-data\b/iu.test(value));
+
+const isAbsent = ({ _tag }: { readonly _tag: string }) => _tag === "Refused" || _tag === "NoAnswer";
 
 const untilCommitted = Schedule.spaced(Duration.millis(50));
 
@@ -42,32 +47,34 @@ const learnable = (body: string) => {
 };
 
 export const makePosted = ({ ask, sessionOf, learn, document }: PostedOptions): Posted => {
-  const missing = new Set<{ readonly request?: string; readonly document: string }>();
-  const [empty, failed] = [new Set<string>(), new Set<string>()];
+  const missing = new Set<{ readonly request?: string; readonly document: string; isForgivable?: boolean }>();
+  const [empty, answered, failed, redirected] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
 
   const reads = (event: Event): Effect.Effect<void> | undefined => {
     const sent = Option.getOrUndefined(Unsaid(event.params));
     if (sent === undefined || sent.request.postData !== undefined || !/^https?:/iu.test(sent.request.url)) return undefined;
     const { requestId: request, loaderId, frameId } = sent;
-    const body = { request, document: document() };
+    const body = { request, document: document(), isForgivable: false };
     missing.add(body);
     let isLast = loaderId !== request;
     const asked = Effect.suspend(() => {
-      isLast ||= empty.has(request) || failed.has(request);
-      return Effect.catchTag(ask(request, event.sessionId), "Refused", (refused) => {
+      isLast ||= empty.has(request) || failed.has(request) || redirected.has(request);
+      return Effect.catchIf(ask(request, event.sessionId), isAbsent, (refused) => {
         const own = frameId === undefined ? undefined : sessionOf(frameId);
         return own === undefined || own === event.sessionId ? Effect.fail(refused) : ask(request, own);
       });
     });
     return asked.pipe(
-      Effect.retry({ schedule: untilCommitted, while: ({ _tag }) => _tag === "Refused" && !isLast }),
+      Effect.retry({ schedule: untilCommitted, while: (failure) => isAbsent(failure) && !isLast }),
       Effect.flatMap(Answer),
       Effect.flatMap(({ postData, base64Encoded = false }) => learn(learnable(base64Encoded ? Buffer.from(postData, "base64").toString() : postData))),
-      Effect.catchTag("Refused", (refused) => (loaderId === request && failed.has(request) ? Effect.void : Effect.fail(refused))),
       Effect.andThen(Effect.sync(() => void missing.delete(body))),
+      Effect.catchTag("Refused", () => Effect.sync(() => void (body.isForgivable = loaderId === request && isUpload(sent.request.headers)))),
       Effect.ignore,
     );
   };
+
+  const isForgiven = (request: string) => (failed.has(request) ? answered : redirected).has(request);
 
   return {
     see: (event) => {
@@ -77,18 +84,23 @@ export const makePosted = ({ ask, sessionOf, learn, document }: PostedOptions): 
           if (onWire !== undefined && Object.entries(onWire.headers).some(([name, value]) => /^content-length$/iu.test(name) && value.trim() === "0")) empty.add(onWire.requestId);
           return undefined;
         }
+        case "Network.responseReceived":
+          Option.map(Named(event.params), ({ requestId }) => answered.add(requestId));
+          return undefined;
         case "Network.loadingFailed":
-          Option.map(Failed(event.params), ({ requestId }) => failed.add(requestId));
+          Option.map(Named(event.params), ({ requestId }) => failed.add(requestId));
           return undefined;
         case "Network.webSocketFrameSent":
           if (Option.isSome(Unshown(event.params))) missing.add({ document: document() });
           return undefined;
         case "Network.requestWillBeSent":
+          Option.map(Redirected(event.params), ({ requestId }) => redirected.add(requestId));
           return reads(event);
         default:
           return undefined;
       }
     },
-    missing: () => [...missing].filter((body) => [body.document, body.request].includes(document()) && (body.request === undefined || !empty.has(body.request))).length,
+    missing: () =>
+      [...missing].filter(({ request, document: of, isForgivable = false }) => [of, request].includes(document()) && (request === undefined || !(empty.has(request) || (isForgivable && isForgiven(request))))).length,
   };
 };
