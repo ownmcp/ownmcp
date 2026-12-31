@@ -1,0 +1,197 @@
+import { mirrorScope } from "@ownmcp.dev/core/mirror-pages";
+import { DateTime, Effect, Schema } from "effect";
+import type { SqlClient } from "effect/sql";
+
+export type Time = DateTime.Utc | null;
+
+export type AliasKind = "message" | "person" | "thread";
+
+export interface SavedAlias {
+  readonly kind: AliasKind;
+  readonly id: string;
+  readonly group: string;
+}
+
+export interface Marker {
+  readonly kind: string;
+  readonly id: string;
+  readonly removedAt: Time;
+  readonly isUnsure: boolean;
+  readonly through: Time;
+}
+
+export interface Trace {
+  readonly what: "deleted" | "missed" | "reaction";
+  readonly id: string;
+  readonly thread: string;
+  readonly author: string;
+  readonly editedAt: Time;
+  readonly filesAt: Time;
+}
+
+export interface SavedEntity {
+  readonly kind: string;
+  readonly id: string;
+  readonly number: number;
+  readonly body: string | null;
+}
+
+export type Recorded = "committed" | "left";
+
+export type Note =
+  | { readonly _tag: "AliasSaved"; readonly alias: SavedAlias }
+  | { readonly _tag: "MarkerSaved"; readonly marker: Marker }
+  | { readonly _tag: "TraceSaved" | "TraceTaken"; readonly trace: Trace }
+  | { readonly _tag: "OccurrenceLeft" | "OccurrenceCommitted"; readonly occurrence: string };
+
+export interface EndedClaim {
+  readonly threads: ReadonlyArray<string> | null;
+  readonly at: Time;
+}
+
+export interface Named {
+  readonly messages?: ReadonlyArray<string>;
+  readonly threads?: ReadonlyArray<string>;
+  readonly people?: ReadonlyArray<string>;
+  readonly rows?: ReadonlyArray<{ readonly kind: string; readonly id: string }>;
+}
+
+export interface Around {
+  readonly entities: ReadonlyArray<SavedEntity>;
+  readonly markers: ReadonlyArray<Marker>;
+  readonly traces: ReadonlyArray<Trace>;
+  readonly aliases: ReadonlyArray<SavedAlias>;
+}
+
+type MarkerRow = Omit<Marker, "removedAt" | "isUnsure" | "through"> & { readonly removedAt: number | null; readonly unsure: number; readonly through: number | null };
+
+type TraceRow = Omit<Trace, "editedAt" | "filesAt"> & { readonly editedAt: number | null; readonly filesAt: number | null };
+
+export const messageEntity = (id: string, thread: string) => JSON.stringify([id, thread]);
+
+export const messageScope = (thread: string) => mirrorScope("message", { thread });
+
+const decodePlace = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])));
+
+const placeOf = (entity: string) => {
+  const [id, thread] = decodePlace(entity);
+  return { id, thread };
+};
+
+const entitiesNamed = (id: string) => {
+  const start = `[${JSON.stringify(id)}`;
+  return [`${start},`, `${start}-`];
+};
+
+const timeOf = (millis: number | null): Time => (millis === null ? null : DateTime.makeUnsafe(millis));
+
+const millisOf = (time: Time) => (time === null ? null : DateTime.toEpochMillis(time));
+
+const markerOf = ({ removedAt, unsure, through, ...name }: MarkerRow): Marker => ({ ...name, removedAt: timeOf(removedAt), isUnsure: unsure === 1, through: timeOf(through) });
+
+const traceOf = ({ editedAt, filesAt, ...name }: TraceRow): Trace => ({ ...name, editedAt: timeOf(editedAt), filesAt: timeOf(filesAt) });
+
+const unique = (ids: Iterable<string>) => [...new Set(ids)];
+
+const withGroups = (ids: Iterable<string>, aliases: ReadonlyArray<SavedAlias>) => unique([...ids, ...aliases.map(({ id }) => id)]);
+
+const traceKinds = "('deleted', 'missed', 'reaction')";
+
+export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
+  const each = (values: ReadonlyArray<unknown>) => sql`json_each(${JSON.stringify(values)})`;
+
+  const listed = (values: ReadonlyArray<string>) => sql`(SELECT value FROM ${each(values)})`;
+
+  const groupsOf = (kind: AliasKind, ids: Iterable<string>) =>
+    Effect.map(
+      sql<SavedAlias>`SELECT a.kind, a.id, a.saved AS "group" FROM ${each(unique(ids))} n CROSS JOIN intake_alias o ON o.kind = ${kind} AND o.id = n.value CROSS JOIN intake_alias a ON a.kind = o.kind AND a.saved = o.saved`,
+      (rows) => [...new Map(rows.map((alias) => [alias.id, alias])).values()],
+    );
+
+  const saved = sql.literal("e.kind, e.id, coalesce(e.source_revision, 0) AS number, CASE WHEN e.removed_at IS NULL THEN e.body END AS body");
+
+  const author = sql.literal("e.attribution ->> '$.author.id'");
+
+  const messagesNamed = (ids: ReadonlyArray<string>) =>
+    sql<SavedEntity & { readonly author: string | null }>`SELECT ${saved}, ${author} AS author FROM ${each(ids.map(entitiesNamed))} n CROSS JOIN entity e ON e.kind = 'message' AND e.id >= n.value ->> 0 AND e.id < n.value ->> 1`;
+
+  const tracesOf = (ids: ReadonlyArray<string>) =>
+    Effect.map(
+      sql<TraceRow>`SELECT t.what, t.id, t.thread, t.author, t.edited_at AS editedAt, t.files_at AS filesAt FROM ${each(ids)} n CROSS JOIN intake_trace t ON t.what IN ${sql.literal(traceKinds)} AND t.id = n.value`,
+      (rows) => rows.map(traceOf),
+    );
+
+  const around = ({ messages = [], threads = [], people = [], rows: named = [] }: Named) =>
+    Effect.gen(function* () {
+      const sameMessages = yield* groupsOf("message", messages);
+      const ids = withGroups(messages, sameMessages);
+      const rows = yield* messagesNamed(ids);
+      const traces = yield* tracesOf(ids);
+      const chats = [...threads, ...rows.map(({ id }) => placeOf(id).thread), ...traces.map(({ thread }) => thread)].filter((id) => id !== "");
+      const authors = [...people, ...rows.map((row) => row.author ?? ""), ...traces.map((trace) => trace.author)].filter((id) => id !== "");
+      const sameThreads = yield* groupsOf("thread", chats);
+      const samePeople = yield* groupsOf("person", authors);
+      const things = [...withGroups(chats, sameThreads).map((id) => ["thread", id]), ...withGroups(authors, samePeople).map((id) => ["person", id]), ...named.map(({ kind, id }) => [kind, id])];
+      const others = yield* sql<SavedEntity>`SELECT DISTINCT ${saved} FROM ${each(things)} n CROSS JOIN entity e ON e.kind = n.value ->> 0 AND e.id = n.value ->> 1`;
+      const markers = yield* sql<MarkerRow>`SELECT DISTINCT m.kind, m.id, m.removed_at AS removedAt, m.unsure, m.through FROM ${each(things)} n CROSS JOIN intake_marker m ON m.kind = n.value ->> 0 AND m.id = n.value ->> 1`;
+      return { entities: [...rows.map(({ author: _, ...row }) => row), ...others], markers: markers.map(markerOf), traces, aliases: [...sameMessages, ...sameThreads, ...samePeople] } satisfies Around;
+    });
+
+  const inScopes = (threads: ReadonlyArray<string>) => sql`${each(threads.map(messageScope))} n CROSS JOIN entity e ON e.scope = n.value AND e.kind = 'message' AND e.class = 'log' AND e.removed_at IS NULL`;
+
+  const messagesIn = ({ thread, since = null, until, limit }: { readonly thread: string; readonly since?: Time; readonly until: DateTime.Utc; readonly limit: number }) =>
+    Effect.gen(function* () {
+      const threads = withGroups([thread], yield* groupsOf("thread", [thread]));
+      const time = sql.literal("e.body ->> '$.timestamp'");
+      return yield* sql<SavedEntity>`SELECT ${saved} FROM ${inScopes(threads)} WHERE ${time} >= ${since === null ? "" : DateTime.formatIso(since)} AND ${time} <= ${DateTime.formatIso(until)} LIMIT ${limit}`;
+    });
+
+  const recorded = (source: string, occurrences: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const left = yield* sql<{ readonly occurrence: string }>`SELECT l.occurrence FROM ${each(occurrences)} n CROSS JOIN intake_left l ON l.occurrence = n.value`;
+      const committed = yield* sql<{ readonly occurrence: string }>`SELECT o.occurrence FROM ${each(occurrences)} n CROSS JOIN change_occurrence o ON o.source = ${source} AND o.occurrence = n.value`;
+      return new Map<string, Recorded>([...left.map(({ occurrence }): [string, Recorded] => [occurrence, "left"]), ...committed.map(({ occurrence }): [string, Recorded] => [occurrence, "committed"])]);
+    });
+
+  const bounds = Effect.map(sql<MarkerRow>`SELECT kind, id, removed_at AS removedAt, unsure, through FROM intake_marker WHERE kind = 'thread' AND through IS NOT NULL`, (rows) => rows.map(markerOf));
+
+  const noted = (note: Note) => {
+    switch (note._tag) {
+      case "AliasSaved": {
+        const { kind, id, group } = note.alias;
+        return sql`INSERT INTO intake_alias (kind, id, saved) VALUES (${kind}, ${id}, ${group}) ON CONFLICT (kind, id) DO UPDATE SET saved = excluded.saved`;
+      }
+      case "MarkerSaved": {
+        const { kind, id, removedAt, isUnsure, through } = note.marker;
+        return sql`INSERT INTO intake_marker (kind, id, removed_at, unsure, through) VALUES (${kind}, ${id}, ${millisOf(removedAt)}, ${isUnsure ? 1 : 0}, ${millisOf(through)})
+          ON CONFLICT (kind, id) DO UPDATE SET removed_at = excluded.removed_at, unsure = excluded.unsure, through = max(coalesce(through, excluded.through), coalesce(excluded.through, through))`;
+      }
+      case "TraceSaved": {
+        const { what, id, thread, author: by, editedAt, filesAt } = note.trace;
+        return sql`INSERT INTO intake_trace (what, id, thread, author, edited_at, files_at) VALUES (${what}, ${id}, ${thread}, ${by}, ${millisOf(editedAt)}, ${millisOf(filesAt)})
+          ON CONFLICT (what, id, thread, author) DO UPDATE SET edited_at = excluded.edited_at, files_at = excluded.files_at`;
+      }
+      case "TraceTaken": {
+        const { what, id, thread, author: by } = note.trace;
+        return sql`DELETE FROM intake_trace WHERE what = ${what} AND id = ${id} AND thread = ${thread} AND author = ${by}`;
+      }
+      case "OccurrenceLeft":
+        return sql`INSERT INTO intake_left (occurrence) VALUES (${note.occurrence}) ON CONFLICT DO NOTHING`;
+      case "OccurrenceCommitted":
+        return sql`DELETE FROM intake_left WHERE occurrence = ${note.occurrence}`;
+    }
+  };
+
+  const keep = (notes: ReadonlyArray<Note>) => Effect.forEach(notes, noted, { discard: true });
+
+  const end = ({ threads, at }: EndedClaim) => {
+    const inThreads = threads === null ? sql`` : sql`AND scope IN ${listed(threads.map(messageScope))}`;
+    const millis = millisOf(at);
+    const around = millis === null ? sql`` : sql`AND start <= ${millis} AND end > ${millis}`;
+    return Effect.asVoid(sql`DELETE FROM coverage WHERE kind = 'searchable' AND entity = 'message' ${inThreads} ${around}`);
+  };
+
+  return { around, messagesIn, bounds, recorded, keep, end };
+};
+
+export type IntakeStore = ReturnType<typeof makeIntakeStore>;
