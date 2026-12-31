@@ -304,7 +304,7 @@ test.describe("a settings folder that does not answer", () => {
     const silent = (waits: "connect" | "undo") => [{ client: "codex-cli", registration: { state: "not_answering", waits, destination: `${folder}/config.toml` } }] as const;
     await openAssistants(page, { path: "/assistant/codex-cli", profiles: [assistant("codex-cli", { disconnected: true })], setup: silent("undo") });
     const line = page.locator("[data-part=silent]");
-    await expect(line).toHaveText(`The folder of Codex's settings does not answer.OwnMCP removes its entry there when ${folder} answers again.`);
+    await expect(line).toHaveText(`The folder of Codex's settings does not answerOwnMCP removes its entry there when ${folder} answers again.`);
     expect(await line.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
     await change(page, { setup: silent("connect") });
     await expect(line).toContainText(`OwnMCP checks the connection when ${folder} answers again.`);

@@ -433,6 +433,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       return decoded?.entry !== undefined && isOutdated(entry) ? { state: "other_installation" as const, profile: chosen, step: argumentsStep(client, yield* intended(client, chosen)) } : { state: "changed" as const };
     }).pipe(
       Effect.timeoutOption(registrationWithin),
+      (read) => Effect.andThen(settings.reach.ready, read),
       Effect.map(Option.getOrElse(() => unknownRegistration)),
       Effect.orElseSucceed(() => unknownRegistration),
     );

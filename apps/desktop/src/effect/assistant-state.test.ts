@@ -61,7 +61,7 @@ describe("what the list says about an assistant", () => {
     const codex: ListedProfile = { id: "codex-cli", programs: ["codex-cli"], desktopControl: true };
     const silent = silentOf(codex, [{ client: "codex-cli", registration: { state: "not_answering", waits, destination } }]);
     const lines = silent === null ? null : silentLines(codex, silent);
-    expect({ reason: lines?.reason, next: lines?.next.join("") }).toEqual({ reason: "The folder of Codex's settings does not answer.", next });
+    expect({ reason: lines?.reason, next: lines?.next.join("") }).toEqual({ reason: "The folder of Codex's settings does not answer", next });
   });
 
   test("a program that only a newer version of OwnMCP knows does not stand in for a known one", () => {

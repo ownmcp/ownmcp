@@ -1,37 +1,32 @@
 import fs from "node:fs";
-import path from "node:path";
 import { Schema } from "effect";
+import { ready } from "./reach-mode.ts";
 
-const Paths = Schema.fromJsonString(Schema.Array(Schema.String));
+const decodePath = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
 
 const touch = (file: string) =>
   fs.promises
     .open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0))
     .then((handle) => handle.close())
-    .catch(() => fs.promises.stat(path.dirname(file)))
+    .catch(() => fs.promises.stat(file))
     .catch(() => undefined);
 
+const say = (line: string) => fs.writeSync(1, `${line}\n`);
+
 const answer = async (line: string) => {
-  const paths = Schema.decodeUnknownSync(Paths)(line);
-  await Promise.all(
-    paths.map(async (file, index) => {
-      await touch(file);
-      fs.writeSync(1, `${index}\n`);
-    }),
-  );
-  process.exit(0);
+  const space = line.indexOf(" ");
+  await touch(decodePath(line.slice(space + 1)));
+  say(line.slice(0, space));
 };
 
 export const runReachHelper = () => {
   let held = "";
-  let isAsked = false;
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (piece) => {
-    held += piece;
-    const end = held.indexOf("\n");
-    if (isAsked || end < 0) return;
-    isAsked = true;
-    void answer(held.slice(0, end));
+    const lines = `${held}${piece}`.split("\n");
+    held = lines.pop() ?? "";
+    for (const line of lines) void answer(line);
   });
   process.stdin.once("end", () => process.exit(0));
+  say(ready);
 };

@@ -81,7 +81,7 @@ describe("a settings folder that does not answer", () => {
     }
     const drive = driveAt(where.root);
     const folders = clients.map((client) => path.dirname(destinationIn(where, client)));
-    const areAsked = () => folders.every((folder) => drive.asked.flat().some((file) => path.dirname(file) === folder));
+    const areAsked = () => folders.every((folder) => drive.asked.includes(folder));
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -124,6 +124,21 @@ describe("a settings folder that does not answer", () => {
       { reached: (point) => (point === "undo:intent" ? Effect.sleep(80) : Effect.void) },
     );
     expect(seen).toEqual({ refused: "ConfigUnreadable", connect: "applied", state: "valid", entry: true });
+  });
+
+  test("two undos that wait for different profiles both count once the folder answers", async () => {
+    const { file, drive, life } = onDrive();
+    const seen = await life((configurator) =>
+      Effect.gen(function* () {
+        yield* configurator.connect(request);
+        yield* drive.stop;
+        yield* answerOf(configurator.undo({ client: codex, onlyOn: ["codex-cli"] }));
+        yield* answerOf(configurator.undo({ client: codex, onlyOn: ["work"] }));
+        yield* drive.answer;
+        return { state: yield* settled(configurator), entry: entryIn(file) };
+      }),
+    );
+    expect(seen).toEqual({ state: "absent", entry: false });
   });
 
   test("an undo while a connect waits takes the entry of that connect out", async () => {

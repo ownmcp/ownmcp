@@ -56,7 +56,7 @@ export const silentOf = (profile: ListedProfile, setup: ReadonlyArray<Registered
 };
 
 export const silentLines = (profile: ListedProfile, { waits, folder }: Silent) => ({
-  reason: `The folder of ${nameOf(profile)}'s settings does not answer.`,
+  reason: `The folder of ${nameOf(profile)}'s settings does not answer`,
   next: waits === "undo" ? [`OwnMCP removes its entry there when `, folder, ` answers again.`] : [`OwnMCP checks the connection when `, folder, ` answers again.`],
 } as const);
 
