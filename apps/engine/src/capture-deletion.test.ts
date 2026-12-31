@@ -90,6 +90,22 @@ describe("the recordings of an account", () => {
     });
   });
 
+  test("keep their account listed as disconnected while its other data is held", async () => {
+    const root = scratch("capture-shown");
+    const { state, service } = lockable(root);
+    const engine = await started(root, { fixture: { credentials: service } });
+    const account = await connect(root, engine, "alice");
+    await engine.record(ownedBy(account));
+    await engine.disconnect(account);
+    state.locked = true;
+    const answer = await engine.erase(account, [mirrorClass, browserClass]);
+    const listed = await engine.run(engine.source.known);
+    expect({ answer, listed: listed.map((row) => row.state) }).toEqual({
+      answer: { _tag: "Done", state: "disconnected", classes: [{ name: "mirror", result: "held", cause: "locked" }, { name: "browser", result: "erased" }, { name: "capture", result: "retained" }] },
+      listed: ["disconnected"],
+    });
+  });
+
   test("keep an account whose other data an earlier version was deleting, and their deletion ends it in the same run, while an account without recordings ends by itself", async () => {
     const root = scratch("capture-earlier-version");
     const first = await started(root);

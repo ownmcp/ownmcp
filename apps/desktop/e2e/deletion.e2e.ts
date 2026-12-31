@@ -427,6 +427,21 @@ test.describe("one click", () => {
     await expect(use).toContainText("Your keyring is locked");
   });
 
+  test("shows the account as deleting on the list until its data is gone, and offers no connection there", async ({ page }) => {
+    const { confirm } = await ask(page, "active");
+    await erases(page);
+    await set(page, { holding: ["account delete-data"] });
+    await confirm.click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await page.locator("header").getByRole("link", { name: "Accounts" }).click();
+    const rows = page.locator("[data-location='/accounts']").getByRole("listitem");
+    await expect(rows.getByRole("link")).toHaveText(["LinkedInalex-morganThis deviceDeleting", "LinkedInsam-leeThis devicePaused"]);
+    await expect(rows.first().getByRole("button")).toHaveCount(0);
+    await release(page);
+    await reread(page);
+    await expect(rows.getByRole("link")).toHaveText(["LinkedInsam-leeThis devicePaused"]);
+  });
+
   test("says after 10 seconds that the browser does not answer, and goes on", async ({ page }) => {
     await page.clock.install();
     const { confirm, use, gone } = await ask(page, "active");
@@ -705,6 +720,27 @@ test.describe("a deletion that fails after the removal", () => {
       await confirm.click();
       await expect(gone).toBeVisible();
       expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request, request] });
+    });
+  }
+
+  for (const [name, refused, help] of [
+    ["a full disk", { _tag: "StorageFull", store: "accounts", limit: "volume" }, "Some of its data is still on this device. Your device has no room to save this, so make space first. Then try again."],
+    ["a missing answer", { _tag: "OutcomeUnknown" }, "OwnMCP did not get an answer. Some of its data may already be deleted. This page shows its real state within a minute."],
+  ] as const) {
+    test(`because of ${name} while the engine keeps it open shows the account as deleting, and a new try deletes without asking`, async ({ page }) => {
+      const { confirm, badge, use, again, more, dialog } = await ask(page, "active");
+      await set(page, { deletion: { refused } });
+      await confirm.click();
+      await expect(again).toBeVisible();
+      await enroll(page, [alex("deleting"), sam("paused")]);
+      await reread(page);
+      await expect(badge).toHaveText("Deleting");
+      await expect(use).toHaveText(`Deleting its data did not finish${help}Try again`);
+      await expect(more).toHaveCount(0);
+      await erases(page);
+      await again.click();
+      await expect.poll(() => sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request, request] });
+      await expect(dialog).toHaveCount(0);
     });
   }
 
