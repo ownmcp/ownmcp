@@ -365,16 +365,12 @@ impl<S: Stop, A: Apply, T: Trust> Updating<S, A, T> {
         };
         let applied = self.updates.apply(Cause::Idle).await;
         eprintln!("update while idle {applied:?}");
-        let again = self.change(|keeper, now| {
-            if applied == Applied::Deferred {
-                keeper.unreached = Some(now);
-                return false;
-            }
-            keeper.applied(version, applied)
+        self.change(|keeper, now| match applied {
+            Applied::Deferred => keeper.unreached = Some(now),
+            Applied::NoCandidate => keeper.row = Row::Failed { version, at: At::Download },
+            Applied::Damaged => keeper.row = Row::Failed { version, at: At::Integrity },
+            _ => _ = keeper.applied(version, applied),
         });
-        if again {
-            self.check().await;
-        }
     }
 
     pub async fn retry(&self) {
@@ -584,6 +580,74 @@ mod tests {
             idle.store(true, Ordering::SeqCst);
             app.updating.install_when_idle().await;
             assert_eq!(taken(&app.rows), [r#"{"kind":"notInstalled","version":"0.1.1"}"#]);
+        });
+    }
+
+    #[test]
+    fn a_package_that_disappears_each_time_is_downloaded_once_a_day() {
+        tauri::async_runtime::block_on(async {
+            let idle = Arc::new(AtomicBool::new(true));
+            let app = app(Host::Nsis, Engine::idling(idle), Native::default()).await;
+            let mut downloads = Vec::new();
+            for hours in [0, 0, 0, 23, 1, 0] {
+                app.rig.hours.fetch_add(hours, Ordering::SeqCst);
+                app.updating.look().await;
+                downloads.push(taken(&app.rows).iter().filter(|row| row.contains("downloading")).count());
+                let _ = std::fs::remove_file(app.rig.dir.join("candidate.bin"));
+                app.updating.install_when_idle().await;
+            }
+            assert_eq!(downloads, [1, 0, 0, 0, 1, 0]);
+        });
+    }
+
+    #[test]
+    fn a_package_that_is_gone_or_damaged_while_idle_is_named_and_a_click_downloads_it_again() {
+        tauri::async_runtime::block_on(async {
+            let mut seen = Vec::new();
+            for damaged in [false, true] {
+                let idle = Arc::new(AtomicBool::new(true));
+                let app = app(Host::Nsis, Engine::idling(idle), Native::default()).await;
+                app.updating.look().await;
+                let package = app.rig.dir.join("candidate.bin");
+                if damaged {
+                    std::fs::write(&package, "other").unwrap();
+                } else {
+                    std::fs::remove_file(&package).unwrap();
+                }
+                taken(&app.rows);
+                app.updating.install_when_idle().await;
+                app.updating.retry().await;
+                let mut rows = taken(&app.rows);
+                rows.dedup();
+                seen.push(rows);
+            }
+            assert_eq!(
+                seen,
+                ["download", "integrity"].map(|at| vec![
+                    format!(r#"{{"at":"{at}","kind":"failed","version":"0.1.1"}}"#),
+                    r#"{"kind":"downloading","version":"0.1.1"}"#.to_owned(),
+                    r#"{"kind":"ready","unreached":false,"version":"0.1.1"}"#.to_owned(),
+                ])
+            );
+        });
+    }
+
+    #[test]
+    fn a_click_on_a_package_that_is_gone_downloads_it_again_for_the_next_click() {
+        tauri::async_runtime::block_on(async {
+            let app = app(Host::Nsis, Engine::default(), Native::default()).await;
+            app.updating.look().await;
+            std::fs::remove_file(app.rig.dir.join("candidate.bin")).unwrap();
+            app.updating.install().await;
+            let ready = taken(&app.rows).last().cloned();
+            app.updating.install().await;
+            assert_eq!(
+                (ready.as_deref(), taken(&app.rows).last().map(String::as_str)),
+                (
+                    Some(r#"{"kind":"ready","unreached":false,"version":"0.1.1"}"#),
+                    Some(r#"{"kind":"installing","version":"0.1.1"}"#)
+                )
+            );
         });
     }
 
