@@ -252,10 +252,11 @@ const longestWait = 4_000;
 
 type Setup = { readonly code: number; readonly started: number; readonly ended: number };
 
-const setupRuns = async (file: string): Promise<Setup> => {
+const setupRuns = async (file: string, held?: string): Promise<Setup> => {
   const started = Date.now();
-  const ran = await run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$setup = Start-Process -FilePath '${file}' -ArgumentList '/S','/UPDATE','/R','/ARGS' -PassThru; $null = $setup.Handle; $setup.WaitForExit(); $setup.ExitCode`], { timeoutMs: 3 * minute });
-  return { code: Number.parseInt(ran.stdout, 10), started, ended: Date.now() };
+  const [holds, inherits, lets] = held === undefined ? ["", "", ""] : [`$held = [IO.File]::Open('${held}', 'Open', 'Read', 'ReadWrite,Delete,Inheritable'); `, " -NoNewWindow", " $held.Dispose();"];
+  const ran = await run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `${holds}$setup = Start-Process -FilePath '${file}' -ArgumentList '/S','/UPDATE','/R','/ARGS' -PassThru${inherits};${lets} $null = $setup.Handle; $setup.WaitForExit(); $setup.ExitCode`], { timeoutMs: 3 * minute });
+  return { code: Number.parseInt(ran.stdout.trim().split("\n").at(-1) ?? "", 10), started, ended: Date.now() };
 };
 
 const oneAtATime = (first: Setup, second: Setup) => {
@@ -283,6 +284,28 @@ const twoSetups = (target: Target, newer: Target, packaged: Digests) =>
     return verdict(
       outcomes.every(({ result }) => result === "pass"),
       outcomes.map(({ observed }) => observed).join(" | "),
+    );
+  });
+
+const overOpenApp = (target: Target, newer: Target, feed: ReturnType<typeof serve>, packaged: Digests, closes: boolean) =>
+  row(closes ? `a silent setup lets an open app end by itself and installs ${next}` : `a silent setup installs ${next} over an app that Windows does not close, and no old engine stays`, async () => {
+    await again(target);
+    feed.turn("stopped");
+    const created = await kept(target, "create");
+    const app = await start(target);
+    const worked = await reaches("The engine", async () => (await processIds(target.engine)).length > 0, minute);
+    const setup = await setupRuns(newer.setup ?? "", closes ? undefined : target.shell);
+    const opened = await reaches("The start of the new version", () => successor() !== undefined, minute);
+    const alone = await reaches("The end of the old programs", async () => {
+      const [shells, engines] = [await processIds(target.shell), await processIds(target.engine)];
+      return shells.length === 1 && shells[0] === successor()?.pid && engines.length === 1;
+    }, minute);
+    const read = await readsBack(target);
+    await kept(target, "remove");
+    const mixed = strangers(target, packaged);
+    return verdict(
+      created.exitCode === 0 && worked && setup.code === 0 && opened && alone && (!closes || app.exitCode === 0) && read.passed && mixed.length === 0,
+      `setup ${setup.code} after ${setup.ended - setup.started} ms, app ${app.exitCode}, alone ${alone}, data ${read.text}, other files ${JSON.stringify(mixed)}, ${observed()}`,
     );
   });
 
@@ -437,7 +460,10 @@ if (import.meta.main)
     await click(target, feed, true);
     await calledMeanwhile(target, feed, packaged, "once");
     await calledMeanwhile(target, feed, packaged, "in every app");
-    if (packaged !== undefined) await twoSetups(target, await read(newer), packaged);
+    if (packaged !== undefined) {
+      await twoSetups(target, await read(newer), packaged);
+      for (const closes of [true, false]) await overOpenApp(target, await read(newer), feed, packaged, closes);
+    }
     await brokenEngine(target, feed);
     await refusals(target, feed);
     await nextStarts(target, feed);
