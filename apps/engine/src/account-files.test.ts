@@ -102,6 +102,27 @@ describe("the files of an account that is deleted", () => {
   });
 });
 
+describe("the folder that the answer names as emptied", () => {
+  test.each([
+    ["is missing", undefined],
+    ["is empty", {}],
+  ])("is left out when it %s", async (_, placed) => {
+    const { root, account } = await accountsAt("files-nothing", placed === undefined ? {} : { placed });
+    const world = await disconnectedAt(root, account);
+    expect(await world.call("account delete", { account, files: "delete" })).toEqual({ account, state: "erased", classes: erasedClasses(...every, "file"), files: null, kept: false });
+  });
+
+  test("is named by account delete-data when that call ends a deletion that waited for the folder", async () => {
+    const { root, account, folder, away } = await accountsAt("files-ended", { saved: own });
+    const world = await disconnectedAt(root, account);
+    renameSync(folder, away);
+    const waits = Object(await world.call("account delete", { account, files: "delete" })).state;
+    renameSync(away, folder);
+    const ends = await world.call("account delete-data", { account, classes: every });
+    expect({ waits, ends, left: contentIn(folder) }).toEqual({ waits: "deleting", ends: { account, state: "erased", classes: deletedIn(folder) }, left: {} });
+  });
+});
+
 describe("a file that nobody decided about", () => {
   test("stays when the person puts it into the folder between the look and the last step of account delete-data", async () => {
     const { root, account, folder } = await accountsAt("files-between");

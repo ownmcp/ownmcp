@@ -1656,8 +1656,37 @@ describe("the folder of an account that is deleted with its files", () => {
     expect(observed).toMatchObject({ error: { _tag: "FilesHeld" }, kept: ["mine.txt"] });
   });
 
-  test.skipIf(process.platform === "win32")("goes after its disk came back with another device number", async () => {
+  test("is held on an older copy below when its disk goes between two files", async () => {
+    const { root } = await filled();
+    const media = realpathSync(mirrorLayout(root).media);
+    cpSync(media, `${media}-below`, { recursive: true });
+    const older = readdirSync(path.join(`${media}-below`, "a"));
+    let looks: number | undefined;
+    let shift = 0n;
+    const lstat: typeof nodeHost.lstat = (file) => {
+      if (looks !== undefined && path.dirname(file) === path.join(media, "a") && path.basename(file) !== ".parts" && ++looks === 2) {
+        renameSync(media, `${media}-away`);
+        renameSync(`${media}-below`, media);
+        shift = 1n;
+      }
+      const stats = nodeHost.lstat(file);
+      return Object.assign(stats, { dev: stats.dev + shift });
+    };
+    const observed = await using(
+      root,
+      ({ files }) =>
+        Effect.gen(function* () {
+          looks = 0;
+          return { error: yield* Effect.flip(files.erase("a")), below: readdirSync(path.join(media, "a")) };
+        }),
+      { host: { lstat } },
+    );
+    expect({ ...observed, isSwapped: shift === 1n }).toMatchObject({ error: { _tag: "FilesHeld" }, below: older, isSwapped: true });
+  });
+
+  test(`${process.platform === "win32" ? "is held" : "goes"} after its disk came back with another device number`, async () => {
     const { root, folder } = await filled();
+    const before = readdirSync(folder);
     let shift = 0n;
     const lstat: typeof nodeHost.lstat = (file) => {
       const stats = nodeHost.lstat(file);
@@ -1667,11 +1696,11 @@ describe("the folder of an account that is deleted with its files", () => {
       root,
       ({ files }) => {
         shift = 1n;
-        return files.erase("a");
+        return Effect.orElseSucceed(files.erase("a"), () => "held");
       },
       { host: { lstat } },
     );
-    expect({ removed, left: readdirSync(folder) }).toEqual({ removed: 5, left: [] });
+    expect({ removed, left: readdirSync(folder) }).toEqual(process.platform === "win32" ? { removed: "held", left: before } : { removed: 5, left: [] });
   });
 
   test("is held when the disk comes back right after the look that missed it, without a record", async () => {
