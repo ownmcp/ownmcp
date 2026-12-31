@@ -513,6 +513,9 @@ describe("the status required on a head that leaves macOS to a train", () => {
     ["a lost package", { release: { branch: "train/1", jobs: conclude(packaged, "package macos-latest", "cancelled") } }, "failure", "Train #440: package macos-latest ended with cancelled."],
     ["a skipped negative job", { release: { branch: "train/1", jobs: conclude(packaged, "negative ubuntu-latest", "skipped") } }, "failure", "Train #440: negative ubuntu-latest ended with skipped."],
     ["packages without Windows", { release: { branch: "train/1", jobs: conclude(packaged, "package windows-latest", "skipped") } }, "failure", "Train #440: package windows-latest ended with skipped."],
+    ["a red update drill on Windows", { release: { branch: "train/1", jobs: conclude(packaged, "update drill windows-latest", "failure") } }, "failure", "Train #440: update drill windows-latest ended with failure."],
+    ["a skipped update drill on Linux", { release: { branch: "train/1", jobs: conclude(packaged, "update drill ubuntu-latest", "skipped") } }, "failure", "Train #440: update drill ubuntu-latest ended with skipped."],
+    ["packages without the update drill on Windows", { release: { branch: "train/1", jobs: packaged.filter(({ name }) => name !== "update drill windows-latest") } }, "failure", "Train #440: update drill windows-latest did not run."],
     ["packages that lack a job", { release: { branch: "train/1", jobs: packaged.filter(({ name }) => name !== "negative ubuntu-latest") } }, "failure", "Train #440: negative ubuntu-latest did not run."],
     ["packages that still run", { release: { branch: "train/1", status: "in_progress" } }, "pending", "Train #440: .github/workflows/release.yml run 5 is in_progress."],
     ["no run of the packages", { release: undefined }, "pending", "Train #440: .github/workflows/release.yml has no run on this commit yet."],
@@ -520,17 +523,6 @@ describe("the status required on a head that leaves macOS to a train", () => {
     ["a ci run that still runs", { ci: { branch: "train/1", status: "in_progress" } }, "pending", "Train #440: .github/workflows/ci.yml run 3 is in_progress."],
   ])("holds the head back on a train with %s", async (_, changes, state, summary) => {
     expect(await evaluate({ [member]: waiting, [train]: tested(changes) }, [openTrain], { [train]: [member] })).toEqual({ state: state as "failure", summary });
-  });
-
-  const drills: readonly Job[] = [...packaged, ...["update drill windows-latest", "update drill ubuntu-latest"].map((name) => ({ name, conclusion: "success" }))];
-
-  test("passes the members of a train with an update drill on each system", async () => {
-    expect(await evaluate({ [member]: waiting, [train]: tested({ release: { branch: "train/1", jobs: drills } }) }, [openTrain], { [train]: [member] })).toMatchObject({ state: "success" });
-  });
-
-  test.each(["failure", "skipped"])("holds the head back when the update drill on Windows ended with %s", async (conclusion) => {
-    const release: Result = { branch: "train/1", jobs: conclude(drills, "update drill windows-latest", conclusion) };
-    expect(await evaluate({ [member]: waiting, [train]: tested({ release }) }, [openTrain], { [train]: [member] })).toEqual({ state: "failure", summary: `Train #440: update drill windows-latest ended with ${conclusion}.` });
   });
 
   test.each([

@@ -18,11 +18,8 @@ const inPlatform = `platform / ${macos}`;
 export const platform: Check = { workflow: ".github/workflows/platform.yml", shapes: [["tested tree", inPlatform]] };
 export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", shapes: [["dependency review"]] };
 const macosPackages: Shape = ["package macos-latest", "update drill macos-latest"];
-const everyPackage: Shape = ["macOS package inputs", "package windows-latest", "package ubuntu-latest", "negative windows-latest", "negative ubuntu-latest", ...macosPackages];
-export const packages: Check = {
-  workflow: ".github/workflows/release.yml",
-  shapes: [everyPackage, [...everyPackage, "update drill windows-latest", "update drill ubuntu-latest"]],
-};
+const everyPackage: Shape = ["macOS package inputs", "package windows-latest", "package ubuntu-latest", "negative windows-latest", "negative ubuntu-latest", "update drill windows-latest", "update drill ubuntu-latest", ...macosPackages];
+export const packages: Check = { workflow: ".github/workflows/release.yml", shapes: [everyPackage] };
 
 export type Job = { readonly name: string; readonly conclusion: string | null };
 export type State = "success" | "failure" | "pending";
