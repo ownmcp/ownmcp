@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { DateTime, Result, Schema } from "effect";
-import { type CatalogTool, failureText, fits, inputFor, listedIn, places } from "./catalog.ts";
+import { type CatalogTool, failureText, fits, inputFor, listedIn, mayHaveArrived, places } from "./catalog.ts";
 
 const listConversations: CatalogTool = {
   name: "list_conversations",
@@ -66,6 +66,10 @@ describe("the input of a press", () => {
 describe("the text of an error", () => {
   test("an answer that was too big does not ask for the same run again", () => {
     expect(failureText({ _tag: "ResultTooLarge" }, places.runTool)).not.toContain(places.runTool.again);
+  });
+
+  test("a request that was too big to send counts as not sent", () => {
+    expect(mayHaveArrived({ _tag: "RequestTooLarge" })).toBe(false);
   });
 
   test("names the shown fields that the tool refused, and no other part of the refusal", () => {

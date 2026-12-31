@@ -40,6 +40,8 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
       return { _tag: "ResultTooLarge" };
     case "OriginDenied":
       return { _tag: "OriginDenied" };
+    case "RequestTooLarge":
+      return { _tag: "RequestTooLarge" };
     case "Redirected":
       return { _tag: "Redirected" };
     case "UpstreamChanged":

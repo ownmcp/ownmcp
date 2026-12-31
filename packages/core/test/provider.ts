@@ -1,5 +1,5 @@
 import { Effect, Result, Schema } from "effect";
-import { AccountMarked, AccountPaused, CeilingReached, ConnectionReplaced, ExecutorLease, type ExecutorFailure, fixedLease, type Host, type HostedExecutor, type HostWriteFailure, OriginDenied, ProofFailed, RecipeWithdrawn, Redirected, type Rejected, ReplyLost, SessionChanged, SessionExecutor, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "../executor.ts";
+import { AccountMarked, AccountPaused, CeilingReached, ConnectionReplaced, ExecutorLease, type ExecutorFailure, fixedLease, type Host, type HostedExecutor, type HostWriteFailure, OriginDenied, ProofFailed, RecipeWithdrawn, Redirected, type Rejected, ReplyLost, RequestTooLarge, SessionChanged, SessionExecutor, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "../executor.ts";
 import { type Admitted, CoolingDown, type Journal, type RoleReservation, type Unit } from "../journal.ts";
 import { makeSession, type Operation, type ReadOperation, type SendFailure, type Session, settingsOf, type WriteOperation } from "../kernel.ts";
 import { always, decoded, fixture, type LimitValues, limitsOf, requestOf, session, Text } from "./dispatch.ts";
@@ -31,6 +31,7 @@ export const failures = (until: number) =>
     new CeilingReached({ operation: steps.create, ceiling: "requests" }),
     new CeilingReached({ operation: steps.create, ceiling: "body" }),
     new OriginDenied({ operation: steps.create }),
+    new RequestTooLarge({ operation: steps.create }),
     new Redirected({ operation: steps.create }),
     new UpstreamChanged({ operation: steps.create }),
     new ProofFailed({ failure: new ReplyLost({ operation: steps.create }) }),

@@ -74,6 +74,7 @@ export const CatalogError = Schema.Union([
     RecipeRemoved: {},
     IntegrationUnavailable: { reason: Schema.Literals(["not_loaded", "app_outdated", "not_saved"]) },
     ResultTooLarge: {},
+    RequestTooLarge: {},
     DesktopAppNotRunning: {},
     InstallationUnavailable: {},
     AssistantDisconnected: {},
@@ -253,6 +254,7 @@ export const catalog = {
     next: ({ reason }) => (reason === "not_loaded" ? callAgain() : askTheUser()),
   },
   ResultTooLarge: { code: "result_too_large", summary: "The result is larger than the ceiling.", next: correctInput },
+  RequestTooLarge: { code: "request_too_large", summary: "The request is larger than OwnMCP can send to the site. This request was not sent. A write with corrected input needs a new intentId.", next: correctInput },
   DesktopAppNotRunning: { code: "desktop_app_not_running", summary: "OwnMCP does not answer. Open the app. If it is open, choose Restart engine in its settings.", next: askTheUser },
   InstallationUnavailable: {
     code: "installation_unavailable",

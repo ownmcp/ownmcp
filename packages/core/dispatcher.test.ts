@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult, type ToolResult, type ToolResultError } from "@ownmcp.dev/contracts/errors";
@@ -9,7 +11,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type ActionReceipt, type AuthorAction, type AuthorChain, type CaptureDisposition, type Dispatcher, type Limits, makeDispatcher, openSchedule, type ReadBinding, type Session, type Settlement, settingsOf, type WhileOpen, type WriteBinding } from "./dispatcher.ts";
-import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, ConnectionReplaced, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, ConnectionReplaced, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, ReplyLost, RequestTooLarge, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, principalOf, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -46,7 +48,7 @@ export type ASessionWriteOutsideTheHandoffFailsTheTypeCheck = Holds<Blocked<Retu
 
 type WriteReplyFailure = Effect.Error<ReturnType<WriteBinding["task"]["write"]["decode"]>>;
 
-export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | CoolingDown | ProofFailed>] extends [never] ? true : false>;
+export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | RequestTooLarge | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | CoolingDown | ProofFailed>] extends [never] ? true : false>;
 
 type Bound<T> = [T] extends [Session] ? true : false;
 
@@ -795,6 +797,100 @@ describe("the dispatcher over the journal and the session executor", () => {
       { result: redirected, again: unknownOutcome, outcomes: ["maybe_committed"], mutations: 1 },
       { result: denied, again: denied, outcomes: ["rejected", "rejected"], mutations: 2 },
     ]);
+  });
+
+  describe("a request that is too large to send", () => {
+    const refusal = { error: { class: "RequestTooLarge", code: "request_too_large", nextAction: { kind: "correct_input" } } };
+    const operation = "message.send";
+    const hello = { text: "hello", intentId: "intent-1" };
+    const long = { text: "hello ".repeat(20), intentId: "intent-1" };
+    const fits = ({ body = "" }: SessionRequest, limit = 100) => Buffer.byteLength(body) <= limit;
+    const attemptsOf = (journal: Journal) => Effect.flatMap(Effect.orDie(journal.claims), (claims) => Effect.forEach(claims, ({ id }) => Effect.map(Effect.orDie(journal.attemptOf(id)), Option.getOrUndefined)));
+
+    test("releases a write in its preparation, and settles a read as rejected", async () => {
+      const observed = await fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site(({ effect, request }) => (effect === "read" && request.operation === "conversation.read" ? new RequestTooLarge({ operation: "conversation.read" }) : undefined)));
+          const call = callOf(yield* dispatcherOf(journal, { ...origin.executor, prepare: () => Effect.fail(new RequestTooLarge({ operation })) }));
+          const write = yield* call("message_send", hello);
+          const read = yield* call("conversation_read", {});
+          return { write, read, claims: (yield* claimsOf(journal)).toSorted(), mutations: origin.mutations(), reads: origin.sent().filter(({ request }) => request.operation === "conversation.read").length };
+        }),
+      );
+      expect(observed).toEqual({ write: refusal, read: refusal, claims: [["released", "not_sent"], ["settled", "rejected"]], mutations: 0, reads: 1 });
+    });
+
+    test("gives the same refusal to the same call, refuses shorter content under the old intent id, and sends it once under a new one", async () => {
+      const observed = await staged(
+        site(({ effect, request }) => (effect === "write" && !fits(request) ? new RequestTooLarge({ operation }) : undefined)),
+        ({ call, origin, journal }) =>
+          Effect.gen(function* () {
+            const refused = [yield* call("message_send", long), yield* call("message_send", long)];
+            const attempts = yield* attemptsOf(journal);
+            const before = origin.mutations();
+            const old = yield* call("message_send", hello);
+            const unsent = origin.mutations() - before;
+            const renewed = yield* call("message_send", { ...hello, intentId: "intent-2" });
+            return { refused, attempts, old, unsent, renewed, sent: origin.mutations() - before };
+          }),
+      );
+      const rejected = { state: "rejected", retry: "as_is" } as const;
+      expect(observed).toEqual({
+        refused: [refusal, refusal],
+        attempts: [rejected, rejected],
+        old: { error: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [], reason: "intentConflict" } } },
+        unsent: 0,
+        renewed: { result: { text: "sent" } },
+        sent: 1,
+      });
+    });
+
+    test("reaches a site with no connection, goes there once when it fits, and a write that lost its reply is never sent again", async () => {
+      const reached = { connections: 0, bodies: new Array<string>() };
+      let limit = 100;
+      let isLosing = false;
+      const server = createServer((request, response) => {
+        const parts: Array<Buffer> = [];
+        request.on("data", (part: Buffer) => parts.push(part));
+        request.on("end", () => {
+          reached.bodies.push(Buffer.concat(parts).toString());
+          if (isLosing) request.socket.destroy();
+          else response.end(JSON.stringify({ text: "sent" }));
+        });
+      }).on("connection", () => reached.connections++);
+      await once(server.listen(0, "127.0.0.1"), "listening");
+      const { port } = Object(server.address());
+      const inner = makeOrigin(site()).executor;
+      const post = ({ body = "" }: SessionRequest) =>
+        Effect.tryPromise({
+          try: async () => ok(await (await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body, headers: { connection: "close" } })).text()),
+          catch: () => new ReplyLost({ operation }),
+        });
+      const executor: Executor = { ...inner, write: (request) => (fits(request, limit) ? post(request) : Effect.fail(new RequestTooLarge({ operation }))) };
+      const seen = () => ({ connections: reached.connections, bodies: reached.bodies.map((body) => JSON.parse(body).text) });
+      try {
+        const observed = await fresh((journal) =>
+          Effect.gen(function* () {
+            const call = callOf(yield* dispatcherOf(journal, executor));
+            const refused = { answer: yield* call("message_send", long), ...seen() };
+            limit = 1000;
+            const taken = { answer: yield* call("message_send", long), ...seen() };
+            isLosing = true;
+            const next = { ...hello, intentId: "intent-2" };
+            const lost = { answer: yield* call("message_send", next), again: yield* call("message_send", next), ...seen() };
+            return { refused, taken, lost, claims: (yield* claimsOf(journal)).toSorted() };
+          }),
+        );
+        expect(observed).toEqual({
+          refused: { answer: refusal, connections: 0, bodies: [] },
+          taken: { answer: { result: { text: "sent" } }, connections: 1, bodies: [long.text] },
+          lost: { answer: unknownOutcome, again: unknownOutcome, connections: 2, bodies: [long.text, "hello"] },
+          claims: [["dispatched", "maybe_committed"], ["settled", "committed"], ["settled", "rejected"]],
+        });
+      } finally {
+        server.close();
+      }
+    });
   });
 
   test("a balance exhausted mid-stream stops at the ceiling and sends nothing past it", async () => {
@@ -2319,7 +2415,7 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
       new UpstreamChanged({ operation, derived: "x-csrf-token" }),
       new ReplyLost({ operation: "session" }),
     ].map((failure) => new ProofFailed({ failure }));
-    const failures = [...proofs, new AccountPaused({ account: session.account }), new ConnectionReplaced({ account: session.account }), new OriginDenied({ operation }), new SessionUnavailable({ account: session.account })];
+    const failures = [...proofs, new AccountPaused({ account: session.account }), new ConnectionReplaced({ account: session.account }), new OriginDenied({ operation }), new RequestTooLarge({ operation }), new SessionUnavailable({ account: session.account })];
     const observed = await Promise.all(failures.map((failure) => repeated(once(failure), hello)));
     expect(observed).toEqual(failures.map((): Repeated => ({ failed: true, attempt: { state: "rejected", retry: "as_is" }, second: sent, third: receipt, sentAgain: 1 })));
   });
