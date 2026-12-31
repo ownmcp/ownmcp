@@ -34,6 +34,7 @@ const viewSentences: Sentences = {
   OutcomeUnknown: assistantKnows,
   AnswerUnreadable: assistantKnows,
   AttemptRejected: assistantKnows,
+  AttemptOpen: assistantKnows,
   Redirected: assistantKnows,
   SettingRefused: assistantKnows,
   SettingsConflict: assistantKnows,

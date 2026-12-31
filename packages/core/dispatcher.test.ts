@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { errorMeta, toToolResult, type ToolResultError } from "@ownmcp.dev/contracts/errors";
+import { errorMeta, toToolResult, type ToolResult, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { Cause, Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
@@ -2598,6 +2598,196 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
   });
 });
 
+describe("a repeat of an attempt that is still open", () => {
+  const hello = { text: "hello" };
+  const sent = { result: { text: "sent" } };
+
+  const resultOf = (dispatcher: Dispatcher) => (input: Json) =>
+    Effect.map(Effect.result(dispatcher.dispatch({ tool: "message_send", input })), (result) => (Result.isSuccess(result) ? "sent" : toToolResult(result.failure)));
+
+  const stillOpen = (attempt: string): ToolResult => ({
+    isError: true,
+    content: [
+      {
+        type: "text",
+        text: [
+          "AttemptOpen (attempt_open): An earlier attempt at this write is still open.",
+          `Engine diagnostic: "Attempt ${attempt} may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with a new intentId and without repeatOf."`,
+          "Engine advice: Ask the user. Call again only if they clearly want a new attempt, with a new intent id.",
+        ].join("\n"),
+      },
+    ],
+    _meta: { [errorMeta]: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt" } } },
+  });
+
+  const inTime = <A, E>(work: Effect.Effect<A, E>) => Effect.raceFirst(work, Effect.as(Effect.promise(() => Bun.sleep(10_000)), "still waiting" as const));
+
+  const idOf = (journal: Journal) => Effect.map(Effect.orDie(journal.claims), ([claim]) => claim?.id ?? "");
+
+  test.each([
+    ["claimed", "conversation.live", ["claimed", null]],
+    ["on its way", "message.send", ["dispatched", null]],
+  ] as const)("is refused at once while the attempt is %s, books and sends nothing, and the running call ends as it would alone", async (_, operation, state) => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, operation, true);
+        const dispatcher = yield* dispatcherOf(journal, paused.executor);
+        const first = yield* Effect.forkChild(callOf(dispatcher)("message_send", hello));
+        yield* paused.reached;
+        const attempt = yield* idOf(journal);
+        const before = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
+        const answer = yield* inTime(resultOf(dispatcher)({ ...hello, repeatOf: attempt }));
+        const after = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
+        yield* paused.open;
+        return { attempt, before, answer, after, first: yield* Fiber.join(first), end: yield* ledger(journal, sends), mutations: origin.mutations() };
+      }),
+    );
+    expect(observed.before.ledger.claims).toEqual([[...state]]);
+    expect(observed.answer).toEqual(stillOpen(observed.attempt));
+    expect(observed.after).toEqual(observed.before);
+    expect({ first: observed.first, end: observed.end, mutations: observed.mutations }).toEqual({ first: sent, end: { spent: { class: 1, route: 3, day: 3 }, history: [3], claims: [["settled", "committed"]] }, mutations: 1 });
+  });
+
+  test("is refused after a lost reply, books and sends nothing, and a new intent id sends the content once", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ effect }) => (effect === "write" && origin.mutations() === 1 ? "lost" : undefined)));
+        const dispatcher = yield* dispatcherOf(journal, origin.executor);
+        const call = callOf(dispatcher);
+        const first = yield* call("message_send", hello);
+        const attempt = yield* idOf(journal);
+        const before = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
+        const answer = yield* resultOf(dispatcher)({ ...hello, repeatOf: attempt });
+        const after = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
+        const agreed = [yield* call("message_send", { ...hello, intentId: "after-the-yes" }), yield* call("message_send", { ...hello, intentId: "after-the-yes" })];
+        return { first, attempt, before, answer, after, agreed, mutations: origin.mutations() };
+      }),
+    );
+    expect(observed.before.ledger.claims).toEqual([["dispatched", "maybe_committed"]]);
+    expect(observed.answer).toEqual(stillOpen(observed.attempt));
+    expect(observed.after).toEqual(observed.before);
+    expect({ first: observed.first, agreed: observed.agreed, mutations: observed.mutations }).toEqual({ first: unknownOutcome, agreed: [sent, { result: { duplicateOf: expect.any(String), outcome: "committed" } }], mutations: 2 });
+  });
+
+  test("is refused when the first attempt arrived and its repeat has a lost reply: names the open repeat, books and sends nothing, and a new intent id sends the content once", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ effect }) => (effect === "write" && origin.mutations() === 2 ? "lost" : undefined)));
+        const dispatcher = yield* dispatcherOf(journal, origin.executor);
+        const call = callOf(dispatcher);
+        yield* call("message_send", hello);
+        const first = yield* idOf(journal);
+        const repeated = yield* call("message_send", { ...hello, repeatOf: first });
+        const open = (yield* Effect.orDie(journal.claims)).find(({ repeatOf }) => repeatOf === first)?.id ?? "";
+        const before = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
+        const answers = [yield* resultOf(dispatcher)({ ...hello, repeatOf: first }), yield* resultOf(dispatcher)({ ...hello, repeatOf: open })];
+        const after = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
+        return { repeated, open, before, answers, after, agreed: yield* call("message_send", { ...hello, intentId: "after-the-yes" }), mutations: origin.mutations() };
+      }),
+    );
+    expect(observed.answers).toEqual([stillOpen(observed.open), stillOpen(observed.open)]);
+    expect(observed.after).toEqual(observed.before);
+    expect({ repeated: observed.repeated, agreed: observed.agreed, mutations: observed.mutations }).toEqual({ repeated: unknownOutcome, agreed: sent, mutations: 3 });
+  });
+
+  test.each([
+    ["claimed", "conversation.live"],
+    ["on its way", "message.send"],
+  ] as const)("waits when the first attempt arrived and its repeat is still %s, and both calls get the one answer", async (_, operation) => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        yield* Effect.scoped(Effect.flatMap(dispatcherOf(journal, origin.executor), (dispatcher) => callOf(dispatcher)("message_send", hello)));
+        const again = { ...hello, repeatOf: yield* idOf(journal) };
+        const paused = yield* pausing(origin.executor, operation);
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const running = yield* Effect.forkChild(call("message_send", again));
+        yield* paused.reached;
+        const second = yield* Effect.forkChild(call("message_send", again));
+        const meanwhile = yield* Effect.raceFirst(Fiber.join(second), Effect.as(Effect.promise(() => Bun.sleep(200)), "still waiting" as const));
+        yield* paused.open;
+        return { meanwhile, running: yield* Fiber.join(running), second: yield* Fiber.join(second), mutations: origin.mutations() };
+      }),
+    );
+    expect(observed).toEqual({ meanwhile: "still waiting", running: sent, second: { result: { duplicateOf: expect.any(String), outcome: "committed" } }, mutations: 2 });
+  });
+
+  test("goes out when the first attempt ended without an effect", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ effect }) => (effect === "write" && origin.mutations() === 1 ? new SessionChanged({ account: session.account }) : undefined)));
+        const call = callOf(yield* dispatcherOf(journal, origin.executor));
+        yield* call("message_send", hello);
+        const { claims } = yield* ledger(journal, sends);
+        return { claims, answer: yield* call("message_send", { ...hello, repeatOf: yield* idOf(journal) }), mutations: origin.mutations() };
+      }),
+    );
+    expect(observed).toEqual({ claims: [["settled", "rejected"]], answer: sent, mutations: 2 });
+  });
+
+  test("is refused after a restart that cut the attempt off on its way, and books and sends nothing", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const paused = yield* pausing(origin.executor, "message.send", true);
+                yield* Effect.forkDetach(callOf(yield* dispatcherOf(journal, paused.executor))("message_send", hello));
+                yield* paused.reached;
+              }),
+            { generation: "fresh" },
+          );
+          return yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* Effect.orDie(journal.recover);
+              const attempt = yield* idOf(journal);
+              const before = yield* ledger(journal, sends);
+              const answer = yield* resultOf(yield* dispatcherOf(journal, origin.executor))({ ...hello, repeatOf: attempt });
+              return { attempt, before, answer, after: yield* ledger(journal, sends), mutations: origin.mutations() };
+            }),
+          );
+        }),
+      ),
+    );
+    expect(observed.before.claims).toEqual([["dispatched", "maybe_committed"]]);
+    expect({ answer: observed.answer, after: observed.after, mutations: observed.mutations }).toEqual({ answer: stillOpen(observed.attempt), after: observed.before, mutations: 1 });
+  });
+
+  test("answers an open attempt of another scope, account, tool or content as an invented one, and books and sends nothing", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const repeat = resultOf(yield* dispatcherOf(journal, origin.executor));
+        const identity = yield* identityOf(hello).pipe(Effect.provide(Digest.layerWebCrypto));
+        const own: Admission = { account: session.account, scope: session.scope, tool: "message_send", operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 1, identity };
+        const others: ReadonlyArray<Partial<Admission>> = [{ scope: "profile-2" }, { account: "account-b" }, { tool: "post_create", operation: "post.create" }, { identity: "other content" }];
+        const targets = yield* Effect.orDie(Effect.forEach([...others, {}], (other) => Effect.map(journal.admit(counted, { ...own, ...other }), ({ claim }) => claim.id)));
+        const round = Effect.gen(function* () {
+          const before = yield* ledger(journal, sends);
+          const answers = yield* Effect.forEach([...targets, "invented"], (repeatOf) => repeat({ ...hello, repeatOf }));
+          return { answers, unchanged: Bun.deepEquals(yield* ledger(journal, sends), before) };
+        });
+        const claimed = yield* round;
+        yield* Effect.forEach(targets, (id) => Effect.orDie(journal.handoff(id, Effect.void)));
+        const onItsWay = yield* round;
+        yield* Effect.forEach(targets, (id) => Effect.orDie(journal.settle(id, { outcome: "maybe_committed" }, "outcomeUnknown")));
+        return { rounds: [claimed, onItsWay, yield* round], own: targets.at(-1) ?? "", requests: origin.sent().length };
+      }),
+    );
+    const invented: ToolResult = {
+      isError: true,
+      content: [{ type: "text", text: 'InputInvalid (input_invalid): The input is invalid.\nEngine diagnostic: "The repeated call names no earlier write of this account and action with the same content."\nEngine advice: Correct the input, then call again.' }],
+      _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [] } } },
+    };
+    const round = { answers: [invented, invented, invented, invented, stillOpen(observed.own), invented], unchanged: true };
+    expect(observed).toEqual({ rounds: [round, round, round], own: expect.any(String), requests: 0 });
+  });
+});
+
 type RoleShape = Pick<RoleSummary, "role" | "operation" | "class" | "route" | "weight" | "multiplicity" | "maxHandoffs" | "maxOriginRequests">;
 
 const summaryOf = (tool: string, kind: ToolSummary["kind"], shapes: ReadonlyArray<RoleShape>): ToolSummary => {
@@ -3657,6 +3847,70 @@ describe("the author chain", () => {
     });
   });
 
+  test("while an action runs, no further call of its session goes out with or without repeatOf, and the same action in a new session does", async () => {
+    const observed = await inChain(({ journal, chain, id }) =>
+      Effect.gen(function* () {
+        const [started, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const runner = makeRunner((sent) => Effect.as(sent === 1 ? Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(release)) : Effect.void, committed(sent)));
+        const running = yield* Effect.forkChild(runner.act(chain, click(id, id)));
+        yield* Deferred.await(started);
+        const [claim] = yield* journal.claims;
+        const attempt = claim?.id ?? "";
+        const inside = [yield* runner.act(chain, { ...click(id, id), repeatOf: attempt }), yield* runner.act(chain, { ...click(id, attempt), repeatOf: attempt }), yield* runner.act(chain, click(id, attempt))];
+        const meanwhile = runner.sends();
+        const other = yield* chain.open("page_click");
+        const outside = yield* runner.act(chain, click(other, other));
+        yield* Deferred.succeed(release, undefined);
+        return { attempt, inside, meanwhile, outside: outside._tag, running: (yield* Fiber.join(running))._tag, sends: runner.sends() };
+      }),
+    );
+    expect(observed).toEqual({
+      attempt: expect.any(String),
+      inside: [{ _tag: "Taken", winner: observed.attempt }, { _tag: "Unusable", reason: "predecessorRunning" }, { _tag: "Unusable", reason: "predecessorRunning" }],
+      meanwhile: 1,
+      outside: "Won",
+      running: "Won",
+      sends: 2,
+    });
+  });
+
+  test.each(["its reply was lost", "its engine ended"])("a repeatOf that names an action whose outcome is unknown because %s is refused as open and records nothing, and the same call without repeatOf goes out", async (cause) => {
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const runner = makeRunner((sent) => (sent === 1 ? Effect.succeed({ outcome: "maybe_committed" }) : Effect.succeed(committed(sent))));
+          const broken = new SqlError.SqlError({ reason: SqlError.classifySqliteError(diskError(10, "disk I/O error"), { message: "disk I/O error", operation: "execute" }) });
+          const id = yield* withStore(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const chain = yield* chainOf(cause === "its engine ended" ? { ...journal, settle: () => Effect.fail(broken) } : journal);
+                const id = yield* chain.open("page_click");
+                yield* Effect.result(runner.act(chain, click(id, id)));
+                return id;
+              }),
+            { generation: "fresh" },
+          );
+          return yield* withStore(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.recover;
+              const chain = yield* chainOf(journal);
+              const before = yield* journal.claims;
+              const attempt = before[0]?.id ?? "";
+              const repeat = { ...click(id, attempt), repeatOf: attempt };
+              const mark = { origin: fixture, capture: "capture-x", invalidates: [], send: () => Effect.die(new Error("sent again")) };
+              const refused = [yield* chain.lookup(repeat), yield* chain.dispatch(repeat, mark)];
+              const unchanged = Bun.deepEquals(yield* journal.claims, before);
+              return { state: before.map(({ outcome }) => outcome), attempt, refused, unchanged, sent: runner.sends(), without: (yield* runner.act(chain, click(id, attempt)))._tag, sends: runner.sends() };
+            }),
+          );
+        }),
+      ),
+    );
+    const open = { _tag: "RepeatOpen", attempt: observed.attempt } as const;
+    expect(observed).toEqual({ state: ["maybe_committed"], attempt: expect.any(String), refused: [open, open], unchanged: true, sent: 1, without: "Won", sends: 2 });
+  });
+
   test("a wait that the site asks for in reply to an action stops an ordinary write to its origin until the wait ends", async () => {
     const until = start + 60_000;
     const observed = await inChain(({ journal, chain, id }) =>
@@ -3770,10 +4024,11 @@ describe("the author chain", () => {
           yield* runner.act(chain, { ...click(other, other), repeatOf: first }),
         ];
         const unknown = receiptIn(yield* act(head));
-        refused.push(yield* act(unknown, { repeatOf: unknown }));
+        const open = yield* act(unknown, { repeatOf: unknown });
+        refused.push(yield* act(unknown, { repeatOf: unknown, command: { action: "click", selector: "#other" } }));
         const further = yield* act(unknown, { repeatOf: head });
         const shown = (answer: { readonly _tag: string }) => [answer._tag, receiptIn(answer) === head];
-        return { repeats: [repeat, lostReply, again, without].map(shown), sent, refused, further: further._tag, sends: runner.sends() };
+        return { repeats: [repeat, lostReply, again, without].map(shown), sent, refused, isOpen: Bun.deepEquals(open, { _tag: "RepeatOpen", attempt: unknown }), further: further._tag, sends: runner.sends() };
       }),
     );
     expect(observed).toEqual({
@@ -3785,6 +4040,7 @@ describe("the author chain", () => {
       ],
       sent: 3,
       refused: Array.from({ length: 4 }, () => ({ _tag: "Unusable", reason: "invalidRepeat" })),
+      isOpen: true,
       further: "Won",
       sends: 5,
     });
