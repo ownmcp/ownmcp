@@ -253,6 +253,8 @@ const refused = {
   farShadow: `${farAbove("text-shadow:0 700px red")}${copying}`,
   farReflection: `${farAbove("color:red;-webkit-box-reflect:below 600px")}${copying}`,
   farFirstLineShadow: `<style>.far::first-line { text-shadow: 0 700px red }</style>${farAbove("")}${copying}`,
+  farShadowInRoot: `<div id="far" aria-hidden="true" style="position:absolute;top:-500px;left:40px;color:aqua"></div><div style="height:300px"></div><script>document.querySelector("#far").attachShadow({ mode: "open" }).innerHTML = "<style>:host::first-line { text-shadow: 0 700px red }</style>correcthorse"</script>${copying}`,
+  farShadowOfSlot: `${farAbove("")}<script>document.querySelector(".far").attachShadow({ mode: "open" }).innerHTML = "<style>p::first-line { text-shadow: 0 700px red }</style><p><slot></slot></p>"</script>${copying}`,
   filterAroundInnerFrame: `<iframe style="filter:drop-shadow(0 200px red);height:120px" srcdoc="<iframe srcdoc='<b>words</b>'></iframe>"></iframe>`,
   filterAroundObject: `<object data="data:text/html,<b>words</b>" type="text/html" style="filter:drop-shadow(0 200px red);height:120px"></object>`,
   columnsFar: `<div style="columns:2;column-fill:auto;height:2000px"><div style="height:1960px"></div><div class="r" aria-hidden="true" style="white-space:pre;orphans:1;widows:1">${Array.from({ length: 12 }, () => "correcthorse").join("\n")}</div></div>${copying}`,

@@ -265,6 +265,8 @@ const refusals = {
   farShadow: "shadow",
   farReflection: "reflection",
   farFirstLineShadow: "shadow",
+  farShadowInRoot: "shadow",
+  farShadowOfSlot: "shadow",
   filterAroundInnerFrame: "filter",
   filterAroundObject: "filter",
   imageClippedFar: "place",
