@@ -5,12 +5,10 @@ import { dataFile, libraryFile } from "@ownmcp.dev/icu/build";
 import { Carrier, carrierAt } from "@ownmcp.dev/mirror/carrier";
 import { type CredentialRef, Credentials, found, keyFor, layerFor, missing, ready, removal } from "@ownmcp.dev/mirror/credential";
 import type { Fence } from "@ownmcp.dev/mirror/fence";
-import { makeMirror, mirrorMigrations, type Observation } from "@ownmcp.dev/mirror/mirror";
-import { open } from "@ownmcp.dev/mirror/store";
+import { openMirror, mirrorMigrations, type Observation } from "@ownmcp.dev/mirror/mirror";
 import { Unicode, unicodeAt } from "@ownmcp.dev/mirror/unicode";
 import { Effect, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { SqlClient } from "effect/sql";
 import { type MirrorPlace, stores } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 
@@ -127,8 +125,7 @@ export const markerIn = (root: string, account: string, generation: string) =>
   Effect.scoped(
     Effect.gen(function* () {
       const key = yield* keyFor({ purpose: "mirror", account, generation }, "retained");
-      const sql = yield* open({ path: mirrorLayout(root).fileOf(account, generation), key, identity: account, generation: "retained", migrations: mirrorMigrations });
-      const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      const { mirror } = yield* openMirror({ path: mirrorLayout(root).fileOf(account, generation), key, identity: account, generation: "retained", migrations: mirrorMigrations });
       return (yield* mirror.get("message", markerId(account)))?.body;
     }),
   );

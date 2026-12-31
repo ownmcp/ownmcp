@@ -55,7 +55,7 @@ export interface Logged {
 
 export const readerAt = (file: string) => readOpened({ path: file, key: keyOf(5), identity: "account", generation: "retained", migrations: mirrorMigrations });
 
-export const loggedAt = (file: string, generation: "fresh" | "retained", options: MirrorOptions = {}) =>
+export const loggedAt = (file: string, generation: "fresh" | "retained", options: Partial<MirrorOptions> = {}) =>
   Effect.gen(function* () {
     const hints: Array<number> = [];
     let reader: SqlClient.SqlClient | undefined;
@@ -66,7 +66,7 @@ export const loggedAt = (file: string, generation: "fresh" | "retained", options
     return { file, mirror, sql, read, hints, news: newsOf(read), held: heldOf(read) } satisfies Logged;
   });
 
-export const onLog = <A, E>(use: (log: Logged) => Effect.Effect<A, E>, options: MirrorOptions = {}) =>
+export const onLog = <A, E>(use: (log: Logged) => Effect.Effect<A, E>, options: Partial<MirrorOptions> = {}) =>
   scratch((directory) => runMirror(Effect.flatMap(loggedAt(path.join(directory, "a.db"), "fresh", options), use)));
 
 export const reader = () => {
