@@ -5,7 +5,7 @@ import path from "node:path";
 import { cases, run } from "./fixtures/cases.ts";
 import { recordedListing } from "./fixtures/synthetic.ts";
 import { appRoot, parseListing } from "./formats.ts";
-import { minisignProblem, publicKeyOf } from "./verify.ts";
+import { minisignProblem, publicKeyOf } from "./minisign.ts";
 
 const root = await mkdtemp(path.join(tmpdir(), "release-verify-"));
 afterAll(() => rm(root, { recursive: true, force: true }));

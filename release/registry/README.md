@@ -149,7 +149,7 @@ For `updates`, `renew` also writes the target list `N+1.targets.json`.
 
 1. Run `check`, then `renew`, then `check` again. After a stop, run the same `renew` again.
 2. Commit the new files by pull request in `ownmcp/ownmcp`.
-3. For `registry`, copy `release/registry/roots/<N+1>.root.json` to `roots/<N+1>.root.json` in `ownmcp-integrations/registry` by pull request, then [start a release](#starting-a-release). The release workflow that serves `release/tuf/roots/` for `updates` does not exist yet.
+3. For `registry`, copy `release/registry/roots/<N+1>.root.json` to `roots/<N+1>.root.json` in `ownmcp-integrations/registry` by pull request, then [start a release](#starting-a-release). For `updates`, start [`publish.yml`](../../.github/workflows/publish.yml) of this repository with `offer` and the current version, which serves `release/tuf/roots/`.
 
 `renew registry --online` replaces the secrets on GitHub immediately, so `refresh.yml` stays red until the release in step 3. Run `refresh.yml` before `renew` so the served state stays valid for 14 days.
 
