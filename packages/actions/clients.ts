@@ -81,6 +81,7 @@ export type LocalClient = Shown & {
   readonly version?: Version;
   readonly unsupported?: { readonly through: string };
   readonly after: string;
+  readonly back: string | null;
   readonly systems: { readonly [S in System]: OsSetup<S> };
 };
 
@@ -139,6 +140,7 @@ export const clients = [
     format: json,
     entries: { stdio: commandAndArgs },
     after: "Quit Claude completely, then open it again.",
+    back: null,
     systems: {
       darwin: {
         signals: bundles("Claude.app"),
@@ -182,6 +184,7 @@ export const clients = [
     writer: "commands",
     version: { args: ["--version"], build: /^(\S+) \(Claude Code\)$/mu },
     after: "Start a new Claude Code session, then run /mcp to see OwnMCP.",
+    back: null,
     systems: {
       darwin: {
         signals: [...executables("claude", claudeCodeSetup, localBin, ...packageManagerBins), { kind: "loginPath", name: "claude" }],
@@ -207,6 +210,7 @@ export const clients = [
     format: json,
     entries: { stdio: commandAndArgs, http: urlOnly },
     after: "Restart Grok Build.",
+    back: null,
     systems: {
       darwin: { signals: [...bundles("Grok Build.app"), ...bundles("Cursor.app")], destination: { at: ["home", ".cursor", "mcp.json"] } },
       linux: {
@@ -238,6 +242,7 @@ export const clients = [
     writer: "appServer",
     version: { args: ["--version"], build: /^codex-cli (\S+)$/mu },
     after: "Start a new Codex session.",
+    back: "To use OwnMCP in Codex again, start a new chat there.",
     systems: {
       darwin: { signals: [...executables("codex", codexReadme, localBin, ...packageManagerBins), { kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
       linux: { signals: [...executables("codex", codexReadme, localBin, usrLocalBin), { kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
@@ -262,6 +267,7 @@ export const clients = [
     format: toml,
     entries: { stdio: commandAndArgs, http: urlOnly },
     after: "In ChatGPT, open Settings, then MCP servers, and select Restart.",
+    back: "To use OwnMCP in Codex again, start a new chat there.",
     systems: {
       darwin: { signals: [...bundles("ChatGPT.app"), ...bundles("Codex.app")], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
       linux: { signals: [{ kind: "loginPath", name: "chatgpt" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
@@ -284,6 +290,7 @@ export const clients = [
     version: { args: ["version"], build: /^grok (\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?) /mu },
     unsupported: { through: "2.0.25" },
     after: "In grok, open /mcps and press r.",
+    back: null,
     systems: {
       darwin: { signals: [...executables("grok", grokInstall, grokBin, localBin, ...packageManagerBins), { kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
       linux: { signals: [...executables("grok", grokInstall, grokBin, localBin), { kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
