@@ -161,6 +161,11 @@ describe.concurrent("a restart after a lost renewal", () => {
     expect(await problemsAfter(again, [health("ready")])).toEqual([]);
   });
 
+  test("passes if the bridge rests before its next renewal", async () => {
+    const resting = reportingByConnection([health("ready")], [health("ready"), health("disconnected"), health("ready")]);
+    expect(await problemsOf(resting, "worker-stopped-during-a-renewal")).toEqual([]);
+  });
+
   test("fails if the bridge is not ready after it", async () => {
     expect(await problemsAfter(again, [])).toEqual(["step 2: no event arrived within 5 s"]);
   });

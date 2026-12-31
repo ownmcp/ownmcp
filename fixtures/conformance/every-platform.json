@@ -51,6 +51,7 @@
       "starts": "linked",
       "changeKinds": ["MessageCreated"],
       "needs": { "has": ["renewal"] },
+      "allows": ["disconnected", "ready"],
       "steps": [
         { "service": { "_tag": "TokenEnds", "next": "token-2", "answer": "held" } },
         { "engine": { "_tag": "Restart" } },
