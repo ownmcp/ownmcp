@@ -125,6 +125,36 @@ describe("the action schema snapshot", () => {
     });
   });
 
+  test("a list with an open kind takes new kinds and new names, and a changed, lost or hidden known kind breaks", () => {
+    const list = ["properties", "attempts", "items", "anyOf"];
+    const kinds = itemsOf(list.reduce((schema: Json | undefined, name) => at(schema, name), base["activity device"]?.output));
+    const kindOf = (action: string) => kinds.findIndex((kind) => itemsOf(at(at(at(kind, "properties"), "action"), "enum")).includes(action));
+    const [pause, settings, open] = [kindOf("account pause"), kindOf("settings set"), kinds.at(-1) ?? true];
+    const edited = (index: number, path: ReadonlyArray<string>, replace: (present: Json | undefined) => Json, from: Actions = base) => changed("activity device", "output", [...list, String(index), ...path], replace, from);
+    const listed = (...forms: ReadonlyArray<Json>) => changed("activity device", "output", list, set(forms));
+    const renamed = replacedAt(kinds[pause], ["properties", "action", "enum"], set(["account rename"]));
+    const breaks = (candidate: Actions) => verdict(base, candidate).map((line) => line.replace('"activity device" breaks: ', ""));
+    const place = "/output/properties/attempts/items";
+    const known = kinds.slice(0, -1);
+    expect({
+      newKind: breaks(listed(...known, renamed, open)),
+      newSetting: breaks(edited(settings, ["properties", "target", "anyOf", "0", "enum"], appended("theme"))),
+      lostField: breaks(edited(pause, ["required"], (present) => itemsOf(present).filter((name) => name !== "target"), edited(pause, ["properties"], omitted("target")))),
+      otherType: breaks(edited(pause, ["properties", "target"], set({ type: "number" }))),
+      lostKind: breaks(listed(...known.filter((_, index) => index !== pause), open)),
+      secondOpen: breaks(listed(replacedAt(open, ["properties", "note"], set({ type: "string" })), ...kinds)),
+      closed: breaks(listed(...known)),
+    }).toEqual({
+      newKind: [],
+      newSetting: [],
+      lostField: [`the candidate returns an output the base does not at ${place}/anyOf/${pause}/required: the other side requires target.`],
+      otherType: [`the candidate returns an output the base does not at ${place}/anyOf/${pause}/properties/target/type: the other side refuses every number.`],
+      lostKind: [`the candidate drops the kind "account pause" at ${place}.`],
+      secondOpen: [`the candidate needs one alternative with any action, as the last one, at ${place}.`],
+      closed: [`the candidate needs one alternative with any action, as the last one, at ${place}.`],
+    });
+  });
+
   test("a changed definition behind an unread keyword and a recursive schema break as inconclusive", () => {
     const tupled = (pattern: string) =>
       changed("schema", "input", ["$defs", "Filter"], set({ type: "string", pattern }), changed("schema", "input", ["properties", "filter"], set({ type: "array", prefixItems: [{ $ref: "#/$defs/Filter" }, { type: "boolean" }], minItems: 2, maxItems: 2 })));

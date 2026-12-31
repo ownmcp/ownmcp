@@ -4,6 +4,7 @@ import fs from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
 import type { LocalClient } from "@ownmcp.dev/actions/clients";
+import { isListedAttempt } from "@ownmcp.dev/contracts/device-activity";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Schedule, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
@@ -89,7 +90,7 @@ describe("client connect", () => {
         Effect.gen(function* () {
           const connect = yield* client["client connect"]({ client: "grok-terminal" });
           const { attempts } = yield* client["activity device"]({});
-          return { connect, profiles: yield* listed(client), noted: attempts.map(({ outcome }) => outcome) };
+          return { connect, profiles: yield* listed(client), noted: attempts.filter(isListedAttempt).map(({ outcome }) => outcome) };
         }),
       undefined,
       { unsupported: unsupportedBy(() => Effect.succeed(builds.map((build) => Option.fromUndefinedOr(build)))) },

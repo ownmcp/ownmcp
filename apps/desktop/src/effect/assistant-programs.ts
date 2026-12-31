@@ -26,6 +26,8 @@ export type ShownProgram = Program & { readonly id: LocalClientId; readonly name
 
 export type Named = Pick<ClientProfile, "id" | "label">;
 
+export const localClientOf = (id: string) => localClients.find((client) => client.id === id)?.id;
+
 export const nameOf = ({ id, label }: Named) => localClients.find((client) => client.id === id)?.name ?? label ?? (id === defaultProfile ? "Assistant without a name" : id);
 
 export const shownPrograms: ReadonlyArray<ShownProgram> = programs.map((program) => ({
@@ -37,4 +39,8 @@ export const shownPrograms: ReadonlyArray<ShownProgram> = programs.map((program)
 
 export const offeredPrograms = shownPrograms.filter(({ offered }) => offered);
 
-export const programOf = (client: LocalClientId): ShownProgram => shownPrograms.find(({ clients }) => clients.includes(client)) ?? { clients: [client], about: coding, refusal: null, id: client, name: nameOf({ id: client }), offered: false };
+const shownProgramOf = (client: string) => shownPrograms.find(({ clients }) => clients.some((id) => id === client));
+
+export const programIdOf = (client: string): string => shownProgramOf(client)?.id ?? client;
+
+export const programOf = (client: LocalClientId): ShownProgram => shownProgramOf(client) ?? { clients: [client], about: coding, refusal: null, id: client, name: nameOf({ id: client }), offered: false };

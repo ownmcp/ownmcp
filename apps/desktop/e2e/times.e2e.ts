@@ -188,6 +188,15 @@ test.describe("the switch", () => {
     await expect(section.getByRole("alert")).toHaveCount(0);
   });
 
+  test("stays off for a time zone of a newer version, which the row shows by its name", async ({ page }) => {
+    const { only, section, rows } = await open(page, { ...schedules.newZone, on: false });
+    await expect(rows).toHaveText(["Monday to Friday, 08:00 to 18:00, Mars/Olympus"]);
+    await only.click();
+    await expect(section.getByRole("alert")).toHaveText("Your data is from a newer version of OwnMCP. Update OwnMCP, then open it again.");
+    await expect(only).not.toBeChecked();
+    expect(await sent(page)).toEqual([]);
+  });
+
   test("sends one change for two presses and saves it when the person leaves the page", async ({ page }) => {
     const { only, rows } = await open(page, schedules.open);
     await expect(rows).toHaveCount(1);

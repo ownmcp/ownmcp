@@ -75,6 +75,22 @@ describe("settings import", () => {
     expect(seen).toEqual({ outcomes: ["applied", "storeLocked", "storeLocked"], saved: [{ key: "class", name: "message", limit: 9 }], schedule: Option.none() });
   });
 
+  test("refuses a file with a time zone it does not know, names its place and imports nothing", async () => {
+    const elsewhere = { ...file, accounts: [{ account, integration: "site", label: "site 1", limits: [{ key: "class", name: "message", limit: 9 }], schedule: { on: true, closedDates: [], rules: [{ ...monday, zone: "Mars/Olympus" }] } }] };
+    const seen = await Effect.runPromise(
+      withStores(path.join(scratch("portable-settings-zone"), "settings.sqlite"), (stores, settings) =>
+        Effect.gen(function* () {
+          const refused = yield* Effect.flip(importSettings(elsewhere));
+          return { refused: "paths" in refused ? { tag: refused._tag, paths: refused.paths, text: refused.details[0]?.text } : refused, saved: yield* stores.limits.saved(account) };
+        }).pipe(Effect.provideService(SettingsStores, settings), Effect.provideService(Principal, owner), Effect.provide(seams)),
+      ),
+    );
+    expect(seen).toEqual({
+      refused: { tag: "InputInvalid", paths: ["/accounts/0/schedule/rules/0/zone"], text: "The file differs from what settings export writes, so nothing was imported. Correct the named place, then import it again." },
+      saved: [],
+    });
+  });
+
   test("and settings export leave out an account that is no longer connected", async () => {
     const other = { ...file, accounts: [{ account: gone, integration: "site", label: "site 2", limits: [{ key: "class", name: "message", limit: 9 }] }] };
     const seen = await Effect.runPromise(

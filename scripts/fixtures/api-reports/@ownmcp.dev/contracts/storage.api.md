@@ -27,7 +27,7 @@ export type Bytes = typeof Bytes.Type;
 
 // @public (undocumented)
 export const CategoryBytes: Schema.Struct<{
-    readonly category: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>;
+    readonly category: Schema.Union<readonly [Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly files: Schema.Int;
     readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
         readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
@@ -45,7 +45,7 @@ export const CategoryBytes: Schema.Struct<{
 
 // @public (undocumented)
 export const CheckedStore: Schema.Struct<{
-    readonly store: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
+    readonly store: Schema.Union<readonly [Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly state: Schema.Literals<readonly ["ready", "locked", "missing", "key_missing", "key_malformed", "unreadable", "unknown"]>;
     readonly reason: Schema.NullOr<Schema.Literals<readonly ["storage_full", "newer_version"]>>;
     readonly restartFirst: Schema.Boolean;
@@ -72,7 +72,7 @@ export const DestinationBytes: Schema.Struct<{
         readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
     }>]>;
     readonly categories: Schema.$Array<Schema.Struct<{
-        readonly category: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>;
+        readonly category: Schema.Union<readonly [Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>, Schema.brand<Schema.String, "Unlisted">]>;
         readonly files: Schema.Int;
         readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
             readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
@@ -100,12 +100,12 @@ export type LostState = typeof LostState.Type;
 
 // @public (undocumented)
 export const MissingStore: Schema.Struct<{
-    readonly store: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
+    readonly store: Schema.Union<readonly [Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly state: Schema.Literals<readonly ["missing", "key_missing", "key_malformed", "unreadable"]>;
     readonly file: Schema.String;
     readonly restartFirst: Schema.Boolean;
     readonly canRenew: Schema.Boolean;
-    readonly lost: Schema.$Array<Schema.Literals<readonly ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins", "account_states", "assistant_sign_ins", "assistant_rights"]>>;
+    readonly lost: Schema.$Array<Schema.Union<readonly [Schema.Literals<readonly ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins", "account_states", "assistant_sign_ins", "assistant_rights"]>, Schema.brand<Schema.String, "Unlisted">]>>;
 }>;
 
 // @public (undocumented)
@@ -160,9 +160,12 @@ export const ShareBytes: Schema.Struct<{
 export const StorageCategory: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>;
 
 // @public (undocumented)
+export type StorageCategory = typeof StorageCategory.Type;
+
+// @public (undocumented)
 export const StorageChecked: Schema.Struct<{
     readonly stores: Schema.$Array<Schema.Struct<{
-        readonly store: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
+        readonly store: Schema.Union<readonly [Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>, Schema.brand<Schema.String, "Unlisted">]>;
         readonly state: Schema.Literals<readonly ["ready", "locked", "missing", "key_missing", "key_malformed", "unreadable", "unknown"]>;
         readonly reason: Schema.NullOr<Schema.Literals<readonly ["storage_full", "newer_version"]>>;
         readonly restartFirst: Schema.Boolean;
@@ -192,14 +195,14 @@ export type StorageRenew = typeof StorageRenew.Type;
 
 // @public (undocumented)
 export const StorageRenewal: Schema.Struct<{
-    readonly renewed: Schema.NullOr<Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>>;
+    readonly renewed: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     readonly missing: Schema.$Array<Schema.Struct<{
-        readonly store: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
+        readonly store: Schema.Union<readonly [Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>, Schema.brand<Schema.String, "Unlisted">]>;
         readonly state: Schema.Literals<readonly ["missing", "key_missing", "key_malformed", "unreadable"]>;
         readonly file: Schema.String;
         readonly restartFirst: Schema.Boolean;
         readonly canRenew: Schema.Boolean;
-        readonly lost: Schema.$Array<Schema.Literals<readonly ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins", "account_states", "assistant_sign_ins", "assistant_rights"]>>;
+        readonly lost: Schema.$Array<Schema.Union<readonly [Schema.Literals<readonly ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins", "account_states", "assistant_sign_ins", "assistant_rights"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>>;
     readonly usedLimits: Schema.$Array<Schema.Struct<{
         readonly account: Schema.String;
@@ -232,7 +235,7 @@ export const StorageShown: Schema.Struct<{
             readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
         }>]>;
         readonly categories: Schema.$Array<Schema.Struct<{
-            readonly category: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>;
+            readonly category: Schema.Union<readonly [Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>, Schema.brand<Schema.String, "Unlisted">]>;
             readonly files: Schema.Int;
             readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
                 readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;

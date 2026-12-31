@@ -1,7 +1,7 @@
 import { Detected, Setup } from "@ownmcp.dev/actions/clients";
 import type { ClosedProfile } from "@ownmcp.dev/contracts/profile";
 import { Schema } from "effect";
-import { type LocalClientId, programOf, type ShownProgram, shownPrograms } from "./assistant-programs.ts";
+import { type LocalClientId, programIdOf, programOf, type ShownProgram, shownPrograms } from "./assistant-programs.ts";
 import { ListedProfile } from "./assistant-state.ts";
 import { type Connection, isExtension, usesOf } from "./assistant-connect-run.ts";
 
@@ -15,7 +15,7 @@ export type Row = { readonly program: ShownProgram; readonly client: LocalClient
 
 const connectedAs = (seen: Seen, id: LocalClientId) =>
   seen.setup
-    .flatMap(({ client, registration }) => (programOf(client).id === id && registration.state === "valid" ? [registration.profile] : []))
+    .flatMap(({ client, registration }) => (programIdOf(client) === id && registration.state === "valid" ? [registration.profile] : []))
     .find((profile) => seen.profiles.some((held) => held.id === profile && held.disconnected !== true));
 
 export const rowsIn = (seen: Seen): ReadonlyArray<Row> =>
@@ -34,7 +34,7 @@ export const questionIn = (connection: Connection) => {
 
 const isShared = ({ profiles, setup }: Seen, id: LocalClientId, profile: string) =>
   profiles.some((held) => held.id === profile && held.programs?.some((other) => other !== id) === true) ||
-  setup.some(({ client, registration }) => "profile" in registration && registration.profile === profile && programOf(client).id !== id);
+  setup.some(({ client, registration }) => "profile" in registration && registration.profile === profile && programIdOf(client) !== id);
 
 const waits = 10 * 60_000;
 

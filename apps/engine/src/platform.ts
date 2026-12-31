@@ -53,7 +53,7 @@ export class SettingsFile extends Context.Service<SettingsFile, Held<SqlClient.S
 
 export class DispatchJournal extends Context.Service<DispatchJournal, { readonly use: Use<Journal, StoreClosed | StorageFull> }>()("ownmcp/engine/DispatchJournal") {}
 
-type Seen = Omit<CheckedStore, "renewedAt"> & { readonly file: string };
+type Seen = Omit<CheckedStore, "store" | "renewedAt"> & { readonly store: StoreName; readonly file: string };
 
 export type SeenStore = Seen & { readonly renewedAt: number | undefined };
 

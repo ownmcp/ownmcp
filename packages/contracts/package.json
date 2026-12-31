@@ -27,7 +27,8 @@
     "./schedule": "./schedule.ts",
     "./settings": "./settings.ts",
     "./storage": "./storage.ts",
-    "./tailscale": "./tailscale.ts"
+    "./tailscale": "./tailscale.ts",
+    "./unlisted": "./unlisted.ts"
   },
   "dependencies": {
     "effect": "4.2.0"

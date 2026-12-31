@@ -1,6 +1,6 @@
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { AccountState } from "@ownmcp.dev/contracts/grant";
-import { Rule, type TimeZone, weekdayNames } from "@ownmcp.dev/contracts/schedule";
+import { Rule, RuleAnswered, weekdayNames } from "@ownmcp.dev/contracts/schedule";
 import type { LimitRow, ScheduleShown } from "@ownmcp.dev/contracts/settings";
 import { DateTime, Effect, Fiber, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
@@ -11,6 +11,7 @@ import { readLimits } from "./limits.ts";
 import { failureLine, stoppedText } from "./pages/lines.ts";
 import { inTurnResult, rereading } from "./pages/reads.ts";
 import { panel, row, texts } from "./panel.ts";
+import { reasons } from "./stores.ts";
 import { Switch } from "./ui/switch.ts";
 import { cn } from "./ui/utils.ts";
 
@@ -40,7 +41,9 @@ const changing: Place = {
   look: "The switch may already have changed. This page shows its real state within a minute.",
 };
 
-const RuleKept = Schema.Struct({ id: Schema.String, rule: Rule });
+const RuleKept = Schema.Struct({ id: Schema.String, rule: RuleAnswered });
+
+const isKept = Schema.is(Schema.Array(Schema.Struct({ ...RuleKept.fields, rule: Rule })));
 
 const Known = Schema.Struct({
   on: Schema.Boolean,
@@ -76,7 +79,7 @@ const yearOf = (day: number) => new Date(day * dayLength).getUTCFullYear();
 
 const weekdays = weekdayNames.map((name) => ({ name, word: `${name.charAt(0).toUpperCase()}${name.slice(1)}` }));
 
-const daysOf = ({ weekdays: chosen, interval }: Rule) => {
+const daysOf = ({ weekdays: chosen, interval }: RuleAnswered) => {
   const flags = weekdays.map(({ name }) => chosen.includes(name));
   const words = weekdays.flatMap(({ word }, index) => (flags[index] === true ? [word] : []));
   if (words.length === weekdays.length && interval === 1) return copy.everyDay;
@@ -86,12 +89,12 @@ const daysOf = ({ weekdays: chosen, interval }: Rule) => {
   return interval === 1 ? days : copy.weeks(days, interval);
 };
 
-const sentenceOf = (rule: Rule, wordOf: (kind: string) => string) => {
+const sentenceOf = (rule: RuleAnswered, wordOf: (kind: string) => string) => {
   const sentence = copy.rule(daysOf(rule), rule.start, rule.end, rule.zone);
   return rule.classes === undefined ? sentence : copy.kinds(listed.format(rule.classes.map(wordOf)), sentence);
 };
 
-const dayIn = (zone: TimeZone, instant: DateTime.Utc, near: Local | null) => {
+const dayIn = (zone: string, instant: DateTime.Utc, near: Local | null) => {
   const at = DateTime.toEpochMillis(instant);
   return Result.getOrElse(
     Result.try(() => {
@@ -110,7 +113,7 @@ const dayText = (day: number, today: number) => {
   return yearOf(day) === yearOf(today) ? dated.format(at) : datedWithYear.format(at);
 };
 
-const momentOf = (zone: TimeZone, from: DateTime.Utc, { opensAt, closesAt }: Next) => {
+const momentOf = (zone: string, from: DateTime.Utc, { opensAt, closesAt }: Next) => {
   const open = closesAt !== null && (opensAt === null || DateTime.toEpochMillis(closesAt.at) < DateTime.toEpochMillis(opensAt.at));
   const local = open ? closesAt : opensAt;
   if (local === null) return null;
@@ -169,7 +172,9 @@ class ChangeTimes extends Command.Service<ChangeTimes>()("ownmcp/ChangeTimes", {
 }) {
   static readonly layer = this.toLayer(({ account, on, revision, rules }) =>
     Effect.gen(function* () {
-      const change = Effect.scoped(Effect.flatMap(engine, (client) => (on ? client["schedule set"]({ account, rules, on, expectedRevision: revision }) : client["schedule off"]({ account, expectedRevision: revision }))));
+      const kept = isKept(rules) ? rules : null;
+      if (on && kept === null) return TimesMessage.Changed({ wanted: on, revision: null, note: { text: reasons.newer_version, wanted: on, failed: true }, read: null });
+      const change = Effect.scoped(Effect.flatMap(engine, (client) => (kept !== null && on ? client["schedule set"]({ account, rules: kept, on, expectedRevision: revision }) : client["schedule off"]({ account, expectedRevision: revision }))));
       const done = yield* Effect.result(Effect.flatMap(Effect.forkDetach(change), Fiber.join));
       const answer = yield* inTurnResult(readTimes(account));
       const read = Result.isSuccess(answer) ? { times: answer.success } : null;

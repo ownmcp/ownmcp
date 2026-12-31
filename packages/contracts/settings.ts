@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { Registration } from "./grant.ts";
-import { ActionClass, CalendarDate, Rule } from "./schedule.ts";
+import { ActionClass, CalendarDate, Rule, RuleAnswered } from "./schedule.ts";
 
 export const LimitKey = Schema.Literals(["class", "route", "day"]);
 
@@ -42,7 +42,7 @@ export const LimitReceipt = Schema.Struct({
   history: Schema.Literals(["retained", "capacity"]),
 });
 
-export const RuleEntry = Schema.Struct({ id: Schema.String, revision: Revision, rule: Rule });
+export const RuleEntry = Schema.Struct({ id: Schema.String, revision: Revision, rule: RuleAnswered });
 
 export const ScheduleView = Schema.Struct({ account: Account, on: Schema.Boolean, closedDates: Schema.Array(CalendarDate), rules: Schema.Array(RuleEntry), revision: Revision });
 
@@ -114,7 +114,7 @@ const ruleFields = { ...changeFields, setting: Schema.Literal("schedule"), actio
 export const ActivityChange = Schema.Union([
   Schema.Struct({ ...limitFields, ...retained(Limit) }),
   Schema.Struct({ ...limitFields, ...capacity }),
-  Schema.Struct({ ...ruleFields, ...retained(Rule) }),
+  Schema.Struct({ ...ruleFields, ...retained(RuleAnswered) }),
   Schema.Struct({ ...ruleFields, ...capacity }),
   Schema.Struct({ ...changeFields, setting: Schema.Literal("schedule"), action: Schema.Literals(["replace", "off"]), ruleId: Schema.Null, history: Schema.Literal("unsupported") }),
 ]);

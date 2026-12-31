@@ -29,7 +29,7 @@ export const AccountConnectAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -54,7 +54,7 @@ export const ArrivalAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -68,7 +68,7 @@ export const ArrivalAttempt: Schema.Struct<{
 // @public (undocumented)
 export const AttemptedBy: Schema.Union<readonly [Schema.Struct<{
     readonly kind: Schema.Literal<"owner">;
-    readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"assistant">;
     readonly profile: Schema.String;
@@ -84,7 +84,7 @@ export type AttemptedBy = typeof AttemptedBy.Type;
 // @public (undocumented)
 export const AutostartAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"settings set">;
-    readonly target: Schema.Literal<"autostart">;
+    readonly target: Schema.Union<readonly [Schema.Literal<"autostart">, Schema.brand<Schema.String, "Unlisted">]>;
     readonly wanted: Schema.Boolean;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"observed">;
@@ -98,7 +98,7 @@ export const AutostartAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -142,7 +142,7 @@ export const CaptureDeletionAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -175,7 +175,7 @@ export const ConnectAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -205,7 +205,7 @@ export const DeletionAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -219,7 +219,7 @@ export const DeletionAttempt: Schema.Struct<{
 // @public (undocumented)
 export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly action: Schema.Literal<"settings set">;
-    readonly target: Schema.Literal<"autostart">;
+    readonly target: Schema.Union<readonly [Schema.Literal<"autostart">, Schema.brand<Schema.String, "Unlisted">]>;
     readonly wanted: Schema.Boolean;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"observed">;
@@ -233,7 +233,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -260,7 +260,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -295,7 +295,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -325,7 +325,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -354,7 +354,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -379,7 +379,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -404,7 +404,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -429,7 +429,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -460,7 +460,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -487,7 +487,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -512,7 +512,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -540,7 +540,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -551,7 +551,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"storage renew">;
-    readonly target: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
+    readonly target: Schema.Union<readonly [Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"renewed">;
     }>, Schema.Struct<{
@@ -564,7 +564,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -591,7 +591,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -617,7 +617,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -639,7 +639,22 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.brand<Schema.String, "Unlisted">;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -657,7 +672,7 @@ export type DeviceAttempt = typeof DeviceAttempt.Type;
 export const DeviceAttempts: Schema.Struct<{
     readonly attempts: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
         readonly action: Schema.Literal<"settings set">;
-        readonly target: Schema.Literal<"autostart">;
+        readonly target: Schema.Union<readonly [Schema.Literal<"autostart">, Schema.brand<Schema.String, "Unlisted">]>;
         readonly wanted: Schema.Boolean;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"observed">;
@@ -671,7 +686,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -698,7 +713,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -733,7 +748,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -763,7 +778,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -792,7 +807,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -817,7 +832,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -842,7 +857,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -867,7 +882,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -898,7 +913,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -925,7 +940,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -950,7 +965,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -978,7 +993,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -989,7 +1004,7 @@ export const DeviceAttempts: Schema.Struct<{
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"storage renew">;
-        readonly target: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
+        readonly target: Schema.Union<readonly [Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>, Schema.brand<Schema.String, "Unlisted">]>;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"renewed">;
         }>, Schema.Struct<{
@@ -1002,7 +1017,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1029,7 +1044,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1055,7 +1070,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1077,7 +1092,22 @@ export const DeviceAttempts: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"assistant">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
+        }>]>;
+    }>, Schema.Struct<{
+        readonly action: Schema.brand<Schema.String, "Unlisted">;
+        readonly id: Schema.String;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"owner">;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1101,7 +1131,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
     }>>>;
     readonly attempts: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
         readonly action: Schema.Literal<"settings set">;
-        readonly target: Schema.Literal<"autostart">;
+        readonly target: Schema.Union<readonly [Schema.Literal<"autostart">, Schema.brand<Schema.String, "Unlisted">]>;
         readonly wanted: Schema.Boolean;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"observed">;
@@ -1115,7 +1145,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1142,7 +1172,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1177,7 +1207,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1207,7 +1237,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1236,7 +1266,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1261,7 +1291,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1286,7 +1316,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1311,7 +1341,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1342,7 +1372,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1369,7 +1399,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1394,7 +1424,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1422,7 +1452,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1433,7 +1463,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"storage renew">;
-        readonly target: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
+        readonly target: Schema.Union<readonly [Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>, Schema.brand<Schema.String, "Unlisted">]>;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"renewed">;
         }>, Schema.Struct<{
@@ -1446,7 +1476,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1473,7 +1503,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1499,7 +1529,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1521,7 +1551,22 @@ export const DeviceAttemptsShown: Schema.Struct<{
         readonly at: Schema.DateTimeUtcFromString;
         readonly by: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"owner">;
-            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"assistant">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
+        }>]>;
+    }>, Schema.Struct<{
+        readonly action: Schema.brand<Schema.String, "Unlisted">;
+        readonly id: Schema.String;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"owner">;
+            readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
@@ -1550,7 +1595,7 @@ export const DisconnectAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -1597,7 +1642,7 @@ export const GrantAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -1627,7 +1672,7 @@ export const GroupAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -1637,6 +1682,446 @@ export const GroupAttempt: Schema.Struct<{
         readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
+
+// @public (undocumented)
+export const isListedAttempt: (attempt: DeviceAttempt) => attempt is ListedAttempt;
+
+// @public (undocumented)
+export const ListedAttempt: Schema.Union<readonly [Schema.Struct<{
+    readonly action: Schema.Literal<"settings set">;
+    readonly target: Schema.Union<readonly [Schema.Literal<"autostart">, Schema.brand<Schema.String, "Unlisted">]>;
+    readonly wanted: Schema.Boolean;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"observed">;
+        readonly value: Schema.Boolean;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"refused">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"client group">;
+    readonly target: Schema.String;
+    readonly registration: Schema.optionalKey<Schema.Literal<true>>;
+    readonly wanted: Schema.Boolean;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"observed">;
+        readonly value: Schema.Boolean;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"client grant">;
+    readonly target: Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
+    }>]>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"saved">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"client connect">;
+    readonly target: Schema.String;
+    readonly profile: Schema.String;
+    readonly outcome: Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["applied", "already_registered", "already_configured", "not_supported", "unresolved"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly state: Schema.Literal<"client_managed">;
+        readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement", "extension"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>]>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"client undo">;
+    readonly target: Schema.String;
+    readonly outcome: Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["removed", "already_absent", "unresolved", "entry_left"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly state: Schema.Literal<"client_managed">;
+        readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement", "extension"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>]>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"account pause">;
+    readonly target: Schema.String;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"account resume">;
+    readonly target: Schema.String;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"account disconnect">;
+    readonly target: Schema.String;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"account connect">;
+    readonly target: Schema.Union<readonly [Schema.Struct<{
+        readonly integration: Schema.String;
+    }>, Schema.Struct<{
+        readonly account: Schema.String;
+    }>, Schema.Struct<{
+        readonly attempt: Schema.String;
+    }>]>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["opening", "waiting", "checking", "connected", "cancelled"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"account delete-data">;
+    readonly target: Schema.String;
+    readonly asked: Schema.$Array<Schema.String>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
+        readonly held: Schema.$Array<Schema.String>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"capture delete">;
+    readonly target: Schema.NullOr<Schema.String>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["erased", "held"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"storage reclaim">;
+    readonly target: Schema.Null;
+    readonly asked: Schema.Int;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly completed: Schema.Int;
+        readonly remaining: Schema.Int;
+        readonly skipped: Schema.Int;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"storage renew">;
+    readonly target: Schema.Union<readonly [Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>, Schema.brand<Schema.String, "Unlisted">]>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"renewed">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"client remove">;
+    readonly target: Schema.Struct<{
+        readonly clientId: Schema.String;
+        readonly name: Schema.optionalKey<Schema.String>;
+    }>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"removed">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"tailscale route">;
+    readonly target: Schema.Literal<"private_network">;
+    readonly wanted: Schema.Boolean;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["off", "off_unsaved", "unmeasured", "needs_app", "not_installed", "not_running", "signed_out", "needs_approval", "tagged", "incomplete", "https_off", "no_permission", "port_taken", "funnel_on", "starting", "ready", "stopping", "unreachable", "connection_unavailable", "sign_ins_pending", "sign_ins_unavailable", "withdrawal_unverified"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"first sign-in">;
+    readonly target: Schema.Struct<{
+        readonly clientId: Schema.String;
+        readonly name: Schema.String;
+    }>;
+    readonly outcome: Schema.Struct<{
+        readonly kind: Schema.Literal<"signed_in">;
+    }>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>]>;
+
+// @public (undocumented)
+export type ListedAttempt = typeof ListedAttempt.Type;
 
 // @public (undocumented)
 export const PauseAttempt: Schema.Struct<{
@@ -1655,7 +2140,7 @@ export const PauseAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -1686,7 +2171,7 @@ export const ReclaimAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -1716,7 +2201,7 @@ export const RemovalAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -1730,7 +2215,7 @@ export const RemovalAttempt: Schema.Struct<{
 // @public (undocumented)
 export const RenewalAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"storage renew">;
-    readonly target: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
+    readonly target: Schema.Union<readonly [Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"renewed">;
     }>, Schema.Struct<{
@@ -1743,7 +2228,7 @@ export const RenewalAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -1771,7 +2256,7 @@ export const ResumeAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -1800,7 +2285,7 @@ export const RouteAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -1832,7 +2317,7 @@ export const UndoAttempt: Schema.Struct<{
     readonly at: Schema.DateTimeUtcFromString;
     readonly by: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"owner">;
-        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
@@ -1842,6 +2327,27 @@ export const UndoAttempt: Schema.Struct<{
         readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
+
+// @public (undocumented)
+export const UnlistedAttempt: Schema.Struct<{
+    readonly action: Schema.brand<Schema.String, "Unlisted">;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Union<readonly [Schema.Literals<readonly ["interface", "command"]>, Schema.brand<Schema.String, "Unlisted">]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>]>;
+}>;
+
+// @public (undocumented)
+export type UnlistedAttempt = typeof UnlistedAttempt.Type;
 
 // (No @packageDocumentation comment for this package)
 
