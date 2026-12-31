@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
+import path from "node:path";
 import { accountLayout } from "@ownmcp.dev/browser/profile";
 import { RecipeVersion } from "@ownmcp.dev/format/registry";
 import { keyFor, ready, unavailable } from "@ownmcp.dev/mirror/credential";
@@ -10,6 +11,7 @@ import { Duration, Effect, Layer } from "effect";
 import type { SqlClient } from "effect/sql";
 import { savedSession } from "../../../../fixtures/chat/bridge.ts";
 import { startService } from "../../../../fixtures/chat/service.ts";
+import { folderIn, saveIn } from "../../test/account-files.ts";
 import { endsBefore, scratch } from "../../test/bridge/folder.ts";
 import { pooled } from "../../test/bridge/pooled.ts";
 import { childProgram, disconnectProgram, inFile, savedAt, twoFormats } from "../../test/bridge/saved.ts";
@@ -62,6 +64,51 @@ describe("the deletion of the sign-in of an account of a bridge", () => {
       between: { rows: 0, message: markerBody(account) },
       second: { _tag: "Done", state: "erased", classes: [{ name: "mirror", result: "erased" }] },
       file: false,
+    });
+  }, 30_000);
+
+  test("goes with its messages and leaves its saved files, and no class of the answer names the session", async () => {
+    const { root, engine, account } = await disconnected("session-files");
+    await engine.close();
+    await saveIn(root, account, { "photo.png": "a picture" });
+    const again = await engineAt(root, { bridges });
+    endsBefore(root, again.close);
+    await signedIn(root, account);
+    const answer = await again.erase(account, [mirrorClass, browserClass]);
+    expect({ answer, photo: existsSync(path.join(folderIn(root, account), "photo.png")), store: existsSync(mirrorLayout(root).fileOf(account, generation)) }).toEqual({
+      answer: {
+        _tag: "Done",
+        state: "disconnected",
+        classes: [
+          { name: "mirror", result: "erased" },
+          { name: "browser", result: "erased" },
+          { name: "file", result: "retained", folder: folderIn(root, account), files: 1, others: "none" },
+        ],
+      },
+      photo: true,
+      store: false,
+    });
+  }, 30_000);
+
+  test("alone keeps its saved files, and no class of the answer names the session", async () => {
+    const { root, engine, account } = await disconnected("session-files-alone");
+    await engine.close();
+    await saveIn(root, account, { "photo.png": "a picture" });
+    const again = await engineAt(root, { bridges });
+    endsBefore(root, again.close);
+    await signedIn(root, account);
+    const answer = await again.erase(account, [browserClass]);
+    expect({ answer, rows: await rowsIn(root, account) }).toEqual({
+      answer: {
+        _tag: "Done",
+        state: "disconnected",
+        classes: [
+          { name: "browser", result: "erased" },
+          { name: "mirror", result: "retained" },
+          { name: "file", result: "retained", folder: folderIn(root, account), files: 1, others: "none" },
+        ],
+      },
+      rows: 0,
     });
   }, 30_000);
 
@@ -120,6 +167,32 @@ describe("the deletion of the sign-in of an account of a bridge", () => {
       isGone: true,
       state: "Disconnected",
       message: markerBody(account),
+    });
+  }, 30_000);
+
+  test("that a failed disconnect left open is held under the class browser alone", async () => {
+    let isLocked = false;
+    const root = scratch("session-left-open");
+    const credentials = fileCredentials(root);
+    const locked = unavailable("ItemLocked");
+    const engine = await engineAt(root, {
+      bridges,
+      retry: Duration.minutes(5),
+      fixture: { credentials: { ...credentials, lookup: (ref) => Effect.suspend(() => (isLocked ? Effect.succeed(locked) : credentials.lookup(ref))), keyring: Effect.sync(() => (isLocked ? locked : ready)) } },
+    });
+    endsBefore(root, engine.close);
+    const account = await connect(root, engine, "alice");
+    await signedIn(root, account);
+    isLocked = true;
+    const left = await engine.disconnect(account).then(
+      () => "ended",
+      () => "failed",
+    );
+    const answer = await engine.erase(account, [browserClass]);
+    expect({ left, answer, rows: await rowsIn(root, account) }).toEqual({
+      left: "failed",
+      answer: { _tag: "Done", state: "disconnected", classes: [{ name: "browser", result: "held", cause: "locked" }, { name: "mirror", result: "retained" }] },
+      rows: 3,
     });
   }, 30_000);
 
