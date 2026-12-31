@@ -79,7 +79,7 @@ const foundIn = (answer: Reconciled): Effect.Effect<Schema.Json, unknown> => {
 
 type AddressOf = (thread: ThreadId) => ThreadAddress;
 
-type Reading = (connection: Connection, addressOf: AddressOf) => Effect.Effect<unknown, unknown> | undefined;
+type Reading = (connection: Connection, addressOf: AddressOf, account: string) => Effect.Effect<unknown, unknown> | undefined;
 
 type Writing = (connection: Connection, addressOf: AddressOf, id: WriteRequestId) => Effect.Effect<WriteOutcome> | undefined;
 
@@ -101,7 +101,7 @@ const readingOf = (operation: string, input: Schema.Json): Option.Option<Reading
     case "getThread":
       return Option.map(decoded(Inputs.getThread, input), ({ thread }) => (connection, addressOf) => connection.getThread?.(addressOf(thread)).pipe(Effect.flatMap(jsonOf(ThreadInfo))));
     case "findPost":
-      return Option.map(decoded(Inputs.findPost, input), ({ request }) => (connection) => connection.findPost?.(request).pipe(Effect.result, Effect.flatMap((answer) => foundIn(reconciled(request, answer)))));
+      return Option.map(decoded(Inputs.findPost, input), ({ request }) => (connection, _, account) => connection.findPost?.(request).pipe(Effect.result, Effect.flatMap((answer) => foundIn(reconciled({ request, account }, answer)))));
     default:
       return Option.some((connection) => {
         const own = ownIn(connection, operation);
@@ -137,7 +137,7 @@ export const bridgeHost = ({ capabilities }: Pick<Bridge, "capabilities">, healt
         const reading = callable(operation, "read", readingOf(operation, input));
         if (Option.isNone(reading)) return yield* new ProofFailed({ failure: deniedBeforeCall(operation) });
         yield* unpaused;
-        return yield* Effect.suspend(() => reading.value(connection, addressIn(account)) ?? Effect.succeed(undefined)).pipe(
+        return yield* Effect.suspend(() => reading.value(connection, addressIn(account), account) ?? Effect.succeed(undefined)).pipe(
           Effect.filterOrFail(isJson, () => "unreadable"),
           Effect.catchCause((cause) => Effect.flatMap(Clock.currentTimeMillis, (now): Effect.Effect<never, ExecutorFailure> => Effect.fail(readFailureOf(errorIn(cause), { operation, account, now })))),
         );

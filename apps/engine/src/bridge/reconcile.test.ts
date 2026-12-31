@@ -22,9 +22,10 @@ test.each([
   ["a post without an id", Result.succeed({ thread, timestamp }), unreadable],
   ["a post with an empty id", Result.succeed({ id: "", thread, timestamp }), unreadable],
   ["a post without a chat", Result.succeed({ id: "m-1", timestamp }), unreadable],
+  ["a post of another account", Result.succeed({ id: "m-1", thread: { ...thread, account: "b" }, timestamp }), unreadable],
   ["a post whose time is text", Result.succeed({ id: "m-1", thread, timestamp: "2026-01-02T03:04:05.000Z" }), unreadable],
   ["a refusal of the provider", Result.fail(refused), { _tag: "Failed", error: refused }],
   ["a session store that is retired", Result.fail(retired), { _tag: "Failed", error: retired }],
 ] as const)("an answer with %s", (_, answer, expected) => {
-  expect<unknown>(reconciled("w-1", answer)).toEqual(expected);
+  expect<unknown>(reconciled({ request: "w-1", account: "a" }, answer)).toEqual(expected);
 });

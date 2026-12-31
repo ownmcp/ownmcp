@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Effect, Exit, Layer, Result, Scope } from "effect";
+import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
+import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import { DateTime, Effect, Exit, Layer, Result, Scope, SubscriptionRef } from "effect";
 import type { Happening } from "../../../../fixtures/chat/happening.ts";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import type { Enrolled } from "../../src/accounts.ts";
@@ -32,17 +34,20 @@ const { descriptor } = chatBridge.capabilities;
 
 const withoutFinding = { ...chatBridge.capabilities, descriptor: { ...descriptor, capabilities: descriptor.capabilities.filter((name) => name !== "findPost") } };
 
-const started = async (held = finding()) => {
+const started = async (held = finding(), answering: (connection: Connection, joined: number) => Connection = (connection) => connection) => {
   const root = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-bridge-check-"));
   closers.push(async () => rmSync(root, { recursive: true, force: true }));
   const scope = Effect.runSync(Scope.make());
   closers.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
   const { service, port } = await Effect.runPromise(Scope.provide(chatPort([account]), scope));
   await seedAccounts(root, [account]);
+  const source = sourceWith([inRoom]);
+  const joined = Effect.map(SubscriptionRef.get(source), ([row]) => row?.connection ?? 0);
+  const connections: BridgeConnections = { ...port, connection: (named) => Effect.zipWith(port.connection(named), joined, answering) };
   const target = testEndpoint(root);
   const lease = scriptedLease(() => Effect.succeed(fixtureSite().executor)).lease;
-  const bridges = layerBridges([held]).pipe(Layer.provide(Layer.succeed(BridgeConnections)(port)));
-  const daemon = runDaemon(platformAt(root).place, target, undefined, Layer.merge(enrolmentOf(sourceWith([inRoom]), lease), bridges));
+  const bridges = layerBridges([held]).pipe(Layer.provide(Layer.succeed(BridgeConnections)(connections)));
+  const daemon = runDaemon(platformAt(root).place, target, undefined, Layer.merge(enrolmentOf(source, lease), bridges));
   await daemon.announced;
   closers.push(() => daemon.stop());
   const answered = async (name: string, input: unknown) => {
@@ -55,6 +60,7 @@ const started = async (held = finding()) => {
     send: (intentId: string) => answered("tool call", { ...write(intentId), input: { room, text } }),
     check: (intentId: string) => answered("attempt check", write(intentId)),
     show: (intentId: string) => answered("attempt show", write(intentId)),
+    signInAgain: () => Effect.runPromise(SubscriptionRef.set(source, [{ ...inRoom, connection: 2 }])),
     counts: () => ({ looked: service.count("/post"), sent: service.count("/send") }),
   };
 };
@@ -99,6 +105,23 @@ describe("a check of a post to a chat", () => {
     await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) }, { _tag: "NextLookup", ends });
     await send("i-1");
     expect({ failed: await check("i-1"), between: await show("i-1"), next: await check("i-1"), counts: counts() }).toEqual({ failed: error, between: maybe, next: committed("m-1", at(1)), counts: { looked: 2, sent: 1 } });
+  });
+
+  test("leaves a post unclear when the bridge names a message of another account", async () => {
+    const posted = { id: MessageId.make("m-1"), thread: { platform: "invented", account: "d", id: ThreadId.make(room) }, timestamp: DateTime.makeUnsafe(at(1)) };
+    const { play, send, check, show } = await started(finding(), (connection) => ({ ...connection, findPost: () => Effect.succeed(posted) }));
+    await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) });
+    expect({ sent: await send("i-1"), checked: await check("i-1"), shown: await show("i-1") }).toEqual({ sent: "OutcomeUnknown", checked: "UpstreamChanged", shown: maybe });
+  });
+
+  test("asks the connection of the newest sign-in, and leaves a post unclear that it does not know", async () => {
+    const asked: Array<number> = [];
+    const { play, send, check, signInAgain } = await started(finding(), (connection, joined) => ({ ...connection, findPost: () => Effect.sync(() => (asked.push(joined), null)) }));
+    await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) });
+    await send("i-1");
+    const before = await check("i-1");
+    await signInAgain();
+    expect({ before, after: await check("i-1"), asked }).toEqual({ before: maybe, after: maybe, asked: [1, 2] });
   });
 
   test("asks nothing of a bridge that declares no lookup", async () => {
