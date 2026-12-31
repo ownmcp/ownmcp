@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { Effect, Option } from "effect";
 import { scratch } from "../../test/harness.ts";
-import { proof } from "./reach-mode.ts";
+import { childEnvironment, testEngine } from "../../test/platform-engine.ts";
+import { proof, reachMode } from "./reach-mode.ts";
 import { helperOf, makeReach, type StartHelper, type Told } from "./reach.ts";
 
 const child = [process.execPath, path.join(import.meta.dir, "..", "..", "test", "reach-child.ts")];
@@ -141,10 +142,9 @@ describe("whether a path answers", () => {
 
   test("a clock that is set back makes no question longer", async () => {
     const reach = makeReach(helpers().start, { wait: 100 });
-    const answer = run(reach.answers(`${drive}/codex`));
-    await Bun.sleep(10);
+    await run(reach.answers(`${drive}/codex`));
     setSystemTime(new Date(Date.now() - 3_600_000));
-    expect(await Promise.race([answer, Bun.sleep(4000).then(() => "still waits")])).toBe(false);
+    expect(await Promise.race([run(reach.answers(`${drive}/codex`)), Bun.sleep(4000).then(() => "still waits")])).toBe(false);
   });
 
   test("a helper that cannot start leaves every path as readable as before", async () => {
@@ -178,23 +178,26 @@ describe("whether a path answers", () => {
     expect(answered).toEqual([]);
   });
 
-  test("the engine program itself is the helper", async () => {
-    const answered = await new Promise((resolve) => {
-      const helper = helperOf([process.execPath, path.join(import.meta.dir, "..", "main.ts")])({ ready: () => helper.ask("/home/a"), answered: (file) => (helper.end(), resolve(file)), gone: () => resolve("gone") });
-    });
-    expect(answered).toBe("/home/a");
+  test("the engine program itself is the helper, and ends with its input", async () => {
+    const helper = Bun.spawn([process.execPath, ...testEngine, reachMode], { env: childEnvironment(scratch("helper")), stdin: new TextEncoder().encode('1 ""\n'), stdout: "pipe", stderr: "ignore", timeout: 10_000 });
+    expect({ said: await helper.stdout.text(), exit: await helper.exited }).toEqual({ said: "ready\n1\n", exit: 0 });
   });
 
   test.skipIf(process.platform === "win32")("a healthy path answers while a hundred others hang in the helper, and each of those once its drive is back", async () => {
     const root = scratch("hanging");
     const silent = Array.from({ length: 100 }, (_, at) => path.join(root, `${at}.silent`));
     expect(Bun.spawnSync(["mkfifo", ...silent]).exitCode).toBe(0);
-    const reach = makeReach(helperOf(child), { wait: 1000, freshFor: 0 });
+    let helpers = 0;
+    const reach = makeReach((told) => {
+      helpers += 1;
+      return helperOf(child)(told);
+    }, { wait: 1000, freshFor: 0 });
     const hanging = await run(Effect.forEach(silent, reach.answers, { concurrency: "unbounded" }));
     const healthy = await run(reach.answers(path.join(root, "settings.json")));
+    await Bun.sleep(1500);
     const back = run(Effect.forEach(silent, reach.whenAnswers, { concurrency: "unbounded", discard: true }));
     for (const file of silent) fs.closeSync(fs.openSync(file, "r+"));
-    expect({ hanging: hanging.includes(true), healthy, back: await Promise.race([back.then(() => true), Bun.sleep(4000).then(() => false)]) }).toEqual({ hanging: false, healthy: true, back: true });
+    expect({ hanging: hanging.includes(true), healthy, back: await Promise.race([back.then(() => true), Bun.sleep(4000).then(() => false)]), helpers }).toEqual({ hanging: false, healthy: true, back: true, helpers: 1 });
   });
 
   test("one helper answers for a file, a missing file, a folder and a missing folder", async () => {
