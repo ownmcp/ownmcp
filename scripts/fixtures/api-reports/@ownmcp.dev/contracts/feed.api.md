@@ -8,18 +8,18 @@ import { Schema } from 'effect';
 
 // @public (undocumented)
 export const FeedChange: Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
-    readonly projection: Schema.Literals<readonly ["applied", "kept"]>;
+    readonly projection: Schema.Union<readonly [Schema.Literals<readonly ["applied", "kept"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly position: Schema.String;
     readonly sequence: Schema.Int;
     readonly logGeneration: Schema.Int;
     readonly _tag: Schema.Literal<"event">;
 } & {
     readonly removed: Schema.Boolean;
-    readonly skipped: Schema.Literal<"ResultTooLarge">;
+    readonly skipped: Schema.Union<readonly [Schema.Literal<"ResultTooLarge">, Schema.brand<Schema.String, "Unlisted">]>;
     readonly kind: Schema.String;
     readonly id: Schema.String;
 }>, Schema.Struct<{
-    readonly projection: Schema.Literals<readonly ["applied", "kept"]>;
+    readonly projection: Schema.Union<readonly [Schema.Literals<readonly ["applied", "kept"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly position: Schema.String;
     readonly sequence: Schema.Int;
     readonly logGeneration: Schema.Int;
@@ -30,7 +30,7 @@ export const FeedChange: Schema.Union<readonly [Schema.Union<readonly [Schema.St
     readonly kind: Schema.String;
     readonly id: Schema.String;
 }>, Schema.Struct<{
-    readonly projection: Schema.Literals<readonly ["applied", "kept"]>;
+    readonly projection: Schema.Union<readonly [Schema.Literals<readonly ["applied", "kept"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly position: Schema.String;
     readonly sequence: Schema.Int;
     readonly logGeneration: Schema.Int;
@@ -46,7 +46,7 @@ export const FeedChange: Schema.Union<readonly [Schema.Union<readonly [Schema.St
     readonly _tag: Schema.Literal<"updated">;
 } & {
     readonly removed: Schema.Boolean;
-    readonly skipped: Schema.Literal<"ResultTooLarge">;
+    readonly skipped: Schema.Union<readonly [Schema.Literal<"ResultTooLarge">, Schema.brand<Schema.String, "Unlisted">]>;
     readonly kind: Schema.String;
     readonly id: Schema.String;
 }>, Schema.Struct<{
@@ -78,7 +78,7 @@ export const FeedEntity: Schema.Union<readonly [Schema.Struct<{
     readonly sequence: Schema.Int;
 } & {
     readonly removed: Schema.Boolean;
-    readonly skipped: Schema.Literal<"ResultTooLarge">;
+    readonly skipped: Schema.Union<readonly [Schema.Literal<"ResultTooLarge">, Schema.brand<Schema.String, "Unlisted">]>;
     readonly kind: Schema.String;
     readonly id: Schema.String;
 }>, Schema.Struct<{
@@ -101,18 +101,18 @@ export type FeedEntity = typeof FeedEntity.Type;
 
 // @public (undocumented)
 export const FeedEvent: Schema.Union<readonly [Schema.Struct<{
-    readonly projection: Schema.Literals<readonly ["applied", "kept"]>;
+    readonly projection: Schema.Union<readonly [Schema.Literals<readonly ["applied", "kept"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly position: Schema.String;
     readonly sequence: Schema.Int;
     readonly logGeneration: Schema.Int;
     readonly _tag: Schema.Literal<"event">;
 } & {
     readonly removed: Schema.Boolean;
-    readonly skipped: Schema.Literal<"ResultTooLarge">;
+    readonly skipped: Schema.Union<readonly [Schema.Literal<"ResultTooLarge">, Schema.brand<Schema.String, "Unlisted">]>;
     readonly kind: Schema.String;
     readonly id: Schema.String;
 }>, Schema.Struct<{
-    readonly projection: Schema.Literals<readonly ["applied", "kept"]>;
+    readonly projection: Schema.Union<readonly [Schema.Literals<readonly ["applied", "kept"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly position: Schema.String;
     readonly sequence: Schema.Int;
     readonly logGeneration: Schema.Int;
@@ -123,7 +123,7 @@ export const FeedEvent: Schema.Union<readonly [Schema.Struct<{
     readonly kind: Schema.String;
     readonly id: Schema.String;
 }>, Schema.Struct<{
-    readonly projection: Schema.Literals<readonly ["applied", "kept"]>;
+    readonly projection: Schema.Union<readonly [Schema.Literals<readonly ["applied", "kept"]>, Schema.brand<Schema.String, "Unlisted">]>;
     readonly position: Schema.String;
     readonly sequence: Schema.Int;
     readonly logGeneration: Schema.Int;
@@ -144,7 +144,7 @@ export const FeedGap: Schema.Struct<{
     readonly gap: Schema.Struct<{
         readonly after: Schema.String;
         readonly resumeAfterGap: Schema.optionalKey<Schema.String>;
-        readonly sourceExtent: Schema.Union<readonly [Schema.Literal<"unknown">, Schema.Struct<{
+        readonly sourceExtent: Schema.Union<readonly [Schema.Union<readonly [Schema.Literal<"unknown">, Schema.brand<Schema.String, "Unlisted">]>, Schema.Struct<{
             readonly through: Schema.String;
         }>]>;
     }>;
@@ -171,7 +171,7 @@ export const FeedRead: Schema.Struct<{
     readonly gap: Schema.optionalKey<Schema.Struct<{
         readonly after: Schema.String;
         readonly resumeAfterGap: Schema.optionalKey<Schema.String>;
-        readonly sourceExtent: Schema.Union<readonly [Schema.Literal<"unknown">, Schema.Struct<{
+        readonly sourceExtent: Schema.Union<readonly [Schema.Union<readonly [Schema.Literal<"unknown">, Schema.brand<Schema.String, "Unlisted">]>, Schema.Struct<{
             readonly through: Schema.String;
         }>]>;
     }>>;
@@ -179,18 +179,18 @@ export const FeedRead: Schema.Struct<{
     readonly sequence: Schema.Int;
     readonly logGeneration: Schema.Int;
     readonly items: Schema.$Array<Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
-        readonly projection: Schema.Literals<readonly ["applied", "kept"]>;
+        readonly projection: Schema.Union<readonly [Schema.Literals<readonly ["applied", "kept"]>, Schema.brand<Schema.String, "Unlisted">]>;
         readonly position: Schema.String;
         readonly sequence: Schema.Int;
         readonly logGeneration: Schema.Int;
         readonly _tag: Schema.Literal<"event">;
     } & {
         readonly removed: Schema.Boolean;
-        readonly skipped: Schema.Literal<"ResultTooLarge">;
+        readonly skipped: Schema.Union<readonly [Schema.Literal<"ResultTooLarge">, Schema.brand<Schema.String, "Unlisted">]>;
         readonly kind: Schema.String;
         readonly id: Schema.String;
     }>, Schema.Struct<{
-        readonly projection: Schema.Literals<readonly ["applied", "kept"]>;
+        readonly projection: Schema.Union<readonly [Schema.Literals<readonly ["applied", "kept"]>, Schema.brand<Schema.String, "Unlisted">]>;
         readonly position: Schema.String;
         readonly sequence: Schema.Int;
         readonly logGeneration: Schema.Int;
@@ -201,7 +201,7 @@ export const FeedRead: Schema.Struct<{
         readonly kind: Schema.String;
         readonly id: Schema.String;
     }>, Schema.Struct<{
-        readonly projection: Schema.Literals<readonly ["applied", "kept"]>;
+        readonly projection: Schema.Union<readonly [Schema.Literals<readonly ["applied", "kept"]>, Schema.brand<Schema.String, "Unlisted">]>;
         readonly position: Schema.String;
         readonly sequence: Schema.Int;
         readonly logGeneration: Schema.Int;
@@ -217,7 +217,7 @@ export const FeedRead: Schema.Struct<{
         readonly _tag: Schema.Literal<"updated">;
     } & {
         readonly removed: Schema.Boolean;
-        readonly skipped: Schema.Literal<"ResultTooLarge">;
+        readonly skipped: Schema.Union<readonly [Schema.Literal<"ResultTooLarge">, Schema.brand<Schema.String, "Unlisted">]>;
         readonly kind: Schema.String;
         readonly id: Schema.String;
     }>, Schema.Struct<{
@@ -260,7 +260,7 @@ export const FeedSnapshot: Schema.Struct<{
         readonly sequence: Schema.Int;
     } & {
         readonly removed: Schema.Boolean;
-        readonly skipped: Schema.Literal<"ResultTooLarge">;
+        readonly skipped: Schema.Union<readonly [Schema.Literal<"ResultTooLarge">, Schema.brand<Schema.String, "Unlisted">]>;
         readonly kind: Schema.String;
         readonly id: Schema.String;
     }>, Schema.Struct<{
@@ -295,7 +295,7 @@ export const FeedUpdated: Schema.Union<readonly [Schema.Struct<{
     readonly _tag: Schema.Literal<"updated">;
 } & {
     readonly removed: Schema.Boolean;
-    readonly skipped: Schema.Literal<"ResultTooLarge">;
+    readonly skipped: Schema.Union<readonly [Schema.Literal<"ResultTooLarge">, Schema.brand<Schema.String, "Unlisted">]>;
     readonly kind: Schema.String;
     readonly id: Schema.String;
 }>, Schema.Struct<{
@@ -326,7 +326,7 @@ export type FeedUpdated = typeof FeedUpdated.Type;
 export const Gap: Schema.Struct<{
     readonly after: Schema.String;
     readonly resumeAfterGap: Schema.optionalKey<Schema.String>;
-    readonly sourceExtent: Schema.Union<readonly [Schema.Literal<"unknown">, Schema.Struct<{
+    readonly sourceExtent: Schema.Union<readonly [Schema.Union<readonly [Schema.Literal<"unknown">, Schema.brand<Schema.String, "Unlisted">]>, Schema.Struct<{
         readonly through: Schema.String;
     }>]>;
 }>;

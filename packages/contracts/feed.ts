@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { orUnlisted } from "./unlisted.ts";
 
 export const Position = Schema.String;
 
@@ -9,7 +10,7 @@ export const LogGeneration = Schema.Int.check(Schema.isGreaterThan(0));
 export const Gap = Schema.Struct({
   after: Position,
   resumeAfterGap: Schema.optionalKey(Position),
-  sourceExtent: Schema.Union([Schema.Literal("unknown"), Schema.Struct({ through: Position })]),
+  sourceExtent: Schema.Union([orUnlisted(Schema.Literal("unknown")), Schema.Struct({ through: Position })]),
 });
 
 export type Gap = typeof Gap.Type;
@@ -17,7 +18,7 @@ export type Gap = typeof Gap.Type;
 const entityWith = <const Head extends Schema.Struct.Fields>(head: Head) => {
   const named = { ...head, kind: Schema.String, id: Schema.String };
   return Schema.Union([
-    Schema.Struct({ ...named, removed: Schema.Boolean, skipped: Schema.Literal("ResultTooLarge") }),
+    Schema.Struct({ ...named, removed: Schema.Boolean, skipped: orUnlisted(Schema.Literal("ResultTooLarge")) }),
     Schema.Struct({ ...named, removed: Schema.Literal(false), body: Schema.String }),
     Schema.Struct({ ...named, removed: Schema.Literal(true) }),
   ]);
@@ -25,7 +26,7 @@ const entityWith = <const Head extends Schema.Struct.Fields>(head: Head) => {
 
 const at = { position: Position, sequence: Sequence, logGeneration: LogGeneration };
 
-export const FeedEvent = entityWith({ _tag: Schema.Literal("event"), ...at, projection: Schema.Literals(["applied", "kept"]) });
+export const FeedEvent = entityWith({ _tag: Schema.Literal("event"), ...at, projection: orUnlisted(Schema.Literals(["applied", "kept"])) });
 
 export type FeedEvent = typeof FeedEvent.Type;
 

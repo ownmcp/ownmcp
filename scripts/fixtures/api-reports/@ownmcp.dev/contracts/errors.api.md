@@ -595,7 +595,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     gap: Schema.Struct<{
         readonly after: Schema.String;
         readonly resumeAfterGap: Schema.optionalKey<Schema.String>;
-        readonly sourceExtent: Schema.Union<readonly [Schema.Literal<"unknown">, Schema.Struct<{
+        readonly sourceExtent: Schema.Union<readonly [Schema.Union<readonly [Schema.Literal<"unknown">, Schema.brand<Schema.String, "Unlisted">]>, Schema.Struct<{
             readonly through: Schema.String;
         }>]>;
     }>;
@@ -810,7 +810,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         gap: Schema.Struct<{
             readonly after: Schema.String;
             readonly resumeAfterGap: Schema.optionalKey<Schema.String>;
-            readonly sourceExtent: Schema.Union<readonly [Schema.Literal<"unknown">, Schema.Struct<{
+            readonly sourceExtent: Schema.Union<readonly [Schema.Union<readonly [Schema.Literal<"unknown">, Schema.brand<Schema.String, "Unlisted">]>, Schema.Struct<{
                 readonly through: Schema.String;
             }>]>;
         }>;
