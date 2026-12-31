@@ -46,6 +46,16 @@ Var SetupLock
   ${EndIf}
 !macroend
 
+!macro KEEP_THE_SAME_VERSION
+  ${If} ${Silent}
+  ${AndIf} $UpdateMode = 1
+  ${AndIf} $ExistingVersion == "${VERSION}"
+  ${AndIf} ${FileExists} "$INSTDIR\ownmcp-desktop.exe"
+  ${AndIfNot} ${FileExists} "$INSTDIR\ownmcp-put-back-*.cmd"
+    Return
+  ${EndIf}
+!macroend
+
 !macro EACH_PROGRAM_FILE_APP_LAST action
   !insertmacro ${action} "ownmcp-sqlcipher.node"
   !insertmacro ${action} "ownmcp-icu.dll"

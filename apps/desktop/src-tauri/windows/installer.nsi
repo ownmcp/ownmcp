@@ -408,6 +408,7 @@ Var InstalledFileCount
 Var InstalledDirCount
 
 Section Install
+  !insertmacro KEEP_THE_SAME_VERSION
   ${IfNot} ${Silent}
     !insertmacro ONE_SETUP
     Call RefuseOlderSetup
