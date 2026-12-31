@@ -456,10 +456,11 @@ describe("a credential in a recording", () => {
 
   const nothing = Effect.never;
   const refused = Effect.fail(new Refused({ method: "Target.attachToTarget", detail: "No target with given id found" }));
+  const ended = Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Session with given id not found." }));
 
   const silences: ReadonlyArray<readonly [string, number, ReadonlyArray<Event>, ReadonlyArray<readonly [string, Effect.Effect<object, Refused>]>, ReadonlyArray<Event>?]> = [
     ["the page opens a tab that Chrome lists only after the limit, and the page does not answer", 2, [windowOpened], [["Runtime.evaluate s", nothing]]],
-    ["a frame opens a tab and answers no more", 1, [worker("f", "iframe"), { ...windowOpened, sessionId: "f" }], [["Runtime.evaluate f", refused]]],
+    ["a frame opens a tab and answers no more", 1, [worker("f", "iframe"), { ...windowOpened, sessionId: "f" }], [["Runtime.evaluate f", ended]]],
     ["a tab is gone before it is heard, with a request sent", 1, [windowOpened, opened("two"), gone("two")], [["Target.attachToTarget two", refused]]],
     ["a tab with an address is gone before it is heard", 1, [windowOpened, opened("two"), shown("two", site), gone("two")], [["Target.attachToTarget two", refused]]],
     ["a tab stays open and refuses", 1, [windowOpened, opened("two", tab.target, "about:blank")], [["Target.attachToTarget two", refused]]],
@@ -469,8 +470,10 @@ describe("a credential in a recording", () => {
     ["a tab that was open before refuses", 1, [], [["Target.attachToTarget two", refused]], [opened("two")]],
     ["a tab that was open before refuses and closes", 1, [gone("two")], [["Target.attachToTarget two", refused]], [opened("two", tab.target, site)]],
     ["one of two tabs is listed, and the page does not answer", 2, [windowOpened, windowOpened, opened("one")], [["Runtime.evaluate s", nothing]]],
-    ["the page opens one tab, and a frame opens another and answers no more", 1, [worker("f", "iframe"), windowOpened, { ...windowOpened, sessionId: "f" }, opened("one")], [["Runtime.evaluate f", refused]]],
+    ["the page opens one tab, and a frame opens another and answers no more", 1, [worker("f", "iframe"), windowOpened, { ...windowOpened, sessionId: "f" }, opened("one")], [["Runtime.evaluate f", ended]]],
     ["a tab was open before, and the next one is not listed, and the page does not answer", 2, [windowOpened], [["Runtime.evaluate s", nothing]], [opened("one")]],
+    ["a worker refuses the last question and is still there", 1, [worker("w")], [["Runtime.evaluate w", refused]]],
+    ["a worker has ended before the last question", 0, [worker("w")], [["Runtime.evaluate w", ended]]],
     ["a frame goes before it is heard", 1, [worker("f", "iframe")], [["Network.enable f", refused]]],
     ["a worker never answers", 1, [worker("w")], [["Network.enable w", nothing]]],
     ["the workers of a worker are not heard", 1, [worker("w")], [["Target.setAutoAttach w", refused]]],
@@ -511,6 +514,24 @@ describe("a credential in a recording", () => {
     );
     expect([receipt.unheard, receipt.closed]).toEqual([unheard, unheard === 0 ? "ended" : "lost"]);
     expect(requests.map(({ received: body }) => textOf(body))).toEqual([unheard === 0 ? `{"a":1}` : undefined]);
+  });
+
+  test.each([
+    ["answers the last question", Effect.succeed({}), 0],
+    ["never answers the last question", nothing, 1],
+  ])("is left out when a worker refuses to join others at the end and %s", async (_, last, unheard) => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("r", `{"a":1}`);
+        feed.replies.set("Target.setAutoAttach w", Effect.sync(() => (feed.replies.set("Target.setAutoAttach w", refused), {})));
+        feed.replies.set("Runtime.evaluate w", last);
+        const recording = yield* Effect.forkChild(recordedOn(feed, {}, () => feed.publish([...exchange({ id: "r" }), worker("w")])));
+        yield* TestClock.adjust("12 seconds");
+        return yield* Fiber.join(recording);
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : undefined]]);
   });
 
   test("may be in a second tab with the address of one request, which nobody attaches to", async () => {
