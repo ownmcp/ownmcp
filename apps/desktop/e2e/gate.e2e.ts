@@ -1,22 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { fileURLToPath } from "node:url";
-import { build } from "vite";
 import { account as held, enroll, heldReplies, lists, release, set } from "./accounts.ts";
-import { resize, settle } from "./fixture.ts";
-
-const mockedShell = async () => {
-  const result = await build({
-    configFile: false,
-    logLevel: "silent",
-    build: { write: false, minify: false, lib: { entry: fileURLToPath(new URL("./ipc.ts", import.meta.url)), formats: ["iife"], name: "ownmcpIpc" } },
-  });
-  for (const output of Array.isArray(result) ? result : [result]) {
-    if (!("output" in output)) continue;
-    const chunk = output.output.find((file) => file.type === "chunk");
-    if (chunk !== undefined) return chunk.code;
-  }
-  throw new Error("Vite built no IPC mock.");
-};
+import { bundled, resize, settle, started } from "./fixture.ts";
+import { workplace } from "./workplace.ts";
 
 const running = { phase: "running", since: 0, episode: 1, version: "0.1.0" };
 
@@ -77,9 +62,9 @@ const load = async (page: Page, path: string) => {
 };
 
 const test = base.extend<object, { ipc: string }>({
-  ipc: [async ({}, use) => use(await mockedShell()), { scope: "worker" }],
+  ipc: [async ({}, use) => use(await bundled(new URL("./ipc.ts", import.meta.url))), { scope: "worker" }],
   page: async ({ page, ipc }, use) => {
-    await page.addInitScript({ content: `${ipc}\nwindow.ownmcpShell.answering = true;` });
+    await page.addInitScript({ content: started(ipc, { ...workplace, answering: true }) });
     await load(page, "/");
     await page.evaluate((state) => window.ownmcpShell.phase(state), running);
     await use(page);
@@ -755,7 +740,7 @@ for (const entry of ["ownmcp://settings", { place: "settings" }]) {
 
 test("the sidebar toggle stays clear of the macOS window buttons in every frame of a narrow window", async ({ browser, ipc }) => {
   const page = await browser.newPage({ viewport: narrow, userAgent: mac });
-  await page.addInitScript({ content: `${ipc}\nwindow.ownmcpShell.answering = true;` });
+  await page.addInitScript({ content: started(ipc, { ...workplace, answering: true }) });
   await page.addInitScript(() => {
     const shell = window as Shell;
     shell.openerXs = [];

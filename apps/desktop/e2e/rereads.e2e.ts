@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { enter } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
+import { workplace } from "./workplace.ts";
+
+test.use({ given: workplace });
 
 const heading = (page: Page) => page.getByRole("heading", { level: 2, name: "LinkedIn" });
 

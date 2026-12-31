@@ -195,6 +195,18 @@ test.describe("the empty page", () => {
     await expect(failure).toHaveCount(0);
     await expect(page.locator("[data-location]").getByRole("button")).toHaveText(["Add account"]);
   });
+
+  test("greets a person whose OwnMCP is new, and so do Assistants and Settings", async ({ page }) => {
+    for (const [path, text] of [
+      ["/accounts", "Add your first account"],
+      ["/assistants", "Connect your first assistant"],
+      ["/settings", "Not available on this system yet"],
+    ] as const) {
+      await page.goto(path);
+      await running(page);
+      await expect(page.locator("[data-location]").getByText(text, { exact: true })).toBeVisible();
+    }
+  });
 });
 
 test.describe("the way to the page", () => {

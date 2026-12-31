@@ -1,5 +1,8 @@
 import type { Page } from "@playwright/test";
 import { expect, running, settle, test } from "./fixture.ts";
+import { workplace } from "./workplace.ts";
+
+test.use({ given: workplace });
 
 const site = "https://www.linkedin.com";
 

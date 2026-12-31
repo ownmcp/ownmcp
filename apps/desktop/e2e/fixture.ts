@@ -1,6 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
+import type { MockedShell } from "./ipc.ts";
 
 export const bundled = async (entry: URL) => {
   const result = await build({
@@ -22,11 +23,14 @@ const hidePageShadow = () => {
   document.adoptedStyleSheets.push(sheet);
 };
 
-export const test = base.extend<{ pageShadow: boolean }, { ipc: string }>({
+export const started = (ipc: string, given: Partial<MockedShell>) => `${ipc}\nObject.assign(window.ownmcpShell, ${JSON.stringify(given)});`;
+
+export const test = base.extend<{ given: Partial<MockedShell>; pageShadow: boolean }, { ipc: string }>({
+  given: [{}, { option: true }],
   ipc: [async ({}, use) => use(await bundled(new URL("./ipc.ts", import.meta.url))), { scope: "worker" }],
   pageShadow: async ({ browserName }, use) => use(browserName !== "webkit"),
-  page: async ({ page, ipc, pageShadow }, use) => {
-    await page.addInitScript({ content: ipc });
+  page: async ({ page, ipc, given, pageShadow }, use) => {
+    await page.addInitScript({ content: started(ipc, given) });
     if (!pageShadow) await page.addInitScript(hidePageShadow);
     await page.goto("/");
     await expect(page.locator("[data-location]")).toBeVisible();

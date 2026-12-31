@@ -1,5 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, settle, test } from "./fixture.ts";
+import { workplace } from "./workplace.ts";
+
+test.use({ given: workplace });
 
 type Case = { readonly path: string; readonly phase?: string; readonly shown?: (page: Page) => readonly Locator[] };
 
