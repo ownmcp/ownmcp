@@ -1,4 +1,4 @@
-import type { ClassResult, FilesChoice, FilesHeld } from "@ownmcp.dev/contracts/account-data";
+import type { AccountFiles, ClassResult, FilesChoice, FilesHeld } from "@ownmcp.dev/contracts/account-data";
 import { Effect } from "effect";
 import { Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
@@ -23,7 +23,7 @@ const copy = {
   open: "Open folder",
   own: "Files you put in this folder are deleted too.",
   move: "Move out what you want to keep.",
-  away: "If your files are on an external drive, connect it before you remove the account.",
+  away: "If your files are on an external drive, connect it before you delete the data.",
   keep: "Keep the files in this folder",
   kept: "All files in this folder stay.",
   keptSaved: "OwnMCP no longer knows them after this.",
@@ -57,7 +57,9 @@ const copy = {
   anyway: "Delete anyway",
 };
 
-export const namesFiles = (read: FilesRead) => read.step === "read" && read.files.choice !== "keep" && (read.files.files > 0 || read.files.others === "some");
+export const holdsFiles = ({ files, others }: AccountFiles) => files > 0 || others === "some";
+
+export const namesFiles = (read: FilesRead) => read.step === "read" && read.files.choice !== "keep" && holdsFiles(read.files);
 
 export const choiceFor = (read: FilesRead, keeps: boolean): FilesChoice => (namesFiles(read) && !keeps ? "delete" : "keep");
 

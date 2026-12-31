@@ -16,7 +16,7 @@ import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
 import { accountLack, canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
 import { CopyButton, CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, seenIn, stepIn, stoppedLine, tells, withActivity } from "../deletion.ts";
-import { choiceFor, heldIn, HeldContent, isUndecided, namesFiles, storedChoice, turnsToDelete, uncheckedText } from "../deletion-files.ts";
+import { choiceFor, heldIn, HeldContent, holdsFiles, isUndecided, namesFiles, storedChoice, turnsToDelete, uncheckedText } from "../deletion-files.ts";
 import { DeleteData, Deletion, deletionOf, filesOf, FilesRead, FolderNote, hasRecordings, OpenFolder, readFiles, storedBytes } from "../deletion-run.ts";
 import { Hint } from "../hint.ts";
 import { AtSignIcon } from "../icons.ts";
@@ -279,9 +279,9 @@ export const AccountNoDeps = Html.component({
     const deletes = (connected: boolean, choice: FilesChoice) => {
       const { deletion, files, recordings } = $.model;
       const { account, site } = before ?? { account: null, site: null };
-      const known = deletion === null || deletion.step === "removing" ? null : deletion.total;
-      const total = known ?? (files.step === "read" && files.files.deletion === null ? files.files.files : null);
-      return DeleteData.make({ account: $.props.selector, label: account?.label ?? $.props.selector, site: site?.label ?? null, connected, recordings: recordings !== false, files: choice, held: heldBy($.model), total }).pipe(Command.asNoop);
+      const known = deletion === null || deletion.step === "removing" ? null : deletion;
+      const total = known?.total ?? (files.step === "read" && files.files.deletion === null ? files.files.files : null);
+      return DeleteData.make({ account: $.props.selector, label: account?.label ?? $.props.selector, site: site?.label ?? null, connected, recordings: recordings !== false, files: choice, held: heldBy($.model), total, hasFiles: files.step === "read" ? holdsFiles(files.files) : (known?.hasFiles ?? false) }).pipe(Command.asNoop);
     };
     const triesAgain = () => {
       const choice = storedChoice($.model.files);

@@ -437,7 +437,7 @@ const deletedAccount = (payload: unknown): unknown => {
   const kept = deletion.kept ?? false;
   const emptied = payload.files === "delete" && (files.files > (left?.files ?? 0) || files.others === "some");
   const ofFiles: ClassResult = deletion.state === "disconnected" ? { name: "file", result: "held", cause: "rotationOpen" } : left !== null ? { name: "file", result: "held", cause: "fileError" } : { name: "file", result: "erased", ...(kept || (payload.files === "keep" && files.others === "some") ? { folder: files.folder } : emptied ? { emptied: files.folder } : {}) };
-  window.ownmcpShell.files = { ...files, files: left?.files ?? 0, bytes: left?.bytes ?? 0, choice: deletion.state === "deleting" ? payload.files : null, deletion: left };
+  if (deletion.state !== "disconnected") window.ownmcpShell.files = { ...files, files: left?.files ?? 0, bytes: left?.bytes ?? 0, choice: deletion.state === "deleting" ? payload.files : null, deletion: left };
   const tag = "account delete";
   const isHeld = window.ownmcpShell.holding.includes(tag);
   if (isHeld) moveTo("deleting");
