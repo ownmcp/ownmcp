@@ -83,6 +83,7 @@ interface Names {
     left: number;
     cut: boolean;
   };
+  hasChanged: boolean;
   readonly bare: Bare;
   readonly role: (node: PageNode) => string | null;
   readonly name: (node: PageNode) => string | null;
@@ -90,8 +91,25 @@ interface Names {
 }
 
 declare const performance: { readonly now: () => number };
+declare const requestAnimationFrame: (next: () => void) => number;
 declare const document: { readonly title: string; readonly body: PageNode | null; readonly querySelector: Tree["querySelector"] };
 declare const getComputedStyle: (node: PageNode) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string };
+
+function watchInPage(this: Names, within: number): boolean {
+  const until = performance.now() + within;
+  const look = () => {
+    this.hasChanged ||= performance.now() > until || document.querySelector(":active-view-transition") !== null;
+    if (!this.hasChanged) requestAnimationFrame(look);
+  };
+  this.hasChanged = false;
+  look();
+  return true;
+}
+
+function leaveInPage(this: Names): boolean {
+  this.hasChanged = true;
+  return true;
+}
 
 function readInPage(this: Names, limits: WalkLimits, within: number | null, isFirst: boolean): typeof Read.Type {
   const isKept = within !== null;
@@ -99,8 +117,7 @@ function readInPage(this: Names, limits: WalkLimits, within: number | null, isFi
   if (isFirst) this.walk = { nodes: [], shown: new Map(), open: document.body === null ? [] : [{ node: document.body, depth: 1, said: "", isShown: true, above: [] }], left: limits.read, cut: false };
   const { walk } = this;
   const { nodes, shown, open } = walk;
-  const changing = ":active-view-transition";
-  let isChanging = isKept && document.querySelector(changing) !== null;
+  let isChanging = isKept && this.hasChanged;
   const isApart = this.apart();
   const silent = new Set(["", "none", "generic"]);
   const plain = (text: string) => {
@@ -137,7 +154,7 @@ function readInPage(this: Names, limits: WalkLimits, within: number | null, isFi
     const name = isNamed ? plain(this.name(node) ?? element.label ?? "") : said;
     if (isNamed && !show(depth, role, name)) break;
     const inner = isNamed && isKept ? [...above, nodes.length - 1] : above;
-    if (isKept && element.shadowRoot !== null) isChanging ||= element.shadowRoot.querySelector(changing) !== null;
+    if (isKept && element.shadowRoot !== null) isChanging ||= element.shadowRoot.querySelector(":active-view-transition") !== null;
     if (contentVisibility === "hidden" || element.isContentEditable === true || element.matches("input, textarea, video, audio")) continue;
     const slotted = localName === "slot" ? element.assignedNodes?.({ flatten: true }) ?? [] : [];
     const all = [...(slotted.length > 0 ? slotted : (element.shadowRoot ?? element).childNodes)];
@@ -156,6 +173,8 @@ const spaced = (text: string) => text.replace(/\s+/gu, " ").trim();
 export interface ShownText extends Given {
   readonly text: string;
 }
+
+export const watched = (world: World, within: number) => Effect.acquireRelease(Effect.asVoid(world.ask(watchInPage, Schema.Boolean, [{ value: within }])), () => Effect.ignore(world.ask(leaveInPage, Schema.Boolean)));
 
 export const walkOf = (world: World, limits: WalkLimits, within: number, isFirst: boolean) => Effect.andThen(isFirst ? world.named : Effect.void, world.ask(readInPage, Read, [{ value: limits }, { value: within }, { value: isFirst }]));
 

@@ -393,6 +393,13 @@ const fade = {
   page: () => document.startViewTransition(leave).ready,
   part: () => part.startViewTransition(leave).ready,
   partInRoot: () => inRoot.startViewTransition(leave).ready,
+  elsewhere: async () => {
+    const moved = document.startViewTransition(() => {});
+    await moved.ready;
+    await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+    moved.skipTransition();
+    await moved.finished;
+  },
   waiting: () => new Promise((begun) => part.startViewTransition(() => (leave(), begun(), new Promise(() => {})))),
 };
 </script>`;

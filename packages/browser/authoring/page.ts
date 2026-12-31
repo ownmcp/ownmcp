@@ -1,10 +1,10 @@
-import { Effect, Schema } from "effect";
+import { Effect, Schema, type Scope } from "effect";
 import { type Bare, type Bound, worldOf } from "./binding.ts";
 import { type Lettered, withinLines } from "./lines.ts";
 import { failed, NoPicture } from "./no-picture.ts";
 import type { Matching } from "./matching.ts";
 import { type Outlines, withoutPseudo } from "./pseudo.ts";
-import { areClear, structureLimits, walkOf, type WalkLimits } from "./snapshot.ts";
+import { areClear, structureLimits, walkOf, type WalkLimits, watched } from "./snapshot.ts";
 import type { Box } from "./view.ts";
 
 export interface Asked {
@@ -18,6 +18,7 @@ export interface Text {
 }
 
 export interface Page {
+  readonly watch: object;
   readonly drawnAmong: (texts: ReadonlySet<string>) => Effect.Effect<ReadonlyArray<string>, NoPicture>;
   readonly areClear: (texts: ReadonlyArray<Text>, isChanged: Matching["isMatch"]) => Effect.Effect<ReadonlyArray<boolean>, NoPicture>;
   readonly placesOf: (nodes: ReadonlyArray<Asked>) => Effect.Effect<ReadonlyArray<ReadonlyArray<Box>>, NoPicture>;
@@ -30,6 +31,8 @@ const limits: WalkLimits = { elements: 200_000, characters: structureLimits.char
 const longestHold = 100;
 
 const mostParts = 20;
+
+const watchedFor = 60_000;
 
 const Boxes = Schema.Array(Schema.Struct({ x: Schema.Number, y: Schema.Number, width: Schema.Number, height: Schema.Number }));
 
@@ -128,7 +131,7 @@ const boxOf = (quad: ReadonlyArray<number>): Box => {
   return { x, y, width: Math.max(...across) - x, height: Math.max(...down) - y };
 };
 
-const asked = <A, E>(question: Effect.Effect<A, E>) => Effect.mapError(question, () => failed);
+const asked = <A, E, R>(question: Effect.Effect<A, E, R>) => Effect.mapError(question, () => failed);
 
 const inParts = <A extends { readonly isDone: boolean }, E>(ask: (isFirst: boolean) => Effect.Effect<A, E>, take: (part: A) => Effect.Effect<void, NoPicture>) =>
   Effect.gen(function* () {
@@ -140,12 +143,13 @@ const inParts = <A extends { readonly isDone: boolean }, E>(ask: (isFirst: boole
     return yield* new NoPicture({ reason: "size" });
   });
 
-export const pageOf = (bound: Bound): Effect.Effect<Page, NoPicture> =>
-  Effect.map(asked(worldOf(bound)), (world) => {
+export const pageOf = (bound: Bound): Effect.Effect<Page, NoPicture, Scope.Scope> =>
+  Effect.map(asked(Effect.tap(worldOf(bound), (world) => watched(world, watchedFor))), (world) => {
     const held = (nodes: ReadonlyArray<number>) => Effect.forEach(nodes, (node) => Effect.filterOrFail(world.node(node), (one) => one !== undefined, () => failed), { concurrency: sideBySide });
     const placesOfNodes = (nodes: ReadonlyArray<number>) => (nodes.length === 0 ? Effect.succeed([]) : Effect.flatMap(held(nodes), (given) => world.ask(placesInPage, Schema.Array(Boxes), given)));
     const placeOfPseudo = (backendNodeId: number) => Effect.map(Effect.flatMap(bound.call("DOM.getContentQuads", { backendNodeId }), Quads), ({ quads }) => quads.map(boxOf));
     return {
+      watch: {},
       drawnAmong: (texts) =>
         Effect.gen(function* () {
           const drawn = new Set<string>();

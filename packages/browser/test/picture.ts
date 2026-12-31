@@ -11,7 +11,7 @@ import { bind, type Bound, worldOf, type World } from "../authoring/binding.ts";
 import { snapshotAsked } from "../authoring/drawn.ts";
 import { makeMarks } from "../authoring/marks.ts";
 import type { Compared } from "../authoring/matching.ts";
-import { pageOf } from "../authoring/page.ts";
+import { type Page, pageOf } from "../authoring/page.ts";
 import { type MaskedPicture, maskedPicture } from "../authoring/pixels.ts";
 import { type Copied, makeRedacted, structureOf } from "../authoring/snapshot.ts";
 import { type Box, clipOf, type View } from "../authoring/view.ts";
@@ -67,6 +67,13 @@ const looking = (screen: Screen) =>
     const call = (method: string, params: object = {}) => browser.call(method, params, page.sessionId);
     const inPage = <A, E>(use: (bound: Bound) => Effect.Effect<A, E>) => Effect.scoped(Effect.flatMap(bind({ generation: browser, current: Effect.succeed(Option.some(browser)), target: page.targetId, origin: site.origin }), use));
     const named = (world: World, copied: Copied) => Effect.map(structureOf(world, copied), (structure) => structure?.elements.map(({ name = "" }) => name) ?? []);
+    const readOn = (asked: Page) =>
+      Effect.gen(function* () {
+        const metrics = yield* call("Page.getLayoutMetrics");
+        const snapshot = yield* call("DOMSnapshot.captureSnapshot", snapshotAsked);
+        return yield* readingOf({ metrics, snapshot }, compared, asked);
+      });
+    const watching = <A, E>(use: (read: ReturnType<typeof readOn>) => Effect.Effect<A, E>) => inPage((bound) => Effect.scoped(Effect.flatMap(pageOf(bound), (asked) => use(readOn(asked)))));
     return {
       call,
       version: browser.call("Browser.getVersion", {}),
@@ -83,11 +90,8 @@ const looking = (screen: Screen) =>
           return names.filter((name, index) => name !== copies[index]);
         }),
       ),
-      read: Effect.gen(function* () {
-        const metrics = yield* call("Page.getLayoutMetrics");
-        const snapshot = yield* call("DOMSnapshot.captureSnapshot", snapshotAsked);
-        return yield* inPage((bound) => Effect.flatMap(pageOf(bound), (asked) => readingOf({ metrics, snapshot }, compared, asked)));
-      }),
+      read: watching((read) => read),
+      watching,
       shoot: (view: View) => Effect.map(Effect.flatMap(call("Page.captureScreenshot", { format: "png", clip: clipOf(view) }), Shot), (shot) => shot.data),
     };
   });
@@ -451,25 +455,29 @@ describe("two readings of a page", () => {
   const onChrome = sharedChrome({});
 
   test("differ when a match, its place or the masked elements change", async () => {
-    const verdicts = await onChrome(({ page, read, show }) =>
-      Effect.gen(function* () {
-        yield* show("moving");
-        const found: Record<string, string> = {};
-        let before = yield* read;
-        for (const change of ["nothing()", "ticks()", "slides(230)", "shows()", "replaces()", "swaps()", "shifts()", "hides()", "arrives()", "scrolls()"]) {
-          yield* page.evaluate(`void change.${change}`);
-          const after = yield* read;
-          found[change] = areasOver(before, after) === undefined ? "differ" : "are equal";
-          before = after;
-        }
-        return found;
-      }),
+    const verdicts = await onChrome(({ page, show, watching }) =>
+      Effect.andThen(
+        show("moving"),
+        watching((read) =>
+          Effect.gen(function* () {
+            const found: Record<string, string> = {};
+            let before = yield* read;
+            for (const change of ["nothing()", "ticks()", "slides(230)", "shows()", "replaces()", "swaps()", "shifts()", "hides()", "arrives()", "scrolls()"]) {
+              yield* page.evaluate(`void change.${change}`);
+              const after = yield* read;
+              found[change] = areasOver(before, after) === undefined ? "differ" : "are equal";
+              before = after;
+            }
+            return found;
+          }),
+        ),
+      ),
     );
     expect(verdicts).toEqual({ "nothing()": "are equal", "ticks()": "are equal", "slides(230)": "are equal", "shows()": "differ", "replaces()": "differ", "swaps()": "differ", "shifts()": "differ", "hides()": "differ", "arrives()": "differ", "scrolls()": "differ" });
   });
 
   test.each(["closedDetails", "skippedText"])("are equal on the page %s, whose closed part stays as it was", async (name) => {
-    const areas = await onChrome(({ read, show }) => Effect.andThen(show(name), Effect.map(Effect.all([read, read]), ([before, after]) => areasOver(before, after))));
+    const areas = await onChrome(({ show, watching }) => Effect.andThen(show(name), watching((read) => Effect.map(Effect.all([read, read]), ([before, after]) => areasOver(before, after)))));
     expect(areas).toEqual([]);
   });
 
@@ -486,31 +494,44 @@ describe("two readings of a page", () => {
     expect(reasons).toEqual(["a reading", "shadow"]);
   });
 
-  test.each(["page", "part", "partInRoot", "waiting"])("end without a picture while the page still shows the credential that left it: %s", async (way) => {
-    const reasons = await onChrome(({ page, read, show }) =>
-      Effect.gen(function* () {
-        yield* show("fading");
-        const reason = Effect.match(read, { onFailure: (failure) => (failure._tag === "NoPicture" ? failure.reason : failure._tag), onSuccess: () => "a reading" });
-        const before = yield* reason;
-        yield* page.evaluate(`fade.${way}().then(() => true)`);
-        return [before, yield* reason];
-      }),
+  test.each([
+    ["still shows the credential that left it", ["page", "part", "partInRoot", "waiting"]],
+    ["showed the credential elsewhere between them", ["elsewhere"]],
+  ])("end without a picture when the page %s", async (_, ways) => {
+    const reasons = await onChrome(({ page, show, watching }) =>
+      Effect.forEach(ways, (way) =>
+        Effect.andThen(
+          show("fading"),
+          watching((read) =>
+            Effect.gen(function* () {
+              const reason = Effect.match(read, { onFailure: (failure) => (failure._tag === "NoPicture" ? failure.reason : failure._tag), onSuccess: () => "a reading" });
+              const before = yield* reason;
+              yield* page.evaluate(`fade.${way}().then(() => true)`);
+              return [way, before, yield* reason];
+            }),
+          ),
+        ),
+      ),
     );
-    expect(reasons).toEqual(["a reading", "transition"]);
+    expect(reasons).toEqual(ways.map((way) => [way, "a reading", "transition"]));
   });
 
   test("mask a picture that moves on its whole way", async () => {
-    const left = await onChrome(({ page, read, shoot, show }) =>
-      Effect.gen(function* () {
-        yield* show("moving");
-        const first = yield* read;
-        yield* page.evaluate("void change.slides(120)");
-        const shot = yield* shoot(first.view);
-        yield* page.evaluate("void change.slides(230)");
-        const second = yield* read;
-        const red = (areas: ReadonlyArray<Area>) => Effect.map(maskedPicture(shot, first.view, areas), (picture) => pixelsOf(picture).red);
-        return { isOpenInBoth: (yield* red([...first.areas, ...second.areas])) > 0, open: yield* red(areasOver(first, second) ?? []) };
-      }),
+    const left = await onChrome(({ page, shoot, show, watching }) =>
+      Effect.andThen(
+        show("moving"),
+        watching((read) =>
+          Effect.gen(function* () {
+            const first = yield* read;
+            yield* page.evaluate("void change.slides(120)");
+            const shot = yield* shoot(first.view);
+            yield* page.evaluate("void change.slides(230)");
+            const second = yield* read;
+            const red = (areas: ReadonlyArray<Area>) => Effect.map(maskedPicture(shot, first.view, areas), (picture) => pixelsOf(picture).red);
+            return { isOpenInBoth: (yield* red([...first.areas, ...second.areas])) > 0, open: yield* red(areasOver(first, second) ?? []) };
+          }),
+        ),
+      ),
     );
     expect(left).toEqual({ isOpenInBoth: true, open: 0 });
   });
