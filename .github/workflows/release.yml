@@ -296,7 +296,7 @@ jobs:
               hdiutil detach "$mount" > /dev/null
               expected=('./OwnMCP.app/Contents/MacOS/ownmcp-desktop' './OwnMCP.app/Contents/MacOS/ownmcp-engine' './OwnMCP.app/Contents/MacOS/ownmcp' './OwnMCP.app/Contents/MacOS/ownmcp-stdio') ;;
             Windows)
-              listing=$(7z l -slt nsis/*-setup.exe | tr -d '\r' | tr '\\' '/' | sed -n 's/^Path = //p')
+              listing=$(7z l -slt nsis/*-setup.exe | tr -d '\r' | tr '\134' '/' | sed -n 's/^Path = //p')
               expected=('ownmcp-new/ownmcp-desktop.exe' 'ownmcp-new/ownmcp-engine.exe' 'ownmcp-new/ownmcp.exe' 'ownmcp-new/ownmcp-stdio.exe') ;;
             Linux)
               listing=$(dpkg-deb --fsys-tarfile deb/*.deb | tar -t | sed 's|^\./||')
@@ -335,7 +335,7 @@ jobs:
                 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$1"/dmg/*.dmg > /dev/null
                 (cd "$mount" && find . -type f | sed 's|^\./OwnMCP\.app/||')
                 hdiutil detach "$mount" > /dev/null ;;
-              Windows) 7z l -slt "$1"/nsis/*-setup.exe | tr -d '\r' | tr '\\' '/' | sed -n 's/^Path = //p' ;;
+              Windows) 7z l -slt "$1"/nsis/*-setup.exe | tr -d '\r' | tr '\134' '/' | sed -n 's/^Path = //p' ;;
               Linux) dpkg-deb --fsys-tarfile "$1"/deb/*.deb | tar -t | sed 's|^\./||' ;;
             esac
           }
