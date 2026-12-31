@@ -16,15 +16,15 @@
       "maintainer": "ownmcp",
       "source": {
         "class": "publication",
-        "reference": "@evex-dev/linejs@3.6.12/dist/base-D-EGTOck.mjs"
+        "reference": "@evex-dev/linejs@3.6.15/dist/base-cbfe2994.mjs"
       },
       "assertions": [
         {
           "provider": "@evex-dev/linejs",
-          "surface": "dist/base-D-EGTOck.mjs",
-          "sourceRevision": "3.6.12",
-          "field": "requestSQR: qrcall, then pincall after createPinCode",
-          "readAt": "2026-12-29T00:00:00Z",
+          "surface": "dist/base-cbfe2994.mjs",
+          "sourceRevision": "3.6.15",
+          "field": "requestSQR and requestSQR2: qrcall, then pincall after createPinCode",
+          "readAt": "2026-12-31T00:00:00Z",
           "reviewBy": "2027-03-29T00:00:00Z"
         }
       ]
@@ -33,10 +33,10 @@
       "id": "line-second-session-replaces",
       "suite": "cases.json",
       "case": "second-session-replaces",
-      "caseSha256": "e15ee15d26105d3dc2945fa779eda1f4cc94d769a7ddeda409097fc4bde1b6c5",
+      "caseSha256": "18e72d75513ce3bdd3ee513db03f60ccf5ff21686224921b1e24253a7cb10e6e",
       "expectation": {
-        "basis": "Another device has taken the place of this one.",
-        "sha256": "a1c842756e8d291b8cc72d250e410d44120219f8cc398204ae84c692baf186b7"
+        "basis": "The provider has ended the session.",
+        "sha256": "c05fb2f6d2d01aa2eed099126f56debaa819223158b135839d18cc83a3a83c48"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",
@@ -70,15 +70,15 @@
       "maintainer": "ownmcp",
       "source": {
         "class": "publication",
-        "reference": "@evex-dev/linejs@3.6.12/dist/base-D-EGTOck.mjs"
+        "reference": "@evex-dev/linejs@3.6.15/dist/base-cbfe2994.mjs"
       },
       "assertions": [
         {
           "provider": "@evex-dev/linejs",
-          "surface": "dist/base-D-EGTOck.mjs",
-          "sourceRevision": "3.6.12",
+          "surface": "dist/base-cbfe2994.mjs",
+          "sourceRevision": "3.6.15",
           "field": "tryRefreshToken and the header x-line-next-access",
-          "readAt": "2026-12-29T00:00:00Z",
+          "readAt": "2026-12-31T00:00:00Z",
           "reviewBy": "2027-03-29T00:00:00Z"
         }
       ]
@@ -97,15 +97,15 @@
       "maintainer": "ownmcp",
       "source": {
         "class": "publication",
-        "reference": "@evex-dev/linejs@3.6.12/dist/base-D-EGTOck.mjs"
+        "reference": "@evex-dev/linejs@3.6.15/dist/base-cbfe2994.mjs"
       },
       "assertions": [
         {
           "provider": "@evex-dev/linejs",
-          "surface": "dist/base-D-EGTOck.mjs",
-          "sourceRevision": "3.6.12",
+          "surface": "dist/base-cbfe2994.mjs",
+          "sourceRevision": "3.6.15",
           "field": "tryRefreshToken and the code MUST_REFRESH_V3_TOKEN",
-          "readAt": "2026-12-29T00:00:00Z",
+          "readAt": "2026-12-31T00:00:00Z",
           "reviewBy": "2027-03-29T00:00:00Z"
         }
       ]
@@ -124,15 +124,15 @@
       "maintainer": "ownmcp",
       "source": {
         "class": "publication",
-        "reference": "@evex-dev/linejs@3.6.12/dist/base-D-EGTOck.mjs"
+        "reference": "@evex-dev/linejs@3.6.15/dist/base-cbfe2994.mjs"
       },
       "assertions": [
         {
           "provider": "@evex-dev/linejs",
-          "surface": "dist/base-D-EGTOck.mjs",
-          "sourceRevision": "3.6.12",
+          "surface": "dist/base-cbfe2994.mjs",
+          "sourceRevision": "3.6.15",
           "field": "the error NoE2EEKey",
-          "readAt": "2026-12-29T00:00:00Z",
+          "readAt": "2026-12-31T00:00:00Z",
           "reviewBy": "2027-03-29T00:00:00Z"
         }
       ]
@@ -151,9 +151,17 @@
       "maintainer": "ownmcp",
       "source": {
         "class": "publication",
-        "reference": "beeper-line@8391c3b9485200676f18091bc370bac4eaf01185/pkg/connector/sync.go, https://developers.line.biz/en/docs/messaging-api/mark-as-read/"
+        "reference": "evex-dev/linejs@630c82fa63071134e1ac6c447a7285ae4c8baa97/example/_event/talk-class.ts, beeper-line@8391c3b9485200676f18091bc370bac4eaf01185/pkg/connector/sync.go, https://developers.line.biz/en/docs/messaging-api/mark-as-read/"
       },
       "assertions": [
+        {
+          "provider": "evex-dev/linejs",
+          "surface": "example/_event/talk-class.ts",
+          "sourceRevision": "630c82fa63071134e1ac6c447a7285ae4c8baa97",
+          "field": "NotifiedReadMessage: param 1 the chat, param 2 the reader, param 3 the message",
+          "readAt": "2026-12-31T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        },
         {
           "provider": "beeper-line",
           "surface": "pkg/connector/sync.go",
@@ -186,15 +194,15 @@
       "maintainer": "ownmcp",
       "source": {
         "class": "publication",
-        "reference": "@evex-dev/linejs@3.6.12/dist/base-D-EGTOck.mjs"
+        "reference": "@evex-dev/linejs@3.6.15/dist/base-cbfe2994.mjs"
       },
       "assertions": [
         {
           "provider": "@evex-dev/linejs",
-          "surface": "dist/base-D-EGTOck.mjs",
-          "sourceRevision": "3.6.12",
-          "field": "sync: lastRevision",
-          "readAt": "2026-12-29T00:00:00Z",
+          "surface": "dist/base-cbfe2994.mjs",
+          "sourceRevision": "3.6.15",
+          "field": "sync: lastRevision, lastGlobalRevision and lastIndividualRevision",
+          "readAt": "2026-12-31T00:00:00Z",
           "reviewBy": "2027-03-29T00:00:00Z"
         }
       ]
