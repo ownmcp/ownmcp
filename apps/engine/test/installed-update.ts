@@ -227,7 +227,7 @@ const calledMeanwhile = async (target: Target, feed: ReturnType<typeof serve>, p
     const finished = await reaches("The end of the setup", async () => (await processIds(`OwnMCP-${next}-installer.exe`)).length === 0);
     await Bun.sleep(5_000);
     const open = await processIds(target.shell);
-    const shells = versionsOf().filter(({ pid }) => open.includes(pid));
+    const shells = open.flatMap((open) => versionsOf().filter(({ pid }) => pid === open).slice(-1));
     const last = assistant(target);
     const answered = await reaches("The answer after the install", last.answered, minute);
     last.end();
