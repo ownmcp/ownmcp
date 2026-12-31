@@ -22,6 +22,7 @@
       "nsis": {
         "template": "windows/installer.nsi",
         "installerHooks": "windows/hooks.nsh",
+        "customLanguageFiles": { "English": "windows/English.nsh" },
         "installMode": "currentUser",
         "installerTarget": "x86-unicode"
       }
