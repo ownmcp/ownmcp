@@ -897,7 +897,7 @@ describe("an account whose folder has another name", () => {
     const again = await started(root, { lease: chromeLease(root) });
     const before = existsSync(accountLayout(root, folder).generations);
     const [origin = ""] = fixtureRecipe.origins.keys();
-    const call = await failureOf(again, Effect.provideService(Effect.scoped(again.lease.leaseOf(x).acquire(origin)), InstalledChromes, Effect.succeed([installedChrome])));
+    const call = await failureOf(again, Effect.provideService(Effect.scoped(again.lease.leaseOf(x).acquire(origin, { unpaused: Effect.void })), InstalledChromes, Effect.succeed([installedChrome])));
     const mirror = await again.mirror();
     if (mirror._tag !== "Started") throw new Error(`The mirror is ${mirror._tag}.`);
     const shown = await again.run(mirror.storage.show([x], () => true));

@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { ReplyLost } from "@ownmcp.dev/core/executor";
+import { type LeaseCheck, ReplyLost } from "@ownmcp.dev/core/executor";
 import { ready, unavailable } from "../../../../packages/mirror/credential.ts";
 import { Effect, Layer } from "effect";
 import { registryFile } from "../../../engine/src/account-registry.ts";
@@ -62,8 +62,8 @@ const gates = () => {
           ...inner,
           retire: (account: string) => Effect.andThen(inner.retire(account), browserClosed(account)),
           leaseOf: (account: string) => ({
-            acquire: (origin: string) =>
-              Effect.map(inner.leaseOf(account).acquire(origin), ({ prepare, read, write }) => ({
+            acquire: (origin: string, check: LeaseCheck) =>
+              Effect.map(inner.leaseOf(account).acquire(origin, check), ({ prepare, read, write }) => ({
                 prepare,
                 read: (request: Parameters<typeof read>[0]) => Effect.tap(read(request), () => replied("read", account, request.operation)),
                 write: (request: Parameters<typeof write>[0]) => Effect.tap(write(request), () => replied("write", account, request.operation)),
