@@ -363,8 +363,10 @@ impl<S: Stop, A: Apply, T: Trust> Updating<S, A, T> {
 #[cfg(test)]
 mod tests {
     use super::{DAY, Diary, HOUR, Keeper, Row, Updating};
+    use crate::comeback::Comeback;
     use crate::update::tests::{Engine, Mirror, Native, OFFER, Reply, Rig, gated, rig};
     use crate::update::{Applied, Checked, Host, Phase, Waiting};
+    use std::collections::HashMap;
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -438,6 +440,45 @@ mod tests {
                     r#"{"kind":"notInstalled","version":"0.1.1"}"#,
                 ]
             );
+        });
+    }
+
+    #[test]
+    fn a_setup_that_was_refused_leaves_a_button_at_the_next_start_and_a_click_hands_over_again() {
+        tauri::async_runtime::block_on(async {
+            for (under_way, waits) in [
+                (true, r#"{"kind":"ready","unreached":false,"version":"0.1.1"}"#),
+                (false, r#"{"kind":"notInstalled","version":"0.1.1"}"#),
+            ] {
+                let App { rig, updating, rows, .. } = app(Host::Nsis, Engine::default(), Native::default()).await;
+                updating.look().await;
+                updating.install().await;
+                if under_way {
+                    let comeback = Comeback {
+                        from: "0.1.0".into(),
+                        at: rig.hours.load(Ordering::SeqCst) * HOUR,
+                        ..Comeback::default()
+                    };
+                    comeback.leave(&rig.dir).unwrap();
+                }
+                let Updating {
+                    updates, clock, tell, diary, ..
+                } = Arc::try_unwrap(updating).ok().unwrap();
+                let restarted = Updating::new(updates, diary, clock, tell);
+                taken(&rows);
+                let seen = rows.clone();
+                restarted.subscribe(Channel::new(move |body| {
+                    if let InvokeResponseBody::Json(json) = body {
+                        let state: serde_json::Value = serde_json::from_str(&json).unwrap();
+                        seen.lock().unwrap().push(state["update"].to_string());
+                    }
+                    Ok(())
+                }));
+                restarted.retry().await;
+                let attempts: HashMap<String, Vec<serde_json::Value>> = serde_json::from_slice(&std::fs::read(rig.dir.join("attempts.json")).unwrap()).unwrap();
+                let stages: Vec<_> = attempts.values().flatten().map(|attempt| attempt["stage"].as_str().unwrap()).collect();
+                assert_eq!((taken(&rows).first().map(String::as_str), stages), (Some(waits), vec!["handed_off"; 2]));
+            }
         });
     }
 
