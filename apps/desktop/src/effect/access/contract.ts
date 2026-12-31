@@ -42,9 +42,9 @@ export const listAccountsAndSignIns = Effect.suspend(() => {
   const asked = nextTurn();
   return Effect.scoped(Effect.flatMap(engine, (client) => client["account list"]({}))).pipe(
     Effect.tap(({ accounts }) => {
-      const connected = selectorsOf(connectedOf(accounts));
-      confirmAccounts({ listed: selectorsOf(accounts), connected });
-      return settleDeletions(connected, asked);
+      const shown = { listed: selectorsOf(accounts), connected: selectorsOf(connectedOf(accounts)) };
+      confirmAccounts(shown);
+      return settleDeletions(shown, asked);
     }),
     Effect.map((listed) => ({ ...listed, asked })),
   );

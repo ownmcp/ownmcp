@@ -15,6 +15,7 @@ export const accountCopy = {
   hint: (site: string) => `In OwnMCP, only use ${site} on weekdays from 9 to 5`,
   gone: "This account is no longer on this device",
   back: "Back to Accounts",
+  deleted: "Account deleted from this device",
   more: "More",
   moreFor: (label: string) => `More for ${label}`,
   activity: "Show activity",
