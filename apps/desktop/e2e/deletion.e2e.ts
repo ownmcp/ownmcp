@@ -432,7 +432,7 @@ test.describe("one click", () => {
   test("shows the account as deleting on the list until its data is gone, and offers no connection there", async ({ page }) => {
     const { confirm } = await ask(page, "active");
     await erases(page);
-    await set(page, { holding: ["account delete-data"] });
+    await set(page, { holding: ["account delete"] });
     await confirm.click();
     await expect.poll(() => heldReplies(page)).toBe(1);
     await page.locator("header").getByRole("link", { name: "Accounts" }).click();
