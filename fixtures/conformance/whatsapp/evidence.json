@@ -222,10 +222,10 @@
       "id": "whatsapp-chat-emptied",
       "suite": "cases.json",
       "case": "chat-emptied",
-      "caseSha256": "ce0898751c134918eb01e3d83de9304c593d026c1efb6f273c803fb161b3c364",
+      "caseSha256": "76b07c32580e95ba3996de9c1d1a29dd33694413c2dba3e94e38731622b7dc77",
       "expectation": {
         "basis": "`ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it.",
-        "sha256": "6fae3110c770a5817ac06d5e4f9eb838f3f7e4e4a39ad83bb61dec489d33565a"
+        "sha256": "30069e4d73c1a441aa3999b9d0fa0976cfbf723c0d5b4aba89da3015ef045c2c"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",
@@ -249,9 +249,9 @@
       "id": "whatsapp-chat-deleted",
       "suite": "cases.json",
       "case": "chat-deleted",
-      "caseSha256": "c203392a36b166c8db6174d9b12378529a669fa9b21426dc52b69a21410cbb15",
+      "caseSha256": "06ae0fb8caee56026541a05bbedf7291d19b0661586ea2aafe2c795e8de60730",
       "expectation": {
-        "basis": "Both hold for the messages up to `lastMessageAt`, or for all that arrived before if it is missing.",
+        "basis": "Both hold for the messages up to `lastMessageAt`, or up to `timestamp` if it is missing.",
         "sha256": "e0703450ab1056e95c06af55366bf128f831027d77f98af3dc2a66e77a1d2c3c"
       },
       "integrationRevision": "bridge-sdk draft",

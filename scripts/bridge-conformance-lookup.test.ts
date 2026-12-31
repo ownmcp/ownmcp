@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Duration, Effect, Option, Queue, Semaphore, Stream } from "effect";
-import { digestOf, engineWith } from "../apps/engine/test/bridge/harness.ts";
+import { Duration, Effect, Option, Semaphore, Stream } from "effect";
+import { digestOf, engineWith, firstOf } from "../apps/engine/test/bridge/harness.ts";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
 import type { Candidate } from "../fixtures/chat/case.ts";
@@ -153,7 +153,7 @@ test("a post that ends during its upload stays unknown to the invented bridge, a
       const stage = yield* defaultCandidate.stage({ self: "person-1", starts: "linked", route: "linked" });
       const engine = yield* engineWith({ bridge: chatBridge, account: "account-1", route: "linked", reach: stage.reach, session: stage.session });
       yield* engine.connect;
-      yield* Queue.take(engine.events);
+      yield* firstOf(engine);
       const id = WriteRequestId.make("write-1");
       const bytes = new Uint8Array([1, 2, 3]);
       const posting = (content: Stream.Stream<Uint8Array>) => engine.post({ id, thread: engine.address("chat-1"), content: { text: "An invented text", files: [{ name: "invented.bin", contentType: "application/octet-stream", size: 3, sha256: digestOf(bytes), content }] } });

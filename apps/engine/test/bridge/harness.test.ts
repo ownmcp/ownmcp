@@ -6,7 +6,7 @@ import { Effect, Queue, Schema, Stream } from "effect";
 import candidate from "../../../../fixtures/chat/candidate.ts";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import type { Happening, Sent } from "../../../../fixtures/chat/happening.ts";
-import { digestOf, engineWith, type Known, openKnown } from "./harness.ts";
+import { digestOf, engineWith, firstOf, type Known, openKnown } from "./harness.ts";
 
 const sentBy = (from: string, id: string): Sent => ({ chat: "chat-1", id, at: "2026-12-01T10:00:00.000Z", from, mine: false, text: "An invented message" });
 
@@ -17,7 +17,7 @@ const live = (known: Known, account: string, route: string, happenings: Readonly
     const stage = yield* candidate.stage({ self: "person-1", starts: "linked", route: "linked" });
     const engine = yield* engineWith({ bridge: chatBridge, account, route, reach: stage.reach, session: stage.session, known });
     expect(yield* engine.connect).toBeUndefined();
-    yield* Queue.take(engine.events);
+    yield* firstOf(engine);
     return yield* Effect.forEach(happenings, (happening) => Effect.andThen(stage.play(happening), Queue.take(engine.events)));
   }).pipe(Effect.scoped);
 

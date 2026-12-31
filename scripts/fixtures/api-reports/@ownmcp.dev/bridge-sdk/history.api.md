@@ -76,6 +76,8 @@ export const HistoryAnswer: Schema.Union<readonly [Schema.Struct<{
     readonly coverage: Schema.optionalKey<Schema.Struct<{
         readonly from: Schema.brand<Schema.NonEmptyString, "Position">;
         readonly to: Schema.brand<Schema.NonEmptyString, "Position">;
+        readonly since: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+        readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
         readonly covered: Schema.$Array<Schema.String>;
     }>>;
 }>, Schema.Struct<{
@@ -192,6 +194,8 @@ export const Page: Schema.Struct<{
     readonly coverage: Schema.optionalKey<Schema.Struct<{
         readonly from: Schema.brand<Schema.NonEmptyString, "Position">;
         readonly to: Schema.brand<Schema.NonEmptyString, "Position">;
+        readonly since: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+        readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
         readonly covered: Schema.$Array<Schema.String>;
     }>>;
 }>;

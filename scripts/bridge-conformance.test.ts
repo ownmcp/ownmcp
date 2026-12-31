@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { Duration, Effect, Exit, Option, Queue, Semaphore, Stream } from "effect";
-import { engineWith, type Observed } from "../apps/engine/test/bridge/harness.ts";
+import { DateTime, Duration, Effect, Exit, Option, Queue, Semaphore, Stream } from "effect";
+import { engineWith, firstOf, type Observed } from "../apps/engine/test/bridge/harness.ts";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import { clientHeader, socketOrigin } from "../fixtures/chat/service.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
@@ -130,7 +130,7 @@ describe.concurrent("the conformance cases", () => {
           const isMarked = Option.isSome(yield* host.store.get("renewal"));
           const connection = yield* chatBridge.connect(host, checkpoints);
           const lost: BridgeEvent = { _tag: "Health", state: "disconnected" };
-          return isMarked ? { ...connection, events: Stream.forever(Stream.fromEffect(Effect.delay(Effect.succeed(lost), "50 millis"))) } : connection;
+          return isMarked ? { ...connection, events: Stream.merge(Stream.drain(connection.events), Stream.forever(Stream.fromEffect(Effect.delay(Effect.succeed(lost), "50 millis")))) } : connection;
         }),
     });
     const problems = await atMost(operationProblems(restless, "linked", { longest: Duration.seconds(5) }));
@@ -139,7 +139,7 @@ describe.concurrent("the conformance cases", () => {
 
   test("end for a bridge that sends one empty batch after the other", async () => {
     const empty: BridgeEvent = { _tag: "Batch", source: "live", changes: [] };
-    const chatty = connectedAs(({ events }) => ({ events: Stream.concat(Stream.take(events, 1), Stream.forever(Stream.fromEffect(Effect.delay(Effect.succeed(empty), "50 millis")))) }));
+    const chatty = connectedAs(({ events }) => ({ events: Stream.concat(Stream.take(events, 2), Stream.forever(Stream.fromEffect(Effect.delay(Effect.succeed(empty), "50 millis")))) }));
     const steps: BridgeCase["steps"] = [{ service: { _tag: "PersonSeen", who: "person-2" } }, { change: { _tag: "PersonUpdated", person: { id: "person-2" } }, source: "live" }];
     expect(await problemsIn(chatty, steps, Duration.seconds(3))).toEqual([expect.stringMatching(/^step 2: only \d+ empty batches arrived within 3 s$/u)]);
   });
@@ -803,6 +803,54 @@ describe.concurrent("a bridge that no case can judge", () => {
   });
 });
 
+describe.concurrent("the times of a bridge", () => {
+  const [first, second] = [{ chat: "chat-1", id: "message-1", at: "2026-12-01T10:00:00.000Z", text: "The first one" }, { chat: "chat-1", id: "message-2", at: "2026-12-01T11:00:00.000Z", text: "The second one" }];
+  const held: CaseStep = { service: { _tag: "HistoryHeld", chat: "chat-1", messages: [second, first], starts: "the link" } };
+  const rowOf = ({ id, chat, at, text }: typeof first) => ({ id, thread: chat, timestamp: at, contentState: "normal", author: { id: null, isSelf: null }, text, mentions: [], attachments: [] });
+  const asked = (id: string, limit: number, from?: "reached"): CaseStep => ({ engine: { _tag: "History", id, chat: "chat-1", limit, ...(from === undefined ? {} : { from }) } });
+  const covered = ["text"];
+  const cleared = (_tag: "ThreadCleared" | "ThreadDeleted", times: { readonly at?: string; readonly upTo?: string }, expected: Readonly<Record<string, string>>) => invented([{ service: { _tag: _tag === "ThreadCleared" ? "ChatEmptied" : "ChatGone", chat: "chat-1", ...times } }, { change: { _tag, thread: "chat-1", ...expected }, source: "live" }]);
+
+  test.each(["ThreadCleared", "ThreadDeleted"] as const)("are one of two in a %s, and a change without both fails", async (kind) => {
+    expect(await problemsWith(defaultCandidate, cleared(kind, { at: first.at }, { timestamp: first.at }))).toEqual([]);
+    expect(await problemsWith(defaultCandidate, cleared(kind, { upTo: first.at }, { lastMessageAt: first.at }))).toEqual([]);
+    expect(await problemsWith(defaultCandidate, cleared(kind, {}, {}))).toEqual([`step 2: ${kind} arrived without lastMessageAt and timestamp, and OwnMCP then deletes nothing`]);
+  });
+
+  test("are in the coverage of the invented bridge if one page has the whole history", async () => {
+    const coverage = { from: "the link", to: second.id, since: first.at, until: second.at, covered };
+    expect(await problemsWith(defaultCandidate, invented([held, asked("history-1", 2), { answer: { _tag: "Page", rows: [rowOf(second), rowOf(first)], reached: first.id, more: "no", coverage } }]))).toEqual([]);
+  });
+
+  test("are not in the coverage of the invented bridge if an earlier page has a part", async () => {
+    const pages: BridgeCase["steps"] = [
+      held,
+      asked("history-1", 1),
+      { answer: { _tag: "Page", rows: [rowOf(second)], reached: second.id, more: "yes", coverage: false } },
+      asked("history-2", 1, "reached"),
+      { answer: { _tag: "Page", rows: [rowOf(first)], reached: first.id, more: "no", coverage: { from: "the link", to: second.id, covered } } },
+    ];
+    expect(await problemsWith(defaultCandidate, invented(pages))).toEqual([]);
+  });
+
+  test("fail in a coverage that names the time of a message that did not arrive", async () => {
+    const [since, until] = [DateTime.makeUnsafe(first.at), DateTime.makeUnsafe(second.at)];
+    const claiming = connectedAs(({ history }) => ({ ...(history === undefined ? {} : { history: (request) => Effect.map(history(request), (answer) => (answer._tag === "Page" ? { ...answer, coverage: { from: Position.make("1"), to: Position.make("9"), since, until, covered } } : answer)) }) }));
+    const page = (rows: ReadonlyArray<typeof first>) => ({ answer: { _tag: "Page", rows: rows.map(rowOf), reached: true } });
+    expect(await problemsWith(claiming, invented([held, asked("history-1", 2), page([second, first])]))).toEqual([]);
+    expect(await problemsWith(claiming, invented([held, asked("history-1", 1), page([second])]))).toEqual([`step 2: coverage names the time from ${first.at} to ${second.at}, and message-1 of that time did not arrive`]);
+  });
+
+  test("fail in a coverage that starts at the time of the oldest message on the page if another message has that time", async () => {
+    const third = { ...second, id: "message-3", at: "2026-12-01T12:00:00.000Z", text: "The third one" };
+    const history: CaseStep = { service: { _tag: "HistoryHeld", chat: "chat-1", messages: [third, second, { ...first, at: second.at }], starts: "the link" } };
+    const asking = invented([history, asked("history-1", 2), { answer: { _tag: "Page", rows: [rowOf(third), rowOf(second)], reached: second.id, more: "yes" } }]);
+    const since = (time: string) => connectedAs(({ history: read }) => ({ ...(read === undefined ? {} : { history: (request) => Effect.map(read(request), (answer) => (answer._tag === "Page" ? { ...answer, coverage: { from: Position.make("1"), to: Position.make("9"), since: DateTime.makeUnsafe(time), until: DateTime.makeUnsafe(third.at), covered } } : answer)) }) }));
+    expect(await problemsWith(since(third.at), asking)).toEqual([]);
+    expect(await problemsWith(since(second.at), asking)).toEqual([`step 2: coverage names the time from ${second.at} to ${third.at}, and message-1 of that time did not arrive`]);
+  });
+});
+
 describe.concurrent("a row", () => {
   const observing = (kind: string) => invented([{ service: { _tag: "RowSeen", kind, key: "row-1", fields: { title: "Garden" } } }, { change: { _tag: "RowObserved", entity: kind, key: "row-1", row: { title: "Garden" } }, source: "live" }]);
 
@@ -940,7 +988,7 @@ describe.concurrent("the invented bridge", () => {
         const engine = yield* engineWith({ bridge: chatBridge, account: "account-1", route: "linked", reach: stage.reach, session: stage.session });
         const isMarked = () => engine.session.has("renewal");
         yield* engine.connect;
-        yield* Queue.take(engine.events);
+        yield* firstOf(engine);
         yield* stage.play({ _tag: "TokenEnds", next: "token-2", answer: "held" });
         yield* engine.stop;
         yield* stage.play({ _tag });

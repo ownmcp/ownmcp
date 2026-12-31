@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { migrationPath } from "@ownmcp.dev/bridge-sdk/state-format";
-import { Effect, Queue, Result } from "effect";
+import { Effect, Result } from "effect";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import { startService } from "../../../../fixtures/chat/service.ts";
-import { engineWith } from "./harness.ts";
+import { engineWith, firstOf } from "./harness.ts";
 
 describe("the second format of the invented session", () => {
   const encoder = new TextEncoder();
@@ -20,7 +20,7 @@ describe("the second format of the invented session", () => {
         const service = yield* startService({ token: "token-1" });
         const engine = yield* engineWith({ bridge: chatBridge, account: "account-1", route: "linked", reach: service.reach, session: next });
         expect(yield* engine.connect).toBeUndefined();
-        return yield* Queue.take(engine.events);
+        return yield* firstOf(engine);
       }).pipe(Effect.scoped),
     );
     expect(seen).toEqual({ json: { _tag: "Health", state: "ready" } });

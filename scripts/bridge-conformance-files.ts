@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Deferred, Duration, Effect, Fiber, Option, Queue, Schedule, type Schema, Stream } from "effect";
 import { type Answered, digestOf, type Downloaded, type Engine, type HeldPart, isOffered, type Refused } from "../apps/engine/test/bridge/harness.ts";
 import type { Sample, SentFile, Stage, Write } from "../fixtures/chat/case.ts";
-import type { Capabilities, ChatOperation } from "../packages/bridge-sdk/capabilities.ts";
+import type { Capabilities, ChangeKind, ChatOperation } from "../packages/bridge-sdk/capabilities.ts";
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
 import { FileStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
@@ -25,6 +25,7 @@ export interface NamedProbe {
   readonly name: string;
   readonly needs?: ChatOperation;
   readonly files?: number;
+  readonly brings?: ChangeKind;
   readonly probe: (asked: Asked) => Effect.Effect<Judged>;
 }
 
@@ -373,7 +374,8 @@ export const fileProbes: ReadonlyArray<NamedProbe> = [
   { name: "upload-during-another-one", needs: "post", files: 1, probe: sendsAnotherDuring },
 ];
 
-export const leftOut = (capabilities: Capabilities, route: string, { needs, files = 0 }: Pick<NamedProbe, "needs" | "files">): string | undefined => {
+export const leftOut = (capabilities: Capabilities, route: string, { needs, files = 0, brings }: Pick<NamedProbe, "needs" | "files" | "brings">): string | undefined => {
+  if (brings !== undefined && !capabilities.deliveries.some(({ changeKinds }) => changeKinds.includes(brings))) return `capabilities.json leaves out ${brings}`;
   if (needs === undefined) return undefined;
   const missing = [needs, ...(needs === "findPost" ? (["post"] as const) : [])].find((operation) => !isOffered(capabilities, route, operation));
   if (missing !== undefined) return `capabilities.json leaves out ${missing}`;
