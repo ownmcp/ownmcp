@@ -105,6 +105,10 @@ const emptiedBy = (change: Change | undefined): Emptied | undefined => {
   return through === null ? undefined : { thread: change.thread.id, through };
 };
 
+const boundsIn = (notes: ReadonlyArray<Note>): ReadonlyArray<Emptied> => [
+  ...new Map(notes.flatMap((note) => (note._tag === "MarkerSaved" && note.marker.kind === "thread" && note.marker.through !== null ? [[note.marker.id, { thread: note.marker.id, through: note.marker.through }] as const] : []))).values(),
+];
+
 const settledLists = (lists: Taken["lists"]) => {
   const settled = new Map<string, Array<Taken["lists"][number]>>();
   for (const list of lists) {
@@ -261,17 +265,30 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
     Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis;
       const { kind, from, to } = alias;
+      let left: ReadonlyArray<Emptied> = [];
+      const finishesNext = (part: Part, most: number) =>
+        Effect.gen(function* () {
+          for (let room = most; room > 0; ) {
+            const [next, ...others] = left;
+            if (next === undefined) return;
+            const { written, isLeft } = yield* finishes(part, next, room, at);
+            if (!isLeft) left = others;
+            room -= Math.max(written, 1);
+          }
+        });
       yield* inPart(isCurrent, (part) =>
         Effect.gen(function* () {
-          const both = [from, to];
-          const { entities, ...around } = yield* store.around({ messages: yield* store.joinedBy(alias), ...(kind === "thread" ? { threads: both } : {}), ...(kind === "person" ? { people: both } : {}) });
-          const bounds = kind === "thread" ? (yield* store.around({ threads: both })).markers.flatMap(({ kind: marked, through }) => (marked === "thread" && through !== null ? [through] : [])) : [];
-          const [first, ...rest] = bounds;
-          const until = first === undefined ? undefined : rest.reduce((latest, bound) => DateTime.max(latest, bound), first);
-          const covered = until === undefined ? [] : yield* Effect.forEach(both, (thread) => store.messagesIn({ thread, until, limit: Number.MAX_SAFE_INTEGER }));
-          yield* write(part, takeAlias(savedOf({ ...around, entities: [...entities, ...covered.flat()], questions: part.questions }), alias, at));
+          const saved = yield* savedAround(part, { messages: yield* store.joinedBy(alias), ...(kind === "thread" ? { threads: [from, to] } : {}), ...(kind === "person" ? { people: [from, to] } : {}) });
+          const taken = takeAlias(saved, alias, at);
+          yield* write(part, taken);
+          left = boundsIn(taken.notes);
+          yield* finishesNext(part, partSize - taken.changes.length);
         }),
       );
+      while (left.length > 0) {
+        yield* betweenParts;
+        yield* inPart(isCurrent, (part) => finishesNext(part, partSize));
+      }
     });
 
   const lostBy = (news: News<"SyncGap">, isCurrent: () => boolean) =>
