@@ -2293,6 +2293,25 @@ describe("an account that rests or leaves", () => {
     expect(observed).toEqual({ during: { waits: true, starts: 1 }, answer: 200, paused: true, startsWhilePaused: 1, later: true, starts: 2 });
   }, 120_000);
 
+  test("a renewal is over while the old Chrome of a still waits for a read, and the read gets its answer", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running } = yield* leased(site);
+        const hold = yield* site.hold("held", "before");
+        const reading = yield* Effect.forkChild(read("a"));
+        yield* hold.reached;
+        const renewing = yield* Effect.forkChild(lease.renew(["a"]));
+        yield* Effect.sleep("1 second");
+        const during = { over: renewing.pollUnsafe() !== undefined, running: running("a"), answered: reading.pollUnsafe() !== undefined };
+        yield* hold.release;
+        yield* Fiber.join(renewing);
+        return { during, answer: yield* Fiber.join(reading) };
+      }),
+    );
+    expect(observed).toEqual({ during: { over: true, running: true, answered: false }, answer: 200 });
+  }, 120_000);
+
   test("a renewal ends the Chrome of a at its limit under a read that does not end, a retirement ends it at once, and a change that fails leaves a as it was", async () => {
     const observed = await withSite(
       Effect.gen(function* () {
