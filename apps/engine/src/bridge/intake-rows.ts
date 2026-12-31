@@ -319,7 +319,13 @@ const isTraced = (saved: Saved, place: Place, author: string | null) => tracesAt
 
 const isDeleted = (saved: Saved, place: Place, time: DateTime.Utc, author: string | null) => isWithin(time, boundOf(saved, place.thread)) || isTraced(saved, place, author);
 
-const isUnclear = (saved: Saved, place: Place, author: string | null) => author === null && tracesAt(saved, "deleted", place).length > 0;
+const isDeletedUnderOtherId = (saved: Saved, place: Place, author: string | null) => {
+  if (!isAmbiguous(saved, place)) return false;
+  const [isId, isThread] = [sameAs(saved, "message", place.id), sameAs(saved, "thread", place.thread)];
+  return [...saved.traces.values()].some((trace) => trace.what === "deleted" && trace.id !== place.id && isId(trace.id) && (trace.thread === "" || isThread(trace.thread)) && (trace.author === "" || !isOther(saved, trace.author, author)));
+};
+
+const isUnclear = (saved: Saved, place: Place, author: string | null) => (author === null && tracesAt(saved, "deleted", place).length > 0) || isDeletedUnderOtherId(saved, place, author);
 
 const isChangedSince = (saved: Saved, { changed }: Question, place: Place) => changed.some(isAt(saved, place));
 
@@ -665,6 +671,7 @@ const settleRows = (draft: Draft, rows: ReadonlyArray<Present>) => {
     for (const row of rows) writeMessage(draft, row, null);
     return;
   }
+  if (rows.some((row) => isDeletedUnderOtherId(draft, row, authorOf(row.body)))) loseIn(draft, first.thread, ["message"]);
   const emptied = rows.map(({ body }) => emptiedAs(body)).find((state) => state !== undefined);
   if (emptied !== undefined) return emptyText(draft, rows.filter(({ body }) => emptiedAs(body) === undefined), emptied);
   const readable = rows.filter(isReadable);
