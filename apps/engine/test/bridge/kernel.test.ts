@@ -216,6 +216,30 @@ describe("a slow read before a write", () => {
   });
 });
 
+test("a read before a write that finds the account signed out stops it, also when the tool can do without the read", async () => {
+  let sent = 0;
+  const signedOut = new ChatError.ChatError({ platform: "invented", op: "getThread", reason: new ChatError.Unauthenticated({}) });
+  const connection: Partial<Connection> = { getThread: () => Effect.fail(signedOut), post: ({ id }) => Effect.sync((): WriteOutcome => ((sent += 1), { _tag: "Submitted", request: id })) };
+  const tool: BridgeTool = { ...postToRoom, before: { operation: "getThread", input: () => ({ thread: room }), optional: true } };
+  const seen = await over(connection, [tool], ({ ask, journal }) => Effect.gen(function* () {
+    return { answer: shown(yield* ask("post_to_room", hello)), state: yield* latest(journal) };
+  }));
+  expect({ ...seen, sent }).toEqual({ answer: "SignedOut", state: "not_sent", sent: 0 });
+});
+
+test("a tool may read with the same operation before and after its write", async () => {
+  const calls: Array<string> = [];
+  const connection: Partial<Connection> = {
+    getThread: (thread) => Effect.sync(() => (calls.push("read"), { thread, kind: "channel" as const })),
+    post: ({ id }) => Effect.sync((): WriteOutcome => (calls.push("sent"), { _tag: "Submitted", request: id })),
+  };
+  const look = { operation: "getThread", input: () => ({ thread: room }) };
+  const seen = await over(connection, [{ ...postToRoom, before: look, after: look }], ({ ask, journal }) => Effect.gen(function* () {
+    return { answer: shown(yield* ask("post_to_room", hello)), state: yield* latest(journal) };
+  }));
+  expect({ ...seen, calls }).toEqual({ answer: "answer", state: "committed", calls: ["read", "sent", "read"] });
+});
+
 test.each([["read_room", { room }], ["post_to_room", hello]] as const)("%s ends as busy while the queue of the account is full, and costs nothing", async (tool, input) => {
   const until = start + 5 * second;
   const seen = await over({}, [readRoom, postToRoom], ({ ask, journal, port }) => Effect.gen(function* () {
