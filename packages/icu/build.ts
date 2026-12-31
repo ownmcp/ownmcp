@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync, inflateRawSync } from "node:zlib";
@@ -239,7 +239,7 @@ const visualStudioClang = () => (bundledClang ??= resolveVisualStudioClang());
 export const compilerOf = () => process.env["CC"] ?? (process.platform === "win32" ? visualStudioClang() : "cc");
 export const cxxCompilerOf = () => process.env["CXX"] ?? (process.platform === "win32" ? visualStudioClang() : "c++");
 
-const flagsOf = (manifest: Manifest, root: string, source: string) => [...manifest.defines, "-I", path.join(root, "upstream", "common"), ...(isCpp(source) ? ["-std=c++17"] : [])];
+const flagsOf = (manifest: Manifest, source: string) => [...manifest.defines, "-I", "upstream/common", ...(isCpp(source) ? ["-std=c++17"] : [])];
 
 const linkArguments = (work: string, output: string, objects: ReadonlyArray<string>): ReadonlyArray<string> => {
   switch (process.platform) {
@@ -314,7 +314,7 @@ export const build = async (root = packageRoot, output = outputDirectory(root)):
     const common = ["-O2", ...(process.platform === "darwin" ? ["-mmacosx-version-min=15.2"] : []), ...positionFlags(), `-ffile-prefix-map=${root}=.`, `-ffile-prefix-map=${work}=.`];
     const objects = manifest.sources.map((_, index) => path.join(work, `${String(index).padStart(3, "0")}.o`));
     await limited(
-      manifest.sources.map((source, index) => () => run([isCpp(source) ? cxxCompilerOf() : compilerOf(), ...common, ...flagsOf(manifest, root, source), "-c", path.join(root, source), "-o", objects[index] ?? ""], work)),
+      manifest.sources.map((source, index) => () => run([isCpp(source) ? cxxCompilerOf() : compilerOf(), ...common, ...flagsOf(manifest, source), "-c", source, "-o", objects[index] ?? ""], root)),
       availableParallelism(),
     );
     const linked = path.join(work, libraryName());
@@ -357,19 +357,26 @@ export const writeManifest = async (root = packageRoot) => {
   await writeFile(manifestFile(root), `${JSON.stringify({ ...manifest, sources, files }, null, 2)}\n`);
 };
 
+const copiedInputs = async (root: string, destination: string) => {
+  const inputs = [...sourceDirectories, path.relative(root, manifestFile(root)), path.relative(root, dataFile(root))];
+  await Promise.all(inputs.map((input) => cp(path.join(root, input), path.join(destination, input), { recursive: true })));
+  return destination;
+};
+
 export const repeat = async (root = packageRoot, output = outputDirectory(root), buildInto: (root: string, output: string) => Promise<BuildRecord> = build) => {
   const left = await mkdtemp(path.join(tmpdir(), "ownmcp-icu-repeat-"));
   const right = await mkdtemp(path.join(tmpdir(), "ownmcp-icu-repeat-"));
+  const elsewhere = await mkdtemp(path.join(tmpdir(), "ownmcp-icu-elsewhere-"));
   try {
     const first = await buildInto(root, left);
-    const second = await buildInto(root, right);
-    if (first.sha256 !== second.sha256) throw new Error(`two builds differ: ${first.sha256} ${second.sha256}`);
+    const second = await buildInto(await copiedInputs(root, elsewhere), right);
+    if (first.sha256 !== second.sha256) throw new Error(`the builds in ${root} and ${elsewhere} differ: ${first.sha256} ${second.sha256}`);
     await mkdir(output, { recursive: true });
     await Promise.all([libraryName(), "build-record.json"].map((name) => copyFile(path.join(left, name), path.join(output, name))));
     console.log(`${target} repeat build ${first.sha256}`);
     return first;
   } finally {
-    await Promise.all([left, right].map((directory) => removed(directory)));
+    await Promise.all([left, right, elsewhere].map((directory) => removed(directory)));
   }
 };
 
