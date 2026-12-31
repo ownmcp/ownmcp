@@ -88,6 +88,7 @@ export const requested = (disposition: string, url: string = site, sessionId: st
 export interface Feed {
   readonly earlier: Array<Event>;
   readonly replies: Map<string, Effect.Effect<object, BrowserFailure>>;
+  readonly loses: Set<string>;
   readonly generation: Pick<Generation, "call" | "events" | "ended">;
   readonly publish: (events: ReadonlyArray<Event>) => Effect.Effect<void>;
   readonly answer: (id: string, body: string | Uint8Array | Effect.Effect<never>) => void;
@@ -101,7 +102,9 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
     const calls: Feed["calls"] = [];
     const earlier: Feed["earlier"] = [listed("targetCreated", tab.target, { url: site }), listed("targetCreated", "other", { url: "" })];
     const replies: Feed["replies"] = new Map();
+    const loses: Feed["loses"] = new Set();
     const documents = new Map<string, { id: string; loaderId: string; url: string }>([[tab.session, { id: tab.frame, loaderId: tab.loader, url: site }]]);
+    const targets = new Map<string, { readonly targetId: string; readonly type: string; readonly parentFrameId: string }>();
     const follows = ({ method, params, sessionId, skipped }: Event) => {
       if (skipped === true) return;
       if (method === "Page.frameNavigated") {
@@ -109,15 +112,17 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
         const shown = documents.get(sessionId ?? "");
         if (shown?.id === id) documents.set(sessionId ?? "", { id, loaderId, url: site });
       }
+      if (method === "Target.detachedFromTarget") targets.delete(String(Reflect.get(Object(params), "sessionId")));
       if (method === "Target.attachedToTarget") {
         const { sessionId: joined, waitingForDebugger, targetInfo } = Object(params);
+        targets.set(joined, { targetId: targetInfo.targetId ?? joined, type: targetInfo.type, parentFrameId: documents.get(sessionId ?? "")?.id ?? "" });
         documents.set(joined, { id: targetInfo.targetId ?? joined, loaderId: `first of ${joined}`, url: waitingForDebugger === true ? "" : site });
       }
     };
     const publishAll = (list: ReadonlyArray<Event>) =>
       Effect.suspend(() => {
         list.forEach(follows);
-        return PubSub.publishAll(events, list);
+        return PubSub.publishAll(events, list.filter(({ method }) => !loses.has(method)));
       });
     const usual: { readonly [method: string]: object } = {
       "Target.attachToBrowserTarget": { sessionId: watcher },
@@ -127,6 +132,7 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
       calls,
       earlier,
       replies,
+      loses,
       answer: (id, body) => void bodies.set(id, body),
       publish: (list) => Effect.asVoid(publishAll(list)),
       generation: {
@@ -137,8 +143,10 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
             calls.push({ method, params, sessionId });
             const special = replies.get(`${method} ${sessionId ?? String(Reflect.get(params ?? {}, "targetId"))}`);
             if (special !== undefined) return special;
+            if (method === "Target.attachToTarget") targets.clear();
             if (method === "Target.setDiscoverTargets") return Effect.as(publishAll(earlier), {});
             if (method === "Target.attachToTarget" && Reflect.get(params ?? {}, "targetId") !== tab.target) return Effect.succeed({ sessionId: `session of ${Reflect.get(params ?? {}, "targetId")}` });
+            if (method === "Target.getTargets") return Effect.succeed({ targetInfos: [...targets.values()] });
             if (method === "Page.getFrameTree") return Effect.succeed({ frameTree: { frame: documents.get(sessionId ?? "") ?? { id: String(sessionId).replace("session of ", ""), loaderId: `first of ${sessionId}`, url: site } } });
             if (method !== "Network.getResponseBody") return Effect.succeed(usual[method] ?? {});
             const body = bodies.get(String(Reflect.get(params ?? {}, "requestId")));
