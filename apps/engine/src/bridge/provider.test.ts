@@ -2,10 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { IntegrationActions, IntegrationList } from "@ownmcp.dev/contracts/grant";
+import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
+import type { WriteOutcome } from "@ownmcp.dev/bridge-sdk/post";
+import { AccountList, IntegrationActions, IntegrationList } from "@ownmcp.dev/contracts/grant";
 import { Effect, Exit, Layer, Option, Result, Schema, Scope, Stream } from "effect";
 import { chat, chatWith, listRooms, postToRoom, readRoom, room } from "../../test/bridge/chat.ts";
-import { chatPort } from "../../test/bridge/port.ts";
+import { chatPort, portOver } from "../../test/bridge/port.ts";
 import { actionOver, callAction, enrolled, enrolmentOf, fixtureLogo, fixtureRecipe, fixtureSite, integration, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../../test/platform-engine.ts";
 import type { Enrolled } from "../accounts.ts";
 import { makeOffered } from "../offered.ts";
@@ -20,21 +22,25 @@ afterEach(async () => {
 
 const inRoom = (account: string, paused = false): Enrolled => ({ account, integration: chat, connection: 1, paused, bindings: [], folder: undefined });
 
-const started = async (held: BridgeIntegration = chatWith()) => {
+const startedOver = async (held: BridgeIntegration, port: BridgeConnections, rooms: ReadonlyArray<string>) => {
   const root = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-bridge-"));
   closers.push(async () => rmSync(root, { recursive: true, force: true }));
-  const scope = Effect.runSync(Scope.make());
-  closers.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
   const site = fixtureSite();
-  const opened = await Effect.runPromise(Scope.provide(chatPort(["c"]), scope));
   const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
-  await seedAccounts(root, ["a", "c"]);
+  await seedAccounts(root, ["a", ...rooms]);
   const target = testEndpoint(root);
-  const bridges = layerBridges([held]).pipe(Layer.provide(Layer.succeed(BridgeConnections)(opened.port)));
-  const daemon = runDaemon(platformAt(root).place, target, undefined, Layer.merge(enrolmentOf(sourceWith([enrolled("a"), inRoom("c")]), lease), bridges));
+  const bridges = layerBridges([held]).pipe(Layer.provide(Layer.succeed(BridgeConnections)(port)));
+  const daemon = runDaemon(platformAt(root).place, target, undefined, Layer.merge(enrolmentOf(sourceWith([enrolled("a"), ...rooms.map((account) => inRoom(account))]), lease), bridges));
   await daemon.announced;
   closers.push(() => daemon.stop());
-  return { ...opened, site, target, acquired, daemon };
+  return { site, target, acquired, daemon };
+};
+
+const started = async (held: BridgeIntegration = chatWith()) => {
+  const scope = Effect.runSync(Scope.make());
+  closers.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
+  const opened = await Effect.runPromise(Scope.provide(chatPort(["c"]), scope));
+  return { ...opened, ...(await startedOver(held, opened.port, ["c"])) };
 };
 
 const post = { room, text: "Hello" };
@@ -53,12 +59,39 @@ describe("a bridge and a recipe in one engine", () => {
     expect({ site: site.requests().length, rooms: service.count("/ask"), posts: service.count("/send"), browsers: acquired(), open: open() }).toEqual({ site: 1, rooms: 1, posts: 1, browsers: ["a"], open: 0 });
   });
 
+  test("two accounts of one bridge each reach their own connection, wait for their own queue and have the limits of the bridge", async () => {
+    const posts: Array<string> = [];
+    const connectionOf = (account: string): Connection => ({
+      events: Stream.empty,
+      post: ({ id }) => Effect.sync((): WriteOutcome => (posts.push(account), { _tag: "Submitted", request: id })),
+      operations: { list_rooms: { effect: "read", run: () => Effect.succeed({ rooms: [account] }) } },
+    });
+    const { port, fill } = portOver(new Map(["c", "d"].map((account) => [account, connectionOf(account)])));
+    const { target } = await startedOver(chatWith([listRooms, postToRoom]), port, ["c", "d"]);
+    const rooms = async (account: string) => {
+      const answer = await actionOver(target, "tool call", { tool: "list_rooms", account, input: {} });
+      return Result.isSuccess(answer) ? answer.success : answer.failure._tag;
+    };
+    const own = (account: string): unknown => expect.objectContaining({ result: { rooms: [account] } });
+    const read = [await rooms("c"), await rooms("d"), await rooms("c")];
+    await actionOver(target, "tool call", { tool: "post_to_room", account: "d", input: post, intentId: "one" });
+    const limits = await actionOver(target, "limit show", { account: "d" });
+    fill("c", { until: Date.now() + 60_000, untilOrigin: "core" });
+    expect({ read, posts, limits: Result.isSuccess(limits), busy: [await rooms("c"), await rooms("d")] }).toEqual({ read: [own("c"), own("d"), own("c")], posts: ["d"], limits: true, busy: ["DeviceBusy", own("d")] });
+  });
+
   test("the lists of the engine show both, and the sign-in of the bridge runs in steps", async () => {
     const { target } = await started();
     const listed = Schema.decodeUnknownSync(IntegrationList)(await callAction(target, "integration list", {}));
     expect(listed.integrations.filter(({ integration: id }) => id === chat || id === integration).map(({ integration: id, auth }) => [id, auth])).toEqual(expect.arrayContaining([[chat, "steps"], [integration, "browserSession"]]));
     const actions = Schema.decodeUnknownSync(IntegrationActions)(await callAction(target, "integration actions", { integration: chat }));
     expect(actions.actions.map(({ name, effect, origins, entities }) => ({ name, effect, origins, entities }))).toContainEqual({ name: "read_room", effect: "read", origins: ["bridge:chat"], entities: [{ id: "message" }] });
+  });
+
+  test("an account without a label of its own is listed with the name of its bridge", async () => {
+    const { target } = await started();
+    const { accounts } = Schema.decodeUnknownSync(AccountList)(await callAction(target, "account list", {}));
+    expect(accounts.filter(({ integration: id }) => id === chat).map(({ label, integrationInstalled }) => ({ label, integrationInstalled }))).toEqual([{ label: "Fixture chat 2", integrationInstalled: true }]);
   });
 
   test("a client has no right to a tool whose name the site holds, so a call without an account ends at the site", async () => {
