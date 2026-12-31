@@ -271,6 +271,7 @@ const refusals = {
   imageBrokenOnOpenPage: "place",
   imageStretched: "place",
   drawingFiltered: "filter",
+  drawingFilteredOnFilteredPage: "filter",
   selectReversed: "place",
   imageCropped: "place",
   imageMoved: "place",

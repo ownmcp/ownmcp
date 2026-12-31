@@ -218,7 +218,7 @@ interface Wanted {
 
 const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, matching, pause }: Around, drawnInPlace: (node: number) => Effect.Effect<void, NoPicture>) =>
   Effect.gen(function* () {
-    const { drawn, effects, svgs } = shown;
+    const { drawn, svgs } = shown;
     const address = documents[0]?.address ?? "";
     const wanted: Array<Wanted> = [];
     const worded = new Set(pieces.flatMap(({ laid, shown: text }) => (text.trim() === "" ? [] : [svgs[laid.node]])));
@@ -226,16 +226,17 @@ const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, mat
     const markers = new Map(drawn.laid.flatMap((laid) => (drawn.name(laid.node) === "::marker" ? [[drawn.parent(laid.node), laid] as const] : [])));
     const openDrawings = new Map(drawn.laid.flatMap((laid) => (svgs[laid.node] === laid.node && !worded.has(laid.node) && isOpen(laid) ? [[laid.node, laid.box] as const] : [])));
     const isDefined = downwards(drawn, false, (above, node) => above || drawn.name(node) === "symbol" || defining.has(drawn.name(node)));
+    const filters = new Set(drawn.laid.flatMap((laid) => (effectsOf(laid).includes("filter") ? [laid.node] : [])));
+    const isFiltered = downwards(drawn, false, (above, node) => svgs[node] !== undefined && svgs[node] !== node && (above || filters.has(node)));
     for (const laid of drawn.laid) {
       yield* pause;
       if (laid.text !== undefined) continue;
       const { node, box } = laid;
       const name = drawn.name(node);
       if (isDrawnOutside(laid, isPicture(name, drawn.attribute(node, "type")))) return yield* displaced;
-      const svg = svgs[node] ?? -1;
-      const drawing = openDrawings.get(svg);
+      const drawing = openDrawings.get(svgs[node] ?? -1);
       if (drawing !== undefined && isDefined[node] !== true && !isInside(box, [drawing], rounding)) {
-        if (effects[node]?.has("filter") === true && effects[svg]?.has("filter") !== true) return yield* new NoPicture({ reason: "filter" });
+        if (isFiltered[node] === true) return yield* new NoPicture({ reason: "filter" });
         wanted.push({ node, box, reason: "picture" });
       }
       if (frames.has(name)) {
