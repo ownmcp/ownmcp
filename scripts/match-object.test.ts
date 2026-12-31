@@ -17,7 +17,7 @@ describe("toMatchObject", () => {
     const expected = { x: [{ w: 1, y: shared }, 2, { w: 1, y: shared }] };
     expect(() => expect({}).toMatchObject(expected)).toThrow(refusal("/x/0/y", "/x/2/y"));
     expect(() => expect({}).not.toMatchObject(expected)).toThrow(refusal("/x/0/y", "/x/2/y"));
-    expect(async () => expect(Promise.resolve({})).resolves.toMatchObject(expected)).toThrow(refusal("/x/0/y", "/x/2/y"));
+    await expect(async () => expect(Promise.resolve({})).resolves.toMatchObject(expected)).toThrow(refusal("/x/0/y", "/x/2/y"));
   });
 
   test("still compares copies, a repeated matcher and a part of an object", () => {

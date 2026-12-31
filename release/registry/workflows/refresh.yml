@@ -47,7 +47,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
           no-cache: true
       - name: Require one pin of the tools in every workflow, on main of ownmcp/ownmcp
         env:
@@ -112,7 +112,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
           no-cache: true
       - name: Refuse a served tree that no release signed or that is older than the public one
         run: bun --no-install ownmcp/release/registry/state.ts check-deploy served "$ADDRESS" registry/roots "$FIRST_ROOT"
@@ -149,7 +149,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
           no-cache: true
       - name: Show for how many days the devices accept the registry
         run: bun --no-install ownmcp/release/registry/state.ts left served "$ADDRESS" registry/roots "$FIRST_ROOT" | tee -a "$GITHUB_STEP_SUMMARY"
