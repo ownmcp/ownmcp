@@ -63,9 +63,9 @@ describe("the verdict on a train that asked for several Macs", () => {
 
   const judged = async (requests: readonly Listed[], event = "pull_request") => {
     const jobs = [
-      [ci.workflow, ci.shapes[0].map((name) => (name === "platform macos-latest" ? { name, conclusion: "skipped" } : { name, conclusion: "success" }))],
-      [dependencyReview.workflow, succeeded(dependencyReview.shapes[0])],
-      [packages.workflow, succeeded(packages.shapes[0])],
+      [ci.workflow, ci.jobs.map((name) => (name === "platform macos-latest" ? { name, conclusion: "skipped" } : { name, conclusion: "success" }))],
+      [dependencyReview.workflow, succeeded(dependencyReview.jobs)],
+      [packages.workflow, succeeded(packages.jobs)],
       [platform.workflow, [...succeeded(["tested tree"]), ...requests]],
     ] as const;
     const get: Get = async (url) => {
@@ -76,7 +76,7 @@ describe("the verdict on a train that asked for several Macs", () => {
         return { body: { total_count: 1, workflow_runs: [run] }, next: undefined };
       }
       if (url === `repos/ownmcp/ownmcp/compare/${train}...main?per_page=1`) return { body: { status: "identical" }, next: undefined };
-      if (url === `repos/ownmcp/ownmcp/contents/${ci.workflow}?ref=${train}`) return { body: { content: Buffer.from(JSON.stringify({ jobs: Object.fromEntries(ci.shapes[0].map((name, index) => [`job_${index}`, { name }])) })).toString("base64") }, next: undefined };
+      if (url === `repos/ownmcp/ownmcp/contents/${ci.workflow}?ref=${train}`) return { body: { content: Buffer.from(JSON.stringify({ jobs: Object.fromEntries(ci.jobs.map((name, index) => [`job_${index}`, { name }])) })).toString("base64") }, next: undefined };
       const list = jobs[Number(/^repos\/ownmcp\/ownmcp\/actions\/runs\/(\d)\/jobs\?filter=latest&per_page=100$/u.exec(url)?.[1]) - 1];
       if (list === undefined) throw new Error(`unexpected request ${url}`);
       return { body: jobsPage(list[1]), next: undefined };

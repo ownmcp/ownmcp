@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { field, isObject } from "./github.ts";
 import { packageJobs } from "./main-packages.ts";
-import { type Check, ci, packages } from "./required.ts";
+import { ci, packages } from "./required.ts";
 import { memberPrefix, trainPrefix } from "./train-merges.ts";
 
 const jobsOf = async (file: string) => {
@@ -29,11 +29,7 @@ const started = async (file: string, event: string, pull?: Pull, needed = change
   return jobs.filter(([key]) => on.has(key)).map(([, job]) => String(field(job, "name")));
 };
 const here = "ownmcp/ownmcp";
-const shapeOf = async (file: string, { shapes }: Check) => {
-  const held = (await jobsOf(file)).length;
-  return shapes.find(({ length }) => length === held) ?? shapes[0];
-};
-const everyJob = await shapeOf("ci.yml", ci);
+const everyJob = ci.jobs;
 const withoutMac = everyJob.filter((name) => !name.includes("macos"));
 
 test.each([
@@ -80,7 +76,7 @@ test.each<[string, string, Pull | undefined, Needed, readonly string[]]>([
   expect(await started("platform.yml", event, pull, needed)).toEqual([...expected]);
 });
 
-const everyPackage = await shapeOf("release.yml", packages);
+const everyPackage = packages.jobs;
 const macosPackages = everyPackage.filter((name) => name.endsWith("macos-latest"));
 
 test.each<[string, string, Pull | undefined, readonly string[]]>([
