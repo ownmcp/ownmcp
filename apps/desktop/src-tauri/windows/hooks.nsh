@@ -91,7 +91,7 @@ Var SetupLock
   ${Loop}
 !macroend
 
-!macro FLUSH path
+!macro TRY_FLUSH path
   StrCpy $R9 50
   ${DoWhile} $R9 > 0
     StrCpy $R7 0
@@ -108,6 +108,10 @@ Var SetupLock
       ${Break}
     ${EndIf}
   ${Loop}
+!macroend
+
+!macro FLUSH path
+  !insertmacro TRY_FLUSH "${path}"
   ${If} $R9 != "flushed"
     Abort "OwnMCP could not write to the disk: ${path}"
   ${EndIf}
