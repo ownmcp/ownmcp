@@ -13,6 +13,7 @@
     "preview:gate": "vite preview --mode gate",
     "check": "effect-tsgo tsc@7.0.2 --noEmit",
     "e2e": "playwright test",
+    "pictures": "bun tools/pictures.ts",
     "diff:starter": "bun tools/starter.ts",
     "tauri": "tauri"
   },
