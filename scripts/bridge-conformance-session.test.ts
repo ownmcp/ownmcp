@@ -8,6 +8,7 @@ import { type Bridge, ChatError, type Host } from "../packages/bridge-sdk/index.
 import type { WriteOutcome } from "../packages/bridge-sdk/post.ts";
 import { probeReport } from "./bridge-conformance.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
+import { withinTurns } from "./bridge-conformance-time.ts";
 
 const longest = Duration.seconds(8);
 
@@ -28,7 +29,7 @@ const isRenewal = (address: string | URL | Request) => String(address).endsWith(
 
 const fetching = (change: (fetch: Host["fetch"]) => Host["fetch"]) => candidateWith({ connect: (host, checkpoints) => chatBridge.connect({ ...host, fetch: change(host.fetch) }, checkpoints) });
 
-const slow = candidateWith({ connect: (host, checkpoints) => Effect.andThen(Effect.addFinalizer(() => Effect.sleep("12 seconds")), chatBridge.connect(host, checkpoints)) });
+const slow = candidateWith({ connect: (host, checkpoints) => Effect.andThen(Effect.addFinalizer(() => withinTurns(Effect.never, Duration.seconds(12))), chatBridge.connect(host, checkpoints)) });
 
 const alone = fetching((fetch) => async (address, options = {}) => {
   const response = await fetch(address, options);

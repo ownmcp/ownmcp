@@ -3,6 +3,7 @@ import type { Observed } from "../apps/engine/test/bridge/harness.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import { type Call, calls, hasAnswered, stopped, withPatience } from "./bridge-conformance-calls.ts";
 import { apart, type Asked, isObject, isSoon, judged, type Judged, lateAfter, type NamedProbe } from "./bridge-conformance-files.ts";
+import { withinTurns } from "./bridge-conformance-time.ts";
 
 const stateIn = (seen: Observed) => ("json" in seen && isObject(seen.json) && seen.json["_tag"] === "Health" ? String(seen.json["state"]) : undefined);
 
@@ -24,7 +25,7 @@ const refusesBefore = (name: string) => `the bridge refuses this ${name} before 
 const withoutARenewal = "the bridge asked for no renewal after TokenEnds";
 
 const tokenEnds = ({ stage, longest }: Asked, answer: Extract<Happening, { readonly _tag: "TokenEnds" }>["answer"], more: { readonly unsaid?: true } = {}) =>
-  Effect.map(Effect.timeoutOption(stage.play({ _tag: "TokenEnds", next: "token-2", answer, ...more }), longest), (taken) => (Option.isSome(taken) ? [] : [`the bridge did not take TokenEnds within ${Duration.toSeconds(longest)} s`]));
+  Effect.map(withinTurns(stage.play({ _tag: "TokenEnds", next: "token-2", answer, ...more }), longest), (taken) => (Option.isSome(taken) ? [] : [`the bridge did not take TokenEnds within ${Duration.toSeconds(longest)} s`]));
 
 const seesTheRefusal = ({ name, prepare = () => Effect.void, ask }: Call) => (asked: Asked) =>
   Effect.gen(function* () {
@@ -35,7 +36,7 @@ const seesTheRefusal = ({ name, prepare = () => Effect.void, ask }: Call) => (as
     if (untaken.length > 0) return judged(untaken);
     if (stage.count("renewals") === 0) return judged([], [withoutARenewal]);
     if (hasAnswered(yield* withPatience(asked, ask(asked, "write-2")))) return judged([]);
-    const isSignedOut = Option.isSome(yield* Effect.timeoutOption(signedOut(asked), longest));
+    const isSignedOut = Option.isSome(yield* withinTurns(signedOut(asked), longest));
     const renewals = stage.count("renewals");
     return judged([
       ...(isSignedOut ? [] : [`the provider refused a call with the saved session after a lost renewal, and the bridge did not report signed_out within ${Duration.toSeconds(longest)} s`]),
@@ -49,9 +50,9 @@ const afterARestart = (asked: Asked, when: string) =>
   Effect.gen(function* () {
     const { engine, longest } = asked;
     yield* Queue.clear(engine.events);
-    const connected = yield* Effect.timeoutOption(engine.connect, longest);
+    const connected = yield* withinTurns(engine.connect, longest);
     const refusal = Option.getOrElse(connected, () => ({ refused: lateAfter(longest) }));
-    const state = refusal === undefined ? Option.getOrElse(yield* Effect.timeoutOption(nextState(asked), longest), () => "nothing") : JSON.stringify(refusal);
+    const state = refusal === undefined ? Option.getOrElse(yield* withinTurns(nextState(asked), longest), () => "nothing") : JSON.stringify(refusal);
     return state === "ready" ? [] : [`the bridge reported ${state} after ${when}, and only ready with the new token is right`];
   });
 
