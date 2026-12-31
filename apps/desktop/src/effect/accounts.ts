@@ -5,7 +5,7 @@ import { Clock, Effect, Option, Result, Semaphore, Stream, SubscriptionRef } fro
 import { rereads, waitingText } from "$lib/current.ts";
 import { allowEngineFront, engine, enginePhases, openedEngine } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
-import { answered, begun, cancelling, checkEnded, cooled, coolsUntil, type FollowEnd, followed, type Known, lacksIntegration, type Listed, noted, nothingKnown, phaseOf, read, refused, rested, shownSignIn, signInOf, type Started, startedBetween, type Target, told, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
+import { answered, begun, cancelling, checkEnded, cooled, coolsUntil, type FollowEnd, followed, type Known, lacksIntegration, type Listed, noted, nothingKnown, phaseOf, read, refused, rested, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetEnded } from "./deletion-run.ts";
 import { isLoading } from "./integration-state.ts";
 import { takingTurn } from "./pages/reads.ts";
@@ -205,6 +205,8 @@ const beginning = (wanted: Target, opener: string | null) =>
 
 export const start = (wanted: Target, opener: string | null) =>
   Effect.gen(function* () {
+    const { registry } = now();
+    const again = shownLack(now())?._tag === "Failed";
     const started = yield* beginning(wanted, opener);
     if (started === null) return;
     const { integration, account } = wanted;
@@ -213,6 +215,9 @@ export const start = (wanted: Target, opener: string | null) =>
     if (reply._tag === "Answer") return yield* took(started, reply.answer);
     if (lacksIntegration(reply.error)) yield* Effect.ignore(readAccounts);
     yield* reply.error._tag === "OutcomeUnknown" ? lost(started, reply.error) : change((held) => refused(held, started, reply.error));
+    if (!again || !lacksIntegration(reply.error)) return;
+    const at = yield* Clock.currentTimeMillis;
+    yield* change((held) => tried(held, { at, before: registry?.failure }));
   });
 
 export const cancel = (wanted: Target) =>

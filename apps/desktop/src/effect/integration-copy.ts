@@ -55,11 +55,14 @@ export const integrationCopy = {
   emptyText: "New sites appear here by themselves.",
   settings: "Integrations",
   check: "Check now",
+  update: "Update",
   copy: "Copy link",
   copied: "Copied",
 };
 
 const checking = "Checking now";
+
+const installing = "Installing now";
 
 export const lackWords = (lack: Lack, site: string, version: string | null): { readonly title: string; readonly text: string | null } => {
   switch (lack._tag) {
@@ -84,7 +87,7 @@ export const missingSites = (failure: Failure) => `${failures[failure].short}. N
 export const pasted = (copied: boolean, site = address) => (copied ? "Paste the link in your browser." : `Copying did not work. Type ${site} in your browser.`);
 
 export const noteOf = ({ checking: runs, checked }: Pick<Known, "checking" | "checked">, copied: boolean | null, about: "failure" | "switchedOff" | "empty"): string | null => {
-  if (runs !== null) return checking;
+  if (runs) return checking;
   if (copied !== null) return pasted(copied);
   if (checked === null) return null;
   const time = clock(checked.at);
@@ -103,11 +106,21 @@ export const momentOf = (at: number, now: number) => {
   return `${word} at ${clock(at)}`;
 };
 
-export type Way = "again" | "check" | "copy";
+export type Way = "again" | "check" | "copy" | "update";
 
-export const lastCheck = (registry: NonNullable<Known["registry"]>, { runs, copied, now }: { readonly runs: boolean; readonly copied: boolean | null; readonly now: number }): { readonly text: string; readonly way: Way; readonly runs: boolean } => {
-  if (runs || isLoading(registry)) return { text: checking, way: "check", runs: true };
+type Newer = { readonly label: string; readonly newerVersion: string };
+
+export const newerOf = (sites: Known["sites"]): ReadonlyArray<Newer> => (sites ?? []).flatMap(({ label, newerVersion }) => (newerVersion === undefined ? [] : [{ label, newerVersion }]));
+
+const readyText = (newer: ReadonlyArray<Newer>) => {
+  if (newer.length > 2) return `${newer.length} new versions are ready`;
+  return `${newer.map(({ label, newerVersion }) => `${label} ${newerVersion}`).join(" and ")} ${newer.length === 1 ? "is" : "are"} ready`;
+};
+
+export const lastCheck = (registry: NonNullable<Known["registry"]>, { newer, runs, copied, now }: { readonly newer: ReadonlyArray<Newer>; readonly runs: boolean; readonly copied: boolean | null; readonly now: number }): { readonly text: string; readonly way: Way; readonly runs: boolean } => {
   const { failure, checkedAt } = registry;
+  if (newer.length > 0) return { text: runs ? installing : failure === undefined ? readyText(newer) : `${readyText(newer)}. ${failures[failure].short}.`, way: "update", runs };
+  if (runs || isLoading(registry)) return { text: checking, way: "check", runs: true };
   const moment = checkedAt === undefined ? null : momentOf(checkedAt.epochMilliseconds, now);
   if (failure === undefined) return { text: `Checked ${moment}`, way: "check", runs: false };
   const { short, updates } = failures[failure];

@@ -2,7 +2,7 @@ import { RouteState } from "@ownmcp.dev/contracts/tailscale";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { mac } from "$lib/platform.ts";
+import { mac, windows } from "$lib/platform.ts";
 import { answered, observed, recoveryRow, type Restart } from "$lib/recovery.ts";
 import { readings } from "$lib/setting.ts";
 import { engine, enginePhases, engineStates, installUpdate, restartEngine, retryUpdate, updates } from "$lib/shell.ts";
@@ -11,7 +11,7 @@ import { known as knowns } from "../accounts.ts";
 import { failureText, places } from "../catalog.ts";
 import { Known } from "../connecting.ts";
 import { CopyText } from "../copy.ts";
-import { integrationCopy, lastCheck } from "../integration-copy.ts";
+import { integrationCopy, lastCheck, newerOf } from "../integration-copy.ts";
 import { detailsCopy, networkCopy, titleOf } from "../private-network.ts";
 import { routeReads } from "../private-network-run.ts";
 import { AppRoute } from "../routes.ts";
@@ -29,9 +29,15 @@ const EngineState = Schema.Struct({ phase: Schema.String, since: Schema.Number, 
 
 const RestartState = Schema.Struct({ pending: Schema.optionalKey(Schema.Number), refused: Schema.optionalKey(Schema.Number) });
 
-const Checks = Schema.Struct({ registry: Known.fields.registry, runs: Schema.Boolean, now: Schema.Number });
+const Checks = Schema.Struct({ registry: Known.fields.registry, sites: Known.fields.sites, runs: Schema.Boolean, now: Schema.Number });
 
 const Wanted = Schema.Literals(["install", "again"]);
+
+const Kept = Schema.Struct({ autostart: Schema.Boolean, updates: Schema.Boolean });
+
+const Setting = Schema.Literals(["autostart", "updates"]);
+
+const Change = { setting: Setting, on: Schema.Boolean };
 
 const SettingsMessage = UiSchema.TaggedEnum({
   ChangedEngine: { state: EngineState },
@@ -41,11 +47,11 @@ const SettingsMessage = UiSchema.TaggedEnum({
   ClickedNewest: {},
   CopiedNewest: { done: Schema.Boolean },
   Focused: {},
-  ReadSettings: { autostart: Schema.Boolean },
+  ReadSettings: { kept: Kept },
   FailedRead: { failure: Schema.String },
-  ToggledAutostart: { wanted: Schema.Boolean },
-  SucceededAutostart: { autostart: Schema.Boolean },
-  FailedAutostart: { failure: Schema.String },
+  Toggled: Change,
+  Changed: Change,
+  FailedChange: { setting: Setting, failure: Schema.String },
   ClickedRestart: { episode: Schema.Number },
   AnsweredRestart: { episode: Schema.Number, accepted: Schema.Boolean },
   SawChecks: { checks: Checks },
@@ -57,19 +63,21 @@ const SettingsMessage = UiSchema.TaggedEnum({
 
 const read = Effect.scoped(
   Effect.flatMap(engine, (client) =>
-    Effect.map(client["settings show"]({}), ({ autostart }) => ({ autostart })),
+    Effect.map(client["settings show"]({}), ({ autostart, updates }) => ({ autostart, updates })),
   ),
 );
 
-class SetAutostart extends Command.Service<SetAutostart>()("ownmcp/SetAutostart", {
-  args: { wanted: Schema.Boolean },
+const placeOf = { autostart: places.openAtLogin, updates: places.updateAutomatically } as const;
+
+class ChangeSetting extends Command.Service<ChangeSetting>()("ownmcp/ChangeSetting", {
+  args: Change,
   success: SettingsMessage,
 }) {
-  static readonly layer = this.toLayer(({ wanted }) =>
-    Effect.scoped(Effect.flatMap(engine, (client) => client["settings set"]({ autostart: wanted }))).pipe(
+  static readonly layer = this.toLayer(({ setting, on }) =>
+    Effect.scoped(Effect.flatMap(engine, (client) => client["settings set"](setting === "autostart" ? { autostart: on } : { updates: on }))).pipe(
       Effect.match({
-        onFailure: (error) => SettingsMessage.FailedAutostart({ failure: failureText(error, places.openAtLogin) }),
-        onSuccess: ({ autostart }) => SettingsMessage.SucceededAutostart({ autostart }),
+        onFailure: (error) => SettingsMessage.FailedChange({ setting, failure: failureText(error, placeOf[setting]) }),
+        onSuccess: (kept) => SettingsMessage.Changed({ setting, on: kept[setting] }),
       }),
     ),
   );
@@ -108,6 +116,8 @@ const VersionRow = Html.ref("Settings.version", "div");
 const holdsUpdate = () => document.activeElement?.closest("[data-part=update]") != null;
 
 const waits = mac ? "OwnMCP starts with your Mac and waits in the menu bar" : "OwnMCP starts when you sign in and waits in the system tray";
+
+const updatesText = mac || windows ? "OwnMCP and integrations. OwnMCP restarts itself when idle." : "Integrations only. You install a new OwnMCP yourself.";
 
 const toRestart = (restart: Restart): typeof RestartState.Type => ({
   ...(restart.pending === undefined ? {} : { pending: restart.pending }),
@@ -148,13 +158,13 @@ const versionRow = (h: Html.H<typeof SettingsMessage.Type>, { title, text, butto
 export const SettingsNoDeps = Html.component({
   name: "Settings",
   model: Schema.Struct({
-    autostart: Schema.NullOr(Schema.Boolean),
+    kept: Schema.NullOr(Kept),
+    changing: Schema.Array(Setting),
     updates: Schema.NullOr(UpdatesSeen),
     now: Schema.Number,
     asked: Schema.Boolean,
     newest: Schema.NullOr(Schema.Boolean),
     failure: Schema.NullOr(Schema.String),
-    pending: Schema.Boolean,
     current: Schema.NullOr(EngineState),
     restart: RestartState,
     checks: Checks,
@@ -163,9 +173,10 @@ export const SettingsNoDeps = Html.component({
   }),
   message: SettingsMessage,
 }).make({
-  init: () => ({ autostart: null, updates: null, now: 0, asked: false, newest: null, failure: null, pending: false, current: null, restart: {}, checks: { registry: null, runs: false, now: 0 }, route: null, copied: null }),
-  update: ($, message) =>
-    SettingsMessage.match(message, {
+  init: () => ({ kept: null, changing: [], updates: null, now: 0, asked: false, newest: null, failure: null, current: null, restart: {}, checks: { registry: null, sites: null, runs: false, now: 0 }, route: null, copied: null }),
+  update: ($, message) => {
+    const without = (setting: typeof Setting.Type) => $.model.changing.filter((other) => other !== setting);
+    return SettingsMessage.match(message, {
       ChangedEngine: ({ state }) => $.evolve({ current: state, restart: toRestart(observed($.model.restart, state)) }),
       SawUpdates: ({ shown, held, now }) => {
         const buttonOf = (seen: typeof UpdatesSeen.Type | null) => (seen === null ? null : updateRow(seen, { now, copied: null }).button);
@@ -177,19 +188,23 @@ export const SettingsNoDeps = Html.component({
       ClickedNewest: () => $.evolve({ newest: null }).run(CopyNewestLink.pipe(Command.map((done) => SettingsMessage.CopiedNewest({ done })))),
       CopiedNewest: ({ done }) => $.evolve({ newest: done }),
       Focused: () => $,
-      ReadSettings: ({ autostart }) => $.evolve({ autostart, failure: null }),
+      ReadSettings: ({ kept }) => $.evolve({ kept, failure: null }),
       FailedRead: ({ failure }) => $.evolve({ failure }),
-      ToggledAutostart: ({ wanted }) => $.evolve({ pending: true }).run(SetAutostart.make({ wanted })),
-      SucceededAutostart: ({ autostart }) => $.evolve({ autostart, pending: false, failure: null }),
-      FailedAutostart: ({ failure }) => $.evolve({ pending: false, failure }),
+      Toggled: ({ setting, on }) => ($.model.changing.includes(setting) ? $ : $.evolve({ changing: [...$.model.changing, setting] }).run(ChangeSetting.make({ setting, on }))),
+      Changed: ({ setting, on }) => {
+        const next = $.evolve({ kept: $.model.kept === null ? null : { ...$.model.kept, [setting]: on }, changing: without(setting), failure: null });
+        return setting === "updates" && on && newerOf($.model.checks.sites).length > 0 ? next.run(CheckIntegrations.make({}).pipe(Command.asNoop)) : next;
+      },
+      FailedChange: ({ setting, failure }) => $.evolve({ changing: without(setting), failure }),
       ClickedRestart: ({ episode }) => $.evolve({ restart: { pending: episode } }).run(RestartEngine.make({ episode })),
       AnsweredRestart: ({ episode, accepted }) => $.evolve({ restart: toRestart(answered($.model.restart, episode, accepted)) }),
       SawChecks: ({ checks }) => $.evolve({ checks }),
       SawRoute: ({ state }) => $.evolve({ route: state }),
-      ClickedCheck: () => $.evolve({}).run(CheckIntegrations.make({ starts: null }).pipe(Command.asNoop)),
+      ClickedCheck: () => $.evolve({}).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
       ClickedCopy: () => $.evolve({ copied: null }).run(CopyNewestLink.pipe(Command.map((done) => SettingsMessage.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done }),
-    }),
+    });
+  },
   subscriptions: () => [
     Subscription.make(
       "engine",
@@ -201,7 +216,7 @@ export const SettingsNoDeps = Html.component({
     ),
     Subscription.make(
       "checks",
-      Stream.map(knowns, ({ registry, checking }) => SettingsMessage.SawChecks({ checks: { registry, runs: checking !== null, now: Date.now() } })),
+      Stream.map(knowns, ({ registry, sites, checking }) => SettingsMessage.SawChecks({ checks: { registry, sites, runs: checking, now: Date.now() } })),
     ),
     Subscription.make(
       "route",
@@ -210,30 +225,32 @@ export const SettingsNoDeps = Html.component({
     Subscription.make(
       "readings",
       readings(enginePhases, read).pipe(
-        Stream.map((reading) => ("failure" in reading ? SettingsMessage.FailedRead({ failure: failureText(reading.failure, places.settings) }) : SettingsMessage.ReadSettings(reading.answer))),
+        Stream.map((reading) => ("failure" in reading ? SettingsMessage.FailedRead({ failure: failureText(reading.failure, places.settings) }) : SettingsMessage.ReadSettings({ kept: reading.answer }))),
       ),
     ),
   ],
   view: (h, model) => {
     const recovery = model.current === null ? undefined : recoveryRow(model.current, model.restart);
     const episode = model.current?.episode ?? 0;
-    const { registry, runs, now } = model.checks;
+    const { registry, sites, runs, now } = model.checks;
     const version = model.updates === null ? null : updateRow(model.updates, { now: model.now, copied: model.newest });
-    const last = registry === null ? null : lastCheck(registry, { runs, copied: model.copied, now });
+    const last = registry === null ? null : lastCheck(registry, { newer: newerOf(sites), runs, copied: model.copied, now });
+    const switchRow = (setting: typeof Setting.Type, title: string, text: string) =>
+      h.div.key(setting).class("flex min-h-14 items-center gap-3 px-4 py-2").children(
+        h.div.class("flex min-w-0 grow flex-col").children(
+          Label(h, { class: "truncate text-sm leading-5 font-medium" }).attr("for", setting).children(title),
+          h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children(text),
+        ),
+        Switch(h, {
+          props: { checked: model.kept?.[setting] ?? false, disabled: model.kept === null || model.changing.includes(setting) || model.current?.phase !== "running" },
+          onToggle: ({ checked }) => SettingsMessage.Toggled({ setting, on: checked }),
+        }).attr("id", setting),
+      );
     return h.div.class("contents").children(
       h.section.class("flex flex-col gap-2").children(
         h.h2.class("text-muted-foreground text-xs leading-4 font-medium").children("This device"),
         h.div.class("bg-background divide-border flex flex-col divide-y overflow-hidden rounded-[10px] border").children(
-          row(h).children(
-            h.div.class("flex min-w-0 grow flex-col").children(
-              Label(h, { class: "truncate text-sm leading-5 font-medium" }).attr("for", "autostart").children("Open at login"),
-              h.p.class("text-muted-foreground truncate text-xs leading-4").children(waits),
-            ),
-            Switch(h, {
-              props: { checked: model.autostart ?? false, disabled: model.autostart === null || model.pending || model.current?.phase !== "running" },
-              onToggle: ({ checked }) => SettingsMessage.ToggledAutostart({ wanted: checked }),
-            }).attr("id", "autostart"),
-          ),
+          switchRow("autostart", "Open at login", waits),
           recovery !== undefined
             ? row(h).children(
                 h.div.class("flex min-w-0 grow flex-col").children(
@@ -246,6 +263,7 @@ export const SettingsNoDeps = Html.component({
               )
             : null,
           version === null || (recovery !== undefined && version.names === "installed") ? null : versionRow(h, version, model),
+          switchRow("updates", "Update automatically", updatesText),
           linkRow(h, { href: AppRoute.Access.href(), title: desktopCopy.title, subtitle: desktopCopy.subtitle }),
           last === null
             ? null
@@ -278,4 +296,4 @@ export const SettingsNoDeps = Html.component({
   },
 });
 
-export const Settings = SettingsNoDeps.pipe(Component.provide([SetAutostart.layer, RestartEngine.layer, ActOnUpdate.layer, CopyText.layer]));
+export const Settings = SettingsNoDeps.pipe(Component.provide([ChangeSetting.layer, RestartEngine.layer, ActOnUpdate.layer, CopyText.layer]));

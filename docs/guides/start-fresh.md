@@ -24,6 +24,7 @@ After a fresh start, OwnMCP works like a new installation. These things are gone
 - your accounts. You sign in to each one again.
 - the saved messages and profiles. OwnMCP reads them from the site again.
 - the limits you set and your active times
+- your choice for "Update automatically". The integrations update by themselves again. On macOS and Windows, OwnMCP does too.
 - the record of what was sent. A message that was already sent can be sent a second time.
 - the count of used limits. OwnMCP counts from zero again.
 - the connections of your assistants and their rights. A newly connected assistant can read and write in all your accounts, even if you allowed it less before.
