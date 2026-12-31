@@ -1996,7 +1996,7 @@ describe("the text of a page", () => {
           const pairs = [];
           let after = own;
           for (const place of [`/typing/path/${opaque}`, `/next?invite=${opaque}`, "/plain?page=2"]) {
-            browser.during.onSend = browser.publish(exchange({ id: place, url: `${fixture}${place}`, type: "Document" }));
+            browser.during.onSend = browser.publish(exchange({ id: place, url: `${fixture}${place}`, type: "Document", loader: "l2" }));
             const moved = yield* act({ action: "navigate", after, address: `${fixture}${place}` });
             after = moved.id;
             const kept = yield* entries(moved.capture.id);

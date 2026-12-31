@@ -493,14 +493,14 @@ test("a capture gives back what a recording observed, and each state of a body",
       const recording = yield* captures.open(account);
       yield* recording.request(request({ reference: 7, evidence: "batch", positions: 2, sent: { state: "cut", text: redacted("half") }, address: null, headers: null }));
       yield* Effect.forEach(withheld, (state) => recording.request(request({ received: { state } })));
-      yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 2, closed: "left" });
+      yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost" });
       yield* recording.end;
       return (yield* captures.read(account, recording.id)) ?? [];
     }),
   );
   expect(seen[0]).toMatchObject({ detail: { reference: 7, evidence: "batch", positions: 2, address: null, headers: null }, sent: { state: "cut", text: "half" } });
   expect(seen.slice(1, -1).map(({ received }) => received)).toEqual(withheld.map((state) => ({ state })));
-  expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "left" } });
+  expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost" } });
 });
 
 test("a recording names its browser first and how its action ended last, and a detail of neither kind that it does not know is refused", async () => {
