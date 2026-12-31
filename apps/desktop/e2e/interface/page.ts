@@ -1,6 +1,6 @@
 import type { Channel } from "@tauri-apps/api/core";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { EngineState } from "../../src/lib/shell.ts";
+import type { EngineState, Updates } from "../../src/lib/shell.ts";
 import type { Shell } from "./shell.ts";
 
 type Commands = Shell["commands"];
@@ -44,6 +44,11 @@ const answer = async (command: string, { id, incoming, listener }: Payload) => {
       return followed;
     case "phases_close":
       following.delete(id);
+      return null;
+    case "updates":
+      listener.onmessage({ installed: "0.1.0", overdue: null, update: { kind: "none" } } satisfies Updates);
+      return 1;
+    case "updates_close":
       return null;
     case "device_name":
       return "MacBook Pro";

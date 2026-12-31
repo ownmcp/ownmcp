@@ -1,15 +1,22 @@
+use crate::comeback::Comeback;
+use crate::now_millis;
 use crate::releases::Releases;
+use crate::updating::{Tell, Updating};
 use ownmcp_supervisor::{Paused, Supervisor};
-use ownmcp_trust::{StagedTarget, UpdaterKey};
+use ownmcp_trust::{Download, Selected, UpdaterKey};
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_updater::{Update, Updater, UpdaterBuilder, UpdaterExt};
 use tokio::sync::Mutex;
+use tokio::time::{Instant, timeout_at};
 
 pub const TARGET: &str = if cfg!(target_os = "macos") {
     "darwin-aarch64-app"
@@ -20,27 +27,25 @@ pub const TARGET: &str = if cfg!(target_os = "macos") {
 };
 
 pub const STALL: Duration = Duration::from_secs(10);
+const AT_START: Duration = Duration::from_secs(4);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    Feed,
     Download,
     Integrity,
-    Store,
+    Space,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "outcome", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Checked {
+    Unanswered,
     Current,
-    Candidate { version: String },
-    Failed { phase: Phase },
-    Busy,
+    Ready { version: String },
+    ByHand { version: String },
+    Failed { version: String, phase: Phase },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "outcome", rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
     NoCandidate,
     Damaged,
@@ -48,29 +53,16 @@ pub enum Applied {
     Withdrawn,
     Changed,
     Deferred,
-    Busy,
-    Conflict,
     Untrusted,
     StopRefused,
     HandedOff,
     ApplyFailed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
-pub struct AttemptId(String);
-
-impl TryFrom<String> for AttemptId {
-    type Error = &'static str;
-
-    fn try_from(id: String) -> Result<AttemptId, &'static str> {
-        let allowed = |byte: u8| byte.is_ascii_alphanumeric() || b"._-".contains(&byte);
-        if (1..=64).contains(&id.len()) && !id.starts_with('.') && id.bytes().all(allowed) {
-            Ok(AttemptId(id))
-        } else {
-            Err("an attempt ID holds 1 to 64 letters, digits, dots, dashes or underscores and starts with no dot")
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    Person,
+    Start { deadline: Instant },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,20 +74,28 @@ enum Stage {
     ApplyFailed,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Receipt {
-    attempt: String,
-    version: String,
-    target: String,
-    release: serde_json::Value,
-    digest: String,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Attempt {
+    at: u64,
+    automatic: bool,
     stage: Stage,
 }
 
-enum Recall {
-    Done(Applied),
-    Pending(Receipt),
-    New,
+type Attempts = BTreeMap<String, Vec<Attempt>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub version: String,
+    pub failed: bool,
+}
+
+const AUTOMATIC_ATTEMPTS: usize = 2;
+const BETWEEN_ATTEMPTS: Duration = Duration::from_hours(24);
+
+struct Prepared {
+    update: Update,
+    bytes: Vec<u8>,
+    digest: String,
 }
 
 pub trait Stop: Send + Sync {
@@ -110,7 +110,9 @@ pub trait Apply: Send + Sync {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     Unreachable,
+    Unlisted,
     Refused,
+    Full,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +124,7 @@ pub enum Authorized {
 
 pub trait Trust: Send + Sync {
     fn key(&self) -> impl Future<Output = Authorized> + Send;
-    fn select(&self, version: &str, file: &str, key: &UpdaterKey) -> impl Future<Output = Result<StagedTarget, Refusal>> + Send;
+    fn select(&self, version: &str, file: &str, key: &UpdaterKey, download: Download<'_>) -> impl Future<Output = Result<Selected, Refusal>> + Send;
 }
 
 pub enum Host {
@@ -162,6 +164,8 @@ fn writable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|metadata| !metadata.permissions().readonly())
 }
 
+pub type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
+
 type Build = Box<dyn Fn(&str) -> tauri_plugin_updater::Result<Updater> + Send + Sync>;
 
 pub fn configured(builder: UpdaterBuilder) -> tauri_plugin_updater::Result<Updater> {
@@ -174,6 +178,8 @@ pub fn configured(builder: UpdaterBuilder) -> tauri_plugin_updater::Result<Updat
 
 pub struct Updates<S, A, T> {
     dir: PathBuf,
+    installed: Version,
+    clock: Clock,
     host: Host,
     updater: Build,
     trust: T,
@@ -182,16 +188,40 @@ pub struct Updates<S, A, T> {
     slot: Mutex<()>,
 }
 
+pub const FOLDER: &str = "update";
 const RELEASE: &str = "candidate.json";
 const BYTES: &str = "candidate.bin";
 const KEY: &str = "candidate.key";
 const DIGEST: &str = "candidate.sha256";
-const ATTEMPTS: &str = "attempts";
+const ATTEMPTS: &str = "attempts.json";
+
+pub struct Parts<S, A, T> {
+    pub dir: PathBuf,
+    pub installed: Version,
+    pub clock: Clock,
+    pub host: Host,
+    pub updater: Build,
+    pub trust: T,
+    pub stop: S,
+    pub apply: A,
+}
 
 impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
-    pub fn new(dir: PathBuf, host: Host, updater: Build, trust: T, stop: S, apply: A) -> Updates<S, A, T> {
+    pub fn new(parts: Parts<S, A, T>) -> Updates<S, A, T> {
+        let Parts {
+            dir,
+            installed,
+            clock,
+            host,
+            updater,
+            trust,
+            stop,
+            apply,
+        } = parts;
         Updates {
             dir,
+            installed,
+            clock,
             host,
             updater,
             trust,
@@ -201,15 +231,13 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         }
     }
 
-    pub async fn check(&self) -> Checked {
-        let Ok(_slot) = self.slot.try_lock() else {
-            return Checked::Busy;
-        };
+    pub async fn check(&self, downloading: impl FnOnce(&str)) -> Checked {
+        let _slot = self.slot.lock().await;
         let Authorized::Key(key) = self.trust.key().await else {
-            return Checked::Failed { phase: Phase::Feed };
+            return Checked::Unanswered;
         };
         let Ok(updater) = (self.updater)(&key.pubkey) else {
-            return Checked::Failed { phase: Phase::Feed };
+            return Checked::Unanswered;
         };
         let update = match updater.check().await {
             Ok(Some(update)) if eligible(&update) => update,
@@ -217,176 +245,203 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
                 self.clear();
                 return Checked::Current;
             }
-            Ok(Some(_)) | Err(_) => return Checked::Failed { phase: Phase::Feed },
+            Ok(Some(_)) | Err(_) => return Checked::Unanswered,
         };
-        let Some(file) = update
-            .download_url
-            .path_segments()
-            .and_then(|mut segments| segments.next_back())
-            .filter(|file| !file.is_empty())
-        else {
-            return Checked::Failed { phase: Phase::Feed };
+        let Some(file) = file(&update) else {
+            return Checked::Unanswered;
         };
-        let staged = match self.trust.select(&update.version, file, &key).await {
-            Ok(staged) => staged,
-            Err(Refusal::Unreachable) => return Checked::Failed { phase: Phase::Download },
-            Err(Refusal::Refused) => return Checked::Failed { phase: Phase::Integrity },
+        let version = update.version.clone();
+        let failed = |phase| Checked::Failed {
+            version: version.clone(),
+            phase,
+        };
+        let refused = |refusal| match refusal {
+            Refusal::Unlisted => Checked::Unanswered,
+            Refusal::Unreachable => failed(Phase::Download),
+            Refusal::Refused => failed(Phase::Integrity),
+            Refusal::Full => failed(Phase::Space),
+        };
+        if !self.host.unattended() {
+            return match self.trust.select(&version, &file, &key, Download::Never).await {
+                Ok(_) => Checked::ByHand { version },
+                Err(refusal) => refused(refusal),
+            };
+        }
+        let known = self.intact(&updater, &update, &key);
+        if known.is_none() {
+            downloading(&version);
+        }
+        let download = known.as_deref().map_or(Download::Always, Download::Unless);
+        let staged = match self.trust.select(&version, &file, &key, download).await {
+            Ok(Selected { staged: Some(staged), .. }) => staged,
+            Ok(Selected { staged: None, .. }) => return Checked::Ready { version },
+            Err(refusal) => return refused(refusal),
         };
         let read = fs::read(&staged.path);
         let _ = fs::remove_file(&staged.path);
         let Ok(bytes) = read else {
-            return Checked::Failed { phase: Phase::Store };
+            return failed(Phase::Download);
         };
         if bytes.len() as u64 != staged.length || digest(&bytes) != staged.sha256 || update.verify(&bytes).is_err() {
-            return Checked::Failed { phase: Phase::Integrity };
+            return failed(Phase::Integrity);
         }
         match self.keep(&update, &bytes, &staged.sha256, &key.key_id) {
-            Ok(()) => Checked::Candidate { version: update.version },
-            Err(_) => Checked::Failed { phase: Phase::Store },
+            Ok(()) => Checked::Ready { version },
+            Err(error) if is_full(&error) => failed(Phase::Space),
+            Err(_) => failed(Phase::Download),
         }
     }
 
-    pub async fn apply(&self, attempt: AttemptId, version: &str) -> Applied {
-        let version = version.trim().trim_start_matches('v');
-        let _slot = match self.recall(&attempt, version) {
-            Recall::Done(applied) => return applied,
-            Recall::Pending(_) => self.slot.lock().await,
-            Recall::New => match self.slot.try_lock() {
-                Ok(slot) => slot,
-                Err(_) => return Applied::Busy,
-            },
-        };
-        match self.recall(&attempt, version) {
-            Recall::Done(applied) => applied,
-            Recall::Pending(receipt) => self.attempt(attempt, version, Some(receipt)).await,
-            Recall::New => self.attempt(attempt, version, None).await,
-        }
-    }
-
-    pub async fn resume(&self) -> Option<Applied> {
-        let (current, bytes) = self.candidate()?;
-        let digest = digest(&bytes);
-        let mut paths: Vec<PathBuf> = fs::read_dir(self.dir.join(ATTEMPTS))
-            .ok()?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
-            .collect();
-        paths.sort();
-        let pending = paths
-            .iter()
-            .filter_map(|path| serde_json::from_slice::<Receipt>(&fs::read(path).ok()?).ok())
-            .find(|receipt| receipt.stage == Stage::Accepted && receipt.digest == digest && receipt.release == current)?;
-        let attempt = AttemptId::try_from(pending.attempt).ok()?;
-        Some(self.apply(attempt, &pending.version).await)
-    }
-
-    fn recall(&self, attempt: &AttemptId, version: &str) -> Recall {
-        let Some(receipt) = self.receipt(attempt) else {
-            return Recall::New;
-        };
-        if receipt.attempt != attempt.0 || receipt.version != version {
-            return Recall::Done(Applied::Conflict);
-        }
-        match receipt.stage {
-            Stage::Accepted => Recall::Pending(receipt),
-            Stage::StopRefused => Recall::Done(Applied::StopRefused),
-            Stage::HandedOff => Recall::Done(Applied::HandedOff),
-            Stage::ApplyFailed => Recall::Done(Applied::ApplyFailed),
-        }
-    }
-
-    async fn attempt(&self, attempt: AttemptId, version: &str, pending: Option<Receipt>) -> Applied {
-        if !self.host.unattended() {
-            return Applied::Unavailable;
-        }
-        let Some((current, bytes)) = self.candidate() else {
-            return Applied::NoCandidate;
-        };
-        let digest = digest(&bytes);
-        let release = match pending {
-            Some(receipt) if receipt.digest != digest => return Applied::Conflict,
-            Some(receipt) => receipt.release,
-            None => current,
-        };
-        if fs::read_to_string(self.dir.join(DIGEST)).ok().as_deref() != Some(digest.as_str()) {
+    pub fn waiting(&self) -> Option<Waiting> {
+        let release: serde_json::Value = serde_json::from_slice(&fs::read(self.dir.join(RELEASE)).ok()?).ok()?;
+        let version = release["version"].as_str()?.trim_start_matches('v').to_owned();
+        if Version::parse(&version).is_ok_and(|waiting| waiting <= self.installed) {
             self.clear();
-            return Applied::Damaged;
+            let _ = fs::remove_file(self.dir.join(ATTEMPTS));
+            return None;
+        }
+        let digest = fs::read_to_string(self.dir.join(DIGEST)).ok()?;
+        let failed = self.attempts(&digest).last().is_some_and(|last| match last.stage {
+            Stage::Accepted => false,
+            Stage::HandedOff => !Comeback::is_under_way(&self.dir, (self.clock)(), &self.installed.to_string()),
+            Stage::StopRefused | Stage::ApplyFailed => true,
+        });
+        Some(Waiting { version, failed })
+    }
+
+    pub fn starts_by_itself(&self) -> bool {
+        if !self.host.unattended() || self.waiting().is_none() {
+            return false;
+        }
+        let Ok(digest) = fs::read_to_string(self.dir.join(DIGEST)) else {
+            return false;
+        };
+        let attempts = self.attempts(&digest);
+        let is_due = attempts
+            .last()
+            .is_none_or(|last| u128::from((self.clock)().abs_diff(last.at)) >= BETWEEN_ATTEMPTS.as_millis());
+        is_due && attempts.iter().filter(|attempt| attempt.automatic).count() < AUTOMATIC_ATTEMPTS
+    }
+
+    pub fn installed(&self) -> &Version {
+        &self.installed
+    }
+
+    pub fn unattended(&self) -> bool {
+        self.host.unattended()
+    }
+
+    pub async fn apply(&self, cause: Cause) -> Applied {
+        let prepared = async {
+            let slot = self.slot.lock().await;
+            self.prepare().await.map(|prepared| (slot, prepared))
+        };
+        let prepared = match cause {
+            Cause::Person => prepared.await,
+            Cause::Start { deadline } => timeout_at(deadline, prepared).await.unwrap_or(Err(Applied::Deferred)),
+        };
+        match prepared {
+            Ok((_slot, prepared)) => self.replace(&prepared, matches!(cause, Cause::Start { .. })),
+            Err(applied) => applied,
+        }
+    }
+
+    async fn prepare(&self) -> Result<Prepared, Applied> {
+        if !self.host.unattended() {
+            return Err(Applied::Unavailable);
+        }
+        let Some((release, bytes)) = self.candidate() else {
+            return Err(Applied::NoCandidate);
+        };
+        let digest = digest(&bytes);
+        if self.kept(DIGEST).as_deref() != Some(digest.as_str()) {
+            return Err(self.discarded(Applied::Damaged));
         }
         let key = match self.trust.key().await {
             Authorized::Key(key) => key,
-            Authorized::Withdrawn => {
-                self.clear();
-                return Applied::Untrusted;
-            }
-            Authorized::Unverified => return Applied::Deferred,
+            Authorized::Withdrawn => return Err(self.discarded(Applied::Untrusted)),
+            Authorized::Unverified => return Err(Applied::Deferred),
         };
-        if fs::read_to_string(self.dir.join(KEY)).ok().as_deref() != Some(key.key_id.as_str()) {
-            self.clear();
-            return Applied::Untrusted;
+        if self.kept(KEY).as_deref() != Some(key.key_id.as_str()) {
+            return Err(self.discarded(Applied::Untrusted));
         }
         let Ok(updater) = (self.updater)(&key.pubkey) else {
-            return Applied::Deferred;
+            return Err(Applied::Deferred);
         };
-        let cached = match updater.restore_update(release.clone()) {
+        let cached = match updater.restore_update(release) {
             Ok(Some(update)) if eligible(&update) && update.verify(&bytes).is_ok() => update,
-            Ok(None) => {
-                self.clear();
-                return Applied::NoCandidate;
-            }
-            Ok(Some(_)) | Err(_) => {
-                self.clear();
-                return Applied::Damaged;
-            }
+            Ok(None) => return Err(self.discarded(Applied::NoCandidate)),
+            Ok(Some(_)) | Err(_) => return Err(self.discarded(Applied::Damaged)),
         };
-        if cached.version != version {
-            return Applied::NoCandidate;
-        }
         let fresh = match updater.check().await {
             Ok(Some(fresh)) if eligible(&fresh) => fresh,
-            Ok(None) => {
-                self.clear();
-                return Applied::Withdrawn;
-            }
-            Ok(Some(_)) | Err(_) => return Applied::Deferred,
+            Ok(None) => return Err(self.discarded(Applied::Withdrawn)),
+            Ok(Some(_)) | Err(_) => return Err(Applied::Deferred),
         };
         if offer(&fresh) != offer(&cached) {
-            self.clear();
-            return Applied::Changed;
+            return Err(self.discarded(Applied::Changed));
+        }
+        let Some(file) = file(&cached) else {
+            return Err(self.discarded(Applied::Damaged));
+        };
+        match self.trust.select(&cached.version, &file, &key, Download::Never).await {
+            Ok(selected) if selected.sha256 == digest => {}
+            Ok(_) => return Err(self.discarded(Applied::Changed)),
+            Err(Refusal::Refused | Refusal::Unlisted) => return Err(self.discarded(Applied::Withdrawn)),
+            Err(Refusal::Unreachable | Refusal::Full) => return Err(Applied::Deferred),
         }
         if !self.host.unattended() {
-            return Applied::Unavailable;
+            return Err(Applied::Unavailable);
         }
-        let mut receipt = Receipt {
-            attempt: attempt.0,
-            version: version.to_owned(),
-            target: cached.target.clone(),
-            release,
-            digest,
+        Ok(Prepared { update: cached, bytes, digest })
+    }
+
+    fn replace(&self, prepared: &Prepared, automatic: bool) -> Applied {
+        let Prepared { update, bytes, digest } = prepared;
+        let mut list = self.attempts(digest);
+        let last = list.len();
+        list.push(Attempt {
+            at: (self.clock)(),
+            automatic,
             stage: Stage::Accepted,
-        };
-        if self.record(&receipt).is_err() {
+        });
+        if self.record(digest, &list).is_err() {
             return Applied::Deferred;
         }
         let Some(held) = self.stop.stop() else {
-            receipt.stage = Stage::StopRefused;
-            let _ = self.record(&receipt);
+            list[last].stage = Stage::StopRefused;
+            let _ = self.record(digest, &list);
             return Applied::StopRefused;
         };
-        receipt.stage = Stage::HandedOff;
-        if self.record(&receipt).is_err() {
+        list[last].stage = Stage::HandedOff;
+        if self.record(digest, &list).is_err() {
             drop(held);
             return Applied::Deferred;
         }
-        match self.apply.apply(&cached, &bytes) {
-            Ok(()) => Applied::HandedOff,
-            Err(_) => {
-                receipt.stage = Stage::ApplyFailed;
-                let _ = self.record(&receipt);
-                drop(held);
-                Applied::ApplyFailed
-            }
+        if self.apply.apply(update, bytes).is_ok() {
+            return Applied::HandedOff;
         }
+        list[last].stage = Stage::ApplyFailed;
+        let _ = self.record(digest, &list);
+        drop(held);
+        Applied::ApplyFailed
+    }
+
+    fn intact(&self, updater: &Updater, update: &Update, key: &UpdaterKey) -> Option<String> {
+        let (release, bytes) = self.candidate()?;
+        let cached = updater.restore_update(release).ok().flatten()?;
+        let digest = digest(&bytes);
+        let is_same = offer(&cached) == offer(update) && self.kept(DIGEST)? == digest && self.kept(KEY)? == key.key_id;
+        is_same.then_some(digest)
+    }
+
+    fn kept(&self, file: &str) -> Option<String> {
+        fs::read_to_string(self.dir.join(file)).ok()
+    }
+
+    fn discarded(&self, applied: Applied) -> Applied {
+        self.clear();
+        applied
     }
 
     fn keep(&self, update: &Update, bytes: &[u8], sha256: &str, key_id: &str) -> io::Result<()> {
@@ -409,16 +464,21 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         let _ = synced(&self.dir);
     }
 
-    fn receipt_path(&self, attempt: &str) -> PathBuf {
-        self.dir.join(ATTEMPTS).join(format!("{}.json", attempt.to_ascii_lowercase()))
+    fn recorded(&self) -> Attempts {
+        fs::read(self.dir.join(ATTEMPTS))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
     }
 
-    fn receipt(&self, attempt: &AttemptId) -> Option<Receipt> {
-        serde_json::from_slice(&fs::read(self.receipt_path(&attempt.0)).ok()?).ok()
+    fn attempts(&self, digest: &str) -> Vec<Attempt> {
+        self.recorded().remove(digest).unwrap_or_default()
     }
 
-    fn record(&self, receipt: &Receipt) -> io::Result<()> {
-        durable(&self.receipt_path(&receipt.attempt), &serde_json::to_vec(receipt)?)
+    fn record(&self, digest: &str, list: &[Attempt]) -> io::Result<()> {
+        let mut recorded = self.recorded();
+        recorded.insert(digest.to_owned(), list.to_vec());
+        durable(&self.dir.join(ATTEMPTS), &serde_json::to_vec(&recorded)?)
     }
 }
 
@@ -432,34 +492,120 @@ impl Stop for Supervised {
     }
 }
 
-pub struct Installer(pub AppHandle);
+pub struct Installer {
+    app: AppHandle,
+    dir: PathBuf,
+}
 
-impl Apply for Installer {
-    fn apply(&self, update: &Update, bytes: &[u8]) -> tauri_plugin_updater::Result<()> {
-        update.install(bytes)?;
-        self.0.restart()
+impl Installer {
+    fn install(&self, update: &Update, bytes: &[u8], comeback: &Comeback) -> tauri_plugin_updater::Result<()> {
+        if let Err(error) = comeback.leave(&self.dir) {
+            eprintln!("ComebackFailed: {error}");
+        }
+        update.install(bytes).inspect_err(|_| Comeback::forget(&self.dir))
     }
 }
 
-pub type Shell = Updates<Supervised, Installer, Releases>;
+impl Apply for Installer {
+    fn apply(&self, update: &Update, bytes: &[u8]) -> tauri_plugin_updater::Result<()> {
+        let comeback = Comeback {
+            from: self.app.package_info().version.to_string(),
+            at: now_millis(),
+            settings: true,
+            ..Comeback::default()
+        };
+        self.install(update, bytes, &comeback)?;
+        self.app.restart()
+    }
+}
 
-pub fn shell(app: &AppHandle, supervisor: Supervisor) -> Result<Shell, Box<dyn std::error::Error>> {
+struct NoEngine;
+
+impl Stop for NoEngine {
+    type Held = ();
+
+    fn stop(&self) -> Option<()> {
+        Some(())
+    }
+}
+
+struct AtStart {
+    installer: Installer,
+    hidden: bool,
+    links: Vec<String>,
+}
+
+impl Apply for AtStart {
+    fn apply(&self, update: &Update, bytes: &[u8]) -> tauri_plugin_updater::Result<()> {
+        let comeback = Comeback {
+            from: self.installer.app.package_info().version.to_string(),
+            at: now_millis(),
+            hidden: self.hidden,
+            settings: false,
+            links: self.links.clone(),
+        };
+        self.installer.install(update, bytes, &comeback)?;
+        crate::start_successor(&self.installer.app)
+    }
+}
+
+pub type Shell = Updating<Supervised, Installer, Releases>;
+
+type SetUp<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn built<S: Stop, A: Apply>(app: &AppHandle, stop: S, apply: impl FnOnce(Installer) -> A) -> SetUp<Updates<S, A, Releases>> {
     let handle = app.clone();
-    let updater: Build = Box::new(move |pubkey| configured(handle.updater_builder().pubkey(pubkey)));
-    let dir = app.path().app_data_dir()?.join("update");
-    let trust = Releases::new(dir.join("trust"), app.package_info().version.clone());
-    Ok(Updates::new(
+    let dir = folder(app)?;
+    let installed = app.package_info().version.clone();
+    Ok(Updates::new(Parts {
+        host: Host::current()?,
+        updater: Box::new(move |pubkey| configured(handle.updater_builder().pubkey(pubkey))),
+        trust: Releases::new(dir.join("trust"), installed.clone()),
+        clock: Box::new(now_millis),
+        stop,
+        apply: apply(Installer {
+            app: app.clone(),
+            dir: dir.clone(),
+        }),
+        installed,
         dir,
-        Host::current()?,
-        updater,
-        trust,
-        Supervised(supervisor),
-        Installer(app.clone()),
-    ))
+    }))
+}
+
+pub fn folder(app: &impl Manager<Wry>) -> tauri::Result<PathBuf> {
+    Ok(app.path().app_data_dir()?.join(FOLDER))
+}
+
+pub fn shell(app: &AppHandle, supervisor: Supervisor, tell: Tell) -> SetUp<Shell> {
+    let updates = built(app, Supervised(supervisor), |installer| installer)?;
+    Ok(Updating::new(updates, folder(app)?.join("diary.json"), Arc::new(now_millis), tell))
+}
+
+pub fn install_at_start(app: &AppHandle, hidden: bool, links: Vec<String>) -> SetUp<()> {
+    let deadline = Instant::now() + AT_START;
+    let updates = built(app, NoEngine, |installer| AtStart { installer, hidden, links })?;
+    if updates.starts_by_itself() {
+        let applied = tauri::async_runtime::block_on(updates.apply(Cause::Start { deadline }));
+        eprintln!("update at the start {applied:?}");
+    }
+    Ok(())
 }
 
 fn eligible(update: &Update) -> bool {
     update.raw_json["platforms"].get(TARGET).is_some()
+}
+
+fn file(update: &Update) -> Option<String> {
+    update
+        .download_url
+        .path_segments()?
+        .next_back()
+        .filter(|file| !file.is_empty())
+        .map(str::to_owned)
+}
+
+pub fn is_full(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
 }
 
 fn offer(update: &Update) -> (&str, &str, &str) {
@@ -512,7 +658,7 @@ fn published(staged: &Path, path: &Path) -> io::Result<()> {
     fs::rename(staged, path)
 }
 
-fn durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     made(parent)?;
     let staged = path.with_extension("partial");
@@ -524,12 +670,13 @@ fn durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ATTEMPTS, AttemptId, BYTES, Build, Checked, Host, Phase, RELEASE, Receipt, STALL, Stage, TARGET, Updates};
-    use super::{Applied, Apply, Authorized, Refusal, Stop, Trust, configured, digest};
-    use ownmcp_trust::{StagedTarget, UpdaterKey};
+pub mod tests {
+    use super::{ATTEMPTS, Attempts, BYTES, Build, Cause, Checked, Host, Parts, Phase, RELEASE, STALL, Stage, TARGET, Updates, Waiting};
+    use super::{Applied, Apply, Authorized, Comeback, Refusal, Stop, Trust, configured, digest};
+    use ownmcp_trust::{Download, Selected, StagedTarget, UpdaterKey};
+    use semver::Version;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -549,7 +696,7 @@ mod tests {
     const REBUILT_SIGNED: &str = include_str!("../tests/update/package-0.1.1-rebuilt.bin.second.sig");
 
     #[derive(Clone, Copy)]
-    enum Reply {
+    pub enum Reply {
         Offer {
             version: &'static str,
             signature: &'static str,
@@ -564,7 +711,7 @@ mod tests {
         Stalled,
     }
 
-    const OFFER: Reply = Reply::Offer {
+    pub const OFFER: Reply = Reply::Offer {
         version: "0.1.1",
         signature: SIGNED,
         path: "/package",
@@ -572,7 +719,7 @@ mod tests {
 
     type Hook = Box<dyn FnOnce() + Send>;
 
-    struct Feed {
+    pub struct Feed {
         reply: Mutex<Reply>,
         package: Mutex<Vec<u8>>,
         hook: Mutex<Option<Hook>>,
@@ -581,7 +728,7 @@ mod tests {
     }
 
     impl Feed {
-        fn set(&self, reply: Reply) {
+        pub fn set(&self, reply: Reply) {
             *self.reply.lock().unwrap() = reply;
         }
 
@@ -675,14 +822,16 @@ mod tests {
         Box::new(move |pubkey| configured(handle.updater_builder().pubkey(pubkey).endpoints(vec![endpoint.clone()])?))
     }
 
-    struct Mirror {
+    pub struct Mirror {
         feed: Arc<Feed>,
         dir: TempDir,
         key_id: Mutex<&'static str>,
         pubkey: Mutex<String>,
         withheld: Mutex<Option<Authorized>>,
         signed: Mutex<Vec<u8>>,
-        listed: AtomicBool,
+        listed: Arc<AtomicBool>,
+        is_full: AtomicBool,
+        downloads: AtomicU32,
     }
 
     impl Trust for Mirror {
@@ -696,22 +845,31 @@ mod tests {
             })
         }
 
-        async fn select(&self, _: &str, file: &str, _: &UpdaterKey) -> Result<StagedTarget, Refusal> {
+        async fn select(&self, _: &str, file: &str, _: &UpdaterKey, download: Download<'_>) -> Result<Selected, Refusal> {
             if !self.listed.load(Ordering::SeqCst) {
-                return Err(Refusal::Refused);
+                return Err(Refusal::Unlisted);
             }
+            let signed = self.signed.lock().unwrap().clone();
+            let sha256 = digest(&signed);
+            if download == Download::Never || download == Download::Unless(&sha256) {
+                return Ok(Selected { sha256, staged: None });
+            }
+            if self.is_full.load(Ordering::SeqCst) {
+                return Err(Refusal::Full);
+            }
+            self.downloads.fetch_add(1, Ordering::SeqCst);
             let Some(("200 OK", bytes)) = self.feed.answer(&format!("/{file}")) else {
                 return Err(Refusal::Unreachable);
             };
             let path = self.dir.path().join(file);
             std::fs::write(&path, bytes).unwrap();
-            let signed = self.signed.lock().unwrap().clone();
-            Ok(StagedTarget {
+            let staged = StagedTarget {
                 name: file.into(),
                 path,
                 length: signed.len() as u64,
-                sha256: digest(&signed),
-            })
+                sha256: sha256.clone(),
+            };
+            Ok(Selected { sha256, staged: Some(staged) })
         }
     }
 
@@ -719,7 +877,7 @@ mod tests {
         tempfile::Builder::new().prefix("ownmcp-update-").tempdir().unwrap()
     }
 
-    struct Resumed(Arc<AtomicU32>);
+    pub struct Resumed(Arc<AtomicU32>);
 
     impl Drop for Resumed {
         fn drop(&mut self) {
@@ -728,7 +886,7 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Engine {
+    pub struct Engine {
         dir: PathBuf,
         refuse: bool,
         stops: AtomicU32,
@@ -752,9 +910,9 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Native {
-        fail: bool,
-        applies: AtomicU32,
+    pub struct Native {
+        pub fail: bool,
+        pub applies: AtomicU32,
     }
 
     impl Apply for Native {
@@ -768,22 +926,25 @@ mod tests {
         }
     }
 
-    fn accepted(dir: &Path) -> bool {
-        std::fs::read_dir(dir.join(ATTEMPTS)).is_ok_and(|entries| {
-            entries.filter_map(Result::ok).any(|entry| {
-                std::fs::read(entry.path())
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice::<Receipt>(&bytes).ok())
-                    .is_some_and(|receipt| receipt.stage == Stage::Accepted)
-            })
-        })
+    fn stages(dir: &Path) -> Vec<Stage> {
+        std::fs::read(dir.join(ATTEMPTS))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Attempts>(&bytes).ok())
+            .map(|attempts| attempts.values().flatten().map(|attempt| attempt.stage).collect())
+            .unwrap_or_default()
     }
 
-    struct Rig {
+    fn accepted(dir: &Path) -> bool {
+        stages(dir).last() == Some(&Stage::Accepted)
+    }
+
+    pub struct Rig {
         _app: App<MockRuntime>,
-        feed: Arc<Feed>,
-        dir: PathBuf,
-        updates: Arc<Updates<Engine, Native, Mirror>>,
+        pub feed: Arc<Feed>,
+        pub dir: PathBuf,
+        pub updates: Arc<Updates<Engine, Native, Mirror>>,
+        pub hours: Arc<AtomicU64>,
+        pub listed: Arc<AtomicBool>,
         _folder: TempDir,
     }
 
@@ -800,28 +961,27 @@ mod tests {
             self.dir.join(RELEASE).exists() && self.dir.join(BYTES).exists()
         }
 
-        fn pending(&self, file: &str, change: impl FnOnce(&mut Receipt)) {
-            let mut receipt = Receipt {
-                attempt: file.split('.').next().unwrap().into(),
-                version: "0.1.1".into(),
-                target: TARGET.into(),
-                release: serde_json::from_slice(&std::fs::read(self.dir.join(RELEASE)).unwrap()).unwrap(),
-                digest: digest(PACKAGE),
-                stage: Stage::Accepted,
-            };
-            change(&mut receipt);
-            std::fs::create_dir_all(self.dir.join(ATTEMPTS)).unwrap();
-            std::fs::write(self.dir.join(ATTEMPTS).join(file), serde_json::to_vec(&receipt).unwrap()).unwrap();
+        fn downloads(&self) -> u32 {
+            self.updates.trust.downloads.load(Ordering::SeqCst)
+        }
+
+        async fn check(&self) -> Checked {
+            self.updates.check(|_| {}).await
+        }
+
+        async fn apply(&self) -> Applied {
+            self.updates.apply(Cause::Person).await
         }
     }
 
-    async fn rig(host: Host, engine: Engine, native: Native) -> Rig {
+    pub async fn rig(host: Host, engine: Engine, native: Native) -> Rig {
         let app = app();
         let feed = feed().await;
         let folder = scratch();
         let dir = folder.path().to_path_buf();
         let engine = Engine { dir: dir.clone(), ..engine };
         let shipped: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let listed = Arc::new(AtomicBool::new(true));
         let trust = Mirror {
             feed: feed.clone(),
             dir: scratch(),
@@ -829,29 +989,53 @@ mod tests {
             pubkey: Mutex::new(shipped["plugins"]["updater"]["pubkey"].as_str().unwrap().into()),
             withheld: Mutex::new(None),
             signed: Mutex::new(PACKAGE.to_vec()),
-            listed: AtomicBool::new(true),
+            listed: listed.clone(),
+            is_full: AtomicBool::new(false),
+            downloads: AtomicU32::new(0),
         };
-        let updates = Arc::new(Updates::new(dir.clone(), host, built(&app, &feed), trust, engine, native));
+        let hours = Arc::new(AtomicU64::new(1_000_000));
+        let clock = hours.clone();
+        let updates = Arc::new(Updates::new(Parts {
+            dir: dir.clone(),
+            installed: Version::new(0, 1, 0),
+            clock: Box::new(move || clock.load(Ordering::SeqCst) * 3_600_000),
+            host,
+            updater: built(&app, &feed),
+            trust,
+            stop: engine,
+            apply: native,
+        }));
         Rig {
             _app: app,
             feed,
             dir,
             updates,
+            hours,
+            listed,
             _folder: folder,
         }
     }
 
     async fn ready(host: Host, engine: Engine, native: Native) -> Rig {
         let rig = rig(host, engine, native).await;
-        assert_eq!(rig.updates.check().await, Checked::Candidate { version: "0.1.1".into() });
+        assert_eq!(rig.check().await, Checked::Ready { version: "0.1.1".into() });
         rig
     }
 
-    fn id(id: &str) -> AttemptId {
-        AttemptId::try_from(id.to_owned()).unwrap()
+    fn broken(phase: Phase) -> Checked {
+        Checked::Failed {
+            version: "0.1.1".into(),
+            phase,
+        }
     }
 
-    fn gated() -> (Engine, Receiver<()>, Sender<()>) {
+    fn at_start() -> Cause {
+        Cause::Start {
+            deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+        }
+    }
+
+    pub fn gated() -> (Engine, Receiver<()>, Sender<()>) {
         let (entered, waited) = channel();
         let (release, released) = channel();
         let engine = Engine {
@@ -862,7 +1046,7 @@ mod tests {
     }
 
     #[test]
-    fn each_feed_failure_names_its_phase_within_the_stall_limit_and_a_204_clears_the_candidate() {
+    fn each_failure_names_its_phase_within_the_stall_limit_and_a_204_clears_the_candidate() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
             let mut outcomes = Vec::new();
@@ -879,23 +1063,27 @@ mod tests {
             ] {
                 rig.feed.set(reply);
                 let started = Instant::now();
-                outcomes.push((rig.updates.check().await, rig.kept()));
+                outcomes.push((rig.check().await, rig.kept()));
                 if matches!(reply, Reply::Stalled) {
                     stalled = started.elapsed();
                 }
             }
-            rig.feed.set(OFFER);
+            rig.feed.set(Reply::Offer {
+                version: "0.1.1",
+                signature: SIGNED,
+                path: "/package-moved",
+            });
             rig.feed.package.lock().unwrap()[0] ^= 1;
-            outcomes.push((rig.updates.check().await, rig.kept()));
+            outcomes.push((rig.check().await, rig.kept()));
             rig.feed.set(Reply::NoContent);
-            outcomes.push((rig.updates.check().await, rig.kept()));
-            let failed = |phase| (Checked::Failed { phase }, true);
+            outcomes.push((rig.check().await, rig.kept()));
+            let failed = |phase| (broken(phase), true);
             assert_eq!(
                 outcomes,
                 [
-                    failed(Phase::Feed),
-                    failed(Phase::Feed),
-                    failed(Phase::Feed),
+                    (Checked::Unanswered, true),
+                    (Checked::Unanswered, true),
+                    (Checked::Unanswered, true),
                     failed(Phase::Download),
                     failed(Phase::Integrity),
                     (Checked::Current, false)
@@ -910,16 +1098,12 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let rig = rig(Host::Nsis, Engine::default(), Native::default()).await;
             rig.updates.trust.listed.store(false, Ordering::SeqCst);
-            let refused = (rig.updates.check().await, rig.kept());
+            let refused = (rig.check().await, rig.kept());
             rig.updates.trust.listed.store(true, Ordering::SeqCst);
-            let selected = (rig.updates.check().await, rig.kept());
+            let selected = (rig.check().await, rig.kept());
             assert_eq!(
                 (refused, selected, rig.feed.downloads.load(Ordering::SeqCst)),
-                (
-                    (Checked::Failed { phase: Phase::Integrity }, false),
-                    (Checked::Candidate { version: "0.1.1".into() }, true),
-                    0
-                )
+                ((Checked::Unanswered, false), (Checked::Ready { version: "0.1.1".into() }, true), 0)
             );
         });
     }
@@ -933,10 +1117,10 @@ mod tests {
             let mut outcomes = Vec::new();
             for signed in [PACKAGE[..PACKAGE.len() - 1].to_vec(), flipped, PACKAGE.to_vec()] {
                 *rig.updates.trust.signed.lock().unwrap() = signed;
-                outcomes.push((rig.updates.check().await, rig.kept()));
+                outcomes.push((rig.check().await, rig.kept()));
             }
-            let refused = (Checked::Failed { phase: Phase::Integrity }, false);
-            assert_eq!(outcomes, [refused.clone(), refused, (Checked::Candidate { version: "0.1.1".into() }, true)]);
+            let refused = (broken(Phase::Integrity), false);
+            assert_eq!(outcomes, [refused.clone(), refused, (Checked::Ready { version: "0.1.1".into() }, true)]);
         });
     }
 
@@ -945,10 +1129,7 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
             *rig.updates.trust.key_id.lock().unwrap() = "0807060504030201";
-            assert_eq!(
-                (rig.updates.apply(id("rotated"), "0.1.1").await, rig.kept(), rig.stops(), rig.applies()),
-                (Applied::Untrusted, false, 0, 0)
-            );
+            assert_eq!((rig.apply().await, rig.kept(), rig.stops(), rig.applies()), (Applied::Untrusted, false, 0, 0));
         });
     }
 
@@ -959,7 +1140,7 @@ mod tests {
             let mut outcomes = Vec::new();
             for withheld in [Authorized::Unverified, Authorized::Withdrawn] {
                 *rig.updates.trust.withheld.lock().unwrap() = Some(withheld);
-                outcomes.push((rig.updates.apply(id("withheld"), "0.1.1").await, rig.kept()));
+                outcomes.push((rig.apply().await, rig.kept()));
             }
             assert_eq!(
                 (outcomes, rig.stops(), rig.applies()),
@@ -983,18 +1164,15 @@ mod tests {
                 *rig.updates.trust.signed.lock().unwrap() = package.to_vec();
             };
             stage(REBUILT, REBUILT_SIGNED);
-            assert_eq!(rig.updates.check().await, Checked::Candidate { version: "0.1.1".into() });
+            assert_eq!(rig.check().await, Checked::Ready { version: "0.1.1".into() });
             let rebuilt = [RELEASE, BYTES].map(|file| std::fs::read(rig.dir.join(file)).unwrap());
             stage(PACKAGE, SECOND_SIGNED);
-            assert_eq!(rig.updates.check().await, Checked::Candidate { version: "0.1.1".into() });
+            assert_eq!(rig.check().await, Checked::Ready { version: "0.1.1".into() });
             for (file, bytes) in [RELEASE, BYTES].into_iter().zip(rebuilt) {
                 std::fs::write(rig.dir.join(file), bytes).unwrap();
             }
             stage(REBUILT, REBUILT_SIGNED);
-            assert_eq!(
-                (rig.updates.apply(id("swapped"), "0.1.1").await, rig.kept(), rig.stops(), rig.applies()),
-                (Applied::Damaged, false, 0, 0)
-            );
+            assert_eq!((rig.apply().await, rig.kept(), rig.stops(), rig.applies()), (Applied::Damaged, false, 0, 0));
         });
     }
 
@@ -1009,10 +1187,13 @@ mod tests {
                     signature,
                     path: "/package",
                 });
-                outcomes.push((rig.updates.check().await, rig.kept()));
+                outcomes.push((rig.check().await, rig.kept()));
             }
-            let refused = (Checked::Failed { phase: Phase::Integrity }, false);
-            assert_eq!(outcomes, [refused.clone(), refused]);
+            let refused = Checked::Failed {
+                version: "0.1.2".into(),
+                phase: Phase::Integrity,
+            };
+            assert_eq!(outcomes, [(refused.clone(), false), (refused, false)]);
         });
     }
 
@@ -1020,21 +1201,16 @@ mod tests {
     fn a_matching_fresh_offer_records_the_receipt_and_hands_off_once() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            let outcome = rig.updates.apply(id("first"), "v0.1.1").await;
-            let receipt: Receipt = serde_json::from_slice(&std::fs::read(rig.dir.join(ATTEMPTS).join("first.json")).unwrap()).unwrap();
-            assert_eq!(
-                (outcome, rig.stops(), rig.applies(), rig.updates.stop.receipted.lock().unwrap().clone()),
-                (Applied::HandedOff, 1, 1, vec![true])
-            );
+            let outcome = rig.apply().await;
             assert_eq!(
                 (
-                    receipt.stage,
-                    receipt.version.as_str(),
-                    receipt.target.as_str(),
-                    receipt.digest,
-                    receipt.release["version"].as_str()
+                    outcome,
+                    rig.stops(),
+                    rig.applies(),
+                    rig.updates.stop.receipted.lock().unwrap().clone(),
+                    stages(&rig.dir)
                 ),
-                (Stage::HandedOff, "0.1.1", TARGET, digest(PACKAGE), Some("0.1.1"))
+                (Applied::HandedOff, 1, 1, vec![true], vec![Stage::HandedOff])
             );
         });
     }
@@ -1046,12 +1222,12 @@ mod tests {
             let mut damaged = std::fs::read(rig.dir.join(BYTES)).unwrap();
             damaged[0] ^= 1;
             std::fs::write(rig.dir.join(BYTES), damaged).unwrap();
-            let first = (rig.updates.apply(id("damaged"), "0.1.1").await, rig.kept());
-            assert_eq!(rig.updates.check().await, Checked::Candidate { version: "0.1.1".into() });
+            let first = (rig.apply().await, rig.kept());
+            assert_eq!(rig.check().await, Checked::Ready { version: "0.1.1".into() });
             let mut release: serde_json::Value = serde_json::from_slice(&std::fs::read(rig.dir.join(RELEASE)).unwrap()).unwrap();
             release["version"] = "0.1.0".into();
             std::fs::write(rig.dir.join(RELEASE), release.to_string()).unwrap();
-            let second = (rig.updates.apply(id("old"), "0.1.0").await, rig.kept());
+            let second = (rig.apply().await, rig.kept());
             assert_eq!(
                 (first, second, rig.stops(), rig.applies()),
                 ((Applied::Damaged, false), (Applied::NoCandidate, false), 0, 0)
@@ -1066,16 +1242,16 @@ mod tests {
             let mut outcomes = Vec::new();
             for reply in [Reply::Unavailable, Reply::Malformed, Reply::Stalled, Reply::NoContent] {
                 rig.feed.set(reply);
-                outcomes.push((rig.updates.apply(id("fresh"), "0.1.1").await, rig.kept()));
+                outcomes.push((rig.apply().await, rig.kept()));
             }
             rig.feed.set(OFFER);
-            assert_eq!(rig.updates.check().await, Checked::Candidate { version: "0.1.1".into() });
+            assert_eq!(rig.check().await, Checked::Ready { version: "0.1.1".into() });
             rig.feed.set(Reply::Offer {
                 version: "0.1.1",
                 signature: SIGNED,
                 path: "/package-moved",
             });
-            outcomes.push((rig.updates.apply(id("fresh"), "0.1.1").await, rig.kept()));
+            outcomes.push((rig.apply().await, rig.kept()));
             assert_eq!(
                 (outcomes, rig.stops()),
                 (
@@ -1097,14 +1273,14 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
             let mut refused = Vec::new();
-            for (reply, attempt) in [(Reply::Moved, "moved"), (Reply::Dynamic, "dynamic")] {
+            for reply in [Reply::Moved, Reply::Dynamic] {
                 rig.feed.set(reply);
-                let applied = rig.updates.apply(id(attempt), "0.1.1").await;
-                refused.push((applied, rig.kept(), rig.updates.check().await, rig.stops()));
+                let applied = rig.apply().await;
+                refused.push((applied, rig.kept(), rig.check().await, rig.stops()));
             }
             rig.feed.set(Reply::Split);
-            let split = rig.updates.apply(id("split"), "0.1.1").await;
-            let ineligible = (Applied::Deferred, true, Checked::Failed { phase: Phase::Feed }, 0);
+            let split = rig.apply().await;
+            let ineligible = (Applied::Deferred, true, Checked::Unanswered, 0);
             assert_eq!((refused, split, rig.applies()), (vec![ineligible.clone(), ineligible], Applied::HandedOff, 1));
         });
     }
@@ -1132,10 +1308,10 @@ mod tests {
             .await;
             assert_eq!(
                 (
-                    refused.updates.apply(id("refused"), "0.1.1").await,
+                    refused.apply().await,
                     refused.applies(),
                     refused.kept(),
-                    failed.updates.apply(id("failed"), "0.1.1").await,
+                    failed.apply().await,
                     failed.updates.stop.resumes.load(Ordering::SeqCst),
                 ),
                 (Applied::StopRefused, 0, true, Applied::ApplyFailed, 1)
@@ -1144,119 +1320,201 @@ mod tests {
     }
 
     #[test]
-    fn a_second_apply_during_the_first_is_busy() {
+    fn a_check_and_a_second_apply_wait_for_the_running_one() {
         tauri::async_runtime::block_on(async {
             let (engine, waited, release) = gated();
             let rig = ready(Host::Nsis, engine, Native::default()).await;
             let updates = rig.updates.clone();
-            let first = std::thread::spawn(move || tauri::async_runtime::block_on(updates.apply(id("first"), "0.1.1")));
+            let first = std::thread::spawn(move || tauri::async_runtime::block_on(updates.apply(Cause::Person)));
             waited.recv_timeout(Duration::from_secs(10)).unwrap();
-            let second = tokio::time::timeout(Duration::from_secs(5), rig.updates.apply(id("second"), "0.1.1")).await;
-            release.send(()).unwrap();
-            assert_eq!((first.join().unwrap(), second, rig.applies()), (Applied::HandedOff, Ok(Applied::Busy), 1));
-        });
-    }
-
-    #[test]
-    fn a_retry_of_the_running_attempt_waits_for_its_outcome() {
-        tauri::async_runtime::block_on(async {
-            let (engine, waited, release) = gated();
-            let rig = ready(Host::Nsis, engine, Native::default()).await;
-            let updates = rig.updates.clone();
-            let first = std::thread::spawn(move || tauri::async_runtime::block_on(updates.apply(id("same"), "0.1.1")));
-            waited.recv_timeout(Duration::from_secs(10)).unwrap();
-            let updates = rig.updates.clone();
-            let retry = tauri::async_runtime::spawn(async move { updates.apply(id("same"), "0.1.1").await });
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            release.send(()).unwrap();
-            assert_eq!(
-                (first.join().unwrap(), retry.await.unwrap(), rig.stops(), rig.applies()),
-                (Applied::HandedOff, Applied::HandedOff, 1, 1)
-            );
-        });
-    }
-
-    #[test]
-    fn a_repeated_attempt_id_returns_its_receipt_or_a_conflict() {
-        tauri::async_runtime::block_on(async {
-            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            let outcomes = [
-                rig.updates.apply(id("first"), "0.1.1").await,
-                rig.updates.apply(id("first"), "0.1.1").await,
-                rig.updates.apply(id("first"), "0.1.2").await,
-                rig.updates.apply(id("FIRST"), "0.1.1").await,
-            ];
-            assert_eq!(
-                (outcomes, rig.stops(), rig.applies()),
-                ([Applied::HandedOff, Applied::HandedOff, Applied::Conflict, Applied::Conflict], 1, 1)
-            );
-        });
-    }
-
-    #[test]
-    fn an_accepted_attempt_resumes_its_own_candidate_at_the_start() {
-        tauri::async_runtime::block_on(async {
-            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            rig.pending("pending.json", |_| {});
-            let mut changed = std::fs::read(rig.dir.join(BYTES)).unwrap();
-            changed[0] ^= 1;
-            std::fs::write(rig.dir.join(BYTES), &changed).unwrap();
-            let other = (rig.updates.resume().await, rig.updates.apply(id("pending"), "0.1.1").await);
-            changed[0] ^= 1;
-            std::fs::write(rig.dir.join(BYTES), &changed).unwrap();
-            let own = rig.updates.resume().await;
-            assert_eq!(
-                (other, own, rig.stops(), rig.applies()),
-                ((None, Applied::Conflict), Some(Applied::HandedOff), 1, 1)
-            );
-        });
-    }
-
-    #[test]
-    fn a_stale_accepted_receipt_does_not_hide_the_one_for_the_current_candidate() {
-        tauri::async_runtime::block_on(async {
-            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            rig.pending("a-moved.json", |receipt| {
-                receipt.release["platforms"][TARGET]["url"] = "http://127.0.0.1:1/package-old".into()
-            });
-            rig.pending("a-stale.json", |receipt| receipt.digest = digest(b"an older candidate"));
-            rig.pending("b-current.json", |_| {});
-            let resumed = rig.updates.resume().await;
-            let stage = |file: &str| {
-                serde_json::from_slice::<Receipt>(&std::fs::read(rig.dir.join(ATTEMPTS).join(file)).unwrap())
-                    .unwrap()
-                    .stage
+            let late = Cause::Start {
+                deadline: tokio::time::Instant::now() + Duration::from_millis(100),
             };
+            let waiting = tokio::time::timeout(Duration::from_millis(100), rig.check()).await.is_err();
+            let second = rig.updates.apply(late).await;
+            release.send(()).unwrap();
             assert_eq!(
-                (resumed, rig.stops(), rig.applies(), stage("a-moved.json"), stage("a-stale.json")),
-                (Some(Applied::HandedOff), 1, 1, Stage::Accepted, Stage::Accepted)
+                (first.join().unwrap(), waiting, second, rig.applies()),
+                (Applied::HandedOff, true, Applied::Deferred, 1)
             );
         });
     }
 
     #[test]
-    fn a_staged_receipt_is_not_resumed() {
+    fn a_package_that_is_already_here_is_downloaded_once_and_a_damaged_one_again() {
         tauri::async_runtime::block_on(async {
-            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            rig.pending("pending.partial", |_| {});
-            assert_eq!((rig.updates.resume().await, rig.stops()), (None, 0));
+            let rig = rig(Host::Nsis, Engine::default(), Native::default()).await;
+            let mut seen = Vec::new();
+            for damaged in [false, false, true] {
+                if damaged {
+                    std::fs::write(rig.dir.join(BYTES), b"damaged").unwrap();
+                }
+                let mut told = Vec::new();
+                let checked = rig.updates.check(|version| told.push(version.to_owned())).await;
+                seen.push((checked, told, rig.downloads()));
+            }
+            let ready = |told: &[&str], downloads| {
+                let told = told.iter().map(|version| (*version).to_owned()).collect::<Vec<_>>();
+                (Checked::Ready { version: "0.1.1".into() }, told, downloads)
+            };
+            assert_eq!(seen, [ready(&["0.1.1"], 1), ready(&[], 1), ready(&["0.1.1"], 2)]);
         });
     }
 
     #[test]
-    fn the_deb_install_is_unavailable_before_the_stop_at_a_start_and_a_request() {
+    fn a_full_disk_is_told_apart_from_a_damaged_package() {
         tauri::async_runtime::block_on(async {
-            let rig = ready(Host::Deb, Engine::default(), Native::default()).await;
-            rig.pending("pending.json", |_| {});
+            let rig = rig(Host::Nsis, Engine::default(), Native::default()).await;
+            rig.updates.trust.is_full.store(true, Ordering::SeqCst);
+            assert_eq!((rig.check().await, rig.kept()), (broken(Phase::Space), false));
+        });
+    }
+
+    #[test]
+    fn a_package_the_signed_list_no_longer_names_stops_no_engine() {
+        tauri::async_runtime::block_on(async {
+            let delisted = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            delisted.updates.trust.listed.store(false, Ordering::SeqCst);
+            let replaced = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            *replaced.updates.trust.signed.lock().unwrap() = REBUILT.to_vec();
             assert_eq!(
                 (
-                    rig.updates.resume().await,
-                    rig.updates.apply(id("request"), "0.1.1").await,
-                    rig.stops(),
-                    rig.applies(),
-                    rig.kept(),
+                    delisted.apply().await,
+                    delisted.kept(),
+                    delisted.stops(),
+                    replaced.apply().await,
+                    replaced.kept(),
+                    replaced.stops()
                 ),
-                (Some(Applied::Unavailable), Applied::Unavailable, 0, 0, true)
+                (Applied::Withdrawn, false, 0, Applied::Changed, false, 0)
+            );
+        });
+    }
+
+    #[test]
+    fn a_package_starts_by_itself_twice_a_day_apart_and_a_person_can_go_on() {
+        tauri::async_runtime::block_on(async {
+            let failing = Native {
+                fail: true,
+                ..Native::default()
+            };
+            let rig = ready(Host::Nsis, Engine::default(), failing).await;
+            let mut started = Vec::new();
+            for hours in [0, 23, 1, 24, 240] {
+                rig.hours.fetch_add(hours, Ordering::SeqCst);
+                started.push(rig.updates.starts_by_itself());
+                if started.last() == Some(&true) {
+                    assert_eq!(rig.updates.apply(at_start()).await, Applied::ApplyFailed);
+                }
+            }
+            assert_eq!((started, rig.applies()), (vec![true, false, true, false, false], 2));
+            assert_eq!((rig.apply().await, rig.applies()), (Applied::ApplyFailed, 3));
+        });
+    }
+
+    #[test]
+    fn a_package_that_comes_back_after_another_one_gets_no_further_attempts() {
+        tauri::async_runtime::block_on(async {
+            let failing = Native {
+                fail: true,
+                ..Native::default()
+            };
+            let rig = rig(Host::Nsis, Engine::default(), failing).await;
+            *rig.updates.trust.pubkey.lock().unwrap() = SECOND_KEY.trim().into();
+            let mut started = Vec::new();
+            for (package, signature) in [(PACKAGE, SECOND_SIGNED), (REBUILT, REBUILT_SIGNED), (PACKAGE, SECOND_SIGNED)] {
+                rig.feed.set(Reply::Offer {
+                    version: "0.1.1",
+                    signature,
+                    path: "/package",
+                });
+                *rig.feed.package.lock().unwrap() = package.to_vec();
+                *rig.updates.trust.signed.lock().unwrap() = package.to_vec();
+                assert_eq!(rig.check().await, Checked::Ready { version: "0.1.1".into() });
+                for _ in 0..3 {
+                    rig.hours.fetch_add(24, Ordering::SeqCst);
+                    started.push(rig.updates.starts_by_itself());
+                    if started.last() == Some(&true) {
+                        assert_eq!(rig.updates.apply(at_start()).await, Applied::ApplyFailed);
+                    }
+                }
+            }
+            assert_eq!(started, [true, true, false, true, true, false, false, false, false]);
+        });
+    }
+
+    #[test]
+    fn clicks_hold_the_next_start_back_for_a_day_and_use_up_none_of_its_attempts() {
+        tauri::async_runtime::block_on(async {
+            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            assert_eq!([rig.apply().await, rig.apply().await], [Applied::HandedOff; 2]);
+            let at_once = rig.updates.starts_by_itself();
+            rig.hours.fetch_add(24, Ordering::SeqCst);
+            assert_eq!((at_once, rig.updates.starts_by_itself()), (false, true));
+        });
+    }
+
+    #[test]
+    fn an_attempt_without_an_answer_in_time_changes_nothing_and_does_not_count() {
+        tauri::async_runtime::block_on(async {
+            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            rig.feed.set(Reply::Stalled);
+            let started = Instant::now();
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+            let applied = rig.updates.apply(Cause::Start { deadline }).await;
+            assert_eq!(
+                (applied, rig.kept(), rig.stops(), stages(&rig.dir), rig.updates.starts_by_itself()),
+                (Applied::Deferred, true, 0, Vec::new(), true)
+            );
+            assert!(started.elapsed() < STALL, "the start waited {:?}", started.elapsed());
+        });
+    }
+
+    #[test]
+    fn what_waits_is_newer_than_the_installed_version_and_tells_whether_it_failed() {
+        tauri::async_runtime::block_on(async {
+            let mut rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            let waiting = |failed| {
+                Some(Waiting {
+                    version: "0.1.1".into(),
+                    failed,
+                })
+            };
+            assert_eq!(rig.updates.waiting(), waiting(false));
+            assert_eq!(rig.apply().await, Applied::HandedOff);
+            assert_eq!(rig.updates.waiting(), waiting(true));
+            let now = rig.hours.load(Ordering::SeqCst) * 3_600_000;
+            let left = |from: &str| {
+                let comeback = Comeback {
+                    from: from.into(),
+                    at: now,
+                    ..Comeback::default()
+                };
+                comeback.leave(&rig.dir).unwrap();
+                rig.updates.waiting()
+            };
+            assert_eq!([left("0.1.0"), left("0.0.9")], [waiting(false), waiting(true)]);
+            Arc::get_mut(&mut rig.updates).unwrap().installed = Version::new(0, 1, 1);
+            assert_eq!((rig.updates.waiting(), rig.kept(), stages(&rig.dir)), (None, false, Vec::new()));
+        });
+    }
+
+    #[test]
+    fn a_system_that_needs_a_person_names_the_signed_version_and_downloads_nothing() {
+        tauri::async_runtime::block_on(async {
+            let rig = rig(Host::Deb, Engine::default(), Native::default()).await;
+            let found = rig.check().await;
+            rig.updates.trust.listed.store(false, Ordering::SeqCst);
+            assert_eq!(
+                (found, rig.check().await, rig.downloads(), rig.kept(), rig.apply().await, rig.stops()),
+                (
+                    Checked::ByHand { version: "0.1.1".into() },
+                    Checked::Unanswered,
+                    0,
+                    false,
+                    Applied::Unavailable,
+                    0
+                )
             );
         });
     }
@@ -1272,24 +1530,18 @@ mod tests {
             std::fs::create_dir_all(&bundle).unwrap();
             let rig = ready(Host::Bundle(bundle), Engine::default(), Native::default()).await;
             std::fs::set_permissions(&folder, Permissions::from_mode(0o555)).unwrap();
-            let locked = rig.updates.apply(id("locked"), "0.1.1").await;
+            let locked = rig.apply().await;
             std::fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
             let locking = folder.path().to_path_buf();
             *rig.feed.hook.lock().unwrap() = Some(Box::new(move || std::fs::set_permissions(&locking, Permissions::from_mode(0o555)).unwrap()));
-            let late = rig.updates.apply(id("late"), "0.1.1").await;
+            let late = rig.apply().await;
             let stops = rig.stops();
             std::fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
-            let open = rig.updates.apply(id("open"), "0.1.1").await;
+            let open = rig.apply().await;
             assert_eq!(
                 (locked, late, stops, open, rig.applies()),
                 (Applied::Unavailable, Applied::Unavailable, 0, Applied::HandedOff, 1)
             );
         });
-    }
-
-    #[test]
-    fn an_attempt_id_names_one_receipt_file() {
-        let parsed = ["first-1.a_b", "", "..", ".hidden", "a/b", &"x".repeat(65)].map(|candidate| AttemptId::try_from(candidate.to_owned()).is_ok());
-        assert_eq!(parsed, [true, false, false, false, false, false]);
     }
 }

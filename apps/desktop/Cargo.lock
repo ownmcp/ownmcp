@@ -3007,6 +3007,7 @@ dependencies = [
  "atk",
  "aws-lc-rs",
  "block2",
+ "futures-util",
  "gtk",
  "libc",
  "log",

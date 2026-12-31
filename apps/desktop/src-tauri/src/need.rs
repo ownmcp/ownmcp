@@ -47,13 +47,17 @@ pub struct Change {
 }
 
 impl Change {
-    pub fn arrival(assistant: AssistantArrivedParams) -> Change {
+    pub fn single(notice: Notice) -> Change {
         Change {
-            told: vec![assistant.into()],
+            told: vec![notice],
             #[cfg(target_os = "macos")]
             asks: true,
             ..Change::default()
         }
+    }
+
+    pub fn arrival(assistant: AssistantArrivedParams) -> Change {
+        Change::single(assistant.into())
     }
 }
 

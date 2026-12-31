@@ -67,6 +67,19 @@ pub struct StagedTarget {
     pub sha256: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Download<'a> {
+    Always,
+    Unless(&'a str),
+    Never,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selected {
+    pub sha256: String,
+    pub staged: Option<StagedTarget>,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Wanted<'a> {
     pub name: &'a str,
@@ -150,7 +163,16 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Store(error) => Some(error),
+            Self::Corrupt(error) | Self::Unreadable(error) => Some(error),
+            Self::Tough(error) => Some(&**error),
+            _ => None,
+        }
+    }
+}
 
 impl Error {
     pub fn withdraws_key(&self) -> bool {
@@ -176,7 +198,8 @@ pub async fn select(
     repository: &Repository,
     request: &Request,
     key: &UpdaterKey,
-) -> Result<StagedTarget, Error> {
+    download: Download<'_>,
+) -> Result<Selected, Error> {
     let _lock = store.lock()?;
     let verified = verified(store, shipped_root, transport, repository).await?;
     let authorized = verified.key?;
@@ -186,14 +209,14 @@ pub async fn select(
             actual: authorized.key_id,
         });
     }
-    let staged = release(store, &verified.loaded, request, key).await;
+    let selected = release(store, &verified.loaded, request, key, download).await;
     if let Err(error) = commit(store, &verified.loaded, &verified.scratch) {
-        if let Ok(staged) = &staged {
+        if let Ok(Selected { staged: Some(staged), .. }) = &selected {
             let _ = std::fs::remove_file(&staged.path);
         }
         return Err(error);
     }
-    staged
+    selected
 }
 
 pub async fn document(
@@ -334,7 +357,7 @@ async fn updater_key(loaded: &tough::Repository) -> Result<UpdaterKey, Error> {
     })
 }
 
-async fn release(store: &Store, loaded: &tough::Repository, request: &Request, key: &UpdaterKey) -> Result<StagedTarget, Error> {
+async fn release(store: &Store, loaded: &tough::Repository, request: &Request, key: &UpdaterKey, download: Download<'_>) -> Result<Selected, Error> {
     let name = request.target_name();
     let target_name = TargetName::new(name.as_str())?;
     let descriptor = loaded
@@ -358,6 +381,10 @@ async fn release(store: &Store, loaded: &tough::Repository, request: &Request, k
             installed: request.installed.clone(),
         });
     }
+    let sha256 = hex(&descriptor.hashes.sha256);
+    if download == Download::Never || download == Download::Unless(&sha256) {
+        return Ok(Selected { sha256, staged: None });
+    }
     let staging = store.staging()?;
     loaded.save_target(&target_name, &staging, Prefix::None).await?;
     let path = name.split('/').fold(staging, |path, segment| path.join(segment));
@@ -369,6 +396,11 @@ async fn release(store: &Store, loaded: &tough::Repository, request: &Request, k
             actual: length,
         });
     }
-    let sha256 = hex(&descriptor.hashes.sha256);
-    Ok(StagedTarget { name, path, length, sha256 })
+    let staged = StagedTarget {
+        name,
+        path,
+        length,
+        sha256: sha256.clone(),
+    };
+    Ok(Selected { sha256, staged: Some(staged) })
 }
