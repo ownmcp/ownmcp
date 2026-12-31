@@ -127,6 +127,7 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
     const usual: { readonly [method: string]: object } = {
       "Target.attachToBrowserTarget": { sessionId: watcher },
       "Target.attachToTarget": { sessionId: tab.session },
+      "Network.getRequestPostData": { postData: "", base64Encoded: false },
     };
     return {
       calls,

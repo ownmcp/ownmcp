@@ -13,6 +13,7 @@ export interface Birth {
   readonly goesOn?: boolean;
   readonly isApart?: boolean;
   readonly parent?: string | undefined;
+  readonly target?: string | undefined;
 }
 
 export interface Proofs {
@@ -21,6 +22,7 @@ export interface Proofs {
   readonly see: (event: Event) => void;
   readonly fails: (session: string) => void;
   readonly hasDocument: (session: string) => boolean;
+  readonly isOfPageBefore: (target: string | undefined) => boolean;
   readonly answers: (session: string, document: Document | undefined) => void;
   readonly awaits: () => boolean;
   readonly begin: () => void;
@@ -29,6 +31,7 @@ export interface Proofs {
 }
 
 interface Proof {
+  readonly target: string | undefined;
   readonly frame: string | undefined;
   readonly wasPaused: boolean;
   readonly isApart: boolean;
@@ -50,6 +53,7 @@ const isStillThere = ({ frame, known, last }: Proof) => frame === undefined || (
 export const makeProofs = (page: string): Proofs => {
   const proofs = new Map<string, Proof>();
   const prerendered = new Set<string>();
+  const targetsBefore = new Set<string | undefined>();
   let hasBegun = false;
 
   const leaves = (session: string, isEnd: boolean) => {
@@ -63,6 +67,7 @@ export const makeProofs = (page: string): Proofs => {
   const followed = () => {
     for (const [session, proof] of proofs) {
       if (session === page || proof.isApart) continue;
+      if (proof.target !== undefined) targetsBefore.add(proof.target);
       if (proof.hasLeft && proof.hasStarted) proofs.delete(session);
       else proof.isOfPageBefore = true;
     }
@@ -81,8 +86,8 @@ export const makeProofs = (page: string): Proofs => {
   };
 
   return {
-    joins: (session, { frame, document, wasPaused = false, goesOn = wasPaused, isApart = false, parent }) => {
-      proofs.set(session, { frame, wasPaused, isApart: isApart || proofs.get(parent ?? "")?.isApart === true, known: document, last: undefined, goesOn, hasStarted: document !== undefined, hasEnded: false, hasLeft: false, isOfPageBefore: false });
+    joins: (session, { frame, document, wasPaused = false, goesOn = wasPaused, isApart = false, parent, target }) => {
+      proofs.set(session, { target, frame, wasPaused, isApart: isApart || proofs.get(parent ?? "")?.isApart === true, known: document, last: undefined, goesOn, hasStarted: document !== undefined, hasEnded: false, hasLeft: false, isOfPageBefore: false });
     },
     forget: (session) => void proofs.delete(session),
     see: (event) => {
@@ -96,6 +101,7 @@ export const makeProofs = (page: string): Proofs => {
       if (proof !== undefined) Object.assign(proof, { hasStarted: false, hasLeft: true });
     },
     hasDocument: (session) => proofs.get(session)?.frame !== undefined,
+    isOfPageBefore: (target) => targetsBefore.has(target),
     answers: (session, document) => {
       const proof = proofs.get(session);
       if (proof === undefined || (hasBegun && !proof.wasPaused)) return;

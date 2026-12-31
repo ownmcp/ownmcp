@@ -12,6 +12,7 @@ import { heldIn, type Hop, makeHops } from "./hops.ts";
 import { markerOf, type Marks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { bareOf, batchesIn, type Observation, observing } from "./observation.ts";
+import { makePosted } from "./posted.ts";
 import { type Document, makeProofs } from "./proofs.ts";
 import { framesIn, reportedTypes, unreported } from "./reported.ts";
 import { makeRoom } from "./room.ts";
@@ -150,6 +151,12 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     const work = yield* FiberSet.make();
     const lane = yield* Semaphore.make(atOnce);
+    const posted = makePosted((requestId, of) => generation.call("Network.getRequestPostData", { requestId }, of), compared.written);
+    const reads = (event: Event) =>
+      Effect.suspend(() => {
+        const read = scope.hears(event) ? posted.see(event) : undefined;
+        return read === undefined ? Effect.void : Effect.asVoid(FiberSet.run(work, read));
+      });
 
     const fetched = (hop: Hop) =>
       Effect.gen(function* () {
@@ -201,6 +208,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         }
         tabs.see(event);
         yield* leftBy(event);
+        yield* reads(event);
         const finished = hops.see(event);
         if (finished !== undefined) yield* FiberSet.run(work, fetched(finished));
       });
@@ -217,7 +225,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         }
         return yield* Fiber.join(fiber);
       });
-    const joinedSoFar = Effect.suspend(() => Effect.timeoutOption(Fiber.awaitAll([...work]), lastBodies));
+    const soFar = (within: Duration.Duration) => Effect.suspend(() => Effect.timeoutOption(Fiber.awaitAll([...work]), within));
 
     let answered: ReadonlySet<string> = new Set();
     const overheard = (event: Event) =>
@@ -228,9 +236,10 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         hops.overhear(event);
         tabs.see(event);
         yield* leftBy(event);
+        yield* reads(event);
         if (other === undefined) return;
         if (other.target !== undefined) reported.set(other.session, other.target);
-        if (other.asks && (!other.wasPaused || !answered.has(event.sessionId ?? ""))) proofs.joins(other.session, { parent: event.sessionId });
+        if (other.asks && (other.wasPaused ? !answered.has(event.sessionId ?? "") : !proofs.isOfPageBefore(other.target))) proofs.joins(other.session, { parent: event.sessionId });
         paused.add(other.session);
         yield* FiberSet.run(work, goesOn(other.session));
       });
@@ -249,6 +258,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       yield* lastEvents;
       const listed = yield* Effect.option(inTime("", generation.call("Target.getTargets", { filter: reportedTypes })));
       yield* lastEvents;
+      yield* meanwhile(lastEvents, soFar(lastAnswer));
       missing = proofs.missing() + (Option.isSome(listed) ? unreported(listed.value, { frames, targets: new Set([target, ...reported.values()]), counts: tabs.knows }) : 1);
       yield* Effect.forEach([...paused], (of) => atMost(of, goesOn(of)), { concurrency: "unbounded", discard: true });
       yield* Effect.forEach([session, ...attached], (of) => atMost(of, joining(of, false, false)), { concurrency: "unbounded", discard: true });
@@ -290,11 +300,12 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       yield* caughtUp;
       answered = new Set(yield* meanwhile(caughtUp, Effect.filter([...listening], answers, { concurrency: "unbounded" })));
       yield* caughtUp;
-      yield* meanwhile(lastEvents, joinedSoFar);
+      yield* meanwhile(lastEvents, soFar(lastBodies));
       yield* leaves;
       const isCaughtUp = yield* Effect.match(generation.call("Browser.getVersion", undefined, undefined, lastFrames), { onFailure: ({ _tag }) => _tag !== "NoAnswer", onSuccess: () => true });
       yield* lastEvents;
-      return missing + tabs.unheard() + skipped + (isCaughtUp ? 0 : 1);
+      yield* soFar(lastAnswer);
+      return missing + posted.missing() + tabs.unheard() + skipped + (isCaughtUp ? 0 : 1);
     });
 
     const established = Effect.gen(function* () {
