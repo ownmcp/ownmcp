@@ -5,10 +5,9 @@ import { Message } from "@ownmcp.dev/bridge-sdk/message";
 import type { Attribution } from "@ownmcp.dev/contracts/result";
 import { mirrorScope } from "@ownmcp.dev/core/mirror-pages";
 import type { Change as EntityChange, SourceGap } from "@ownmcp.dev/mirror/changelog";
+import { type EndedClaim, type Marker, messageEntity, messageScope, type Note, type Recorded, type SavedAlias, type SavedEntity, type Time, type Trace } from "@ownmcp.dev/mirror/intake";
 import { DateTime, Equal, Schema } from "effect";
 import { ChatMessage } from "effect/chat";
-
-type Time = DateTime.Utc | null;
 
 type Named<Tag extends Change["_tag"]> = Extract<Change, { readonly _tag: Tag }>;
 
@@ -79,36 +78,11 @@ export interface ThingRow {
   readonly shown: { readonly body: string; readonly updatedAt: Time } | null;
 }
 
-export interface Marker {
-  readonly kind: string;
-  readonly id: string;
-  readonly removedAt: Time;
-  readonly isUnsure: boolean;
-  readonly through: Time;
-}
-
-export interface Trace {
-  readonly what: "deleted" | "missed" | "reaction";
-  readonly id: string;
-  readonly thread: string;
-  readonly author: string;
-  readonly editedAt: Time;
-  readonly filesAt: Time;
-}
-
-export interface SavedAlias {
-  readonly kind: Alias["kind"];
-  readonly id: string;
-  readonly group: string;
-}
-
 export interface Question {
   readonly thread: ThreadId;
   readonly isInDoubt: boolean;
   readonly changed: ReadonlyArray<Place>;
 }
-
-export type Recorded = "committed" | "left";
 
 export interface Saved {
   readonly messages: ReadonlyMap<string, MessageRow>;
@@ -118,24 +92,6 @@ export interface Saved {
   readonly aliases: ReadonlyMap<string, SavedAlias>;
   readonly occurrences: ReadonlyMap<string, Recorded>;
   readonly questions: ReadonlyMap<string, Question>;
-}
-
-export interface SavedEntity {
-  readonly kind: string;
-  readonly id: string;
-  readonly number: number;
-  readonly body: string | null;
-}
-
-export type Note =
-  | { readonly _tag: "AliasSaved"; readonly alias: SavedAlias }
-  | { readonly _tag: "MarkerSaved"; readonly marker: Marker }
-  | { readonly _tag: "TraceSaved" | "TraceTaken"; readonly trace: Trace }
-  | { readonly _tag: "OccurrenceLeft" | "OccurrenceCommitted"; readonly occurrence: string };
-
-export interface EndedClaim {
-  readonly threads: ReadonlyArray<string> | null;
-  readonly at: Time;
 }
 
 export interface Taken {
@@ -179,10 +135,6 @@ const revisionEpoch = "bridge";
 const nobody: Attribution = { author: null };
 
 const keyOf = (...parts: ReadonlyArray<string>) => JSON.stringify(parts);
-
-export const messageEntity = (id: string, thread: string) => keyOf(id, thread);
-
-export const messageScope = (thread: string) => mirrorScope("message", { thread });
 
 const traceKey = ({ what, id, thread, author }: Trace) => keyOf(what, id, thread, author);
 
