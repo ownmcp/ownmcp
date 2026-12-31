@@ -126,7 +126,7 @@ export const macbookIn = (folder: string) => {
   };
   const standIn = { ...process.env, STATE: state, PATH: `${path.join(state, "bin")}:${process.env["PATH"]}` };
   const shell = (command: string) => Bun.spawn(["sh", "-c", command], { env: standIn, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
-  const keys = async (words: string, { stopAfter = 0, changed, fault, now = Date.now() }: Options = {}) => {
+  const keys = async (words: string, { stopAfter = 0, changed, fault, now = Date.parse("2027-01-10T00:00:00Z") }: Options = {}) => {
     await writeFile(path.join(state, "steps"), "0\n");
     for (const file of ["matches", "faults"]) await writeFile(path.join(state, file), "");
     await writeFile(path.join(state, "updater"), updaterPair());
