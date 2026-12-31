@@ -257,6 +257,33 @@ describe("the scope of a recording", () => {
     expect(receipt.unheard).toBe(unheard);
   });
 
+  test("counts a worker that was there before the recording and ends in it", async () => {
+    const { receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        const running = { method: "Target.attachedToTarget", params: { sessionId: "w", targetInfo: { type: "worker", targetId: "w" } }, sessionId: tab.session };
+        feed.replies.set(`Target.setAutoAttach ${tab.session}`, Effect.suspend(() => (feed.calls.filter(({ method }) => method === "Target.setAutoAttach").length === 1 ? Effect.as(feed.publish([running]), {}) : Effect.succeed({}))));
+        return yield* recordedOn(feed, {}, () => feed.publish([{ method: "Target.detachedFromTarget", params: { sessionId: "w" }, sessionId: tab.session }]));
+      }),
+    );
+    expect(receipt.unheard).toBe(1);
+  });
+
+  test.each([
+    ["ran before", false, 1],
+    ["starts under the recorder", true, 0],
+  ] as const)("looks at a frame that Chrome reports beside its last list, which %s", async (_, waitingForDebugger, unheard) => {
+    const { receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        const late = { method: "Target.attachedToTarget", params: { sessionId: "f", waitingForDebugger, targetInfo: { type: "iframe", targetId: "f" } }, sessionId: tab.session };
+        feed.replies.set("Target.getTargets undefined", Effect.as(feed.publish([late]), { targetInfos: [{ targetId: "f", type: "iframe", parentFrameId: tab.frame }] }));
+        return yield* recordedOn(feed, {}, () => Effect.void);
+      }),
+    );
+    expect(receipt.unheard).toBe(unheard);
+  });
+
   const lists: ReadonlyArray<readonly [string, ReadonlyArray<object>, number, ReadonlyArray<Event>?]> = [
     ["the page itself and a page of another tab", [{ targetId: tab.target, type: "page" }, { targetId: "far", type: "page", openerId: "other" }], 0],
     ["a frame of the page", [{ targetId: "in", type: "iframe", parentFrameId: tab.frame }], 1],
@@ -606,6 +633,8 @@ describe("a credential in a recording", () => {
     ["a tab that was open before closes", 1, [{ method: "Target.detachedFromTarget", params: { sessionId: "session of two" } }], [], [opened("two")]],
     ["a worker refuses the last question and is still there", 1, [worker("w")], [["Runtime.evaluate w", refused]]],
     ["a worker ends by itself", 0, [worker("w"), { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], []],
+    ["a worker ends before anybody heard it", 1, [worker("w"), { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], [["Network.enable w", nothing]]],
+    ["a frame that ran when Chrome reported it stays", 1, [{ ...worker("f", "iframe"), params: { sessionId: "f", targetInfo: { type: "iframe", targetId: "f" } } }], []],
     ["a worker crashes and ends", 1, [worker("w"), { method: "Inspector.targetCrashed", params: {}, sessionId: "w" }, { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], []],
     ["a worker that was never heard ends", 1, [worker("w"), { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], [["Network.enable w", refused]]],
     ["a worker that ran when Chrome reported it ends", 1, [{ ...worker("w"), params: { sessionId: "w", targetInfo: { type: "worker" } } }, { method: "Target.detachedFromTarget", params: { sessionId: "w" } }], []],
