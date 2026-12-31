@@ -107,16 +107,7 @@ impl Service {
     fn show(&self, notice: Notice) -> zbus::Result<()> {
         let text = if self.reads_markup { escaped(&notice.text) } else { notice.text.clone() };
         let hints = HashMap::from([("desktop-entry", Value::from("ownmcp"))]);
-        let words = (
-            "OwnMCP",
-            0_u32,
-            "ownmcp",
-            notice.title.clone(),
-            text,
-            vec![PRESSED, "Open OwnMCP"],
-            hints,
-            -1_i32,
-        );
+        let words = ("OwnMCP", 0_u32, "", notice.title.clone(), text, vec![PRESSED, "Open OwnMCP"], hints, -1_i32);
         let mut shown = self.shown.list();
         let number = call(&self.connection, &self.owner, "Notify", &words)?.body().deserialize()?;
         shown.insert(number, notice);
