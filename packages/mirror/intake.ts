@@ -204,7 +204,8 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
         const sides = yield* Effect.forEach([from, to], (id) => Effect.map(groupsOf(kind, [id]), (aliases) => byAuthors(withGroups([id], aliases))));
         return unique([...(yield* tracedIn("author", ids)), ...(yield* heldTwice(yield* inSmallerSides(sides), () => false))]);
       }
-      const messages = yield* inSmallerSides(ids.map((id) => inScopes([id])));
+      const aliased = yield* sql<{ readonly id: string }>`SELECT id FROM intake_alias WHERE kind = 'message'`;
+      const messages = [...aliased.map(({ id }) => id), ...(yield* inSmallerSides(ids.map((id) => inScopes([id]))))];
       return unique([...(yield* tracedIn("thread", ids)), ...(yield* heldTwice(messages, (thread) => ids.includes(thread)))]);
     });
 

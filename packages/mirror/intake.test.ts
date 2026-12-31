@@ -282,6 +282,18 @@ describe("the messages that an alias can join", () => {
     expect(await joined({ kind: "thread", from: "garden", to: "garden-hidden" }, changes, [...group("message", "old", "new"), traced("traced", { thread: "garden-hidden" }), traced("unseen", { what: "missed" }), traced("unread", { what: "reaction" }), traced("far", { thread: "kitchen" })])).toEqual(["both", "new", "old", "traced", "unread", "unseen"]);
   });
 
+  test("of a chat are also the ones whose other id was removed there", async () => {
+    const found = await onDesk(({ intake, commit }) =>
+      Effect.gen(function* () {
+        yield* commit(said("old"), said("new", { chat: "garden-hidden" }));
+        yield* commit(gone("old"));
+        yield* intake.keep([...group("message", "old", "new"), traced("old", { thread: "" })]);
+        return (yield* intake.joinedBy({ kind: "thread", from: "garden", to: "garden-hidden" })).toSorted();
+      }),
+    );
+    expect(found).toEqual(["new", "old"]);
+  });
+
   test("of a person are the ones with a trace of theirs, and their messages that stand under two ids in one chat", async () => {
     const changes = [
       said("both"),
