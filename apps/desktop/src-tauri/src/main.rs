@@ -2066,6 +2066,42 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_second_start_after_an_update_stays_hidden_only_if_nobody_saw_the_window() {
+        use std::sync::atomic::Ordering;
+        let folder = folder("second-start");
+        let started = ["--background", "--by-assistant"].map(str::to_owned);
+        let again = [Some(true), Some(false), None].map(|left| {
+            if let Some(hidden) = left {
+                let note = crate::Comeback {
+                    from: "0.1.0".to_owned(),
+                    at: crate::now_millis(),
+                    hidden,
+                    links: vec!["ownmcp://later".to_owned()],
+                    ..crate::Comeback::default()
+                };
+                note.leave(folder.path()).unwrap();
+            }
+            let app = mock_builder()
+                .manage(crate::Links::default())
+                .manage(crate::Background(std::sync::atomic::AtomicBool::new(true)))
+                .build(tauri::generate_context!(test = true))
+                .expect("the app builds");
+            crate::come_back(app.handle(), crate::comeback(folder.path(), "0.1.1", true));
+            let quiet = app.state::<crate::Background>().0.load(Ordering::SeqCst);
+            crate::arguments_again(started.clone().into_iter(), app.state::<crate::Links>().kept(), quiet).join(" ")
+        });
+        assert_eq!(
+            again,
+            [
+                "--background --by-assistant ownmcp://later",
+                "--by-assistant ownmcp://later",
+                "--background --by-assistant"
+            ]
+        );
+    }
+
     #[test]
     fn a_focus_check_focuses_only_a_visible_window_that_is_not_minimized_within_its_attempt() {
         use crate::{Attempt, Check, check};
