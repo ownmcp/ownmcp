@@ -76,6 +76,8 @@ const copy = {
   readAbout: "It has read one of your accounts.",
   canUse: (name: string) => `${name} can use`,
   change: "Change",
+  checking: "Checking the accounts",
+  unread: "OwnMCP cannot check the accounts right now.",
   noAccount: (name: string) => `Add an account first, then ${name} can use it.`,
   addAccount: "Add account",
   noAccess: (name: string) => `${name} cannot use any account yet.`,
@@ -105,7 +107,7 @@ export const often = 5_000;
 const Arrived = Schema.Struct({ registration: ClientRegistration, use: Schema.NullOr(Use) });
 
 const ConnectMessage = UiSchema.TaggedEnum({
-  Looked: { seen: Seen, use: Schema.NullOr(Use), at: Schema.Number },
+  Looked: { seen: Seen, use: Schema.NullOr(Use), unreadUse: Schema.Boolean, at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   Changed: { connection: Schema.NullOr(Connection) },
   Armed: {},
@@ -139,7 +141,7 @@ const look = (profile: string | null) =>
       ),
     );
     const use = profile === null ? null : yield* Effect.orElseSucceed(useOf(stdio(profile)), () => null);
-    return { seen, use };
+    return { seen, use, unreadUse: profile !== null && use === null };
   });
 
 const refusalIn = (connection: Connection | null): string | null => {
@@ -171,10 +173,10 @@ const canAsk = (use: Use | null) => use === null || use.sites.length > 0;
 
 const shownSites = 4;
 
-const useBox = <Msg>(h: Html.H<Msg>, name: string, page: string, use: Use | null) => {
+const useBox = <Msg>(h: Html.H<Msg>, name: string, page: string, use: Use | null, unread = false) => {
   const box = linkBox(h).key("use");
   const line = (text: string) => h.p.class("min-w-0 grow text-sm leading-5").children(text);
-  if (use === null) return null;
+  if (use === null) return box.children(line(unread ? copy.unread : copy.checking), link(h, page, unread ? copy.chooseAccounts : copy.change));
   if (!use.hasAccounts) return box.children(line(copy.noAccount(name)), link(h, AppRoute.Accounts.href(), copy.addAccount));
   if (use.sites.length === 0) return box.children(line(copy.noAccess(name)), link(h, page, copy.chooseAccounts));
   const more = use.sites.length - shownSites;
@@ -205,6 +207,7 @@ export const ConnectDialogNoDeps = Html.component({
   model: Schema.Struct({
     seen: Schema.NullOr(Seen),
     use: Schema.NullOr(Use),
+    unreadUse: Schema.Boolean,
     failure: Schema.NullOr(Schema.String),
     now: Schema.Number,
     connection: Schema.NullOr(Connection),
@@ -222,11 +225,11 @@ export const ConnectDialogNoDeps = Html.component({
   message: ConnectMessage,
   events: ConnectEvents,
 }).make({
-  init: () => ({ seen: null, use: null, failure: null, now: 0, connection: null, armed: false, unfolded: false, copied: null, ...unasked }),
+  init: () => ({ seen: null, use: null, unreadUse: false, failure: null, now: 0, connection: null, armed: false, unfolded: false, copied: null, ...unasked }),
   update: ($, message) => {
     const elsewhere = $.props.elsewhere || $.model.elsewhere;
     return ConnectMessage.match(message, {
-      Looked: ({ seen, use, at }) => $.evolve({ seen, use, failure: null, now: at }),
+      Looked: ({ seen, use, unreadUse, at }) => $.evolve({ seen, use, unreadUse, failure: null, now: at }),
       Failed: ({ failure, at }) => $.evolve({ failure, now: at }),
       Changed: ({ connection }) => $.evolve({ connection, armed: false, ...(elsewhere ? {} : { unfolded: false, copied: null }) }),
       Armed: () => $.evolve({ armed: true }),
@@ -425,7 +428,7 @@ export const ConnectDialogNoDeps = Html.component({
       return [
         program(h, client),
         header(h, dialog, copy[kind](name), about[kind]),
-        useBox(h, name, AppRoute.Assistant.href({ params: { id: profile } }), use),
+        useBox(h, name, AppRoute.Assistant.href({ params: { id: profile } }), use, model.unreadUse || model.failure !== null),
         ...sideEffects(result).map((line) => statusLine(h, line)),
         silent ? statusLine(h, copy.silent(name, client)) : null,
         DialogFooter(h).children(Button(h, { size: "sm", element: dialog.close(h.button) }).children(copy.done)),

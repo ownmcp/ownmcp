@@ -255,6 +255,42 @@ test.describe("a connect", () => {
     await expect(dialog).toHaveAccessibleName("Connect an assistant");
   });
 
+  for (const [name, options, after] of [
+    ["the accounts", {}, { role: "img", name: "LinkedIn" }],
+    ["that there is no account", { accounts: [] }, { role: "link", name: "Add account" }],
+  ] as const) {
+    test(`closes with a press on Done that is held until the box knows ${name}`, async ({ page }) => {
+      const { dialog, connect, press } = await openDialog(page, { connects: added, profiles: [assistant("claude-code")], ...options });
+      await settle(page);
+      await page.evaluate(() => void Object.assign(window.ownmcpShell, { holding: ["account list"] }));
+      await connect("Claude Code").click();
+      await expect(dialog).toHaveAccessibleName("Added to Claude Code");
+      await expect(dialog).toContainText("Checking the accountsChange");
+      await expect.poll(() => heldReplies(page)).toBeGreaterThan(0);
+      await press("Done").hover();
+      await page.mouse.down();
+      await release(page);
+      await expect(dialog.getByRole(after.role, { name: after.name })).toBeVisible();
+      await page.mouse.up();
+      await expect(dialog).toHaveCount(0);
+    });
+  }
+
+  test("offers Done and the way to the accounts while they cannot be read, and shows them later", async ({ page }) => {
+    await page.clock.install();
+    const { dialog, connect, press } = await openDialog(page, { connects: added, profiles: [assistant("claude-code")] });
+    await page.evaluate(() => void Object.assign(window.ownmcpShell, { accountsFailing: { _tag: "OutcomeUnknown" } }));
+    await connect("Claude Code").click();
+    await expect(dialog).toContainText("OwnMCP cannot check the accounts right now.");
+    await expect(dialog.getByRole("link", { name: "Choose accounts" })).toHaveAttribute("href", "/assistant/claude-code");
+    await expect(press("Done")).toBeEnabled();
+    await page.evaluate(() => void Object.assign(window.ownmcpShell, { accountsFailing: null }));
+    await page.clock.fastForward(6_000);
+    await expect(dialog.getByRole("img", { name: "LinkedIn" })).toBeVisible();
+    await press("Done").click();
+    await expect(dialog).toHaveCount(0);
+  });
+
   test("shows its answer until the dialog is gone from the screen", async ({ page }) => {
     const { dialog, press } = await answered(page, added);
     await closeSlowly(page);
