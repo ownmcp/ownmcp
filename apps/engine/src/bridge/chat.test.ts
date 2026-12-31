@@ -1,4 +1,4 @@
-import { describe, expect, onTestFinished, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { BridgeEvent } from "@ownmcp.dev/bridge-sdk/connect";
 import { HistoryRequestId } from "@ownmcp.dev/bridge-sdk/history";
 import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
@@ -9,11 +9,11 @@ import capabilities from "../../../../fixtures/chat/capabilities.json";
 import { savedSession } from "../../../../fixtures/chat/bridge.ts";
 import type { Happening } from "../../../../fixtures/chat/happening.ts";
 import { type Service, startService } from "../../../../fixtures/chat/service.ts";
+import { endsBefore, scratch } from "../../test/bridge/folder.ts";
 import { digestOf, engineWith } from "../../test/bridge/harness.ts";
 import { pooled } from "../../test/bridge/pooled.ts";
 import { savedAt } from "../../test/bridge/saved.ts";
 import { settled } from "../../test/bridge/worker.ts";
-import { scratch } from "../../test/harness.ts";
 import type { BridgeAccount } from "./pool.ts";
 import type { BridgeCalls } from "./remote.ts";
 
@@ -157,8 +157,9 @@ describe("the invented chat bridge in a worker", () => {
   }, 60_000);
 
   test("renews a token once for two workers one after the other, with a slow disk between them", async () => {
-    const saved = await savedAt(scratch("chat-saved"));
-    onTestFinished(saved.close);
+    const root = scratch("chat-saved");
+    const saved = await savedAt(root);
+    endsBefore(root, saved.close);
     await saved.plant("a", { format: 2, keys: { session: text(session.get("session")) } });
     const disk = saved.keeperOf("a");
     const outcome = await played((service) =>
