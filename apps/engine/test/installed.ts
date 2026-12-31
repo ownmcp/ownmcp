@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { guides } from "./guides.ts";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
-import { withPages } from "./setup-pages.ts";
+import { standingOn, withPages } from "./setup-pages.ts";
 import { dataIn, entryArguments, stdioIn } from "./stdio-arguments.ts";
 import { launch, long, type Removal, read, type Shell, shown, type Startup, type Target, targets } from "./installed-targets.ts";
 
@@ -330,12 +330,14 @@ const modes: Readonly<Record<string, readonly string[]>> = { quiet: ["/S"], pass
 
 const powershell = (command: string) => run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], { timeoutMs: long });
 
+const shellsNow = async (target: Target) =>
+  (await powershell(`@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${target.shell}' } | ForEach-Object { $_.ProcessId })`)).stdout.split(/\s+/).filter((pid) => pid !== "").map(Number);
+
 const startedShells = async (target: Target) => {
-  const find = `@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${target.shell}' } | ForEach-Object { $_.ProcessId })`;
   let started: readonly number[] = [];
   await until(
     async () => {
-      started = (await powershell(find)).stdout.split(/\s+/).filter((pid) => pid !== "").map(Number);
+      started = await shellsNow(target);
       return started.length > 0;
     },
     60_000,
@@ -475,8 +477,7 @@ const nextLogon = async (label: string, target: Target, before: readonly string[
   return commands;
 };
 
-const interruptedUpdateCase = async (target: Target, setup: string, what: string, moved: number, obstacle: () => Promise<Bun.Subprocess>, isByHand = false) => {
-  const label = `update that ends ${what}`;
+const cutUpdate = async (target: Target, setup: string, moved: number, obstacle: () => Promise<Bun.Subprocess>, isByHand = false) => {
   await launch(target);
   const before = identities(programsOf(target));
   const beside = await obstacle();
@@ -490,6 +491,12 @@ const interruptedUpdateCase = async (target: Target, setup: string, what: string
   beside.kill();
   await ended([beside]);
   await endPrograms(target);
+  return before;
+};
+
+const interruptedUpdateCase = async (target: Target, setup: string, what: string, moved: number, obstacle: () => Promise<Bun.Subprocess>, isByHand = false) => {
+  const label = `update that ends ${what}`;
+  const before = await cutUpdate(target, setup, moved, obstacle, isByHand);
   await row(`${label}: no app is there that could start with files of the other version`, async () => verdict(!fs.existsSync(target.shell), `files ${JSON.stringify(identities(programsOf(target)))}`));
   return nextLogon(label, target, before);
 };
@@ -664,6 +671,167 @@ const setupByHandCase = async (target: Target, setup: string) => {
   await listAs(version);
 };
 
+const setupLock = path.join(process.env.LOCALAPPDATA ?? "", "OwnMCP-setup.lock");
+const anotherSetupRuns = 1618;
+const lastByteInBun = anotherSetupRuns & 0xff;
+
+const wholeExitCode = async (setup: string, flags: readonly string[]) => {
+  const ran = await powershell(`$setup = Start-Process -FilePath '${setup}' -ArgumentList '${flags.join(" ")}' -PassThru; $null = $setup.Handle; $setup.WaitForExit(); $setup.ExitCode`);
+  return Number(ran.stdout);
+};
+
+const lockHolder = () => besideUpdate(`$file = [IO.FileStream]::new('${setupLock}', 'OpenOrCreate', 'Write', 'None', 4096, 'DeleteOnClose'); 'open'; Start-Sleep 600`);
+
+const contents = (files: readonly string[]) => files.map((file) => (fs.existsSync(file) ? createHash("sha256").update(fs.readFileSync(file)).digest("hex") : "missing"));
+
+const besideAnotherSetupCase = async (target: Target, setup: string) => {
+  const label = "setup beside another one";
+  await endPrograms(target);
+  const before = identities(programsOf(target));
+  const isUntouched = () => isDeepStrictEqual(before, identities(programsOf(target))) && unfinished(target).length === 0;
+  const holder = await lockHolder();
+  const silent = await wholeExitCode(setup, updateFlags().flags);
+  await row(`${label}: in silence it ends with a code of its own, changes no program and starts no app`, async () => {
+    await Bun.sleep(5000);
+    const shells = await shellsNow(target);
+    return verdict(silent === anotherSetupRuns && isUntouched() && shells.length === 0, `exit ${silent}, untouched ${isUntouched()}, shells ${JSON.stringify(shells)}`);
+  });
+  await row(`${label}: by hand it says so and changes no program`, async () => {
+    const { exitCode, pages, stderr } = await withPages([setup]);
+    return verdict(exitCode === lastByteInBun && isUntouched() && isDeepStrictEqual(pages, ["Another OwnMCP setup is running. Finish it first."]), `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}, untouched ${isUntouched()}`);
+  });
+  const folder = path.dirname(target.shell);
+  const removed = await run([path.join(folder, "uninstall.exe"), "/S", `_?=${folder}`], { timeoutMs: long });
+  await row(`${label}: the removal in silence ends with the same code and removes no program`, async () => verdict(removed.exitCode === lastByteInBun && isUntouched(), `${shown(removed)}, untouched ${isUntouched()}`));
+  holder.kill();
+  await ended([holder]);
+};
+
+const standingSetupCase = async (target: Target, setup: string) => {
+  const label = "setup by hand that stands";
+  for (const [where, page] of [["first", "Welcome to OwnMCP Setup"], ["last", "Completing OwnMCP Setup"]] as const) {
+    await listAs("0.0.1");
+    const standing = await standingOn(page, [setup]);
+    const before = identities(programsOf(target));
+    const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+    await row(`${label} on its ${where} page: a silent update passes`, async () => {
+      const after = identities(programsOf(target));
+      return verdict(updated.exitCode === 0 && before.every((id, index) => id !== after[index] && after[index] !== "missing"), `${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
+    });
+    await standing.end();
+    for (const pid of await startedShells(target)) await stopPid(pid);
+    await endPrograms(target);
+  }
+  const before = identities(programsOf(target));
+  await listAs("0.0.1");
+  const overtaken = await standingOn("Welcome to OwnMCP Setup", [setup]);
+  const holder = await lockHolder();
+  await row(`${label} on its first page: it says so when another setup came first, and changes no program`, async () => {
+    const { exitCode, pages, stderr } = await overtaken.goOn();
+    const after = identities(programsOf(target));
+    return verdict(
+      exitCode === lastByteInBun && isDeepStrictEqual(before, after) && isDeepStrictEqual(pages, ["OwnMCP Setup", "Another OwnMCP setup is running. Finish it first."]),
+      `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`,
+    );
+  });
+  holder.kill();
+  await ended([holder]);
+  for (const page of ["Welcome to OwnMCP Setup", "Choose Install Location"]) {
+    await listAs("0.0.1");
+    const older = await standingOn(page, [setup]);
+    await listAs("999.0.0");
+    await row(`${label} on "${page}": it refuses to replace a newer version that came in the meantime`, async () => {
+      const { exitCode, pages, stderr } = await older.goOn();
+      const after = identities(programsOf(target));
+      return verdict(
+        exitCode === 2 && isDeepStrictEqual(before, after) && pages.length === 2 && pages[0] === "OwnMCP Setup" && (pages[1] ?? "").includes("999.0.0"),
+        `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`,
+      );
+    });
+  }
+  await listAs(version);
+};
+
+const twoSetupsCase = async (target: Target, setup: string) => {
+  const label = "two silent setups at once";
+  await launch(target);
+  const before = identities(programsOf(target));
+  const packaged = contents(programsOf(target));
+  const both = await Promise.all([0, 1].map(() => run([setup, ...updateFlags().flags], { timeoutMs: long })));
+  const started = await startedShells(target);
+  await row(`${label}: one installs every program, the other one ends, and one app starts`, async () => {
+    const after = identities(programsOf(target));
+    const codes = both.map((ran) => ran.exitCode).toSorted((one, other) => one - other);
+    return verdict(
+      isDeepStrictEqual(codes, [0, lastByteInBun]) && before.every((id, index) => id !== after[index]) && isDeepStrictEqual(packaged, contents(programsOf(target))) && unfinished(target).length === 0 && started.length === 1,
+      `${both.map(shown).join(" and ")}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, left ${JSON.stringify(unfinished(target))}, shells ${JSON.stringify(started)}`,
+    );
+  });
+  for (const pid of started) await stopPid(pid);
+};
+
+const endedSetupCase = async (target: Target, setup: string) => {
+  const label = "setup that ends while it writes the new files";
+  await launch(target);
+  const before = identities(programsOf(target));
+  const first = Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  tracked(first.pid);
+  await until(async () => fs.existsSync(newFile(target, target.unicode.data)), 120_000, "The first new files");
+  const wasLocked = fs.existsSync(setupLock);
+  first.kill();
+  await ended([first]);
+  const next = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const started = await startedShells(target);
+  await row(`${label}: the next setup replaces every program and starts the app`, async () => {
+    const after = identities(programsOf(target));
+    return verdict(
+      wasLocked && next.exitCode === 0 && before.every((id, index) => id !== after[index] && after[index] !== "missing") && unfinished(target).length === 0 && !fs.existsSync(setupLock) && started.length === 1,
+      `locked ${wasLocked}, ${shown(next)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, left ${JSON.stringify(unfinished(target))}, lock ${fs.existsSync(setupLock)}, shells ${JSON.stringify(started)}`,
+    );
+  });
+  for (const pid of started) await stopPid(pid);
+};
+
+const wayBackBesideSetupCase = async (target: Target, setup: string) => {
+  const label = "way back at the next logon";
+  const cut = async () => {
+    const before = await cutUpdate(target, setup, 1, () => readersOf(target.engine, "ReadWrite"));
+    const [command = ""] = await commandsAtLogon();
+    return { before, command };
+  };
+  const isBack = (before: readonly string[]) => isDeepStrictEqual(before, identities(programsOf(target))) && unfinished(target).length === 0;
+  const held = await cut();
+  const holder = await lockHolder();
+  const waiting = logon(held.command);
+  await row(`${label}: it moves no file while another setup works, and brings the old version back after it`, async () => {
+    await Bun.sleep(5000);
+    const meanwhile = { app: fs.existsSync(target.shell), aside: setAside(target) };
+    holder.kill();
+    await ended([holder]);
+    const told = await waiting;
+    return verdict(!meanwhile.app && meanwhile.aside.length === 1 && isBack(held.before), `meanwhile ${JSON.stringify(meanwhile)}, ${told}, before ${JSON.stringify(held.before)}, after ${JSON.stringify(identities(programsOf(target)))}, left ${JSON.stringify(unfinished(target))}`);
+  });
+  await endPrograms(target);
+  const left = await cut();
+  fs.writeFileSync(setupLock, "");
+  await row(`${label}: a lock file that a power cut left holds back neither the old version nor the next setup`, async () => {
+    const told = await logon(left.command);
+    const wasBack = isBack(left.before);
+    await endPrograms(target);
+    const wasLeft = fs.existsSync(setupLock);
+    const next = await run([setup, "/S"], { timeoutMs: long });
+    return verdict(wasBack && wasLeft && next.exitCode === 0 && !fs.existsSync(setupLock), `${told}, back ${wasBack}, lock left ${wasLeft}, ${shown(next)}, lock after it ${fs.existsSync(setupLock)}`);
+  });
+  await endPrograms(target);
+};
+
+const lostFile = (target: Target, loss: string) => {
+  const [app, engine] = [target.shell, target.engine].map((file) => newFile(target, file));
+  return besideUpdate(
+    `'waits'; while ($app -eq $null) { try { $app = [IO.File]::Open('${app}', 'Open', 'Read', 'Read,Delete') } catch {} }; while (-not $lost) { if (Test-Path -LiteralPath '${engine}') { try { ${loss.replaceAll("FILE", `'${engine}'`)}; $lost = $true } catch {} } }; $app.Dispose(); Start-Sleep 600`,
+  );
+};
+
 const engineAloneUpdateCase = async (target: Target, setup: string) => {
   const label = "update while the engine runs without the app";
   const engine = Bun.spawn([target.engine, "daemon"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
@@ -736,6 +904,8 @@ const updateCase = async (target: Target, setup: string) => {
   await failedUpdateCase(target, setup, "a file that nobody may rename", () => readersOf(target.stdio, "Read"));
   await failedUpdateCase(target, setup, "a new file that nobody may write in its turn", () => writeBlocker(newFile(target, target.stdio), newFile(target, target.engine)));
   await failedUpdateCase(target, setup, "a new file that cannot reach the disk", () => holderOnceThere(newFile(target, target.addon), "Read,Delete"));
+  await failedUpdateCase(target, setup, "a new file that somebody takes away", () => lostFile(target, "[IO.File]::Delete(FILE)"));
+  await failedUpdateCase(target, setup, "a new file that lost its end", () => lostFile(target, "$end = [IO.File]::Open(FILE, 'Open', 'Write', 'None'); $end.SetLength(1000); $end.Dispose()"));
   await failedUpdateCase(target, setup, "a text that nobody may write", () => readersOf(path.join(path.dirname(target.shell), "guides", "local.txt"), "Read"));
   const interrupted = await interruptedUpdateCase(target, setup, "after its first move", 1, () => readersOf(target.engine, "ReadWrite"));
   await interruptedUpdateCase(target, setup, "before the new engine is in its place", 7, () => holderOnceThere(newFile(target, target.engine), "ReadWrite"));
@@ -744,6 +914,11 @@ const updateCase = async (target: Target, setup: string) => {
   await heldPutBackCase(target, setup);
   await loadedUpdateCase(target, setup, interrupted);
   await setupByHandCase(target, setup);
+  await besideAnotherSetupCase(target, setup);
+  await standingSetupCase(target, setup);
+  await twoSetupsCase(target, setup);
+  await endedSetupCase(target, setup);
+  await wayBackBesideSetupCase(target, setup);
   await engineAloneUpdateCase(target, setup);
   await oldFileRemovalCase(target);
   await longFolderCase(target, setup);

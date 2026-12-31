@@ -243,6 +243,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 Page custom PageReinstallUnlessOlder PageLeaveReinstall
 
 Function PageReinstallUnlessOlder
+  Call RefuseOlderSetup
   Call FindWixInstall
   ${If} $WixSearchResult == ""
     ReadRegStr $ExistingVersion SHCTX "${UNINSTKEY}" "DisplayVersion"
@@ -340,6 +341,8 @@ Function .onInit
     StrCpy $UpdateMode 1
   ${EndIf}
 
+  !insertmacro ONE_SETUP_FROM_THE_START
+
   !if "${DISPLAYLANGUAGESELECTOR}" == "true"
     !insertmacro MUI_LANGDLL_DISPLAY
   !endif
@@ -376,6 +379,10 @@ Function .onInit
     !insertmacro MULTIUSER_INIT
   !endif
 
+  Call RefuseOlderSetup
+FunctionEnd
+
+Function RefuseOlderSetup
   !if "${ALLOWDOWNGRADES}" == "false"
     Call FindWixInstall
     ${If} $WixSearchResult != ""
@@ -391,7 +398,8 @@ Function .onInit
       ${Else}
         MessageBox MB_ICONINFORMATION "You already have a newer version of ${PRODUCTNAME}.$\r$\n$\r$\nInstalled: $ExistingVersion$\r$\nThis setup: ${VERSION}$\r$\n$\r$\nOpen ${PRODUCTNAME} from the Start menu to use it. This setup changed nothing, and you can delete its file."
       ${EndIf}
-      Abort
+      SetErrorLevel 2
+      Quit
     ${EndIf}
   !endif
 FunctionEnd
@@ -407,6 +415,11 @@ Var InstalledFileCount
 Var InstalledDirCount
 
 Section Install
+  ${IfNot} ${Silent}
+    !insertmacro ONE_SETUP
+    Call RefuseOlderSetup
+  ${EndIf}
+
   SetOutPath $INSTDIR
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
@@ -417,6 +430,7 @@ Section Install
 
   ; Copy main executable
   ClearErrors
+  !define "SOURCE_OF_${MAINBINARYNAME}.exe" "${MAINBINARYSRCPATH}"
   File "${MAINBINARYSRCPATH}"
 
   ; Copy resources
@@ -424,11 +438,13 @@ Section Install
     CreateDirectory "$OUTDIR\\{{this}}"
   {{/each}}
   {{#each resources}}
+    !define "SOURCE_OF_{{this.[1]}}" "{{no-escape @key}}"
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
   {{/each}}
 
   ; Copy external binaries
   {{#each binaries}}
+    !define "SOURCE_OF_{{this}}" "{{no-escape @key}}"
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
 
@@ -510,6 +526,10 @@ Section Install
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
 
+  ${IfNot} ${Silent}
+    !insertmacro LET_ANOTHER_SETUP_START
+  ${EndIf}
+
   ; Auto close this page for passive mode
   ${If} $PassiveMode = 1
     SetAutoClose true
@@ -551,6 +571,8 @@ Function un.onInit
   ${IfNot} ${Errors}
     StrCpy $UpdateMode 1
   ${EndIf}
+
+  !insertmacro ONE_SETUP_FROM_THE_START
 FunctionEnd
 
 Var StartupCommand
@@ -562,6 +584,9 @@ Var DeepLinkCommand
 {{/if}}
 
 Section Uninstall
+  ${IfNot} ${Silent}
+    !insertmacro ONE_SETUP
+  ${EndIf}
 
   !ifmacrodef NSIS_HOOK_PREUNINSTALL
     !insertmacro NSIS_HOOK_PREUNINSTALL
@@ -655,6 +680,10 @@ Section Uninstall
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL
     !insertmacro NSIS_HOOK_POSTUNINSTALL
   !endif
+
+  ${IfNot} ${Silent}
+    !insertmacro LET_ANOTHER_SETUP_START
+  ${EndIf}
 
   ; Auto close if passive mode or updating
   ${If} $PassiveMode = 1
