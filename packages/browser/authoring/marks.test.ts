@@ -86,6 +86,13 @@ test("the mark of a random value in parts covers each part, and the readable wor
   expect(await stored(JSON.stringify({ random, order: `order-items-US-1234-${random}` }))).toBe('{"random":"[value:s:1]","order":"order-items-US-1234-[value:s:1]"}');
 });
 
+test.each([
+  ["before", (letters: string, mixed: string) => `${letters}_${mixed}`],
+  ["after", (letters: string, mixed: string) => `${mixed}_${letters}`],
+])("the mark of a random value covers a part of small letters %s it", async (_, join) => {
+  expect(await stored(JSON.stringify([join("gepjetrdkvheuxlxqsorerbw", "Pz03tuagrOnlq_dSwgOCFMDF")]))).toBe('["[value:s:1]"]');
+});
+
 test.each(["allowObjectTypes", "decodeUnknownSync", "getAuthenticationTokenProvider", "Object_getPrototypeOf", "customer_shipping_address_line"])("a name of a program stays: %s", async (name) => {
   expect(await stored(JSON.stringify([{ [name]: 1 }]))).toBe(JSON.stringify([{ [name]: 1 }]));
 });
