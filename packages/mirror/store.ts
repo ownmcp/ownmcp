@@ -5,6 +5,8 @@ import { Clock, Effect, Layer, Predicate, Schema, type Scope, Semaphore, Stream 
 import { Reactivity } from "effect/reactivity";
 import { Migrator, SqlClient, type SqlConnection, SqlError, Statement } from "effect/sql";
 import { Carrier } from "./carrier.ts";
+import { cleaningPages, copiedPages, corrupt, isDamagedPage, limits, notADatabase, provingPages, settings, waitedPages } from "./store-settings.ts";
+import { makeStoreThread, type StoreThread, type ThreadOptions, within } from "./store-thread.ts";
 
 export const applicationId = 0x6f6d6370;
 export const keyBytes = 32;
@@ -60,6 +62,8 @@ export interface StoreOptions {
   readonly migrations: Migrations;
   readonly atRebuild?: (table: string) => Effect.Effect<void>;
   readonly onDamage?: () => void;
+  readonly worker?: ThreadOptions["worker"];
+  readonly within?: ThreadOptions["within"];
 }
 
 type Rows = <A extends object>(rows: ReadonlyArray<A>) => ReadonlyArray<A>;
@@ -73,9 +77,6 @@ const absent = (file: string) => {
 };
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const refused = (reason: RefusalReason, detail: string) => new StoreRefused({ reason, detail });
-
-const corrupt = 11;
-const notADatabase = 26;
 
 export const isDamage = (cause: unknown, depth = 0): boolean => {
   if (depth > 6 || typeof cause !== "object" || cause === null) return false;
@@ -113,14 +114,6 @@ const sqlError = (operation: string) => (cause: unknown) => new SqlError.SqlErro
 const attempt = <A>(operation: string, run: () => A) => Effect.try({ try: run, catch: sqlError(operation) });
 
 const unread = () => sqlError("verify")(new Error("a page of the store cannot be read"));
-
-const settings = (journal: "wal" | "delete") => [
-  { set: `PRAGMA journal_mode = ${journal.toUpperCase()}`, read: "PRAGMA journal_mode", expected: journal },
-  { set: "PRAGMA synchronous = FULL", read: "PRAGMA synchronous", expected: 2 },
-  { set: "PRAGMA temp_store = MEMORY", read: "PRAGMA temp_store", expected: 2 },
-  { set: "PRAGMA secure_delete = ON", read: "PRAGMA secure_delete", expected: 1 },
-  ...(process.platform === "darwin" ? [{ set: "PRAGMA fullfsync = ON", read: "PRAGMA fullfsync", expected: 1 }] : []),
-];
 
 const knownHistory = (migrations: Migrations) =>
   Object.keys(migrations)
@@ -273,7 +266,7 @@ const pagesOf = ({ values }: Opened) =>
     attempt("verify", () => {
       const failures = values("PRAGMA cipher_integrity_check").map(([failure]) => String(failure));
       if (failures.length === 0) return "whole" as const;
-      return failures.every((failure) => failure.startsWith("HMAC verification failed")) ? ("damaged" as const) : ("unread" as const);
+      return failures.every(isDamagedPage) ? ("damaged" as const) : ("unread" as const);
     }),
     () => "unread" as const,
   );
@@ -332,6 +325,49 @@ export const migrated = (sql: SqlClient.SqlClient, migrations: Migrations, atReb
     )
     .pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
+const betweenTries = 100;
+const betweenLooks = 1_000;
+
+const makeLog = ({ values }: Opened, thread: StoreThread, waitedFor: number) => {
+  let logged = 0;
+  let uncopied = 0;
+  let emptying: Promise<unknown> | undefined;
+  const look = () => {
+    const [, log, copied] = values("PRAGMA wal_checkpoint(NOOP)")[0] ?? [];
+    logged = Number(log);
+    uncopied = logged - Number(copied);
+  };
+  const committed = () => {
+    look();
+    if (uncopied >= copiedPages) void thread.copied();
+  };
+  const emptied = async () => {
+    for (let turn = 0; turn < 2; turn += 1) {
+      const copy = await thread.copied();
+      if (copy._tag !== "Copied") return;
+      look();
+      if (uncopied === 0) return;
+    }
+  };
+  const emptiedOnce = () => {
+    emptying ??= emptied()
+      .catch(() => undefined)
+      .finally(() => {
+        emptying = undefined;
+      });
+    return emptying;
+  };
+  const isOver = (pages: number) => uncopied > 0 && logged > (thread.isProving() ? provingPages : pages) && !thread.isGone();
+  const whileOver = (pages: number, wait: (signal: AbortSignal) => Promise<unknown>) => Effect.suspend(() => (isOver(pages) ? Effect.promise(wait) : Effect.void));
+  const copiedWhole = async (signal: AbortSignal) => {
+    while (!signal.aborted && isOver(cleaningPages)) {
+      await within(emptiedOnce(), betweenLooks);
+      if (isOver(cleaningPages)) await Bun.sleep(betweenTries);
+    }
+  };
+  return { committed: Effect.ignore(attempt("copy", committed)), roomy: whileOver(waitedPages, () => within(emptiedOnce(), waitedFor)), whole: whileOver(cleaningPages, copiedWhole) };
+};
+
 const connected = (options: StoreOptions, begin: "BEGIN" | "BEGIN IMMEDIATE" = "BEGIN IMMEDIATE") =>
   Effect.gen(function* () {
     const key = yield* validKey(options.key);
@@ -348,15 +384,27 @@ const connected = (options: StoreOptions, begin: "BEGIN" | "BEGIN IMMEDIATE" = "
     }
     const semaphore = yield* Semaphore.make(1);
     const acquirers = SqlClient.makeSqliteAcquirers({ connection: Effect.succeed(opened.connection), semaphore, isTransaction: opened.inTransaction });
+    const { path: file, worker, within = {} } = options;
+    const thread = yield* Effect.acquireRelease(
+      Effect.sync(() => makeStoreThread({ addon: carrier.path, file, key, within, ...(worker === undefined ? {} : { worker }) })),
+      ({ close }) => Effect.promise(close),
+    );
+    const log = begin === "BEGIN IMMEDIATE" && options.journal !== "delete" ? makeLog(opened, thread, within.waitedFor ?? limits.waitedFor) : undefined;
     const client = yield* SqlClient.make({
       ...acquirers,
+      ...(log === undefined
+        ? {}
+        : {
+            transactionAcquirer: Effect.andThen(log.roomy, acquirers.transactionAcquirer),
+            commit: (connection: SqlConnection.Connection) => Effect.andThen(connection.executeUnprepared("COMMIT", [], undefined), log.committed),
+          }),
       driver: "sqlcipher",
       compiler: Statement.makeCompilerSqlite(),
       spanAttributes: [["db.system.name", "sqlite"]],
       beginTransaction: begin,
       releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
     });
-    return { client, judge };
+    return { client, judge, thread, whole: log?.whole ?? Effect.void };
   });
 
 export const opened = (options: StoreOptions) => Effect.map(connected(options), ({ client }) => client);
@@ -368,8 +416,10 @@ export const readOpened = (options: StoreOptions) =>
     return client;
   });
 
-export const open = (options: StoreOptions) =>
-  Effect.flatMap(connected(options), ({ client, judge }) => Effect.as(Effect.catch(migrated(client, options.migrations, options.atRebuild), proven(judge)), client));
+export const openWithThread = (options: StoreOptions) =>
+  Effect.flatMap(connected(options), ({ client, judge, thread, whole }) => Effect.as(Effect.catch(migrated(client, options.migrations, options.atRebuild), proven(judge)), { sql: client, thread, whole }));
+
+export const open = (options: StoreOptions) => Effect.map(openWithThread(options), ({ sql }) => sql);
 
 export const syncedDirectory = (directory: string) => {
   if (process.platform === "win32") return;

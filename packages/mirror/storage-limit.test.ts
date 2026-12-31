@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir } from "node:fs/promises";
 import path from "node:path";
 import { Effect } from "effect";
 import { Reactivity } from "effect/reactivity";
@@ -11,7 +11,7 @@ import { codedLimitOf, creationLimitOf, diagnosed, exportLimitOf, limitOf } from
 import { open } from "./store.ts";
 import { mirrorAcquire } from "./lifetime.ts";
 import { makeLog, observation, outcome, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
-import { carrier, optionsOf, scratch } from "./test/support.ts";
+import { carrier, optionsOf, removed, scratch } from "./test/support.ts";
 
 const fullVolume = process.env["OWNMCP_TEST_FULL_VOLUME"];
 
@@ -58,7 +58,7 @@ describe("storage limit diagnosis", () => {
       Effect.acquireUseRelease(
         Effect.promise(() => mkdtemp(path.join(fullVolume ?? "", "full-"))),
         (directory) => Effect.promise(async () => expect((await filled(path.join(directory, "full.db"), undefined)).limit).toBe("volume")),
-        (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
+        (directory) => Effect.promise(() => removed(directory)),
       ),
     ));
 
