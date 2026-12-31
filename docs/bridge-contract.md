@@ -128,7 +128,7 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 ## Writes
 
 - `post`, `edit`, `delete` and a write of `operations` have the id of the engine, and they never fail with an error. They answer `Submitted`, `Rejected` or `Unknown`.
-- `Rejected` needs a proof that nothing was sent. A lost or unreadable answer is `Unknown`.
+- `Rejected` needs a proof that nothing was sent. A lost or unreadable answer is `Unknown`. So is an error of the server, such as the status 502, even if its reason says `retry`. The engine refuses a `Rejected` with `PlatformUnavailable`, with `InvalidResponse`, or with `Transport` without `retry: "retry"`.
 - A bridge sends once. It turns off the retries of its library.
 - `DeleteRequest` has the author of the message as far as OwnMCP knows it, because a provider can ask for it. Both fields are null if OwnMCP does not know it.
 - `Submitted` says that the provider took the write. Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient. With `upTo` the state holds for all earlier messages of the thread too.
