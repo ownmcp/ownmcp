@@ -49,7 +49,7 @@ const started = (answer: Answer, run: Effect.Effect<unknown, { readonly _tag: st
 const gaps = (times: readonly number[]) => [...new Set(times.slice(1).map((time, index) => time - (times[index] ?? 0)))];
 
 describe("the start of the stdio shim", () => {
-  test.skipIf(process.platform === "win32")("starts the desktop app beside the engine with --background, outside the folder of its caller, when no endpoint answers", async () => {
+  test.skipIf(process.platform === "win32")("starts the desktop app beside the engine with --background and --by-assistant, outside the folder of its caller, when no endpoint answers", async () => {
     const spawned: { readonly command: string; readonly args: readonly unknown[]; readonly cwd: string | undefined }[] = [];
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.andThen(
@@ -64,7 +64,7 @@ describe("the start of the stdio shim", () => {
       DesktopApp.layer.pipe(Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(spawner))),
     );
     await Effect.runPromise(Effect.exit(Effect.scoped(reach(Effect.succeed(target)))).pipe(Effect.provide(services)));
-    expect(spawned).toEqual([{ command: desktopApp(process.execPath), args: ["--background"], cwd: homedir() }]);
+    expect(spawned).toEqual([{ command: desktopApp(process.execPath), args: ["--background", "--by-assistant"], cwd: homedir() }]);
   });
 
   test("connects to an endpoint that appears 24.9 s after its start, trying every 100 ms after it started the desktop app", async () => {

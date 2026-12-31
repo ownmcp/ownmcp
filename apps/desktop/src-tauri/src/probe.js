@@ -28,8 +28,10 @@
     ["engine_front", () => invoke("engine_front")],
     ["claude_open", () => invoke("claude_open")],
     ["claude_show", () => invoke("claude_show")],
-    ["update_check", () => invoke("update_check")],
-    ["update_apply", () => invoke("update_apply", { attempt: "probe", version: "0.0.0" })],
+    ["updates", () => invoke("updates", { listener: channel() })],
+    ["updates_close", () => invoke("updates_close", { id: 0 })],
+    ["update_install", () => invoke("update_install")],
+    ["update_retry", () => invoke("update_retry")],
     ["plugin:window|start_dragging", () => invoke("plugin:window|start_dragging", { label: "absent" })],
   ];
 

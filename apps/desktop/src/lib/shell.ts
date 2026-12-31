@@ -27,6 +27,25 @@ export const enginePhases = Stream.map(engineStates, (state) => state.phase);
 
 export const restartEngine = (episode: number) => invoke<null>("restart", { episode });
 
+export type Update =
+  | { readonly kind: "none" }
+  | { readonly kind: "downloading" | "installing" | "notInstalled" | "byHand"; readonly version: string }
+  | { readonly kind: "ready"; readonly version: string; readonly unreached: boolean }
+  | { readonly kind: "failed"; readonly version: string; readonly at: "download" | "integrity" | "space" };
+
+export type Updates = { readonly installed: string; readonly overdue: { readonly checkedAt: number | null } | null; readonly update: Update };
+
+export const updates = Stream.callback<Updates>((queue) =>
+  Effect.acquireRelease(
+    Effect.promise(() => invoke<number>("updates", { listener: new Channel<Updates>((state) => Queue.offerUnsafe(queue, state)) })),
+    (id) => Effect.promise(() => invoke("updates_close", { id }).catch(() => undefined)),
+  ),
+);
+
+export const installUpdate = () => invoke<null>("update_install");
+
+export const retryUpdate = () => invoke<null>("update_retry");
+
 export const allowEngineFront = () => invoke<null>("engine_front").catch(() => null);
 
 const answeredYes = (command: "claude_open" | "claude_show") => Effect.orElseSucceed(Effect.tryPromise(() => invoke<boolean>(command)), () => false);
