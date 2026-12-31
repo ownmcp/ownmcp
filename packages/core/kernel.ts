@@ -189,6 +189,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "OutsideSchedule",
   "SettingsUnavailable",
   "OriginDenied",
+  "RequestTooLarge",
   "Redirected",
   "Rejected",
   "CommittedUnreadable",
@@ -448,7 +449,7 @@ const receiptOf = (claim: Claim): Effect.Effect<Dispatched, ToolResultError> => 
   return Effect.fail(claim.outcome === "rejected" || claim.outcome === "not_sent" ? attemptRejected : outcomeUnknown);
 };
 
-const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "ConnectionReplaced" || _tag === "AccountMarked" || _tag === "RecipeWithdrawn" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
+const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "ConnectionReplaced" || _tag === "AccountMarked" || _tag === "RecipeWithdrawn" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "RequestTooLarge" || _tag === "SessionUnavailable";
 
 const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
 

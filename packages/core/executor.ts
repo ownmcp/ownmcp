@@ -39,6 +39,7 @@ export const isSilent = (failure: { readonly _tag: string }) => failure instance
 export class ReplyLost extends Schema.TaggedError<ReplyLost>()("ReplyLost", { operation: Schema.String }) {}
 export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String, derived: Schema.optionalKey(Schema.String) }) {}
 export class OriginDenied extends Schema.TaggedError<OriginDenied>()("OriginDenied", { operation: Schema.String }) {}
+export class RequestTooLarge extends Schema.TaggedError<RequestTooLarge>()("RequestTooLarge", { operation: Schema.String }) {}
 export class Redirected extends Schema.TaggedError<Redirected>()("Redirected", { operation: Schema.String }) {}
 export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String }) {}
 
@@ -64,7 +65,7 @@ export class AccountMarked extends Schema.TaggedError<AccountMarked>()("AccountM
 
 export class RecipeWithdrawn extends Schema.TaggedError<RecipeWithdrawn>()("RecipeWithdrawn", { account: Schema.String }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
+export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | RequestTooLarge | Redirected | UpstreamChanged | ProofFailed;
 
 export class CallRefused extends Schema.TaggedError<CallRefused>()("CallRefused", { operation: Schema.String }) {}
 

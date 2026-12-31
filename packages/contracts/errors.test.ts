@@ -33,6 +33,7 @@ describe("the error catalog", () => {
       RecipeRemoved: "recipe_removed",
       IntegrationUnavailable: "integration_unavailable",
       ResultTooLarge: "result_too_large",
+      RequestTooLarge: "request_too_large",
       DesktopAppNotRunning: "desktop_app_not_running",
       InstallationUnavailable: "installation_unavailable",
       AssistantDisconnected: "assistant_disconnected",
@@ -217,7 +218,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(54 * 54);
+    expect(pairs).toHaveLength(55 * 55);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable" && errorClass !== "AssistantDisconnected")
