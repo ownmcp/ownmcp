@@ -75,6 +75,7 @@ const press = async (page: Page, files: Saved, held: FilesHeld, classes = erased
   await settle(page);
   await set(page, { deletion: { state: "deleting", classes, files: held } });
   await shown.confirm.click();
+  await expect.poll(() => sent(page)).toHaveLength(1);
   return shown;
 };
 
