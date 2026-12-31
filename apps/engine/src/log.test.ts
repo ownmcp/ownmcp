@@ -85,7 +85,7 @@ const opened = async (target: Endpoint, route: "mcp" | "rpc") => {
   };
   const close = async () => {
     await duplex.write(Uint8Array.of(endMarker));
-    while (!(await reader.read()).done);
+    for (let read = await reader.read(); !read.done && !read.value.includes(endMarker); read = await reader.read());
     duplex.destroy();
   };
   return { write: duplex.write, answered, close, destroy: duplex.destroy };
