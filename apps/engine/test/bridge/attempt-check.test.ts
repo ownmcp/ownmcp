@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
 import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
-import { DateTime, Effect, Exit, Layer, Result, Scope, SubscriptionRef } from "effect";
+import { DateTime, Effect, Exit, Layer, Result, Schema, Scope, SubscriptionRef } from "effect";
 import type { Happening } from "../../../../fixtures/chat/happening.ts";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import type { Enrolled } from "../../src/accounts.ts";
 import { BridgeConnections } from "../../src/bridge/host.ts";
-import { type BridgeIntegration, layerBridges } from "../../src/bridge/provider.ts";
+import { type BridgeIntegration, type BridgeWriteTool, layerBridges } from "../../src/bridge/provider.ts";
 import { actionOver, enrolmentOf, fixtureSite, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../platform-engine.ts";
 import { chat, chatWith, postToRoom, room } from "./chat.ts";
 import { chatPort } from "./port.ts";
@@ -25,9 +25,15 @@ afterEach(async () => {
 
 const inRoom: Enrolled = { account, integration: chat, connection: 1, paused: false, bindings: [], folder: undefined };
 
+const editInRoom: BridgeWriteTool = {
+  ...postToRoom,
+  definition: { ...postToRoom.definition, name: "edit_in_room" },
+  write: { operation: "edit", input: (content) => ({ thread: content["room"] ?? null, messageId: "m-1", content: { text: content["text"] ?? null } }) },
+};
+
 const finding = (capabilities = chatBridge.capabilities): BridgeIntegration => {
-  const held = chatWith([postToRoom], { capabilities });
-  return { ...held, costs: { ...held.costs, findPost: { class: "message", route: "read", weight: 1 } } };
+  const held = chatWith([postToRoom, editInRoom], { capabilities });
+  return { ...held, costs: { ...held.costs, edit: { class: "message", route: "send", weight: 1 } } };
 };
 
 const { descriptor } = chatBridge.capabilities;
@@ -39,7 +45,7 @@ const started = async (held = finding(), answering: (connection: Connection, joi
   closers.push(async () => rmSync(root, { recursive: true, force: true }));
   const scope = Effect.runSync(Scope.make());
   closers.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
-  const { service, port } = await Effect.runPromise(Scope.provide(chatPort([account]), scope));
+  const { service, port, fill } = await Effect.runPromise(Scope.provide(chatPort([account]), scope));
   await seedAccounts(root, [account]);
   const source = sourceWith([inRoom]);
   const joined = Effect.map(SubscriptionRef.get(source), ([row]) => row?.connection ?? 0);
@@ -54,11 +60,12 @@ const started = async (held = finding(), answering: (connection: Connection, joi
     const answer = await actionOver(target, name, input);
     return Result.isSuccess(answer) ? answer.success : answer.failure._tag;
   };
-  const write = (intentId: string) => ({ tool: postToRoom.definition.name, account, intentId });
+  const write = (intentId: string, { definition }: BridgeWriteTool = postToRoom) => ({ tool: definition.name, account, intentId });
   return {
+    fill: () => fill(account, { until: Date.now() + 60_000, untilOrigin: "core" }),
     play: (...happenings: ReadonlyArray<Happening>) => Effect.runPromise(Effect.forEach(happenings, (happening) => service.play(happening), { discard: true })),
-    send: (intentId: string) => answered("tool call", { ...write(intentId), input: { room, text } }),
-    check: (intentId: string) => answered("attempt check", write(intentId)),
+    send: (intentId: string, tool?: BridgeWriteTool) => answered("tool call", { ...write(intentId, tool), input: { room, text } }),
+    check: (intentId: string, tool?: BridgeWriteTool) => answered("attempt check", write(intentId, tool)),
     show: (intentId: string) => answered("attempt show", write(intentId)),
     signInAgain: () => Effect.runPromise(SubscriptionRef.set(source, [{ ...inRoom, connection: 2 }])),
     counts: () => ({ looked: service.count("/post"), sent: service.count("/send") }),
@@ -122,6 +129,28 @@ describe("a check of a post to a chat", () => {
     const before = await check("i-1");
     await signInAgain();
     expect({ before, after: await check("i-1"), asked }).toEqual({ before: maybe, after: maybe, asked: [1, 2] });
+  });
+
+  test("stores the found message under the receipt of the write", async () => {
+    const { play, send, check } = await started();
+    await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) });
+    await send("i-1");
+    const { receipt, value } = Schema.decodeUnknownSync(Schema.Struct({ receipt: Schema.String, value: Schema.Struct({ request: Schema.String }) }))(await check("i-1"));
+    expect(value.request).toBe(receipt);
+  });
+
+  test("looks up no edit, because the lookup finds posts", async () => {
+    const { play, send, check, counts } = await started();
+    await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) });
+    expect({ sent: await send("i-1", editInRoom), checked: await check("i-1", editInRoom), looked: counts().looked }).toEqual({ sent: "OutcomeUnknown", checked: maybe, looked: 0 });
+  });
+
+  test("is refused while the queue of the account is full, like every other call", async () => {
+    const { play, send, check, show, counts, fill } = await started();
+    await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) });
+    await send("i-1");
+    fill();
+    expect({ checked: await check("i-1"), shown: await show("i-1"), looked: counts().looked }).toEqual({ checked: "DeviceBusy", shown: maybe, looked: 0 });
   });
 
   test("asks nothing of a bridge that declares no lookup", async () => {
