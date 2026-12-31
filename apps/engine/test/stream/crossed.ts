@@ -132,6 +132,7 @@ export const crossedAt = (file: string) =>
                 [after, text] = [gap.sequence, positions.position({ generation: current, sequence: gap.sequence })];
                 continue;
               }
+              if (current !== generation) return void wrong.push(`${at} was answered from a retired log`);
               const { page }: { readonly page: FeedRead } = answer.success;
               checked(at, page, page, expectedRead(log(), after));
               client.read(page);

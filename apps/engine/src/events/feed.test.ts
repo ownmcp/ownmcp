@@ -622,8 +622,9 @@ describe("a change of the rights", () => {
     await engine.commit([written("m2", "second")]);
     const observed = await forBoth(async (who) => {
       let isDone = false;
+      let heads = 0;
       run.on = (statement) => {
-        if (isDone || !statement.includes("FROM change_occurrence WHERE seq >")) return;
+        if (isDone || !statement.includes("FROM change_log") || (heads += 1) < 2) return;
         isDone = true;
         rows(engine, "a", `UPDATE entity SET body = 'meanwhile ${who}', seq = seq + 1 WHERE id = 'm2'`);
         rows(engine, "a", "UPDATE change_log SET sequence = sequence + 1");

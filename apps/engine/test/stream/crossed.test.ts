@@ -3,12 +3,15 @@ import path from "node:path";
 import { Effect } from "effect";
 import { runMirror } from "../../../../packages/mirror/test/mirror-support.ts";
 import { scratch } from "../harness.ts";
-import { allValues, caseOf, everyCase, valuesIn } from "./cases.ts";
+import { allValues, caseOf, type Dims, everyCase, valuesIn } from "./cases.ts";
 import { crossedAt } from "./crossed.ts";
 
 const stride = 973;
 
-const sample = everyCase().filter((_, index) => index % stride === 0);
+const isAtTheLimit = ({ body, before, filter, trailing, end, between, target, follow, ceiling }: Dims) =>
+  body === "boundary" && before === "none" && filter === "target" && !trailing && end === "open" && !between && target === "row" && follow !== "none" && ceiling === "none";
+
+const sample = everyCase().filter((dims, index) => index % stride === 0 || isAtTheLimit(dims));
 
 test("the sample holds each value of each axis", () => {
   expect({ all: everyCase().length, values: valuesIn(sample) }).toEqual({ all: 22_400, values: Object.fromEntries(Object.entries(allValues).map(([axis, values]) => [axis, expect.arrayContaining([...values])])) });
