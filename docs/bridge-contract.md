@@ -57,6 +57,10 @@ A person can turn off an operation for an assistant. The saved data behind it is
 - The bridge offers one step at a time with `offer`. A new offer replaces the one before it, and that one ends with `replaced`. Each offer gets its own id from the engine, a renewed code too.
 - `Display` has no answer. It ends with `WaitEnded` alone, such as `replaced` by the next offer. The bridge learns from the provider that the person has scanned the code.
 - `Display` has a code to scan or a text to type. The engine draws the code from `qr`. `text` beside it is a second way for a person who cannot scan.
+- `place.destination` is the name of the list of devices alone, such as "Linked devices".
+- `place.steps` has the steps on the phone one by one. A bridge leaves it out if there are none. The first step is inside the app of the service, since OwnMCP shows "Open WhatsApp on your phone" itself.
+- A step has the same words for every phone in `any`, or its own ones in `android` and `iphone`. A step for one phone alone is refused, since OwnMCP does not know the phone.
+- A word is a `name` if it stands on the phone like that, such as "Settings", and a `text` otherwise. OwnMCP shows both as text, never as a link.
 - `expiresAt` is the end that the provider gives. A bridge leaves it out if the provider gives none. `cutoff` is the end that the engine sets.
 - `Input` asks for something new. `Unlock` asks for the secret of a session that is already there. The bridge stores neither a password nor a PIN.
 - `Browser` opens a page and takes the address with the app scheme in `scheme`. That address can come from another attempt or from someone on the network. So `offer` asks for a second argument with this step: a function that reads the address and gives back the key, or `Option.none()` if the address does not belong to this attempt. The bridge puts a random value into the address of the page, and the function looks for it in the answer. `offer` gives back only what the function found. After `Option.none()` or an error in the function, `offer` fails with `Unauthenticated`, and the bridge ends the sign-in.
