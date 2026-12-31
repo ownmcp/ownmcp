@@ -264,6 +264,37 @@ describe("the messages that an alias can join", () => {
   });
 });
 
+describe("a question for the history", () => {
+  test("is open until an answer ends it, and keeps the place that it reached", async () => {
+    const found = await onDesk(({ intake }) =>
+      Effect.gen(function* () {
+        const seen = Effect.map(intake.question("q1"), (held) => held && `${held.thread} ${held.direction} ${held.reached} ${held.more} ${held.isDone}`);
+        const before = yield* seen;
+        yield* intake.asked({ request: "q1", thread: "garden", direction: "older" });
+        const states = [before, yield* seen];
+        for (const answer of [{ reached: "p5", more: "yes", isDone: false }, { reached: null, more: null, isDone: true }, { reached: "p9", more: "no", isDone: false }]) {
+          yield* intake.answered("q1", answer);
+          states.push(yield* seen);
+        }
+        yield* intake.answered("unknown", { reached: "p1", more: "no", isDone: true });
+        return { states, unknown: yield* intake.question("unknown") };
+      }),
+    );
+    expect(found).toEqual({ states: [undefined, "garden older null null false", "garden older p5 yes false", "garden older p5 yes true", "garden older p9 no true"], unknown: undefined });
+  });
+
+  test("the mark of an open intake tells whether it was there", async () => {
+    const found = await onDesk(({ intake }) =>
+      Effect.gen(function* () {
+        const marks = [yield* intake.markOpen, yield* intake.markOpen];
+        yield* intake.unmarkOpen;
+        return [...marks, yield* intake.markOpen].map(({ wasOpen }) => wasOpen);
+      }),
+    );
+    expect(found).toEqual([false, true, false]);
+  });
+});
+
 describe("a large store", () => {
   test("no question of the intake reads a whole table of messages, notes or occurrences, and the reads of today stay as they are", async () => {
     const texts = new Set<string>();
@@ -295,6 +326,9 @@ describe("a large store", () => {
               intake.bounds,
               intake.recorded("stream", ["o1"]),
               intake.keep(notes),
+              intake.asked({ request: "q1", thread: "garden", direction: "older" }),
+              intake.answered("q1", { reached: null, more: null, isDone: true }),
+              intake.question("q1"),
             ]),
           );
           const today = yield* Effect.flatMap(mirror.active, (generation) =>
