@@ -163,13 +163,14 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
       return { held: { ...around, entities: [...entities, ...rows.slice(0, most)], questions: part.questions }, isWhole: rows.length <= most };
     });
 
+  const begun = ({ thread, through }: Emptied): Note => ({ _tag: "BoundBegun", thread, through });
   const applied = ({ thread, through }: Emptied): Note => ({ _tag: "BoundApplied", thread, through });
 
   const finishes = (part: Part, left: Emptied, most: number, at: number) =>
     Effect.gen(function* () {
       const { held, isWhole } = yield* upTo(part, left, most);
       const taken = applyBounds(savedOf({ ...held, markers: [{ kind: "thread", id: left.thread, removedAt: null, isUnsure: false, through: left.through }] }), at);
-      yield* write(part, { ...taken, notes: isWhole ? [...taken.notes, applied(left)] : taken.notes });
+      yield* write(part, { ...taken, notes: [...taken.notes, isWhole ? applied(left) : begun(left)] });
       return { written: taken.changes.length, isLeft: !isWhole };
     });
 
@@ -179,7 +180,7 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
       const occurrences = yield* store.recorded(source, present(change.occurrence));
       const taken = takeChanges(account, savedOf({ ...held, occurrences }), [change], arrival);
       const isBound = taken.notes.some(({ _tag }) => _tag === "MarkerSaved");
-      yield* write(part, { ...taken, notes: isBound && isWhole ? [...taken.notes, applied(bound)] : taken.notes });
+      yield* write(part, { ...taken, notes: isBound ? [...taken.notes, isWhole ? applied(bound) : begun(bound)] : taken.notes });
       return { written: taken.changes.length, isLeft: isBound && !isWhole };
     });
 
@@ -282,6 +283,7 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
           const taken = takeAlias(saved, alias, at);
           yield* write(part, taken);
           left = boundsIn(taken.notes);
+          yield* store.keep(left.map(begun));
           yield* finishesNext(part, partSize - taken.changes.length);
         }),
       );
