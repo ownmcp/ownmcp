@@ -122,6 +122,9 @@ export type MockedShell = {
   activity: Activity;
   route: Routed;
   refusing: unknown;
+  settings: { readonly autostart: boolean; readonly updates: boolean };
+  settingRefusal: Extract<CatalogError, { readonly _tag: "SettingRefused" }> | null;
+  settingChanges: unknown[];
   signInRefusal: Refused | null;
   signInOpens: SignInMove;
   savingSignIn: boolean;
@@ -186,7 +189,6 @@ const episodeOf = (payload: unknown) => {
 };
 
 const answers: Readonly<Record<string, unknown>> = {
-  "settings show": { autostart: true, updates: true },
   "client group": { id: "claude-desktop", label: "Claude Desktop", desktopControl: true },
 };
 
@@ -565,9 +567,20 @@ const turnedRoute = (payload: unknown): unknown => {
 let revisions = 1;
 let attempts = 0;
 
+const changedSettings = (payload: unknown): unknown => {
+  const { settings, settingRefusal } = window.ownmcpShell;
+  window.ownmcpShell.settingChanges.push(payload);
+  if (settingRefusal !== null) return { refused: settingRefusal };
+  return (window.ownmcpShell.settings = Object.assign({}, settings, payload));
+};
+
 const answerOf = (tag: string, payload: unknown): unknown => {
   const access = window.ownmcpShell.access;
   switch (tag) {
+    case "settings show":
+      return window.ownmcpShell.settings;
+    case "settings set":
+      return changedSettings(payload);
     case "client access": {
       const row = rowOf(access, channelOf(payload, "principal"));
       return row === undefined ? { refused: unknownProfile } : { grant: row.grant, revision: row.revision };
@@ -843,6 +856,9 @@ window.ownmcpShell = {
   activity: { writes: [], changes: {}, device: [], journalSince: null, refused: {}, restores: [] },
   route: { shown: { on: false, state: "off", captive: "unchecked" }, unread: null, turned: null },
   refusing: null,
+  settings: { autostart: true, updates: true },
+  settingRefusal: null,
+  settingChanges: [],
   signInRefusal: null,
   signInOpens: { state: "opening" },
   savingSignIn: false,

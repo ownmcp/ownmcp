@@ -113,3 +113,22 @@ test.describe("T15 the stopped-engine row", () => {
     await expect(shell.failure).toBeVisible();
   });
 });
+
+test.describe("the switch for updates", () => {
+  test("is missing on Linux, where a person installs each version", async ({ page }) => {
+    const shell = await settings(page, true);
+    await shell.phase(state("running"));
+    await expect(shell.autostart).toBeEnabled();
+    await expect(page.getByRole("switch")).toHaveCount(1);
+  });
+
+  test.describe("on Windows", () => {
+    test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)" });
+
+    test("is there", async ({ page }) => {
+      const shell = await settings(page, true);
+      await shell.phase(state("running"));
+      await expect(page.getByRole("switch", { name: "Update automatically" })).toBeEnabled();
+    });
+  });
+});

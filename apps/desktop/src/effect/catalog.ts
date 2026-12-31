@@ -98,6 +98,11 @@ export const places = {
     again: 'Use the "Open at login" switch again.',
     look: "The switch may already have changed. Leave Settings and open it again to see its real state.",
   },
+  updateAutomatically: {
+    failed: 'Changing "Update automatically" did not finish.',
+    again: 'Use the "Update automatically" switch again.',
+    look: "The switch may already have changed. Leave Settings and open it again to see its real state.",
+  },
   control: {
     failed: 'Updating "Change OwnMCP settings" did not finish.',
     again: 'Use the "Change OwnMCP settings" switch again.',
@@ -197,7 +202,7 @@ const texts: Texts = {
     look === undefined
       ? "The answer was too big to show, so running it unchanged will fail again. If this tool lets you narrow your request, ask for less instead."
       : `The answer was too big for OwnMCP to show. ${look}`,
-  SettingRefused: () => "Your device refused to make this change. Check login items in your device settings.",
+  SettingRefused: ({ setting }, { again }) => (setting === "updates" ? `Your device did not let OwnMCP save this change. Check that it has free space. ${again}` : "Your device refused to make this change. Check login items in your device settings."),
   SettingsConflict: (_, { again }) => `Your settings changed somewhere else, so check the current state first. ${again}`,
   SettingHistoryUnavailable: () => "There is no earlier value to go back to. You can set the value you want yourself.",
   DesktopAppNotRunning: () => "A part of OwnMCP is not running right now. Quit OwnMCP and open it again.",
