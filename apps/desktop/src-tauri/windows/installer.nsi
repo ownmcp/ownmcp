@@ -404,11 +404,12 @@ Section Install
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Copy main executable
+  ClearErrors
   File "${MAINBINARYSRCPATH}"
 
   ; Copy resources
   {{#each resources_dirs}}
-    CreateDirectory "$INSTDIR\\{{this}}"
+    CreateDirectory "$OUTDIR\\{{this}}"
   {{/each}}
   {{#each resources}}
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
@@ -418,6 +419,10 @@ Section Install
   {{#each binaries}}
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
+
+  !ifmacrodef NSIS_HOOK_FILESWRITTEN
+    !insertmacro NSIS_HOOK_FILESWRITTEN
+  !endif
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
