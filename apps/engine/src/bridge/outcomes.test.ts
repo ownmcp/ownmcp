@@ -116,6 +116,8 @@ const writes: ReadonlyArray<readonly [string, (request: WriteRequestId) => unkno
   ["the refusal of another write", () => ({ _tag: "Rejected", request: "another", reason: new ChatError.Forbidden({}) }), unknown],
   ["the receipt of another write", () => ({ _tag: "Submitted", request: "another" }), unknown],
   ["a refusal without a reason", (request) => ({ _tag: "Rejected", request }), unknown],
+  ["a refusal whose reason only carries the name of one", (request) => ({ _tag: "Rejected", request, reason: { _tag: "Forbidden" } }), unknown],
+  ["a receipt with an empty reference", (request) => ({ _tag: "Submitted", request, reference: "" }), unknown],
   ["nothing", () => undefined, unknown],
 ];
 

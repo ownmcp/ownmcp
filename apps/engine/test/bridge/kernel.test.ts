@@ -191,6 +191,21 @@ test("a write that the service answers with 400 has no known end and is sent onc
   expect({ ...seen, sent }).toEqual({ first: "OutcomeUnknown", state: "maybe_committed", again: "OutcomeUnknown", sent: 1 });
 });
 
+test.each([
+  ["an answer that nobody can read", new ChatError.InvalidResponse({})],
+  ["an unknown reason", new ChatError.Unknown({})],
+  ["an error of the server", new ChatError.PlatformUnavailable({ retry: "retry" })],
+  ["a lost answer", new ChatError.Transport({ retry: "uncertain" })],
+] as const)("a write that a bridge calls refused after %s has no known end and is sent once", async (_, reason) => {
+  let sent = 0;
+  const connection: Partial<Connection> = { post: ({ id }) => Effect.sync((): WriteOutcome => ((sent += 1), { _tag: "Rejected", request: id, reason })) };
+  const seen = await over(connection, [postToRoom], ({ ask, journal }) => Effect.gen(function* () {
+    const first = shown(yield* ask("post_to_room", hello));
+    return { first, state: yield* latest(journal), again: shown(yield* ask("post_to_room", hello)) };
+  }));
+  expect({ ...seen, sent }).toEqual({ first: "OutcomeUnknown", state: "maybe_committed", again: "OutcomeUnknown", sent: 1 });
+});
+
 describe("a slow read before a write", () => {
   const slowly = (optional: { readonly optional?: true }) => {
     const seen: Array<string> = [];
