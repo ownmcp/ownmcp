@@ -24,6 +24,12 @@
           "layerMergeAllWithDependencies": "error",
           "unstableApiUsage": "off"
         },
+        "overrides": [
+          {
+            "include": ["packages/contracts/**/*", "packages/protocol/**/*"],
+            "options": { "diagnosticSeverity": { "unstableApiUsage": "error", "experimentalApiUsage": "error" } }
+          }
+        ],
         "ignoreEffectErrorsInTscExitCode": false,
         "includeSuggestionsInTsc": false
       }

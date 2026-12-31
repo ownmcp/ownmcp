@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CompilerState, Extractor, ExtractorConfig, ExtractorLogLevel, ExtractorMessageCategory } from "@microsoft/api-extractor";
 import ts from "typescript";
 import { fragmentRoot } from "./changelog.ts";
+import { buildPackage, errorsOf, formErrors, sharedSources } from "./package-form.ts";
 
 const stockLicences = [
   { id: "Apache-2.0", sha256: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30" },
@@ -56,6 +57,10 @@ type Violation =
   | { readonly kind: "install-failed"; readonly unit: string; readonly output: string }
   | { readonly kind: "packed-entry"; readonly unit: string; readonly specifier: string }
   | { readonly kind: "packed-private"; readonly unit: string; readonly specifier: string }
+  | { readonly kind: "packed-form"; readonly unit: string; readonly output: string }
+  | { readonly kind: "packed-types"; readonly setting: string; readonly output: string }
+  | { readonly kind: "packed-load"; readonly unit: string; readonly runtime: string; readonly output: string }
+  | { readonly kind: "packed-copies"; readonly name: string; readonly copies: readonly string[] }
   | { readonly kind: "packed-dependent"; readonly unit: string; readonly specifier: string; readonly output: string }
   | { readonly kind: "declaration-failed"; readonly unit: string; readonly specifier: string; readonly output: string }
   | { readonly kind: "declaration-changed"; readonly unit: string; readonly specifier: string; readonly removed: readonly string[]; readonly added: readonly string[] }
@@ -454,38 +459,21 @@ const reportName = (entry: string) => (entry === "." ? "index" : entry.replace(/
 
 const reportSuffix = ".api.md";
 
-const errorsOf = (diagnostics: readonly ts.Diagnostic[], directory: string) =>
-  ts
-    .formatDiagnostics(
-      diagnostics.filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error),
-      { getCanonicalFileName: (file) => file, getCurrentDirectory: () => directory, getNewLine: () => "\n" },
-    )
-    .trim();
-
 const declaresForOthers = (file: ts.SourceFile) =>
   !file.fileName.endsWith(".json") &&
   (!ts.isExternalModule(file) || file.statements.some((statement) => ts.isModuleDeclaration(statement) && (ts.isStringLiteral(statement.name) || statement.name.text === "global")));
 
-const typedPackage = (sources: string, targets: readonly string[], outDir: string, base: ts.CompilerOptions) => {
-  const options: ts.CompilerOptions = {
-    ...base,
-    noEmit: false,
-    declaration: true,
-    emitDeclarationOnly: true,
-    rewriteRelativeImportExtensions: true,
-    outDir,
-    rootDir: sources,
-    plugins: [],
-  };
-  const host = ts.createCompilerHost(options);
-  const parsed = new Map<string, ts.SourceFile | undefined>();
-  const parse = host.getSourceFile;
-  host.getSourceFile = (file, ...rest) => {
-    if (!parsed.has(file)) parsed.set(file, parse(file, ...rest));
-    return parsed.get(file);
-  };
-  const program = ts.createProgram(targets, options, host);
-  const resolutions = ts.createModuleResolutionCache(sources, (file) => file, options);
+const consumerOptions = { target: ts.ScriptTarget.ESNext, strict: true, noEmit: true, skipLibCheck: false, types: [] } satisfies ts.CompilerOptions;
+
+const consumerSettings: Readonly<Record<string, ts.CompilerOptions>> = {
+  nodenext: { ...consumerOptions, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext },
+  bundler: { ...consumerOptions, module: ts.ModuleKind.Preserve, moduleResolution: ts.ModuleResolutionKind.Bundler },
+};
+
+const typedConsumer = (consumer: string, main: string, options: ts.CompilerOptions) => {
+  const host = sharedSources()(options);
+  const program = ts.createProgram([main], options, host);
+  const resolutions = ts.createModuleResolutionCache(consumer, (file) => file, options);
   const links = new Map<string, readonly string[]>();
   const linksOf = (file: string) => {
     const known = links.get(file);
@@ -504,16 +492,13 @@ const typedPackage = (sources: string, targets: readonly string[], outDir: strin
     return reached;
   };
   return {
-    emitted: () => {
-      const { diagnostics } = program.emit();
-      return errorsOf([...ts.getPreEmitDiagnostics(program), ...diagnostics], sources);
-    },
+    errors: () => errorsOf(ts.getPreEmitDiagnostics(program), consumer),
     errorsAlone: (ambientRoot: string) => {
-      const ambient = new Set(ts.createProgram([ambientRoot], options, host).getSourceFiles());
-      const shared = program.getSourceFiles().filter((file) => !ambient.has(file) && declaresForOthers(file));
+      const ambient = new Set(ts.createProgram([ambientRoot], options, host).getSourceFiles().map((file) => file.fileName));
+      const shared = program.getSourceFiles().filter((file) => !ambient.has(file.fileName) && declaresForOthers(file));
       return (target: string) => {
         const reached = reachedFrom(target);
-        return shared.every((file) => reached.has(file.fileName)) ? "" : errorsOf(ts.getPreEmitDiagnostics(ts.createProgram([target], options, host)), sources);
+        return shared.every((file) => reached.has(file.fileName)) ? "" : errorsOf(ts.getPreEmitDiagnostics(ts.createProgram([target], options, host)), consumer);
       };
     },
   };
@@ -567,31 +552,34 @@ const recordedEntries = async (directory: string) => {
   return files.filter((file) => file.endsWith(reportSuffix)).map((file) => file.slice(0, -reportSuffix.length));
 };
 
+const declarationOf = (file: string) => file.replace(/\.js$/u, ".d.ts");
+
+const importsOf = (specifiers: readonly string[]) =>
+  [...specifiers.map((specifier, index) => `import * as entry${index} from ${JSON.stringify(specifier)};`), `export const entries = [${specifiers.map((_, index) => `entry${index}`).join(", ")}];`, ""].join("\n");
+
+const usedViolations = async ({ unit, name, consumer, installed, entries }: Packed, timeoutMs: number): Promise<Violation[]> => {
+  const violations: Violation[] = (await formErrors(installed)).map((output) => ({ kind: "packed-form", unit, output }));
+  const main = path.join(consumer, "main.mjs");
+  await Bun.write(main, importsOf([...entries.keys()].map((entry) => specifierOf(name, entry))));
+  for (const [runtime, command] of Object.entries({ Node: "node", Bun: process.execPath })) {
+    const load = await run(consumer, [command, main], timeoutMs);
+    if (!load.ok) violations.push({ kind: "packed-load", unit, runtime, output: load.output });
+  }
+  return violations;
+};
+
 const declarationViolations = async ({ unit, name, consumer, installed, entries }: Packed, reports: Reports, base: ts.CompilerOptions, typeRoot: string): Promise<Violation[]> => {
   const sources = path.join(consumer, "sdk");
-  const declarations = path.join(consumer, "declarations");
   await cp(installed, sources, { recursive: true, filter: (file) => !path.relative(installed, file).split(path.sep).includes("node_modules") });
-  const inSources = (target: string) => path.join(sources, path.relative(installed, target));
-  const typed = typedPackage(sources, [...entries.values()].map(inSources), declarations, base);
-  const emitted = typed.emitted();
-  const ambientRoot = path.join(consumer, "ambient.ts");
-  await Bun.write(ambientRoot, "export {};\n");
-  const errorsAlone = typed.errorsAlone(ambientRoot);
   const recorded = path.join(reports.directory, name);
   let state: CompilerState | undefined;
   const analysed = (config: ExtractorConfig) => (state ??= CompilerState.create(config));
   const violations: Violation[] = [];
   for (const [entry, target] of entries) {
     const specifier = specifierOf(name, entry);
-    const entryFile = path.join(declarations, path.relative(installed, target).replace(/\.([cm]?)tsx?$/u, ".d.$1ts"));
-    if (emitted !== "" || !existsSync(entryFile)) {
-      violations.push({ kind: "declaration-failed", unit, specifier, output: emitted === "" ? `TypeScript emitted no declaration for ${target}` : emitted });
-      continue;
-    }
-    const alone = errorsAlone(inSources(target));
-    if (alone !== "") violations.push({ kind: "packed-dependent", unit, specifier, output: alone });
+    const entryFile = path.join(sources, path.relative(installed, declarationOf(target)));
     const folder = path.join(consumer, "reports", reportName(entry));
-    const outcome = reportOf(declarations, entryFile, path.join(sources, "package.json"), folder, reportName(entry).replaceAll("/", "-"), { root: typeRoot, names: base.types ?? [] }, analysed);
+    const outcome = reportOf(path.join(sources, "dist"), entryFile, path.join(sources, "package.json"), folder, reportName(entry).replaceAll("/", "-"), { root: typeRoot, names: base.types ?? [] }, analysed);
     if (!("report" in outcome)) {
       violations.push({ kind: "declaration-failed", unit, specifier, output: outcome.failure });
       continue;
@@ -614,7 +602,7 @@ const declarationViolations = async ({ unit, name, consumer, installed, entries 
   return violations;
 };
 
-const compilerOptionsFor = (root: string) => {
+export const compilerOptionsFor = (root: string) => {
   const compilerOptions = new Map<string, ts.CompilerOptions>();
   return (directory: string) => {
     const config = ts.findConfigFile(directory, ts.sys.fileExists);
@@ -628,31 +616,60 @@ const compilerOptionsFor = (root: string) => {
   };
 };
 
-const installPacked = async (root: string, packages: ReadonlyMap<string, string>, registry: string | undefined, timeoutMs: number, visit: (consumed: Consumed) => Promise<Violation[]>) => {
+const lockedVersions = async (root: string): Promise<ReadonlyMap<string, string>> => {
+  const { packages } = parseLock((await readIfPresent(path.join(root, "bun.lock"))) ?? "{}");
+  return new Map([...packages].flatMap(([key, { id }]) => (id.startsWith(`${key}@`) && /^\d/u.test(splitId(id).version) ? [[key, splitId(id).version] as const] : [])));
+};
+
+type Member = { readonly unit: string; readonly name: string; readonly tarball: string };
+
+type Installation = {
+  readonly visit: (consumed: Consumed) => Promise<Violation[]>;
+  readonly together?: (consumer: string, members: readonly Member[]) => Promise<Violation[]>;
+  readonly directoryOf?: (unit: string) => string;
+};
+
+const copiesOf = async (consumer: string, name: string) => {
+  const manifest = `node_modules/${name}/package.json`;
+  const from = await realpath(consumer);
+  const found = (await readdir(consumer, { recursive: true })).filter((file) => file.split(path.sep).join("/").endsWith(manifest));
+  return [...new Set(await Promise.all(found.map((file) => realpath(path.join(consumer, file)))))].map((file) => path.relative(from, file).split(path.sep).join("/")).sort();
+};
+
+const installPacked = async (root: string, packages: ReadonlyMap<string, string>, registry: string | undefined, timeoutMs: number, { visit, together, directoryOf = (unit) => path.join(root, unit) }: Installation) => {
   const work = await mkdtemp(path.join(tmpdir(), "check-boundaries-"));
   try {
     const failures: Violation[] = [];
-    const packed: { readonly unit: string; readonly name: string; readonly tarball: string }[] = [];
+    const packed: Member[] = [];
     for (const [unit, name] of packages) {
-      const pack = await run(path.join(root, unit), [process.execPath, "pm", "pack", "--quiet", "--ignore-scripts", "--destination", work], timeoutMs);
+      const pack = await run(directoryOf(unit), [process.execPath, "pm", "pack", "--quiet", "--ignore-scripts", "--destination", work], timeoutMs);
       if (pack.ok) packed.push({ unit, name, tarball: path.basename(pack.stdout.trim()) });
       else failures.push({ kind: "install-failed", unit, output: pack.output });
     }
     const overrides = Object.fromEntries(packed.map(({ name, tarball }) => [name, `file:../${tarball}`]));
+    const locked = await lockedVersions(root);
     const registryFlag = registry === undefined ? [] : ["--registry", registry];
-    for (const { unit, name, tarball } of packed) {
-      const consumer = path.join(work, path.basename(tarball, ".tgz"));
+    const install = async (folder: string, members: readonly Member[]) => {
+      const consumer = path.join(work, folder);
       await mkdir(consumer);
-      await Bun.write(
-        path.join(consumer, "package.json"),
-        JSON.stringify({ name: "consumer", private: true, dependencies: { [name]: `file:../${tarball}` }, overrides }),
-      );
-      const install = await run(consumer, [process.execPath, "install", "--ignore-scripts", ...registryFlag], timeoutMs);
-      if (!install.ok) {
-        failures.push({ kind: "install-failed", unit, output: install.output });
-        continue;
-      }
-      failures.push(...(await visit(await consumerViolations(unit, name, consumer))));
+      const manifests = await Promise.all(members.map(({ unit }) => Bun.file(path.join(directoryOf(unit), "package.json")).text()));
+      const needed = manifests.flatMap((text) => parseManifest(text).dependencies).flatMap((name) => {
+        const version = locked.get(name);
+        return version === undefined ? [] : [[name, version] as const];
+      });
+      const dependencies = { ...Object.fromEntries(needed), ...Object.fromEntries(members.map(({ name }) => [name, overrides[name]])) };
+      await Bun.write(path.join(consumer, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module", dependencies, overrides }));
+      const installed = await run(consumer, [process.execPath, "install", "--ignore-scripts", ...registryFlag], timeoutMs);
+      if (!installed.ok) failures.push(...members.map(({ unit }): Violation => ({ kind: "install-failed", unit, output: installed.output })));
+      return installed.ok ? consumer : undefined;
+    };
+    for (const member of packed) {
+      const consumer = await install(path.basename(member.tarball, ".tgz"), [member]);
+      if (consumer !== undefined) failures.push(...(await visit(await consumerViolations(member.unit, member.name, consumer))));
+    }
+    if (together !== undefined && failures.length === 0) {
+      const consumer = await install("together", packed);
+      if (consumer !== undefined) failures.push(...(await together(consumer, packed)));
     }
     return failures;
   } finally {
@@ -771,14 +788,12 @@ export const checkBoundaries = async (repository: string, options: Options = {})
       return isPackageUnit(unit) && authorFacing.has(unit) && name !== undefined && !crossing.has(unit) ? [[unit, name] as const] : [];
     }),
   );
-  violations.push(...(await installPacked(root, installable, options.registry, timeoutMs, async ({ violations: consumed }) => consumed)));
+  violations.push(...(await installPacked(root, installable, options.registry, timeoutMs, { visit: async ({ violations: consumed }) => consumed })));
 
   return violations;
 };
 
-export const checkDeclarations = async (repository: string, options: Options & { readonly reports: Reports }): Promise<Violation[]> => {
-  const timeoutMs = options.timeoutMs ?? 120_000;
-  const root = realpathSync(repository);
+export const authoredPackages = async (root: string, timeoutMs = 120_000): Promise<ReadonlyMap<string, string>> => {
   const authored = new Map<string, string>();
   for (const unit of new Set((await listFiles(root, timeoutMs)).flatMap((file) => unitOf(path.posix.dirname(file)) ?? []))) {
     if (!isPackageUnit(unit) || !authorFacing.has(unit)) continue;
@@ -786,11 +801,61 @@ export const checkDeclarations = async (repository: string, options: Options & {
     const name = text === undefined ? undefined : parseManifest(text).name;
     if (name !== undefined) authored.set(unit, name);
   }
+  return authored;
+};
+
+const togetherViolations = async (consumer: string, members: readonly Member[]): Promise<Violation[]> => {
+  const packages = await Promise.all(members.map(async ({ unit, name }) => ({ unit, name, fields: entriesOf(await Bun.file(path.join(consumer, "node_modules", name, "package.json")).json()) })));
+  const entries = packages.flatMap(({ unit, name, fields }) => exportKeys(fields.get("exports")).map((entry) => ({ unit, specifier: specifierOf(name, entry) })));
+  const shared = new Set(packages.flatMap(({ name, fields }) => [name, ...["dependencies", "peerDependencies"].flatMap((field) => [...entriesOf(fields.get(field)).keys()])]));
+  const counted = await Promise.all([...shared].map(async (name) => ({ name, copies: await copiesOf(consumer, name) })));
+  const violations = counted.flatMap(({ name, copies }): Violation[] => (copies.length === 1 ? [] : [{ kind: "packed-copies", name, copies }]));
+  const [main, ambientRoot] = [path.join(consumer, "main.ts"), path.join(consumer, "ambient.ts")];
+  await Promise.all([Bun.write(main, importsOf(entries.map(({ specifier }) => specifier))), Bun.write(ambientRoot, "export {};\n")]);
+  for (const [setting, options] of Object.entries(consumerSettings)) {
+    const typed = typedConsumer(consumer, main, options);
+    const output = typed.errors();
+    if (output !== "") violations.push({ kind: "packed-types", setting, output });
+    if (output !== "" || setting !== "bundler") continue;
+    const errorsAlone = typed.errorsAlone(ambientRoot);
+    for (const { unit, specifier } of entries) {
+      const target = resolvedFile(specifier, main);
+      const alone = target === undefined ? "" : errorsAlone(declarationOf(target));
+      if (alone !== "") violations.push({ kind: "packed-dependent", unit, specifier, output: alone });
+    }
+  }
+  return violations;
+};
+
+export const checkDeclarations = async (repository: string, options: Options & { readonly reports: Reports }): Promise<Violation[]> => {
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  const root = realpathSync(repository);
+  const authored = await authoredPackages(root, timeoutMs);
   const optionsFor = compilerOptionsFor(root);
   const typeRoot = path.join(root, "node_modules");
-  const violations = await installPacked(root, authored, options.registry, timeoutMs, async ({ violations, packed }) =>
-    violations.length > 0 ? violations : declarationViolations(packed, options.reports, optionsFor(path.join(root, packed.unit)), typeRoot),
-  );
+  const violations: Violation[] = [];
+  const hostOf = sharedSources();
+  const work = await mkdtemp(path.join(tmpdir(), "check-declarations-"));
+  try {
+    const stageOf = (unit: string) => path.join(work, path.basename(unit));
+    for (const [unit, name] of authored) {
+      const output = await buildPackage(path.join(root, unit), stageOf(unit), optionsFor(path.join(root, unit)), hostOf);
+      if (output !== "") violations.push({ kind: "declaration-failed", unit, specifier: name, output });
+    }
+    if (violations.length > 0) return violations;
+    violations.push(
+      ...(await installPacked(root, authored, options.registry, timeoutMs, {
+        directoryOf: stageOf,
+        visit: async ({ violations: consumed, packed }) =>
+          consumed.length > 0
+            ? consumed
+            : [...(await usedViolations(packed, timeoutMs)), ...(await declarationViolations(packed, options.reports, optionsFor(path.join(root, packed.unit)), typeRoot))],
+        together: togetherViolations,
+      })),
+    );
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
   const owned = [...authored.values()].map((name) => `${name}/`);
   for (const entry of await recordedEntries(options.reports.directory)) {
     if (owned.some((prefix) => entry.startsWith(prefix))) continue;
@@ -1086,6 +1151,14 @@ export const describeViolation = (violation: Violation): string => {
       return `${violation.unit}: the packed package fails to install in an empty project\n${violation.output}`;
     case "packed-entry":
       return `${violation.unit}: an empty project that installs the packed package cannot import ${violation.specifier}, an entry of its exports`;
+    case "packed-form":
+      return `${violation.unit}: ${violation.output}`;
+    case "packed-types":
+      return `tsc fails in an empty project that installs the packed packages, with module resolution ${violation.setting}\n${violation.output}`;
+    case "packed-load":
+      return `${violation.unit}: ${violation.runtime} cannot load every entry of the packed package\n${violation.output}`;
+    case "packed-copies":
+      return `a project with all packages holds ${violation.copies.length} copies of ${violation.name} in place of one: ${violation.copies.join(", ")}`;
     case "packed-dependent":
       return `${violation.unit}: ${violation.specifier} needs types that only another entry of the package brings\n${violation.output}`;
     case "packed-private":

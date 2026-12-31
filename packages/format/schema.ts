@@ -16,5 +16,3 @@ const rendered = (codec: Schema.Top) => `${JSON.stringify(emitted(codec), null, 
 
 export const renderRecipeSchema = () => rendered(RecipeDocument);
 export const renderCasesSchema = () => rendered(ReplayCases);
-
-if (import.meta.main) await Promise.all([Bun.write(recipeSchemaFile, renderRecipeSchema()), Bun.write(casesSchemaFile, renderCasesSchema())]);

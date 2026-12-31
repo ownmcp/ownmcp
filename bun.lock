@@ -99,8 +99,11 @@
     "packages/bridge-sdk": {
       "name": "@ownmcp.dev/bridge-sdk",
       "version": "0.0.0",
-      "dependencies": {
+      "devDependencies": {
         "effect": "4.2.0",
+      },
+      "peerDependencies": {
+        "effect": "~4.2.0",
       },
     },
     "packages/browser": {
@@ -119,8 +122,11 @@
     "packages/contracts": {
       "name": "@ownmcp.dev/contracts",
       "version": "0.0.0",
-      "dependencies": {
+      "devDependencies": {
         "effect": "4.2.0",
+      },
+      "peerDependencies": {
+        "effect": "^4.2.0",
       },
     },
     "packages/core": {
@@ -139,10 +145,13 @@
       "version": "0.0.0",
       "dependencies": {
         "@ownmcp.dev/contracts": "workspace:*",
-        "effect": "4.2.0",
       },
       "devDependencies": {
         "@hyperjump/json-schema": "1.18.1",
+        "effect": "4.2.0",
+      },
+      "peerDependencies": {
+        "effect": "~4.2.0",
       },
     },
     "packages/front": {
@@ -177,7 +186,12 @@
       "version": "0.0.0",
       "dependencies": {
         "@ownmcp.dev/contracts": "workspace:*",
+      },
+      "devDependencies": {
         "effect": "4.2.0",
+      },
+      "peerDependencies": {
+        "effect": "^4.2.0",
       },
     },
     "packages/sqlcipher": {

@@ -12,7 +12,7 @@ const validateRecipe = ajv.compile(JSON.parse(read(recipeSchemaFile)));
 const validateCases = ajv.compile(JSON.parse(read(casesSchemaFile)));
 
 describe("the emitted JSON Schema documents", () => {
-  test("recipe.schema.json and cases.schema.json equal the output of bun packages/format/schema.ts", () => {
+  test("recipe.schema.json and cases.schema.json equal the output of bun run generate:recipe-schemas", () => {
     expect({ recipe: read(recipeSchemaFile), cases: read(casesSchemaFile) }).toEqual({ recipe: renderRecipeSchema(), cases: renderCasesSchema() });
   });
 

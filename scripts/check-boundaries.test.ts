@@ -81,6 +81,33 @@ const installedEffect: Files = {
 
 afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
 
+const lockOf = (id: string) => JSON.stringify({ lockfileVersion: 1, workspaces: {}, packages: { [id.slice(0, id.lastIndexOf("@"))]: [id, "", {}, "sha512-"] } });
+
+const registryOf = async (name: string, versions: Readonly<Record<string, "served" | "missing">>) => {
+  const folder = await mkdtemp(path.join(temporary, "check-boundaries-registry-"));
+  roots.push(folder);
+  const tarballs = new Map<string, Uint8Array<ArrayBuffer>>();
+  for (const [version, state] of Object.entries(versions)) {
+    if (state === "missing") continue;
+    const file = path.join(folder, `${version}.tgz`);
+    await Bun.write(path.join(folder, "package.json"), JSON.stringify({ name, version }));
+    const packed = Bun.spawnSync([process.execPath, "pm", "pack", "--quiet", "--filename", file], { cwd: folder, timeout: processLimitMs });
+    if (packed.exitCode !== 0) throw new Error(`${name}@${version} did not pack: ${packed.stderr.toString()}`);
+    tarballs.set(`/${version}.tgz`, await Bun.file(file).bytes());
+  }
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: ({ url }) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith(".tgz")) return new Response(tarballs.get(pathname) ?? null, { status: tarballs.has(pathname) ? 200 : 404 });
+      const offered = Object.keys(versions).map((version) => [version, { name, version, dist: { tarball: new URL(`/${version}.tgz`, url).href } }]);
+      return Response.json({ name, "dist-tags": { latest: Object.keys(versions).at(-1) }, versions: Object.fromEntries(offered) });
+    },
+  });
+  return { url: server.url.href, [Symbol.asyncDispose]: () => server.stop(true) };
+};
+
 const reading = lines("export function read(): string {", '  return "";', "}", "export function write(input: string): void {", "  void input;", "}");
 
 const twoEntries: Files = {
@@ -88,11 +115,11 @@ const twoEntries: Files = {
   "packages/format/read.ts": reading,
 };
 
-const declared = async (changes: Files) => {
-  const root = await repository(changes);
+const declared = async (changes: Files, { registry = closedRegistry, installed }: { readonly registry?: string; readonly installed?: Files } = {}) => {
+  const root = await repository(changes, installed);
   const directory = await mkdtemp(path.join(temporary, "check-boundaries-reports-"));
   roots.push(directory);
-  const run = (write: boolean) => checkDeclarations(root, { registry: closedRegistry, timeoutMs: processLimitMs, reports: { directory, write } });
+  const run = (write: boolean) => checkDeclarations(root, { registry, timeoutMs: processLimitMs, reports: { directory, write } });
   const recorded = async () => (await readdir(path.join(directory, "@fixture", "format"))).sort();
   const edit = (file: string, content: string) => Bun.write(path.join(root, file), content);
   const baseline = (entry: string) => path.join(directory, "@fixture", "format", `${entry}.api.md`);
@@ -728,7 +755,7 @@ describe("checkBoundaries", () => {
       brought: "a global type",
       files: {
         clock: lines("declare global {", "  interface Clock {", "    readonly hour: number;", "  }", "}", "export const clock: Clock = { hour: 1 };"),
-        dial: lines('import { clock } from "./clock.ts";', "export const dial: Clock = clock;"),
+        dial: lines('export { clock } from "./clock.ts";', "export const hourOn = (dial: Clock): number => dial.hour;"),
         hand: lines("export const hourOf = (clock: Clock): number => clock.hour;"),
       },
       dependent: "hand",
@@ -739,16 +766,62 @@ describe("checkBoundaries", () => {
       files: {
         face: lines("export interface Face {", "  readonly size: number;", "}"),
         paint: lines('import type {} from "./face.ts";', 'declare module "./face.ts" {', "  interface Face {", "    readonly colour: string;", "  }", "}", "export const paint = 1;"),
-        colour: lines('import type { Face } from "./face.ts";', "export const colourOf = (face: Face): string => face.colour;"),
+        colour: lines('import type { Face } from "./face.ts";', "export const colourOf = (face: Face): Face[\"colour\"] => face.colour;"),
       },
       dependent: "colour",
       output: "Property 'colour' does not exist",
+    },
+    {
+      brought: "a global type, which its import in the source brings and its declaration leaves out,",
+      files: {
+        clock: lines("declare global {", "  interface Clock {", "    readonly hour: number;", "  }", "}", "export const clock: Clock = { hour: 1 };"),
+        dial: lines('import { clock } from "./clock.ts";', "export const dial: Clock = clock;"),
+      },
+      dependent: "dial",
+      output: "Cannot find name 'Clock'",
     },
   ])("fails a packed entry that needs $brought of another entry", async ({ files, dependent, output }) => {
     const exports = Object.fromEntries(Object.keys(files).map((entry) => [`./${entry}`, `./${entry}.ts`]));
     const sources = Object.fromEntries(Object.entries(files).map(([entry, source]) => [`packages/format/${entry}.ts`, source]));
     const { run } = await declared({ "packages/format/package.json": manifest("@fixture/format", { exports }), ...sources });
     expect(await run(true)).toEqual([{ kind: "packed-dependent", unit: "packages/format", specifier: `@fixture/format/${dependent}`, output: expect.stringContaining(output) }]);
+  });
+
+  test("fails a packed package that Bun can load and Node cannot", async () => {
+    const bunOnly = await declared({ "packages/format/index.ts": lines('if (!("bun" in process.versions)) throw new Error("Node loads this");', "export const version = 1;"), "packages/format/process.d.ts": lines("declare const process: { readonly versions: object };"), "tsconfig.json": JSON.stringify({ files: ["packages/format/process.d.ts"], compilerOptions: { module: "preserve", allowImportingTsExtensions: true, noEmit: true, types: ["../packages/format/process"], typeRoots: ["packages"] } }) });
+    expect(await bunOnly.run(true)).toEqual([{ kind: "packed-load", unit: "packages/format", runtime: "Node", output: expect.stringContaining("Node loads this") }]);
+  });
+
+  test("fails a packed package that ships a fixture and names each file", async () => {
+    const { run } = await declared({ "packages/format/package.json": manifest("@fixture/format", { exports: "./fixtures/one.ts" }), "packages/format/fixtures/one.ts": lines("export const one = 1;") });
+    const files = ["dist/fixtures/one.d.ts", "dist/fixtures/one.d.ts.map", "dist/fixtures/one.js", "dist/fixtures/one.js.map", "src/fixtures/one.ts"];
+    expect((await run(true)).map(describeViolation).sort()).toEqual(files.map((file) => `packages/format: ${file} is no kind of file that a package ships`));
+  });
+
+  test("installs the locked version of a dependency although its range allows a newer one", async () => {
+    await using registry = await registryOf("@fixture/library", { "1.0.0": "served", "1.1.0": "missing" });
+    for (const field of ["dependencies", "peerDependencies"]) {
+      const { run } = await declared(
+        {},
+        { registry: registry.url, installed: { "packages/format/package.json": manifest("@fixture/format", { [field]: { "@fixture/library": "^1.0.0" } }), "bun.lock": lockOf("@fixture/library@1.0.0") } },
+      );
+      expect(await run(true)).toEqual([]);
+    }
+  });
+
+  test("fails packages that bring two copies of a dependency and names both", async () => {
+    await using registry = await registryOf("@fixture/shared", { "1.0.0": "served", "1.1.0": "served" });
+    const needing = (name: string, version: string) => manifest(name, { dependencies: { "@fixture/shared": version } });
+    const { run } = await declared(
+      { "LICENSE.md": listing([...baseDirectories, "packages/contracts"]), "packages/contracts/LICENSE": apache, "packages/contracts/package.json": manifest("@fixture/contracts"), "packages/contracts/index.ts": "export const contract = 1;\n" },
+      {
+        registry: registry.url,
+        installed: { "packages/format/package.json": needing("@fixture/format", "1.0.0"), "packages/contracts/package.json": needing("@fixture/contracts", "1.1.0"), "bun.lock": lockOf("@fixture/shared@1.0.0") },
+      },
+    );
+    expect(await run(true)).toEqual([
+      { kind: "packed-copies", name: "@fixture/shared", copies: ["node_modules/@fixture/contracts/node_modules/@fixture/shared/package.json", "node_modules/@fixture/shared/package.json"] },
+    ]);
   });
 
   test("executes no code of a packed package", async () => {

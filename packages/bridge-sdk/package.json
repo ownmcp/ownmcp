@@ -4,6 +4,9 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "test": "bun test --timeout 60000"
   },
@@ -20,7 +23,10 @@
     "./session-store": "./session-store.ts",
     "./state-format": "./state-format.ts"
   },
-  "dependencies": {
+  "peerDependencies": {
+    "effect": "~4.2.0"
+  },
+  "devDependencies": {
     "effect": "4.2.0"
   }
 }
