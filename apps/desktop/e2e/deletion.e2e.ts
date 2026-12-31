@@ -770,6 +770,20 @@ test.describe("a deletion that fails after the removal", () => {
     await expect(gone).toBeVisible();
   });
 
+  test("gives way to a list that OwnMCP asks for in the same millisecond", async ({ page }) => {
+    const { confirm, use, badge } = await ask(page, "disconnected");
+    await holds(page, "locked");
+    await page.evaluate(() => {
+      const still = performance.now();
+      performance.now = () => still;
+    });
+    await confirm.click();
+    await expect(use).toContainText("Your keyring is locked");
+    await enroll(page, [alex("active"), sam("paused")]);
+    await reread(page);
+    await expect(badge).toHaveText("Connected");
+  });
+
   test("is forgotten once the person leaves the page", async ({ page }) => {
     const { confirm, use, badge } = await ask(page, "disconnected");
     await set(page, { deletion: { refused: { _tag: "OutcomeUnknown" } } });
