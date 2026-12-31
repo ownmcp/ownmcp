@@ -352,6 +352,34 @@ describe("the sign-in page", () => {
   });
 });
 
+describe("a file that a page offers", () => {
+  const file = { page: "invented", headers: { "content-type": "application/octet-stream", "content-disposition": "attachment" } };
+  const goesTo = (address: (school: School) => string) => (school: School) => `location.href = ${JSON.stringify(address(school))}; true`;
+
+  test.concurrent.each([
+    ["from another host", goesTo(({ provider }) => `${provider}/invented.bin`)],
+    ["from the sign-in pages of the school", goesTo(({ site }) => `${site}/login/invented.bin`)],
+    ["that it makes itself", () => `{ const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob(["invented"])); link.download = "invented.bin"; link.click(); } true`],
+  ] satisfies ReadonlyArray<readonly [string, (school: School) => string]>)("%s is never saved, and the sign-in after it connects", async (_, offers) => {
+    const offered = async (instrument?: Case["instrument"]) => {
+      const downloads = mkdtempSync(path.join(directory, "downloads-"));
+      let saved = 0;
+      const act = async (person: Person, school: School) => {
+        await (await person.page("sign in")).evaluate(offers(school));
+        for (const deadline = Date.now() + watchedMs; saved === 0 && Date.now() < deadline; await Bun.sleep(100)) saved = readdirSync(downloads).length;
+        const page = await person.page("sign in");
+        school.signedIn = true;
+        await page.evaluate(`location.href = ${JSON.stringify(school.launch)}; true`);
+      };
+      const pages = { "/login/invented.bin": () => file };
+      return { outcome: await outcomeOf({ plan: { ...waits, pages }, elsewhere: () => file, downloads, act, ...(instrument === undefined ? {} : { instrument }) }), saved: saved > 0 };
+    };
+    const allowing: Case["instrument"] = (chrome) => ({ ...chrome, call: (method, ...rest) => (method === "Browser.setDownloadBehavior" ? Effect.succeed({}) : chrome.call(method, ...rest)) });
+    const [control, own] = await Promise.all([offered(allowing), offered()]);
+    expect({ control, own }).toEqual({ control: { outcome: connected, saved: true }, own: { outcome: connected, saved: false } });
+  });
+});
+
 describe("an answer of the school that nobody can judge", () => {
   const changed = (one: Paused, kind: "throws" | "unreadable") =>
     kind === "unreadable"
@@ -433,7 +461,7 @@ describe("what a sign-in leaves behind", () => {
     const { outcome, left, leaked, seen, calls } = await attempt({ plan: { ...waits, factor: "auth.php", pages }, act, secrets: () => [password, code, cookie] }, program);
     const bodies = seen.map(({ body }) => body).join();
     expect({ outcome, left, leaked, sent: [password, code].filter((secret) => bodies.includes(secret)) }).toEqual({ ...connected, sent: [password, code] });
-    expect(calls).toEqual(["Fetch.continueResponse", "Fetch.enable", "Fetch.fulfillRequest", "Target.createTarget", "Target.getTargets"]);
+    expect(calls).toEqual(["Browser.setDownloadBehavior", "Fetch.continueResponse", "Fetch.enable", "Fetch.fulfillRequest", "Target.createTarget", "Target.getTargets"]);
   });
 
   test.concurrent("a ticket in a redirect goes on, and no event, log or error has it", async () => {
