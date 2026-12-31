@@ -460,6 +460,11 @@ describe("two readings of a page", () => {
     expect(verdicts).toEqual({ "nothing()": "are equal", "ticks()": "are equal", "slides(230)": "are equal", "shows()": "differ", "replaces()": "differ", "swaps()": "differ", "shifts()": "differ", "hides()": "differ", "arrives()": "differ", "scrolls()": "differ" });
   });
 
+  test.each(["closedDetails", "skippedText"])("are equal on the page %s, whose closed part stays as it was", async (name) => {
+    const areas = await onChrome(({ read, show }) => Effect.andThen(show(name), Effect.map(Effect.all([read, read]), ([before, after]) => areasOver(before, after))));
+    expect(areas).toEqual([]);
+  });
+
   test("end without a picture when a highlight with a shadow begins between them", async () => {
     const reasons = await onChrome(({ page, read, show }) =>
       Effect.gen(function* () {
