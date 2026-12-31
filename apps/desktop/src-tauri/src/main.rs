@@ -19,6 +19,8 @@ mod drill;
 #[cfg(windows)]
 mod explorer;
 mod folder;
+#[cfg(windows)]
+mod instance;
 mod links;
 mod need;
 #[cfg(target_os = "linux")]
@@ -1393,6 +1395,11 @@ fn main() {
     #[cfg(windows)]
     if !started_again && explorer::starts_the_app() {
         return;
+    }
+    #[cfg(windows)]
+    if !instance::runs_or_has_ended() {
+        eprintln!("ForwardFailed: the app before has no window and did not end.");
+        unanswered(background())
     }
     #[cfg(target_os = "linux")]
     keep_webkit_from_realtimekit();
