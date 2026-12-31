@@ -48,6 +48,22 @@ describe("the attempt contract", () => {
     }).toEqual({ distinct: 5, roundTrip: states, scopeAsProfile: false });
   });
 
+  test("names the browser of a sent attempt from a closed list, and takes no name on one that was never sent", () => {
+    const principal = { entry: "stdio", profile: "default" };
+    const settledAt = "2026-12-10T09:00:00.000Z";
+    const accepted = (state: object) =>
+      ["companion", "desktop", "other"].filter((executor) => Result.isSuccess(Schema.decodeUnknownResult(Schema.toCodecJson(AttemptState))({ ...state, executor }, { onExcessProperty: "error" })));
+    const both = ["companion", "desktop"];
+    expect({
+      pending: accepted({ state: "pending", principal }),
+      maybeCommitted: accepted({ state: "maybe_committed", retry: "check_first", principal, settledAt }),
+      committed: accepted({ state: "committed", receipt: "r-1", value: null, continuation: null, principal, settledAt }),
+      rejected: accepted({ state: "rejected", retry: "never", principal, settledAt }),
+      notSent: accepted({ state: "not_sent", retry: "as_is", principal, settledAt }),
+      absent: accepted({ state: "absent" }),
+    }).toEqual({ pending: both, maybeCommitted: both, committed: both, rejected: both, notSent: [], absent: [] });
+  });
+
   test("states every recorded attempt with its writer and refuses one without a writer", () => {
     const principal = { entry: "stdio", profile: "default" };
     const settledAt = "2026-12-10T09:00:00.000Z";

@@ -8,7 +8,7 @@ import { processTable } from "@ownmcp.dev/browser/processes";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp.dev/browser/profile";
 import { type Generation, generation, type Options, type Place, type StopSteps, stopSteps } from "@ownmcp.dev/browser/supervisor";
 import { markOf } from "@ownmcp.dev/core/account";
-import { AccountPaused, type Executor, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { AccountPaused, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { said } from "@ownmcp.dev/core/log";
 import { compileRecipe } from "@ownmcp.dev/core/recipe";
 import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
@@ -31,7 +31,7 @@ export type SignIn = (tab: Tab) => Effect.Effect<void, SessionUnavailable>;
 
 export type Instrument = (account: string, chrome: Generation) => Effect.Effect<Generation, never, Scope.Scope>;
 
-type Chrome = { readonly generation: Generation; readonly executors: ReadonlyMap<string, Executor>; readonly reports: (pause: SignInPause) => Effect.Effect<ReadonlyMap<string, SignInReport>, SessionUnavailable>; readonly complete: boolean; readonly calls: RunningCalls; readonly idle: Effect.Effect<void>; readonly prepared: Effect.Effect<void>; readonly end: Effect.Effect<void> };
+type Chrome = { readonly generation: Generation; readonly executors: ReadonlyMap<string, AppChromeExecutor>; readonly reports: (pause: SignInPause) => Effect.Effect<ReadonlyMap<string, SignInReport>, SessionUnavailable>; readonly complete: boolean; readonly calls: RunningCalls; readonly idle: Effect.Effect<void>; readonly prepared: Effect.Effect<void>; readonly end: Effect.Effect<void> };
 
 const Created = Schema.Struct({ targetId: Schema.String });
 const Attached = Schema.Struct({ sessionId: Schema.String });
@@ -403,9 +403,10 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           return { anonymous, bindings, document: recipe.value.document, layout: accountLayout(data, known.folder) };
         });
 
-      const watched = (executor: AppChromeExecutor, end: Effect.Effect<void>, running: Semaphore.Semaphore, preparing: Semaphore.Semaphore, beside: Scope.Scope, { called, written }: ChromeWatch, sessionId: string): Executor => {
+      const watched = (executor: AppChromeExecutor, end: Effect.Effect<void>, running: Semaphore.Semaphore, preparing: Semaphore.Semaphore, beside: Scope.Scope, { called, written }: ChromeWatch, sessionId: string): AppChromeExecutor => {
         const ending = <A>(effect: Effect.Effect<A, ExecutorFailure>) => Effect.tapError(effect, (failure) => (failure._tag === "SessionChanged" ? Effect.asVoid(Effect.forkIn(end, beside)) : Effect.void));
         return {
+          ...executor,
           prepare: (request) => preparing.withPermit(called(sessionId, ending(executor.prepare(request)))),
           read: (request) => running.withPermit(called(sessionId, ending(executor.read(request)))),
           write: (request) => running.withPermit(called(sessionId, written(sessionId, request, ending(executor.write(request))))),
@@ -479,7 +480,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               );
             const end = endBy(retired);
             const current = Effect.sync(() => Option.fromUndefinedOr(readable(account)));
-            const executors = new Map<string, Executor>();
+            const executors = new Map<string, AppChromeExecutor>();
             const identities = new Map<string, (pause: SignInPause) => Effect.Effect<SignInReport, SessionUnavailable>>();
             const own = yield* ownPages;
             const tabs = new Set<string>();

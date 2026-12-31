@@ -36,7 +36,7 @@ import {
 } from "./executor.ts";
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
-import { type ActionMark, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type CoolingDown, type HistoryResult, type Journal, type Keys, type LimitsGone, type NamedAction, NotDispatchable, type Occurrence, type Position, type RoleReservation, type Settlement, type SpentClasses, type Unit } from "./journal.ts";
+import { type ActionMark, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type CoolingDown, type HistoryResult, type Journal, type Keys, type LimitsGone, type Marker, type NamedAction, NotDispatchable, type Position, type RoleReservation, type Settlement, type SpentClasses, type Unit } from "./journal.ts";
 import { admitTask, type Balances } from "./limits.ts";
 import { type Answer, type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule, scopeFenceOf } from "./mirror-answers.ts";
 import { MirrorPages, type Paged, type PageFill, type PageRule } from "./mirror-pages.ts";
@@ -310,7 +310,7 @@ type Sending = {
   value?: Exit.Exit<Json, SendFailure>;
 };
 
-type Gate = { readonly running: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, SessionExecutor>>; readonly inside: GatedExecutor; readonly sending: Sending };
+type Gate = { readonly running: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, SessionExecutor>>; readonly inside: GatedExecutor; readonly sending: Sending; readonly name: HostedExecutor["name"] };
 
 const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { account, over, heard, cooledDown }: Hold): Gate => {
   const sending: Sending = { phase: "waiting", notAfter: 0, left: undefined, refused: false, expired: false };
@@ -393,7 +393,7 @@ const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileO
   };
   const outside = executorOf(false);
   const ended = Effect.sync(() => void (sending.phase = "ended"));
-  return { running: (work) => Effect.ensuring(Effect.provideService(work, SessionExecutor, outside), ended), inside: executorOf(true), sending };
+  return { running: (work) => Effect.ensuring(Effect.provideService(work, SessionExecutor, outside), ended), inside: executorOf(true), sending, name: inner.name };
 };
 
 const failureOf = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isFailure(exit) && (Cause.hasDies(exit.cause) || Cause.hasInterrupts(exit.cause)) ? Option.none<E>() : Exit.findErrorOption(exit));
@@ -576,7 +576,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
 
     const cutOff = (claim: string) => Effect.ignore(Effect.catchTag(journal.settle(claim, { outcome: "maybe_committed" }, "outcomeUnknown"), "NotSettleable", () => journal.release(claim, "outcomeUnknown")));
 
-    const handedOff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, occurrence?: Occurrence, tool?: string) =>
+    const handedOff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, mark: Marker) =>
       Effect.suspend(() => {
         let started = false;
         const sending = Effect.andThen(
@@ -586,7 +586,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           send,
         );
         return Effect.catchIf(
-          journal.handoff(claim, sending, occurrence, tool),
+          journal.handoff(claim, sending, mark),
           (error): error is SqlError.SqlError => !started && error instanceof SqlError.SqlError,
           () => Effect.flatMap(Effect.orDie(journal.stateOf(claim)), (state) => Effect.fail(new NotDispatchable({ claim, state }))),
         );
@@ -667,7 +667,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         const claim = admitted.success.claim.id;
         return yield* leased(binding, claim, (gate, spent) =>
           Effect.gen(function* () {
-            const ran = yield* sorted(gate.running(handedOff(claim, binding.read(input))));
+            const ran = yield* sorted(gate.running(handedOff(claim, binding.read(input), { executor: gate.name })));
             const end = yield* Clock.currentTimeMillis;
             if (Result.isSuccess(ran)) {
               yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
@@ -702,7 +702,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const dispatched = (tool: string, binding: WriteOperation, claim: string, content: Schema.JsonObject, gate: Gate, spent: () => SpentClasses | undefined) =>
       Effect.gen(function* () {
         const marker = { set: false };
-        const { inside, running, sending } = gate;
+        const { inside, running, sending, name } = gate;
         const expired = Effect.suspend(() => {
           sending.expired = true;
           return Effect.flatMap(Effect.orDie(journal.stateOf(claim)), (state): Effect.Effect<never, ReplyLost | Stalled> => {
@@ -731,7 +731,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           Effect.suspend(() => {
             if (handed) return Effect.fail(refusedCall);
             handed = true;
-            return fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(holdOf(binding).over, handedOff(claim, sentOnce(send, notAfter), undefined, tool)))).pipe(Effect.catchTag("Expired", () => expired));
+            return fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(holdOf(binding).over, handedOff(claim, sentOnce(send, notAfter), { tool, executor: name })))).pipe(Effect.catchTag("Expired", () => expired));
           });
         const judged = Effect.catchCauseIf(sorted(running(Effect.suspend(() => binding.write(content, handoff)))), brokeOnItsOwn, (cause) => Effect.as(Effect.logError(cause), Result.fail(refusedCall)));
         const ran = yield* Effect.onError(judged, () => kept(claim));
