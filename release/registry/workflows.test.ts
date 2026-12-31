@@ -119,8 +119,8 @@ const pushes = async () => {
     const { exitCode, stdout } = await $`bash -eo pipefail -c ${run}`.cwd(place).env({ ...env, MESSAGE: name, GH_TOKEN: "none" }).quiet().nothrow();
     return { exitCode, said: stdout.toString().split("\n").filter((line) => line.startsWith("::error::")) };
   };
-  const clone = (name: string) => $`mkdir ${name} && git clone -q ${remote} ${name}/served`.cwd(folder).env(env).quiet();
-  return { folder, remote, env, release, clone };
+  const checkout = (name: string) => $`mkdir ${name} && git clone -q ${remote} ${name}/served`.cwd(folder).env(env).quiet();
+  return { folder, remote, env, release, checkout };
 };
 
 test("the tools move forward only, and the first pin passes", async () => {
@@ -173,16 +173,16 @@ test("a release that waited while main went on is refused before the tools run",
 });
 
 test("a release serves every file, also one that a .gitignore in the served tree names", async () => {
-  const { folder, remote, env, release, clone } = await pushes();
-  await clone("one");
+  const { folder, remote, env, release, checkout } = await pushes();
+  await checkout("one");
   await writeFile(path.join(folder, "one", "served", ".gitignore"), "file\n");
   const { exitCode } = await release("one");
   expect({ exitCode, files: (await $`git ls-tree --name-only served`.cwd(remote).env(env).text()).trim().split("\n") }).toEqual({ exitCode: 0, files: [".gitignore", "file"] });
 });
 
 test("the second of two releases from one state ends red, names publish.yml as the next step and leaves the first one served", async () => {
-  const { remote, env, release, clone } = await pushes();
-  for (const name of ["one", "two"]) await clone(name);
+  const { remote, env, release, checkout } = await pushes();
+  for (const name of ["one", "two"]) await checkout(name);
   const seen = [await release("one"), await release("two")];
   const log = (await $`git log --format=%s served`.cwd(remote).env(env).text()).trim().split("\n");
   expect({ seen, log }).toEqual({
@@ -193,7 +193,7 @@ test("the second of two releases from one state ends red, names publish.yml as t
     log: ["one", "start"],
   });
   await writeFile(path.join(remote, "hooks", "update"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  await clone("three");
+  await checkout("three");
   expect(await release("three")).toEqual({ exitCode: 1, said: ["::error::The push was refused, although nothing else was served since the build."] });
 });
 

@@ -26,6 +26,15 @@ describe("lint", () => {
     expect(errorsOf("export const value: any = 1;\n")).toEqual(["@typescript-eslint/no-explicit-any"]);
   });
 
+  test.each([
+    ["in the engine", "answer.clone()", "apps/engine/src/planted.ts"],
+    ["in a portable package", "answer.clone()", "packages/core/planted.ts"],
+    ["in a test", "answer.clone()", "packages/browser/planted.test.ts"],
+    ["by a computed key", 'answer["clone"]()', "example.ts"],
+  ])("fails a clone of an answer %s", (_, call, file) => {
+    expect(errorsOf(`export const start = (answer: Response) => ${call};\n`, file)).toEqual(["no-restricted-properties"]);
+  });
+
   test("leaves out the scratch folder at the root and reads one in a package", () => {
     const source = "export const value: any = 1;\n";
     expect([errorsOf(source, "scratch/probe.ts"), errorsOf(source, "packages/core/scratch/probe.ts")]).toEqual([[], ["@typescript-eslint/no-explicit-any"]]);

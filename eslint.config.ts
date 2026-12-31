@@ -21,6 +21,8 @@ const shellSyntax = [
   { selector: "ImportExpression[source.value=/^@tauri-apps\\//]", message: shellOnly },
 ];
 
+const oneBody = "Read the start of the one body with Stream.peel. A clone that stops early waits until the original stops too.";
+
 const imageOnly = "Draw an image with Image of apps/desktop/src/effect/ui/image.ts, which requires its alt text.";
 
 export default defineConfig(
@@ -36,6 +38,7 @@ export default defineConfig(
     rules: {
       "@typescript-eslint/no-explicit-any": "error",
       "ownmcp/no-comments": "error",
+      "no-restricted-properties": ["error", { property: "clone", message: oneBody }],
     },
   },
   {
