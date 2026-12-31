@@ -53,7 +53,7 @@ export type RecordedBody = { readonly state: "complete" | "cut"; readonly text: 
 const Evidence = Schema.Literals(["batch", "body-unavailable", "listener", "navigation-traffic", "unlinked"]);
 export type RecordedEvidence = typeof Evidence.Type;
 
-const Closed = Schema.Literals(["ended", "left", "lost"]);
+const Closed = Schema.Literals(["ended", "lost"]);
 
 export type RecordedAction =
   | { readonly kind: "navigate"; readonly address: RedactedText }

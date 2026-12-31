@@ -77,7 +77,7 @@ export const opened = (targetId: string, openerId: string = tab.target, url = ""
 
 export const alone = (targetId: string, url: string = site): Event => listed("targetCreated", targetId, { url });
 
-export const shown = (targetId: string, url: string): Event => listed("targetInfoChanged", targetId, { url });
+export const shared = (targetId: string): Event => listed("targetCreated", targetId, { type: "shared_worker", url: `${site}/shared.js` });
 
 export const gone = (targetId: string): Event => ({ method: "Target.targetDestroyed", params: { targetId }, sessionId: watcher });
 

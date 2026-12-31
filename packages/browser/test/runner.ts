@@ -312,20 +312,21 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ before: "hidden", told: [works, works, works, works], left: [true, true, true, true], counts: [2, 1], value: "ab" });
   });
 
-  test("records a form that a click submits, and names the new page", async () => {
+  test("names the new page when a click submits a form, and says that the recording missed the end of the old one", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const { site, desk, effects } = yield* at();
         return yield* desk(({ act, session: own, entries }) =>
           Effect.gen(function* () {
             const sent = yield* act(click(own, "#submit"));
-            return { sent, paths: pathsIn(yield* entries(sent.capture.id), site.origin), count: yield* effects };
+            return { sent, stored: JSON.stringify(yield* entries(sent.capture.id)), sentTo: `${site.origin}/controls/sent`, count: yield* effects };
           }),
         );
       }),
     );
-    expect([brief(seen.sent), seen.sent.change, seen.count]).toEqual([works, "newDocument", 1]);
-    expect(seen.paths).toEqual(expect.arrayContaining(["/controls/sent"]));
+    expect([brief(seen.sent), seen.sent.change, seen.count]).toEqual([["delivered", "sent", "lost"], "newDocument", 1]);
+    expect(seen.sent.capture.holds).toMatchObject({ unheard: 1 });
+    expect(seen.stored).not.toContain(seen.sentTo);
   });
 
   test("names a move inside the document, a download, an address that fails and one that answers with a wait", async () => {

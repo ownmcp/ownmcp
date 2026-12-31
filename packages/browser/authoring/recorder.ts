@@ -13,8 +13,8 @@ import { markerOf, type Marks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { bareOf, batchesIn, type Observation, observing } from "./observation.ts";
 import { makeRoom } from "./room.ts";
-import { type Closed, makeScope } from "./scope.ts";
-import { makeTabs } from "./tabs.ts";
+import { makeScope } from "./scope.ts";
+import { type Earlier, makeTabs } from "./tabs.ts";
 import { typedText } from "./typed.ts";
 
 export type { ActionSeen, Evidence, Listener } from "./attribution.ts";
@@ -26,7 +26,7 @@ export type { Observation } from "./observation.ts";
 export interface Observed {
   readonly sockets: { readonly sent: number; readonly received: number };
   readonly excluded: number;
-  readonly closed: "ended" | Closed;
+  readonly closed: "ended" | "lost";
 }
 
 export interface Receipt extends Observed {
@@ -86,8 +86,6 @@ const lastFrames = Duration.seconds(5);
 
 const lookAgain = Duration.millis(20);
 
-const looks = 50;
-
 const escapedSize = 6;
 
 const envelope = 64 * 1024;
@@ -125,7 +123,10 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     };
     const leftBy = (event: Event) => Effect.sync(() => void Option.map(Option.fromUndefinedOr(goneIn(event)), (id) => Deferred.doneUnsafe(exitOf(id), Effect.fail("gone"))));
     const whileThere = <A, F, Needs>(id: string, answer: Effect.Effect<A, F, Needs>) => Effect.raceFirst(answer, Deferred.await(exitOf(id)));
-    const atMost = <A, F>(of: string, answer: Effect.Effect<A, F>) => Effect.isSuccess(Effect.timeout(whileThere(of, answer), lastAnswer));
+    const silent = new Set<string>();
+    const inTime = <A, F>(of: string, answer: Effect.Effect<A, F>) =>
+      Effect.suspend(() => Effect.timeoutOrElse(whileThere(of, answer), { duration: silent.has(of) ? Duration.zero : lastAnswer, orElse: () => Effect.andThen(Effect.sync(() => void silent.add(of)), Effect.fail("silent" as const)) }));
+    const atMost = <A, F>(of: string, answer: Effect.Effect<A, F>) => Effect.isSuccess(inTime(of, answer));
     const answers = (of: string) => atMost(of, generation.call("Runtime.evaluate", { expression: "0" }, of));
     const opens = (of: string) => generation.call("Page.enable", {}, of);
     const unheard = new Set<string>();
@@ -134,8 +135,8 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       if (event.skipped === true && scope.hears(event)) skipped += 1;
     };
     const heard = (of: string) =>
-      Effect.map(Effect.all([Effect.isSuccess(watched(of)), Effect.isSuccess(joined(of)), Effect.ignore(opens(of)), goesOn(of)], { concurrency: 4 }), ([isWatched, isJoined]) => {
-        if (isWatched && isJoined) unheard.delete(of);
+      Effect.map(Effect.all([Effect.isSuccess(watched(of)), Effect.isSuccess(joined(of)), Effect.isSuccess(opens(of)), goesOn(of)], { concurrency: 4 }), ([isWatched, isJoined, isOpen]) => {
+        if (isWatched && isJoined && (isOpen || !scope.leaves(of))) unheard.delete(of);
       });
 
     const work = yield* FiberSet.make();
@@ -159,19 +160,21 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     const { sessionId: watcher } = yield* Effect.flatMap(generation.call("Target.attachToBrowserTarget"), Attached);
     yield* Effect.addFinalizer(() => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId: watcher })));
+    scope.follow(watcher);
     const tabs = makeTabs(target, watcher, scope.hears);
     const listening = new Set([session]);
     const attached: Array<string> = [];
     yield* Effect.addFinalizer(() => Effect.forEach(attached, (sessionId) => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId })), { discard: true }));
 
-    const followed = (targetId: string) =>
+    const followed = ({ targetId, isTab }: Earlier) =>
       Effect.gen(function* () {
         const { sessionId } = yield* Effect.flatMap(generation.call("Target.attachToTarget", { targetId, flatten: true }), Attached);
         attached.push(sessionId);
         listening.add(sessionId);
-        scope.follow(sessionId);
-        yield* Effect.all([watched(sessionId), joined(sessionId), opens(sessionId)], { concurrency: 3, discard: true });
-        tabs.hear(targetId);
+        unheard.delete(targetId);
+        unheard.add(sessionId);
+        scope.follow(sessionId, isTab ? targetId : undefined);
+        yield* heard(sessionId);
       }).pipe(Effect.ignore);
 
     const seen = (event: Event) =>
@@ -185,7 +188,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
           unheard.add(other.session);
           yield* FiberSet.run(work, Effect.ignore(whileThere(other.session, heard(other.session))));
         }
-        for (const opened of tabs.see(event)) yield* FiberSet.run(work, Effect.ignore(whileThere(opened, followed(opened))));
+        tabs.see(event);
         yield* leftBy(event);
         const finished = hops.see(event);
         if (finished !== undefined) yield* FiberSet.run(work, fetched(finished));
@@ -223,9 +226,8 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     let isLeft = false;
     const lastWord = (of: string) =>
-      whileThere(of, Effect.andThen(Effect.catchTag(joining(of, true, false), "Refused", () => Effect.void), generation.call("Runtime.evaluate", { expression: "0" }, of))).pipe(
-        Effect.catchIf((failure) => failure === "gone" || (failure._tag === "Refused" && failure.detail === endedSession), () => Effect.void),
-        Effect.timeout(lastAnswer),
+      inTime(of, Effect.andThen(Effect.catchTag(joining(of, true, false), "Refused", () => Effect.void), generation.call("Runtime.evaluate", { expression: "0" }, of))).pipe(
+        Effect.catchIf((failure) => failure === "gone" || (failure !== "silent" && failure._tag === "Refused" && failure.detail === endedSession), () => Effect.void),
         Effect.catch(() => Effect.sync(() => void unheard.add(of))),
       );
     const leaves = Effect.gen(function* () {
@@ -233,19 +235,23 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       yield* FiberSet.clear(work);
       yield* meanwhile(lastEvents, Effect.forEach([...listening], lastWord, { concurrency: "unbounded", discard: true }));
       yield* lastEvents;
+      for (const one of scope.left()) unheard.add(one);
       yield* Effect.forEach([...paused], (of) => atMost(of, goesOn(of)), { concurrency: "unbounded", discard: true });
       yield* Effect.forEach([session, ...attached], (of) => atMost(of, joining(of, false, false)), { concurrency: "unbounded", discard: true });
       isLeft = true;
     });
     yield* Effect.addFinalizer(() => Effect.flatMap(Effect.forkDetach(leaves), Fiber.await));
 
-    yield* generation.call("Target.setDiscoverTargets", { discover: true, filter: [{ type: "page" }] }, watcher);
+    yield* generation.call("Target.setDiscoverTargets", { discover: true, filter: [{ type: "page" }, { type: "shared_worker" }] }, watcher);
     yield* caughtUp;
+    for (const before of tabs.begin()) {
+      unheard.add(before.targetId);
+      yield* FiberSet.run(work, Effect.ignore(whileThere(before.targetId, followed(before))));
+    }
     yield* meanwhile(caughtUp, joinedAll);
-    tabs.begin();
 
     const loop = yield* Effect.forkScoped(Effect.forever(Effect.flatMap(PubSub.take(events), seen)));
-    yield* Effect.forkScoped(Effect.andThen(generation.ended, Effect.sync(scope.lose)));
+    yield* Effect.forkScoped(Effect.andThen(generation.ended, Effect.sync(scope.close)));
     yield* Effect.forkScoped(Effect.andThen(sink.stopped, Effect.sync(hops.stop)));
     yield* watched(session);
     yield* joined(session);
@@ -255,14 +261,11 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       yield* caughtUp;
       answered = new Set(yield* meanwhile(caughtUp, Effect.filter([...listening], answers, { concurrency: "unbounded" })));
       yield* caughtUp;
-      if (tabs.awaits()) yield* Effect.repeat(Effect.andThen(Effect.sleep(lookAgain), caughtUp), { while: tabs.awaits, times: looks });
-      const closed: Observed["closed"] = scope.closed() ?? "ended";
       yield* meanwhile(lastEvents, joinedSoFar);
       yield* leaves;
       const isCaughtUp = yield* Effect.match(generation.call("Browser.getVersion", undefined, undefined, lastFrames), { onFailure: ({ _tag }) => _tag !== "NoAnswer", onSuccess: () => true });
       yield* lastEvents;
-      const missed = unheard.size + tabs.unheard(answered) + skipped + (isCaughtUp ? 0 : 1);
-      return { closed: missed > 0 ? ("lost" as const) : closed, unheard: missed };
+      return unheard.size + tabs.unheard() + skipped + (isCaughtUp ? 0 : 1);
     });
 
     const established = Effect.gen(function* () {
@@ -275,9 +278,11 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       return masked === undefined ? undefined : observing({ comparison, marker, marks, typed: typedText([typed, masked]) });
     });
 
+    const isBefore = ({ source, loader, document }: Hop) => scope.document() !== frame.loaderId && (source === "page" ? loader : document) !== scope.document();
+
     const end = (action: Omit<ActionSeen, "frame" | "loader">) =>
       Effect.gen(function* () {
-        const { closed, unheard: missed } = yield* settled;
+        const missed = yield* settled;
         const list = [...hops.list()];
         const positions = batchesIn(list);
         const { evidence, proposed } = attribute(list, positions, { ...action, frame: frame.id, loader: frame.loaderId }, automatic);
@@ -286,11 +291,11 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         for (const hop of list) {
           const label = evidence.get(hop.reference) ?? "unlinked";
           const bare = Effect.sync(() => bareOf(hop, label));
-          const observation = yield* observe === undefined ? bare : Effect.catchTag(observe(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
+          const observation = yield* observe === undefined || isBefore(hop) ? bare : Effect.catchTag(observe(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
           yield* sink.request(observation);
           candidates.push(candidateOf(observation));
         }
-        const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded(), closed };
+        const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded(), closed: missed > 0 ? "lost" : "ended" };
         yield* sink.observed(observed);
         return { ...observed, hops: list.length, unheard: missed, candidates, ...(proposed === undefined ? {} : { proposed }) };
       }).pipe(Effect.ensuring(Effect.sync(hops.clear)));
