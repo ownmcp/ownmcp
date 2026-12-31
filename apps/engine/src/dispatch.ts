@@ -100,6 +100,8 @@ const selected = (choices: ReadonlyArray<string>, attempted: ReadonlyArray<strin
   return first === undefined && others.length === 0 ? Effect.succeed(only) : Effect.fail({ _tag: "AccountRequired", choices: offered });
 };
 
+const readsAsNotSent: ReadonlyArray<ToolResultError["_tag"]> = ["NetworkUnavailable", "UpstreamChanged", "RequestDenied", "DeviceBusy", "AttemptRejected"];
+
 type Ask = (dispatcher: ProviderDispatcher) => Effect.Effect<Dispatched, ToolResultError>;
 
 class SessionClosed extends Schema.TaggedError<SessionClosed>()("SessionClosed", {}) {}
@@ -293,7 +295,9 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
             const { id, tool, account } = found;
             const lookup = yield* lookupOf({ tool, account, attempt: id });
             if (lookup === undefined) return;
-            const { value } = yield* asked(acting, tool, account, journal, ({ lookUp }) => lookUp(tool, lookup));
+            const { value } = yield* asked(acting, tool, account, journal, ({ lookUp }) => lookUp(tool, lookup)).pipe(
+              Effect.catchIf(({ _tag }) => readsAsNotSent.includes(_tag), ({ _tag }) => Effect.as(Effect.logWarning(`The lookup of a write of account ${account} ended with ${_tag}, so the write stays unclear.`), { value: null })),
+            );
             if (value !== null) yield* journal.settle(id, { outcome: "committed", value }, "succeeded").pipe(Effect.catchTag("NotSettleable", () => Effect.void), Effect.orDie);
           }),
         );
