@@ -8,10 +8,6 @@ const IDLE_AFTER: Duration = if cfg!(feature = "update-drill") {
     Duration::from_mins(10)
 };
 
-pub const fn is_open(visible: bool, minimized: bool) -> bool {
-    visible || minimized
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Work {
     #[default]
@@ -52,7 +48,7 @@ impl Idle {
 
 #[cfg(test)]
 mod tests {
-    use super::{Idle, is_open};
+    use super::Idle;
     use ownmcp_supervisor::Phase;
     use std::time::{Duration, Instant};
 
@@ -77,14 +73,6 @@ mod tests {
         idle.hear(false, start);
         idle.hear(false, start + MINUTE * 5);
         assert_eq!([14, 15].map(|minutes| idle.is_idle(start + MINUTE * minutes)), [false, true]);
-    }
-
-    #[test]
-    fn only_a_hidden_window_is_closed() {
-        assert_eq!(
-            [(true, false), (true, true), (false, true), (false, false)].map(|(visible, minimized)| is_open(visible, minimized)),
-            [true, true, true, false]
-        );
     }
 
     #[test]

@@ -455,8 +455,7 @@ fn focus(app: &AppHandle, generation: u64) {
 }
 
 fn is_open(app: &AppHandle) -> bool {
-    app.get_webview_window(WINDOW)
-        .is_some_and(|window| idle::is_open(window.is_visible().unwrap_or(true), window.is_minimized().unwrap_or(true)))
+    !app.state::<Background>().0.load(Ordering::SeqCst)
 }
 
 fn attempt_focus(app: &AppHandle, started: u64) -> Check {

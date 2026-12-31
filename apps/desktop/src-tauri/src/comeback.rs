@@ -17,12 +17,12 @@ pub struct Comeback {
 }
 
 impl Comeback {
-    pub fn after(cause: Cause, from: String, links: Vec<String>, at: u64) -> Comeback {
+    pub fn after(cause: Cause, is_open: bool, from: String, links: Vec<String>, at: u64) -> Comeback {
         let is_person = cause == Cause::Person;
         Comeback {
             from,
             at,
-            hidden: !is_person,
+            hidden: !is_person && !is_open,
             settings: is_person,
             links,
         }
@@ -59,12 +59,15 @@ mod tests {
     use crate::update::Cause;
 
     #[test]
-    fn a_click_leads_back_to_the_settings_and_an_idle_restart_stays_hidden() {
-        let seen = [Cause::Person, Cause::Idle].map(|cause| {
-            let comeback = Comeback::after(cause, "0.1.0".to_owned(), vec!["ownmcp://settings".to_owned()], 1);
+    fn a_click_leads_back_to_the_settings_and_an_idle_restart_stays_hidden_unless_the_window_opened() {
+        let seen = [(Cause::Person, true), (Cause::Idle, false), (Cause::Idle, true)].map(|(cause, is_open)| {
+            let comeback = Comeback::after(cause, is_open, "0.1.0".to_owned(), vec!["ownmcp://settings".to_owned()], 1);
             (comeback.from, comeback.hidden, comeback.settings, comeback.links.len())
         });
-        assert_eq!(seen, [("0.1.0".to_owned(), false, true, 1), ("0.1.0".to_owned(), true, false, 1)]);
+        assert_eq!(
+            seen,
+            [(false, true), (true, false), (false, false)].map(|(hidden, settings)| ("0.1.0".to_owned(), hidden, settings, 1))
+        );
     }
 
     #[test]
