@@ -115,7 +115,9 @@ describe("whether a path answers", () => {
     await Bun.sleep(20);
     started[0]?.told.gone();
     started[1]?.told.gone();
-    expect({ first, helpers: started.length, then: await run(reach.answers(`${drive}/codex`)) }).toEqual({ first: false, helpers: 2, then: false });
+    const count = started.length;
+    const then = await run(reach.answers(`${drive}/codex`));
+    expect({ first, count, then, asked: new Set(started.flatMap(({ asked }) => asked)) }).toEqual({ first: false, count: 2, then: false, asked: new Set([drive]) });
   });
 
   test("clicks do not put off the next look of the engine itself", async () => {
