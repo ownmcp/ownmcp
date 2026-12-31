@@ -19,6 +19,7 @@ export type Case = {
   readonly act?: (person: Person, school: School) => Promise<unknown>;
   readonly page?: (school: School) => Partial<SignInPage>;
   readonly unsaved?: true;
+  readonly downloads?: string;
   readonly secrets?: (school: School) => ReadonlyArray<string>;
   readonly opened?: (raise: () => Promise<void>) => Promise<unknown>;
   readonly instrument?: (chrome: Generation, school: School) => Generation;
@@ -31,11 +32,11 @@ const allowed = ({ site, provider }: School) => {
 
 const preferencesOf = ({ profile }: Layout) => path.join(profile, "Default", "Preferences");
 
-const allows = (layout: Layout, school: School) => {
+const allows = (layout: Layout, school: School, downloads?: string) => {
   const file = preferencesOf(layout);
   mkdirSync(path.dirname(file), { recursive: true });
   const before: unknown = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
-  writeFileSync(file, JSON.stringify({ ...(typeof before === "object" ? before : {}), ...allowed(school) }));
+  writeFileSync(file, JSON.stringify({ ...(typeof before === "object" ? before : {}), ...allowed(school), ...(downloads === undefined ? {} : { download: { default_directory: downloads } }) }));
 };
 
 const executable = Effect.map(locate, (found) => found.executable);
@@ -68,7 +69,7 @@ export const attemptIn = async (data: string, one: Case, school: School, program
     });
 
   const admission = Effect.sync(() => {
-    if (one.unsaved !== true) for (const layout of signInLayouts(data)) allows(layout, school);
+    if (one.unsaved !== true) for (const layout of signInLayouts(data)) allows(layout, school, one.downloads);
   });
   const page = { site: school.site, address: school.launch, scheme: "site", ...one.page?.(school) };
   const logger = Logger.make(({ message, cause }) => void said.push(`${inspect(message)} ${Cause.pretty(cause)}`));

@@ -83,7 +83,7 @@ const outsideGroupFor = (seconds: number) => `setpgrp 0, 0; select undef, undef,
 const zombieLeftInGroup = `my $browser = shift; fork or exit; ${outsideGroupFor(30)}`;
 const holdsProfile = `my $browser = shift; ${outsideGroupFor(15)}`;
 const helperOf = "--stand-in-helper=";
-const nothing = new Set(["Fetch.enable", "Fetch.continueResponse", "Fetch.fulfillRequest", "Fetch.failRequest", "Target.activateTarget"]);
+const nothing = new Set(["Browser.setDownloadBehavior", "Fetch.enable", "Fetch.continueResponse", "Fetch.fulfillRequest", "Fetch.failRequest", "Target.activateTarget"]);
 let pages = [{ targetId: "page", type: "page" }];
 const helped = process.argv.find((argument) => argument.startsWith(helperOf));
 

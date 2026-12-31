@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from "node:path";
 import { inspect } from "node:util";
 import { Cause, Deferred, Effect, Exit, Fiber, Logger, Option, PubSub, Redacted } from "effect";
+import { Refused } from "./errors.ts";
 import { Paused, type SignInPage } from "./paused.ts";
 import { signInLayout } from "./profile.ts";
 import { type SignInOptions, signInWindows } from "./sign-in-window.ts";
@@ -38,7 +39,7 @@ const speaking =
       return {
         ...chrome,
         call: (method, params, sessionId, within) => {
-          told.calls.push([method, ...Object.entries(params ?? {}).flatMap(([name, value]) => (name === "requestId" || name === "responseCode" ? [value] : []))].join(" "));
+          told.calls.push([method, ...Object.entries(params ?? {}).flatMap(([name, value]) => (name === "requestId" || name === "responseCode" || name === "behavior" ? [value] : []))].join(" "));
           return Effect.tap(chrome.call(method, params, sessionId, within), () => (method === "Target.createTarget" ? Effect.forkIn(Effect.ignore(says), scope) : Effect.void));
         },
       } satisfies Generation;
@@ -162,8 +163,18 @@ describe("the window", () => {
       const { outcome, calls } = await attempted(data, [held("first", page.address, leading(login)), held("form", login), held("click", "https://school.example/summary.php"), taken]);
       expect({ outcome, calls: calls.filter((call) => call !== "Target.getTargets") }).toEqual({
         outcome: key,
-        calls: ["Fetch.enable", "Target.createTarget", "Fetch.continueResponse first", "Fetch.continueResponse form", "Fetch.fulfillRequest click 204", "Fetch.fulfillRequest key 200"],
+        calls: ["Browser.setDownloadBehavior deny", "Fetch.enable", "Target.createTarget", "Fetch.continueResponse first", "Fetch.continueResponse form", "Fetch.fulfillRequest click 204", "Fetch.fulfillRequest key 200"],
       });
+    });
+  }, 40_000);
+
+  test("never opens when Chrome cannot refuse downloads", async () => {
+    await withData(async (data) => {
+      const told: Told = { calls: [], heard: [], logged: [] };
+      const instrument = (chrome: Generation) =>
+        Effect.map(speaking(told, [taken])(chrome), (speaks): Generation => ({ ...speaks, call: (method, ...rest) => (method === "Browser.setDownloadBehavior" ? Effect.fail(new Refused({ method, detail: "invented" })) : speaks.call(method, ...rest)) }));
+      const { outcome } = await attempted(data, [], { instrument });
+      expect({ outcome, calls: told.calls, left: foldersIn(data) }).toEqual({ outcome: "Refused", calls: [], left: [] });
     });
   }, 40_000);
 
