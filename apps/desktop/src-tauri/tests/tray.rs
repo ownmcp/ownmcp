@@ -672,6 +672,7 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Asked {
     Shown {
+        entry: Option<String>,
         icon: String,
         title: String,
         text: String,
@@ -733,10 +734,17 @@ impl Notifications {
         title: String,
         text: String,
         actions: Vec<String>,
-        _hints: HashMap<String, OwnedValue>,
+        mut hints: HashMap<String, OwnedValue>,
         _expires: i32,
     ) -> u32 {
-        self.note(Asked::Shown { icon, title, text, actions })
+        let entry = hints.remove("desktop-entry").and_then(|entry| String::try_from(entry).ok());
+        self.note(Asked::Shown {
+            entry,
+            icon,
+            title,
+            text,
+            actions,
+        })
     }
 
     fn close_notification(&self, id: u32) -> zbus::fdo::Result<()> {
@@ -754,8 +762,18 @@ impl Notifications {
     }
 }
 
+fn packaged() -> String {
+    let linux: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.linux.conf.json")).unwrap_or_else(|error| panic!("tauri.linux.conf.json is no JSON: {error}"));
+    linux["productName"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the package for Linux has no name"))
+        .to_owned()
+}
+
 fn notice(label: &str) -> Asked {
     Asked::Shown {
+        entry: Some(packaged()),
         icon: "ownmcp".to_owned(),
         title: "You are signed out of R&D".to_owned(),
         text: format!("{label}: Sign in to R&amp;D &lt;again&gt;."),
@@ -861,6 +879,7 @@ fn an_account_in_need_marks_the_tray_and_opens_its_page_from_one_notification() 
 
 fn arrival(label: &str) -> Asked {
     Asked::Shown {
+        entry: Some(packaged()),
         icon: "ownmcp".to_owned(),
         title: "A new assistant signed in".to_owned(),
         text: format!("“{label}” can use all your accounts. Not you? Open this to remove it."),
