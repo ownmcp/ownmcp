@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, rm } from "node:fs/promises";
+import { chmod, cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pin, signedText } from "./bun-pin.ts";
+import { move, pin, signedText } from "./bun-pin.ts";
 import { field, isObject } from "./github.ts";
 
 const jobs = field(Bun.YAML.parse(await Bun.file(path.join(import.meta.dir, "..", ".github", "workflows", "release.yml")).text()), "jobs");
@@ -44,6 +44,63 @@ describe("a pin of another Bun version", () => {
 
   test("is refused when the release has no checksum for a zip", () => {
     expect(() => pin(workflow, "1.4.5", checksums.replace("bun-windows-x64.zip", "bun-windows-x64-baseline.zip"))).toThrow("hold no bun-windows-x64.zip");
+  });
+});
+
+const wrongVersions = (file: string, text: string, version: string) => {
+  const lines = text.split(/\r?\n/u);
+  const own = lines.some((line) => /^ +BUN_PIN: /u.test(line));
+  return lines.flatMap((line, index) => {
+    const place = `${file}:${index + 1}`;
+    const named = /\b(?:bun-version|BUN_PIN): *(.*)$/u.exec(line)?.[1]?.replace(/ +#.*$/u, "").replaceAll(/["']/gu, "");
+    if (named !== undefined) return named === version || (own && named === "${{ env.BUN_PIN }}") ? [] : [`${place} names Bun ${named}, and package.json pins ${version}.`];
+    const column = /^( *(?:- )?)uses: oven-sh\/setup-bun@/u.exec(line)?.[1]?.length;
+    if (column === undefined) return [];
+    const rest = lines.slice(index + 1);
+    const end = rest.findIndex((next) => next.trim() !== "" && next.search(/\S/u) < column);
+    return rest.slice(0, end === -1 ? undefined : end).some((next) => /\bbun-version: /u.test(next)) ? [] : [`${place} sets up Bun without a version, and package.json pins ${version}.`];
+  });
+};
+
+const root = path.join(import.meta.dir, "..");
+const folders = [".github/workflows", "release/registry/workflows"];
+
+const wrongVersionsIn = async (tree: string) => {
+  const { packageManager } = await Bun.file(path.join(tree, "package.json")).json();
+  const files = (await Promise.all(folders.map(async (folder) => (await readdir(path.join(tree, folder))).filter((name) => /\.ya?ml$/u.test(name)).map((name) => `${folder}/${name}`)))).flat();
+  expect(files).toContain(".github/workflows/ci.yml");
+  expect(files).toContain("release/registry/workflows/publish.yml");
+  return (await Promise.all(files.map(async (file) => wrongVersions(file, await Bun.file(path.join(tree, file)).text(), String(packageManager).replace(/^bun@/u, ""))))).flat();
+};
+
+describe("the Bun version of each workflow", () => {
+  test("is the one that package.json pins", async () => {
+    expect(await wrongVersionsIn(root)).toEqual([]);
+  });
+
+  test("is the new one in every workflow and in package.json after a move", async () => {
+    const tree = await mkdtemp(path.join(tmpdir(), "bun-move-"));
+    try {
+      await Promise.all([...folders, "package.json"].map((name) => cp(path.join(root, name), path.join(tree, name), { recursive: true })));
+      await move(tree, "99.8.7", ["bun-linux-x64", "bun-darwin-aarch64", "bun-windows-x64"].map((zip) => `${"1".repeat(64)}  ${zip}.zip\n`).join(""));
+      expect((await Bun.file(path.join(tree, "package.json")).json()).packageManager).toBe("bun@99.8.7");
+      expect(await wrongVersionsIn(tree)).toEqual([]);
+    } finally {
+      await rm(tree, { recursive: true, force: true });
+    }
+  });
+
+  const step = (...lines: readonly string[]) => ["    steps:", "      - uses: oven-sh/setup-bun@0c50 # v2.2.0", ...lines, "      - uses: actions/checkout@3d3c", ""].join("\n");
+
+  test.each([
+    ["another version", step("        with:", "          bun-version: 1.4.4"), ["w.yml:4 names Bun 1.4.4, and package.json pins 1.4.5."]],
+    ["another BUN_PIN", `env:\n  BUN_PIN: 1.4.4\n${step("        with:", "          bun-version: ${{ env.BUN_PIN }}")}`, ["w.yml:2 names Bun 1.4.4, and package.json pins 1.4.5."]],
+    ["BUN_PIN without a value in the file", step("        with:", "          bun-version: ${{ env.BUN_PIN }}"), ["w.yml:4 names Bun ${{ env.BUN_PIN }}, and package.json pins 1.4.5."]],
+    ["a step without a version", step(), ["w.yml:2 sets up Bun without a version, and package.json pins 1.4.5."]],
+    ["a step without a version before one that has it", step() + step("        with:", "          bun-version: 1.4.5"), ["w.yml:2 sets up Bun without a version, and package.json pins 1.4.5."]],
+    ["nothing in a step with the pinned version", step("        with:", '          bun-version: "1.4.5" # the pin'), []],
+  ])("the check finds %s", (_, text, expected) => {
+    expect(wrongVersions("w.yml", text, "1.4.5")).toEqual(expected);
   });
 });
 
