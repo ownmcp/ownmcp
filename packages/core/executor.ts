@@ -106,9 +106,11 @@ export interface GatedExecutor extends Executor<CallRefused> {
 
 export class SessionExecutor extends Context.Service<SessionExecutor, GatedExecutor>()("ownmcp/core/SessionExecutor") {}
 
-export type LeaseFailure = SessionChanged | SessionUnavailable | AccountPaused | ReplyLost;
+export type LeaseFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | ReplyLost | OriginDenied;
 
-export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acquire: (origin: string) => Effect.Effect<HostedExecutor, LeaseFailure, Scope.Scope> }>()("ownmcp/core/ExecutorLease") {}
+export type LeaseCheck = Required<Pick<SessionRequest, "unpaused">>;
+
+export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acquire: (origin: string, check: LeaseCheck) => Effect.Effect<HostedExecutor, LeaseFailure, Scope.Scope> }>()("ownmcp/core/ExecutorLease") {}
 
 export const fixedLease = (executor: HostedExecutor): ExecutorLease["Service"] => ({ acquire: () => Effect.succeed(executor) });
 
