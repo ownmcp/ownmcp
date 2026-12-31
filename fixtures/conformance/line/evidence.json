@@ -49,9 +49,9 @@
         {
           "provider": "LINE Help Center",
           "surface": "https://help.line.me/line/win/?contentId=50001462",
-          "sourceRevision": "read on 2026-12-29",
+          "sourceRevision": "read on 2026-12-31",
           "field": "a login from another sub device logs this one out",
-          "readAt": "2026-12-29T00:00:00Z",
+          "readAt": "2026-12-31T00:00:00Z",
           "reviewBy": "2027-03-29T00:00:00Z"
         }
       ]
