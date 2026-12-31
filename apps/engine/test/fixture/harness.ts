@@ -57,7 +57,7 @@ const requestsOf = (site: Site, operation: Operation) => Effect.map(site.count(o
 
 const countsAt = (site: Site) => Effect.runPromise(Effect.all({ api: Effect.forEach(operations, (operation) => requestsOf(site, operation)), session: requestsOf(site, "session") }));
 
-type Rule = { readonly matches: (method: string, url: URL) => boolean; readonly answer: (forward: () => Promise<Response>, url: URL) => Response | Promise<Response> };
+type Rule = { readonly matches: (method: string, url: URL, headers: Headers) => boolean; readonly answer: (forward: () => Promise<Response>, url: URL) => Response | Promise<Response> };
 
 export const rewritten = (change: (body: Schema.JsonObject) => Schema.JsonObject) => async (forward: () => Promise<Response>) => {
   const reply = await forward();
@@ -80,7 +80,7 @@ export const frontOver = (origin: string) => {
       headers.delete("host");
       const forward = () => fetch(`${origin}${url.pathname}${url.search}`, { method: request.method, headers, redirect: "manual", ...(body === undefined ? {} : { body }) });
       if (url.pathname.startsWith("/api/")) seen.push(`${request.method} ${url.pathname}${url.search}`);
-      return rules.find((rule) => rule.matches(request.method, url))?.answer(forward, url) ?? forward();
+      return rules.find((rule) => rule.matches(request.method, url, request.headers))?.answer(forward, url) ?? forward();
     },
   });
   return {
@@ -112,7 +112,7 @@ export const heldOnce = (matches: Rule["matches"], passing = 0) => {
   const released = Promise.withResolvers<void>();
   let passed = 0;
   const rule: Rule = {
-    matches: (method, url) => passed <= passing && matches(method, url),
+    matches: (method, url, headers) => passed <= passing && matches(method, url, headers),
     answer: async (forward) => {
       passed += 1;
       if (passed <= passing) return forward();
@@ -133,7 +133,7 @@ export const withheldOnce = (matches: Rule["matches"]) => {
   const released = Promise.withResolvers<void>();
   let taken = false;
   const rule: Rule = {
-    matches: (method, url) => !taken && matches(method, url),
+    matches: (method, url, headers) => !taken && matches(method, url, headers),
     answer: async () => {
       taken = true;
       reached.resolve();

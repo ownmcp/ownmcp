@@ -10,7 +10,7 @@ const connect = "./apps/engine/test/fixture/connect.ts";
 const longest = ["./apps/engine/test/fixture/live-reads.ts", browsers, connect, "./apps/engine/test/fixture/silent-chrome.ts"];
 const files = [...new Set([...longest, "./packages/browser/test/fixture-browser.ts", ...found("apps/engine/test/fixture/*.ts")])];
 
-const inFront = ["raise brings", "a read of a and a read of b leave the window of b in front"];
+const inFront = ["raise brings", "a read of a and a read of b leave the window of b in front", "the first read of b leaves the window of a in front"];
 const withoutWindow = ["together with the engine for 120 seconds, as in a sleep of the computer"];
 const apart = new Map([
   [browsers, ["the sign-in window of an account", "a Chrome that stands still"]],

@@ -6,7 +6,7 @@ import { compileRecipe } from "@ownmcp.dev/core/recipe";
 import { Clock, Duration, Effect, Fiber, PubSub, Result } from "effect";
 import { TestClock } from "effect/testing";
 import { inPage, type PageOutcome } from "../../../packages/browser/page.ts";
-import { besideTab } from "../src/lease.ts";
+import { besideTab, programless } from "../src/lease.ts";
 import { signInArrivals } from "../src/sign-in-arrival.ts";
 import { askedBeside } from "../src/sign-in-check.ts";
 import { siteRecipeWith } from "./edited-recipe.ts";
@@ -17,13 +17,14 @@ const recipe = siteRecipeWith({});
 
 const proof = Result.getOrThrow(compileRecipe(recipe, { account: "a", device: "device-1", generation: 0, subject: undefined })).probes[origin];
 
-type Behaviour = { readonly standsStill?: readonly [from: number, until: number]; readonly refusesTabs?: boolean; readonly loads?: boolean; readonly shows?: string; readonly probe?: "ann" | "nobody" | "limited" | "timeout" | "lost" };
+type Behaviour = { readonly standsStill?: readonly [from: number, until: number]; readonly refusesTabs?: boolean; readonly refusesPrograms?: boolean; readonly loads?: boolean; readonly shows?: string; readonly probe?: "ann" | "nobody" | "limited" | "timeout" | "lost" };
 
-const chromeThat = ({ standsStill: [from, until] = [0, 0], refusesTabs = false, loads = true, shows, probe = "ann" }: Behaviour) =>
+const chromeThat = ({ standsStill: [from, until] = [0, 0], refusesTabs = false, refusesPrograms = true, loads = true, shows, probe = "ann" }: Behaviour) =>
   Effect.gen(function* () {
     const events = yield* PubSub.unbounded<Event>();
     const tabs = new Set<string>();
-    let [opened, probes] = [0, 0];
+    const asking = new Set<string>();
+    let [named, probes] = [0, 0];
     const outcomes: { readonly [P in "ann" | "nobody" | "limited" | "timeout"]: PageOutcome } = {
       ann: { kind: "reply", status: 200, headers: {}, body: JSON.stringify({ account: { id: "ann", name: "Ann" } }) },
       nobody: { kind: "reply", status: 401, headers: {}, body: "{}" },
@@ -35,7 +36,7 @@ const chromeThat = ({ standsStill: [from, until] = [0, 0], refusesTabs = false, 
       switch (method) {
         case "Target.createTarget": {
           if (refusesTabs) return Effect.fail(new Refused({ method, detail: "no hidden tabs" }));
-          const targetId = `tab ${++opened}`;
+          const targetId = `tab ${++named}`;
           tabs.add(targetId);
           return Effect.succeed({ targetId });
         }
@@ -51,6 +52,11 @@ const chromeThat = ({ standsStill: [from, until] = [0, 0], refusesTabs = false, 
           return Effect.succeed({ executionContextId: 1 });
         case "Runtime.evaluate": {
           const expression = String(Reflect.get(params, "expression"));
+          if (expression.includes(programless)) {
+            asking.add([...tabs].at(-1) ?? "");
+            if (!refusesPrograms) return Effect.succeed({ result: {} });
+            return Effect.as(PubSub.publish(events, { method: "Log.entryAdded", params: { entry: { text: `Not allowed to launch '${programless}'` } }, sessionId: "s" }), { result: {} });
+          }
           if (expression.startsWith("document.readyState")) return Effect.succeed({ result: { value: shows ?? loads } });
           if (expression.startsWith("[screen.width")) return Effect.succeed({ result: { value: [1920, 1080] } });
           if (!expression.includes(inPage.toString())) return Effect.succeed({ result: { value: true } });
@@ -78,7 +84,7 @@ const chromeThat = ({ standsStill: [from, until] = [0, 0], refusesTabs = false, 
           return Effect.andThen(Number.isFinite(wait) ? Effect.forkDetach(Effect.ignore(later)) : Effect.void, silent(method, within));
         }),
     };
-    return { generation, tabs, counts: () => ({ opens: opened, probes }) };
+    return { generation, tabs, counts: () => ({ opens: named - asking.size, probes }) };
   });
 
 const watched = (behaviour: Behaviour, addresses: ReadonlyArray<string> = ["/home"]) =>
@@ -149,6 +155,10 @@ describe("a check beside the sign-in window", () => {
     expect(after < 20).toBe(true);
   });
 
+  test("opens no page of the site when Chrome never says that it refused a program, and leaves no tab open", async () => {
+    expect(await watched({ refusesPrograms: false })).toMatchObject({ opens: 0, probes: 0, tabs: 0 });
+  });
+
   test("asks three times and goes on waiting without a tab while nobody is signed in", async () => {
     expect(await watched({ probe: "nobody" })).toEqual({ opens: 3, probes: 3, tabs: 0 });
   });
@@ -158,15 +168,18 @@ describe("a check beside the sign-in window", () => {
       Effect.gen(function* () {
         if (proof === undefined) return yield* Effect.die(new Error("The recipe declares no probe."));
         const cancelled = [];
-        for (const { standsStill, cancels } of [
-          { standsStill: [0, 0], cancels: 3 },
-          { standsStill: [2, 20], cancels: 3 },
-          { standsStill: [10, 40], cancels: 18 },
+        for (const { standsStill, cancels, refusesPrograms } of [
+          { standsStill: [0, 0], cancels: 3, refusesPrograms: true },
+          { standsStill: [2, 20], cancels: 3, refusesPrograms: true },
+          { standsStill: [10, 40], cancels: 18, refusesPrograms: true },
+          { standsStill: [0, 0], cancels: 3, refusesPrograms: false },
+          { standsStill: [2, 20], cancels: 3, refusesPrograms: false },
         ] as const) {
           const began = yield* Clock.currentTimeMillis;
-          const { generation, tabs } = yield* chromeThat({ standsStill: [began / 1_000 + standsStill[0], began / 1_000 + standsStill[1]], probe: "timeout" });
+          const { generation, tabs } = yield* chromeThat({ standsStill: [began / 1_000 + standsStill[0], began / 1_000 + standsStill[1]], refusesPrograms, probe: "timeout" });
           const checking = yield* Effect.forkChild(askedBeside({ origin, proof }, { generation, account: "a", targetType: "other" }, yield* besideTab(generation, origin, new SessionUnavailable({ account: "a" }))));
-          yield* TestClock.adjust(Duration.seconds(cancels));
+          yield* TestClock.adjust(Duration.seconds(1));
+          yield* TestClock.adjust(Duration.seconds(cancels - 1));
           const before = tabs.size;
           const cancelling = yield* Effect.forkChild(Fiber.interrupt(checking));
           yield* TestClock.adjust(Duration.millis(1));
@@ -177,7 +190,7 @@ describe("a check beside the sign-in window", () => {
         return cancelled;
       }).pipe(Effect.provide(TestClock.layer())),
     );
-    expect(seen).toEqual(Array.from({ length: 3 }, () => ({ before: 1, atOnce: true, after: 0 })));
+    expect(seen).toEqual(Array.from({ length: 5 }, () => ({ before: 1, atOnce: true, after: 0 })));
   });
 
   test("has closed its tab by the time the person learns that the site limits the requests", async () => {

@@ -154,6 +154,7 @@ const runsNoScript: ReadonlySet<string> = new Set([
   "Emulation.setFocusEmulationEnabled",
   "Emulation.setVisibleSize",
   "Extensions.loadUnpacked",
+  "Log.enable",
   "Network.enable",
   "Network.getCookies",
   "Page.createIsolatedWorld",

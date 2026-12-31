@@ -15,7 +15,6 @@ const commands = {
   }),
   "Network.getCookies": Schema.Struct({ cookies: Schema.Array(Schema.Struct({ name: Schema.String, httpOnly: Schema.Boolean })) }),
   "Target.getTargetInfo": Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, subtype: Schema.optionalKey(Schema.String) }) }),
-  "Browser.setDownloadBehavior": Schema.Struct({}),
 } as const;
 
 type Params = {
@@ -26,7 +25,6 @@ type Params = {
   readonly "Runtime.evaluate": { readonly expression: string; readonly contextId: number; readonly awaitPromise: true; readonly returnByValue: true };
   readonly "Network.getCookies": { readonly urls: ReadonlyArray<string> };
   readonly "Target.getTargetInfo": { readonly targetId: string };
-  readonly "Browser.setDownloadBehavior": { readonly behavior: "deny" };
 };
 
 export type Method = keyof typeof commands;
