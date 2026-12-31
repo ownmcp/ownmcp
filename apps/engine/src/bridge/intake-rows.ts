@@ -749,3 +749,10 @@ export const applyBounds = (saved: Saved, at: number): Taken => {
 const needsProof = ({ _tag }: Change) => _tag === "RowRemoved" || _tag === "ThreadDeleted" || _tag === "ReactionRemoved";
 
 export const lacksProof = ({ changes, checkpoint }: Extract<BridgeEvent, { readonly _tag: "Batch" }>) => checkpoint === undefined && changes.some((change) => change.occurrence === undefined && needsProof(change));
+
+export const mayShow = (saved: Saved, message: Message) => {
+  const place = { id: message.id, thread: message.thread.id };
+  const author = authorOf(message);
+  if (isDeleted(saved, place, message.timestamp, author) || isUnclear(saved, place, author)) return false;
+  return message.contentState !== "normal" || !messagesAt(saved, place).some(({ body }) => body !== null && emptiedAs(body) !== undefined && !isOther(saved, authorOf(body), author));
+};
