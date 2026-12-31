@@ -88,6 +88,7 @@ export class FixtureSite extends Context.Service<
     readonly secondOriginPaths: Effect.Effect<readonly string[]>;
     readonly streamEnds: Effect.Effect<StreamEnds>;
     readonly hold: (operation: HeldOperation, side: Side) => Effect.Effect<Hold>;
+    readonly stall: (name: string) => Effect.Effect<Hold>;
     readonly reply: (operation: WriteOperation, replies: readonly Reply[]) => Effect.Effect<void>;
     readonly misdirect: (requests: number) => Effect.Effect<void>;
     readonly dropReply: Effect.Effect<void>;
@@ -307,6 +308,27 @@ const batched = (state: State, body: string) => {
   if (Option.isNone(batch)) return Effect.succeed(failure(400, "invalid-body"));
   return Effect.map(Effect.forEach(batch.value, ({ raise }) => Effect.map(state.raise(raise), (raised) => ({ raise, raised }))), (results) => HttpServerResponse.jsonUnsafe(results, { headers: uncached }));
 };
+
+const stalledParts = {
+  page: ["text/html; charset=utf-8", `<!doctype html><html lang="en"><head><title>Stalled</title></head><body><h1>Begun</h1>${" ".repeat(4096)}`, "<p>Ended</p></body></html>"],
+  script: ["text/javascript", `/*${" ".repeat(4096)}*/`, "self.ended = true;"],
+  events: ["text/event-stream", ": begun\n\n", "data: ended\n\n"],
+  sound: ["audio/wav", "RIFF", " "],
+  text: ["text/plain", "begun", "ended"],
+} as const;
+
+const decodeStalled = Schema.decodeUnknownOption(Schema.Literals(["page", "script", "events", "sound", "text"]));
+
+const stalled = (state: State, request: HttpServerRequest.HttpServerRequest) =>
+  Effect.gen(function* () {
+    const { searchParams } = located(request);
+    const [contentType, begins, ends] = stalledParts[Option.getOrElse(decodeStalled(searchParams.get("as")), () => "text" as const)];
+    const ended = Effect.as(state.stalls(yield* pathParam("name")), ends);
+    if (!searchParams.has("begun")) return HttpServerResponse.text(begins + (yield* ended), { contentType, headers: uncached });
+    return HttpServerResponse.stream(Stream.encodeText(Stream.concat(Stream.make(begins), Stream.fromEffect(ended))), { contentType, headers: uncached });
+  });
+
+const obeyingPage = document("Obeying", `<h1>Obeying</h1><script>addEventListener("message", ({ data }) => fetch(data, { mode: "no-cors" }));</script>`);
 
 const largest = 8 * 1024 * 1024 + 1;
 
@@ -583,6 +605,8 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOut
     HttpRouter.route("GET", "/echo", counted(state, "status", ({ cookies }) => Effect.succeed(echoed(cookies[sessionCookie] ?? "")))),
     HttpRouter.route("GET", "/sandboxed", counted(state, "page", () => Effect.succeed(sandboxedPage))),
     HttpRouter.route("GET", "/strict", counted(state, "page", () => Effect.succeed(strictPage))),
+    HttpRouter.route("*", "/stalled/:name", counted(state, "stalled", (request) => stalled(state, request))),
+    HttpRouter.route("GET", "/obeying", counted(state, "page", () => Effect.succeed(obeyingPage))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
     HttpRouter.route(
       "GET",
@@ -612,6 +636,8 @@ const framed = (request: HttpServerRequest.HttpServerRequest) => {
 const secondOriginRoutes = (state: State) =>
   HttpRouter.addAll([
     HttpRouter.route("GET", "/frame", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), framed(request))),
+    HttpRouter.route("*", "/stalled/:name", (request) => Effect.andThen(state.secondOriginRequest(located(request).pathname), stalled(state, request))),
+    HttpRouter.route("GET", "/obeying", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), obeyingPage)),
     HttpRouter.route("*", "/*", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), HttpServerResponse.text("second origin"))),
   ]);
 
@@ -832,6 +858,7 @@ export const make = (options: SiteOptions = {}) =>
       secondOriginPaths: state.secondOriginPaths,
       streamEnds: state.streamEnds,
       hold: state.hold,
+      stall: state.stall,
       reply: state.reply,
       misdirect: state.misdirect,
       dropReply: state.dropReply,

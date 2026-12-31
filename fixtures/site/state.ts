@@ -24,7 +24,7 @@ export const counters = ["counter-one", "counter-two"] as const;
 
 export type Counter = (typeof counters)[number] | "saved" | "noted" | "pressed";
 
-export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download" | "status" | "stations" | "seen" | "typing" | "batch" | "large" | "controls" | "events" | "socket" | "gateway" | Counter;
+export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download" | "status" | "stations" | "seen" | "typing" | "batch" | "large" | "controls" | "stalled" | "events" | "socket" | "gateway" | Counter;
 
 export type StreamEnds = { readonly cancelled: number; readonly completed: number };
 
@@ -112,6 +112,7 @@ export const makeState = Effect.sync(() => {
   const counts = new Map<Operation, Counts>();
   const served = new Map<`${OriginName}:${Operation}`, number>();
   const holds = new Map<`${HeldOperation}:${Side}`, { readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }>();
+  const stalls = new Map<string, { readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }>();
   const scripted = new Map<WriteOperation, Reply[]>();
   const receipts = new Map<string, Receipt>();
   const tokens = new Map<string, { readonly account: AccountId; readonly conversationId: string; readonly spent: boolean }>();
@@ -132,6 +133,12 @@ export const makeState = Effect.sync(() => {
       holds.delete(`${operation}:${side}`);
       return Deferred.succeed(hold.reached, undefined).pipe(Effect.andThen(Deferred.await(hold.release)));
     });
+
+  const stalled = (name: string) => {
+    const known = stalls.get(name) ?? { reached: Deferred.makeUnsafe<void>(), release: Deferred.makeUnsafe<void>() };
+    stalls.set(name, known);
+    return known;
+  };
 
   const latest = (conversation: Conversation, token: string): Receipt => ({ account: conversation.owner, conversationId: conversation.id, messageId: conversation.messages.at(-1)?.id ?? "", token });
 
@@ -231,6 +238,8 @@ export const makeState = Effect.sync(() => {
         const hold: Hold = { reached: Deferred.await(reached), release: Effect.asVoid(Deferred.succeed(release, undefined)) };
         return hold;
       }),
+    stall: (name: string) => Effect.sync((): Hold => ({ reached: Deferred.await(stalled(name).reached), release: Effect.asVoid(Deferred.succeed(stalled(name).release, undefined)) })),
+    stalls: (name: string) => Effect.suspend(() => Effect.andThen(Deferred.succeed(stalled(name).reached, undefined), Deferred.await(stalled(name).release))),
     reply: (operation: WriteOperation, replies: readonly Reply[]) =>
       Effect.sync(() => {
         scripted.set(operation, [...(scripted.get(operation) ?? []), ...replies]);
