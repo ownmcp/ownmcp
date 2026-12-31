@@ -193,6 +193,19 @@ export const mirrorMigrations = {
     "ALTER TABLE entity ADD COLUMN source_at INTEGER",
     "UPDATE entity SET cleared_at = removed_at WHERE removed_at IS NOT NULL",
   ),
+  "0010_bridge_intake": run(
+    "CREATE TABLE intake_alias (kind TEXT NOT NULL, id TEXT NOT NULL, saved TEXT NOT NULL, PRIMARY KEY (kind, id))",
+    "CREATE INDEX intake_alias_saved ON intake_alias (kind, saved)",
+    "CREATE TABLE intake_left (occurrence TEXT PRIMARY KEY)",
+    "CREATE TABLE intake_trace (what TEXT NOT NULL CHECK (what IN ('deleted', 'missed', 'reaction')), id TEXT NOT NULL, thread TEXT NOT NULL, author TEXT NOT NULL, edited_at INTEGER, files_at INTEGER, PRIMARY KEY (what, id, thread, author))",
+    "CREATE TABLE intake_marker (kind TEXT NOT NULL, id TEXT NOT NULL, removed_at INTEGER, unsure INTEGER NOT NULL CHECK (unsure IN (0, 1)), through INTEGER, PRIMARY KEY (kind, id))",
+    "CREATE TABLE intake_history (request TEXT PRIMARY KEY, thread TEXT NOT NULL, direction TEXT NOT NULL, reached TEXT, more TEXT, done INTEGER NOT NULL)",
+    "CREATE TABLE intake_open (id INTEGER PRIMARY KEY CHECK (id = 1))",
+    "CREATE TABLE intake_file (entry INTEGER NOT NULL, attachment TEXT NOT NULL, locator TEXT NOT NULL, PRIMARY KEY (entry, attachment))",
+    "CREATE TRIGGER intake_file_removed AFTER UPDATE OF removed_at ON entity WHEN NEW.removed_at IS NOT NULL BEGIN DELETE FROM intake_file WHERE entry = NEW.entry; END",
+    "CREATE TRIGGER intake_file_deleted AFTER DELETE ON entity BEGIN DELETE FROM intake_file WHERE entry = OLD.entry; END",
+    "CREATE INDEX entity_scope ON entity (scope, kind) WHERE class = 'log' AND removed_at IS NULL",
+  ),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
@@ -462,7 +475,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         const { scope, entity, start, end, fenceEpoch, kind } = range;
         if (kind === "searchable") {
           const members = [...new Set(range.members)];
-          const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND scope = ${scope} AND class = 'log' AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
+          const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND +scope = ${scope} AND class = 'log' AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
           if (held?.live !== members.length) return false;
           yield* options.beforeRange ?? Effect.void;
         }
