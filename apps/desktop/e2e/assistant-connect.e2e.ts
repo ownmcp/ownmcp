@@ -602,6 +602,46 @@ test.describe("an assistant that lost OwnMCP", () => {
     });
   }
 
+  test.describe("and that the page finds connected after the dialog closed", () => {
+    const left = async (page: Page) => {
+      const { dialog, press } = await openAssistants(page, { profiles: [assistant("claude-code", { disconnected: true })], setup: [inSettings("claude-code")], connects: added, path: "/assistant/claude-code" });
+      const again = page.getByRole("button", { name: "Connect again" });
+      const heading = page.getByRole("heading", { level: 1 });
+      await again.click();
+      await expect(dialog).toHaveAccessibleName("Added to Claude Code");
+      await press("Done").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(again).toBeFocused();
+      await settle(page);
+      return { again, heading, found: async () => {
+        await change(page, connected("claude-code"));
+        await expect(again).toHaveCount(0);
+        await settle(page);
+      } };
+    };
+
+    test("gives the focus of its button to the heading", async ({ page }) => {
+      const { heading, found } = await left(page);
+      await found();
+      await expect(heading).toBeFocused();
+    });
+
+    test("gives the heading no focus when nothing had it", async ({ page }) => {
+      const { again, found } = await left(page);
+      await again.blur();
+      await found();
+      await expect(page.locator("body")).toBeFocused();
+    });
+
+    test("leaves the focus where the person put it", async ({ page }) => {
+      const { found } = await left(page);
+      const settings = page.getByRole("link", { name: "Settings" });
+      await settings.focus();
+      await found();
+      await expect(settings).toBeFocused();
+    });
+  });
+
   test("has the badge Needs setup in the list in place of its sites", async ({ page }) => {
     const { listed } = await openAssistants(page, { profiles: [assistant("claude-code"), assistant("codex-cli")], setup: [elsewhere("claude-code"), inSettings("codex-cli")] });
     await expect(listed.first()).toContainText("Needs setup");
