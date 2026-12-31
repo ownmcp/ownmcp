@@ -146,7 +146,8 @@ export const deletionsAt = (installation: string) =>
           const takesAll = (yield* left(account)).every((name) => asked.includes(name) || overruled.includes(name));
           const outcomes = yield* erase(account, takesAll ? [...new Set([...classes, ...everyClass(asked)])] : classes, overruled);
           const wanted = classes.map(shownAs);
-          return yield* Effect.forEach(outcomes.filter(({ name, _tag }) => wanted.includes(shownAs(name)) || _tag === "Held"), (outcome) => placedIn(account, outcome));
+          const results = yield* Effect.forEach(outcomes, (outcome) => placedIn(account, outcome));
+          return results.filter((entry) => wanted.includes(entry.name) || entry.result === "held" || (entry.result === "erased" && entry.emptied !== undefined));
         });
       const retainedOf = (account: string, name: string) =>
         name === fileClass ? Effect.map(files.survey(account), ({ folder, files: count, others }): ClassResult => ({ name, result: "retained", folder, files: count, others })) : Effect.succeed<ClassResult>({ name, result: "retained" });

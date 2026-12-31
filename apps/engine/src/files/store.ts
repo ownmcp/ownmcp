@@ -696,6 +696,10 @@ export const makeFiles = (options: FilesOptions) =>
             let stats: BigIntStats | undefined;
             const isRead = yield* tried(file, 0, () => (stats = statAt(whole)));
             if (stats === undefined) return isRead;
+            if (stats.dev !== device) {
+              mounted ??= stats.isDirectory() ? file : path.dirname(file);
+              return false;
+            }
             if (!stats.isDirectory()) {
               const isGone = yield* tried(file, Number(stats.size), () => {
                 checked(directory);
@@ -703,10 +707,6 @@ export const makeFiles = (options: FilesOptions) =>
               });
               if (isGone) count++;
               return isGone;
-            }
-            if (stats.dev !== device) {
-              mounted ??= file;
-              return false;
             }
             return (yield* emptied(file, whole)) && (yield* tried(file, 0, () => rmdirSync(whole)));
           });
