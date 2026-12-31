@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { BridgeEvent, Change } from "@ownmcp.dev/bridge-sdk/connect";
 import type { Page } from "@ownmcp.dev/bridge-sdk/history";
-import { ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import { Alias, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { Message } from "@ownmcp.dev/bridge-sdk/message";
 import type { SourceGap } from "@ownmcp.dev/mirror/changelog";
 import { DateTime, Schema } from "effect";
 import { caseFiles, caseNamed, eventsOf, readCases } from "../../test/bridge/case-events.ts";
-import { type Account, type EndedClaim, lacksProof, type Marker, type Question, type Recorded, type Saved, type SavedEntity, savedOf, takeChange, takeGap, type Taken, type Trace } from "./intake-rows.ts";
+import { type Account, type EndedClaim, lacksProof, type Marker, type Question, type Recorded, type Saved, type SavedAlias, type SavedEntity, savedOf, takeAlias, takeChange, takeGap, type Taken, type Trace } from "./intake-rows.ts";
 
 const operation = { name: "list_rooms", effect: "read", input: {}, output: {}, entities: ["room"] } as const;
 
@@ -19,6 +19,8 @@ const address = (id: string) => ({ platform: account.platform, account: account.
 const decodeChange = Schema.decodeUnknownSync(Change, { onExcessProperty: "error" });
 
 const decodeMessage = Schema.decodeUnknownSync(Message, { onExcessProperty: "error" });
+
+const decodeAlias = Schema.decodeUnknownSync(Alias);
 
 const decodeEvent = Schema.decodeUnknownSync(BridgeEvent, { onExcessProperty: "error" });
 
@@ -73,6 +75,8 @@ const rowGone = (key: string, when: Happened = {}) => decodeChange({ _tag: "RowR
 const emptied = (_tag: "ThreadCleared" | "ThreadDeleted", id: string, { last, ...rest }: Happened & { readonly last?: string; readonly keepsStarred?: true } = {}) =>
   decodeChange({ _tag, thread: address(id), ...happened(rest), ...(last === undefined ? {} : { lastMessageAt: at(last) }), ...(rest.keepsStarred === undefined ? {} : { keepsStarred: true }) });
 
+const alias = (kind: Alias["kind"], from: string, to: string) => decodeAlias({ kind, from, to, evidence: "event" });
+
 type Table = SavedEntity & { readonly scope: string; readonly text: string | null; readonly author: string | null };
 
 const decodeBody = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
@@ -87,6 +91,7 @@ const startDesk = (own: Account = account) => {
   const left = new Set<string>();
   const markers = new Map<string, Marker>();
   const traces = new Map<string, Trace>();
+  const aliases = new Map<string, SavedAlias>();
   const gaps: Array<SourceGap> = [];
   const ended: Array<EndedClaim> = [];
   let questions: ReadonlyMap<string, Question> = new Map();
@@ -97,6 +102,7 @@ const startDesk = (own: Account = account) => {
       entities: entities.values(),
       markers: markers.values(),
       traces: traces.values(),
+      aliases: aliases.values(),
       occurrences: [...[...left].map((id): readonly [string, Recorded] => [id, "left"]), ...[...events.keys()].map((id): readonly [string, Recorded] => [id, "committed"])],
       questions,
     });
@@ -117,6 +123,9 @@ const startDesk = (own: Account = account) => {
     }
     for (const note of taken.notes) {
       switch (note._tag) {
+        case "AliasSaved":
+          aliases.set(JSON.stringify([note.alias.kind, note.alias.id]), note.alias);
+          break;
         case "MarkerSaved":
           markers.set(JSON.stringify([note.marker.kind, note.marker.id]), note.marker);
           break;
@@ -151,6 +160,10 @@ const startDesk = (own: Account = account) => {
     live: takes("live"),
     repair: takes("repair"),
     history: takes("history"),
+    alias: (kind: Alias["kind"], from: string, to: string) => {
+      clock += 1;
+      keep(takeAlias(saved(), alias(kind, from, to), clock));
+    },
     gap: (gap: { readonly chat?: string; readonly kinds: ReadonlyArray<string>; readonly range?: { readonly from: string; readonly to: string } }) => {
       clock += 1;
       const event = decodeEvent({ _tag: "SyncGap", source: "live", changeKinds: gap.kinds, ...(gap.chat === undefined ? {} : { thread: address(gap.chat) }), ...(gap.range === undefined ? {} : { range: gap.range }) });
@@ -160,6 +173,7 @@ const startDesk = (own: Account = account) => {
       for (const event of events) {
         clock += 1;
         if (event._tag === "Batch") for (const change of event.changes) keep(takeChange(own, saved(), change, { source: event.source, request: event.request, at: clock }));
+        if (event._tag === "AliasFound") keep(takeAlias(saved(), event.alias, clock));
       }
     },
     asks: (request: string, thread = "garden") => {
@@ -324,6 +338,7 @@ describe("a message changes", () => {
       { messages: ["m1 in garden: At five, file f2"] },
     ],
     ["the same emoji twice from nobody is one reaction, and a named person takes back only their own", (desk) => desk.live(said("m1", "First"), reacted("m1", null, "👍"), reacted("m1", null, "👍"), reacted("m1", "bo", "👍"), reacted("m1", "bo", "🍅"), unreacted("m1", "bo")), { messages: [`${first}, 👍 nobody`] }],
+    ["a person takes back under a second id what they gave under the first", (desk) => { desk.live(said("m1", "First"), reacted("m1", "bo", "👍")); desk.alias("person", "bo", "bo-hidden"); desk.live(unreacted("m1", "bo-hidden", "👍")); }, { messages: [first] }],
     ["one of two people takes a reaction back", (desk) => desk.live(said("m1", "First"), reacted("m1", "bo", "👍"), reacted("m1", "cy", "👍"), unreacted("m1", "bo", "👍")), { messages: [`${first}, 👍 cy`] }],
     ["an edit and a reaction leave a text alone that is gone", (desk) => desk.live(concealed("m1", "view_once"), edited("m1", "Edited"), reacted("m1", "bo", "👍")), { messages: ["m1 in garden: (view_once)"] }],
   ]);
@@ -363,6 +378,7 @@ describe("a change finds no readable message", () => {
 describe("a message is deleted", () => {
   plays([
     ["an edit and a deletion by another member leave it with a gap each", (desk) => { desk.live(said("m1", "First")); desk.live(edited("m1", "Edited", { by: "bo" })); desk.live(deleted("m1", { by: "bo" })); }, { messages: [first], gaps: [inChat("garden"), inChat("garden")] }],
+    ["a deletion under the hidden id holds after the alias of the person", (desk) => { desk.live(deleted("m1", { by: "ada-hidden" })); desk.alias("person", "ada", "ada-hidden"); desk.history(said("m1", "First")); }, {}],
     ["a false deletion does not take the place of the real one", (desk) => { desk.live(deleted("m1", { by: "bo" }), deleted("m1", { by: "ada" })); desk.history(said("m1", "First")); }, {}],
     ["a message of nobody under a trace with an author is left out with a gap", (desk) => { desk.live(deleted("m1", { by: "ada" })); desk.history(said("m1", "First", { by: null })); }, { gaps: [inChat("garden")] }],
     ["the message of another member under that trace is saved", (desk) => desk.live(deleted("m1", { by: "bo" }), said("m1", "First")), { messages: [first] }],
@@ -370,6 +386,7 @@ describe("a message is deleted", () => {
     ["a text of nobody stays with a gap if the deletion names an author", (desk) => desk.live(said("m1", "First", { by: null }), deleted("m1", { by: "ada" })), { messages: [first], gaps: [inChat("garden")] }],
     ["without a chat it reaches the one row with the id", (desk) => desk.live(said("m1", "First"), deleted("m1", { isChatNamed: false }), said("m1", "First")), {}],
     ["without a chat it deletes nothing if two chats have the id", (desk) => desk.live(said("m1", "First"), said("m1", "Other", { chat: "kitchen" }), deleted("m1", { isChatNamed: false })), { messages: [first, "m1 in kitchen: Other"], gaps: ["anywhere message"] }],
+    ["under a second id that means two chats it deletes nothing and leaves a gap", (desk) => { desk.live(said("old", "First"), said("old", "Other", { chat: "kitchen" })); desk.alias("message", "old", "new"); desk.live(deleted("new")); }, { messages: ["old in garden: First", "old in kitchen: Other"], gaps: [inChat("garden")] }],
   ]);
 
   test("nothing of a deleted message is left in a table", () => {
@@ -410,6 +427,7 @@ describe("a chat is emptied", () => {
     ["with starred messages kept nothing goes, and a gap says so", (desk) => { desk.live(said("m1", "First"), emptied("ThreadCleared", "garden", { at: "10:05", keepsStarred: true })); desk.live(said("m2", "Second", { sent: "10:01" })); }, { messages: [first, "m2 in garden: Second"], gaps: [inChat("garden")] }],
     ["a deletion of the chat without a time deletes nothing and leaves two gaps", (desk) => desk.live(chat("garden", "Garden"), said("m1", "First"), emptied("ThreadDeleted", "garden")), { messages: [first], threads: ["garden: Garden"], gaps: [inChat("garden"), "thread thread"] }],
     ["a deletion older than the row of the chat takes its messages alone", (desk) => desk.live(chat("garden", "Garden", { at: "10:10" }), said("m1", "First"), emptied("ThreadDeleted", "garden", { at: "10:05" })), { threads: ["garden: Garden"] }],
+    ["a deletion takes the rows and the messages under both ids of the chat", (desk) => { desk.live(chat("garden", "Garden"), chat("garden-hidden", "Garden"), said("m1", "First"), said("m2", "Second", { chat: "garden-hidden" })); desk.alias("thread", "garden", "garden-hidden"); desk.live(emptied("ThreadDeleted", "garden", { at: "10:05" })); desk.history(said("m3", "Third", { chat: "garden-hidden" })); }, {}],
   ]);
 
   test("the first write of a deleted chat has its occurrence", () => {
@@ -461,6 +479,41 @@ for (const [what, update, removal, kind, id] of things)
     });
   });
 
+describe("a person changes", () => {
+  test("history leaves the saved name, and an update reaches the rows of both ids", () => {
+    const desk = startDesk();
+    desk.live(person("ada", "Ada"), person("ada-hidden", "A."));
+    desk.history(person("ada", "Old"));
+    expect(desk.things("person")).toEqual(["ada: Ada", "ada-hidden: A."]);
+    desk.alias("person", "ada", "ada-hidden");
+    desk.live(person("ada-hidden", "Ada L."));
+    expect({ people: desk.things("person"), gaps: desk.gaps() }).toEqual({ people: ["ada: Ada L.", "ada-hidden: Ada L."], gaps: [] });
+  });
+});
+
+describe("two ids are one", () => {
+  plays([
+    ["two rows with two texts stay, with a gap", (desk) => { desk.live(said("m1", "First"), said("m2", "Second")); desk.alias("message", "m1", "m2"); }, { messages: [first, "m2 in garden: Second"], gaps: [inChat("garden")] }],
+    ["two rows with one text stay without a gap", (desk) => { desk.live(said("m1", "First", { files: ["f1"] }), said("m2", "First", { files: ["f1"] })); desk.alias("message", "m1", "m2"); }, { messages: [`${first}, file f1`, "m2 in garden: First, file f1"] }],
+    ["two chats with two names stay, with a gap", (desk) => { desk.live(chat("garden", "Garden"), chat("yard", "Yard")); desk.alias("thread", "garden", "yard"); }, { threads: ["garden: Garden", "yard: Yard"], gaps: ["thread thread"] }],
+    ["an edit under the other id, then the alias of the person, leaves the text with a gap", (desk) => { desk.live(said("m1", "First"), edited("m1", "Edited", { by: "ada-hidden", at: "10:05" })); desk.alias("person", "ada", "ada-hidden"); }, { messages: [first], gaps: [inChat("garden")] }],
+    ["a deletion under the other id takes the message once the alias arrives", (desk) => { desk.live(said("m1", "First"), deleted("m1", { by: "ada-hidden" })); desk.alias("person", "ada", "ada-hidden"); }, { gaps: [inChat("garden")] }],
+    ["an edit under the other id before the message leaves a gap once the alias arrives", (desk) => { desk.live(edited("m1", "Edited", { by: "ada-hidden", at: "10:05" }), said("m1", "First")); desk.alias("person", "ada", "ada-hidden"); desk.live(edited("m1", "Older", { by: "ada", at: "10:01" })); }, { messages: [first], gaps: [inChat("garden")] }],
+    ["a deletion under the other id before the message takes it once the alias arrives", (desk) => { desk.live(deleted("m1", { by: "ada-hidden" }), said("m1", "First")); desk.alias("person", "ada", "ada-hidden"); }, {}],
+    ["over two steps they are one group", (desk) => { desk.live(said("m1", "First")); desk.alias("message", "m1", "m2"); desk.alias("message", "m3", "m4"); desk.alias("message", "m2", "m3"); desk.live(deleted("m4")); }, {}],
+    ["a second id makes no second row, and an edit of it reaches the first", (desk) => { desk.live(said("m1", "First")); desk.alias("message", "m1", "m2"); desk.live(said("m2", "First"), edited("m2", "Edited")); }, { messages: ["m1 in garden: Edited"] }],
+    ["the bound of one id takes the messages under the other once the alias arrives", (desk) => { desk.live(said("m1", "First", { chat: "garden-hidden" }), emptied("ThreadCleared", "garden", { at: "10:05" })); desk.alias("thread", "garden", "garden-hidden"); }, {}],
+  ]);
+
+  test("an alias of a chat ends the claims of both ids and puts their questions in doubt", () => {
+    const desk = startDesk();
+    desk.asks("q", "garden-hidden");
+    desk.alias("thread", "garden", "garden-hidden");
+    expect(desk.ended()).toEqual(["garden and garden-hidden"]);
+    expect(desk.answers("q", text("m1", "First"))).toEqual({ isInDoubt: true });
+  });
+});
+
 describe("a change cannot be true", () => {
   const foreign = { platform: "invented", account: "account-2", id: "garden" };
 
@@ -500,6 +553,19 @@ describe("a gap", () => {
       { scope: null, kinds: ["message", "person", "room", "thread"], start: null, end: null },
     ]);
   });
+
+  test("of messages ends the claims of its chats, and one of people ends none", () => {
+    const desk = startDesk();
+    desk.alias("thread", "garden", "garden-hidden");
+    desk.asks("one", "garden");
+    desk.asks("two", "kitchen");
+    desk.gap({ kinds: ["PersonUpdated"] });
+    expect(desk.ended()).toEqual(["garden and garden-hidden"]);
+    desk.gap({ chat: "garden-hidden", kinds: ["MessageCreated"] });
+    expect({ ended: desk.ended().at(-1), one: desk.answers("one").isInDoubt }).toEqual({ ended: "garden-hidden and garden", one: true });
+    desk.gap({ kinds: ["MessageCreated"] });
+    expect({ ended: desk.ended().at(-1), two: desk.answers("two").isInDoubt }).toEqual({ ended: "every chat", two: true });
+  });
 });
 
 describe("a change arrives twice", () => {
@@ -527,6 +593,14 @@ describe("a change arrives twice", () => {
     desk.repair(edit);
     expect({ messages: desk.messages(), left: desk.left(), events: desk.events() }).toEqual({ messages: ["m1 in garden: Edited"], left: [], events: ["edit"] });
   });
+
+  test("one that writes several rows gives its occurrence to the last", () => {
+    const desk = startDesk();
+    desk.live(said("m1", "First"), said("m2", "First"));
+    desk.alias("message", "m1", "m2");
+    const { changes } = takeChange(account, savedOf({ entities: desk.table(), aliases: [{ kind: "message", id: "m1", group: "m1" }, { kind: "message", id: "m2", group: "m1" }] }), concealed("m1", "view_once", { occurrence: "gone" }), { source: "live", at: 9 });
+    expect(changes.map(({ removed, occurrence }) => ({ removed, occurrence }))).toEqual([{ removed: true, occurrence: undefined }, { removed: false, occurrence: undefined }, { removed: true, occurrence: undefined }, { removed: false, occurrence: "gone" }]);
+  });
 });
 
 describe("an order that once went wrong", () => {
@@ -537,21 +611,92 @@ describe("an order that once went wrong", () => {
     ["a deletion without a chat follows the page that brought the message", (desk) => { desk.asks("q"); desk.answers("q", text("m1", "First")); desk.live(deleted("m1", { isChatNamed: false })); }, {}],
     ["an edit is lost, and a page asked for after the gap brings its text", (desk) => { desk.live(said("m1", "First")); desk.gap({ chat: "garden", kinds: ["MessageEdited"] }); desk.asks("q"); expect(desk.answers("q", text("m1", "Edited")).isInDoubt).toBe(false); }, { messages: ["m1 in garden: Edited"], gaps: [inChat("garden")] }],
     ["a message in a claimed range loses its text", (desk) => { desk.live(said("m1", "First")); desk.asks("q"); desk.answers("q", text("m1", "First"), text("m3", "Third", { sent: "10:10" })); expect(desk.ended()).toEqual([]); desk.live(concealed("m1", "view_once", { by: "ada" })); expect(new Set(desk.ended())).toEqual(new Set(["garden at 10:00"])); }, { messages: ["m1 in garden: (view_once)", "m3 in garden: Third"] }],
+    ["the alias comes before the message, and the deletion names the other id", (desk) => { desk.alias("message", "m1", "m2"); desk.live(said("m1", "First"), deleted("m2")); }, {}],
+    ["a message stands under two ids of its chat, and a deletion without a chat takes both", (desk) => { desk.live(said("m1", "First")); desk.history(said("m1", "First", { chat: "garden-hidden" })); desk.alias("thread", "garden", "garden-hidden"); desk.live(deleted("m1", { isChatNamed: false })); }, {}],
     ["two changes that nobody can apply leave a gap for each kind", (desk) => desk.live(said("m1", "First"), said("m1", "Other", { chat: "kitchen" }), deleted("m1", { isChatNamed: false, occurrence: "gone" }), decodeChange({ _tag: "RowObserved", entity: "nothing", key: "r9", row: 3 })), { messages: [first, "m1 in kitchen: Other"], gaps: ["anywhere message", "anywhere room"] }],
     ["the people of a proven chat end no claim and stand in a scope of their own", (desk) => { desk.asks("q"); desk.answers("q", text("m1", "First")); desk.live(person("ada", "Ada")); expect({ ended: desk.ended(), scopes: desk.table().map(({ scope }) => scope) }).toEqual({ ended: [], scopes: ['message{"thread":"garden"}', "person"] }); }, { messages: [first] }],
     ["a message without an occurrence is repeated under a known edit", (desk) => { const changes = [said("m1", "First"), edited("m1", "Edited", { occurrence: "edit" })]; desk.live(...changes); desk.repair(...changes); }, { messages: ["m1 in garden: Edited"] }],
     ["a known deletion of a chat is repeated behind an update without an occurrence", (desk) => { const changes = [chat("garden", "Garden"), emptied("ThreadDeleted", "garden", { at: "10:05", occurrence: "gone" })]; desk.live(...changes); desk.repair(...changes); }, { gaps: ["thread thread"] }],
     ["a message without a key is edited, then the page brings the older text", (desk) => { desk.live(concealed("m1", "withheld", { by: "ada" })); desk.asks("q"); desk.live(edited("m1", "Edited", { at: "10:05" })); expect(desk.answers("q", text("m1", "First")).isInDoubt).toBe(true); }, { messages: [first], gaps: [inChat("garden")] }],
+    ["a text that can be seen once stands under the other id until the alias", (desk) => { desk.live(said("m1", "First")); desk.history(said("m2", "First")); desk.live(concealed("m2", "view_once", { by: "ada" })); desk.alias("message", "m1", "m2"); expect(desk.holds("First")).toBe(false); }, { messages: ["m1 in garden: (view_once)", "m2 in garden: (view_once)"] }],
+    ["the name of a deleted chat stands under its other id until the alias", (desk) => { desk.live(chat("garden", "Garden", { at: "10:00" }), chat("garden-hidden", "Garden", { at: "10:01" }), emptied("ThreadDeleted", "garden", { at: "10:05" })); desk.alias("thread", "garden", "garden-hidden"); expect(desk.holds("Garden")).toBe(false); }, { gaps: ["thread thread"] }],
     ["a known deletion of a chat is repeated behind an older update", (desk) => { const [update, gone] = [chat("garden", "Garden", { at: "10:00", occurrence: "named" }), emptied("ThreadDeleted", "garden", { at: "10:05", occurrence: "gone" })]; desk.live(gone); desk.repair(update); expect(desk.things("thread")).toEqual([]); desk.repair(gone); }, {}],
     ["a known removal of a row is repeated behind an older update", (desk) => { const [update, gone] = [row("r1", "Greenhouse", { at: "10:00", occurrence: "seen" }), rowGone("r1", { at: "10:05", occurrence: "gone" })]; desk.live(gone); desk.repair(update); expect(desk.things("room")).toEqual([]); desk.repair(gone); }, {}],
     ["the last of two edits without times comes live, then a repair brings both", (desk) => { const [one, two] = [edited("m1", "One", { occurrence: "one" }), edited("m1", "Two", { occurrence: "two" })]; desk.live(said("m1", "First"), two); desk.repair(one, two); }, { messages: ["m1 in garden: Two"] }],
     ["an older update of a chat comes behind its deletion", (desk) => desk.live(emptied("ThreadDeleted", "garden", { at: "10:05" }), chat("garden", "Garden", { at: "10:00" })), {}],
     ["a known row is reported again behind its removal", (desk) => { const seen = row("r1", "Greenhouse", { occurrence: "seen" }); desk.live(seen, rowGone("r1"), seen, seen); }, {}],
     ["a repeated message does not bring back the file that an edit took", (desk) => { const changes = [said("m1", "First", { files: ["f1"] }), edited("m1", "Two", { at: "10:05", files: ["f2"] }), edited("m1", "Three", { at: "10:06" })]; desk.live(...changes); desk.repair(...changes); }, { messages: ["m1 in garden: Three, file f2"] }],
+    ["an edit under the other id of the chat, the alias, then the page with the older text", (desk) => { desk.live(said("m1", "First")); desk.asks("q"); desk.live(edited("m1", "Edited", { chat: "garden-hidden", at: "10:05" })); desk.alias("thread", "garden", "garden-hidden"); expect(desk.answers("q", text("m1", "Older")).isInDoubt).toBe(true); }, { messages: [first], gaps: [inChat("garden")] }],
     ["a page has a row of another chat, which was edited since", (desk) => { desk.live(said("m1", "First", { chat: "garden-hidden" })); desk.asks("q"); desk.live(edited("m1", "Edited", { chat: "garden-hidden", at: "10:05" })); expect(desk.answers("q", text("m1", "First", { chat: "garden-hidden" })).isInDoubt).toBe(true); }, { messages: ["m1 in garden-hidden: Edited"] }],
+    ["a chat returns after its deletion, and its known alias comes again", (desk) => { desk.live(chat("garden", "Garden", { at: "10:00" }), chat("garden-hidden", "Garden", { at: "10:01" })); desk.alias("thread", "garden", "garden-hidden"); desk.live(emptied("ThreadDeleted", "garden", { at: "10:05" }), chat("garden", "Garden again", { at: "10:10" })); desk.alias("thread", "garden", "garden-hidden"); }, { threads: ["garden: Garden again"] }],
     ["a text that can be seen once arrives without an author", (desk) => { desk.live(said("m1", "First"), concealed("m1", "view_once")); expect(desk.holds("First")).toBe(false); }, { messages: ["m1 in garden: (view_once)"] }],
     ["a reaction to an unknown message, then a page brings the message", (desk) => { desk.live(reacted("m1", "bo", "👍", { occurrence: "liked" })); desk.asks("q"); desk.answers("q", text("m1", "First")); }, { messages: [first], gaps: [inChat("garden")] }],
     ["two open questions, and the late page of the first one has the older text", (desk) => { desk.asks("one"); desk.gap({ chat: "garden", kinds: ["MessageEdited"] }); desk.asks("two"); expect(desk.answers("two", text("m1", "Edited")).isInDoubt).toBe(false); expect(desk.answers("one", text("m1", "First")).isInDoubt).toBe(true); }, { messages: ["m1 in garden: Edited"], gaps: [inChat("garden")] }],
+    ["a reaction under one id of a person is taken back under the other", (desk) => { desk.live(said("m1", "First"), reacted("m1", "ada", "👍", { occurrence: "liked" })); desk.alias("person", "ada", "ada-hidden"); desk.live(unreacted("m1", "ada-hidden", "👍", { occurrence: "taken back" })); }, { messages: [first] }],
+    ["a readable row and one without a key join, and the first text arrives after the edit", (desk) => { desk.live(concealed("m1", "withheld", { by: "ada" })); desk.history(said("m1", "First", { chat: "garden-hidden" })); desk.live(edited("m1", "Edited", { chat: "garden-hidden", at: "10:05" })); desk.alias("thread", "garden", "garden-hidden"); desk.live(said("m1", "First")); }, { messages: ["m1 in garden: (withheld)", "m1 in garden-hidden: Edited"] }],
+    ["a page brings the text of two joined rows, and both have the reaction of one", (desk) => { desk.live(concealed("m1", "withheld", { by: "ada" })); desk.history(said("m1", "First", { chat: "garden-hidden" })); desk.live(reacted("m1", "bo", "👍", { chat: "garden-hidden" })); desk.alias("thread", "garden", "garden-hidden"); desk.live(said("m1", "First")); desk.asks("q"); desk.answers("q", text("m1", "First")); }, { messages: [`${first}, 👍 bo`, "m1 in garden-hidden: First, 👍 bo"] }],
     ["a second removal without a time keeps the first one's time", (desk) => desk.live(rowGone("r1", { at: "10:05", occurrence: "one" }), rowGone("r1", { occurrence: "two" }), row("r1", "Greenhouse", { at: "10:00", occurrence: "seen" })), {}],
   ]);
+});
+
+describe("the alias of a person comes last", () => {
+  const words = ["message", "edit", "deletion", "add", "remove one", "remove all"] as const;
+
+  type Step = readonly [(typeof words)[number], "phone" | "hidden"];
+
+  const changeOf = ([word, by]: Step, place: number): Change => {
+    const when = { at: `10:0${place}`, occurrence: `event ${place}` };
+    switch (word) {
+      case "message":
+        return said("m1", "First", { by });
+      case "edit":
+        return edited("m1", `Edit ${place}`, { by, ...when });
+      case "deletion":
+        return deleted("m1", { by, ...when });
+      case "add":
+        return reacted("m1", by, "👍", when);
+      case "remove one":
+        return unreacted("m1", by, "👍", when);
+      case "remove all":
+        return unreacted("m1", by, undefined, when);
+    }
+  };
+
+  const people = ["phone", "hidden"] as const;
+
+  const steps = words.flatMap((word) => people.map((by): Step => [word, by]));
+
+  const changes = [1, 2, 3, 4].map((place) => steps.map((step) => ({ step, change: changeOf(step, place) })));
+
+  const joined = alias("person", "phone", "hidden");
+
+  const nothing = savedOf({});
+
+  const textsIn = ({ messages }: Saved) => [...messages.values()].flatMap(({ body }) => (body === null ? [] : [body.contentState === "normal" ? body.text : body.contentState]));
+
+  const reactionsIn = ({ messages }: Saved) => [...messages.values()].flatMap(({ body }) => (body === null ? [] : [new Set(body.reactions.map(({ emoji }) => emoji)).size]));
+
+  test("a message ends as with the alias first, or a gap says so, in all 11510 orders", () => {
+    let orders = 0;
+    const surprises: Array<string> = [];
+    const walk = (before: ReadonlyArray<Step>, early: Saved, late: Saved, hasGap: boolean) => {
+      if (before.some(([word]) => word === "message")) {
+        const { saved: end, gaps } = takeAlias(late, joined, 9);
+        orders += 1;
+        if (!hasGap && gaps.length === 0) {
+          const added = before.filter(([word]) => word === "add").map(([, by]) => by);
+          const taken = before.filter(([word]) => word.startsWith("remove")).map(([, by]) => by);
+          const isTakenByOther = added.some((by) => taken.some((other) => other !== by));
+          if (!Bun.deepEquals(textsIn(early), textsIn(end)) || (!isTakenByOther && !Bun.deepEquals(reactionsIn(early), reactionsIn(end)))) surprises.push(before.map((step) => step.join(" ")).join(", "));
+        }
+      }
+      for (const { step, change } of changes[before.length] ?? []) {
+        const arrival = { source: "live", at: before.length + 1 } as const;
+        const taken = takeChange(account, late, change, arrival);
+        walk([...before, step], takeChange(account, early, change, arrival).saved, taken.saved, hasGap || taken.gaps.length > 0);
+      }
+    };
+    walk([], takeAlias(nothing, joined, 0).saved, nothing, false);
+    expect({ orders, surprises }).toEqual({ orders: 11_510, surprises: [] });
+  });
 });
