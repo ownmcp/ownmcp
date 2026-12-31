@@ -545,7 +545,7 @@ export const attemptList = action("attempt list", {
 
 export const attemptCheck = action("attempt check", {
   description:
-    "Checks once whether an earlier write with the state maybe_committed reached the site, by its tool, account and intent id, or by its attempt id. It reads from the site and never sends the write again. If the site has the message, the state becomes committed, and value holds the id, the chat and the time of the message. If the site has none, or the integration cannot look up a write, the state stays maybe_committed, which does not prove that the write was not sent. An error is about the check alone and says nothing about the write, so do not send the write again because of one. A write with any other state is returned as it is, without a request to the site. The caller needs its current write grant for the tool and account of that write.",
+    "Checks once whether an earlier write with the state maybe_committed reached the site, by its tool, account and intent id, or by its attempt id. It reads from the site and never sends the write again. If the site has the message, the state becomes committed, and value holds the id, the chat and the time of the message. If the site has none or does not answer the lookup, or the integration cannot look up a write, the state stays maybe_committed, which does not prove that the write was not sent. An error is about the check alone and says nothing about the write, so do not send the write again because of one. A write with any other state is returned as it is, without a request to the site. The caller needs its current write grant for the tool and account of that write.",
   effect: "read",
   audience: "client",
   mcp: "client",

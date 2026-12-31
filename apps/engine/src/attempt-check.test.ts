@@ -19,13 +19,14 @@ const maybe = expect.objectContaining({ state: "maybe_committed", retry: "check_
 const committed = (value: unknown) => expect.objectContaining({ state: "committed", value });
 
 const speaking = async (target: Endpoint, account: string) => {
-  const { outcome } = await assistantAt(target);
+  const { outcome, called } = await assistantAt(target);
   const attempt = (intentId: string) => ({ tool: writing, account, intentId });
   return {
     target,
     outcome,
     send: (intentId: string, text = "hello") => outcome(writing, { account, conversation: "c-1", text, intentId }),
     check: (intentId: string) => outcome("ownmcp_attempt_check", attempt(intentId)),
+    whole: async (intentId: string) => JSON.stringify((await called("ownmcp_attempt_check", attempt(intentId))).result),
     show: (intentId: string) => outcome("ownmcp_attempt_show", attempt(intentId)),
     owner: { send: (intentId: string) => answerOf(actionOver(target, "tool call", { tool: writing, account, input: { conversation: "c-1", text: "hello" }, intentId })), check: (intentId: string) => answerOf(actionOver(target, "attempt check", attempt(intentId))) },
     idOf: async () => listed(await outcome("ownmcp_attempt_list", { tool: writing, account })).attempts[0]?.attemptId ?? "",
@@ -84,8 +85,8 @@ describe("a check of a write with an unclear end", () => {
     expect({ sent, checked: await check("i-1"), shown: await show("i-1"), counts: counted(service) }).toEqual({ sent: "OutcomeUnknown", checked: maybe, shown: maybe, counts: { reads: 1, sends: 1 } });
   });
 
-  test("answers a failed read with its error and leaves the write unclear, and a wait of the site holds back the next read", async () => {
-    const { service, send, check, show } = await started("failed");
+  test("leaves the write unclear after a failed read and logs why, and a wait of the site holds back the next read", async () => {
+    const { service, send, check, show, logs } = await started("failed");
     const { script } = service;
     const failing = (reason: ChatError.ChatErrorReason) => Effect.fail(new ChatError.ChatError({ platform: "lookup", op: "findPost", reason }));
     script.ends = "lost";
@@ -97,7 +98,8 @@ describe("a check of a write with an unclear end", () => {
     const between = await show("i-1");
     script.answer = failing(new ChatError.RateLimited({ retryAfter: Duration.minutes(5) }));
     const limited = [await check("i-1"), await check("i-1")];
-    expect({ lost, unreadable, between, limited, shown: await show("i-1"), counts: counted(service) }).toEqual({ lost: "NetworkUnavailable", unreadable: "UpstreamChanged", between: maybe, limited: ["Cooldown", "Cooldown"], shown: maybe, counts: { reads: 3, sends: 1 } });
+    const reasons = logs.flatMap((line) => /ended with (\w+), so the write stays unclear/u.exec(line)?.[1] ?? []);
+    expect({ lost, unreadable, reasons, between, limited, shown: await show("i-1"), counts: counted(service) }).toEqual({ lost: maybe, unreadable: maybe, reasons: ["NetworkUnavailable", "UpstreamChanged"], between: maybe, limited: ["Cooldown", "Cooldown"], shown: maybe, counts: { reads: 3, sends: 1 } });
   });
 
   test("answers both of two checks at once with the one stored value", async () => {
@@ -112,12 +114,26 @@ describe("a check of a write with an unclear end", () => {
     expect({ checked, shown: await show("i-1"), counts: counted(service) }).toEqual({ checked: [end, end], shown: end, counts: { reads: 2, sends: 1 } });
   });
 
+  test.each([
+    ["gets no answer", Effect.fail(new ChatError.ChatError({ platform: "lookup", op: "findPost", reason: new ChatError.Transport({ retry: "retry" }) }))],
+    ["is refused", Effect.fail(new ChatError.ChatError({ platform: "lookup", op: "findPost", reason: new ChatError.Forbidden({}) }))],
+    ["gets an unreadable answer", Effect.succeed({ id: "m-1" })],
+  ] as const)("tells an assistant nothing that reads as not sent when the lookup %s", async (_, answer) => {
+    const { service, send, whole } = await started("whole");
+    service.script.ends = "lost";
+    await send("i-1");
+    service.script.answer = answer;
+    const told = await whole("i-1");
+    expect(told).toContain("maybe_committed");
+    expect(told).not.toMatch(/no effect|not sent|nothing was|call again|send|try again|isError/iu);
+  });
+
   test("cannot send through the lookup", async () => {
     const { service, send, check, show } = await started("sends", ({ attempt }) => sendingAgain(attempt));
     service.script.ends = "lost";
     await send("i-1");
     service.script.ends = "accepted";
-    expect({ checked: await check("i-1"), shown: await show("i-1"), counts: counted(service), messages: service.messages.length }).toEqual({ checked: "AttemptRejected", shown: maybe, counts: { reads: 0, sends: 1 }, messages: 1 });
+    expect({ checked: await check("i-1"), shown: await show("i-1"), counts: counted(service), messages: service.messages.length }).toEqual({ checked: maybe, shown: maybe, counts: { reads: 0, sends: 1 }, messages: 1 });
   });
 });
 
