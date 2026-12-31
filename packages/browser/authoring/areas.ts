@@ -27,6 +27,7 @@ export interface Reading {
   readonly scroll: Drawn["scroll"];
   readonly matches: ReadonlySet<string>;
   readonly areas: ReadonlyArray<Area>;
+  readonly watch: Page["watch"];
 }
 
 type Effects = "filter" | "initial-letter" | "reflection" | "shadow" | "stroke";
@@ -331,13 +332,13 @@ export const readingOf = ({ metrics, snapshot }: Answers, compared: Compared, pa
     const [first] = documents;
     if (first === undefined) return yield* failed;
     const { areas, matches } = yield* readShown(shownIn(first), { view, matching, pause, page });
-    return { view, scroll: first.scroll, matches: new Set(matches), areas: once(areas) };
+    return { view, scroll: first.scroll, matches: new Set(matches), areas: once(areas), watch: page.watch };
   }).pipe(Effect.catchDefect(() => Effect.fail(failed)));
 
 const placeOf = ({ view, scroll }: Reading) => JSON.stringify([view, scroll]);
 
 export const areasOver = (first: Reading, second: Reading): ReadonlyArray<Area> | undefined => {
-  if (placeOf(first) !== placeOf(second) || first.matches.size !== second.matches.size || ![...second.matches].every((match) => first.matches.has(match))) return undefined;
+  if (first.watch !== second.watch || placeOf(first) !== placeOf(second) || first.matches.size !== second.matches.size || ![...second.matches].every((match) => first.matches.has(match))) return undefined;
   const before = Map.groupBy(first.areas, ({ node }) => node);
   if (second.areas.some((area) => isIn(second.view, area) && !before.has(area.node))) return undefined;
   const unmoved = new Set(first.areas.map(keyOf));

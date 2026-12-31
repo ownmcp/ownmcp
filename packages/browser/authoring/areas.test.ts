@@ -38,11 +38,13 @@ interface Given {
   readonly textsAt?: (lines: ReadonlyArray<Box>) => ReadonlyArray<Box>;
 }
 
+const watch = {};
+
 const agreeing = ({ metrics, snapshot }: Answers, textsAt: Given["textsAt"] = (lines) => lines): Effect.Effect<Page, NoPicture> =>
   Effect.gen(function* () {
     const [drawn] = yield* documentsOf(snapshot, yield* viewOf(metrics));
     const places = new Map(drawn?.laid.map(({ node, box, text, lines }) => [drawn.identity(node), text === undefined ? [box] : textsAt(lines)]));
-    return { drawnAmong: () => Effect.succeed([]), areClear: (texts, isChanged) => Effect.forEach(texts, ({ text }) => Effect.map(isChanged(text), (isOther) => !isOther)), placesOf: (nodes) => Effect.succeed(nodes.map(({ node }) => places.get(node) ?? [])), withoutPseudo: () => Effect.void, withinLines: () => Effect.void };
+    return { watch, drawnAmong: () => Effect.succeed([]), areClear: (texts, isChanged) => Effect.forEach(texts, ({ text }) => Effect.map(isChanged(text), (isOther) => !isOther)), placesOf: (nodes) => Effect.succeed(nodes.map(({ node }) => places.get(node) ?? [])), withoutPseudo: () => Effect.void, withinLines: () => Effect.void };
   });
 
 const read = (answers: Answers, { comparison, given = custodian, page: other, textsAt }: Given = {}) =>
@@ -80,6 +82,12 @@ describe("the areas of a recorded page", () => {
     const { two, moved } = recorded();
     const way = areasOver(await run(read(two)), await run(read(moved)))?.filter(({ reason }) => reason === "picture").at(-1);
     expect(way).toMatchObject({ x: 10, y: 320, width: 160, height: 40 });
+  });
+
+  test("are missing when nobody watched the page from the first reading to the second", async () => {
+    const { one } = recorded();
+    const [first, second, other] = [await run(read(one)), await run(read(one)), await run(read(one, { page: { watch: {} } }))];
+    expect([areasOver(first, second), areasOver(first, other)]).toEqual([first.areas, undefined]);
   });
 });
 
