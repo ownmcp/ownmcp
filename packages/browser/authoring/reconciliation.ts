@@ -25,13 +25,15 @@ export const reconcile = (journal: Pick<Journal, "pendingCaptures" | "captureEnd
     for (const { owner, receipt } of yield* journal.pendingCaptures) {
       const { id } = receipt.capture;
       if (captures.isOpen(id)) continue;
-      const found = yield* Effect.result(captures.settled(owner, id, endingOf(receipt)));
+      const ending = endingOf(receipt);
+      const found = yield* Effect.result(captures.settled(owner, id, ending));
       if (Result.isFailure(found)) {
         reconciled.push({ id, disposition: "pending" });
         continue;
       }
       const { ended = false, closed, ...counts } = found.success ?? {};
-      const disposition = ended && closed !== "lost" ? "complete" : "lost";
+      const isWhole = closed === undefined ? ending.dispatch === "not-started" : closed !== "lost";
+      const disposition = ended && isWhole ? "complete" : "lost";
       yield* journal.captureEnded(owner, receipt.id, disposition);
       reconciled.push({ id, disposition, ...counts });
     }
