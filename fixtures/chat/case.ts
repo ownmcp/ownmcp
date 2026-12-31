@@ -45,7 +45,7 @@ export const CaseStep = Schema.Union([
 
 export type CaseStep = typeof CaseStep.Type;
 
-export const Feature = Schema.Literals(["connection", "renewal", "mentions", "withheld messages", "history pages", "pushed history"]).annotate({ identifier: "Feature" });
+export const Feature = Schema.Literals(["connection", "renewal", "mentions", "withheld messages", "history pages", "pushed history", "file types"]).annotate({ identifier: "Feature" });
 
 export type Feature = typeof Feature.Type;
 

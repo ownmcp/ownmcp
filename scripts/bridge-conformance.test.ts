@@ -641,7 +641,7 @@ describe.concurrent("a right bridge passes", () => {
         "not declared: Signal, route web, case message-known-by-author-and-time: capabilities.json leaves out post",
         "not declared: Signal, route web, case state-for-each-recipient: capabilities.json leaves out post",
         "not declared: Every platform, route web, case message-linked-by-its-id: capabilities.json leaves out post",
-        ...[...fileProbes, ...lookupProbes, ...endProbes, ...sessionProbes].flatMap(({ name, needs }) => {
+        ...[...fileProbes.filter(({ applies }) => applies === undefined), ...lookupProbes, ...endProbes, ...sessionProbes].flatMap(({ name, needs }) => {
           const missing = needs === "findPost" ? "post" : needs;
           return missing === "post" || missing === "edit" || missing === "delete" ? [`not declared: Every platform, route web, probe ${name}: capabilities.json leaves out ${missing}`] : [];
         }),

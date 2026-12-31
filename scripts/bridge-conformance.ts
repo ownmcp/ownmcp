@@ -17,7 +17,7 @@ import { type Claims, type ClaimVerdict, type HeldCase, heldCases, judgeClaims, 
 import { casesFile, recipeFile } from "../packages/format/directory.ts";
 import { type CompiledRecipe, type Refusals, validateRecipe } from "../packages/format/document.ts";
 import type { Json } from "../packages/format/source.ts";
-import { type NamedProbe, fileProbes, leftOut } from "./bridge-conformance-files.ts";
+import { type NamedProbe, fileProbes, isTextRefusedWithFile, leftOut } from "./bridge-conformance-files.ts";
 import { stopped } from "./bridge-conformance-calls.ts";
 import { connectProbes } from "./bridge-conformance-connect.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
@@ -864,14 +864,15 @@ export const operationProblems = (candidate: Candidate, route: string, options: 
 export const probeReport = (candidate: Candidate, route: string, options: Probe = {}, probes: ReadonlyArray<NamedProbe> = [...fileProbes, ...lookupProbes, ...endProbes, ...(isWithoutConnection(candidate) ? [] : connectProbes), ...(isWithoutRenewal(candidate) ? [] : sessionProbes)]): Effect.Effect<Report> =>
   Effect.gen(function* () {
     const { longest = patience, sample = invented } = options;
+    const { capabilities } = candidate.bridge;
     const reports = yield* Effect.forEach(
-      probes,
+      probes.filter(({ applies }) => applies?.(capabilities) !== false),
       (held) =>
         Effect.gen(function* () {
           const label = `${general}, route ${route}, probe ${held.name}`;
-          const missing = leftOut(candidate.bridge.capabilities, route, held);
+          const missing = leftOut(capabilities, route, held);
           const left = missing === undefined ? [] : [missing];
-          const asking = probing(candidate, route, options, { name: held.name, trial: (engine, stage) => Effect.map(held.probe({ engine, stage, sample, longest, resendWatch, offers: (call) => leftOut(candidate.bridge.capabilities, route, call) === undefined }), (judged) => (left.push(...judged.left), judged.problems)) });
+          const asking = probing(candidate, route, options, { name: held.name, trial: (engine, stage) => Effect.map(held.probe({ engine, stage, sample, longest, resendWatch, takesTextWithFile: !isTextRefusedWithFile(capabilities), keepsFileType: candidate.without?.includes("file types") !== true, offers: (call) => leftOut(capabilities, route, call) === undefined }), (judged) => (left.push(...judged.left), judged.problems)) });
           const problems = missing === undefined ? yield* asking : [];
           return { lines: [...problems.map((problem) => `FAIL ${label}: ${problem}`), ...left.map((why) => `not declared: ${label}: ${why}`)], failures: problems.length };
         }),

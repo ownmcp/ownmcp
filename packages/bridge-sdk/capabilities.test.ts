@@ -69,6 +69,7 @@ describe("capabilities.json", () => {
     ["every host of an IP address", reaching("https://*.168.0.1")],
     ["a star inside a host", reaching("https://media-*.chat.example")],
     ["hosts without encryption", reaching("http://*.cdn.chat.example")],
+    ["a file that may have a text, said with false", { ...chat, descriptor: { ...chat.descriptor, limits: { ...limits, fileWithoutText: false } } }],
     ["a bridge that posts without limits", { ...chat, descriptor: { platform: "fixture", capabilities: ["history", "post"] } }],
     ["messaging.send without post", { ...chat, descriptor: { ...chat.descriptor, capabilities: ["history"] } }],
     ["messaging on a route that no line declares", { ...chat, routes: [{ id: "other", targets: ["linux-x64"] }] }],

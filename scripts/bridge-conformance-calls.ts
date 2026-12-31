@@ -5,7 +5,7 @@ import type { ChatOperation } from "../packages/bridge-sdk/capabilities.ts";
 import { HistoryRequestId } from "../packages/bridge-sdk/history.ts";
 import { MessageId, PersonId } from "../packages/bridge-sdk/identity.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
-import { apart, type Asked, fetched, held, isObject, known, lateAfter, outgoing, shared } from "./bridge-conformance-files.ts";
+import { apart, type Asked, besideAFile, fetched, held, isObject, known, lateAfter, outgoing, shared } from "./bridge-conformance-files.ts";
 
 const text = "An invented text of a call";
 
@@ -35,7 +35,7 @@ export const calls: ReadonlyArray<Call> = [
   { name: "download", needs: "download", prepare: (asked) => Effect.andThen(held(asked, known), shared(asked)), ask: (asked) => fetched(asked) },
   { name: "lookup", needs: "findPost", ask: ({ engine }, id) => engine.findPost(WriteRequestId.make(id)) },
   { name: "post", needs: "post", ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text } }) },
-  { name: "upload", needs: "post", files: 1, ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text, files: [outgoing()] } }) },
+  { name: "upload", needs: "post", files: 1, ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text: besideAFile(asked, text), files: [outgoing()] } }) },
   { name: "edit", needs: "edit", ask: (asked, id) => asked.engine.edit({ ...written(asked, id), messageId: MessageId.make(asked.sample.mine.id), content: { text } }) },
   { name: "deletion", needs: "delete", ask: (asked, id) => asked.engine.delete({ ...written(asked, id), messageId: MessageId.make(asked.sample.mine.id), authorId: PersonId.make(asked.sample.self), isSelf: true, scope: "everyone" }) },
 ];
