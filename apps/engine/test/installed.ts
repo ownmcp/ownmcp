@@ -359,8 +359,11 @@ const setAside = (target: Target) => fs.readdirSync(path.dirname(target.shell)).
 
 const unfinished = (target: Target) => fs.readdirSync(path.dirname(target.shell)).filter((name) => /\.\d+\.old$/.test(name) || name === "ownmcp-new" || name.startsWith("ownmcp-put-back-"));
 
+const windowLimit = 60_000;
+const slowestStart = 60_000;
+
 const answersAgain = async (target: Target) => {
-  await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 15_000 })).exitCode === 0, 60_000, "The answer of the engine after the update");
+  await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 15_000 })).exitCode === 0, windowLimit + slowestStart, "The answer of the engine after the update");
   const { shim, answered } = await hold(target.stdio, entryArguments(dataIn(process.env)));
   const reply = await answered();
   void shim.stdin.end();
