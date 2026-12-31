@@ -40,6 +40,20 @@ test.each([
   expect(values.filter(isUnmarked).length / values.length).toBeLessThanOrEqual(percent / 100);
 });
 
+test.each([
+  [4, 4, 1],
+  [5, 5, 0.2],
+  [3, 8, 0.2],
+])("letters drawn at random in %d groups of %d have a mark in all but %d %% of all values", (groups, length, percent) => {
+  const draw = drawing(13);
+  const values = Array.from({ length: 20_000 }, () => Array.from({ length: groups }, () => Array.from({ length }, () => small[draw(26)]).join("")).join("-"));
+  expect(values.filter(isUnmarked).length / values.length).toBeLessThanOrEqual(percent / 100);
+});
+
+test.each(["free-word-list-page", "make-your-home-page", "about-these-seven-books", "summer-winter-spring", "business-software", "best-shoe-size-help", "terms_other_right", "javascriptcore-rs-sys", "blowfish_ecb_encrypt"])("the words of the slug %s stay", (slug) => {
+  expect(isTangled(slug)).toBe(false);
+});
+
 test.each(["Botargo_Q3_2026_v2", "en-Latn-US-x-web", "ar-EG-u-hc-h23-nu-arab", "yyyy-MM-dd_HH-mm-ss", "Autumn-Shoes-And-Boots-2026", "grid-cols-2-md-3-lg-4", "WhatsApp-Image-2026-12-14-at-10", "Strict-Transport-Security"])("%s stays", (name) => {
   expect(isTangled(name)).toBe(false);
 });
