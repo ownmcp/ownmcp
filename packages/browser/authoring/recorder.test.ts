@@ -84,6 +84,16 @@ describe("a recording that missed an event", () => {
     expect([receipt.closed, JSON.stringify(requests).includes(worded)]).toEqual([closed, isKept]);
   });
 
+  test("ends without a wait once the page, a worker and a frame have answered", async () => {
+    const { receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        return yield* recordedOn(feed, {}, () => feed.publish([worker("w"), worker("f", "iframe")]));
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect([receipt.closed, receipt.unheard]).toEqual(["ended", 0]);
+  });
+
   test("holds no text when it misses the event while it ends", async () => {
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
@@ -448,7 +458,7 @@ describe("a credential in a recording", () => {
   const refused = Effect.fail(new Refused({ method: "Target.attachToTarget", detail: "No target with given id found" }));
 
   const silences: ReadonlyArray<readonly [string, number, ReadonlyArray<Event>, ReadonlyArray<readonly [string, Effect.Effect<object, Refused>]>, ReadonlyArray<Event>?]> = [
-    ["the page opens a tab that Chrome lists only after the limit", 1, [windowOpened], [["Runtime.evaluate s", nothing]]],
+    ["the page opens a tab that Chrome lists only after the limit, and the page does not answer", 2, [windowOpened], [["Runtime.evaluate s", nothing]]],
     ["a frame opens a tab and answers no more", 1, [worker("f", "iframe"), { ...windowOpened, sessionId: "f" }], [["Runtime.evaluate f", refused]]],
     ["a tab is gone before it is heard, with a request sent", 1, [windowOpened, opened("two"), gone("two")], [["Target.attachToTarget two", refused]]],
     ["a tab with an address is gone before it is heard", 1, [windowOpened, opened("two"), shown("two", site), gone("two")], [["Target.attachToTarget two", refused]]],
@@ -458,20 +468,20 @@ describe("a credential in a recording", () => {
     ["the frames of a tab are not heard", 1, [windowOpened, opened("two")], [["Target.setAutoAttach session of two", refused]]],
     ["a tab that was open before refuses", 1, [], [["Target.attachToTarget two", refused]], [opened("two")]],
     ["a tab that was open before refuses and closes", 1, [gone("two")], [["Target.attachToTarget two", refused]], [opened("two", tab.target, site)]],
-    ["one of two tabs is listed", 1, [windowOpened, windowOpened, opened("one")], [["Runtime.evaluate s", nothing]]],
+    ["one of two tabs is listed, and the page does not answer", 2, [windowOpened, windowOpened, opened("one")], [["Runtime.evaluate s", nothing]]],
     ["the page opens one tab, and a frame opens another and answers no more", 1, [worker("f", "iframe"), windowOpened, { ...windowOpened, sessionId: "f" }, opened("one")], [["Runtime.evaluate f", refused]]],
-    ["a tab was open before, and the next one is not listed", 1, [windowOpened], [["Runtime.evaluate s", nothing]], [opened("one")]],
+    ["a tab was open before, and the next one is not listed, and the page does not answer", 2, [windowOpened], [["Runtime.evaluate s", nothing]], [opened("one")]],
     ["a frame goes before it is heard", 1, [worker("f", "iframe")], [["Network.enable f", refused]]],
     ["a worker never answers", 1, [worker("w")], [["Network.enable w", nothing]]],
     ["the workers of a worker are not heard", 1, [worker("w")], [["Target.setAutoAttach w", refused]]],
     ["a tab that a click with Ctrl asks for refuses", 1, [requested("newTab"), alone("two")], [["Target.attachToTarget two", refused]]],
     ["a tab that a click with Ctrl asks for is listed before its request and refuses", 1, [alone("two"), requested("newWindow")], [["Target.attachToTarget two", refused]]],
-    ["a click with Ctrl asks for a tab that is not listed", 1, [requested("newTab")], [["Runtime.evaluate s", nothing]]],
-    ["one of two tabs with one address is listed", 1, [requested("newTab"), requested("newTab"), alone("two")], [["Runtime.evaluate s", nothing]]],
+    ["a click with Ctrl asks for a tab that is not listed, and the page does not answer", 2, [requested("newTab")], [["Runtime.evaluate s", nothing]]],
+    ["one of two tabs with one address is listed, and the page does not answer", 2, [requested("newTab"), requested("newTab"), alone("two")], [["Runtime.evaluate s", nothing]]],
     ["the page asks for two tabs with one address, and the second refuses", 1, [requested("newTab"), requested("newTab"), alone("two"), alone("three")], [["Target.attachToTarget three", refused]]],
     ["two tabs open with the address of one request", 1, [requested("newTab"), alone("two"), alone("three")], []],
     ["of two tabs with one address the first is listed before the request", 1, [alone("two"), requested("newTab"), alone("three")], []],
-    ["the person opens a tab, and the one that the page asks for is not listed", 1, [requested("newTab"), alone("two", `${site}/other`)], [["Runtime.evaluate s", nothing]]],
+    ["the person opens a tab, and the one that the page asks for is not listed, and the page does not answer", 2, [requested("newTab"), alone("two", `${site}/other`)], [["Runtime.evaluate s", nothing]]],
     ["Chrome blocks a tab that a script asks for with Ctrl", 0, [requested("newTab")], []],
     ["a tab of the person refuses", 0, [alone("two")], [["Target.attachToTarget two", refused]]],
     ["a tab of the person has the address of a download and refuses", 0, [requested("download"), alone("two")], [["Target.attachToTarget two", refused]]],
@@ -482,9 +492,9 @@ describe("a credential in a recording", () => {
     ["Chrome blocks a tab", 0, [windowOpened], []],
     ["an empty tab closes", 0, [windowOpened, opened("two"), shown("two", "about:blank"), gone("two")], [["Target.attachToTarget two", refused]]],
     ["a tab closed before the action", 0, [], [["Target.attachToTarget two", refused]], [opened("two", tab.target, site), gone("two")]],
-    ["the page opens nothing and does not answer", 0, [], [["Runtime.evaluate s", nothing]]],
-    ["each tab is listed and the page does not answer", 0, [windowOpened, opened("one")], [["Runtime.evaluate s", nothing]]],
-    ["another page opens a tab", 0, [{ ...windowOpened, sessionId: "of another page" }, opened("two", "other")], [["Runtime.evaluate s", nothing], ["Target.attachToTarget two", refused]]],
+    ["the page opens nothing and does not answer", 1, [], [["Runtime.evaluate s", nothing]]],
+    ["each tab is listed and the page does not answer", 1, [windowOpened, opened("one")], [["Runtime.evaluate s", nothing]]],
+    ["another page opens a tab, and the page does not answer", 1, [{ ...windowOpened, sessionId: "of another page" }, opened("two", "other")], [["Runtime.evaluate s", nothing], ["Target.attachToTarget two", refused]]],
   ];
 
   test.each(silences)("may be in a tab, a frame or a worker, and one that is not heard keeps the recording bare: %s", async (_, unheard, events, replies, earlier = []) => {
@@ -499,7 +509,7 @@ describe("a credential in a recording", () => {
         return yield* Fiber.join(recording);
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
-    expect(receipt.unheard).toBe(unheard);
+    expect([receipt.unheard, receipt.closed]).toEqual([unheard, unheard === 0 ? "ended" : "lost"]);
     expect(requests.map(({ received: body }) => textOf(body))).toEqual([unheard === 0 ? `{"a":1}` : undefined]);
   });
 

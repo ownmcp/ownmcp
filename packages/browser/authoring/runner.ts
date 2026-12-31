@@ -230,7 +230,10 @@ interface Sight {
   readonly structure?: PageStructure;
 }
 
-const holdingsOf = ({ hops, sockets, candidates, proposed }: Receipt): CaptureHoldings => ({ hops, sockets, candidates, ...(proposed === undefined ? {} : { proposed }) });
+const keptOf = ({ closed, hops, unheard, sockets, candidates, proposed }: Receipt): Kept => ({
+  disposition: closed === "lost" ? "lost" : "complete",
+  holds: { hops, unheard, sockets, candidates, ...(proposed === undefined ? {} : { proposed }) },
+});
 
 const unsent: Settlement = { outcome: "rejected", retry: "as_is" };
 
@@ -265,14 +268,14 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
 
       const stops = Effect.gen(function* () {
         const at = startedAt ?? (yield* Clock.currentTimeMillis);
-        const held = yield* Effect.exit(Exit.isFailure(recorder) ? Effect.undefined : Effect.map(recorder.value.end({ startedAt: at, listeners: [], ...(navigation === undefined ? {} : { navigation }) }), holdingsOf));
+        const held = yield* Effect.exit(Exit.isFailure(recorder) ? Effect.succeed<Kept>({ disposition: "complete" }) : Effect.map(recorder.value.end({ startedAt: at, listeners: [], ...(navigation === undefined ? {} : { navigation }) }), keptOf));
         return (ending: Ending) =>
           opened.outcome(ending).pipe(
             Effect.andThen(held),
             Effect.tap(() => opened.end),
             Effect.match({
               onFailure: ({ cause }): Kept => ({ disposition: cause === "unreadable" || cause === "diskFull" ? "pending" : "lost" }),
-              onSuccess: (holds): Kept => ({ disposition: "complete", ...(holds === undefined ? {} : { holds }) }),
+              onSuccess: (kept) => kept,
             }),
           );
       });
