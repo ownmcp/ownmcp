@@ -267,7 +267,8 @@ describe("a changing action", () => {
   test.each([
     ["answers nothing at the end", () => Effect.never, ["delivered", "sent", "lost"], 1],
     ["answers nothing and ends", (page) => Effect.andThen(page.publish([{ method: "Target.detachedFromTarget", params: { sessionId: "w" }, sessionId: tab.session }]), Effect.never), ["delivered", "sent", "complete"], 0],
-    ["is refused by Chrome at the end", () => Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Session with given id not found." })), ["delivered", "sent", "complete"], 0],
+    ["refuses the last question and stays", () => Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Cannot find default execution context" })), ["delivered", "sent", "lost"], 1],
+    ["is gone for Chrome at the end", () => Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Session with given id not found." })), ["delivered", "sent", "complete"], 0],
     ["loses its connection to Chrome at the end", () => Effect.fail(new PipeEnded({ detail: "end of input" })), ["delivered", "sent", "lost"], 1],
   ] satisfies ReadonlyArray<readonly [string, (page: Scene["browser"]) => Effect.Effect<void, BrowserFailure>, ReadonlyArray<string>, number]>)("says whether its recording missed a worker that %s, and how much it missed", async (_, last, receipt, unheard) => {
     const seen = await run(
@@ -903,6 +904,13 @@ describe("the recordings that a stop left open", () => {
     const { own, receipt, desk, counted } = await unnoted([{ method: "Network.responseReceived", sessionId: tab.session, skipped: true }]);
     const seen = await restarted(desk, own, (post) => Effect.all([post.reconciled, dispositionOf(post, own, receipt.id)]));
     expect(seen).toEqual([[{ ...counted, disposition: "lost" }], "lost"]);
+  });
+
+  test("read lost when they had no room left to say whether they missed something", async () => {
+    const { own, receipt, desk } = await unnoted();
+    const unsaid = ({ journal, stored }: Post) => reconcile(journal, { ...stored, settled: (...asked) => Effect.map(stored.settled(...asked), () => ({ ended: true })) });
+    const seen = await restarted(desk, own, (post) => Effect.all([unsaid(post), dispositionOf(post, own, receipt.id)]));
+    expect(seen).toEqual([[{ id: receipt.capture.id, disposition: "lost" }], "lost"]);
   });
 
   test("stay pending while their store does not open, and are asked again at the next start", async () => {

@@ -78,6 +78,8 @@ const atOnce = 4;
 
 const lastBodies = Duration.seconds(5);
 
+const endedSession = "Session with given id not found.";
+
 const lastAnswer = Duration.seconds(2);
 
 const lastFrames = Duration.seconds(5);
@@ -221,8 +223,8 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     let isLeft = false;
     const lastWord = (of: string) =>
-      whileThere(of, Effect.andThen(joining(of, true, false), generation.call("Runtime.evaluate", { expression: "0" }, of))).pipe(
-        Effect.catchIf((failure) => failure === "gone" || failure._tag === "Refused", () => Effect.void),
+      whileThere(of, Effect.andThen(Effect.catchTag(joining(of, true, false), "Refused", () => Effect.void), generation.call("Runtime.evaluate", { expression: "0" }, of))).pipe(
+        Effect.catchIf((failure) => failure === "gone" || (failure._tag === "Refused" && failure.detail === endedSession), () => Effect.void),
         Effect.timeout(lastAnswer),
         Effect.catch(() => Effect.sync(() => void unheard.add(of))),
       );
