@@ -1,19 +1,23 @@
 import { type Bridge, ChatError, defineBridge, type Host, RequestRefused } from "@ownmcp.dev/bridge-sdk";
 import type { InputField, SignIn, StepPlace, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
-import type { BridgeEvent, BridgeFailure, Change, Checkpoint, Connection, ThreadInfo } from "@ownmcp.dev/bridge-sdk/connect";
+import type { BridgeEvent, BridgeFailure, Change, Checkpoint, Connection, HealthState, ThreadInfo } from "@ownmcp.dev/bridge-sdk/connect";
 import { HistoryRequestId, type HistoryAnswer, type HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
 import { type Alias, MessageId, OccurrenceId, PersonId, Position, type ProvenIdentity, type ThreadAddress, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { bounded, type Download, type DownloadRequest, DownloadStopped, type OutgoingFile } from "@ownmcp.dev/bridge-sdk/media";
 import { type Message, validMentions } from "@ownmcp.dev/bridge-sdk/message";
 import type { Posted, PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { Cause, DateTime, Deferred, Duration, Effect, Option, Queue, type Redacted, Redacted as Secret, Schema, type Scope, Stream } from "effect";
+import type { SessionStoreError } from "@ownmcp.dev/bridge-sdk/session-store";
+import type { HeldState, StateChanges } from "@ownmcp.dev/bridge-sdk/state-format";
+import { Cause, DateTime, Deferred, Duration, Effect, Fiber, Option, Queue, type Redacted, Redacted as Secret, Schema, type Scope, Stream } from "effect";
 import capabilities from "./capabilities.json";
 import { type Happening, type Mark, Sent } from "./happening.ts";
 import { callOrigin, clientHeader, digestHeader, type Hello, namedAddress, Pushed, sizeHeader, socketOrigin, Welcome } from "./service.ts";
 
 const platform = capabilities.descriptor.platform;
 
-const Session = Schema.fromJsonString(Schema.Struct({ token: Schema.String, who: Schema.String }));
+const FirstSession = Schema.fromJsonString(Schema.Struct({ token: Schema.String, who: Schema.String }));
+
+const Session = Schema.fromJsonString(Schema.Struct({ token: Schema.String, person: Schema.String }));
 
 type Session = typeof Session.Type;
 
@@ -25,13 +29,27 @@ const sessionKey = "session";
 
 const renewalKey = "renewal";
 
+const renewalLimit = Duration.seconds(30);
+
+const renewalAfterTheEnd = Duration.seconds(3);
+
 const readOnly = ["history", "fetchMessage", "download", "getThread"] as const;
 
 const covered = capabilities.reads.flatMap((read) => read.covered);
 
 const bytesOf = (session: Session) => new TextEncoder().encode(Schema.encodeSync(Session)(session));
 
-export const savedSession = (session: Session): ReadonlyMap<string, Uint8Array> => new Map([[sessionKey, bytesOf(session)]]);
+export const savedSession = (session: Session): HeldState => new Map([[sessionKey, bytesOf(session)]]);
+
+const sessionIn = <A>(schema: Schema.Codec<A, string>, held: HeldState) => Schema.decodeUnknownOption(schema)(new TextDecoder().decode(held.get(sessionKey)));
+
+const state: StateChanges = {
+  migrate: (_, held) => {
+    const { token, who } = Option.getOrThrow(sessionIn(FirstSession, held));
+    return new Map([...held, ...savedSession({ token, person: who })]);
+  },
+  opens: (held) => Option.isSome(sessionIn(Session, held)),
+};
 
 const instant = (at: string) => DateTime.makeUnsafe(at);
 
@@ -43,12 +61,15 @@ const opened = (host: Host, hello: (typeof Hello.Type)["hello"], origin = socket
   Effect.gen(function* () {
     const frames = yield* Queue.unbounded<Frame, Cause.Done>();
     const socket = yield* Effect.acquireRelease(
-      Effect.sync(() => host.webSocket(`${origin}/socket`, { headers: { [clientHeader]: "1" } })),
+      Effect.sync(() => {
+        const made = host.webSocket(`${origin}/socket`, { headers: { [clientHeader]: "1" } });
+        made.addEventListener("open", () => made.send(JSON.stringify({ hello })));
+        made.addEventListener("message", ({ data }) => Queue.offerUnsafe(frames, Schema.decodeUnknownSync(Frame)(data)));
+        for (const end of ["close", "error"]) made.addEventListener(end, () => Queue.endUnsafe(frames));
+        return made;
+      }),
       (held) => Effect.sync(() => held.close()),
     );
-    socket.addEventListener("open", () => socket.send(JSON.stringify({ hello })));
-    socket.addEventListener("message", ({ data }) => Queue.offerUnsafe(frames, Schema.decodeUnknownSync(Frame)(data)));
-    for (const end of ["close", "error"]) socket.addEventListener(end, () => Queue.endUnsafe(frames));
     return { frames, send: (frame: Schema.Json) => Effect.sync(() => socket.send(JSON.stringify(frame))) };
   });
 
@@ -89,7 +110,7 @@ const signIn = (host: Host, attempt: SignIn): Effect.Effect<ProvenIdentity, Brid
           return yield* failure("signIn", new ChatError.Unauthenticated({ detail: happening.why }));
         case "SignedIn": {
           const { space, who, name, token } = happening;
-          yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token, who }), remove: [renewalKey], result: undefined }));
+          yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token, person: who }), remove: [renewalKey], result: undefined }));
           yield* send({ took: number });
           return { authority: space, subject: who, ...(name === undefined ? {} : { displayName: name }) };
         }
@@ -232,34 +253,92 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     const session = Option.getOrUndefined(yield* saved(host));
     if (session === undefined) return yield* failure("connect", new ChatError.Unauthenticated({}));
     let { token } = session;
-    const { who } = session;
-    const known: Known = { host, mine: new Set([who]) };
-    let isUp = true;
+    const { person } = session;
+    const services = yield* Effect.context<never>();
+    const known: Known = { host, mine: new Set([person]) };
+    let health: HealthState = "ready";
+    const ending = new AbortController();
+    let renewing: Fiber.Fiber<void, SessionStoreError> | undefined;
     const held = checkpoints.find((checkpoint) => checkpoint.scope === "account");
     let after = held === undefined ? null : { numbering: held.epoch, place: held.value };
     let numbering = held?.epoch;
     let origin = socketOrigin;
     const events = yield* Queue.unbounded<BridgeEvent>();
     const report = (event: BridgeEvent) => Effect.asVoid(Queue.offer(events, event));
+    const reportHealth = (next: HealthState, from?: ReadonlyArray<HealthState>) =>
+      Effect.suspend(() => {
+        if (from !== undefined && !from.includes(health)) return Effect.void;
+        health = next;
+        return report({ _tag: "Health", state: next });
+      });
 
-    const call = (path: string, signal: AbortSignal, body?: Schema.Json) => host.fetch(`${callOrigin}${path}`, { signal, method: body === undefined ? "GET" : "POST", headers: { authorization: token }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const call = (path: string, signal: AbortSignal, given: string, body?: Schema.Json, redirect: "follow" | "manual" = "follow") => host.fetch(`${callOrigin}${path}`, { signal, redirect, method: body === undefined ? "GET" : "POST", headers: { authorization: given }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
-    const read = <A>(op: string, schema: Schema.Codec<A, unknown>, path: string, body?: Schema.Json) =>
+    const answerTo = (op: string, path: string, given: string, body?: Schema.Json) => Effect.tryPromise({ try: (signal) => call(path, signal, given, body), catch: () => away(op) });
+
+    const decoded = <A>(op: string, schema: Schema.Codec<A, unknown>, response: Response) =>
       Effect.gen(function* () {
-        const response = yield* Effect.tryPromise({ try: (signal) => call(path, signal, body), catch: () => away(op) });
         if (!response.ok) return yield* failure(op, reasonOf(response));
         const json = yield* Effect.tryPromise({ try: (): Promise<unknown> => response.json(), catch: () => failure(op, new ChatError.InvalidResponse({})) });
         return yield* Schema.decodeUnknownEffect(schema)(json).pipe(Effect.mapError(() => failure(op, new ChatError.InvalidResponse({}))));
       });
 
-    const renewed = Effect.gen(function* () {
-      const isMarked = yield* host.store.transact([renewalKey], (marks) => (marks.has(renewalKey) ? { result: true } : { set: new Map([[renewalKey, new Uint8Array([1])]]), result: false }));
-      if (isMarked) return;
-      const answer = yield* Effect.option(read("renew", Schema.Struct({ token: Schema.String }), "/renew", { token }));
-      if (Option.isNone(answer)) return;
-      yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token: answer.value.token, who }), remove: [renewalKey], result: undefined }));
-      token = answer.value.token;
+    const renewal = Effect.uninterruptibleMask((interruptible) =>
+      Effect.gen(function* () {
+        const isMarked = yield* host.store.transact([renewalKey], (marks) => (marks.has(renewalKey) ? { result: true } : { set: new Map([[renewalKey, new Uint8Array([1])]]), result: false }));
+        if (isMarked) return;
+        if (ending.signal.aborted) return yield* host.store.transact([renewalKey], () => ({ remove: [renewalKey], result: undefined }));
+        const request = Effect.flatMap(answerTo("renew", "/renew", token, { token }), (response) => decoded("renew", Schema.Struct({ token: Schema.String }), response));
+        const answer = yield* interruptible(Effect.option(Effect.timeout(request, renewalLimit)));
+        if (Option.isNone(answer)) return;
+        yield* host.store.transact([sessionKey, renewalKey], () => ({ set: savedSession({ token: answer.value.token, person }), remove: [renewalKey], result: undefined }));
+        token = answer.value.token;
+      }),
+    );
+
+    const renewed = (given: string) =>
+      Effect.suspend(() => {
+        if (ending.signal.aborted || token !== given) return Effect.void;
+        if (renewing !== undefined) return Fiber.join(renewing);
+        const started = Effect.runForkWith(services)(renewal);
+        renewing = started;
+        started.addObserver(() => (renewing = undefined));
+        return Fiber.join(started);
+      });
+
+    const settled = Effect.suspend(() => (renewing === undefined ? Effect.void : Effect.asVoid(Fiber.await(renewing))));
+
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        yield* Effect.timeoutOption(settled, renewalAfterTheEnd);
+        if (renewing !== undefined) yield* Fiber.interrupt(renewing);
+      }),
+    );
+
+    const theEnd = Effect.callback<void>((resume) => {
+      const end = () => resume(Effect.void);
+      if (ending.signal.aborted) return end();
+      ending.signal.addEventListener("abort", end, { once: true });
+      return Effect.sync(() => ending.signal.removeEventListener("abort", end));
     });
+
+    const whileOpen = <Other, A, E, R>(over: () => Other, running: Effect.Effect<A, E, R>): Effect.Effect<A, E | Other, R> => Effect.suspend((): Effect.Effect<A, E | Other, R> => (ending.signal.aborted ? Effect.fail(over()) : Effect.raceFirst(running, Effect.andThen(theEnd, Effect.suspend(() => Effect.fail(over()))))));
+
+    const unlessOver = <A, E, R>(sending: Effect.Effect<A, E, R>) => Effect.suspend(() => (ending.signal.aborted ? Effect.never : sending));
+
+    const signed = <E>(sending: (given: string) => Effect.Effect<Response, E>): Effect.Effect<Response, E | SessionStoreError> =>
+      Effect.gen(function* () {
+        const send = (given: string) => unlessOver(sending(given));
+        const given = token;
+        const first = yield* send(given);
+        if (first.status !== 401) return first;
+        yield* renewed(given);
+        const last = token === given ? first : yield* send(token);
+        if (last.status === 401 && !ending.signal.aborted) yield* reportHealth("signed_out", ["ready", "disconnected"]);
+        return last;
+      });
+
+    const read = <A>(op: string, schema: Schema.Codec<A, unknown>, path: string, body?: Schema.Json) => whileOpen(() => away(op), Effect.flatMap(signed((given) => answerTo(op, path, given, body)), (response) => decoded(op, schema, response)));
 
     const checkpointOf = (happening: Happening): Checkpoint | undefined => {
       if (!("place" in happening) || happening.place === undefined || numbering === undefined) return undefined;
@@ -269,15 +348,15 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     };
 
     const listen = Effect.gen(function* () {
-      const { frames, send } = yield* opened(host, { token, after, signsIn: false }, origin);
+      const given = token;
+      const { frames, send } = yield* opened(host, { token: given, after, signsIn: false }, origin);
       for (;;) {
         const taken = yield* Effect.option(Queue.take(frames));
         if (Option.isNone(taken)) return "lost" as const;
         const frame = taken.value;
         if ("welcome" in frame) {
-          isUp = true;
-          yield* host.store.transact([renewalKey], () => ({ remove: [renewalKey], result: undefined }));
-          yield* report({ _tag: "Health", state: "ready" });
+          yield* host.store.transact([renewalKey], () => (renewing === undefined ? { remove: [renewalKey], result: undefined } : { result: undefined }));
+          yield* reportHealth("ready");
           if (after !== null && after.numbering !== frame.numbering) {
             yield* report({ _tag: "SyncGap", source: "repair", changeKinds: ["MessageCreated"] });
             after = null;
@@ -286,7 +365,12 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
           continue;
         }
         const { happening, number, again = false } = frame;
-        if (happening._tag === "TokenEnds") yield* renewed;
+        if (happening._tag === "TokenEnds") yield* renewed(token);
+        if (happening._tag === "SessionEnded") {
+          if (happening.why === "signed_out") yield* settled;
+          if (happening.why === "signed_out" && token !== given) return "lost" as const;
+          health = happening.why;
+        }
         if (happening._tag === "AddressNamed") origin = namedAddress(happening.host);
         const event = eventOf(known, happening, again, checkpointOf(happening));
         if (event !== undefined) yield* report(event);
@@ -297,8 +381,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
 
     yield* Effect.gen(function* () {
       while ((yield* listen) === "lost") {
-        if (isUp) yield* report({ _tag: "Health", state: "disconnected" });
-        isUp = false;
+        yield* reportHealth("disconnected", ["ready"]);
         yield* Effect.sleep("20 millis");
       }
     }).pipe(Effect.catch((error) => Effect.die(error)), Effect.forkScoped);
@@ -321,14 +404,24 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       });
 
     const write = (path: string, id: WriteRequestId, thread: ThreadAddress, body: Schema.JsonObject): Effect.Effect<WriteOutcome> =>
-      Effect.gen(function* () {
-        const response = yield* Effect.tryPromise((signal) => call(path, signal, { ...body, key: id, chat: thread.id }));
-        if (response.status >= 500) return { _tag: "Unknown", request: id } as const;
-        if (!response.ok) return { _tag: "Rejected", request: id, reason: reasonOf(response) } as const;
-        const accepted = Schema.decodeUnknownSync(Accepted)(yield* Effect.tryPromise((): Promise<unknown> => response.json()));
-        if (accepted.id !== undefined && accepted.at !== undefined) yield* report({ _tag: "PostLinked", request: id, posted: { id: MessageId.make(accepted.id), thread, timestamp: instant(accepted.at) } });
-        return { _tag: "Submitted", request: id, ...(accepted.reference === undefined ? {} : { reference: accepted.reference }) } as const;
-      }).pipe(Effect.catchCause(() => Effect.succeed({ _tag: "Unknown", request: id } as const)));
+      Effect.suspend(() => {
+        let mayHaveLeft = false;
+        const send = (given: string) =>
+          Effect.tryPromise((signal) => {
+            mayHaveLeft = true;
+            return call(path, signal, given, { ...body, key: id, chat: thread.id }, "manual");
+          }).pipe(Effect.tap(({ status }) => Effect.sync(() => void (mayHaveLeft = status !== 401))));
+        const answered = Effect.gen(function* () {
+          const response = yield* signed(send);
+          const reason = response.ok ? undefined : reasonOf(response);
+          if (reason?._tag === "InvalidResponse") return { _tag: "Unknown", request: id } as const;
+          if (reason !== undefined) return { _tag: "Rejected", request: id, reason } as const;
+          const accepted = Schema.decodeUnknownSync(Accepted)(yield* Effect.tryPromise((): Promise<unknown> => response.json()));
+          if (accepted.id !== undefined && accepted.at !== undefined) yield* report({ _tag: "PostLinked", request: id, posted: { id: MessageId.make(accepted.id), thread, timestamp: instant(accepted.at) } });
+          return { _tag: "Submitted", request: id, ...(accepted.reference === undefined ? {} : { reference: accepted.reference }) } as const;
+        });
+        return whileOpen(notSent, answered).pipe(Effect.catchCause(() => Effect.succeed(mayHaveLeft ? ({ _tag: "Unknown", request: id } as const) : ({ _tag: "Rejected", request: id, reason: notSent() } as const))));
+      });
 
     const findPost = (id: WriteRequestId): Effect.Effect<Posted | null, BridgeFailure> =>
       Effect.map(read("findPost", Held, `/post?key=${encodeURIComponent(id)}`), (held) => (held === null ? null : { id: MessageId.make(held.id), thread: addressIn(host, held.chat), timestamp: held.at }));
@@ -338,7 +431,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       return Stream.runForEach(content, (part) =>
         Effect.gen(function* () {
           const query = new URLSearchParams({ upload, from: String(from) });
-          const response = yield* Effect.tryPromise({ try: (signal) => host.fetch(`${callOrigin}/part?${query}`, { signal, method: "POST", headers: { authorization: token }, body: part.slice() }), catch: notSent });
+          const response = yield* signed((given) => Effect.tryPromise({ try: (signal) => host.fetch(`${callOrigin}/part?${query}`, { signal, method: "POST", headers: { authorization: given }, body: part.slice() }), catch: notSent })).pipe(Effect.catchTag(["WriterRetired", "KeyUnread"], () => Effect.fail(notSent())));
           if (!response.ok) return yield* Effect.fail(refusalOf(response));
           from += part.byteLength;
         }),
@@ -348,7 +441,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     const withFiles = new Map<WriteRequestId, WriteOutcome>();
 
     const sendWithFiles = ({ id, thread, content: { text } }: PostRequest, files: ReadonlyArray<OutgoingFile>): Effect.Effect<WriteOutcome> =>
-      Effect.forEach(files, (file, index) => Effect.as(uploaded(`${id}-${index}`, file), { upload: `${id}-${index}`, name: file.name, contentType: file.contentType })).pipe(
+      whileOpen(notSent, Effect.forEach(files, (file, index) => Effect.as(uploaded(`${id}-${index}`, file), { upload: `${id}-${index}`, name: file.name, contentType: file.contentType }))).pipe(
         Effect.catchTag("FileStopped", () => Effect.fail(notSent())),
         Effect.flatMap((named) => write("/send", id, thread, { text, files: named })),
         Effect.catch((reason) => Effect.succeed({ _tag: "Rejected", request: id, reason } as const)),
@@ -364,11 +457,12 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         return Effect.tap(sendWithFiles(request, files), (outcome) => Effect.sync(() => void (outcome._tag === "Rejected" ? withFiles.delete(id) : withFiles.set(id, outcome))));
       });
 
-    const download = ({ attachment, maxBytes, resume }: DownloadRequest): Effect.Effect<Download, BridgeFailure | DownloadStopped, Scope.Scope> =>
-      Effect.gen(function* () {
+    const download = ({ attachment, maxBytes, resume }: DownloadRequest): Effect.Effect<Download, BridgeFailure | DownloadStopped, Scope.Scope> => {
+      const answered = Effect.gen(function* () {
         const address = yield* read("download", Schema.String, `/file?id=${encodeURIComponent(attachment.id)}`);
-        const { signal } = yield* Effect.acquireRelease(Effect.sync(() => new AbortController()), (held) => Effect.sync(() => held.abort()));
-        const asked = (headers: Readonly<Record<string, string>>) => Effect.tryPromise({ try: () => host.fetch(address, { signal, headers }), catch: (error) => (error instanceof RequestRefused ? failure("download", new ChatError.Forbidden({})) : away("download")) });
+        const own = yield* Effect.acquireRelease(Effect.sync(() => new AbortController()), (held) => Effect.sync(() => held.abort()));
+        const signal = AbortSignal.any([own.signal, ending.signal]);
+        const asked = (headers: Readonly<Record<string, string>>) => unlessOver(Effect.tryPromise({ try: () => host.fetch(address, { signal, headers }), catch: (error) => (error instanceof RequestRefused ? failure("download", new ChatError.Forbidden({})) : away("download")) }));
         const first = yield* asked(resume === undefined ? {} : { range: `bytes=${resume.from}-`, "if-range": resume.version });
         const response = first.status === 416 ? yield* asked({}) : first;
         const { body, headers, ok, status } = response;
@@ -380,8 +474,12 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         const content = Stream.fromReadableStream({ evaluate: () => body, onError: () => away("download") }).pipe(bounded({ maxBytes, attachment, from, ...stated }));
         return { from, content, ...stated, ...(version === null ? {} : { version }), ...(sha256 === null ? {} : { sha256 }) };
       });
+      return whileOpen(() => away("download"), answered);
+    };
 
     const ChatSeen = Schema.Struct({ chat: Schema.String, kind: Schema.Literals(["channel", "thread", "direct"]), name: Schema.optionalKey(Schema.String), topic: Schema.optionalKey(Schema.String), under: Schema.optionalKey(Schema.Struct({ kind: Schema.Literals(["space", "thread"]), id: Schema.String })), readOnly: Schema.optionalKey(Schema.Literal(true)) });
+
+    yield* Effect.addFinalizer(() => Effect.sync(() => ending.abort()));
 
     return {
       events: Stream.fromQueue(events),
@@ -397,4 +495,4 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     };
   });
 
-export const chatBridge: Bridge = defineBridge({ capabilities, signIn, connect });
+export const chatBridge: Bridge = defineBridge({ capabilities, signIn, connect, state });

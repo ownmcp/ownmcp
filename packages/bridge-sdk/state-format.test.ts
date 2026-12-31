@@ -3,7 +3,7 @@ import { Result, Schema } from "effect";
 import { migrationPath, StateFormats } from "./state-format.ts";
 
 const formats = Schema.decodeUnknownSync(StateFormats)({
-  reads: [3, 5],
+  reads: [1, 3, 5],
   writes: 5,
   migrations: [
     { from: 1, to: 2 },
@@ -22,12 +22,16 @@ describe("migrationPath", () => {
     expect({ one: pathFrom(1), three: pathFrom(3), five: pathFrom(5) }).toEqual({ one: ["1-2", "2-5"], three: ["3-4", "4-5"], five: [] });
   });
 
-  test("opens a format as it is when the bridge reads it and names no migration", () => {
-    expect(pathFrom(3, { ...formats, migrations: [] })).toEqual([]);
+  test("is empty for the format that the bridge writes alone", () => {
+    expect({ written: pathFrom(5, { ...formats, migrations: [] }), older: pathFrom(3, { ...formats, migrations: [] }) }).toEqual({ written: [], older: { found: 3, supported: [1, 3, 5] } });
   });
 
   test("refuses a newer and an unconnected format, and names the ones that the bridge reads", () => {
-    expect({ newer: pathFrom(6), old: pathFrom(1, { ...formats, migrations: [{ from: 1, to: 2 }] }) }).toEqual({ newer: { found: 6, supported: [3, 5] }, old: { found: 1, supported: [3, 5] } });
+    expect({ newer: pathFrom(6), old: pathFrom(1, { ...formats, migrations: [{ from: 1, to: 2 }] }) }).toEqual({ newer: { found: 6, supported: [1, 3, 5] }, old: { found: 1, supported: [1, 3, 5] } });
+  });
+
+  test("refuses a format that has migrations and that the bridge does not read", () => {
+    expect(pathFrom(2)).toEqual({ found: 2, supported: [1, 3, 5] });
   });
 });
 

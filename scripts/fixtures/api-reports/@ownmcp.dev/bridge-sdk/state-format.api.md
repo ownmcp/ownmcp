@@ -9,7 +9,18 @@ import { Schema } from 'effect';
 import { YieldableError } from 'effect/Cause';
 
 // @public (undocumented)
+export type HeldState = ReadonlyMap<string, Uint8Array>;
+
+// @public (undocumented)
 export const migrationPath: (input: StateFormats, found: number) => Result.Result<ReadonlyArray<StateMigration>, UndeclaredFormat>;
+
+// @public (undocumented)
+export interface StateChanges {
+    // (undocumented)
+    readonly migrate: (step: StateMigration, held: HeldState) => HeldState;
+    // (undocumented)
+    readonly opens: (held: HeldState) => boolean;
+}
 
 // @public (undocumented)
 export const StateFormats: Schema.Struct<{

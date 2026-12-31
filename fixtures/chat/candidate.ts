@@ -17,7 +17,7 @@ const candidate: Candidate = {
       calls,
       lastWrite,
       open,
-      session: starts === "signed out" ? new Map() : savedSession({ token, who: self }),
+      session: starts === "signed out" ? new Map() : savedSession({ token, person: self }),
       count: (of) => {
         switch (of) {
           case "renewals":
