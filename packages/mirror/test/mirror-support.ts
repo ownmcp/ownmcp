@@ -1,24 +1,20 @@
 import { dataFile, libraryFile } from "@ownmcp.dev/icu/build";
 import { type Clock, Effect, Layer, type Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { SqlClient, type SqlError } from "effect/sql";
+import type { SqlClient, SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Carrier } from "../carrier.ts";
 import type { Journal } from "../../core/journal.ts";
 import { rowFenceOf } from "../../core/mirror-answers.ts";
-import { type FenceCheck, type FenceRow, makeMirror, type Mirror, type MirrorOptions, mirrorMigrations, type Observation, type Retention, type Verdict } from "../mirror.ts";
-import { type Migrations, open } from "../store.ts";
+import { type FenceCheck, type FenceRow, type Mirror, type MirrorOptions, mirrorMigrations, type Observation, openMirror, type Retention, type Verdict } from "../mirror.ts";
+import type { Migrations } from "../store.ts";
 import { Unicode, unicodeAt } from "../unicode.ts";
 import { carrier, keyOf } from "./support.ts";
 
 export const unicode = Effect.runSync(unicodeAt({ library: libraryFile(), data: dataFile() }));
 
-export const mirrorAt = (file: string, generation: "fresh" | "retained", migrations: Migrations = mirrorMigrations, options: MirrorOptions = {}) =>
-  Effect.gen(function* () {
-    const sql = yield* open({ path: file, key: keyOf(5), identity: "account", generation, migrations });
-    const mirror = yield* makeMirror(options).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-    return { mirror, sql };
-  });
+export const mirrorAt = (file: string, generation: "fresh" | "retained", migrations: Migrations = mirrorMigrations, options: Partial<MirrorOptions> = {}) =>
+  openMirror({ path: file, key: keyOf(5), identity: "account", generation, migrations }, options);
 
 export const runMirror = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | Carrier | Unicode | Reactivity.Reactivity>) =>
   Effect.runPromise(effect.pipe(Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provideService(Unicode, unicode), Effect.provide(Layer.merge(Reactivity.layer, TestClock.layer()))));

@@ -10,7 +10,7 @@ import { type AccountSearch, type Hit, type Interval, limits, type Progress, typ
 import corpus from "./test/search-corpus.json";
 import { beforeFirstBody, cache, ledger, mirrorAt, nameOf, observation, runMirror, ticking, unicode, wall } from "./test/mirror-support.ts";
 import { Unicode } from "./unicode.ts";
-import { scratch } from "./test/support.ts";
+import { keyOf, scratch } from "./test/support.ts";
 
 const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}";
 
@@ -644,7 +644,7 @@ const clock = (hour: number, minute: number) => (hour * 60 + minute) * 60_000;
 
 const proven = (mirror: Mirror, start: number, end: number, entity = "granted") => mirror.verified({ scope: "granted", entity, start, end, fenceEpoch: 0, kind: "searchable", members: [] });
 
-const named = (directory: string, name: string, bodies: Readonly<Record<string, string>>, options: MirrorOptions = {}) =>
+const named = (directory: string, name: string, bodies: Readonly<Record<string, string>>, options: Partial<MirrorOptions> = {}) =>
   Effect.gen(function* () {
     const { mirror, sql } = yield* mirrorAt(path.join(directory, `${name}.db`), "fresh", mirrorMigrations, options);
     for (const [id, body] of Object.entries(bodies)) yield* mirror.put(observation(id, body));
@@ -1270,7 +1270,8 @@ describe("open and closed kinds of entity", () => {
       await scratch(async (directory) => {
         const [open, named] = await runMirror(
           Effect.gen(function* () {
-            const { sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+            const file = path.join(directory, "a.db");
+            const { sql } = yield* mirrorAt(file, "fresh");
             const sent: Array<{ readonly statement: string; readonly params: ReadonlyArray<unknown> | undefined }> = [];
             const recorded = new Proxy(sql, {
               get: (target, key): unknown =>
@@ -1281,7 +1282,7 @@ describe("open and closed kinds of entity", () => {
                     }
                   : Reflect.get(target, key),
             });
-            const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, recorded));
+            const mirror = yield* makeMirror({ proven: () => Effect.never }).pipe(Effect.provideService(SqlClient.SqlClient, recorded));
             const planOf = (asked: AccountSearch) =>
               Effect.gen(function* () {
                 sent.length = 0;
