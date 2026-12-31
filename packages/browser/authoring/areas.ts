@@ -71,6 +71,8 @@ const shownIn = (drawn: Drawn): Shown => {
 
 const frames = new Set(["fencedframe", "frame", "iframe"]);
 
+const holdsDocument = (drawn: Drawn, node: number) => frames.has(drawn.name(node)) || drawn.inner(node) !== undefined;
+
 export interface Piece {
   readonly laid: Laid;
   readonly shown: string;
@@ -89,7 +91,6 @@ const piecesOf = (drawn: Drawn): ReadonlyArray<Piece> => {
 
 interface Around {
   readonly view: View;
-  readonly documents: ReadonlyArray<Drawn>;
   readonly matching: Matching;
   readonly pause: Pause;
   readonly page: Page;
@@ -110,7 +111,7 @@ const isUntied = (drawn: Drawn) => {
   return ({ laid: { node }, field }: Piece) => field !== undefined || drawn.name(node) !== "#text" || drawn.name(drawn.parent(node)).startsWith("::") || isClosed[node] === true;
 };
 
-const unclearIn = (drawn: Drawn, pieces: ReadonlyArray<Piece>, isRead: (piece: Piece) => boolean, { view, matching, page, pause }: Around) =>
+const unclearIn = (drawn: Drawn, pieces: ReadonlyArray<Piece>, isRead: (piece: Piece) => boolean, isDrawnElsewhere: (node: number) => boolean, { view, matching, page, pause }: Around) =>
   Effect.gen(function* () {
     const [found, near, isLoose] = [new Set<number>(), new Set<number>(), isUntied(drawn)];
     const tied: Array<{ readonly index: number; readonly node: number; readonly text: string }> = [];
@@ -122,9 +123,9 @@ const unclearIn = (drawn: Drawn, pieces: ReadonlyArray<Piece>, isRead: (piece: P
       else tied.push({ index, node: laid.node, text });
       if ((laid.lines.length > 0 ? laid.lines : [laid.box]).some(({ x, y, width, height }) => !(x > view.width + beside || y > view.height + beside || x + width < -beside || y + height < -beside))) near.add(laid.node);
     }
-    const drawnTexts = yield* page.drawnAmong(new Set(tied.flatMap(({ node, text }) => (near.has(node) ? [] : [text]))));
-    const known = Map.groupBy(new Map(tied.flatMap(({ node, text }) => (near.has(node) ? [[node, text] as const] : []))), ([, text]) => text);
-    const asked = tied.filter(({ node, text }) => near.has(node) || (drawnTexts[text] ?? 0) > (known.get(text)?.length ?? 0));
+    const isNear = (node: number) => near.has(node) || isDrawnElsewhere(node);
+    const drawnTexts = new Set(yield* page.drawnAmong(new Set(tied.flatMap(({ node, text }) => (isNear(node) ? [] : [text])))));
+    const asked = tied.filter(({ node, text }) => isNear(node) || drawnTexts.has(text));
     const areClear = yield* page.areClear(asked.map(({ node, text }) => ({ node: drawn.identity(node), text })), matching.isMatch);
     for (const [at, { index }] of asked.entries()) if (areClear[at] !== true) found.add(index);
     return found;
@@ -213,7 +214,7 @@ interface Wanted {
   readonly reason: Reason;
 }
 
-const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, matching, pause }: Around, drawnInPlace: (node: number) => Effect.Effect<void, NoPicture>) =>
+const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { matching, pause }: Around, drawnInPlace: (node: number) => Effect.Effect<void, NoPicture>) =>
   Effect.gen(function* () {
     const { drawn, effects, svgs } = shown;
     const wanted: Array<Wanted> = [];
@@ -235,11 +236,9 @@ const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, mat
         if (isFiltered[node] === true) return yield* new NoPicture({ reason: "filter" });
         wanted.push({ node, box, reason: "picture" });
       }
-      if (frames.has(name)) {
-        const inner = documents[drawn.inner(node) ?? documents.length];
-        if (effects[node]?.has("filter") === true && inner?.laid.some(({ text = "" }) => text.trim() !== "") === true) return yield* new NoPicture({ reason: "filter" });
-        wanted.push({ node, box, reason: "frame" });
-      }
+      const isHolder = holdsDocument(drawn, node);
+      if (isHolder && effects[node]?.has("filter") === true) return yield* new NoPicture({ reason: "filter" });
+      if (isHolder) wanted.push({ node, box, reason: "frame" });
       const field = fields.get(node);
       if (field !== undefined && (yield* isSecretField(field, matching))) {
         if (!field.isDotted && field.value !== "") yield* drawnInPlace(node);
@@ -282,7 +281,7 @@ const readShown = (shown: Shown, around: Around) =>
       return field !== undefined || laid.lines.length > 0 || skippedAt === undefined || isVisible(skippedAt);
     };
     if (yield* holdsCopied(shown, isCopied, matching)) return yield* new NoPicture({ reason: "use" });
-    const found = new Set([...(yield* joinedIn(drawn, pieces, around)), ...(yield* unclearIn(drawn, pieces, isRead, around))]);
+    const found = new Set([...(yield* joinedIn(drawn, pieces, around)), ...(yield* unclearIn(drawn, pieces, isRead, isDrawnElsewhere, around))]);
     const matched = [...found].toSorted((one, other) => one - other).flatMap((at) => pieces[at] ?? []).filter((piece) => isRead(piece) && (piece.field !== undefined || piece.shown.trim() !== ""));
     for (const { laid } of matched) {
       yield* drawnInPlace(laid.node);
@@ -290,7 +289,7 @@ const readShown = (shown: Shown, around: Around) =>
     }
 
     const covered = yield* elementsIn(shown, pieces, around, drawnInPlace);
-    const holders = drawn.laid.filter(({ node }) => frames.has(drawn.name(node)));
+    const holders = drawn.laid.filter(({ node }) => holdsDocument(drawn, node));
     const elementsOf = (nodes: ReadonlyArray<number>) => [...new Set(nodes.flatMap((node) => elementsAt(drawn, node)))];
     yield* page.withoutPseudo(elementsOf(matched.map(({ laid }) => laid.node)), elementsOf([...covered, ...holders].map(({ node }) => node)));
     const read = new Set([...matched.map(({ laid }) => laid.node), ...covered.map(({ node }) => node)]);
@@ -331,7 +330,7 @@ export const readingOf = ({ metrics, snapshot }: Answers, compared: Compared, pa
     const matching = yield* makeMatching(compared, pause);
     const [first] = documents;
     if (first === undefined) return yield* failed;
-    const { areas, matches } = yield* readShown(shownIn(first), { view, documents, matching, pause, page });
+    const { areas, matches } = yield* readShown(shownIn(first), { view, matching, pause, page });
     return { view, scroll: first.scroll, matches: new Set(matches), areas: once(areas) };
   }).pipe(Effect.catchDefect(() => Effect.fail(failed)));
 

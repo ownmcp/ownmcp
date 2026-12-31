@@ -16,6 +16,8 @@ const manyLines = `<div id="many"></div><script>document.querySelector("#many").
 
 const atTheEnd = `<script>scrollTo(0, document.body.scrollHeight)</script>`;
 
+const farAbove = (style: string) => `<div class="far" aria-hidden="true" style="position:absolute;top:-500px;left:40px;color:aqua;${style}">correcthorse</div><div style="height:300px"></div>`;
+
 const drawing = (width: number, height: number, colour = "red") =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="${colour}"/></svg>`)}`;
 
@@ -248,6 +250,11 @@ const tightFont = `<style>@font-face { font-family: tight; src: local("DejaVu Sa
 const baseSelect = `<style>select, ::picker(select) { appearance: base-select }</style>`;
 
 const refused = {
+  farShadow: `${farAbove("text-shadow:0 700px red")}${copying}`,
+  farReflection: `${farAbove("color:red;-webkit-box-reflect:below 600px")}${copying}`,
+  farFirstLineShadow: `<style>.far::first-line { text-shadow: 0 700px red }</style>${farAbove("")}${copying}`,
+  filterAroundInnerFrame: `<iframe style="filter:drop-shadow(0 200px red);height:120px" srcdoc="<iframe srcdoc='<b>words</b>'></iframe>"></iframe>`,
+  filterAroundObject: `<object data="data:text/html,<b>words</b>" type="text/html" style="filter:drop-shadow(0 200px red);height:120px"></object>`,
   columnsFar: `<div style="columns:2;column-fill:auto;height:2000px"><div style="height:1960px"></div><div class="r" aria-hidden="true" style="white-space:pre;orphans:1;widows:1">${Array.from({ length: 12 }, () => "correcthorse").join("\n")}</div></div>${copying}`,
   iconName: `<a class="r" href="/next" style="text-decoration:none"><i role="img" aria-label="Password:" style="color:aqua">*</i> correcthorse</a>`,
   tightFont: `${tightFont}<p class="r tight">${pictureSecret}</p>`,

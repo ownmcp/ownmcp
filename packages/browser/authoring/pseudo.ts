@@ -19,20 +19,31 @@ declare const CSS: { readonly escape: (name: string) => string; readonly support
 
 declare const getComputedStyle: (element: PageElement, pseudo?: string) => Styled;
 
-function pseudoInPage(this: { readonly bare: Bare }, count: number, ...elements: ReadonlyArray<PageElement>) {
+export type Outlines = () => (element: object) => "none" | "shadow" | "stroke";
+
+export function outlinesInPage(): ReturnType<Outlines> {
   const highlights = Array.from(CSS.highlights.keys(), (name) => `::highlight(${CSS.escape(name)})`);
   const marked = ["::spelling-error", "::grammar-error", "::search-text"].filter((pseudo) => CSS.supports(`selector(${pseudo})`));
   const pseudos = ["::first-line", "::selection", "::target-text", ...marked, ...highlights];
+  return (element) => {
+    for (const pseudo of pseudos) {
+      const { textShadow, webkitTextStrokeWidth } = getComputedStyle(element as PageElement, pseudo);
+      if (textShadow !== "none") return "shadow";
+      if (webkitTextStrokeWidth !== "0px") return "stroke";
+    }
+    return "none";
+  };
+}
+
+function pseudoInPage(this: { readonly bare: Bare; readonly outlines: Outlines }, count: number, ...elements: ReadonlyArray<PageElement>) {
+  const outlineOf = this.outlines();
   const hasContent = CSS.supports("selector(::details-content)");
   const known = new Set<PageElement>();
   for (const [index, first] of elements.entries())
     for (let element: PageElement | undefined = first; element !== undefined && !known.has(element); ) {
       known.add(element);
-      for (const pseudo of index < count ? pseudos : []) {
-        const { textShadow, webkitTextStrokeWidth } = getComputedStyle(element, pseudo);
-        if (textShadow !== "none") return "shadow";
-        if (webkitTextStrokeWidth !== "0px") return "stroke";
-      }
+      const outline = index < count ? outlineOf(element) : "none";
+      if (outline !== "none") return outline;
       const own: PageElement = this.bare(element);
       if (own.matches("select, textarea")) {
         const { appearance, overflowClipMargin, overflowX, overflowY } = getComputedStyle(element);
