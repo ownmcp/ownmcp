@@ -145,9 +145,14 @@ describe("what a person deleted", () => {
     expect(outcome).toEqual({ refusal: "store", between: 701, held: ['later@garden "Later"'] });
   });
 
-  test("a deletion of 1,200 messages that is done lets the next start read none of them, and an older message stays away", async () => {
+  const watching = () => {
     const read: Array<string> = [];
     const watched = { ...carrier, prepare: (...given: Parameters<typeof carrier.prepare>) => (read.push(given[1]), carrier.prepare(...given)) };
+    return { read, watched };
+  };
+
+  test("a deletion of 1,200 messages that is done lets the next start read none of them, and an older message stays away", async () => {
+    const { read, watched } = watching();
     const outcome = await onStore((starts) =>
       Effect.gen(function* () {
         yield* starts((life) => life.live(...many(1_200), emptied("ThreadCleared", "garden", { last: "10:00" })));
@@ -171,11 +176,12 @@ describe("what a person deleted", () => {
     test(`a deletion of ${count === 0 ? "a chat without a message" : "one message"} is done at once, and the next start reads nothing of the chat`, async () => {
       const outcome = await onStore((starts) =>
         Effect.gen(function* () {
-          yield* starts((life) => life.live(...many(count), emptied("ThreadCleared", "garden", { last: "10:00" })));
-          return yield* starts((life) => makeIntakeStore(life.sql).unfinishedBounds);
+          const { read, watched } = watching();
+          const left = yield* starts((life) => Effect.andThen(life.live(...many(count), emptied("ThreadCleared", "garden", { last: "10:00" })), makeIntakeStore(life.sql).unfinishedBounds));
+          return { left, started: yield* starts(() => Effect.sync(() => read.filter((statement) => statement.includes("$.timestamp"))), { carrier: watched }) };
         }),
       );
-      expect(outcome).toEqual([]);
+      expect(outcome).toEqual({ left: [], started: [] });
     });
 
   test("a later deletion that arrives between two parts is done at the next start", async () => {
