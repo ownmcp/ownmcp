@@ -210,23 +210,42 @@ fn shows_one_message_box_and_no_engine_until_it_is_closed(home: &Home) {
 }
 
 #[test]
-fn a_start_by_hand_in_a_read_only_home_shows_a_message_box_frees_the_bus_name_and_ends_with_exit_code_1() {
+fn a_start_by_hand_in_a_read_only_home_ends_with_exit_code_1_and_leaves_one_message_box() {
     let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let home = read_only_home("message-box");
-    let (mut shell, refused) = launched(shell(&home));
-    wait_for(&refused, COLD_START, |line| line == cannot_save(&home), "the line of the refused start");
+    let refused = shell(&home).spawn().unwrap_or_else(|error| panic!("the shell does not start: {error}"));
+    let (status, stderr) = leave(refused);
+
+    assert_eq!((status.code(), stderr.trim_end()), (Some(1), cannot_save(&home).as_str()));
+    assert!(!owned(), "the message box owns {BUS_NAME}");
+    shows_one_message_box_and_no_engine_until_it_is_closed(&home);
+}
+
+#[test]
+fn a_click_beside_the_message_of_a_failed_start_opens_the_only_app() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("beside-message");
+    let closed = read_only_home("beside-message-closed");
+    let refused = shell(&home)
+        .env("XDG_RUNTIME_DIR", closed.path())
+        .spawn()
+        .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
     shows_a_message_box();
-    assert!(!owned(), "the refused shell still owns {BUS_NAME}");
+
+    let mut click = shell(&home);
+    click.arg("ownmcp://settings");
+    let (clicked, seen) = launched(click);
+    assert!(started(&seen, COLD_START), "the click beside the message box opened no app");
+    let (status, stderr) = leave(refused);
+    assert_eq!(status.code(), Some(1), "the failed start ended with {status:?}: {stderr}");
+    owner_of(&home, &clicked.0, &[], Overlap::Retiring);
+    drop(clicked);
     let deadline = Instant::now() + WAIT;
-    let status = loop {
-        close_the_message_box();
-        if let Some(status) = shell.0.try_wait().unwrap_or_else(|error| panic!("the shell cannot be awaited: {error}")) {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "the message box stayed open for {WAIT:?}");
+    while programs(&home) != [format!("{SHELL} --tell")] {
+        assert!(Instant::now() < deadline, "beside the message box {:?} still run", programs(&home));
         std::thread::sleep(Duration::from_millis(100));
-    };
-    assert_eq!(status.code(), Some(1), "the closed message box ended the shell with {status:?}");
+    }
+    shows_one_message_box_and_no_engine_until_it_is_closed(&home);
 }
 
 #[test]
@@ -426,6 +445,20 @@ fn engines(home: &Home) -> Vec<(u32, u32)> {
             let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
             let parent = stat.rsplit_once(") ")?.1.split(' ').nth(1)?.parse::<u32>().ok()?;
             (supervised && ours).then_some((pid, parent))
+        })
+        .collect()
+}
+
+fn programs(home: &Home) -> Vec<String> {
+    let data = format!("XDG_DATA_HOME={}", home.path().join("data").display());
+    std::fs::read_dir("/proc")
+        .unwrap_or_else(|error| panic!("/proc is unreadable: {error}"))
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let environment = std::fs::read(entry.path().join("environ")).ok()?;
+            let command = std::fs::read(entry.path().join("cmdline")).ok()?;
+            let ours = environment.split(|byte| *byte == 0).any(|variable| variable == data.as_bytes());
+            (ours && !command.is_empty()).then(|| String::from_utf8_lossy(&command).trim_end_matches('\0').replace('\0', " "))
         })
         .collect()
 }
