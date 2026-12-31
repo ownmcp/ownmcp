@@ -224,6 +224,17 @@ jobs:
       - &bun-run-e2e-agent-setup
         if: env.TAKES_THE_SUITES != 'true'
         run: bun run e2e:agent-setup
+      - &test-the-browser-runner-against-the
+        name: Test the browser runner against the fixture site
+        if: env.LEFT_THE_SUITES != 'true'
+        timeout-minutes: 10
+        run: |
+          bash .github/chrome-stable.sh
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bun run e2e:runner
+          else
+            bun run e2e:runner
+          fi
       - &compare-the-chrome-build
         name: Compare the Chrome build with the one at the job start
         if: ${{ !cancelled() && runner.os == 'macOS' && env.LEFT_THE_TEST != 'true' }}
@@ -645,6 +656,7 @@ jobs:
       - *hold-chrome-back-while-the-gnome
       - *save-keyring-debs
       - *test-the-chrome-executor-against-the
+      - *test-the-browser-runner-against-the
       - *test-one-chrome-per-account-against
       - *record
 
@@ -836,6 +848,8 @@ jobs:
       - *test-the-browser-supervisor-against-google
       - *compare-the-chrome-build
       - *test-the-chrome-executor-against-the
+      - *compare-the-chrome-build
+      - *test-the-browser-runner-against-the
       - *compare-the-chrome-build
       - *test-one-chrome-per-account-against
       - *save-bun
