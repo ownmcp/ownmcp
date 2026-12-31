@@ -124,7 +124,8 @@ describe("the place of a file", () => {
         const refusal = yield* refusalOf(life.intake.takes(batch([said("five", "Fifth", { files: picture })], { checkpoint: step("7", "8") }), current));
         const columns = yield* found(life);
         const texts = [answer, shown, entities, list, pages, refusal].map((part) => String(Bun.inspect(part, { depth: 20 })) + JSON.stringify(part));
-        return { ids: answer?._tag === "Page" ? answer.rows.map(({ id }) => `${id}`) : [], shown: `${shown?.id}`, refusal, hits: pages.hits.length, isThere: texts.map((part) => part.includes("place-of")), columns };
+        const given = [...(answer?._tag === "Page" ? answer.rows : []), ...(shown === undefined ? [] : [shown])].map((one) => ({ id: `${one.id}`, files: one.contentState === "normal" ? one.attachments.map((file) => Object.keys(file)) : [] }));
+        return { given, refusal, hits: pages.hits.length, isThere: texts.map((part) => part.includes("place-of")), columns };
       }).pipe(Effect.provide(Logger.layer([logger]))),
     );
     const long = () => decodeEvent({ _tag: "Batch", source: "live", changes: [{ _tag: "RowObserved", entity: "room", key: "r1", row: {}, attachments: [{ id: "f1", locator: "place-of".repeat(300) }] }] });
@@ -135,7 +136,7 @@ describe("the place of a file", () => {
       error = String(thrown);
     }
     expect({ outcome, logged: lines.filter((line) => line.includes("place-of")), isRefused: error !== "", inError: error.includes("place-of") }).toEqual({
-      outcome: { ids: ["three"], shown: "four", refusal: "batch", hits: 0, isThere: [false, false, false, false, false, false], columns: ["intake_file.locator", "intake_file.locator"] },
+      outcome: { given: [{ id: "three", files: [["id"]] }, { id: "four", files: [["id"]] }], refusal: "batch", hits: 0, isThere: [false, false, false, false, false, false], columns: ["intake_file.locator", "intake_file.locator"] },
       logged: [],
       isRefused: true,
       inError: false,
