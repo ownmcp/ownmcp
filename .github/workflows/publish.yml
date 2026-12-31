@@ -166,10 +166,11 @@ jobs:
           INPUTS: ${{ toJSON(inputs) }}
         run: |
           { echo '```json'; echo "$INPUTS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$(jq -r '.offer != "" and (.run != "" or .version != "" or .text != "")' <<< "$INPUTS")" = true ]; then
-            echo "::error::A start has either run, version, text and yes, or offer."
-            exit 1
-          fi
+      - name: Refuse a start that names a new version and an offer
+        if: inputs.offer != '' && (inputs.run != '' || inputs.version != '' || inputs.text != '')
+        run: |
+          echo "::error::A start has either run, version, text and yes, or offer."
+          exit 1
       - name: Download the packages and the notes of the first start
         if: inputs.offer == ''
         env:
