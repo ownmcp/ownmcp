@@ -194,11 +194,11 @@ describe("a call right after the client connected", () => {
         const left = yield* Effect.forkChild(engine.client["settings set"]({ autostart: false }), { startImmediately: true });
         yield* Fiber.interrupt(left);
         const next = yield* Effect.forkChild(engine.client["settings show"]({}));
-        yield* engine.answer(yield* engine.arrived, success({ autostart: true }));
+        yield* engine.answer(yield* engine.arrived, success({ autostart: true, updates: true }));
         return { next: yield* Fiber.join(next), sent: engine.sent.map(({ action }) => action) };
       }),
     );
-    expect(seen).toEqual({ next: { autostart: true }, sent: ["settings show"] });
+    expect(seen).toEqual({ next: { autostart: true, updates: true }, sent: ["settings show"] });
   });
 });
 

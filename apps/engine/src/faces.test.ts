@@ -218,9 +218,9 @@ describe("one action on every face", () => {
     const names = JSON.parse((await cli(shell.env, ["schema", "--json"])).stdout);
     const described = JSON.parse((await cli(shell.env, ["schema", "--action", "settings set", "--json"])).stdout);
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => [tool.name, tool.annotations]);
-    expect({ names, described: [described.name, described.effect, described.input.required, described.input.additionalProperties], listed }).toEqual({
+    expect({ names, described: [described.name, described.effect, Object.keys(described.input.properties), described.input.required, described.input.additionalProperties], listed }).toEqual({
       names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client remove", "client detect", "client setup", "client connect", "client undo", "account list", "account pause", "account resume", "account disconnect", "account connect", "account delete-data", "account files", "account open-folder", "account delete", "capture delete", "integration list", "integration refresh", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "settings export", "settings import", "activity list", "activity device", "activity writes", "storage show", "storage check", "storage reclaim", "storage renew", "tailscale show", "tailscale route"] },
-      described: ["settings set", "write", ["autostart"], false],
+      described: ["settings set", "write", ["autostart", "updates"], undefined, false],
       listed: [
         ["ownmcp_schema", reads],
         ["ownmcp_status_show", reads],
