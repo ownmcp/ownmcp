@@ -782,13 +782,13 @@ const passiveSetupCase = async (target: Target, setup: string) => {
   const written = await startup.write(`${target.shell} --background`);
   if (written.exitCode !== 0) throw new Error(`The Run value was not written: ${shown(written)}`);
   const before = identities(programsOf(target));
-  const installed = await run([setup, "/P"], { timeoutMs: long });
+  const { exitCode, pages, stderr } = await withPages([setup, "/P"]);
   await row("passive setup over the same version: it removes the old programs, installs the new ones and frees the lock", async () => {
     const after = identities(programsOf(target));
     const left = await startup.read();
     return verdict(
-      installed.exitCode === 0 && left === "" && before.every((id, index) => id !== after[index] && after[index] !== "missing") && !fs.existsSync(setupLock),
-      `${shown(installed)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, lock ${fs.existsSync(setupLock)}, Run value ${JSON.stringify(left)}`,
+      exitCode === 0 && left === "" && before.every((id, index) => id !== after[index] && after[index] !== "missing") && !fs.existsSync(setupLock),
+      `exit ${exitCode}, pages ${JSON.stringify(pages)}, stderr ${JSON.stringify(stderr)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, lock ${fs.existsSync(setupLock)}, Run value ${JSON.stringify(left)}`,
     );
   });
   await startup.clear();
