@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { errorMeta, type ToolResultError, toToolResult } from "@ownmcp.dev/contracts/errors";
-import { CeilingReached, ConnectionReplaced, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { CeilingReached, ConnectionReplaced, ProofFailed, Redirected, Rejected, ReplyLost, RequestTooLarge, SessionChanged, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { CoolingDown, IntentConflict, LimitReached, RepeatInvalid, RepeatOpen, ShareExpired } from "./journal.ts";
 import { catalogErrorOf, outcomeErrorOf } from "./refusals.ts";
 
@@ -50,6 +50,13 @@ describe("a journal or executor refusal as the caller sees it", () => {
         headline: "ResultTooLarge (result_too_large): The result is larger than the ceiling.",
       })),
     );
+  });
+
+  test("a request that is too large asks for a corrected input under a new intent id, and says that it was not sent", () => {
+    expect(observed(catalogErrorOf(new RequestTooLarge({ operation: "message.send" })))).toEqual({
+      meta: { class: "RequestTooLarge", code: "request_too_large", nextAction: { kind: "correct_input" } },
+      headline: "RequestTooLarge (request_too_large): The request is larger than OwnMCP can send to the site. This request was not sent. A write with corrected input needs a new intentId.",
+    });
   });
 
   test("an intent id reused with other content asks for a corrected input and names the conflict", () => {
