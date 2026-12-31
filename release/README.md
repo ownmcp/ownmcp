@@ -92,4 +92,4 @@ Follow [Replacing keys](registry/README.md#replacing-keys) with `renew updates -
 
 ## Addresses
 
-The apps read `https://ownmcp.dev/updates/`. The website redirects it with the two lines from `bun release/updates/addresses.ts`: packages to the GitHub release, the feed to GitHub Pages, which serves the branch `served`.
+The apps read `https://ownmcp.dev/updates/`. The website redirects it with the lines from `bun release/updates/addresses.ts`: packages to the GitHub release, the feed to GitHub Pages, which serves the branch `served`. Cloudflare sorts the lines, so no address may match two of them.
