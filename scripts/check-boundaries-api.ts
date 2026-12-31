@@ -1,3 +1,4 @@
+import "./bun-version.ts";
 import path from "node:path";
 import { checkDeclarations, describeViolation, writeFlag } from "./check-boundaries.ts";
 

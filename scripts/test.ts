@@ -1,3 +1,4 @@
+import "./bun-version.ts";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
