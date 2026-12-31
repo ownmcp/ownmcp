@@ -30,6 +30,7 @@ const viewSentences: Sentences = {
   AccountRequired: assistantKnows,
   RecipeRemoved: assistantKnows,
   ResultTooLarge: assistantKnows,
+  RequestTooLarge: assistantKnows,
   UpstreamChanged: assistantKnows,
   OutcomeUnknown: assistantKnows,
   AnswerUnreadable: assistantKnows,

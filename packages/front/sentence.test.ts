@@ -42,7 +42,7 @@ describe("the sentence of a view after a failed call", () => {
   });
 
   test("leaves the next step to the assistant when the assistant has it", () => {
-    const errors: ReadonlyArray<ToolResultError> = [{ _tag: "InputInvalid", details: [{ origin: "caller", text: "hidden" }], paths: ["/id"] }, { _tag: "CursorExpired" }, { _tag: "AccountRequired", choices: ["hidden"] }, { _tag: "ResultTooLarge" }, { _tag: "AnswerUnreadable" }, { _tag: "UpstreamChanged", derived: "hidden" }];
+    const errors: ReadonlyArray<ToolResultError> = [{ _tag: "InputInvalid", details: [{ origin: "caller", text: "hidden" }], paths: ["/id"] }, { _tag: "CursorExpired" }, { _tag: "AccountRequired", choices: ["hidden"] }, { _tag: "ResultTooLarge" }, { _tag: "RequestTooLarge" }, { _tag: "AnswerUnreadable" }, { _tag: "UpstreamChanged", derived: "hidden" }];
     expect([...new Set(errors.map(viewSentence))]).toEqual(["OwnMCP has no result to show here. Your assistant has the reason, so ask it what to do next."]);
   });
 
