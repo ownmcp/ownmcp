@@ -275,6 +275,8 @@ const boundOf = (saved: Saved, thread: string) => {
 
 const isWithin = (time: DateTime.Utc, bound: Time) => bound !== null && DateTime.isLessThanOrEqualTo(time, bound);
 
+const isOlderBound = (own: Time, bound: Time) => bound !== null && (own === null || DateTime.isLessThan(own, bound));
+
 const tracesAt = (saved: Saved, what: Trace["what"], place: Place) => {
   const isHere = isAt(saved, place);
   return [...saved.traces.values()].filter((trace) => trace.what === what && isHere(trace));
@@ -773,7 +775,9 @@ export const takeAlias = (saved: Saved, alias: Alias, at: number): Taken => {
   if (kind === "message") settleMessages(draft, ({ id }) => isJoined(id));
   if (kind === "person") settleMessages(draft, ({ body }) => isJoined(authorOf(body) ?? ""));
   if (kind === "thread") {
-    removeUpTo(draft, from, boundOf(draft, from));
+    const bound = boundOf(draft, from);
+    for (const id of [from, to]) if (isOlderBound(draft.markers.get(keyOf("thread", id))?.through ?? null, bound)) saveMarker(draft, "thread", id, { through: bound });
+    removeUpTo(draft, from, bound);
     settleMessages(draft, ({ thread }) => isJoined(thread));
     endClaims(draft, from);
     settleThreads(draft, one, other);

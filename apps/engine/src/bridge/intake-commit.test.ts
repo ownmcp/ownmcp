@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Message } from "@ownmcp.dev/bridge-sdk/message";
 import { mirrorScope } from "@ownmcp.dev/core/mirror-pages";
 import { makeIntakeStore, messageScope } from "@ownmcp.dev/mirror/intake";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Fiber } from "effect";
 import { carrier } from "../../../../packages/mirror/test/support.ts";
 import { caseNamed } from "../../test/bridge/case-events.ts";
 import { account as invented, at, chat, concealed, created, deleted, edited, emptied, hidden, said, text } from "../../test/bridge/changes.ts";
@@ -276,6 +276,38 @@ describe("what a person deleted", () => {
       }),
     );
     expect(held).toEqual(['four@attic "Fourth"', 'three@yard "Third"', 'two@garden "Second"']);
+  });
+
+  const secondChat = [emptied("ThreadCleared", "garden", { last: "10:00" }), chat("yard", "Yard"), ...many(1_200, { chat: "yard" }), said("later", "Later", { chat: "yard", sent: "10:30" })];
+
+  test("the alias of an emptied chat and one with 1,200 messages lets a read in before its last part", async () => {
+    const outcome = await onStore((starts) =>
+      Effect.gen(function* () {
+        const seen: Array<number> = [];
+        yield* starts((life) => life.live(...secondChat));
+        return yield* starts(
+          (life) =>
+            Effect.gen(function* () {
+              const reading = yield* Effect.forkChild(Effect.repeat(Effect.andThen(Effect.yieldNow, Effect.map(life.held, (held) => seen.push(held.length))), { times: 40 }));
+              yield* life.takes(joined("thread", "garden", "yard"));
+              yield* Fiber.interrupt(reading);
+              return { isEarly: seen.some((count) => count > 2 && count < 1_202), held: yield* life.held, left: yield* makeIntakeStore(life.sql).unfinishedBounds };
+            }),
+        );
+      }),
+    );
+    expect(outcome).toEqual({ isEarly: true, held: ['later@yard "Later"', "thread yard: Yard"], left: [] });
+  });
+
+  test("the alias of an emptied chat and one with 1,200 messages goes on at the next start after the store closed behind its first part", async () => {
+    const outcome = await onStore((starts) =>
+      Effect.gen(function* () {
+        yield* starts((life) => life.live(...secondChat));
+        const [refusal, between] = yield* starts((life) => Effect.all([refusalOf(life.takes(joined("thread", "garden", "yard"))), life.held]), closes);
+        return { refusal, between: between.length, held: yield* starts((life) => life.held) };
+      }),
+    );
+    expect(outcome).toEqual({ refusal: "store", between: 702, held: ['later@yard "Later"', "thread yard: Yard"] });
   });
 
   test("a chat that came back stays when a known alias comes again, and goes with a gap when the alias comes last", async () => {
