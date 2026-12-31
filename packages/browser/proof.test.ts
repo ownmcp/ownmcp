@@ -344,7 +344,10 @@ const dispatchedOver = (answers: ReadonlyArray<Answer>, called: Called, proof: P
             );
           const call = calling(intents[0]);
           const pending = yield* Effect.forkChild(call);
-          if (answers.includes("stalled")) yield* Effect.andThen(double.stalled, TestClock.adjust(ceilings.timeMs + 1));
+          if (answers.includes("stalled")) {
+            const unused = Effect.flatMap(Fiber.await(pending), () => Effect.die(new Error(`No request took the answer "stalled", number ${answers.indexOf("stalled") + 1} of ${answers.length}, after ${double.sent.length} requests.`)));
+            yield* Effect.andThen(Effect.raceFirst(double.stalled, unused), TestClock.adjust(ceilings.timeMs + 1));
+          }
           const first = yield* Fiber.join(pending);
           const sent = double.sent.length;
           const again = repeated ? yield* call : undefined;
