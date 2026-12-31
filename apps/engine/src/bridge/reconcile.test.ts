@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ChatError } from "@ownmcp.dev/bridge-sdk";
-import { SessionLocked } from "@ownmcp.dev/bridge-sdk/session-store";
+import { WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
 import { DateTime, Result } from "effect";
 import { reconciled } from "./reconcile.ts";
 
@@ -10,7 +10,7 @@ const timestamp = DateTime.makeUnsafe("2026-01-02T03:04:05.000Z");
 
 const refused = new ChatError.ChatError({ platform: "chat", op: "findPost", reason: new ChatError.Unauthenticated({}) });
 
-const locked = new SessionLocked();
+const retired = new WriterRetired();
 
 const unreadable = { _tag: "Failed", error: "unreadable" } as const;
 
@@ -24,7 +24,7 @@ test.each([
   ["a post without a chat", Result.succeed({ id: "m-1", timestamp }), unreadable],
   ["a post whose time is text", Result.succeed({ id: "m-1", thread, timestamp: "2026-01-02T03:04:05.000Z" }), unreadable],
   ["a refusal of the provider", Result.fail(refused), { _tag: "Failed", error: refused }],
-  ["a session store that is locked", Result.fail(locked), { _tag: "Failed", error: locked }],
+  ["a session store that is retired", Result.fail(retired), { _tag: "Failed", error: retired }],
 ] as const)("an answer with %s", (_, answer, expected) => {
   expect<unknown>(reconciled("w-1", answer)).toEqual(expected);
 });
