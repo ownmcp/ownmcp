@@ -152,6 +152,29 @@ describe("what is saved around a message", () => {
 });
 
 describe("what a change leaves behind", () => {
+  test("a message comes with every kind of trace, and only the taken one goes", async () => {
+    const found = await onDesk(({ intake }) =>
+      Effect.gen(function* () {
+        const held = Effect.map(intake.around({ messages: ["m1"] }), ({ traces }) => traces.map(({ what, author }) => `${what} ${author}`).toSorted());
+        yield* intake.keep([traced("m1"), traced("m1", { what: "missed", author: "ada" }), traced("m1", { what: "missed", author: "bo" }), traced("m1", { what: "reaction" })]);
+        const saved = yield* held;
+        yield* intake.keep([{ _tag: "TraceTaken", trace: { what: "missed", id: "m1", thread: "garden", author: "ada", editedAt: null, filesAt: null } }]);
+        return { saved, rest: yield* held };
+      }),
+    );
+    expect(found).toEqual({ saved: ["deleted ", "missed ada", "missed bo", "reaction "], rest: ["deleted ", "missed bo", "reaction "] });
+  });
+
+  test("a marker has the time and the doubt of the last removal", async () => {
+    const found = await onDesk(({ intake }) =>
+      Effect.gen(function* () {
+        yield* intake.keep([marked("garden", { removedAt: at("10:01") }), marked("garden", { removedAt: at("10:05"), isUnsure: true })]);
+        return (yield* intake.around({ threads: ["garden"] })).markers;
+      }),
+    );
+    expect(found).toEqual([{ kind: "thread", id: "garden", removedAt: at("10:05"), isUnsure: true, through: null }]);
+  });
+
   test("a chat keeps the later of two bounds in both orders, and a marker without one takes none away", async () => {
     const [early, late] = [at("10:01"), at("10:05")];
     const found = await onDesk(({ intake }) =>
@@ -244,7 +267,7 @@ describe("the messages that an alias can join", () => {
 
   test("of a chat are the ones that stand under both ids or have a trace", async () => {
     const changes = [said("both"), said("both", { chat: "garden-hidden" }), said("old"), said("new", { chat: "garden-hidden" }), said("traced"), said("alone"), said("elsewhere"), said("elsewhere", { chat: "kitchen" })];
-    expect(await joined({ kind: "thread", from: "garden", to: "garden-hidden" }, changes, [...group("message", "old", "new"), traced("traced", { thread: "garden-hidden" }), traced("unseen"), traced("far", { thread: "kitchen" })])).toEqual(["both", "new", "old", "traced", "unseen"]);
+    expect(await joined({ kind: "thread", from: "garden", to: "garden-hidden" }, changes, [...group("message", "old", "new"), traced("traced", { thread: "garden-hidden" }), traced("unseen", { what: "missed" }), traced("unread", { what: "reaction" }), traced("far", { thread: "kitchen" })])).toEqual(["both", "new", "old", "traced", "unread", "unseen"]);
   });
 
   test("of a person are the ones with a trace of theirs, and their messages that stand under two ids in one chat", async () => {
