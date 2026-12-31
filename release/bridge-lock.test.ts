@@ -380,18 +380,27 @@ describe("a written lock", () => {
   });
 
   test("is not written when the packages do not fit the library of the capabilities", async () => {
+    const entryOf = (name: string, version: string, rest = {}) => ({ version, resolved: address(name, version), integrity: integrityOf(packed(packageTar(name, version))), ...rest });
+    await folderWith("nested", {
+      "": { dependencies: { app: "2.0.0", x: "1.0.0" } },
+      "node_modules/app": entryOf("app", "2.0.0"),
+      "node_modules/x": entryOf("x", "1.0.0", { dependencies: { app: "1.0.0" } }),
+      "node_modules/x/node_modules/app": entryOf("app", "1.0.0"),
+    });
     const message = async (name: string, library: Entry | undefined, entry: Entry) => lockOf(await bridgesWith(name, library, entry), archivesFrom(registry.url.origin)).then(() => "written", (error: Error) => error.message);
     expect(
       await Promise.all([
         message("unnamed", undefined, { packages: "line" }),
         message("without-packages", { name: "app", version: "1.0.0" }, {}),
         message("another-version", { name: "app", version: "1.0.1" }, { packages: "line" }),
+        message("nested-alone", { name: "app", version: "1.0.0" }, { packages: "nested" }),
         message("known-alone", undefined, { known: [{ file: "a.js", sha256: "c".repeat(64), kind: "eval", places: 1 }] }),
       ]),
     ).toEqual([
       "line has packages, and its capabilities name no library.",
       "The packages of line lack the library app 1.0.0 of its capabilities.",
       "The packages of line lack the library app 1.0.1 of its capabilities.",
+      "The packages of line lack the library app 1.0.0 of its capabilities.",
       "The library of line is refused:\nThe known eval of a.js does not fit the tree.",
     ]);
   });
