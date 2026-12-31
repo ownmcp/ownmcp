@@ -37,6 +37,7 @@ import { engineFence, fenceIn } from "./fence-file.ts";
 import { homeFolders } from "./home-folder.ts";
 import { DesktopApp } from "./launch.ts";
 import { layerChromeLease } from "./lease.ts";
+import { keepMemoryOutOfDumps } from "./linux/memory-dumps.ts";
 import { lineOf } from "./log.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
 import { type FenceStore, layerPlatform } from "./platform.ts";
@@ -252,6 +253,7 @@ const endsOnUncaught = (written: (line: string) => string, within: number) => {
 };
 
 export const runCommand = async <E>(command: Effect.Effect<void, E, Layer.Success<ReturnType<typeof engineLayer>>>, args: readonly string[], grace = writeGrace, within = stopWithin) => {
+  keepMemoryOutOfDumps();
   const daemon = args[0] === "daemon";
   const serves = daemon || (args[0] === "probe" && args[1] === "issuer");
   const written = lineOf(system, daemon ? homeFolders() : []);

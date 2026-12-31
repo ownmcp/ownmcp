@@ -27,6 +27,7 @@ import { mirrorLayout } from "../src/mirror-layout.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
+import { keepMemoryOutOfDumps } from "../src/linux/memory-dumps.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
 import { bindAppChrome } from "../../../packages/browser/executor.ts";
 import type { PageRequest } from "../../../packages/browser/page.ts";
@@ -856,6 +857,7 @@ export const entryEngine = async (made: () => string, accounts: ReadonlyArray<En
 };
 
 if (import.meta.main) {
+  keepMemoryOutOfDumps();
   const [root, target, ...accounts] = process.argv.slice(2);
   if (root === undefined || target === undefined) process.exit(2);
   const endpoint: Endpoint = JSON.parse(target);
