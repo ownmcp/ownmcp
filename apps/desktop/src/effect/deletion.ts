@@ -43,8 +43,8 @@ const copy = {
   again: "Try again",
   files: "Show files",
   data: "Data on this device",
-  parts: { mirror: "Saved messages and profiles", browser: "Sign-in and browser", capture: "Recordings", other: "Other data" },
-  part: { running: "Deleting", gone: "Deleted", there: "Still on this device" },
+  parts: { mirror: "Saved messages and profiles", browser: "Sign-in and browser", capture: "Recordings", file: "Files", other: "Other data" },
+  part: { running: "Deleting", erased: "Deleted", kept: "Kept", held: "Still on this device" },
   retried: "OwnMCP also tries again by itself every 30 seconds.",
   gone: "The data of this account is deleted",
   goneText: "You have nothing left to do. The account leaves the list by itself.",
@@ -147,7 +147,7 @@ export const DeletionContent = <Msg>(
       h,
       { key: "facts", label: copy.title[form] },
       ...(box === null ? [] : [h.div.key("box").class("mb-6").children(box)]),
-      h.dl.key("list").class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 leading-5 text-pretty").children(
+      h.dl.key("list").class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 leading-5 text-pretty").children(
         ...(connected ? fact(accountCopy.ends, copy.endsText) : []),
         ...fact(copy.deleted, copy.deletedText({ size: measured, recordings, files: goes })),
         ...fact(accountCopy.stays, copy.staysText(site?.label ?? null, keeps && namesFiles(files))),
@@ -164,6 +164,8 @@ export const DeletionContent = <Msg>(
 type Told = { readonly reasons: ReadonlyArray<{ readonly title: string; readonly help: string }>; readonly step: "again" | "files" | null };
 
 const messagesFirst = <Part extends { readonly name: string }>(parts: ReadonlyArray<Part>) => [...parts].sort((left, right) => Number(right.name === "mirror") - Number(left.name === "mirror"));
+
+const besidesFiles = (classes: ReadonlyArray<ClassResult>) => classes.filter(({ name }) => name !== "file");
 
 const heldCauses = (classes: ReadonlyArray<ClassResult>) => [...new Set(messagesFirst(classes).flatMap((part) => (part.result === "held" ? [part.cause] : [])))];
 
@@ -184,7 +186,7 @@ const toldIn = ({ state, deletion }: Seen, files: FilesHeld | null): Told | null
       ],
       step: "again",
     };
-  const held = deletion?.step === "answered" ? heldCauses(deletion.classes) : [];
+  const held = deletion?.step === "answered" ? heldCauses(files === null ? deletion.classes : besidesFiles(deletion.classes)) : [];
   if (state === "deleting" && files !== null) return { reasons: [heldReason(files), ...held.map((cause) => causes[cause])], step: "files" };
   if (held.length > 0) return { reasons: held.map((cause) => causes[cause]), step: "again" };
   if (state === "disconnected") return null;
@@ -219,11 +221,29 @@ export const DeletionRow = <Msg>(
   );
 };
 
-const partName = (name: string) => (name === "mirror" || name === "browser" || name === "capture" ? copy.parts[name] : copy.parts.other);
+const partName = (name: string) => (name === "mirror" || name === "browser" || name === "capture" || name === "file" ? copy.parts[name] : copy.parts.other);
+
+type Part = { readonly name: string; readonly result: keyof typeof copy.part };
+
+const filesPart = (classes: ReadonlyArray<ClassResult>, held: FilesHeld | null): ReadonlyArray<Part> => {
+  const part = classes.find(({ name }) => name === "file");
+  if (part?.result === "erased" && part.emptied !== undefined) return [{ name: part.name, result: "erased" }];
+  if (part?.result === "erased" && part.folder !== undefined) return [{ name: part.name, result: "kept" }];
+  return held === null ? [] : [{ name: "file", result: "held" }];
+};
+
+const partsIn = (deletion: Deletion | null): ReadonlyArray<Part> => {
+  if (deletion?.step === "answered") return [...besidesFiles(deletion.classes).map(({ name, result }) => ({ name, result: result === "erased" ? result : ("held" as const) })), ...filesPart(deletion.classes, deletion.held)];
+  if (deletion?.step !== "deleting") return [];
+  const isErased = (name: string) => deletion.before.some((part) => part.name === name && part.result === "erased");
+  return [
+    ...["mirror", "browser", ...(deletion.recordings ? ["capture"] : [])].map((name): Part => ({ name, result: isErased(name) ? "erased" : "running" })),
+    ...filesPart(deletion.before, deletion.held),
+  ];
+};
 
 export const DataParts = <Msg>(h: Html.H<Msg>, { state, deletion }: Seen) => {
-  const running = deletion?.step === "deleting";
-  const known = running ? ["mirror", "browser", ...(deletion.recordings ? ["capture"] : [])].map((name) => ({ name, result: "running" })).map((part) => deletion.before.find(({ name, result }) => name === part.name && result === "erased") ?? part) : deletion?.step === "answered" ? deletion.classes : [];
+  const known = partsIn(deletion);
   if (known.length === 0) return null;
   const rows = messagesFirst(known);
   return h.section.key("data").attrs({ "aria-labelledby": "account-data", "data-part": "data" }).class("flex flex-col gap-2").children(
@@ -232,7 +252,7 @@ export const DataParts = <Msg>(h: Html.H<Msg>, { state, deletion }: Seen) => {
       rows.map(({ name, result }) =>
         h.div.key(name).class("flex min-h-14 items-center gap-3 px-4 py-2").children(
           h.p.class("min-w-0 grow text-sm leading-5 font-medium").children(partName(name)),
-          h.p.class(result === "erased" || result === "running" ? "text-muted-foreground shrink-0 text-sm leading-5" : "shrink-0 text-sm leading-5 font-medium").children(result === "erased" ? copy.part.gone : result === "running" ? copy.part.running : copy.part.there),
+          h.p.class(result === "held" ? "shrink-0 text-sm leading-5 font-medium" : "text-muted-foreground shrink-0 text-sm leading-5").children(copy.part[result]),
         ),
       ),
     ),

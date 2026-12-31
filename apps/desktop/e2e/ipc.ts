@@ -1,7 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Connected, ConnectRequest, Detected, Disconnected, Setup, UndoRequest } from "@ownmcp.dev/actions/clients";
 import type { ClientRegistration, RegistrationsUnread } from "@ownmcp.dev/actions/registry";
-import type { AccountDeletion, AccountDeletionRequest, AccountFiles, FolderOpened } from "@ownmcp.dev/contracts/account-data";
+import type { AccountDeletion, AccountDeletionRequest, AccountFiles, ClassResult, FolderOpened } from "@ownmcp.dev/contracts/account-data";
 import type { ListedWrite } from "@ownmcp.dev/contracts/attempt";
 import type { CaptureOwner } from "@ownmcp.dev/contracts/capture";
 import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp.dev/contracts/connect";
@@ -434,6 +434,9 @@ const deletedAccount = (payload: unknown): unknown => {
     const { access } = window.ownmcpShell;
     window.ownmcpShell.access = { ...access, accounts: access.accounts.flatMap((other) => (other.selector !== account ? [other] : state === "erased" ? [] : [{ ...other, state }])) };
   };
+  const kept = deletion.kept ?? false;
+  const emptied = payload.files === "delete" && (files.files > (left?.files ?? 0) || files.others === "some");
+  const ofFiles: ClassResult = deletion.state === "disconnected" ? { name: "file", result: "held", cause: "rotationOpen" } : left !== null ? { name: "file", result: "held", cause: "fileError" } : { name: "file", result: "erased", ...(kept || (payload.files === "keep" && files.others === "some") ? { folder: files.folder } : emptied ? { emptied: files.folder } : {}) };
   window.ownmcpShell.files = { ...files, files: left?.files ?? 0, bytes: left?.bytes ?? 0, choice: deletion.state === "deleting" ? payload.files : null, deletion: left };
   const tag = "account delete";
   const isHeld = window.ownmcpShell.holding.includes(tag);
@@ -443,7 +446,7 @@ const deletedAccount = (payload: unknown): unknown => {
       else answer();
     }, answer: () => {
       moveTo(deletion.state);
-      return { account, ...deletion, files: left, kept: deletion.kept ?? false };
+      return { account, ...deletion, classes: [...deletion.classes, ofFiles], files: left, kept };
     } } satisfies Later;
 };
 
