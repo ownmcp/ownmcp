@@ -60,6 +60,8 @@ const nameFloor = 16;
 
 const nameDigits = 3;
 
+const randomNameFloor = 20;
+
 const nested = "%(?:25)*";
 
 const later = `${nested}[89abAB][\\da-fA-F]`;
@@ -126,12 +128,14 @@ const isName = (text: string, start: number, end: number) => {
 
 const isLongName = (run: string) => run.length >= nameFloor && (run.match(/\d/gu)?.length ?? 0) >= nameDigits;
 
+const isRandomName = (run: string) => run.length >= randomNameFloor && (isScattered(run.replace(/\d+/gu, "")) || isTangled(run));
+
 const candidatesIn = (text: string) =>
   [...text.matchAll(words)].flatMap(({ 1: word, index }) => {
     if (word === undefined || word.length < floor) return [];
     return runsIn(word)
       .map(({ text: run, at }) => ({ run, start: index + at, end: index + at + run.length }))
-      .filter(({ run, start, end }) => isLongName(run) || !isName(text, start, end));
+      .filter(({ run, start, end }) => isLongName(run) || isRandomName(run) || !isName(text, start, end));
   });
 
 const base64 = /(?<![\w+/=.:%-])(?!\/)[A-Za-z\d+/]{8,}={0,2}(?![\w+/=-])/gu;

@@ -67,6 +67,18 @@ test("a name has a mark from 16 characters with three digits on, and a name of t
   expect(requests[0]?.sent).toEqual({ state: "complete", text: "option=users&field1a2b3c=x&[value:s:1]=1" } as never);
 });
 
+test.each([
+  ["small letters", "gepjetrdkvheuxlxqsorerbw"],
+  ["letters and a digit", "aQzVbKwXrTnLpGhJdMs7YcFe"],
+  ["Base64 for addresses", "mVmUIGoC_TskobwWmLaSTQ"],
+])("a random name has a mark from 20 characters on: %s", async (_, name) => {
+  expect(await stored(JSON.stringify([{ [name]: 1 }]))).toBe('[{"[value:s:1]":1}]');
+});
+
+test.each(["allowObjectTypes", "decodeUnknownSync", "getAuthenticationTokenProvider", "Object_getPrototypeOf", "customer_shipping_address_line"])("a name of a program stays: %s", async (name) => {
+  expect(await stored(JSON.stringify([{ [name]: 1 }]))).toBe(JSON.stringify([{ [name]: 1 }]));
+});
+
 test("a value in a path has its mark also when the path is a name", async () => {
   expect(await stored(`{"12gm4k6/getItem/WyI1MTA3MjYzMyJd":526}`)).toBe(`{"12gm4k6/getItem/[value:s:1]":526}`);
 });
