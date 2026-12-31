@@ -186,12 +186,13 @@ describe("what a change leaves behind", () => {
           states.push([...unfinished.map(({ id }) => id), ...idsOf(rest.flat())]);
         });
         yield* commit(said("m1"), said("m2"));
-        yield* intake.keep([marked("garden", { through: early })]);
+        yield* intake.keep([marked("garden", { through: early }), marked("kitchen", { through: early })]);
         yield* commit(gone("m1"));
         yield* look;
         yield* commit(gone("m2"));
         yield* intake.keep([{ _tag: "BoundApplied", thread: "garden", through: early }]);
         yield* look;
+        yield* intake.keep([{ _tag: "BoundApplied", thread: "kitchen", through: early }]);
         const { markers } = yield* intake.around({ messages: ["m0"], threads: ["garden"] });
         yield* intake.keep([marked("garden", { through: late })]);
         yield* look;
@@ -200,7 +201,7 @@ describe("what a change leaves behind", () => {
         return { states, bound: markers.map(({ through }) => through) };
       }),
     );
-    expect(found).toEqual({ states: [["garden", '["m2","garden"]'], [], ["garden"], []], bound: [early] });
+    expect(found).toEqual({ states: [["garden", "kitchen", '["m2","garden"]'], ["kitchen"], ["garden"], []], bound: [early] });
   });
 
   test("a chat keeps the later of two bounds in both orders, and a marker without one takes none away", async () => {
@@ -269,10 +270,11 @@ describe("the messages of a chat", () => {
       Effect.gen(function* () {
         const remote = { ...said("far"), body: JSON.stringify({ id: "far", timestamp: DateTime.formatIso(far) }) };
         yield* commit(said("near"), remote);
-        return yield* Effect.forEach([at("10:05"), far], (until) => Effect.map(intake.messagesIn({ thread: "garden", until, limit: 10 }), idsOf));
+        const asked = [{ until: at("10:05") }, { until: far }, { since: at("10:05"), until: far }, { since: far, until: far }];
+        return yield* Effect.forEach(asked, (range) => Effect.map(intake.messagesIn({ thread: "garden", ...range, limit: 10 }), idsOf));
       }),
     );
-    expect(found).toEqual([['["near","garden"]'], ['["far","garden"]', '["near","garden"]']]);
+    expect(found).toEqual([['["near","garden"]'], ['["far","garden"]', '["near","garden"]'], ['["far","garden"]'], ['["far","garden"]']]);
   });
 
   test("an ended claim takes the ranges over its time, of its chats alone, and the end of a range is outside", async () => {
@@ -308,6 +310,12 @@ describe("the messages that an alias can join", () => {
   test("of a chat are the ones that stand under both ids or have a trace", async () => {
     const changes = [said("both"), said("both", { chat: "garden-hidden" }), said("old"), said("new", { chat: "garden-hidden" }), said("traced"), said("alone"), said("elsewhere"), said("elsewhere", { chat: "kitchen" })];
     expect(await joined({ kind: "thread", from: "garden", to: "garden-hidden" }, changes, [...group("message", "old", "new"), traced("traced", { thread: "garden-hidden" }), traced("unseen", { what: "missed" }), traced("unread", { what: "reaction" }), traced("far", { thread: "kitchen" })])).toEqual(["both", "new", "old", "traced", "unread", "unseen"]);
+  });
+
+  test("of a chat with four ids are the ones that stand under two of them", async () => {
+    const changes = [said("both"), said("both", { chat: "garden-hidden" }), said("alone")];
+    const notes = [...group("thread", "garden", "garden-phone"), ...group("thread", "garden-hidden", "garden-tablet")];
+    expect(await joined({ kind: "thread", from: "garden-phone", to: "garden-tablet" }, changes, notes)).toEqual(["both"]);
   });
 
   test("of a chat are also the ones whose other id was removed there", async () => {
