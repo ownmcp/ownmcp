@@ -2,7 +2,6 @@ import { pointerOf, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { Attribution, RowAttribution } from "@ownmcp.dev/contracts/result";
 import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
 import { pageOf } from "@ownmcp.dev/format/evidence";
-import { canonicalJson } from "@ownmcp.dev/format/json";
 import type { AuthorSchema } from "@ownmcp.dev/format/profile";
 import { answerDigest } from "@ownmcp.dev/format/registry";
 import { pageCodec } from "@ownmcp.dev/format/replay";
@@ -14,7 +13,7 @@ import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp.de
 import { Effect, Option, Result, Schema } from "effect";
 import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
 import type { MirrorRule } from "./mirror-answers.ts";
-import type { Paged, PageRule } from "./mirror-pages.ts";
+import { mirrorScope, type Paged, type PageRule } from "./mirror-pages.ts";
 import {
   CommittedUnreadable,
   type CookieHeader,
@@ -301,7 +300,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       entity: name,
       digest: answerDigest(recipe, operation),
       class: entity.class,
-      scope: (filter) => (evidence.scope === "account" ? name : `${name}${canonicalJson(filter)}`),
+      scope: (filter) => mirrorScope(name, evidence.scope === "account" ? undefined : filter),
       rows: (value) => {
         const items = isObject(value) ? value["items"] : undefined;
         if (entity.class !== "log" || !Array.isArray(items)) return [];

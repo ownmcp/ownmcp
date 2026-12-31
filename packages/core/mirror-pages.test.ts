@@ -9,7 +9,7 @@ import { makeDispatcher, type ReadBinding, settingsOf } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease, type Role } from "./executor.ts";
 import type { Journal } from "./journal.ts";
 import { fenceOf, scopeFenceOf } from "./mirror-answers.ts";
-import { MirrorPages, type Paged, type PageFill } from "./mirror-pages.ts";
+import { MirrorPages, mirrorScope, type Paged, type PageFill } from "./mirror-pages.ts";
 import { layerZones } from "./schedule.ts";
 import { always, decoded, fencedBy, fixture, grantedFor, limitsOf, requestOf, session } from "./test/dispatch.ts";
 import { budgetOf, runAt, withJournal, writeOf } from "./test/journal-store.ts";
@@ -106,5 +106,16 @@ describe("the page fill in the dispatcher's read path", () => {
   test("a scope fence raised while the page is in flight leaves the fill at the epoch read before admission", async () => {
     const { fills, epoch } = await runAt(listing([{ id: "c1" }], bumped));
     expect({ filled: fills.map(({ fenceEpoch }) => fenceEpoch), raised: epoch > 0 }).toEqual({ filled: [0], raised: true });
+  });
+});
+
+describe("the name of a scope", () => {
+  test.each([
+    ["no filter", undefined, "message"],
+    ["an empty filter", {}, "message{}"],
+    ["a filter", { thread: "c-1", direction: "in" }, 'message{"direction":"in","thread":"c-1"}'],
+    ["the same filter in another order", { direction: "in", thread: "c-1" }, 'message{"direction":"in","thread":"c-1"}'],
+  ])("with %s", (_, filter, expected) => {
+    expect(mirrorScope("message", filter)).toBe(expected);
   });
 });
