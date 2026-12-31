@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 
@@ -40,6 +40,52 @@ export const settle = async (page: Page) => {
 };
 
 export const pauseClock = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+
+export const centreOf = async (place: Locator) => {
+  const box = await place.boundingBox();
+  if (box === null) throw new Error("The button is not on the screen.");
+  return [box.x + box.width / 2, box.y + box.height / 2] as const;
+};
+
+export const lowWindows = [
+  ["390 by 500", { width: 390, height: 500 }],
+  ["1120 by 720 at 200 %", { width: 560, height: 360 }],
+  ["600 by 480 at 200 %", { width: 300, height: 240 }],
+] as const;
+
+export const placeOf = async (place: Locator) => {
+  const box = await place.boundingBox();
+  return box === null ? null : [Math.round(box.x), Math.round(box.y + box.height)];
+};
+
+export const expectUncovered = (place: Locator) =>
+  expect
+    .poll(() =>
+      place.evaluate((element) => {
+        const { left, top, bottom, width } = element.getBoundingClientRect();
+        return [top + 2, (top + bottom) / 2, bottom - 2].every((y) => element.contains(document.elementFromPoint(left + width / 2, y)));
+      }),
+    )
+    .toBe(true);
+
+export const holds = [
+  [
+    "the mouse button",
+    async (page: Page, button: Locator) => {
+      await page.mouse.move(...(await centreOf(button)));
+      await page.mouse.down();
+      return () => page.mouse.up();
+    },
+  ],
+  [
+    "Space",
+    async (page: Page, button: Locator) => {
+      await button.focus();
+      await page.keyboard.down("Space");
+      return () => page.keyboard.up("Space");
+    },
+  ],
+] as const;
 
 export const resize = async (page: Page, size: { width: number; height: number }) => {
   await page.setViewportSize(size);
