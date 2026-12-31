@@ -7,7 +7,7 @@ import { search } from "@ownmcp.dev/mirror/search";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { type CaseAccount, caseNamed } from "../../test/bridge/case-events.ts";
-import { account as invented, chat, concealed, decodeChange, deleted, edited, emptied, hidden, person, reacted, row, said, text } from "../../test/bridge/changes.ts";
+import { account as invented, chat, concealed, created, decodeChange, deleted, edited, emptied, hidden, person, reacted, row, said, text } from "../../test/bridge/changes.ts";
 import { batch, confirmedEarly, coverage, current, gap, inOneLife, joined, type Life, millis, news, now, onStore, page, question, refusalOf, step } from "../../test/bridge/intake-desk.ts";
 import type { BridgeNews } from "./intake-commit.ts";
 
@@ -100,6 +100,8 @@ describe("rows that come later as events", () => {
   test("are there once and close nothing without the name of a question", async () => {
     const pushed = await newsOf("whatsapp/cases.json", "history-in-pushed-parts", whatsapp);
     const chatId = "12025550102@s.whatsapp.net";
+    const messages = pushed.flatMap((event) => (event._tag === "Batch" ? event.changes : [])).flatMap((change) => (change._tag === "MessageCreated" ? [change.message] : []));
+    const underOtherNames = (["live", "history"] as const).map((source) => batch(messages.map((message) => created(message, { occurrence: `${source} ${message.id}` })), { source }));
     const named = pushed.map((event): BridgeNews => (event._tag === "Batch" || event._tag === "HistoryDone" ? { ...event, request: question("q1").id } : event));
     const outcome = await inOneLife(
       (life) =>
@@ -109,7 +111,7 @@ describe("rows that come later as events", () => {
           const open = yield* life.questions;
           const sequence = yield* life.sequence;
           yield* life.intake.answers(question("q1", chatId), pending("q1"), current);
-          yield* life.takes(...named.slice(0, -1), ...pushed);
+          yield* life.takes(...named.slice(0, -1), ...pushed, ...underOtherNames);
           const isQuiet = sequence === (yield* life.sequence);
           yield* life.takes(...named.slice(-1));
           return { held: (yield* life.held).map((line) => line.slice(line.indexOf('"'))), open, isQuiet, closed: yield* life.questions, ranges: yield* life.ranges };
