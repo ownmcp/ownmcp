@@ -46,6 +46,14 @@ describe("NUL framing", () => {
     });
   });
 
+  test.each([
+    ["the name of its request, which stands first", { requestId: "366.7", value: large }, { requestId: "366.7" }],
+    ["no name that stands behind another field", { value: "a", requestId: "366.7", rest: large }, {}],
+  ])("a skipped event keeps %s", async (_, params, named) => {
+    const method = "Network.requestWillBeSent";
+    expect(await framesOf(2048, [`${JSON.stringify({ method, params, sessionId: session })}\0`])).toEqual({ frames: [{ ...mark(method), ...named }] });
+  });
+
   test("takes no field from the text of a page", async () => {
     const text = `${large}${posing}`;
     const nested = JSON.stringify({ method: "Network.responseReceived", params: { sessionId: "B".repeat(32) }, sessionId: session });
