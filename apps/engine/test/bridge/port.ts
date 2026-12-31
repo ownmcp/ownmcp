@@ -40,7 +40,7 @@ const storeOver = (session: Map<string, Uint8Array>): SessionStore => ({
 });
 
 export const connected = (service: Pick<Service, "reach">, account: string, network: (inner: Network) => Network = (inner) => inner, bridge: Bridge = chatBridge) => {
-  const host: Host = { ...network(networkTo(service)), binding: { account, route: RouteId.make("linked"), generation: 1 }, store: storeOver(new Map(savedSession({ token, who: self }))), directory: "", assets: "" };
+  const host: Host = { ...network(networkTo(service)), binding: { account, route: RouteId.make("linked"), generation: 1 }, store: storeOver(new Map(savedSession({ token, person: self }))), directory: "", assets: "" };
   return Effect.orDie(bridge.connect(host, []));
 };
 
