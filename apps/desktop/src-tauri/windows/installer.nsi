@@ -534,6 +534,8 @@ Section Install
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
 
+  System::Call "advapi32::RegFlushKey(p 0x80000001)"
+
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
