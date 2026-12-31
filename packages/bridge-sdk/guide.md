@@ -16,7 +16,7 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    Send each write with `redirect: "manual"` and answer `Unknown` to a redirect. After a 401, send the write once more only if your provider checks the token before it takes the write, or drops a repeated id. If it only drops a repeated id, a 401 proves nothing: answer `Unknown`, unless the second send is accepted.
    Name `findPost` if your provider can say which message belongs to the id of a write. Leave it out if the provider needs the chat too, and never look for an equal text.
 6. **Move files as streams.** `download` answers with `from: 0` whenever it gives the bytes from the start, also if `resume` asks for the rest. Give a `version` only if the provider has one that changes with the bytes. Pass `from` and `size` to `bounded`. Answer with `from` above 0 only together with the `version` of `resume`.
-   For an upload, read `content` of each file to its end before you send the message. Posts can overlap, so name each upload after the id of its post. Name in `limits` how many files a message can have.
+   For an upload, read `content` of each file to its end before you send the message. Posts can overlap, so name each upload after the id of its post. Name in `limits` how many files a message can have. If a message of your platform has a text or a file, name `fileWithoutText` there too, and refuse a post with both.
 7. **Pass it to `defineBridge`,** which reads the file and refuses a wrong one.
 8. **Run the shared cases against it.** Do this in a checkout of [`ownmcp/ownmcp`](https://github.com/ownmcp/ownmcp), because this package has neither the command nor `fixtures/chat/`:
 
@@ -38,7 +38,7 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    - `open()` counts the open connections and the answers that are not at their end, so also such a download.
    - `count("open downloads")` counts the answers with a file that are not at their end, and nothing else. A long poll does not count here.
    - `count("requests for a range")` counts the requests that ask for a part of a file.
-   - `lastWrite` has the `files` of the message as the service holds them, with their size and SHA-256.
+   - `lastWrite` has the `files` of the message as the service holds them, with their size and SHA-256. If the platform keeps no type of a file, name `"file types"` in `without`: the check then leaves out the type and compares the rest.
 
    The check sends a message while no connection is open, and it connects while the provider is away. Your `stage` then has to do this:
    - After `MessageSent` without a connection the service keeps the message for the next one, and `play` returns once the bridge has taken it.

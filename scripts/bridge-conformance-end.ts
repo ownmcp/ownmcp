@@ -4,7 +4,7 @@ import { ChatError } from "../packages/bridge-sdk/index.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { KeyUnread, WriterRetired } from "../packages/bridge-sdk/session-store.ts";
 import { calls, stopped, withPatience } from "./bridge-conformance-calls.ts";
-import { apart, type Asked, fetched, held, isDownloading, isObject, isSoon, judged, known, lateAfter, type NamedProbe, outgoing, said, shared, streamOf, withoutStalls, wrongCount, wrongOutcome, wrongReason } from "./bridge-conformance-files.ts";
+import { apart, type Asked, besideAFile, fetched, held, isDownloading, isObject, isSoon, judged, known, lateAfter, type NamedProbe, outgoing, said, shared, streamOf, withoutStalls, wrongCount, wrongOutcome, wrongReason } from "./bridge-conformance-files.ts";
 
 const text = "An invented text at the end";
 
@@ -32,7 +32,7 @@ const endsAnUpload = (asked: Asked) =>
     const [reached, going] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
     const waiting = Stream.drain(Stream.fromEffect(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(going))));
     const content = Stream.concat(Stream.take(streamOf(known), 1), Stream.concat(waiting, Stream.drop(streamOf(known), 1)));
-    const posting = yield* apart(engine.post({ ...written(asked), content: { text, files: [outgoing(content)] } }));
+    const posting = yield* apart(engine.post({ ...written(asked), content: { text: besideAFile(asked, text), files: [outgoing(content)] } }));
     if (Option.isNone(yield* Effect.timeoutOption(Deferred.await(reached), longest))) return judged([`${when}: the bridge did not ask for the second chunk within ${Duration.toSeconds(longest)} s`]);
     const late = yield* endsQuietly(asked, when, Deferred.succeed(going, undefined));
     const answer = yield* answerOf(asked, posting);

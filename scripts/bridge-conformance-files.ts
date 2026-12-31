@@ -18,6 +18,8 @@ export interface Asked {
   readonly sample: Sample;
   readonly longest: Duration.Duration;
   readonly resendWatch: Duration.Duration;
+  readonly takesTextWithFile: boolean;
+  readonly keepsFileType: boolean;
   readonly offers: (held: Pick<NamedProbe, "needs" | "files">) => boolean;
 }
 
@@ -26,6 +28,7 @@ export interface NamedProbe {
   readonly needs?: ChatOperation;
   readonly files?: number;
   readonly brings?: ChangeKind;
+  readonly applies?: (capabilities: Capabilities) => boolean;
   readonly probe: (asked: Asked) => Effect.Effect<Judged>;
 }
 
@@ -50,6 +53,8 @@ const file = { id: "file-1", name: "invented.txt", contentType: "text/plain" };
 export const judged = (problems: ReadonlyArray<string>, left: ReadonlyArray<string> = []): Judged => ({ problems, left });
 
 const withoutVersion = "the bridge gives no version of a file, and OwnMCP then never asks it to go on";
+
+const withoutFileType = "the candidate is without file types, so the check compares the name, the size and the SHA-256 of a sent file and leaves out its type";
 
 export const lateAfter = (longest: Duration.Duration) => `no answer came within ${Duration.toSeconds(longest)} s`;
 
@@ -264,17 +269,23 @@ const letsGo = (asked: Asked) =>
 
 const text = "An invented text with a file";
 
+export const besideAFile = ({ takesTextWithFile }: Asked, said: string) => (takesTextWithFile ? said : "");
+
+export const isTextRefusedWithFile = ({ descriptor: { limits } }: Capabilities) => limits?.fileWithoutText === true;
+
 export const streamOf = (letters: string) => Stream.fromIterable(partsOf(letters), { chunkSize: 1 });
 
 const stoppedAfter = (chunks: number) => Stream.concat(Stream.take(streamOf(known), chunks), Stream.fail(new FileStopped()));
 
 export const outgoing = (content: OutgoingFile["content"] = streamOf(known), letters = known, name = file.name): OutgoingFile => ({ name, contentType: file.contentType, size: partBytes * letters.length, sha256: digestOf(encoder.encode(contentOf(letters))), content });
 
-const sending = ({ engine, sample }: Asked, id: string, files: ReadonlyArray<OutgoingFile>, limit: Duration.Duration, own = text): Effect.Effect<Answered> =>
+const asking = ({ engine, sample }: Asked, id: string, files: ReadonlyArray<OutgoingFile>, limit: Duration.Duration, own: string): Effect.Effect<Answered> =>
   engine.post({ id: WriteRequestId.make(id), thread: engine.address(sample.chat), content: { text: own, files } }).pipe(
     Effect.timeoutOption(limit),
     Effect.map(Option.getOrElse((): Answered => ({ refused: lateAfter(limit) }))),
   );
+
+const sending = (asked: Asked, id: string, files: ReadonlyArray<OutgoingFile>, limit: Duration.Duration, own = text) => asking(asked, id, files, limit, besideAFile(asked, own));
 
 const posted = (asked: Asked, files: ReadonlyArray<OutgoingFile>) => Effect.tap(sending(asked, "write-1", files, asked.longest), Effect.sleep(asked.resendWatch));
 
@@ -288,11 +299,13 @@ export const wrongOutcome = (answer: Answered, when: string, ...outcomes: Readon
 
 export const wrongCount = ({ stage }: Asked, wanted: number, when: string) => (stage.count("writes") === wanted ? [] : [`${when}: the service has ${stage.count("writes")} messages, and only ${wanted} is right`]);
 
-const messageOf = ({ sample }: Asked, files: ReadonlyArray<SentFile>, own = text): Write => ({ operation: "post", chat: sample.chat, text: own, files: files.map(({ name, contentType, size, sha256 }) => ({ name, contentType, size, sha256 })) });
+const messageOf = (asked: Asked, files: ReadonlyArray<SentFile>, own = text): Write => ({ operation: "post", chat: asked.sample.chat, text: besideAFile(asked, own), files: files.map(({ name, contentType, size, sha256 }) => ({ name, contentType, size, sha256 })) });
 
-const wrongMessage = ({ stage }: Asked, right: ReadonlyArray<Write>, when: string) => {
-  const seen = stage.lastWrite();
-  return right.some((message) => isDeepStrictEqual(seen, message)) ? [] : [`${when}: the service holds ${JSON.stringify(seen)}, and only ${right.map((message) => JSON.stringify(message)).join(" or ")} is right`];
+const comparableWrite = ({ keepsFileType }: Asked, write: Write | undefined) => (keepsFileType || write?.files === undefined ? write : { ...write, files: write.files.map(({ contentType: _, ...kept }) => kept) });
+
+const wrongMessage = (asked: Asked, right: ReadonlyArray<Write>, when: string) => {
+  const [seen, ...wanted] = [asked.stage.lastWrite(), ...right].map((write) => comparableWrite(asked, write));
+  return wanted.some((message) => isDeepStrictEqual(seen, message)) ? [] : [`${when}: the service holds ${JSON.stringify(seen)}, and only ${wanted.map((message) => JSON.stringify(message)).join(" or ")} is right`];
 };
 
 export const wrongReason = (answer: Answered, when: string) => {
@@ -305,7 +318,7 @@ const arrivesWhole = (files: ReadonlyArray<OutgoingFile>, when: string) => (aske
   Effect.gen(function* () {
     yield* asked.stage.play({ _tag: "NextWrite", ends: "accepted", ...asked.sample.later });
     const answer = yield* posted(asked, files);
-    return judged([...wrongOutcome(answer, when, "Submitted"), ...wrongCount(asked, 1, when), ...wrongMessage(asked, [messageOf(asked, files)], when)]);
+    return judged([...wrongOutcome(answer, when, "Submitted"), ...wrongCount(asked, 1, when), ...wrongMessage(asked, [messageOf(asked, files)], when)], asked.keepsFileType ? [] : [withoutFileType]);
   });
 
 const staysUnsent = (files: ReadonlyArray<OutgoingFile>, when: string) => (asked: Asked) => Effect.map(posted(asked, files), (answer) => judged([...wrongOutcome(answer, when, "Rejected"), ...wrongReason(answer, when), ...wrongCount(asked, 0, when)]));
@@ -325,6 +338,22 @@ const isSentOnce = (ends: "accepted" | "lost" | "unavailable" | "cut", outcome: 
     yield* asked.stage.play({ _tag: "NextWrite", ends });
     const wrong = yield* Effect.forEach([first, `the same request after ${first}`], (when) => Effect.map(posted(asked, [outgoing()]), (answer) => [...wrongOutcome(answer, when, outcome), ...wrongCount(asked, 1, when)]));
     return judged(wrong.flat());
+  });
+
+const refusesATextBesideAFile = (asked: Asked) =>
+  Effect.gen(function* () {
+    const when = "a text beside a file";
+    let readings = 0;
+    const answer = yield* asking(asked, "write-1", [outgoing(Stream.suspend(() => ((readings += 1), streamOf(known))))], asked.longest, text);
+    yield* Effect.sleep(asked.resendWatch);
+    const reason = outcomeIn(answer)?.["reason"];
+    const isInvalid = isObject(reason) && reason["_tag"] === "InvalidRequest";
+    return judged([
+      ...wrongOutcome(answer, when, "Rejected"),
+      ...(isAnswered(answer, "Rejected") && !isInvalid ? [`${when}: the reason is ${JSON.stringify(reason)}, and only InvalidRequest is right`] : []),
+      ...wrongCount(asked, 0, when),
+      ...(readings === 0 ? [] : [`${when}: the bridge read the file ${readings} times, and only 0 is right`]),
+    ]);
   });
 
 const other = "other.txt";
@@ -391,6 +420,7 @@ export const fileProbes: ReadonlyArray<NamedProbe> = [
   { name: "upload-with-a-cut-connection", needs: "post", files: 1, probe: isSentOnce("cut", "Unknown", "a cut connection") },
   { name: "upload-after-another-one", needs: "post", files: 1, probe: sendsAnotherAfter },
   { name: "upload-during-another-one", needs: "post", files: 1, probe: sendsAnotherDuring },
+  { name: "text-beside-a-file", needs: "post", files: 1, applies: isTextRefusedWithFile, probe: refusesATextBesideAFile },
 ];
 
 export const leftOut = (capabilities: Capabilities, route: string, { needs, files = 0, brings }: Pick<NamedProbe, "needs" | "files" | "brings">): string | undefined => {

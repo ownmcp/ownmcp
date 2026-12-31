@@ -181,6 +181,7 @@ The files of one message or row have different ids.
 ### Upload
 
 - `files` of a `PostContent` has the name, the type, the size and the SHA-256 of each file, and its bytes as `content`.
+- If `fileWithoutText` stands in `limits`, a post has a text or a file. The bridge answers `Rejected` with `InvalidRequest` to a post with both, before it reads a byte of the file. It never makes two messages of one post.
 - A bridge can read `content` again from the start, for a provider whose upload has to be repeated before anything is published. The engine checks each reading. A reading fails with `FileStopped` if the file is no longer the stated one, or if the person has ended the upload.
 - A bridge sends the message only after a reading of each file that ended without `FileStopped`. The check comes with the end of the reading, so a bridge waits for it after the last byte too.
 - After a `FileStopped` before the message, the bridge answers `Rejected` with `Transport` and `retry: "retry"`. Once the message may have left, a lost answer is `Unknown`, as for every write.
@@ -270,7 +271,7 @@ Read from the published code and documents of each platform between 24 November 
 | --- | --- | --- |
 | LinkedIn | It runs in the browser of the person, as a recipe. It has pages and no live events. | `Descriptor` and `Limits`, no bridge |
 | WhatsApp | A code is replaced several times before it is scanned. Older messages arrive in pushed parts. A person has a phone id and a hidden id. The library confirms a message before OwnMCP has saved it. The server names the hosts for files. | `Display`, `Pending`, `HistoryDone`, `AliasFound`, `acknowledged_early`, a family of hosts in `requests`, `headers` of `webSocket`, `ThreadCleared`, `ThreadDeleted` |
-| LINE | After the code, the person types a PIN on the phone. A second desktop session can end this one. The access token changes. A new device has no key for some old messages. A receipt holds for all earlier messages. | two `Display` steps, `replaced`, `transact`, `withheld`, `upTo` |
+| LINE | After the code, the person types a PIN on the phone. A second desktop session can end this one. The access token changes. A new device has no key for some old messages. A receipt holds for all earlier messages. | two `Display` steps, `replaced`, `transact`, `withheld`, `upTo`, `fileWithoutText` in `Limits` |
 | Telegram | A code can be followed by a password. A deletion in a private chat names the message and no chat. A long absence needs a repair, or leaves a gap. | `Display`, `Input`, `messageIds`, `repair`, `SyncGap` |
 | Discord | A server has channels, and a channel has threads. A person can use a channel for reading only. The server names the address for a new connection. | `ThreadParent`, `capabilities` in `ThreadInfo`, a family of hosts in `requests` |
 | X | An encrypted chat needs a PIN on this device. Its keys come back only with that PIN. | `Unlock`, `locked`, `withheld` |
