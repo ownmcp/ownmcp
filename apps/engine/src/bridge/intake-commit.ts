@@ -123,19 +123,11 @@ const settledLists = (lists: Taken["lists"]) => {
   return [...settled.values()].flat();
 };
 
-export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChanges, betweenParts = Effect.yieldNow }: IntakeOptions): Intake => {
+type PartsOptions = Pick<IntakeOptions, "mirror" | "sql" | "partSize" | "betweenParts">;
+
+const makeParts = ({ mirror, sql, partSize = mostChanges, betweenParts = Effect.yieldNow }: PartsOptions) => {
   const store = makeIntakeStore(sql);
   const asked = new Map<string, Asked>();
-  const oneAtATime = Semaphore.makeUnsafe(1).withPermit;
-  let lostAt = 0;
-
-  const answered = <A>(work: Effect.Effect<A, unknown>): Effect.Effect<A, IntakeRefused> =>
-    work.pipe(
-      Effect.catchDefect(() => Effect.fail(refused("store"))),
-      Effect.mapError((error) => (error instanceof IntakeRefused ? error : refused("store"))),
-    );
-
-  const kindsWith = (delivery: Delivery) => account.capabilities.deliveries.filter((rule) => rule.delivery === delivery).flatMap(({ changeKinds }) => changeKinds);
 
   const inPart = <A>(isCurrent: () => boolean, work: (part: Part) => Effect.Effect<A, unknown>) =>
     Effect.gen(function* () {
@@ -160,8 +152,6 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
       yield* Effect.forEach(settledLists(lists), (list) => store.saveFiles(list, list.files ?? []), { discard: true });
     });
 
-  const savedAround = (part: Part, named: Named) => Effect.map(store.around(named), (around) => savedOf({ ...around, questions: part.questions }));
-
   const isCut = (part: Part, leaving: number) => leaving <= largeDeletion && part.careful + leaving > mostCareful;
 
   const upTo = (part: Part, { thread, through }: Emptied, room: number) =>
@@ -182,6 +172,34 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
       yield* write(part, { ...taken, notes: [...taken.notes, isLeft ? begun(left) : applied(left)] });
       return { written: isLeft ? most : taken.changes.length, isLeft };
     });
+
+  const finishesBounds = Effect.gen(function* () {
+    const at = yield* Clock.currentTimeMillis;
+    for (const { id: thread, through } of yield* store.unfinishedBounds) {
+      if (through === null) continue;
+      while ((yield* inPart(always, (part) => finishes(part, { thread, through }, partSize, at))).isLeft) yield* betweenParts;
+    }
+  });
+
+  return { store, asked, partSize, betweenParts, inPart, committed, write, isCut, upTo, begun, applied, finishes, finishesBounds };
+};
+
+export const finishesDeletions = (options: PartsOptions): Effect.Effect<void, unknown> => makeParts(options).finishesBounds;
+
+export const makeIntake = ({ account, mirror, sql, journal, ...options }: IntakeOptions): Intake => {
+  const { store, asked, partSize, betweenParts, inPart, committed, write, isCut, upTo, begun, applied, finishes, finishesBounds } = makeParts({ mirror, sql, ...options });
+  const oneAtATime = Semaphore.makeUnsafe(1).withPermit;
+  let lostAt = 0;
+
+  const answered = <A>(work: Effect.Effect<A, unknown>): Effect.Effect<A, IntakeRefused> =>
+    work.pipe(
+      Effect.catchDefect(() => Effect.fail(refused("store"))),
+      Effect.mapError((error) => (error instanceof IntakeRefused ? error : refused("store"))),
+    );
+
+  const kindsWith = (delivery: Delivery) => account.capabilities.deliveries.filter((rule) => rule.delivery === delivery).flatMap(({ changeKinds }) => changeKinds);
+
+  const savedAround = (part: Part, named: Named) => Effect.map(store.around(named), (around) => savedOf({ ...around, questions: part.questions }));
 
   const empties = (part: Part, change: Change, bound: Emptied, most: number, arrival: Saving) =>
     Effect.gen(function* () {
@@ -364,14 +382,6 @@ export const makeIntake = ({ account, mirror, sql, journal, partSize = mostChang
         return messages.filter((message) => mayShow(saved, message)).map(withoutPlaces);
       }),
     );
-
-  const finishesBounds = Effect.gen(function* () {
-    const at = yield* Clock.currentTimeMillis;
-    for (const { id: thread, through } of yield* store.unfinishedBounds) {
-      if (through === null) continue;
-      while ((yield* inPart(always, (part) => finishes(part, { thread, through }, partSize, at))).isLeft) yield* betweenParts;
-    }
-  });
 
   const marksOpen = Effect.gen(function* () {
     const early = kindsWith("acknowledged_early");

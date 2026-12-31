@@ -1292,4 +1292,27 @@ describe("the erasure seam", () => {
       key: false,
     });
   });
+
+  test("work that waits for the store and fails there is tried again after a while, until it is done", async () => {
+    const tries = await scratch((root) =>
+      runLifetime(
+        makeLog(),
+        vaultOf([["a", "g1"]]),
+        Effect.gen(function* () {
+          yield* seeded(root, [["a", "g1"]]);
+          const seen: Array<number> = [];
+          let count = 0;
+          const finishes = () => Effect.suspend(() => ((count += 1) < 3 ? Effect.fail("the disk is full") : Effect.void));
+          yield* mirrorAcquire((account, generation) => storeFile(root, account, generation), mirrorMigrations, undefined, undefined, undefined, finishes)({ account: "a", generation: "g1", epoch: 1 });
+          for (let day = 0; day < 3; day += 1) {
+            for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+            seen.push(count);
+            yield* TestClock.adjust("1 day");
+          }
+          return seen;
+        }).pipe(Effect.provide(TestClock.layer())),
+      ),
+    );
+    expect(tries).toEqual([1, 3, 3]);
+  });
 });
