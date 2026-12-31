@@ -351,6 +351,20 @@ const updateFlags = () => {
   return { mode, flags: [...(modes[mode] ?? []), "/UPDATE", "/R", "/ARGS"] };
 };
 
+const listAs = (listed: string) => powershell(`Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OwnMCP' -Name DisplayVersion -Value '${listed}'`);
+
+const updateOverOlder = async (setup: string) => {
+  await listAs("0.0.1");
+  return run([setup, ...updateFlags().flags], { timeoutMs: long });
+};
+
+const startUpdateOverOlder = async (setup: string) => {
+  await listAs("0.0.1");
+  const updating = Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  tracked(updating.pid);
+  return updating;
+};
+
 const programsOf = (target: Target) => [target.shell, target.engine, target.command, target.stdio, target.addon, target.unicode.library, target.unicode.data];
 
 const identities = (files: readonly string[]) => files.map((file) => (fs.existsSync(file) ? String(fs.statSync(file, { bigint: true }).ino) : "missing"));
@@ -384,7 +398,7 @@ const connectedUpdateCase = async (target: Target, setup: string) => {
   fs.mkdirSync(ownFolder);
   const own = [path.join(ownFolder, "notes.txt"), ...["notes.old", "ownmcp.old"].map((name) => path.join(path.dirname(target.shell), name))];
   for (const file of own) fs.writeFileSync(file, "kept");
-  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const updated = await updateOverOlder(setup);
   await row(`${label}: the update replaces every program and library`, async () => {
     const after = identities(programsOf(target));
     return verdict(updated.exitCode === 0 && before.every((id, index) => id !== after[index] && after[index] !== "missing"), `${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
@@ -440,7 +454,7 @@ const failedUpdateCase = async (target: Target, setup: string, what: string, obs
   await launch(target);
   const before = identities(programsOf(target));
   const beside = await obstacle();
-  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const updated = await updateOverOlder(setup);
   await row(`${label}: the setup fails and every program and library of the old version stays`, async () => {
     const after = identities(programsOf(target));
     const commands = await commandsAtLogon();
@@ -485,12 +499,11 @@ const cutUpdate = async (target: Target, setup: string, moved: number, obstacle:
   const before = identities(programsOf(target));
   const beside = await obstacle();
   const cut = async (updating: Bun.Subprocess) => {
-    tracked(updating.pid);
     await until(async () => setAside(target).length === moved, 120_000, `The ${moved} old files under their second names`);
     updating.kill();
     await ended([updating]);
   };
-  await (isByHand ? withPages([setup], cut) : cut(Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" })));
+  await (isByHand ? withPages([setup], cut) : cut(await startUpdateOverOlder(setup)));
   beside.kill();
   await ended([beside]);
   await endPrograms(target);
@@ -510,8 +523,7 @@ const finishedUpdateCase = async (target: Target, setup: string, interrupted: re
   const before = identities(programsOf(target));
   const script = path.join(path.dirname(target.shell), "ownmcp-put-back-1.cmd");
   const beside = await holderOnceThere(script, "ReadWrite");
-  const updating = Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-  tracked(updating.pid);
+  const updating = await startUpdateOverOlder(setup);
   await until(async () => setAside(target).length === 7 && fs.existsSync(target.shell), 120_000, "The new app in its place");
   updating.kill();
   await ended([updating]);
@@ -526,7 +538,7 @@ const finishedUpdateCase = async (target: Target, setup: string, interrupted: re
     for (const command of await commandsAtLogon()) await logon(command);
   } else {
     const blocker = await writeBlocker(newFile(target, target.stdio));
-    await run([setup, ...updateFlags().flags], { timeoutMs: long });
+    await updateOverOlder(setup);
     blocker.kill();
     await ended([blocker]);
   }
@@ -554,12 +566,12 @@ const heldPutBackCase = async (target: Target, setup: string) => {
   const reader = await readersOf(earlier, "Read");
   const old = `${target.command}.2.old`;
   const holders = [await holderOnceThere(newFile(target, target.shell), "ReadWrite"), await holderOnceThere(old, "ReadWrite")];
-  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const updated = await updateOverOlder(setup);
   const kept = identities([old]);
   reader.kill();
   await ended([reader]);
   fs.rmSync(earlier);
-  const again = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const again = await updateOverOlder(setup);
   await row(`${label}: the setup and a second one fail, keep the old file and leave no app that could start`, async () =>
     verdict(
       updated.exitCode !== 0 && again.exitCode !== 0 && isDeepStrictEqual(kept, identities([old])) && before.includes(kept[0] ?? "") && !fs.existsSync(target.shell),
@@ -595,7 +607,7 @@ const loadedUpdateCase = async (target: Target, setup: string, interrupted: read
   const label = "update while a program still runs from a file";
   const before = identities(programsOf(target));
   const loader = await loaderOf(target.command);
-  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const updated = await updateOverOlder(setup);
   const after = identities(programsOf(target));
   const [old, ...others] = setAside(target);
   const [command, ...more] = await commandsAtLogon();
@@ -617,8 +629,6 @@ const loadedUpdateCase = async (target: Target, setup: string, interrupted: read
   });
   for (const pid of await startedShells(target)) await stopPid(pid);
 };
-
-const listAs = (listed: string) => powershell(`Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OwnMCP' -Name DisplayVersion -Value '${listed}'`);
 
 const setupByHandCase = async (target: Target, setup: string) => {
   const label = "setup by hand";
@@ -717,7 +727,7 @@ const standingSetupCase = async (target: Target, setup: string) => {
     await listAs("0.0.1");
     const standing = await standingOn(page, [setup]);
     const before = identities(programsOf(target));
-    const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+    const updated = await updateOverOlder(setup);
     await row(`${label} on its ${where} page: a silent update passes`, async () => {
       const after = identities(programsOf(target));
       return verdict(updated.exitCode === 0 && before.every((id, index) => id !== after[index] && after[index] !== "missing"), `${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
@@ -790,6 +800,7 @@ const twoSetupsCase = async (target: Target, setup: string) => {
   await launch(target);
   const before = identities(programsOf(target));
   const packaged = contents(programsOf(target));
+  await listAs("0.0.1");
   const both = await Promise.all([0, 1].map(() => run([setup, ...updateFlags().flags], { timeoutMs: long })));
   await startedShells(target);
   await Bun.sleep(5000);
@@ -805,17 +816,58 @@ const twoSetupsCase = async (target: Target, setup: string) => {
   for (const pid of started) await stopPid(pid);
 };
 
+const sameVersionUpdateCase = async (target: Target, setup: string) => {
+  const label = "silent update over the same version";
+  await endPrograms(target);
+  await listAs(version);
+  const update = () => run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const before = identities(programsOf(target));
+  const isKept = () => isDeepStrictEqual(before, identities(programsOf(target))) && unfinished(target).length === 0;
+  await launch(target);
+  const apps = await shellsNow(target);
+  const beside = await update();
+  await row(`${label}: it changes no program and ends no app`, async () => {
+    await Bun.sleep(5000);
+    const shells = await shellsNow(target);
+    return verdict(beside.exitCode === 0 && isKept() && apps.length === 1 && isDeepStrictEqual(apps, shells), `${shown(beside)}, kept ${isKept()}, apps before ${JSON.stringify(apps)}, after ${JSON.stringify(shells)}`);
+  });
+  await endPrograms(target);
+  const alone = await update();
+  await row(`${label}: it changes no program and starts the app when none runs`, async () => {
+    const shells = await startedShells(target);
+    return verdict(alone.exitCode === 0 && isKept() && shells.length === 1, `${shown(alone)}, kept ${isKept()}, apps ${JSON.stringify(shells)}`);
+  });
+  const wayBack = path.join(path.dirname(target.shell), "ownmcp-put-back-1.cmd");
+  for (const [what, prepare] of [
+    ["whose app is missing", () => fs.rmSync(target.shell)],
+    ["with an open way back", () => fs.writeFileSync(wayBack, "@exit /b 0\r\n")],
+  ] as const) {
+    await endPrograms(target);
+    prepare();
+    const found = identities(programsOf(target));
+    const repaired = await update();
+    await row(`${label} ${what}: it installs every program and starts the app`, async () => {
+      const after = identities(programsOf(target));
+      const shells = await startedShells(target);
+      return verdict(
+        repaired.exitCode === 0 && found.every((id, index) => id !== after[index] && after[index] !== "missing") && unfinished(target).length === 0 && shells.length === 1,
+        `${shown(repaired)}, before ${JSON.stringify(found)}, after ${JSON.stringify(after)}, left ${JSON.stringify(unfinished(target))}, apps ${JSON.stringify(shells)}`,
+      );
+    });
+  }
+  await endPrograms(target);
+};
+
 const endedSetupCase = async (target: Target, setup: string) => {
   const label = "setup that ends while it writes the new files";
   await launch(target);
   const before = identities(programsOf(target));
-  const first = Bun.spawn([setup, ...updateFlags().flags], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-  tracked(first.pid);
+  const first = await startUpdateOverOlder(setup);
   await until(async () => fs.existsSync(newFile(target, target.unicode.data)), 120_000, "The first new files");
   const wasLocked = fs.existsSync(setupLock);
   first.kill();
   await ended([first]);
-  const next = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const next = await updateOverOlder(setup);
   const started = await startedShells(target);
   await row(`${label}: the next setup replaces every program and starts the app`, async () => {
     const after = identities(programsOf(target));
@@ -873,7 +925,7 @@ const engineAloneUpdateCase = async (target: Target, setup: string) => {
   tracked(engine.pid);
   await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 15_000 })).exitCode === 0, 60_000, "The engine without the app");
   const wasRunning = running([engine]);
-  const updated = await run([setup, ...updateFlags().flags], { timeoutMs: long });
+  const updated = await updateOverOlder(setup);
   await row(`${label}: the old engine ends, and no old file stays`, async () =>
     verdict(wasRunning && updated.exitCode === 0 && (await ended([engine])) && unfinished(target).length === 0, `ran before ${wasRunning}, ${shown(updated)}, engine end ${endOf(engine)}, left ${JSON.stringify(unfinished(target))}`),
   );
@@ -913,6 +965,7 @@ const longFolderCase = async (target: Target, setup: string) => {
     const installed = await run([setup, "/S", `/D=${fits}`], { timeoutMs: long });
     const shell = path.join(fits, path.basename(target.shell));
     const before = identities([shell]);
+    await listAs("0.0.1");
     const updated = await run([setup, "/S", "/UPDATE"], { timeoutMs: long });
     const after = identities([shell]);
     return verdict(installed.exitCode === 0 && updated.exitCode === 0 && before[0] !== "missing" && after[0] !== "missing" && before[0] !== after[0], `${shown(installed)}, ${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
@@ -926,13 +979,16 @@ const longFolderCase = async (target: Target, setup: string) => {
 
 const updateCase = async (target: Target, setup: string) => {
   const { mode, flags } = updateFlags();
-  await row(`update: the ${mode} update over the installed version shows no window and starts the shell again`, async () => {
+  const before = identities(programsOf(target));
+  await listAs("0.0.1");
+  await row(`update: the ${mode} update over the installed version shows no window, replaces every program and starts the shell again`, async () => {
     const watch = `$p = Start-Process -FilePath '${setup}' -ArgumentList '${flags.join("','")}' -PassThru; $shown = 0; while (-not $p.HasExited) { $p.Refresh(); if ($p.MainWindowHandle -ne 0) { $shown++ }; Start-Sleep -Milliseconds 50 }; "$($p.ExitCode) $shown"`;
     const ran = await powershell(watch);
     const [exit, windows] = ran.stdout.trim().split(" ");
+    const after = identities(programsOf(target));
     const started = await startedShells(target);
     for (const pid of started) await stopPid(pid);
-    return verdict(exit === "0" && windows === "0" && started.length === 1, `flags ${JSON.stringify(flags)}, installer exit ${exit}, polls with a window ${windows}, shells started ${JSON.stringify(started)}, ${shown(ran)}`);
+    return verdict(exit === "0" && windows === "0" && started.length === 1 && before.every((id, index) => id !== after[index] && after[index] !== "missing"), `flags ${JSON.stringify(flags)}, installer exit ${exit}, polls with a window ${windows}, shells started ${JSON.stringify(started)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, ${shown(ran)}`);
   });
   await listedCase(target);
   await connectedUpdateCase(target, setup);
@@ -953,6 +1009,7 @@ const updateCase = async (target: Target, setup: string) => {
   await standingSetupCase(target, setup);
   await passiveSetupCase(target, setup);
   await twoSetupsCase(target, setup);
+  await sameVersionUpdateCase(target, setup);
   await endedSetupCase(target, setup);
   await wayBackBesideSetupCase(target, setup);
   await engineAloneUpdateCase(target, setup);
