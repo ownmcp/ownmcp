@@ -71,8 +71,10 @@ const whenDone = (remove: () => Promise<void>) => {
     }
 };
 
+const longestRootOfSockets = 24;
+
 export const scratch = (label: string) => {
-  const root = process.platform === "win32" ? tmpdir() : "/tmp";
+  const root = process.platform === "win32" || tmpdir().length <= longestRootOfSockets ? tmpdir() : "/tmp";
   const directory = fs.mkdtempSync(path.join(root, `ownmcp-${label}-`));
   whenDone(() => removeOnceReleased(directory));
   return directory;

@@ -40,6 +40,23 @@ test("a passed and a failed test leave no scratch directory to the next test, an
   expect(left.filter((directory) => fs.existsSync(directory))).toEqual([]);
 });
 
+test("scratch directories lie in the folder for temporary files of the run, unless its path leaves no room for a socket", () => {
+  const short = fs.mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "run-"));
+  const long = path.join(short, "a-longer-folder-than-a-socket-allows");
+  fs.mkdirSync(long);
+  const rootFor = (temporary: string) => {
+    const child = Bun.spawnSync([process.execPath, "-e", `import { scratch } from ${JSON.stringify(path.join(import.meta.dir, "harness.ts"))}; console.log(scratch("place"));`], { env: { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary } });
+    const made = child.stdout.toString().trim();
+    fs.rmSync(made, { recursive: true, force: true });
+    return path.dirname(made);
+  };
+  try {
+    expect([rootFor(short), rootFor(long)]).toEqual([short, process.platform === "win32" ? long : "/tmp"]);
+  } finally {
+    fs.rmSync(short, { recursive: true, force: true });
+  }
+});
+
 const daemonOf = (source: string) => {
   const directory = scratch("daemon");
   fs.writeFileSync(path.join(directory, "daemon.ts"), source);
