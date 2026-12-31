@@ -723,6 +723,34 @@ describe("checkBoundaries", () => {
     ]);
   });
 
+  test.each([
+    {
+      brought: "a global type",
+      files: {
+        clock: lines("declare global {", "  interface Clock {", "    readonly hour: number;", "  }", "}", "export const clock: Clock = { hour: 1 };"),
+        dial: lines('import { clock } from "./clock.ts";', "export const dial: Clock = clock;"),
+        hand: lines("export const hourOf = (clock: Clock): number => clock.hour;"),
+      },
+      dependent: "hand",
+      output: "Cannot find name 'Clock'",
+    },
+    {
+      brought: "an augmentation",
+      files: {
+        face: lines("export interface Face {", "  readonly size: number;", "}"),
+        paint: lines('import type {} from "./face.ts";', 'declare module "./face.ts" {', "  interface Face {", "    readonly colour: string;", "  }", "}", "export const paint = 1;"),
+        colour: lines('import type { Face } from "./face.ts";', "export const colourOf = (face: Face): string => face.colour;"),
+      },
+      dependent: "colour",
+      output: "Property 'colour' does not exist",
+    },
+  ])("fails a packed entry that needs $brought of another entry", async ({ files, dependent, output }) => {
+    const exports = Object.fromEntries(Object.keys(files).map((entry) => [`./${entry}`, `./${entry}.ts`]));
+    const sources = Object.fromEntries(Object.entries(files).map(([entry, source]) => [`packages/format/${entry}.ts`, source]));
+    const { run } = await declared({ "packages/format/package.json": manifest("@fixture/format", { exports }), ...sources });
+    expect(await run(true)).toEqual([{ kind: "packed-dependent", unit: "packages/format", specifier: `@fixture/format/${dependent}`, output: expect.stringContaining(output) }]);
+  });
+
   test("executes no code of a packed package", async () => {
     expect(await check({ "packages/format/index.ts": 'throw new Error("loaded");\n' })).toEqual([]);
   });
