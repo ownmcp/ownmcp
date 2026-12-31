@@ -41,7 +41,7 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
             commit();
             Deferred.doneUnsafe(committed, Exit.void);
           });
-          const started = Effect.tap(Effect.forkChild(renewing), (fiber) => Effect.raceFirst(Deferred.await(committed), Fiber.await(fiber)));
+          const started = Effect.tap(Effect.forkChild(renewing, { startImmediately: true }), (fiber) => (Deferred.isDoneUnsafe(committed) ? Effect.void : Effect.raceFirst(Deferred.await(committed), Fiber.await(fiber))));
           yield* Fiber.join(yield* authority.change<Fiber.Fiber<void>, never>("every", () => toolsOf([integration]))(started));
         });
       const installed = (integration: string, next: Integration, begun: number) =>
