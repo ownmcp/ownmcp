@@ -616,6 +616,55 @@ describe("a change arrives twice", () => {
   });
 });
 
+describe("a second id of a message means two chats", () => {
+  const changesIn = (chat: string): ReadonlyArray<readonly [string, Change, ReadonlyArray<string>]> => [
+    ["an edit", edited("new", "Edited", { chat, at: "10:05" }), []],
+    ["a reaction", reacted("new", "bo", "👍", { chat }), []],
+    ["the removal of a reaction", unreacted("new", "bo", "👍", { chat }), []],
+    ["a text that can be seen once", concealed("new", "view_once", { chat }), [`new in ${chat}: (view_once)`]],
+    ["a text that expires", concealed("new", "expiring", { chat }), [`new in ${chat}: (expiring)`]],
+    ["a deletion", deleted("new", { chat }), []],
+  ];
+
+  const before = [said("old", "First"), said("old", "Other", { chat: "kitchen" })];
+
+  const messages = ["old in garden: First", "old in kitchen: Other"];
+
+  for (const [name, change, added] of changesIn("garden")) {
+    test(`${name} under it leaves the message beside it with a gap`, () => {
+      const desk = startDesk();
+      desk.live(...before);
+      desk.alias("message", "old", "new");
+      expect(desk.gaps()).toEqual([]);
+      desk.live(change);
+      expect({ messages: desk.messages(), gaps: desk.gaps() }).toEqual({ messages: [...messages, ...added], gaps: [inChat("garden")] });
+    });
+
+    test(`${name} before the alias leaves a gap once the alias arrives`, () => {
+      const desk = startDesk();
+      desk.live(...before, change);
+      expect(desk.gaps()).toEqual([]);
+      desk.alias("message", "old", "new");
+      expect({ messages: desk.messages(), gaps: desk.gaps() }).toEqual({ messages: [...messages, ...added], gaps: [inChat("garden")] });
+    });
+  }
+
+  test("an edit of a saved message leaves the older text beside it with a gap once the alias arrives", () => {
+    const desk = startDesk();
+    desk.live(...before, said("new", "First"), edited("new", "Edited"));
+    desk.alias("message", "old", "new");
+    expect({ messages: desk.messages(), gaps: desk.gaps() }).toEqual({ messages: [...messages, "new in garden: Edited"], gaps: [inChat("garden")] });
+  });
+
+  test("a change leaves no gap without a message beside it, for another member, or for a repeated text", () => {
+    const desk = startDesk();
+    desk.live(...before);
+    desk.alias("message", "old", "new");
+    desk.live(...changesIn("attic").map(([, change]) => change), edited("new", "Edited", { by: "bo" }), said("new", "First"));
+    expect(desk.gaps()).toEqual([]);
+  });
+});
+
 describe("a tool asks for messages", () => {
   test("it gets no message that is deleted here and no text that can be seen once here", () => {
     const desk = startDesk();

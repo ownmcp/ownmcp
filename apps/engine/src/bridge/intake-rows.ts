@@ -319,10 +319,23 @@ const isTraced = (saved: Saved, place: Place, author: string | null) => tracesAt
 
 const isDeleted = (saved: Saved, place: Place, time: DateTime.Utc, author: string | null) => isWithin(time, boundOf(saved, place.thread)) || isTraced(saved, place, author);
 
-const isDeletedUnderOtherId = (saved: Saved, place: Place, author: string | null) => {
-  if (!isAmbiguous(saved, place)) return false;
+const besideIn = (saved: Saved, place: Place, author: string | null) => {
+  if (!isAmbiguous(saved, place)) return { rows: [], traces: [] };
   const [isId, isThread] = [sameAs(saved, "message", place.id), sameAs(saved, "thread", place.thread)];
-  return [...saved.traces.values()].some((trace) => trace.what === "deleted" && trace.id !== place.id && isId(trace.id) && (trace.thread === "" || isThread(trace.thread)) && (trace.author === "" || !isOther(saved, trace.author, author)));
+  const isBeside = ({ id, thread }: { readonly id: string; readonly thread: string }) => id !== place.id && isId(id) && (thread === "" || isThread(thread));
+  return {
+    rows: [...saved.messages.values()].filter(isPresent).filter((row) => isBeside(row) && !isOther(saved, authorOf(row.body), author)),
+    traces: [...saved.traces.values()].filter((trace) => isBeside(trace) && (trace.author === "" || !isOther(saved, trace.author, author))),
+  };
+};
+
+const isDeletedUnderOtherId = (saved: Saved, place: Place, author: string | null) => besideIn(saved, place, author).traces.some(({ what }) => what === "deleted");
+
+const contentOf = (body: MessageBody) => (body.contentState === "normal" ? { text: body.text, files: body.attachments, reactions: body.reactions } : "gone");
+
+const isChangedUnderOtherId = (saved: Saved, row: Present) => {
+  const { rows, traces } = besideIn(saved, row, authorOf(row.body));
+  return traces.length > 0 || (row.body.contentState !== "withheld" && rows.some(({ body }) => body.contentState !== "withheld" && !Equal.equals(contentOf(body), contentOf(row.body))));
 };
 
 const isUnclear = (saved: Saved, place: Place, author: string | null) => (author === null && tracesAt(saved, "deleted", place).length > 0) || isDeletedUnderOtherId(saved, place, author);
@@ -491,7 +504,6 @@ const reacted = (draft: Draft, change: Named<"ReactionAdded" | "ReactionRemoved"
 const deleted = (draft: Draft, { messageId: id, thread, authorId }: Named<"MessageDeleted">) => {
   const all = thread === undefined ? rowsNamed(draft, id) : messagesAt(draft, { id, thread: thread.id });
   if (thread === undefined && isInSeveralChats(draft, all.map((row) => row.thread))) return loseIn(draft, null, ["message"]);
-  if (thread !== undefined && isAmbiguous(draft, { id, thread: thread.id })) loseIn(draft, thread.id, ["message"]);
   saveTrace(draft, { what: "deleted", id, thread: thread?.id ?? "", author: authorId ?? "", editedAt: null, filesAt: null });
   const present = all.filter(isPresent);
   const own = authorId === undefined ? present : present.filter((row) => isWriter(draft, row, authorId));
@@ -570,7 +582,22 @@ const rowOf = ({ entity, key, row, attachments: files }: Named<"RowObserved">, u
   bodyOf: () => encodeRow({ entity, key, row, ...(files === undefined ? {} : { attachments: files }), updatedAt }),
 });
 
+const messageNamedBy = (change: Change) => {
+  switch (change._tag) {
+    case "MessageCreated":
+      return emptiedAs(change.message) === undefined ? undefined : { place: { id: change.message.id, thread: change.message.thread.id }, author: authorOf(change.message) };
+    case "MessageEdited":
+    case "MessageDeleted":
+      return change.thread === undefined ? undefined : { place: { id: change.messageId, thread: change.thread.id }, author: change.authorId ?? null };
+    case "ReactionAdded":
+    case "ReactionRemoved":
+      return { place: { id: change.messageId, thread: change.thread.id }, author: null };
+  }
+};
+
 const applyChange = (draft: Draft, change: Change, { source, request }: Arrival) => {
+  const named = messageNamedBy(change);
+  if (named !== undefined && besideIn(draft, named.place, named.author).rows.length > 0) loseIn(draft, named.place.thread, ["message"]);
   const time = change.timestamp ?? null;
   switch (change._tag) {
     case "MessageCreated":
@@ -671,7 +698,7 @@ const settleRows = (draft: Draft, rows: ReadonlyArray<Present>) => {
     for (const row of rows) writeMessage(draft, row, null);
     return;
   }
-  if (rows.some((row) => isDeletedUnderOtherId(draft, row, authorOf(row.body)))) loseIn(draft, first.thread, ["message"]);
+  if (rows.some((row) => isChangedUnderOtherId(draft, row))) loseIn(draft, first.thread, ["message"]);
   const emptied = rows.map(({ body }) => emptiedAs(body)).find((state) => state !== undefined);
   if (emptied !== undefined) return emptyText(draft, rows.filter(({ body }) => emptiedAs(body) === undefined), emptied);
   const readable = rows.filter(isReadable);
@@ -679,8 +706,7 @@ const settleRows = (draft: Draft, rows: ReadonlyArray<Present>) => {
   if (one === undefined) return;
   const { editedAt, filesAt } = settleMissed(draft, first, authorOf(one.body), undefined);
   if (editedAt !== null || filesAt !== null) for (const row of readable) writeMessage(draft, row, { ...row.body, editedAt: later(row.body.editedAt, editedAt), filesAt: later(row.body.filesAt, filesAt) });
-  const contentOf = ({ body: { text, attachments: files, reactions } }: Present<Readable>) => ({ text, files, reactions });
-  if (readable.some((row) => !Equal.equals(contentOf(row), contentOf(one)))) loseIn(draft, first.thread, ["message"]);
+  if (readable.some((row) => !Equal.equals(contentOf(row.body), contentOf(one.body)))) loseIn(draft, first.thread, ["message"]);
 };
 
 const settleMessages = (draft: Draft, isConcerned: (row: Present) => boolean) => {
