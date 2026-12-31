@@ -1274,7 +1274,11 @@ fn limit_the_wait_for_the_window(app: &AppHandle, started_again: bool) -> impl F
     std::thread::spawn(move || {
         std::thread::sleep(window_within());
         if !late.swap(true, Ordering::SeqCst) {
-            leave_without_a_window(&app, started_again)
+            leave_without_a_window(
+                &app,
+                started_again,
+                &format!("WindowLate: the window did not open within {:?}.", window_within()),
+            )
         }
     });
     move || {
@@ -1285,10 +1289,10 @@ fn limit_the_wait_for_the_window(app: &AppHandle, started_again: bool) -> impl F
 }
 
 #[cfg(windows)]
-fn leave_without_a_window(app: &AppHandle, started_again: bool) -> ! {
-    let quiet = app.state::<Background>().0.load(Ordering::SeqCst);
-    let _ = writeln!(std::io::stderr(), "WindowLate: the window did not open within {:?}.", window_within());
+fn leave_without_a_window(app: &AppHandle, started_again: bool, reason: &str) -> ! {
+    let _ = writeln!(std::io::stderr(), "{reason}");
     browsers::end_own();
+    let quiet = app.state::<Background>().0.load(Ordering::SeqCst);
     if started_again {
         unanswered(quiet)
     }
@@ -1470,6 +1474,12 @@ fn main() {
                 .try_for_each(|window| WebviewWindowBuilder::from_config(app.handle(), window)?.build().map(drop));
             #[cfg(windows)]
             in_time();
+            #[cfg(windows)]
+            if let Err(error) = &windows
+                && !started_again
+            {
+                leave_without_a_window(app.handle(), started_again, &format!("WindowFailed: {error}."))
+            }
             windows?;
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
