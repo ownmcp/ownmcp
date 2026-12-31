@@ -63,6 +63,18 @@ export interface Around {
   readonly aliases: ReadonlyArray<SavedAlias>;
 }
 
+export interface Asked {
+  readonly request: string;
+  readonly thread: string;
+  readonly direction: string;
+}
+
+export interface Answered {
+  readonly reached: string | null;
+  readonly more: string | null;
+  readonly isDone: boolean;
+}
+
 type MarkerRow = Omit<Marker, "removedAt" | "isUnsure" | "through"> & { readonly removedAt: number | null; readonly unsure: number; readonly through: number | null };
 
 type TraceRow = Omit<Trace, "editedAt" | "filesAt"> & { readonly editedAt: number | null; readonly filesAt: number | null };
@@ -233,7 +245,26 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
     return Effect.asVoid(sql`DELETE FROM coverage WHERE kind = 'searchable' AND entity = 'message' ${inThreads} ${around}`);
   };
 
-  return { around, joinedBy, messagesIn, bounds, recorded, keep, end };
+  const asked = ({ request, thread, direction }: Asked) => Effect.asVoid(sql`INSERT INTO intake_history (request, thread, direction, done) VALUES (${request}, ${thread}, ${direction}, 0)`);
+
+  const answered = (request: string, { reached, more, isDone }: Answered) =>
+    Effect.asVoid(sql`UPDATE intake_history SET reached = coalesce(${reached}, reached), more = coalesce(${more}, more), done = max(done, ${isDone ? 1 : 0}) WHERE request = ${request}`);
+
+  const question = (request: string) =>
+    Effect.map(
+      sql<Asked & Omit<Answered, "isDone"> & { readonly done: number }>`SELECT request, thread, direction, reached, more, done FROM intake_history WHERE request = ${request}`,
+      ([row]): (Asked & Answered) | undefined => {
+        if (row === undefined) return undefined;
+        const { done, ...rest } = row;
+        return { ...rest, isDone: done === 1 };
+      },
+    );
+
+  const markOpen = Effect.map(sql`INSERT INTO intake_open (id) VALUES (1) ON CONFLICT DO NOTHING RETURNING id`, (added) => ({ wasOpen: added.length === 0 }));
+
+  const unmarkOpen = Effect.asVoid(sql`DELETE FROM intake_open`);
+
+  return { around, joinedBy, messagesIn, bounds, recorded, keep, end, asked, answered, question, markOpen, unmarkOpen };
 };
 
 export type IntakeStore = ReturnType<typeof makeIntakeStore>;
