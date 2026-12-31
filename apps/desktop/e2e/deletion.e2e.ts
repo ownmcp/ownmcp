@@ -447,6 +447,7 @@ test.describe("one click", () => {
   test("says after 10 seconds that the browser does not answer, and goes on", async ({ page }) => {
     await page.clock.install();
     const { confirm, use, done } = await ask(page, "active");
+    await expect(confirm).toBeEnabled();
     await set(page, { holding: ["account disconnect"] });
     await pauseClock(page);
     await confirm.click();
