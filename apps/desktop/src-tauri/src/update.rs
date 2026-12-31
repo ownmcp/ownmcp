@@ -333,6 +333,13 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         self.stop.may_restart()
     }
 
+    pub async fn install_at_start(&self, deadline: Instant) -> Option<Applied> {
+        if !self.may_restart() || !self.starts_by_itself() {
+            return None;
+        }
+        Some(self.apply(Cause::Start { deadline }).await)
+    }
+
     pub fn installed(&self) -> &Version {
         &self.installed
     }
@@ -540,13 +547,15 @@ impl Apply for Installer {
     }
 }
 
-struct NoEngine;
+struct NoEngine {
+    automatic: Automatic,
+}
 
 impl Stop for NoEngine {
     type Held = ();
 
     fn may_restart(&self) -> bool {
-        true
+        self.automatic.is_on()
     }
 
     fn stop(&self) -> Option<()> {
@@ -614,9 +623,9 @@ pub fn shell(app: &AppHandle, supervisor: Supervisor, automatic: Arc<Automatic>,
 
 pub fn install_at_start(app: &AppHandle, hidden: bool, links: Vec<String>) -> SetUp<()> {
     let deadline = Instant::now() + AT_START;
-    let updates = built(app, NoEngine, |installer| AtStart { installer, hidden, links })?;
-    if updates.starts_by_itself() {
-        let applied = tauri::async_runtime::block_on(updates.apply(Cause::Start { deadline }));
+    let automatic = Automatic::open(&folder(app)?);
+    let updates = built(app, NoEngine { automatic }, |installer| AtStart { installer, hidden, links })?;
+    if let Some(applied) = tauri::async_runtime::block_on(updates.install_at_start(deadline)) {
         eprintln!("update at the start {applied:?}");
     }
     Ok(())
@@ -703,7 +712,7 @@ pub fn durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 pub mod tests {
     use super::{ATTEMPTS, Attempts, BYTES, Build, Cause, Checked, Host, Parts, Phase, RELEASE, STALL, Stage, TARGET, Updates, Waiting};
-    use super::{Applied, Apply, Authorized, Comeback, Refusal, Stop, Trust, configured, digest};
+    use super::{Applied, Apply, Authorized, Automatic, Comeback, NoEngine, Refusal, Stop, Trust, configured, digest};
     use ownmcp_trust::{Download, Selected, StagedTarget, UpdaterKey};
     use semver::Version;
     use std::path::{Path, PathBuf};
@@ -1075,10 +1084,12 @@ pub mod tests {
         }
     }
 
+    fn soon() -> tokio::time::Instant {
+        tokio::time::Instant::now() + Duration::from_secs(5)
+    }
+
     fn at_start() -> Cause {
-        Cause::Start {
-            deadline: tokio::time::Instant::now() + Duration::from_secs(5),
-        }
+        Cause::Start { deadline: soon() }
     }
 
     pub fn gated() -> (Engine, Receiver<()>, Sender<()>) {
@@ -1472,6 +1483,41 @@ pub mod tests {
             }
             assert_eq!((started, rig.applies()), (vec![true, false, true, false, false], 2));
             assert_eq!((rig.apply().await, rig.applies()), (Applied::ApplyFailed, 3));
+        });
+    }
+
+    #[test]
+    fn a_start_asks_the_switch() {
+        let dir = scratch();
+        let start = || NoEngine {
+            automatic: Automatic::open(dir.path()),
+        };
+        let fresh = start().may_restart();
+        start().automatic.set(false).unwrap();
+        assert_eq!((fresh, start().may_restart()), (true, false));
+    }
+
+    #[test]
+    fn while_the_switch_is_off_a_start_leaves_the_package_to_a_click() {
+        tauri::async_runtime::block_on(async {
+            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            let started = rig.updates.install_at_start(soon()).await;
+            assert_eq!((started, rig.kept(), stages(&rig.dir)), (None, true, Vec::new()));
+            assert_eq!((rig.apply().await, rig.applies()), (Applied::HandedOff, 1));
+        });
+    }
+
+    #[test]
+    fn while_the_switch_is_off_an_interrupted_install_waits_for_a_click() {
+        tauri::async_runtime::block_on(async {
+            let on = Arc::new(AtomicBool::new(true));
+            let rig = ready(Host::Nsis, Engine::idling(on.clone()), Native::default()).await;
+            let begun = rig.updates.install_at_start(soon()).await;
+            on.store(false, Ordering::SeqCst);
+            rig.hours.fetch_add(24, Ordering::SeqCst);
+            let again = rig.updates.install_at_start(soon()).await;
+            assert_eq!((begun, again, rig.kept(), rig.applies()), (Some(Applied::HandedOff), None, true, 1));
+            assert_eq!((rig.apply().await, rig.applies()), (Applied::HandedOff, 2));
         });
     }
 

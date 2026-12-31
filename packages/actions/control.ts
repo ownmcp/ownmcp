@@ -45,10 +45,10 @@ export const control = RpcGroup.make(
     OpenRpc.Description,
     "Makes the desktop app start at login or not, and returns the setting that holds afterwards. A refusal leaves the setting unchanged.",
   ),
-  Rpc.make("updates.show", { payload: NoParameters, success: Switch }).annotate(OpenRpc.Description, "Returns whether the desktop app restarts itself for an update while it is idle."),
+  Rpc.make("updates.show", { payload: NoParameters, success: Switch }).annotate(OpenRpc.Description, "Returns whether the desktop app installs a new version by itself, while it is idle or at its start."),
   Rpc.make("updates.set", { payload: Switch, success: Switch, error: SettingRefused }).annotate(
     OpenRpc.Description,
-    "Makes the desktop app restart itself for an update while it is idle or not, and returns the setting that holds afterwards. A refusal leaves the setting unchanged.",
+    "Lets the desktop app install a new version by itself, while it is idle or at its start, or stops that, and returns the setting that holds afterwards. A refusal leaves the setting unchanged.",
   ),
   Rpc.make("registry.show", { payload: NoParameters, success: RegistryState }).annotate(
     OpenRpc.Description,

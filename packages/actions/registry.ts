@@ -235,7 +235,7 @@ export const settingsShow = action("settings show", {
 });
 
 export const settingsSet = action("settings set", {
-  description: "Changes the named settings of the desktop app and returns all of them: autostart opens it at login, updates lets it restart itself for an update while it is idle. A failure can leave the settings before it changed.",
+  description: "Changes the named settings of the desktop app and returns all of them: autostart opens it at login, updates lets it install a new version by itself while it is idle or at its start, which it can do on macOS and Windows only. A failure can leave the settings before it changed.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
