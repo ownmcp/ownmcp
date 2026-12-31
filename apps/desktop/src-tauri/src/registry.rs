@@ -23,11 +23,13 @@ const ROOT: &[u8] = if FIXTURE_ROOT {
     include_bytes!("../../../../release/registry/root.json")
 };
 
-const ADDRESS: &str = if FIXTURE_ROOT { "http://127.0.0.1:31812/" } else { "" };
+const PUBLIC: &str = "https://registry.ownmcp.dev/1/";
+
+const ADDRESS: &str = if FIXTURE_ROOT { "http://127.0.0.1:31812/" } else { PUBLIC };
 
 const _: () = assert!(
-    FIXTURE_ROOT || !(placeholder(ROOT) || ADDRESS.is_empty()),
-    "release/registry/root.json is the placeholder and the registry has no address, so a release build would trust no root; build a test or drill app with --features fixture-root"
+    FIXTURE_ROOT || !placeholder(ROOT),
+    "release/registry/root.json is the placeholder, so a release build would trust no root; build a test or drill app with --features fixture-root"
 );
 
 const TARGET: &str = "recipes.json";
@@ -337,7 +339,7 @@ mod server;
 #[cfg(test)]
 mod tests {
     use super::server::{Reply, Served, fixtures, recipes_of};
-    use super::{Failure, Limits, MOST, Origin, Recipes, TARGET, repository};
+    use super::{Failure, LINE, Limits, MOST, Origin, PUBLIC, Recipes, TARGET, repository};
     use aws_lc_rs::digest::{SHA256, digest as hashed};
     use aws_lc_rs::signature::Ed25519KeyPair;
     use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, FolderOpenResultResult, RegistryState};
@@ -416,6 +418,15 @@ mod tests {
             repository: repository(&format!("http://127.0.0.1:{port}/")).expect("a URL"),
             limits: PATIENT,
         }
+    }
+
+    #[test]
+    fn a_release_reads_its_line_of_the_public_registry() {
+        let found = repository(PUBLIC).expect("a URL");
+        assert_eq!(
+            [found.metadata.as_str(), found.targets.as_str()],
+            ["metadata", "targets"].map(|part| format!("https://registry.ownmcp.dev/{LINE}/{part}/"))
+        );
     }
 
     fn idle(recipes: &Recipes) -> RegistryState {
