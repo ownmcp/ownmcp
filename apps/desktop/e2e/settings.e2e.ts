@@ -113,3 +113,23 @@ test.describe("T15 the stopped-engine row", () => {
     await expect(shell.failure).toBeVisible();
   });
 });
+
+test.describe("the switch for updates", () => {
+  test("covers the integrations alone on Linux, where a person installs each version of OwnMCP", async ({ page }) => {
+    const shell = await settings(page, true);
+    await shell.phase(state("running"));
+    await expect(page.getByRole("switch", { name: "Update automatically" })).toBeEnabled();
+    await expect(page.getByText("Integrations only. You install a new OwnMCP yourself.", { exact: true })).toBeVisible();
+  });
+
+  test.describe("on Windows", () => {
+    test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)" });
+
+    test("covers OwnMCP and the integrations", async ({ page }) => {
+      const shell = await settings(page, true);
+      await shell.phase(state("running"));
+      await expect(page.getByRole("switch", { name: "Update automatically" })).toBeEnabled();
+      await expect(page.getByText("OwnMCP and integrations. OwnMCP restarts itself when idle.", { exact: true })).toBeVisible();
+    });
+  });
+});

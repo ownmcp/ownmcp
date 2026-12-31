@@ -145,18 +145,17 @@ for (const { name, entry, badge, title, text, button } of [
   }
 }
 
-test("a site that is neither switched off nor behind a failed check is not available, and a new check starts its sign-in", async ({ page }) => {
+test("a site that is neither switched off nor behind a failed check is not available, and Try again starts its sign-in alone", async ({ page }) => {
   const { dialog, press, site, add, starts } = await open(page, { registry: told(absent.neither), accounts: [linkedinAccount], integrations: { linkedin } });
   await add();
   await expect(site("X").getByRole("button")).toHaveText("XOpens a browser windowNot available");
   await site("X").getByRole("button").click();
   await expect(dialog).toHaveAccessibleDescription("OwnMCP cannot get X right now.");
   await expect(dialog).not.toContainText("switched off");
-  await set(page, { holding: ["integration refresh"] });
   await press("Try again").click();
-  await answer(page, told({ ...xEntry, version: "1.0.0" }), both);
   await expect(dialog).toHaveAccessibleName("Opening X");
   await expect.poll(starts).toEqual([{ integration: "x" }]);
+  expect(await refreshes(page)).toBe(0);
 });
 
 test("an account whose site is neither switched off nor behind a failed check is not available", async ({ page }) => {
@@ -241,7 +240,7 @@ test("another failure after Try again replaces the first one", async ({ page }) 
   await expect(note).toHaveText("");
 });
 
-test("a sign-in that found no site goes on after Try again", async ({ page }) => {
+test("a sign-in that found no site says when it tried again, and goes on once the site is there", async ({ page }) => {
   const { dialog, press, note, starts, add } = await open(page, { registry: told({ ...xEntry, version: "1.0.0" }), integrations: both });
   await add();
   await dialog.getByRole("button", { name: /^X/ }).click();
@@ -250,12 +249,16 @@ test("a sign-in that found no site goes on after Try again", async ({ page }) =>
   await press("Connect").click();
   await expect(dialog).toHaveAccessibleName("Sign-in to X did not start");
   await expect(dialog).toHaveAccessibleDescription("OwnMCP cannot get X right now. Check your internet connection, then try again.");
-  await set(page, { holding: ["integration refresh"], signInRefusal: null });
+  await expect(note).toHaveText("");
   await press("Try again").click();
-  await expect(note).toHaveText("Checking now");
-  await answer(page, told({ ...xEntry, version: "1.0.0" }), both);
+  await expect(note).toHaveText(/^Tried again at \d\d:\d\d$/);
+  await expect(dialog).toHaveAccessibleName("Sign-in to X did not start");
+  await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  await set(page, { signInRefusal: null });
+  await press("Try again").click();
   await expect(dialog).toHaveAccessibleName("Opening X");
-  await expect.poll(starts).toEqual([{ integration: "x" }, { integration: "x" }]);
+  await expect.poll(starts).toEqual([{ integration: "x" }, { integration: "x" }, { integration: "x" }]);
+  expect(await refreshes(page)).toBe(0);
 });
 
 test("Check now tells that a site is still off, and shows Connect once it is back", async ({ page }) => {
@@ -353,6 +356,62 @@ test.describe("Settings", () => {
     await answer(page, { integrations: [], checkedAt: "2026-12-28T15:00:00.000Z" }, null);
     await expect(line).toHaveText("Checked today at 15:00");
     await expect(button).toBeEnabled();
+  });
+
+  for (const { name, newerVersions, text } of [
+    { name: "one new version", newerVersions: { x: "1.2.0" }, text: "X 1.2.0 is ready" },
+    { name: "two new versions", newerVersions: { linkedin: "1.0.1", x: "1.2.0" }, text: "LinkedIn 1.0.1 and X 1.2.0 are ready" },
+    { name: "three new versions", newerVersions: { linkedin: "1.0.1", x: "1.2.0", y: "2.0.0" }, text: "3 new versions are ready" },
+  ] as const) {
+    test(`names ${name}, and Update installs what waits`, async ({ page }) => {
+      const { line, button } = await at(page, { integrations: [], checkedAt });
+      await set(page, { newerVersions });
+      await enroll(page, [], { ...both, y: { ...both.x, label: "Y" } });
+      await reread(page);
+      await expect(line).toHaveText(text);
+      await set(page, { holding: ["integration refresh"] });
+      await button.click();
+      await expect(line).toHaveText("Installing now");
+      await expect(button).toHaveText("Update");
+      await expect(button).toBeDisabled();
+      await expect(button).toBeFocused();
+      await set(page, { newerVersions: {} });
+      await answer(page, null, null);
+      await expect(line).toHaveText("Checked today at 14:10");
+      await expect(button).toHaveText("Check now");
+    });
+  }
+
+  test("says why Update did not install what waits, and keeps the button", async ({ page }) => {
+    const { line, button } = await at(page, { integrations: [], checkedAt });
+    await set(page, { newerVersions: { x: "1.2.0" } });
+    await enroll(page, [], both);
+    await reread(page);
+    await set(page, { holding: ["integration refresh"] });
+    await button.click();
+    await answer(page, { integrations: [], checkedAt, failure: "storage" }, null);
+    await expect(line).toHaveText("X 1.2.0 is ready. OwnMCP cannot save the list.");
+    await expect(button).toHaveText("Update");
+    await expect(button).toBeEnabled();
+  });
+
+  test("keeps a version waiting while Update automatically is off, and installs it at once when it is on again", async ({ page }) => {
+    const { line } = await at(page, { integrations: [], checkedAt });
+    const updates = page.getByRole("switch", { name: "Update automatically" });
+    await updates.click();
+    await expect(updates).not.toBeChecked();
+    await expect(updates).toBeEnabled();
+    await set(page, { newerVersions: { x: "1.2.0" } });
+    await enroll(page, [], both);
+    await reread(page);
+    await expect(line).toHaveText("X 1.2.0 is ready");
+    await set(page, { holding: ["integration refresh"] });
+    await updates.click();
+    await expect(updates).toBeChecked();
+    await expect(line).toHaveText("Installing now");
+    await set(page, { newerVersions: {} });
+    await answer(page, null, null);
+    await expect(line).toHaveText("Checked today at 14:10");
   });
 
   for (const { name, ended, text, button } of [

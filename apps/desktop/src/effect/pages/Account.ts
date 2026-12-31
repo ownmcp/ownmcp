@@ -256,7 +256,7 @@ const lackRow = (h: Html.H<typeof AccountMessage.Type>, lack: Lack, site: string
   const note = noteOf(known, linked, lack._tag === "SwitchedOff" ? "switchedOff" : "failure");
   return row(h).key("lack").children(
     texts(h).attr("role", "status").children(h.p.class("text-sm leading-5 font-medium").children(title), h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children([text, note].filter((part) => part !== null).join(" "))),
-    ...WayButtons(h, waysOf(lack), { trying: waits || known.checking !== null, copied: linked, onCheck: AccountMessage.ClickedCheck(), onCopy: AccountMessage.ClickedCopyLink() }),
+    ...WayButtons(h, waysOf(lack), { trying: waits || known.checking, copied: linked, onCheck: AccountMessage.ClickedCheck(), onCopy: AccountMessage.ClickedCopyLink() }),
   );
 };
 
@@ -369,7 +369,7 @@ export const AccountNoDeps = Html.component({
       ClickedContinue: ({ target }) => $.evolve({}).run(ShowSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedTryAgain: ({ target }) => $.evolve({}).run(StartSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedDismiss: ({ target }) => $.evolve({}).run(DismissSignIn.make({ target }).pipe(Command.asNoop), HtmlCommand.focus(Use, () => AccountMessage.Focused())),
-      ClickedCheck: () => $.evolve({ linked: null }).run(CheckIntegrations.make({ starts: null }).pipe(Command.asNoop)),
+      ClickedCheck: () => $.evolve({ linked: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
       ClickedCopyLink: () => $.evolve({ linked: null }).run(CopyNewestLink.pipe(Command.map((done) => AccountMessage.CopiedLink({ done })))),
       CopiedLink: ({ done }) => $.evolve({ linked: done }),
       Focused: () => $,
