@@ -7,10 +7,11 @@ import { entities } from "@ownmcp.dev/mirror/changelog";
 import { makeIntakeStore, messageEntity, messageScope } from "@ownmcp.dev/mirror/intake";
 import { DateTime, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
+import { newsOf as toldBy } from "../../../../packages/mirror/test/changelog-support.ts";
 import { carrier } from "../../../../packages/mirror/test/support.ts";
 import { caseNamed } from "../../test/bridge/case-events.ts";
-import { account as invented, at, chat, concealed, created, deleted, edited, emptied, hidden, said, text } from "../../test/bridge/changes.ts";
-import { batch, inOneLife, joined, type Life, onStore, page, question, refusalOf, step } from "../../test/bridge/intake-desk.ts";
+import { account as invented, address, at, chat, concealed, created, deleted, edited, emptied, hidden, said, text } from "../../test/bridge/changes.ts";
+import { batch, inOneLife, joined, type Life, news, now, onStore, page, question, refusalOf, step } from "../../test/bridge/intake-desk.ts";
 import type { BridgeNews } from "./intake-commit.ts";
 
 const garden = messageScope("garden");
@@ -520,4 +521,33 @@ describe("what a person deleted", () => {
       [["secret@garden expiring"], []],
     ]);
   });
+});
+
+describe("the message of a write", () => {
+  const linked = news({ _tag: "PostLinked", request: "w1", posted: { thread: address("garden"), id: "one", timestamp: now } });
+  const arrived = batch([said("one", "Violet harbour")]);
+  interface Kept {
+    readonly held: Array<string>;
+    readonly found: number;
+    readonly told: number;
+  }
+  const once: Kept = { held: ['one@garden "Violet harbour"'], found: 1, told: 1 };
+  const orders: ReadonlyArray<readonly [string, ReadonlyArray<BridgeNews>, Kept]> = [
+    ["its link and then the message", [linked, arrived], once],
+    ["the message and then its link", [arrived, linked], once],
+    ["its link and the message, both twice", [linked, arrived, linked, arrived], once],
+    ["the message and its link, both twice", [arrived, linked, arrived, linked], once],
+    ["its link alone", [linked, linked], { held: [], found: 0, told: 0 }],
+  ];
+  for (const [order, events, expected] of orders)
+    test(`is kept ${expected.told === 1 ? "once" : "nowhere"} when a bridge reports ${order}`, async () => {
+      const outcome = await inOneLife((life) =>
+        Effect.gen(function* () {
+          yield* life.takes(...events);
+          const { rows } = yield* life.mirror.candidates(yield* life.mirror.active, { needle: "Violet", scopes: [garden], after: 0, limit: 10 });
+          return { held: yield* life.held, found: rows.length, told: (yield* toldBy(life.read)).length };
+        }),
+      );
+      expect(outcome).toEqual(expected);
+    });
 });
