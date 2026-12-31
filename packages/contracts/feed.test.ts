@@ -4,7 +4,7 @@ import { FeedEvent, FeedGap, FeedHead, FeedRead, FeedReset, FeedSnapshot, FeedUp
 
 type Sample = Readonly<Record<string, Schema.Json>>;
 
-type Rule = "text" | "count" | "generation" | "flag" | { readonly only: ReadonlyArray<Schema.Json> } | { readonly nested: Schema.Json };
+type Rule = "text" | "count" | "generation" | "flag" | { readonly only: ReadonlyArray<Schema.Json> } | { readonly listed: ReadonlyArray<string> } | { readonly nested: Schema.Json };
 
 type Shape = {
   readonly sample: Sample;
@@ -20,14 +20,14 @@ const named = { kind: "message", id: "7" };
 const namedRules = { kind: "text", id: "text" } as const;
 const gap = { after: "p44", sourceExtent: "unknown" };
 const event = { _tag: "event", ...at, projection: "applied" };
-const eventRules = { _tag: { only: ["event"] }, ...atRules, projection: { only: ["applied", "kept"] } } as const;
+const eventRules = { _tag: { only: ["event"] }, ...atRules, projection: { listed: ["applied", "kept"] } } as const;
 const updated = { _tag: "updated", ...at };
 const updatedRules = { _tag: { only: ["updated"] }, ...atRules } as const;
 
 const entities = (head: Sample, rules: Readonly<Record<string, Rule>>, refuses: Sample = {}): Readonly<Record<string, Shape>> => ({
   live: { sample: { ...head, ...named, removed: false, body: "hello" }, rules: { ...rules, ...namedRules, removed: { only: [false] }, body: "text" }, refuses },
   removal: { sample: { ...head, ...named, removed: true }, rules: { ...rules, ...namedRules, removed: { only: [true] } }, refuses: { ...refuses, body: "hello" } },
-  marker: { sample: { ...head, ...named, removed: false, skipped: "ResultTooLarge" }, rules: { ...rules, ...namedRules, removed: "flag", skipped: { only: ["ResultTooLarge"] } }, refuses: { ...refuses, body: "hello" } },
+  marker: { sample: { ...head, ...named, removed: false, skipped: "ResultTooLarge" }, rules: { ...rules, ...namedRules, removed: "flag", skipped: { listed: ["ResultTooLarge"] } }, refuses: { ...refuses, body: "hello" } },
 });
 
 const members = (shapes: Readonly<Record<string, Shape>>) => Object.values(shapes).map(({ sample }) => sample);
@@ -44,7 +44,7 @@ const values: ReadonlyArray<readonly [string, Schema.Codec<unknown, unknown>, Sh
   ["head", FeedHead, { sample: { _tag: "head", head: "p44", retained: "p30", logGeneration: 2, delivered: null }, rules: { _tag: { only: ["head"] }, head: "text", retained: "text", logGeneration: "generation", delivered: "text" }, nullable: ["delivered"], refuses: { sequence: 44 } }],
   ["gap", FeedGap, { sample: { _tag: "gap", logGeneration: 2, gap }, rules: { _tag: { only: ["gap"] }, logGeneration: "generation", gap: { nested: 7 } }, refuses: { position: "p44" } }],
   ["reset", FeedReset, { sample: { _tag: "reset", logGeneration: 2 }, rules: { _tag: { only: ["reset"] }, logGeneration: "generation" }, refuses: { position: "p44" } }],
-  ["the nested gap", Gap, { sample: { ...gap, resumeAfterGap: "p51" }, rules: { after: "text", sourceExtent: { nested: { from: "p45" } }, resumeAfterGap: "text" }, optional: ["resumeAfterGap"], refuses: { kinds: ["message"] } }],
+  ["the nested gap", Gap, { sample: { ...gap, resumeAfterGap: "p51" }, rules: { after: "text", sourceExtent: { listed: ["unknown"] }, resumeAfterGap: "text" }, optional: ["resumeAfterGap"], refuses: { kinds: ["message"] } }],
   ["snapshot", FeedSnapshot, { sample: { ...at, entities: [], notSearched: ["contact"], continuation: null }, rules: { ...atRules, entities: { nested: [7] }, notSearched: { nested: [7] }, continuation: "text" }, nullable: ["continuation"], refuses: { gap } }],
   ["read", FeedRead, { sample: { items: [], ...at, notSearched: [], gap }, rules: { items: { nested: [7] }, ...atRules, notSearched: { nested: [7] }, gap: { nested: 7 } }, optional: ["gap"], refuses: { continuation: null } }],
 ];
@@ -56,6 +56,7 @@ const broken = (rule: Rule): ReadonlyArray<Schema.Json> => {
   if (rule === "count") return ["44", 1.5, -1, 2 ** 53];
   if (rule === "generation") return ["2", 1.5, 0, -1, 2 ** 53];
   if (rule === "flag") return ["false", 0];
+  if ("listed" in rule) return [7, ["applied"]];
   return "only" in rule ? ["other", 7] : [rule.nested, "other"];
 };
 
@@ -64,6 +65,7 @@ const legal = (rule: Rule): ReadonlyArray<Schema.Json> => {
   if (rule === "count") return [0, Number.MAX_SAFE_INTEGER];
   if (rule === "generation") return [1, Number.MAX_SAFE_INTEGER];
   if (rule === "flag") return [true, false];
+  if ("listed" in rule) return [...rule.listed, "a name of a newer version"];
   return "only" in rule ? rule.only : [];
 };
 
@@ -100,7 +102,7 @@ describe("the values of a feed", () => {
 
   test("a gap that the site bounds names the place it reaches, and nothing else", () => {
     const bounded = (sourceExtent: Schema.Json) => accepts(FeedGap, { _tag: "gap", logGeneration: 2, gap: { after: "p44", sourceExtent } });
-    expect([{ through: "p50" }, {}, { through: null }, { through: "p50", from: "p45" }, "known"].map(bounded)).toEqual([true, false, false, false, false]);
+    expect([{ through: "p50" }, "a name of a newer version", {}, { through: null }, { through: "p50", from: "p45" }].map(bounded)).toEqual([true, true, false, false, false]);
   });
 
   test("the answer of an engine drops a body beside a size marker or a removal", () => {
