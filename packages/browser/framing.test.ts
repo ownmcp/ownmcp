@@ -40,9 +40,9 @@ describe("NUL framing", () => {
   });
 
   test.each([1, 7, 1000, 1_000_000])("names a skipped answer and the skipped events of a page and its network, and gives the frames around them, in reads of %d characters", async (size) => {
-    const sent = [answer(1, "a"), answer(2, large), answer(3, "b"), event("Network.requestWillBeSent", large), event("Page.frameNavigated", large), event("Page.loadEventFired", "c")];
+    const sent = [answer(1, "a"), answer(2, large), answer(3, "b"), event("Network.requestWillBeSent", large), event("Page.frameNavigated", large), event("Page.loadEventFired", "c"), event("Preload.ruleSetUpdated", large)];
     expect(await framesOf(2048, cutAt(sent.map((frame) => `${frame}\0`).join(""), size))).toEqual({
-      frames: [sent[0], { id: 2 }, sent[2], mark("Network.requestWillBeSent"), mark("Page.frameNavigated"), sent[5]],
+      frames: [sent[0], { id: 2 }, sent[2], mark("Network.requestWillBeSent"), mark("Page.frameNavigated"), sent[5], mark("Preload.ruleSetUpdated")],
     });
   });
 

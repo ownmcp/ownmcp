@@ -240,6 +240,44 @@ describe("the scope of a recording", () => {
     expect([receipt.closed, receipt.unheard, JSON.stringify(requests).includes(inWords)]).toEqual(["lost", 1, false]);
   });
 
+  test.each([
+    ["is running", "Ready", tab.session, 1],
+    ["starts", "Running", tab.session, 1],
+    ["was refused", "Failure", tab.session, 0],
+    ["runs under another page", "Ready", "other", 0],
+  ] as const)("counts a page that Chrome renders before anybody opens it when it %s", async (_, status, sessionId, unheard) => {
+    const { receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        const states = feed.publish(["Pending", status].slice(status === "Failure" ? 1 : 0).map((state) => ({ method: "Preload.prerenderStatusUpdated", params: { pipelineId: "p", status: state }, sessionId })));
+        feed.replies.set(`Preload.enable ${tab.session}`, Effect.as(states, {}));
+        return yield* recordedOn(feed, {}, () => Effect.void);
+      }),
+    );
+    expect(receipt.unheard).toBe(unheard);
+  });
+
+  const lists: ReadonlyArray<readonly [string, ReadonlyArray<object>, number, ReadonlyArray<Event>?]> = [
+    ["the page itself and a page of another tab", [{ targetId: tab.target, type: "page" }, { targetId: "far", type: "page", openerId: "other" }], 0],
+    ["a frame of the page", [{ targetId: "in", type: "iframe", parentFrameId: tab.frame }], 1],
+    ["a frame of another page", [{ targetId: "in", type: "iframe", parentFrameId: "far" }], 0],
+    ["a worker in a frame of the page", [{ targetId: "w", type: "worker", parentId: "in" }, { targetId: "in", type: "iframe", parentFrameId: tab.frame }], 2],
+    ["a tab of the page and a tab of that tab", [{ targetId: "three", type: "page", openerId: "two" }, { targetId: "two", type: "page", openerId: tab.target }], 2],
+    ["a shared worker", [{ targetId: "shared", type: "shared_worker" }], 1],
+    ["a tab that the recording counts already", [{ targetId: "known", type: "page", openerId: tab.target }], 1, [opened("known")]],
+  ];
+
+  test.each(lists)("counts what Chrome lists at the end and never reported: %s", async (_, targetInfos, unheard, events = []) => {
+    const { receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set("Target.getTargets undefined", Effect.succeed({ targetInfos }));
+        return yield* recordedOn(feed, {}, () => feed.publish(events));
+      }),
+    );
+    expect(receipt.unheard).toBe(unheard);
+  });
+
   test.each([detached, { method: "Inspector.targetCrashed", params: {}, sessionId: tab.session }])("ends when the tab goes, says so and holds nothing: %p", async (ending) => {
     const { requests, receipt } = await recorded({}, [
       { id: "done", body: `{"a":1}` },
@@ -653,6 +691,7 @@ describe("a credential in a recording", () => {
     ["with a shared worker", shared("one"), "Browser.getVersion undefined", [], 1, undefined],
     ["with a worker that has a worker", worker("w"), "Target.setAutoAttach w", [worker("v", "worker", "w")], 1, undefined],
     ["with a worker, and the page gets a frame after its answer", worker("w"), "Target.setAutoAttach w", [worker("f", "iframe")], 0, `{"t":"[value]"}`],
+    ["with a worker, and with a frame that ran before", worker("w"), "Target.setAutoAttach w", [{ ...worker("f", "iframe"), params: { sessionId: "f", targetInfo: { type: "iframe", targetId: "f" } } }], 1, undefined],
   ];
 
   test.each(lateNews)("is masked or left out when Chrome reports something new during the last answer of the page, %s", async (_, first, call, meanwhile, unheard, text, wait = 0) => {
