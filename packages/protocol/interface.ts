@@ -5,7 +5,7 @@ export const Route = Schema.Literals(["mcp", "rpc"]);
 
 export type Route = typeof Route.Type;
 
-export const maxPrefaceBytes = 84;
+export const maxPrefaceBytes = 512;
 
 const lineFeed = 0x0a;
 
@@ -22,14 +22,17 @@ const isProfile = Schema.is(ProfileId);
 
 const isInstallation = Schema.is(InstallationId);
 
+const isNamedWord = Schema.is(Schema.String.check(Schema.isPattern(/^[a-z][a-z-]*=[!-~]+$/u)));
+
 const routedOf = (line: Uint8Array) => {
   const [word, route, ...rest] = new TextDecoder().decode(line).split(" ");
   if (word !== "ownmcp" || !isRoute(route)) return undefined;
-  if (rest.length === 0) return { route, profile: undefined, installation: undefined };
-  const last = rest.at(-1) ?? "";
-  const installation = last.startsWith(installationMark) ? last.slice(installationMark.length) : undefined;
-  const [profile, ...others] = installation === undefined ? rest : rest.slice(0, -1);
-  if (route !== "mcp" || others.length > 0) return undefined;
+  const [first, ...others] = rest;
+  const profile = first?.includes("=") === true ? undefined : first;
+  const named = profile === undefined ? rest : others;
+  if (!named.every((given) => isNamedWord(given))) return undefined;
+  const [installation, ...more] = named.filter((given) => given.startsWith(installationMark)).map((given) => given.slice(installationMark.length));
+  if (more.length > 0 || (route !== "mcp" && (profile !== undefined || installation !== undefined))) return undefined;
   if (profile !== undefined && !isProfile(profile)) return undefined;
   if (installation !== undefined && !isInstallation(installation)) return undefined;
   return { route, profile, installation };
