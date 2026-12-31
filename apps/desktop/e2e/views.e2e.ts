@@ -89,7 +89,7 @@ test("Activity and an integration show their placeholder text", async ({ page })
   await page.goto("/activity");
   await running(page);
   await expect(page.getByText("Nothing yet", { exact: true })).toBeVisible();
-  await expect(page.getByText("When an assistant sends or changes something, it shows up here.", { exact: true })).toBeVisible();
+  await expect(page.getByText("When an assistant changes something, it shows up here.", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
   await page.goto("/integration/mail%20box");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("mail box");
