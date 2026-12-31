@@ -505,7 +505,10 @@ describe("the mirror store", () => {
     });
   });
 
-  test("a term deleted before secure deletion was enabled leaves the active blocks once the store opens again", async () => {
+  test.each([
+    ["was enabled", false],
+    ["had a setting at all", true],
+  ])("a term deleted before secure deletion %s leaves the active blocks once the store opens again", async (_, isUnset) => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
       const outcome = await runMirror(
@@ -517,10 +520,12 @@ describe("the mirror store", () => {
               yield* mirror.put(observation("m1", privateToken));
               yield* mirror.put(observation("m2", "other words"));
               yield* mirror.remove("message", "m1", "granted", 2);
+              if (isUnset) yield* sql`DELETE FROM search_a_config WHERE k = 'secure-delete'`;
               return yield* holds(sql, privateToken);
             }),
           );
-          const { sql } = yield* mirrorAt(file, "retained");
+          const { mirror, sql } = yield* mirrorAt(file, "retained");
+          yield* mirror.cleaned;
           return { before, after: yield* holds(sql, privateToken) };
         }),
       );
