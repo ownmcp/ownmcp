@@ -455,6 +455,8 @@ describe("a large store", () => {
               intake.around(names),
               ...(["message", "person", "thread"] as const).map((kind) => intake.joinedBy({ kind, from: "a", to: "b" })),
               intake.messagesIn({ thread: "garden", until: at("10:00"), limit: 1 }),
+              intake.heldIn(["garden"], { since: at("09:00"), until: at("10:00") }),
+              intake.checkpoints("stream"),
               intake.unfinishedBounds,
               intake.recorded("stream", ["o1"]),
               intake.keep(notes),
