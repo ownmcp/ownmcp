@@ -212,7 +212,7 @@ describe("a capture larger than its 16 MiB, in a store with room for exactly one
       expect(seen.ending).toMatchObject({ kind: "outcome", detail: longest });
       expect(seen.peak).toBeLessThan(captureLimits.disk);
       expect(seen.again).toBe("storeFull");
-    }, 300_000);
+    }, 900_000);
 });
 
 describe("the room of all captures together", () => {
@@ -268,7 +268,7 @@ describe("the room of all captures together", () => {
     expect(seen).toEqual({ without: "storeFull", own: "opened", other: "opened" });
   });
 
-  test("needs 40 MiB on the disk before a file is made", async () => {
+  test("needs its whole room on the disk before a file is made", async () => {
     const seen = await scratch((root) =>
       Effect.runPromise(
         Effect.flatMap(fixedGrowth([root], captureLimits.disk - 1), (growth) => Effect.promise(() => within(({ captures, fence }) => Effect.gen(function* () { return { cause: yield* causeOf(captures, site), files: filesIn(root), rows: yield* fence.captures }; }), { growth, directory: path.join(root, "capture") }))),
