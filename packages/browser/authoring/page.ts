@@ -48,6 +48,8 @@ interface PageNode {
   readonly data?: string;
   readonly localName: string;
   readonly label?: string;
+  readonly value?: string;
+  readonly options?: Iterable<PageNode>;
   readonly labels?: Iterable<PageNode> | null;
   readonly parentElement: PageNode | null;
   readonly shadowRoot: { readonly childNodes: Iterable<PageNode> } | null;
@@ -122,6 +124,7 @@ function textsInPage(this: InPage, names: ReadonlyArray<AskedName>): typeof Text
   const compact = (text: string) => text.replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, "").toLowerCase();
   const lettersOf = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
   const shares = (text: string, hidden: string) => text !== "" && (hidden.includes(text) || Array.from({ length: Math.max(0, text.length - 2) }, (_, at) => text.slice(at, at + 3)).some((part) => hidden.includes(part)));
+  const typedIn = (element: PageNode) => (element.matches("input, textarea, select") ? [element.value ?? "", element.getAttribute("placeholder") ?? "", ...Array.from(element.options ?? [], ({ label = "" }) => label)] : []);
   const isGenerated = (node: PageNode, hidden: string) =>
     ["::before", "::after", "::marker"].some((pseudo) =>
       Array.from(getComputedStyle(node, pseudo).content.matchAll(/"((?:[^"\\]|\\.)*)"/gsu), ([, text = ""]) => lettersOf(text.replace(/\\(.)/gsu, "$1"))).some((text) => shares(text, hidden)),
@@ -129,6 +132,7 @@ function textsInPage(this: InPage, names: ReadonlyArray<AskedName>): typeof Text
   return names.map(({ index, hidden: written }) => {
     const [name, nodes] = this.walked[index] ?? ["", []];
     const hidden = lettersOf(written);
+    const isMore = (text: string) => !compact(name).includes(compact(text)) && shares(lettersOf(text), hidden);
     let isDrawn = nodes.some((node) => {
       let above: PageNode | undefined = node;
       while (above !== undefined && !isGenerated(above, hidden)) {
@@ -148,11 +152,11 @@ function textsInPage(this: InPage, names: ReadonlyArray<AskedName>): typeof Text
       if (nodeType === 3 && data.trim() !== "") {
         const boxes = this.boxesOf(node);
         texts.push({ data, boxes });
-        isDrawn ||= boxes.length > 0 && !compact(name).includes(compact(data)) && shares(lettersOf(data), hidden);
+        isDrawn ||= boxes.length > 0 && isMore(data);
       }
       if (nodeType !== 1) continue;
       const element = this.bare(node);
-      isDrawn ||= isGenerated(node, hidden);
+      isDrawn ||= isGenerated(node, hidden) || typedIn(element).some(isMore);
       const label = [element.getAttribute("aria-label"), element.getAttribute("title")].map(spaced).find((one) => one !== "") ?? "";
       if (label !== spaced(element.getAttribute("alt"))) labels.push(label);
       const root = element.getRootNode();

@@ -13,7 +13,7 @@ interface PageElement {
   readonly matches: (selector: string) => boolean;
 }
 
-type Styled = Readonly<Record<"appearance" | "filter" | "overflowX" | "overflowY" | "textShadow" | "webkitBoxReflect" | "webkitTextStrokeWidth", string>>;
+type Styled = Readonly<Record<"appearance" | "filter" | "overflowClipMargin" | "overflowX" | "overflowY" | "textShadow" | "webkitBoxReflect" | "webkitTextStrokeWidth", string>>;
 
 declare const CSS: { readonly escape: (name: string) => string; readonly supports: (condition: string) => boolean; readonly highlights: { readonly keys: () => Iterable<string> } };
 
@@ -34,10 +34,11 @@ function pseudoInPage(this: { readonly bare: Bare }, count: number, ...elements:
         if (webkitTextStrokeWidth !== "0px") return "stroke";
       }
       const own: PageElement = this.bare(element);
-      if (own.matches("select")) {
-        const { appearance, overflowX, overflowY } = getComputedStyle(element);
+      if (own.matches("select, textarea")) {
+        const { appearance, overflowClipMargin, overflowX, overflowY } = getComputedStyle(element);
+        const isOpen = [overflowX, overflowY].includes("visible") || ([overflowX, overflowY].includes("clip") && /[1-9]/u.test(overflowClipMargin));
         if (own.matches(":open") && appearance === "base-select") return "place";
-        if ([overflowX, overflowY].includes("visible") && (own.scrollWidth > own.clientWidth || own.scrollHeight > own.clientHeight)) return "place";
+        if (isOpen && (own.scrollWidth > own.clientWidth || own.scrollHeight > own.clientHeight)) return "place";
       }
       const { filter, webkitBoxReflect } = hasContent && own.matches("details") ? getComputedStyle(element, "::details-content") : { filter: "none", webkitBoxReflect: "none" };
       if (filter !== "none") return "filter";
