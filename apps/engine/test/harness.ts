@@ -108,16 +108,29 @@ export const run = async (command: readonly string[], options: { readonly env?: 
     if (options.closesInputAfter === undefined) void child.stdin.end();
     else void child.stdin.flush();
   }
-  const output = async () => {
+  const limit = new AbortController();
+  const textOf = async (stream: ReadableStream<Uint8Array>, seen: (text: string) => void = () => undefined) => {
+    const decoder = new TextDecoder();
     let text = "";
-    for await (const part of child.stdout.pipeThrough(new TextDecoderStream())) {
-      text += part;
-      if (options.closesInputAfter !== undefined && text.includes(options.closesInputAfter)) void child.stdin?.end();
-    }
-    return text;
+    const taken = new WritableStream<Uint8Array>({
+      write: (part) => {
+        text += decoder.decode(part, { stream: true });
+        seen(text);
+      },
+    });
+    await stream.pipeTo(taken, { signal: limit.signal }).catch((error: unknown) => {
+      if (!limit.signal.aborted) throw error;
+    });
+    return text + decoder.decode();
   };
-  const timer = setTimeout(() => child.kill("SIGKILL"), options.timeoutMs ?? 30_000);
-  const [stdout, stderr, exitCode] = await Promise.all([output(), child.stderr.text(), child.exited]).finally(() => clearTimeout(timer));
+  const closesInput = (text: string) => {
+    if (options.closesInputAfter !== undefined && text.includes(options.closesInputAfter)) void child.stdin?.end();
+  };
+  const timer = setTimeout(() => {
+    child.kill("SIGKILL");
+    void child.exited.then(() => Bun.sleep(1_000)).then(() => limit.abort());
+  }, options.timeoutMs ?? 30_000);
+  const [stdout, stderr, exitCode] = await Promise.all([textOf(child.stdout, closesInput), textOf(child.stderr), child.exited]).finally(() => clearTimeout(timer));
   return { stdout, stderr, exitCode, ms: Math.round(performance.now() - started) };
 };
 
