@@ -51,6 +51,11 @@ test("Base64 for addresses whose parts look harmless has one mark, and names in 
   expect(await stored(JSON.stringify({ first, second, file: "Botargo_Q3_2026_v2.pdf", language: "en-Latn-US-x-web" }))).toBe(`{"first":"[value:s:1]","second":"[value:s:2]","file":"Botargo_Q3_2026_v2.pdf","language":"en-Latn-US-x-web"}`);
 });
 
+test("a password in groups of one length has one mark, and a slug of such words stays", async () => {
+  const password = written("kqjw-hexz-", "plmo-wbqx");
+  expect(await stored(JSON.stringify({ note: password, slug: "make-your-home-page" }))).toBe(`{"note":"[value:s:1]","slug":"make-your-home-page"}`);
+});
+
 test("a value between percent signs has its mark in an address", async () => {
   expect(await addressOf(`${site}/coupons?code=ilike.%25a1b2c3d4%25`)).toBe(`${site}/coupons?code=ilike.%25[value:s:1]%25`);
 });
