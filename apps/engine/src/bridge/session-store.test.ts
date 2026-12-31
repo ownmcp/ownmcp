@@ -1,11 +1,11 @@
-import { describe, expect, onTestFinished, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { Duration, Effect, Exit, Schema } from "effect";
+import { endsBefore, scratch } from "../../test/bridge/folder.ts";
 import { pooled } from "../../test/bridge/pooled.ts";
 import { carrierWith, childProgram, keysOf, type Saved, savedAt, type SavedOptions, threeFormats, twoFormats } from "../../test/bridge/saved.ts";
 import { isAlive, settled } from "../../test/bridge/worker.ts";
-import { scratch } from "../../test/harness.ts";
 import { fileFence } from "../fence-file.ts";
 import type { PoolOptions } from "./pool.ts";
 import type { BridgeCalls } from "./remote.ts";
@@ -16,7 +16,7 @@ const mebi = 1024 * 1024;
 
 const savedIn = async (root: string, options: SavedOptions = {}) => {
   const saved = await savedAt(root, options);
-  onTestFinished(saved.close);
+  endsBefore(root, saved.close);
   return saved;
 };
 
