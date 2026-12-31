@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Deferred, Duration, Effect, Fiber, Option, Queue, Schedule, Schema, Stream } from "effect";
 import { type Answered, digestOf, type Downloaded, type Engine, type HeldPart, isOffered, type Refused } from "../apps/engine/test/bridge/harness.ts";
-import type { Sample, SentFile, Stage, Write } from "../fixtures/chat/case.ts";
+import type { Feature, Sample, SentFile, Stage, Write } from "../fixtures/chat/case.ts";
 import type { Capabilities, ChangeKind, ChatOperation } from "../packages/bridge-sdk/capabilities.ts";
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
 import { BridgeAttachment, FileStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
@@ -20,7 +20,7 @@ export interface Asked {
   readonly longest: Duration.Duration;
   readonly resendWatch: Duration.Duration;
   readonly takesTextWithFile: boolean;
-  readonly keepsFileType: boolean;
+  readonly isWithout: (feature: Feature) => boolean;
   readonly offers: (held: Pick<NamedProbe, "needs" | "files">) => boolean;
 }
 
@@ -52,6 +52,9 @@ const wholeBytes = partBytes * known.length;
 const file = { id: "file-1", name: "invented.txt", contentType: "text/plain" };
 
 export const judged = (problems: ReadonlyArray<string>, left: ReadonlyArray<string> = []): Judged => ({ problems, left });
+
+export const uncounted = ({ isWithout }: Asked, counter: "confirmations" | "open downloads", what: string) =>
+  isWithout(counter) ? judged([], [`the candidate is without ${counter}`]) : judged([`the stage counts no ${what}, so this probe sees nothing: count it, or name "${counter}" in without if the platform has none`]);
 
 const withoutVersion = "the bridge gives no version of a file, and OwnMCP then never asks it to go on";
 
@@ -242,7 +245,7 @@ const steadyPolls = 50;
 
 export const isSoon = (isSo: () => boolean, limit: Duration.Duration) => Effect.sync(isSo).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced(poll) }), withinTurns(limit), Effect.map(Option.isSome));
 
-export const withoutStalls = "the stage counts no open download after FileHeld with stalls";
+export const stalled = "open download after FileHeld with stalls";
 
 export const apart = <A>(running: Effect.Effect<A>) => Effect.acquireRelease(Effect.forkDetach(running, { startImmediately: true }), (fiber) => Effect.sync(() => fiber.interruptUnsafe()));
 
@@ -263,7 +266,7 @@ const letsGo = (asked: Asked) =>
     const reading = yield* Effect.forkDetach(fetched(asked));
     const isOpen = yield* isDownloading(asked, before);
     reading.interruptUnsafe();
-    if (!isOpen) return judged([], [withoutStalls]);
+    if (!isOpen) return uncounted(asked, "open downloads", stalled);
     const isClosed = yield* isSoon(() => open() <= before, resendWatch);
     return judged(isClosed ? [] : [`a download that ends in its middle: ${open() - before} requests are open ${Duration.toSeconds(resendWatch)} s after its end, and only 0 is right`]);
   });
@@ -302,7 +305,7 @@ export const wrongCount = ({ stage }: Asked, wanted: number, when: string) => (s
 
 const messageOf = (asked: Asked, files: ReadonlyArray<SentFile>, own = text): Write => ({ operation: "post", chat: asked.sample.chat, text: besideAFile(asked, own), files: files.map(({ name, contentType, size, sha256 }) => ({ name, contentType, size, sha256 })) });
 
-const comparableWrite = ({ keepsFileType }: Asked, write: Write | undefined) => (keepsFileType || write?.files === undefined ? write : { ...write, files: write.files.map(({ contentType: _, ...kept }) => kept) });
+const comparableWrite = ({ isWithout }: Asked, write: Write | undefined) => (!isWithout("file types") || write?.files === undefined ? write : { ...write, files: write.files.map(({ contentType: _, ...kept }) => kept) });
 
 const wrongMessage = (asked: Asked, right: ReadonlyArray<Write>, when: string) => {
   const [seen, ...wanted] = [asked.stage.lastWrite(), ...right].map((write) => comparableWrite(asked, write));
@@ -319,7 +322,7 @@ const arrivesWhole = (files: ReadonlyArray<OutgoingFile>, when: string) => (aske
   Effect.gen(function* () {
     yield* asked.stage.play({ _tag: "NextWrite", ends: "accepted", ...asked.sample.later });
     const answer = yield* posted(asked, files);
-    return judged([...wrongOutcome(answer, when, "Submitted"), ...wrongCount(asked, 1, when), ...wrongMessage(asked, [messageOf(asked, files)], when)], asked.keepsFileType ? [] : [withoutFileType]);
+    return judged([...wrongOutcome(answer, when, "Submitted"), ...wrongCount(asked, 1, when), ...wrongMessage(asked, [messageOf(asked, files)], when)], asked.isWithout("file types") ? [withoutFileType] : []);
   });
 
 const staysUnsent = (files: ReadonlyArray<OutgoingFile>, when: string) => (asked: Asked) => Effect.map(posted(asked, files), (answer) => judged([...wrongOutcome(answer, when, "Rejected"), ...wrongReason(answer, when), ...wrongCount(asked, 0, when)]));
