@@ -5,7 +5,7 @@ import type { Message } from "@ownmcp.dev/bridge-sdk/message";
 import { mirrorScope } from "@ownmcp.dev/core/mirror-pages";
 import { entities } from "@ownmcp.dev/mirror/changelog";
 import { makeIntakeStore, messageEntity, messageScope } from "@ownmcp.dev/mirror/intake";
-import { DateTime, Effect, Fiber } from "effect";
+import { DateTime, Effect, Fiber, Logger } from "effect";
 import { TestClock } from "effect/testing";
 import { newsOf as toldBy } from "../../../../packages/mirror/test/changelog-support.ts";
 import { carrier } from "../../../../packages/mirror/test/support.ts";
@@ -550,4 +550,40 @@ describe("the message of a write", () => {
       );
       expect(outcome).toEqual(expected);
     });
+});
+
+describe("a refusal", () => {
+  const planted = "Violet harbour";
+  const logged = <A, E, R>(work: Effect.Effect<A, E, R>) => {
+    const lines: Array<string> = [];
+    const logger = Logger.make(({ message, cause, logLevel }) => void lines.push(JSON.stringify([logLevel, message, cause])));
+    return Effect.map(Effect.provide(work, Logger.layer([logger])), (refusal) => ({ refusal, lines }));
+  };
+
+  test("by the store names the class and the SQLite code of the error in the log, and nothing of the message", async () => {
+    const outcome = await inOneLife((life) =>
+      Effect.gen(function* () {
+        yield* life.sql.unsafe(`CREATE TRIGGER planted BEFORE INSERT ON entity BEGIN SELECT RAISE(ABORT, '${planted}'); END`);
+        return yield* logged(life.refusal(batch([said("one", planted)])));
+      }),
+    );
+    expect(outcome).toEqual({ refusal: "store", lines: [expect.stringContaining("SqlError, SQLite code 19.")] });
+    expect(outcome.lines.join()).not.toMatch(/Violet|harbour|INSERT|garden|"one"/u);
+  });
+
+  test("by the store after a defect names its class in the log", async () => {
+    const outcome = await inOneLife((life) => logged(life.refusal(batch(many(200)))), { betweenParts: Effect.die(new TypeError(planted)) });
+    expect(outcome).toEqual({ refusal: "store", lines: [expect.stringContaining("reported: TypeError.")] });
+    expect(outcome.lines.join()).not.toContain("Violet");
+  });
+
+  test("of a batch or of a replaced bridge writes no line", async () => {
+    const outcome = await inOneLife((life) =>
+      Effect.all([logged(life.refusal(batch([said("one", planted)], { checkpoint: step("9", "10") }))), logged(refusalOf(life.intake.takes(batch([said("one", planted)]), () => false)))]),
+    );
+    expect(outcome).toEqual([
+      { refusal: "batch", lines: [] },
+      { refusal: "replaced", lines: [] },
+    ]);
+  });
 });
