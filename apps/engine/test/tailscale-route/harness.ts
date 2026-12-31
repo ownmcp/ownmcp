@@ -242,7 +242,8 @@ const startOfNextRequest = "G";
 
 export const readOn = (socket: net.Socket) => {
   socket.resume();
-  socket.write(startOfNextRequest);
+  const asking = setInterval(() => socket.write(startOfNextRequest), 100);
+  socket.once("close", () => clearInterval(asking));
 };
 
 export const dialled = async ({ port }: Port) => {
