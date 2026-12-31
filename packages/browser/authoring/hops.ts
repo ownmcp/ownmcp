@@ -23,6 +23,7 @@ export interface Hop {
   readonly type: string;
   readonly frame: string | undefined;
   readonly loader: string;
+  readonly document: string;
   readonly at: number;
   readonly redirect: boolean;
   readonly headers: Headers;
@@ -156,6 +157,7 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
       type: sent.type ?? "Other",
       frame: sent.frameId,
       loader: sent.loaderId,
+      document: scope.document(),
       at: sent.wallTime * 1000,
       redirect: sent.redirectResponse !== undefined,
       headers,
@@ -195,7 +197,7 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
   const see = (event: Event): Hop | undefined => {
     if (stopped || !scope.hears(event)) return undefined;
     compared.learn(event);
-    if (scope.closed() !== undefined || !scope.holds(event)) {
+    if (scope.isClosed() || !scope.holds(event)) {
       compared.passing(event);
       return undefined;
     }
