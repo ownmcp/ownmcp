@@ -48,7 +48,7 @@ import {
   watching,
   withJournal,
 } from "./platform-engine.ts";
-import { dumpsOf } from "./dumps.ts";
+import { dumpsOf, dumpsUnlessEnded } from "./dumps.ts";
 import { standInAt } from "./stand-in-site.ts";
 import { assistantAt, chromeAs, closeAll, grantedIn, joinedIn, startedOn } from "./registered-accounts.ts";
 
@@ -232,11 +232,15 @@ describe("one Chrome per account across engine starts", () => {
         client.close();
         const { pid } = recordOf(root, "a");
         chromes.push(pid);
-        const rows = (await Effect.runPromise(processTable())).filter((row) => row.group === pid && !row.zombie);
+        const running = (await Effect.runPromise(processTable())).flatMap((row) => {
+          const dumps = row.group === pid && !row.zombie ? dumpsUnlessEnded(row.pid) : undefined;
+          return dumps === undefined ? [] : [{ pid: row.pid, args: row.args, dumps }];
+        });
         const { hard } = dumpsOf(child.pid);
-        expect({ answer, engine: dumpsOf(child.pid), renderers: rows.some((row) => row.args?.some((words) => words.includes("--type=renderer")) === true), chrome: [...new Set(rows.map((row) => JSON.stringify(dumpsOf(row.pid))))] }).toEqual({
+        expect({ answer, engine: dumpsOf(child.pid), main: running.some((row) => row.pid === pid), renderers: running.some(({ args }) => args?.some((words) => words.includes("--type=renderer")) === true), chrome: [...new Set(running.map(({ dumps }) => JSON.stringify(dumps)))] }).toEqual({
           answer: { id: "a" },
           engine: { soft: "0", hard, filter: 0 },
+          main: true,
           renderers: true,
           chrome: [JSON.stringify({ soft: "0", hard, filter: 0 })],
         });
