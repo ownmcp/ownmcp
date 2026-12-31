@@ -223,6 +223,16 @@ const commandRows = async (layout: Layout, env: Environment) => {
     const answer = JSON.stringify(answerTo(ran.stdout, 2));
     return verdict(ran.exitCode === 0 && answer.includes(`"structuredContent":${reportedBy(layout)}`), `${shown(ran)}, answer ${answer}`);
   });
+
+  await row(name("20 sessions in a row through the stdio entry end with exit 0, an empty stderr and their whole answer"), async () => {
+    const cwd = unrelated("sessions");
+    const failed: Array<string> = [];
+    for (let session = 0; session < 20; session += 1) {
+      const ran = await run([layout.stdio, ...entryArguments(dataIn(env))], { env, cwd, stdin: statusCall, timeoutMs: 30_000 });
+      if (ran.exitCode !== 0 || ran.stderr !== "" || answerTo(ran.stdout, 2) === undefined) failed.push(shown(ran));
+    }
+    return verdict(failed.length === 0, `${failed.length} of 20 failed: ${failed.join("; ")}`);
+  });
 };
 
 const handingDownItsOutput = (command: readonly string[]) =>
@@ -485,6 +495,39 @@ const developmentRow = (fixture: Fixture) =>
     }
   });
 
+const openSession = async (layout: Layout, env: Environment, cwd: string) => {
+  const child = Bun.spawn([layout.stdio, ...entryArguments(dataIn(env))], { env, cwd, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  tracked(child.pid);
+  void child.stdin.write(statusCall);
+  void child.stdin.flush();
+  const answered = Promise.withResolvers<void>();
+  const output = async () => {
+    let text = "";
+    for await (const part of child.stdout.pipeThrough(new TextDecoderStream())) {
+      text += part;
+      if (answerTo(text, 2) !== undefined) answered.resolve();
+    }
+  };
+  const ended = Promise.all([child.exited, child.stderr.text(), output()]);
+  await within(answered.promise, 20_000, "The answer of an open session");
+  return { ended };
+};
+
+const stopRow = (fixture: Fixture) =>
+  row(`${fixture.label}: open sessions through the stdio entry end with exit 0 and an empty stderr when the engine stops`, async () => {
+    if (process.platform === "win32") return open("a signal ends a process of this system at once, so this script has no orderly stop of the engine");
+    const env = withoutRuntimes(isolatedEnvironment());
+    const cwd = unrelated("stopped");
+    const daemon = await startDaemon(fixture.engine, env);
+    const sessions = await Promise.all(Array.from({ length: 8 }, () => openSession(fixture, env, cwd)));
+    await daemon.stop();
+    const ends = await within(Promise.all(sessions.map(({ ended }) => ended)), 20_000, "The end of the open sessions");
+    return verdict(
+      ends.every(([exitCode, stderr]) => exitCode === 0 && stderr === ""),
+      JSON.stringify(ends.map(([exitCode, stderr]) => ({ exitCode, stderr }))),
+    );
+  });
+
 await script(async () => {
   const source = process.argv[2] ?? "fixture";
   if (source === "fixture") {
@@ -492,6 +535,7 @@ await script(async () => {
     await runtimeRow(env);
     const fixture = await relocatedFixture();
     await allRows(fixture, env, false);
+    await stopRow(fixture);
     return developmentRow(fixture);
   }
   if (process.env.CI !== "true") throw new Error("The package source installs and removes the native package, so it runs only on a disposable CI runner (CI=true).");
