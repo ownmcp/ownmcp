@@ -27,6 +27,10 @@ const persons = { "notes.txt": "written by the person", "trip/plan.txt": "below 
 
 const erasedClasses = (...names: ReadonlyArray<string>) => names.map((name) => ({ name, result: "erased" }));
 
+const deletedIn = (emptied: string) => [...erasedClasses(...every), { name: "file", result: "erased", emptied }];
+
+const keptIn = (folder: string) => [...erasedClasses(...every), { name: "file", result: "erased", folder }];
+
 const refusedAt = (at: string) => ["InputInvalid", [at]];
 
 const accountsAt = async (label: string, files: { readonly saved?: { readonly [name: string]: string }; readonly placed?: { readonly [name: string]: string } } = {}) => {
@@ -69,7 +73,7 @@ describe("the files of an account that is deleted", () => {
     const world = await disconnectedAt(root, account);
     const answer = await world.call("account delete", { account, files: "delete" });
     expect({ answer, folder: existsSync(folder), other: contentIn(folderIn(root, other)), records: [...new Set(await world.records())], state: await world.stateOf(account) }).toEqual({
-      answer: { account, state: "erased", classes: erasedClasses(...every, "file"), files: null, kept: false },
+      answer: { account, state: "erased", classes: deletedIn(folder), files: null, kept: false },
       folder: false,
       other: { ...own, ...persons },
       records: [other],
@@ -82,7 +86,7 @@ describe("the files of an account that is deleted", () => {
     const world = await disconnectedAt(root, account);
     const answer = await world.call("account delete", { account, files: "keep" });
     expect({ answer, files: contentIn(folder), records: [...new Set(await world.records())], state: await world.stateOf(account) }).toEqual({
-      answer: { account, state: "erased", classes: erasedClasses(...every, "file"), files: null, kept: true },
+      answer: { account, state: "erased", classes: keptIn(folder), files: null, kept: true },
       files: { ...own, ...persons },
       records: [other],
       state: "Erased",
@@ -229,7 +233,7 @@ describe("the stored choice", () => {
     release();
     const gone = await isGone(next, account);
     expect({ kept, before, shown, after, gone, files: contentIn(folder) }).toEqual({
-      kept: { account, state: "deleting", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "fileError" }, { name: "capture", result: "erased" }, { name: "file", result: "erased" }], files: null, kept: false },
+      kept: { account, state: "deleting", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "fileError" }, { name: "capture", result: "erased" }, { name: "file", result: "erased", folder }], files: null, kept: false },
       before: refusedAt("/files"),
       shown: { account, folder, files: 0, bytes: 0, others: "some", choice: "keep", deletion: null },
       after: refusedAt("/files"),

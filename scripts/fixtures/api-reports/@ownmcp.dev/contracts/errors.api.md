@@ -204,7 +204,7 @@ export const catalog: {
             readonly _tag: "AttemptOpen";
             readonly attempt: string;
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
         readonly next: () => {

@@ -17,7 +17,8 @@ const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MA
 const OtherFiles = Schema.Literals(["none", "some", "unknown"]);
 
 export const ClassResult = Schema.Union([
-  Schema.Struct({ name: Schema.String, result: Schema.Literals(["erased", "retained"]), folder: Schema.optionalKey(Schema.String), files: Schema.optionalKey(Count), others: Schema.optionalKey(OtherFiles) }),
+  Schema.Struct({ name: Schema.String, result: Schema.Literal("erased"), emptied: Schema.optionalKey(Schema.String), folder: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ name: Schema.String, result: Schema.Literal("retained"), folder: Schema.optionalKey(Schema.String), files: Schema.optionalKey(Count), others: Schema.optionalKey(OtherFiles) }),
   Schema.Struct({ name: Schema.String, result: Schema.Literal("held"), cause: HeldCause }),
 ]);
 

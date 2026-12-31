@@ -132,6 +132,13 @@ export const deletionsAt = (installation: string) =>
       const pendingOf = (account: string) => Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
       const { erase, left, names } = eraserOver(fence.pending);
       const everyClass = (requested: ReadonlyArray<string>) => names.filter((name) => name !== keptClass || !requested.includes(fileClass));
+      const placedIn = (account: string, outcome: ClassOutcome) => {
+        if (outcome._tag === "Held" || shownAs(outcome.name) !== fileClass) return Effect.succeed(resultOf(outcome));
+        return Effect.map(files.survey(account), ({ folder, others }): ClassResult => {
+          const place = outcome.name === keptClass ? others === "some" && { folder } : outcome.removed > 0 && { emptied: folder };
+          return { name: fileClass, result: "erased", ...place };
+        });
+      };
       const erasedFor = (account: string, classes: ReadonlyArray<string>) =>
         Effect.gen(function* () {
           const overruled = classes.includes(keptClass) ? [fileClass] : [];
@@ -139,7 +146,7 @@ export const deletionsAt = (installation: string) =>
           const takesAll = (yield* left(account)).every((name) => asked.includes(name) || overruled.includes(name));
           const outcomes = yield* erase(account, takesAll ? [...new Set([...classes, ...everyClass(asked)])] : classes, overruled);
           const wanted = classes.map(shownAs);
-          return outcomes.map(resultOf).filter(({ name, result }) => wanted.includes(name) || result === "held");
+          return yield* Effect.forEach(outcomes.filter(({ name, _tag }) => wanted.includes(shownAs(name)) || _tag === "Held"), (outcome) => placedIn(account, outcome));
         });
       const retainedOf = (account: string, name: string) =>
         name === fileClass ? Effect.map(files.survey(account), ({ folder, files: count, others }): ClassResult => ({ name, result: "retained", folder, files: count, others })) : Effect.succeed<ClassResult>({ name, result: "retained" });

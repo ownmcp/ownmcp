@@ -172,22 +172,26 @@ const filesIn = (folder: string, files: number, others: keyof typeof otherFiles)
   return named.length === 0 ? `the folder ${folder}` : `${named.join(" and ")} in ${folder}`;
 };
 
-const filesLeft = ({ folder, files = 0, others = "none" }: Extract<ClassResult, { readonly result: "retained" | "erased" }>) =>
-  folder === undefined ? [] : [`Still on this device: ${filesIn(folder, files, others)}. The OwnMCP app ends the deletion: delete the account there, and choose whether its files go or stay.`];
+const filesOf = (entry: ClassResult) => {
+  if (entry.result === "erased") return [...(entry.emptied === undefined ? [] : [`Deleted: the files in ${entry.emptied}.`]), ...(entry.folder === undefined ? [] : [`Still on this device: the files in ${entry.folder}.`])];
+  if (entry.result === "held" || entry.folder === undefined) return [];
+  return [`Still on this device: ${filesIn(entry.folder, entry.files ?? 0, entry.others ?? "none")}. The OwnMCP app ends the deletion: delete the account there, and choose whether its files go or stay.`];
+};
 
 const allOf = (names: ReadonlyArray<string>) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")}${names.length > 2 ? "," : ""} and ${names.at(-1)}`);
 
 const nextTry = "OwnMCP tries again every 30 seconds and at its next start.";
 
 export const deletionReport = ({ state, classes }: DataDeletion) => {
-  if (state === "erased") return "The account and its data are deleted from this device. A new sign-in adds a new account.";
+  const files = classes.flatMap(filesOf);
+  if (state === "erased") return paragraphs("The account and its data are deleted from this device. A new sign-in adds a new account.", ...files);
   const listed = (label: string, result: "erased" | "retained") => {
-    const names = classes.flatMap((entry) => (entry.result === result && entry.folder === undefined ? [dataName(entry.name)] : []));
+    const names = classes.flatMap((entry) => (entry.result === result && filesOf(entry).length === 0 ? [dataName(entry.name)] : []));
     return names.length === 0 ? [] : [`${label}: ${allOf(names)}.`];
   };
   const held = classes.flatMap((entry) => (entry.result === "held" ? [`Not deleted yet: ${heldName(entry)}. ${heldBecause[entry.cause]}`] : []));
   const next = state === "deleting" ? [`The account is being deleted. ${nextTry} A new sign-in adds a new account.`] : held.length === 0 ? [] : [`${nextTry} Until then the account cannot be connected.`];
-  return paragraphs(...listed("Deleted", "erased"), ...held, ...next, ...listed("Still on this device", "retained"), ...classes.flatMap((entry) => (entry.result === "held" ? [] : filesLeft(entry))));
+  return paragraphs(...listed("Deleted", "erased"), ...held, ...next, ...listed("Still on this device", "retained"), ...files);
 };
 
 const ownerText = (owner: CaptureOwner) => `  ${"account" in owner ? owner.account : owner.site}: ${Math.ceil(owner.bytes / 1024)} KB${owner.opens ? "" : ", and OwnMCP cannot open its file"}`;
