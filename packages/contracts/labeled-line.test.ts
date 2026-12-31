@@ -149,3 +149,15 @@ describe("a bounded excerpt", () => {
     ]).toEqual(['External text: {"cut":"end","text":"a\u2026"}', null, null, null, null]);
   });
 });
+
+test("a system that cannot segment text still loads the module and writes a whole line", async () => {
+  const program = `
+    Intl.Segmenter = class { constructor() { throw new TypeError("failed to initialize Segmenter"); } };
+    const { formatLine } = await import("./labeled-line.ts");
+    console.log(formatLine(${JSON.stringify({ label: labels.engineAdvice, text: "hello" })}).value.text);
+  `;
+  const child = Bun.spawn([process.execPath, "-e", program], { cwd: import.meta.dir, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  expect(exitCode, stderr).toBe(0);
+  expect(stdout).toBe(`${labels.engineAdvice}: "hello"\n`);
+});
