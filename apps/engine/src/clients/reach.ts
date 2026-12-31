@@ -121,14 +121,18 @@ export const helperOf =
       })
         .catch(() => undefined)
         .then(told.gone);
+      const tell = async (line: string) => {
+        child.stdin.write(line);
+        await child.stdin.flush();
+      };
+      const end = async () => child.stdin.end();
       return {
         ask: (file) => {
           last += 1;
           paths.set(String(last), file);
-          child.stdin.write(`${last} ${JSON.stringify(file)}\n`);
-          void Promise.resolve(child.stdin.flush()).catch(() => undefined);
+          void tell(`${last} ${JSON.stringify(file)}\n`).catch(() => undefined);
         },
-        end: () => void child.stdin.end(),
+        end: () => void end().catch(() => undefined),
       };
     } catch {
       queueMicrotask(told.gone);

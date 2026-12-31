@@ -7,20 +7,22 @@ const noticed = 20;
 export const driveAt = (folder: string) => {
   let back: PromiseWithResolvers<void> | undefined;
   const asked: Array<string> = [];
-  const start: StartHelper = ({ ready, answered }) => {
-    ready();
+  const startedAfter =
+    (startsIn: number): StartHelper =>
+    ({ ready, answered }) => {
+    const started = Bun.sleep(startsIn).then(ready);
     return {
       ask: (file) => {
         asked.push(file);
         const isThere = !path.relative(folder, file).startsWith("..");
-        void Promise.resolve(isThere ? back?.promise : undefined).then(() => answered(file));
+        void started.then(() => (isThere ? back?.promise : undefined)).then(() => answered(file));
       },
       end: () => undefined,
     };
   };
   return {
     asked,
-    reach: (wait = 40) => makeReach(start, { wait, freshFor: 0 }),
+    reach: (wait = 40, startsIn = 0) => makeReach(startedAfter(startsIn), { wait, freshFor: 0 }),
     stop: Effect.andThen(
       Effect.sync(() => void (back ??= Promise.withResolvers<void>())),
       Effect.sleep(noticed),

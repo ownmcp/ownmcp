@@ -71,6 +71,12 @@ describe("a settings folder that does not answer", () => {
     expect(seen).toEqual({ state: "not_answering", kept: true, then: "absent", entry: false });
   });
 
+  test("the page tells a connection also while the helper takes longer than a second to start", async () => {
+    const { life, drive } = onDrive();
+    await life(({ connect }) => connect(request));
+    expect(await life(shown, { reach: drive.reach(40, 1200) })).toEqual({ state: "valid", profile: "codex-cli" });
+  });
+
   test("a start asks for the folder of every open connect before one of them has answered", async () => {
     const where = rootIn("silent-start");
     const clients = [codex, definition("claude-code")];
@@ -126,14 +132,19 @@ describe("a settings folder that does not answer", () => {
     expect(seen).toEqual({ refused: "ConfigUnreadable", connect: "applied", state: "valid", entry: true });
   });
 
-  test("two undos that wait for different profiles both count once the folder answers", async () => {
+  test.each([
+    { first: ["codex-cli"], second: ["work"] },
+    { first: undefined, second: ["work"] },
+    { first: ["work"], second: undefined },
+  ])("an undo for $first and one for $second both count once the folder answers", async ({ first, second }) => {
+    const only = (profiles: ReadonlyArray<string> | undefined) => (profiles === undefined ? {} : { onlyOn: profiles });
     const { file, drive, life } = onDrive();
     const seen = await life((configurator) =>
       Effect.gen(function* () {
         yield* configurator.connect(request);
         yield* drive.stop;
-        yield* answerOf(configurator.undo({ client: codex, onlyOn: ["codex-cli"] }));
-        yield* answerOf(configurator.undo({ client: codex, onlyOn: ["work"] }));
+        yield* answerOf(configurator.undo({ client: codex, ...only(first) }));
+        yield* answerOf(configurator.undo({ client: codex, ...only(second) }));
         yield* drive.answer;
         return { state: yield* settled(configurator), entry: entryIn(file) };
       }),

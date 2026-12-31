@@ -88,6 +88,13 @@ describe("whether a path answers", () => {
     expect(await run(reach.answers("/home/a"))).toBe(true);
   });
 
+  test("a helper that stops to listen and then dies leaves the path as readable as before", async () => {
+    const deaf = 'require("node:fs").closeSync(0); console.log("ready"); setTimeout(() => undefined, 200);';
+    const reach = makeReach(helperOf([process.execPath, "-e", deaf]));
+    await run(reach.ready);
+    expect(await run(reach.answers("/home/a"))).toBe(true);
+  });
+
   test("one helper answers for a file, a missing file, a folder and a missing folder", async () => {
     const root = scratch("reach");
     const file = path.join(root, "settings ü 1.json");
