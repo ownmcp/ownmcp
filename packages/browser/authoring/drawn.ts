@@ -20,6 +20,11 @@ const styles = [
   "content",
   "initial-letter",
   "content-visibility",
+  "overflow-x",
+  "overflow-y",
+  "object-fit",
+  "object-view-box",
+  "border-image-outset",
 ] as const;
 
 export type Style = (typeof styles)[number];

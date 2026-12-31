@@ -24,6 +24,8 @@ const words = (count: number) => "word ".repeat(count);
 const label = (x: number, y: number, size: number, more = "") => `<text x="${x}" y="${y}" font-size="${size}" fill="red" ${more}>${pictureSecret}</text>`;
 
 const text = {
+  labelInRow: `<table><tr><th>Name<th>Key<th></tr><tr><td>Production<td class="r">${pictureNewKey}<td><button aria-label="Copy key ${pictureNewKey}"><svg width="16" height="16"></svg></button></tr></table>`,
+  labelDrawnByContent: `<style>.q::after { content: attr(aria-label) }</style><button class="q" style="color:red" aria-label="${pictureNewKey}"></button>`,
   plain: `<p>before ${secret} after</p>`,
   upperCase: `<p class="r" style="text-transform:uppercase">${pictureSecret}</p>`,
   spans: `<p class="r">${parts.join("")}</p>`,
@@ -88,6 +90,10 @@ const text = {
 const typed = `class="r" value="Blue horse, 9 stairs"`;
 
 const field = {
+  openInput: `<input class="r" value="${pictureSecret}" style="width:60px;overflow:visible">`,
+  openArea: `<textarea class="r" style="width:60px;height:20px;overflow:visible">${pictureSecret}</textarea>`,
+  openButton: `<input type="button" class="r" value="${pictureSecret}" style="width:60px;overflow:visible">`,
+  openClosedSelect: `<select class="r" style="width:60px;overflow:visible"><option>${pictureSecret}</select>`,
   password: `<input type="password" ${typed}>`,
   passwordByAutocomplete: `<input ${typed} autocomplete="Current-Password webauthn">`,
   newPassword: `<input ${typed} autocomplete="section-a new-password">`,
@@ -102,6 +108,9 @@ const field = {
   textArea: `<textarea class="r">${pictureSecret}</textarea>`,
   splitFields: quarters.map((part) => `<input class="r" size="4" value="${part}">`).join(""),
   placeholder: `<style>input::placeholder { color: red; opacity: 1 }</style><input placeholder="${pictureSecret}" size="30">`,
+  labelledPlaceholder: `<style>input::placeholder { color: red; opacity: 1 }</style><input aria-label="${pictureNewKey}" placeholder="${pictureNewKey}" size="70">`,
+  labelledButton: `<input type="button" class="r" aria-label="${pictureNewKey}" value="${pictureNewKey}">`,
+  labelledOption: `<select class="r"><option aria-label="${pictureNewKey}" label="${pictureNewKey}">x</select>`,
   inputButton: `<input type="button" class="r" value="${pictureSecret}">`,
   inputSubmit: `<input type="submit" class="r" value="${pictureSecret}">`,
   option: `<select class="r"><option>${pictureSecret}</select>`,
@@ -133,6 +142,10 @@ const picture = {
 const highlighted = (name: string) => `<script>{ const range = new Range(); range.selectNodeContents(document.querySelector("#chosen")); CSS.highlights.set("${name}", new Highlight(range)) }</script>`;
 
 const kept = {
+  ownLabel: `<button aria-label="Password: correcthorse">Copy</button><button title="Delete 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10"></button><p class="kept">words</p>`,
+  ownLabelAroundWord: `<a aria-label="Open request 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10" href="/next">Open</a><p class="kept">words</p>`,
+  ownLabelBesideIcon: `<style>.q::before { content: "\\2715" }</style><button class="q" aria-label="Password: correcthorse"></button><p class="kept">words</p>`,
+  openIcon: `<svg width="24" height="24" viewBox="0 0 512 512" style="overflow:visible"><path fill="blue" d="M0 0h512v512h-512z"/></svg>`,
   icon: `<img src="${small}" alt="" width="24" height="24">`,
   iconSvg: `<svg width="24" height="24"><rect width="24" height="24" fill="blue"/></svg>`,
   iconBackground: `<input style="width:300px;height:50px;background:url('${small}') no-repeat 4px 4px/16px 16px">`,
@@ -170,6 +183,8 @@ const lines = (count: number) =>
 
 const tightFont = `<style>@font-face { font-family: tight; src: local("DejaVu Sans"), local("Liberation Sans"), local("Arial"); ascent-override: 30%; descent-override: 0%; line-gap-override: 0% } .tight { font: 40px tight; margin: 60px 0 0 }</style>`;
 
+const baseSelect = `<style>select, ::picker(select) { appearance: base-select }</style>`;
+
 const refused = {
   tightFont: `${tightFont}<p class="r tight">${pictureSecret}</p>`,
   tightFontBefore: `${tightFont}<style>.q::before { content: "${pictureSecret}"; font: 40px tight }</style><p class="r q" style="margin-top:60px"></p>`,
@@ -182,7 +197,24 @@ const refused = {
   columns: `<div style="columns:3;width:900px"><p>${words(70)}${secret} ${words(50)}</p></div>`,
   columnsScrolled: `<div id="scrolled" style="width:400px;overflow:auto"><div style="columns:3;width:1400px"><p>${words(120)}${secret} ${words(20)}</p></div></div><script>document.querySelector("#scrolled").scrollLeft = 900</script>`,
   columnsBefore: `<style>.q::before { content: "${pictureSecret}" }</style><div style="columns:3;width:900px"><p>${words(70)}<i class="r q"></i> ${words(50)}</p></div>`,
-  nameNotDrawn: `<button aria-label="Password: correcthorse">Copy</button>`,
+  nameNotDrawn: `<svg role="img" width="100" height="30"><title>Password: correcthorse</title><text y="20">Copy</text></svg>`,
+  labelByContent: `<style>.q::after { content: "\ab  " attr(data-word) " \bb"; color: red }</style><button class="q" data-word="correcthorse" aria-label="Password: correcthorse">Copy</button>`,
+  labelByContentAbove: `<style>.q::after { content: "\ab  " attr(data-word) " \bb"; color: red }</style><div class="q" data-word="correcthorse"><button aria-label="Password: correcthorse">Copy</button></div>`,
+  labelByContentBelow: `<style>.q { --word: attr(data-word) } .q b::after { content: "\ab  " var(--word) " \bb"; color: red }</style><button class="q" data-word="correcthorse" aria-label="Password: correcthorse">Copy<b></b></button>`,
+  labelAroundText: `<button class="r" aria-label="Password: correcthorse">«correcthorse»</button>`,
+  labelAsAlternative: `<img width="20" height="20" src="${small}" aria-label="Password: correcthorse" alt="Password: correcthorse">`,
+  wideSelect: `${baseSelect}<select class="r" style="max-width:120px"><option>${pictureSecret}</select>`,
+  lowSelect: `${baseSelect}<select class="r" style="height:20px;font-size:40px"><option>${pictureSecret}</select>`,
+  openList: `<select class="r" multiple size="2" style="overflow:visible"><option>${pictureSecret}<option>${pictureSecret}<option>${pictureSecret}</select>`,
+  tightSelect: `${tightFont}${baseSelect}<select class="r tight"><option>${pictureSecret}</select>`,
+  tightNamedSelect: `${tightFont}${baseSelect}<select class="r tight" name="password"><option>Blue horse</select>`,
+  imageCropped: `<img src="${large}" alt="" style="width:60px;height:30px;object-fit:cover;overflow:visible">`,
+  imagePart: `<img src="${large}" alt="" style="width:60px;height:30px;object-view-box:inset(10px 120px);overflow:visible">`,
+  imageCroppedSmall: `<img src="${large}" alt="" style="width:20px;height:20px;object-fit:none;overflow:visible">`,
+  canvasCropped: `<canvas id="drawn" width="300" height="60" style="width:60px;height:30px;object-fit:none;overflow:visible"></canvas><script>{ const within = document.querySelector("#drawn").getContext("2d"); within.fillStyle = "red"; within.fillRect(0, 0, 300, 60) }</script>`,
+  drawingOutside: `<svg width="60" height="60" style="overflow:visible"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
+  iconOutside: `<svg width="20" height="20" style="overflow:visible"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
+  borderOutside: `<div style="width:100px;height:30px;margin:60px;border:10px solid;border-image:url('${large}') 10 / 10px / 40px"></div>`,
   longNames: `<div id="names"></div><script>for (let index = 0; index < 40; index += 1) { const button = document.createElement("button"); button.textContent = index + " word".repeat(6000); document.querySelector("#names").append(button) }</script>`,
   detailsFilter: `<style>details::details-content { filter: drop-shadow(0 60px 0 red) }</style><details open><summary>words</summary>${secret}</details>`,
   detailsPicture: `<style>details::details-content { -webkit-box-reflect: below 20px }</style><details open style="width:300px"><summary>words</summary><img src="${large}" alt=""></details>`,
