@@ -36,6 +36,11 @@ const world = Effect.gen(function* () {
   return { calls, enter, leaving };
 });
 
+test("an executor keeps its name while a call borrows it", () => {
+  const lent = runningCalls().lent({ sends: false }, { ...executor, name: "desktop" } as const, new SessionUnavailable({ account: "a" }));
+  expect(lent.name).toBe("desktop");
+});
+
 describe("the calls of a Chrome that has to go", () => {
   test("hold it until the last one ends, also between two of its requests", async () => {
     const observed = await timed(

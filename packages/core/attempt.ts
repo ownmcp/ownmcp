@@ -1,4 +1,4 @@
-import type { AttemptRecord, AttemptRequest, AttemptState, JournalStart, ScopeWriter } from "@ownmcp.dev/contracts/attempt";
+import type { AttemptExecutor, AttemptRecord, AttemptRequest, AttemptState, JournalStart, ScopeWriter } from "@ownmcp.dev/contracts/attempt";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { DateTime, Effect, Option, Result } from "effect";
 import { tooLarge } from "./dispatcher.ts";
@@ -9,7 +9,7 @@ export type { AttemptRecord, ListedAttempt };
 
 export type LookupFailure = Extract<CatalogError, { readonly _tag: "StoreLocked" | "StoreMissing" | "StoreRefused" | "StorageFull" | "OutcomeUnknown" }>;
 
-export type Found = { readonly tool: string | null; readonly record: AttemptRecord; readonly settledAt: number | null };
+export type Found = { readonly tool: string | null; readonly record: AttemptRecord; readonly settledAt: number | null; readonly executor?: AttemptExecutor };
 
 export type Resolved = Found & { readonly account: string };
 
@@ -38,13 +38,15 @@ export const writerOf = (scope: string): ScopeWriter => {
   return Result.isSuccess(profileOf(scope)) ? { entry: "stdio", profile: scope } : { entry: "unknown" };
 };
 
-const stateOf = (scope: Scope, { record, settledAt }: Found): Result.Result<AttemptState, LookupFailure> => {
+const stateOf = (scope: Scope, { record, settledAt, executor }: Found): Result.Result<AttemptState, LookupFailure> => {
   const principal = writerOf(scope);
   if (principal.entry === "unknown") return Result.fail(outcomeUnknown);
-  if (record.state === "pending") return Result.succeed({ ...record, principal });
+  const sent = executor === undefined ? {} : { executor };
+  if (record.state === "pending") return Result.succeed({ ...record, principal, ...sent });
   if (settledAt === null) return Result.fail(outcomeUnknown);
   const stated = { principal, settledAt: DateTime.makeUnsafe(settledAt) };
-  return Result.succeed(record.state === "committed" && tooLarge(record.value) ? { ...record, ...stated, value: null, valueTooLarge: true } : { ...record, ...stated });
+  if (record.state === "not_sent") return Result.succeed({ ...record, ...stated });
+  return Result.succeed(record.state === "committed" && tooLarge(record.value) ? { ...record, ...stated, ...sent, value: null, valueTooLarge: true } : { ...record, ...stated, ...sent });
 };
 
 export type { Authorities };

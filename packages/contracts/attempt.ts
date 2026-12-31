@@ -5,6 +5,10 @@ export const IntentId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,1
 
 export const AttemptId = IntentId;
 
+export const AttemptExecutor = Schema.Literals(["companion", "desktop"]);
+
+export type AttemptExecutor = typeof AttemptExecutor.Type;
+
 const absent = Schema.optionalKey(Schema.Never);
 
 export const AttemptRequest = Schema.Union([
@@ -38,6 +42,8 @@ const written = { principal: AttemptWriter };
 
 const settled = { ...written, settledAt: Schema.DateTimeUtcFromString };
 
+const sent = { executor: Schema.optionalKey(AttemptExecutor) };
+
 export const WriteState = Schema.Literals(["pending", "not_sent", "maybe_committed", "committed", "rejected"]);
 
 export const WriteList = Schema.Struct({
@@ -70,11 +76,11 @@ export const WritePage = Schema.Struct({ writes: Schema.Array(ListedWrite), curs
 export type WritePage = typeof WritePage.Type;
 
 export const AttemptState = Schema.Union([
-  Schema.Struct({ ...Pending.fields, ...written }),
+  Schema.Struct({ ...Pending.fields, ...written, ...sent }),
   Schema.Struct({ ...NotSent.fields, ...settled }),
-  Schema.Struct({ ...MaybeCommitted.fields, ...settled }),
-  Schema.Struct({ ...Committed.fields, ...settled, valueTooLarge: Schema.optionalKey(Schema.Literal(true)) }),
-  Schema.Struct({ ...Rejected.fields, ...settled }),
+  Schema.Struct({ ...MaybeCommitted.fields, ...settled, ...sent }),
+  Schema.Struct({ ...Committed.fields, ...settled, ...sent, valueTooLarge: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ ...Rejected.fields, ...settled, ...sent }),
   Schema.Struct({ state: Schema.Literal("absent"), ...JournalStart.fields }),
 ]);
 
