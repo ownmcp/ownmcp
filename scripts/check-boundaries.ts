@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Extractor, ExtractorConfig, ExtractorLogLevel, ExtractorMessageCategory } from "@microsoft/api-extractor";
+import { CompilerState, Extractor, ExtractorConfig, ExtractorLogLevel, ExtractorMessageCategory } from "@microsoft/api-extractor";
 import ts from "typescript";
 import { fragmentRoot } from "./changelog.ts";
 
@@ -469,7 +469,7 @@ const emitDeclarations = (sources: string, targets: readonly string[], outDir: s
   return ts.formatDiagnostics(errors, { getCanonicalFileName: (file) => file, getCurrentDirectory: () => sources, getNewLine: () => "\n" }).trim();
 };
 
-const reportOf = (declarations: string, entryFile: string, manifest: string, folder: string, name: string, types: { readonly root: string; readonly names: readonly string[] }) => {
+const reportOf = (declarations: string, entryFile: string, manifest: string, folder: string, name: string, types: { readonly root: string; readonly names: readonly string[] }, analysed: (config: ExtractorConfig) => CompilerState) => {
   const config = ExtractorConfig.prepare({
     configObject: {
       projectFolder: declarations,
@@ -493,6 +493,7 @@ const reportOf = (declarations: string, entryFile: string, manifest: string, fol
   });
   const messages: string[] = [];
   const result = Extractor.invoke(config, {
+    compilerState: analysed(config),
     localBuild: true,
     messageCallback: (message) => {
       const reported = message.logLevel === ExtractorLogLevel.Error || message.logLevel === ExtractorLogLevel.Warning;
@@ -523,6 +524,8 @@ const declarationViolations = async ({ unit, name, consumer, installed, entries 
   const inSources = (target: string) => path.join(sources, path.relative(installed, target));
   const emitted = emitDeclarations(sources, [...entries.values()].map(inSources), declarations, base);
   const recorded = path.join(reports.directory, name);
+  let state: CompilerState | undefined;
+  const analysed = (config: ExtractorConfig) => (state ??= CompilerState.create(config));
   const violations: Violation[] = [];
   for (const [entry, target] of entries) {
     const specifier = specifierOf(name, entry);
@@ -531,10 +534,8 @@ const declarationViolations = async ({ unit, name, consumer, installed, entries 
       violations.push({ kind: "declaration-failed", unit, specifier, output: emitted === "" ? `TypeScript emitted no declaration for ${target}` : emitted });
       continue;
     }
-    const outcome = reportOf(declarations, entryFile, path.join(sources, "package.json"), path.join(consumer, "reports", reportName(entry)), reportName(entry).replaceAll("/", "-"), {
-      root: typeRoot,
-      names: base.types ?? [],
-    });
+    const folder = path.join(consumer, "reports", reportName(entry));
+    const outcome = reportOf(declarations, entryFile, path.join(sources, "package.json"), folder, reportName(entry).replaceAll("/", "-"), { root: typeRoot, names: base.types ?? [] }, analysed);
     if (!("report" in outcome)) {
       violations.push({ kind: "declaration-failed", unit, specifier, output: outcome.failure });
       continue;
