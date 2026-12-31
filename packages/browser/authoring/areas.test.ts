@@ -99,7 +99,7 @@ describe("a page without areas", () => {
   });
 
   test.each<[string, Partial<Page>]>([
-    ["name", { names: Effect.succeed({ names: ["Password: correcthorse"], isBehind: false }), textsOf: () => Effect.succeed([{ texts: [{ data: "Password:", boxes: [] }], undrawn: [] }]) }],
+    ["name", { names: Effect.succeed({ names: ["Password: correcthorse"], isBehind: false }), textsOf: () => Effect.succeed([{ texts: [{ data: "Password:", boxes: [] }], labels: [] }]) }],
     ["size", { names: Effect.succeed({ names: ["words ".repeat(20_000).trim()], isBehind: false }) }],
     ["failed", { placesOf: () => Effect.die(new Error("The page is gone.")) }],
   ])("says %s when the page answers otherwise", async (reason, page) => {
@@ -169,7 +169,7 @@ test("a page with 4,000 equal texts below names that hold a credential holds the
   }
   const [drawn] = await run(Effect.flatMap(viewOf(answers.metrics), (view) => documentsOf(answers.snapshot, view)));
   const texts = drawn?.laid.flatMap(({ text: data, lines }) => (data === pictureSecret ? [{ data, boxes: lines }] : [])) ?? [];
-  const page: Partial<Page> = { names: Effect.succeed({ names: [pictureSecret], isBehind: false }), textsOf: () => Effect.succeed([{ texts, undrawn: [] }]) };
+  const page: Partial<Page> = { names: Effect.succeed({ names: [pictureSecret], isBehind: false }), textsOf: () => Effect.succeed([{ texts, labels: [] }]) };
   await run(read(answers, { page }));
   expect(texts.length).toBeGreaterThanOrEqual(count);
   expect(await longestTurn(() => run(read(answers, { page })))).toBeLessThan(noticed);

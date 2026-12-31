@@ -12,12 +12,7 @@ export interface PageText {
 
 export interface PageName {
   readonly texts: ReadonlyArray<PageText>;
-  readonly undrawn: ReadonlyArray<string>;
-}
-
-export interface AskedName {
-  readonly index: number;
-  readonly hidden: string;
+  readonly labels: ReadonlyArray<string>;
 }
 
 export interface Asked {
@@ -27,7 +22,7 @@ export interface Asked {
 
 export interface Page {
   readonly names: Effect.Effect<{ readonly names: ReadonlyArray<string>; readonly isBehind: boolean }, NoPicture>;
-  readonly textsOf: (names: ReadonlyArray<AskedName>) => Effect.Effect<ReadonlyArray<PageName>, NoPicture>;
+  readonly textsOf: (names: ReadonlyArray<number>) => Effect.Effect<ReadonlyArray<PageName>, NoPicture>;
   readonly placesOf: (nodes: ReadonlyArray<Asked>) => Effect.Effect<ReadonlyArray<ReadonlyArray<Box>>, NoPicture>;
   readonly withoutPseudo: (texts: ReadonlyArray<number>, others: ReadonlyArray<number>) => Effect.Effect<void, NoPicture>;
   readonly withinLines: (texts: ReadonlyArray<Lettered>) => Effect.Effect<void, NoPicture>;
@@ -41,7 +36,7 @@ const Names = Schema.Struct({ names: Schema.Array(Schema.String), isCut: Schema.
 
 const Quads = Schema.decodeUnknownEffect(Schema.Struct({ quads: Schema.Array(Schema.Array(Schema.Number)) }));
 
-const Texts = Schema.Array(Schema.Struct({ texts: Schema.Array(Schema.Struct({ data: Schema.String, boxes: Boxes })), undrawn: Schema.Array(Schema.String) }));
+const Texts = Schema.Array(Schema.Struct({ texts: Schema.Array(Schema.Struct({ data: Schema.String, boxes: Boxes })), labels: Schema.Array(Schema.String) }));
 
 interface PageNode {
   readonly nodeType: number;
@@ -119,31 +114,10 @@ function namesInPage(this: InPage, most: number): typeof Names.Type {
   return { names: [...byName.keys()], isCut: left < 0, isBehind: document.querySelector("dialog:modal") !== null };
 }
 
-function textsInPage(this: InPage, names: ReadonlyArray<AskedName>): typeof Texts.Type {
+function textsInPage(this: InPage, names: ReadonlyArray<number>): typeof Texts.Type {
   const spaced = (text: string | null) => (text ?? "").replace(/\s+/gu, " ").trim();
-  const compact = (text: string) => text.replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, "").toLowerCase();
-  const lettersOf = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
-  const shares = (text: string, hidden: string) => text !== "" && (hidden.includes(text) || Array.from({ length: Math.max(0, text.length - 2) }, (_, at) => text.slice(at, at + 3)).some((part) => hidden.includes(part)));
-  const typedIn = (element: PageNode) => {
-    if (element.matches("optgroup")) return [element.getAttribute("label") ?? ""];
-    return element.matches("input, textarea, select") ? [element.value ?? "", element.getAttribute("placeholder") ?? "", ...Array.from(element.options ?? [], ({ label = "" }) => label)] : [];
-  };
-  const isGenerated = (node: PageNode, hidden: string) =>
-    ["::before", "::after", "::marker"].some((pseudo) =>
-      Array.from(getComputedStyle(node, pseudo).content.matchAll(/"((?:[^"\\]|\\.)*)"/gsu), ([, text = ""]) => lettersOf(text.replace(/\\(.)/gsu, "$1"))).some((text) => shares(text, hidden)),
-    );
-  return names.map(({ index, hidden: written }) => {
-    const [name, nodes] = this.walked[index] ?? ["", []];
-    const hidden = lettersOf(written);
-    const isMore = (text: string) => !compact(name).includes(compact(text)) && shares(lettersOf(text), hidden);
-    let isDrawn = nodes.some((node) => {
-      let above: PageNode | undefined = node;
-      while (above !== undefined && !isGenerated(above, hidden)) {
-        const inner: PageNode = this.bare(above);
-        above = inner.parentElement ?? inner.getRootNode().host;
-      }
-      return above !== undefined;
-    });
+  return names.map((index) => {
+    const [, nodes] = this.walked[index] ?? ["", []];
     const labels: Array<string> = [];
     const texts: Array<PageText> = [];
     const known = new Set<PageNode>();
@@ -152,14 +126,9 @@ function textsInPage(this: InPage, names: ReadonlyArray<AskedName>): typeof Text
       if (known.has(node)) continue;
       known.add(node);
       const { nodeType, data = "" } = node;
-      if (nodeType === 3 && data.trim() !== "") {
-        const boxes = this.boxesOf(node);
-        texts.push({ data, boxes });
-        isDrawn ||= boxes.length > 0 && isMore(data);
-      }
+      if (nodeType === 3 && data.trim() !== "") texts.push({ data, boxes: this.boxesOf(node) });
       if (nodeType !== 1) continue;
       const element = this.bare(node);
-      isDrawn ||= isGenerated(node, hidden) || typedIn(element).some(isMore);
       const label = [element.getAttribute("aria-label"), element.getAttribute("title")].map(spaced).find((one) => one !== "") ?? "";
       if (label !== spaced(element.getAttribute("alt"))) labels.push(label);
       const root = element.getRootNode();
@@ -167,7 +136,7 @@ function textsInPage(this: InPage, names: ReadonlyArray<AskedName>): typeof Text
       const slotted = element.localName === "slot" ? (element.assignedNodes?.({ flatten: true }) ?? []) : [];
       open.push(...(slotted.length > 0 ? slotted : (element.shadowRoot ?? element).childNodes), ...(element.labels ?? []), ...ids.flatMap((id) => (id === "" ? [] : (root.getElementById?.(id) ?? []))));
     }
-    return { texts, undrawn: isDrawn ? [] : labels };
+    return { texts, labels };
   });
 }
 
