@@ -660,7 +660,7 @@ describe("a credential in a recording", () => {
     const { receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
-        feed.replies.set("Network.getRequestPostData s", neverThere);
+        feed.replies.set("Network.getRequestPostData s", Effect.delay(neverThere, Duration.millis(20)));
         const recording = yield* Effect.forkChild(recordedOn(feed, setup, () => feed.publish(events)));
         yield* TestClock.adjust("12 seconds");
         return yield* Fiber.join(recording);
