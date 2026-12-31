@@ -5,6 +5,7 @@ import { Cause, Duration, Effect, Fiber, Option, Queue, Redacted, Result, Schema
 import { type Answered, type Engine, engineWith, firstOf, interfaceMajor, isOffered, type Observed } from "../apps/engine/test/bridge/harness.ts";
 import { Behind, type BridgeCase, BridgeCases, type Candidate, type CaseStep, type EngineAction, type ExistingCase, expectationOf, type Feature, GeneralCases, problemsOf, type Sample, shortestSearched, type Stage, stringsIn, textsOf, type Write } from "../fixtures/chat/case.ts";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
+import { sessionAt } from "../fixtures/chat/candidate.ts";
 import type { Happening, Sent } from "../fixtures/chat/happening.ts";
 import { inventedDomain } from "../fixtures/chat/service.ts";
 import { type ChatOperation, ChatOperation as ChatOperations, Capabilities, rowEntities } from "../packages/bridge-sdk/capabilities.ts";
@@ -659,7 +660,7 @@ export const runCase = (candidate: Candidate, bridgeCase: BridgeCase, route: str
 const controlOf = ({ bridge: { capabilities }, ...candidate }: Candidate): Candidate => {
   const { requests, site, state } = chatBridge.capabilities;
   const file: Schema.JsonObject = JSON.parse(JSON.stringify(encodeCapabilities({ ...capabilities, requests: [...capabilities.requests, ...requests], site, state })));
-  return { ...candidate, bridge: defineBridge({ ...chatBridge, capabilities: file }) };
+  return { ...candidate, bridge: defineBridge({ ...chatBridge, capabilities: file }), stage: (start) => Effect.map(candidate.stage(start), (stage) => ({ ...stage, session: sessionAt(start) })) };
 };
 
 const judgedCase = (candidate: Candidate, platform: string, bridgeCase: BridgeCase, route: string, longest: Duration.Duration, isOneReaction = false): Effect.Effect<Judged> => {
@@ -691,7 +692,7 @@ const isInvented = (destination: string) => new RegExp(`^[a-z]+://(?:[^/]*[.])?$
 const originProblems = ({ behind, platforms }: Candidate): ReadonlyArray<string> => {
   const own = Behind.literals.filter((held) => held !== "invented service");
   if (!Behind.literals.includes(behind)) return [`the candidate does not say what stands behind its bridge, and behind has to be ${own.map((held) => `"${held}"`).join(" or ")}`];
-  return (behind === "invented service") === (platforms === "all") ? [] : [`"invented service" stands behind the bridge of ${path.relative(root, inventedFile)} alone, which has the platforms "all"`];
+  return (behind === "invented service") === (platforms === "all") ? [] : [`"invented service" stands behind the bridge of ${inventedFile} alone, which has the platforms "all"`];
 };
 
 const borrowedProblems = ({ bridge: { capabilities }, platforms }: Candidate): ReadonlyArray<string> => {
@@ -1116,10 +1117,10 @@ export const casesFolder = path.join(root, "fixtures", "conformance");
 
 const generalFile = path.join(casesFolder, "every-platform.json");
 
-const inventedFile = path.join(root, "fixtures", "chat", "candidate.ts");
+const inventedFile = "fixtures/chat/candidate.ts";
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { bridge: { type: "string", default: inventedFile }, platform: { type: "string", multiple: true } } });
+  const { values } = parseArgs({ options: { bridge: { type: "string", default: path.join(root, inventedFile) }, platform: { type: "string", multiple: true } } });
   const { default: candidate }: { readonly default: Candidate } = await import(path.resolve(values.bridge));
   const { lines, failures } = await Effect.runPromise(conformance(candidate, readContract(readFileSync(contractFile, "utf8")), readSuites(casesFolder), { ...(values.platform === undefined ? {} : { only: values.platform }), now: Date.now() }));
   for (const line of lines) console.log(line);
