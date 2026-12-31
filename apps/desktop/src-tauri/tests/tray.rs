@@ -21,6 +21,7 @@ const ENGINE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/dist/own
 const COLD_START: Duration = Duration::from_secs(600);
 const ITEM: &str = "/org/ayatana/NotificationItem/tray_icon_tray_app_main";
 const FOCUS: Duration = Duration::from_secs(10);
+const READS_OF_THE_START: Duration = Duration::from_secs(8);
 const PAUSED: &str = "An update is installing. Restart returns when it finishes.";
 const RC: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
@@ -338,6 +339,13 @@ impl Desk {
         let at = self.line(FOCUS, before, |line| line.starts_with("driver recovery "));
         let report = self.seen()[at].trim_start_matches("driver recovery ").to_owned();
         serde_json::from_str(&report).unwrap_or_else(|error| panic!("the recovery report {report} is no JSON: {error}"))
+    }
+
+    fn accounts(&mut self) -> String {
+        let before = self.seen().len();
+        self.drive("accounts");
+        let at = self.line(FOCUS, before, |line| line.starts_with("driver accounts "));
+        self.seen()[at].trim_start_matches("driver accounts ").to_owned()
     }
 
     fn focused(&mut self) -> bool {
@@ -1072,6 +1080,39 @@ fn engine_trees(home: &Path) -> usize {
     engines.values().filter(|parent| !engines.contains_key(parent)).count()
 }
 
+fn placed(folder: &Home, engine: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = folder.path().join("ownmcp");
+    let script = folder.path().join("ownmcp-engine");
+    std::fs::copy(SHELL, &program)
+        .and_then(|_| std::fs::write(&script, engine))
+        .and_then(|()| std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)))
+        .unwrap_or_else(|error| panic!("the test cannot place a shell in {}: {error}", folder.path().display()));
+    program
+}
+
+#[test]
+fn an_account_that_signs_out_shows_it_in_the_open_window_before_the_next_minute() {
+    let folder = home::home("signs-out");
+    let bun = output("sh", &["-c", "command -v bun"]);
+    let engine = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/test/account-under-shell.ts");
+    let root = folder.path().join("engine");
+    let program = placed(&folder, &format!("#!/bin/sh\nexec '{}' '{engine}' '{}'\n", bun.trim(), root.display()));
+    let mut desk = desk_of(folder, &program);
+    desk.line(COLD_START, 0, |line| line == "accounts in need 0");
+    desk.drive("focus");
+    desk.forward("window in front");
+    until(FOCUS, "focus in the shell", || desk.focused().then_some(()));
+    until(COLD_START, "connected account", || {
+        (desk.accounts() == r#"{"states":["Connected"],"count":null}"#).then_some(())
+    });
+    std::thread::sleep(READS_OF_THE_START);
+    std::fs::write(root.join("signs-out"), "").unwrap_or_else(|error| panic!("the test cannot sign the account out: {error}"));
+    until(FOCUS, "signed-out account with the count beside Accounts", || {
+        (desk.accounts() == r#"{"states":["Signed out"],"count":"1"}"#).then_some(())
+    });
+}
+
 struct Stopping {
     desk: Desk,
     tray: Tray,
@@ -1090,15 +1131,9 @@ impl Drop for Stopping {
 
 impl Stopping {
     fn begin(name: &str) -> Stopping {
-        use std::os::unix::fs::PermissionsExt;
         let folder = home::home(name);
-        let program = folder.path().join("ownmcp");
-        let engine = folder.path().join("ownmcp-engine");
         let script = format!("#!/bin/sh\n'{ENGINE}' \"$@\"\nwhile [ ! -e \"$HOME/ended\" ] && [ -e \"$HOME/ownmcp\" ]; do sleep 0.05; done\n");
-        std::fs::copy(SHELL, &program)
-            .and_then(|_| std::fs::write(&engine, script))
-            .and_then(|()| std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)))
-            .unwrap_or_else(|error| panic!("the test cannot place a shell in {}: {error}", folder.path().display()));
+        let program = placed(&folder, &script);
         let desk = desk_of(folder, &program);
         let connection = zbus::blocking::connection::Builder::session()
             .and_then(|builder| builder.method_timeout(Duration::from_secs(5)).build())

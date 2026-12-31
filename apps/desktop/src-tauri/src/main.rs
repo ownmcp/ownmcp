@@ -157,6 +157,11 @@ fn take_needs(app: &AppHandle, accounts: Vec<AccountInNeed>, connected: bool) {
         eprintln!("accounts in need {}", accounts.len());
         let change = handle.state::<need::Held>().replace(accounts, in_front);
         apply(&handle);
+        if change.moved
+            && let Some(phases) = handle.try_state::<Phases>()
+        {
+            phases.watched().tell();
+        }
         if let Some(notices) = handle.try_state::<Notices>() {
             let _ = notices.0.send(change);
         }
@@ -205,6 +210,14 @@ struct Watched {
     listeners: HashMap<u32, Channel<Snapshot>>,
 }
 
+impl Watched {
+    fn tell(&self) {
+        for listener in self.listeners.values() {
+            let _ = listener.send(self.snapshot.clone());
+        }
+    }
+}
+
 struct Phases {
     next: AtomicU32,
     watched: Mutex<Watched>,
@@ -243,9 +256,7 @@ impl Phases {
         let next = watched.snapshot.advanced(status.phase, status.stops, now_millis());
         if next != watched.snapshot {
             watched.snapshot = next;
-            for listener in watched.listeners.values() {
-                let _ = listener.send(watched.snapshot.clone());
-            }
+            watched.tell();
         }
     }
 }
