@@ -963,7 +963,7 @@ describe.concurrent("the evidence of a case", () => {
   test("is not current for another version of the library than the one it was read at", async () => {
     const moved = { ...line, cases: { ...line.cases, sources: { ...line.cases.sources, "LINE Help Center": "read on 2027-01-15" } } };
     expect(await suiteOnly(defaultCandidate, moved)).toEqual({
-      lines: ["expired: LINE, case second-session-replaces, evidence line-second-session-replaces: the entry was read at LINE Help Center read on 2026-12-29, and the cases name read on 2027-01-15", "LINE, route linked: 7 of 7 cases pass, 6 with current evidence"],
+      lines: [`expired: LINE, case second-session-replaces, evidence line-second-session-replaces: the entry was read at LINE Help Center ${line.cases.sources["LINE Help Center"]}, and the cases name read on 2027-01-15`, "LINE, route linked: 7 of 7 cases pass, 6 with current evidence"],
       failures: 0,
     });
   });
