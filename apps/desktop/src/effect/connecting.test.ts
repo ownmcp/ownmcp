@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ConnectPhase } from "@ownmcp.dev/contracts/connect";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { DateTime } from "effect";
+import { firstTurn } from "$lib/turn.ts";
 import { answered, asked, begun, cancelling, cooled, dismissed, followed, hidden, type Known, noted, nothingKnown, pausesUntil, read, refused, rested, shownSignIn, signInFor, startedBetween, type Target, unstarted } from "./connecting.ts";
 
 const first = "0190f3a0-0000-7000-8000-000000000001";
@@ -17,7 +18,7 @@ const account = (selector: string, state: AccountState) => ({ selector, label: s
 const runs = (attempt: string, state: ConnectPhase, repaired?: string) => ({ attempt, integration: "site", state, ...(repaired === undefined ? {} : { account: repaired }) });
 
 const listed = (known: Known, states: Readonly<Record<string, AccountState>>, ...attempts: ReadonlyArray<ReturnType<typeof runs>>) =>
-  read(known, { accounts: Object.entries(states).map(([selector, state]) => account(selector, state)), asked: 0, attempts, sites: [{ integration: "site", label: "Site", logo: "<svg/>", auth: "browserSession" }] });
+  read(known, { accounts: Object.entries(states).map(([selector, state]) => account(selector, state)), asked: firstTurn, attempts, sites: [{ integration: "site", label: "Site", logo: "<svg/>", auth: "browserSession" }] });
 
 const seen = (known: Known) => known.signIns.map(({ account, attempt, step }) => [account, attempt, step._tag]);
 

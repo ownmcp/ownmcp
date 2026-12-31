@@ -4,6 +4,7 @@ import { Bytes, CheckedStore } from "@ownmcp.dev/contracts/storage";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
+import { firstTurn, Turn } from "$lib/turn.ts";
 import { changeAccount, Site } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
 import { inUse, LackBadge, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
@@ -38,7 +39,7 @@ import { cn } from "../ui/utils.ts";
 import { WayButtons, waysOf } from "../ways.ts";
 import { unreadText, waitingOrFailure } from "./lines.ts";
 
-const Found = Schema.Struct({ account: Schema.NullOr(AccountList.fields.accounts.value), site: Schema.NullOr(Site), asked: Schema.Number });
+const Found = Schema.Struct({ account: Schema.NullOr(AccountList.fields.accounts.value), site: Schema.NullOr(Site), asked: Turn });
 
 type Found = typeof Found.Type;
 
@@ -281,7 +282,7 @@ export const AccountNoDeps = Html.component({
       Waited: () => $.evolve({ late: true }),
       Changed: ({ change, state, failure, found, focused }) => {
         const account = before?.account ?? null;
-        const answered: Found = { account: account === null ? null : { ...account, state: state ?? account.state }, site: null, asked: before?.asked ?? 0 };
+        const answered: Found = { account: account === null ? null : { ...account, state: state ?? account.state }, site: null, asked: before?.asked ?? firstTurn };
         return show(found ?? answered, focused, { unread: null, refusal: failure === null ? null : { change, text: failure }, pending: pending === change ? null : pending });
       },
       ClickedSignIn: ({ target }) => $.evolve({}).run(AskSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
