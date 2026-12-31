@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import { Duration, Effect } from "effect";
-import { type ActionSeen, makeMarks, type Observation, record, type RecorderOptions } from "../authoring/recorder.ts";
+import { type ActionSeen, makeMarks, type Observation, type Receipt, record, type RecorderOptions } from "../authoring/recorder.ts";
 import type { Generation } from "../supervisor.ts";
 import { data, opened, printSamplesAtTheEnd, run, signIn, started, waitFor } from "./chrome.ts";
 import { mixed } from "./feed.ts";
@@ -46,7 +46,13 @@ const at = (path: string) =>
     return { site, browser, page };
   });
 
-const pathsOf = (requests: ReadonlyArray<Observation>, origin: string) => requests.map(({ address }) => address?.replace(origin, ""));
+const withoutIcon = (requests: ReadonlyArray<Observation>, origin: string) => requests.filter(({ address }) => address !== `${origin}/favicon.ico`);
+
+const pathsOf = (requests: ReadonlyArray<Observation>, origin: string) => withoutIcon(requests, origin).map(({ address }) => address?.replace(origin, ""));
+
+const candidatesOf = ({ candidates }: Receipt) => candidates.filter(({ path }) => path !== "/favicon.ico");
+
+const firstTo = (requests: ReadonlyArray<Observation>, address: string) => requests.find((request) => request.address === address)?.reference;
 
 describe("a recording in Chrome", () => {
   test("holds nothing of the typed text of a field that asks after each key", async () => {
@@ -65,7 +71,7 @@ describe("a recording in Chrome", () => {
             yield* Effect.sleep(Duration.millis(300));
           }),
         );
-        return { stored: JSON.stringify([requests, receipt]), paths: pathsOf(requests.slice(-4), site.origin), states: new Set(requests.flatMap(({ sent, received }) => [sent.state, received.state])) };
+        return { stored: JSON.stringify([requests, receipt]), paths: pathsOf(requests, site.origin).slice(-4), states: new Set(withoutIcon(requests, site.origin).flatMap(({ sent, received }) => [sent.state, received.state])) };
       }),
     );
     for (let length = 3; length <= typed.length; length += 1) for (const written of [typed.slice(0, length), encodeURIComponent(typed.slice(0, length)), typed.slice(0, length).replaceAll(" ", "+")]) expect(stored).not.toContain(written);
@@ -77,16 +83,16 @@ describe("a recording in Chrome", () => {
     const seen = await run(
       Effect.gen(function* () {
         const { site, browser, page } = yield* at("/typing");
-        const { receipt } = yield* recording(browser, page, {}, page.evaluate(`step().then((response) => response.text())`));
-        return { candidates: receipt.candidates, counts: [yield* site.count("batch"), yield* site.count("counter-one"), yield* site.count("counter-two")].map(({ requests, effects }) => [requests, effects]) };
+        const { requests, receipt } = yield* recording(browser, page, {}, page.evaluate(`step().then((response) => response.text())`));
+        return { batch: firstTo(requests, `${site.origin}/api/batch`), candidates: candidatesOf(receipt), counts: [yield* site.count("batch"), yield* site.count("counter-one"), yield* site.count("counter-two")].map(({ requests, effects }) => [requests, effects]) };
       }),
     );
-    expect(seen.candidates).toMatchObject([{ reference: 1, evidence: "batch", method: "POST", path: "/api/batch", positions: 2 }]);
+    expect(seen.candidates).toMatchObject([{ reference: seen.batch, evidence: "batch", method: "POST", path: "/api/batch", positions: 2 }]);
     expect(seen.counts).toEqual([[1, 0], [1, 1], [1, 1]]);
   });
 
   test("goes with a navigation into its document, has an entry per redirect and proposes the first request with the rule on", async () => {
-    const { paths, statuses, receipt } = await run(
+    const { paths, statuses, first, receipt } = await run(
       Effect.gen(function* () {
         const { site, browser, page } = yield* at("/typing");
         const address = `${site.origin}/probe/login#part`;
@@ -102,13 +108,13 @@ describe("a recording in Chrome", () => {
           }),
           (loader) => ({ navigation: { loader, address } }),
         );
-        return { paths: pathsOf(requests, site.origin), statuses: requests.map(({ status }) => status), receipt: end };
+        return { paths: pathsOf(requests, site.origin), statuses: withoutIcon(requests, site.origin).map(({ status }) => status), first: firstTo(requests, `${site.origin}/probe/login`), receipt: end };
       }),
     );
     expect(paths.slice(0, 2)).toEqual(["/probe/login", "/login"]);
     expect(paths).toContain("/open/status");
     expect(statuses.slice(0, 2)).toEqual([302, 200]);
-    expect([receipt.proposed, receipt.closed]).toEqual([1, "ended"]);
+    expect([receipt.proposed, receipt.closed]).toEqual([first, "ended"]);
   });
 
   test("holds what a worker of the document asks for", async () => {
@@ -136,7 +142,7 @@ describe("a recording in Chrome", () => {
         return end;
       }),
     );
-    expect([receipt.closed, receipt.candidates.map(({ path }) => path)]).toEqual(["left", ["/home"]]);
+    expect([receipt.closed, candidatesOf(receipt).map(({ path }) => path)]).toEqual(["left", ["/home"]]);
   });
 
   test("has no cookie of the session, neither from the answer nor from a header", async () => {
@@ -283,7 +289,7 @@ describe("a recording in Chrome", () => {
   test("leaves the connection to Chrome open when a body takes its largest form", async () => {
     const seen = await run(
       Effect.gen(function* () {
-        const { browser, page } = yield* at("/typing");
+        const { site, browser, page } = yield* at("/typing");
         const send = (bytes: number) => `fetch("/large/2", { method: "POST", headers: { "content-type": "text/plain" }, body: String.fromCharCode(1).repeat(${bytes}) }).then((response) => response.text()).then(({ length }) => length)`;
         const read = (bytes: number) => `fetch("/large/${bytes}").then((response) => response.text()).then(({ length }) => length)`;
         const { requests } = yield* recording(
@@ -295,7 +301,7 @@ describe("a recording in Chrome", () => {
             Effect.sleep(Duration.seconds(1)),
           ),
         );
-        return { states: requests.map(({ sent, received }) => [sent.state, received.state]), alive: yield* page.evaluate("1 + 1") };
+        return { states: withoutIcon(requests, site.origin).map(({ sent, received }) => [sent.state, received.state]), alive: yield* page.evaluate("1 + 1") };
       }),
     );
     expect(seen).toEqual({
