@@ -1,0 +1,8 @@
+{
+  "capture": ["0001_captures"],
+  "dispatch": ["1_journal", "2_spent", "3_attempt", "4_vector", "5_tool", "6_scope_fence", "7_cooldown_source", "8_taken", "9_renewal", "10_open_calls", "11_author_chain", "12_unit"],
+  "fence": ["0001_fence", "0002_rotation", "0003_accounts", "0004_proofs", "0005_captures", "0006_files"],
+  "mirror": ["0001_mirror", "0002_search", "0003_entity_expiry", "0004_fence_epoch", "0005_coverage_entity", "0006_coverage_kind", "0007_answer_digest", "0008_change_log", "0009_change_times"],
+  "registrations": ["1_issuer", "2_renewal", "3_grant_generation"],
+  "settings": ["1_schedule", "2_limits", "3_renewal"]
+}

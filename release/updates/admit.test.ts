@@ -146,9 +146,17 @@ describe("an offer of a released version", () => {
   });
 });
 
+const stores = { mirror: ["0001_mirror", "0002_search"] };
+
 test("the first start stops for a version that is released or below a released one", async () => {
-  expect(await refusalOf(prepare(github(), "0.1.1"))).toBe("");
-  expect(await refusalOf(prepare(github(), "0.1.0"))).toBe("0.1.0 is not higher than 0.1.0, which is released.");
+  expect(await refusalOf(prepare(github(), "0.1.1", stores, () => Promise.resolve(stores)))).toBe("");
+  expect(await refusalOf(prepare(github(), "0.1.0", stores, () => Promise.resolve(stores)))).toBe("0.1.0 is not higher than 0.1.0, which is released.");
+});
+
+test("a first start refuses a version that misses a migration of a released version, also of a stopped one", async () => {
+  const released = github({ released: ["0.1.1", "0.1.0"], bodies: { "0.1.1": `${warning("0.1.1", "0.1.0")}Notes` } });
+  const refusal = await refusalOf(prepare(released, "0.1.2", stores, (version) => Promise.resolve(version === "0.1.1" ? { mirror: [...stores.mirror, "0003_expiry"] } : stores)));
+  expect(refusal).toBe("0.1.2 cannot open the data of a released version. The store mirror of 0.1.1 has the migration 0003_expiry at place 3, and this commit has none there.");
 });
 
 test("a stop moves Latest and warns once about each higher version, and a later offer takes back only its own warning and leaves a rerun of the stop without effect", async () => {
