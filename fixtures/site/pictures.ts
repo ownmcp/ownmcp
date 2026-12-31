@@ -118,7 +118,30 @@ const field = {
   groupLabel: `<select class="r" multiple size="4"><optgroup label="${pictureSecret}"><option>x</optgroup></select>`,
 };
 
+const labelled = {
+  labelByContent: `<style>.q::after { content: "\ab  " attr(data-word) " \bb"; color: red }</style><button class="q" data-word="correcthorse" aria-label="Password: correcthorse">Copy</button>`,
+  labelByContentAbove: `<style>.q::after { content: "\ab  " attr(data-word) " \bb"; color: red }</style><div class="q" data-word="correcthorse"><button aria-label="Password: correcthorse">Copy</button></div>`,
+  labelByContentBelow: `<style>.q { --word: attr(data-word) } .q b::after { content: "\ab  " var(--word) " \bb"; color: red }</style><button class="q" data-word="correcthorse" aria-label="Password: correcthorse">Copy<b></b></button>`,
+  labelAroundText: `<button class="r" aria-label="Password: correcthorse">«correcthorse»</button>`,
+  labelOnButton: `<input type="button" class="r" aria-label="Password: correcthorse" value="Copy correcthorse">`,
+  labelOnSelect: `<select class="r" aria-label="Password: correcthorse"><option>my correcthorse</select>`,
+  labelAroundGroup: `<div role="button" aria-label="Password: correcthorse"><select class="r" multiple size="3"><optgroup label="my correcthorse"><option>one</optgroup></select></div>`,
+  labelOverPlaceholder: `<style>input::placeholder { color: red; opacity: 1 }</style><input aria-label="Password: correcthorse" placeholder="my correcthorse">`,
+  labelByClosedShadow: `<div id="host" role="button" aria-label="Password: correcthorse"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML = '<b style="color:red">«correcthorse»</b>'</script>`,
+  labelByPartInClosedShadow: `<div id="host" role="button" aria-label="Password: correcthorse"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML = '<b style="color:red">«correct</b> <i style="color:red">horse</i>'</script>`,
+  labelByClosedShadowBelow: `<style>#host { --word: attr(aria-label) }</style><h2><span id="host" aria-label="Password: correcthorse"></span></h2><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML = "<style>b::after { content: var(--word); color: red }</style><b></b>"</script>`,
+  labelByListMarker: `<ul style="margin-left:200px"><li role="button" tabindex="0" class="r" aria-label="Password: correcthorse" style="list-style-type:'«correcthorse» '"></ul>`,
+  labelByFrame: `<section aria-label="Password: correcthorse"><iframe srcdoc="<b style='color:red'>«correcthorse»</b>"></iframe></section>`,
+  labelByContentAroundSlot: `<div id="host"><button aria-label="Password: correcthorse">Copy</button></div><script>document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = '<style>p::after { content: "«correcthorse»"; color: red }</style><p><slot></slot></p>'</script>`,
+  labelByContentBeside: `<style>.q::after { content: attr(data-word); color: red }</style><button aria-label="Password: correcthorse">Copy</button><span class="q" data-word="«correcthorse»"></span>`,
+  labelByContentOfAnother: `<style>.q::after { content: attr(data-word); color: red }</style><div class="q" data-word="«correcthorse»"><span id="other" aria-label="Password: correcthorse"></span></div><button aria-labelledby="other">Copy</button>`,
+  labelOnOption: `<select class="r" multiple size="3"><option aria-label="Password: correcthorse">my correcthorse</select>`,
+};
+
 const picture = {
+  drawingOutside: `<svg width="60" height="60" style="overflow:visible"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
+  iconOutside: `<svg width="20" height="20" style="overflow:visible"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
+  drawingClippedFar: `<svg width="60" height="60" style="overflow:clip;overflow-clip-margin:300px"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
   canvas: `<canvas id="drawn" width="300" height="60"></canvas><script>const within = document.querySelector("#drawn").getContext("2d"); within.fillStyle = "red"; within.fillRect(0, 0, 300, 60)</script>`,
   video: `<video poster="${large}" width="300" height="50"></video>`,
   image: `<img src="${large}" alt="">`,
@@ -164,6 +187,19 @@ const kept = {
   checkbox: `<div style="filter:grayscale(0)"><input type="checkbox" value="${pictureSecret}"></div><p class="kept">words</p>`,
 };
 
+const drawings = {
+  sparkline: `<p class="kept">words</p><svg width="120" height="30" style="overflow:visible"><polyline fill="none" stroke="blue" stroke-width="2" points="0,30 40,5 80,20 120,0"/><circle cx="120" r="4" fill="blue"/></svg>`,
+  sparklineFarBelow: `<p class="kept">words</p><div style="height:3000px"></div><svg width="120" height="30" style="overflow:visible"><circle cx="120" r="4" fill="blue"/></svg>`,
+  sprite: `<p class="kept">words</p><svg width="0" height="0" style="position:absolute;overflow:visible"><defs><clipPath id="clip"><path d="M0 0h300v300h-300z"/></clipPath><mask id="mask"><rect width="300" height="300" fill="white"/></mask><symbol id="mark" viewBox="0 0 24 24"><path d="M0 0h24v24"/></symbol></defs></svg><svg width="20" height="20"><use href="#mark"/></svg>`,
+  iconScaled: `<p class="kept">words</p><svg viewBox="0 0 512 512" style="overflow:visible;height:20px"><g transform="translate(256 256) scale(1.5)"><path fill="blue" d="M-250 0a250 250 0 1 1 500 0 250 250 0 1 1-500 0z"/></g></svg>`,
+  iconClipped: `<p class="kept">words</p><svg width="20" height="20" style="overflow:visible"><defs><clipPath id="clip"><rect x="-10" y="-10" width="60" height="60"/></clipPath></defs><path clip-path="url(#clip)" fill="blue" d="M0 0h20v20h-20z"/></svg>`,
+  hitArea: `<p class="kept" style="margin-bottom:60px">words</p><svg width="40" height="40" style="overflow:visible"><rect x="-20" y="-20" width="80" height="80" fill="none" pointer-events="all"/><circle cx="20" cy="20" r="15" fill="blue"/></svg>`,
+  numberOfLabel: `<p class="kept">words</p><a aria-label="Order 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10" href="/next">#8b1f0c52</a>`,
+  partOfLabel: `<p class="kept">words</p><button aria-label="Copy 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10">8b1f0c52...</button>`,
+  stepBeforeLabel: `<p class="kept">words</p><style>.q::before { content: "4" }</style><p class="q"><button aria-label="Delete 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10">x</button></p>`,
+  markOfWidth: `<style>body::before { content: "1"; display: none }</style><p class="kept">words</p><button aria-label="Delete 8b1f0c52-6f0e-4b9d-9f0a-2f4c7d1e9a10">x</button>`,
+};
+
 const calendar = `<div role="grid">${Array.from({ length: 5 }, (_, week) => `<div role="row">${Array.from({ length: 7 }, (_, day) => `<div role="gridcell" style="display:inline-block;width:100px"><span style="display:block">${week * 7 + day + 1}</span><span style="display:block">Team sync</span><span>9am</span></div>`).join("")}</div>`).join("")}</div>`;
 
 const ordinary = {
@@ -198,16 +234,7 @@ const refused = {
   columnsScrolled: `<div id="scrolled" style="width:400px;overflow:auto"><div style="columns:3;width:1400px"><p>${words(120)}${secret} ${words(20)}</p></div></div><script>document.querySelector("#scrolled").scrollLeft = 900</script>`,
   columnsBefore: `<style>.q::before { content: "${pictureSecret}" }</style><div style="columns:3;width:900px"><p>${words(70)}<i class="r q"></i> ${words(50)}</p></div>`,
   nameNotDrawn: `<svg role="img" width="100" height="30"><title>Password: correcthorse</title><text y="20">Copy</text></svg>`,
-  labelByContent: `<style>.q::after { content: "\ab  " attr(data-word) " \bb"; color: red }</style><button class="q" data-word="correcthorse" aria-label="Password: correcthorse">Copy</button>`,
-  labelByContentAbove: `<style>.q::after { content: "\ab  " attr(data-word) " \bb"; color: red }</style><div class="q" data-word="correcthorse"><button aria-label="Password: correcthorse">Copy</button></div>`,
-  labelByContentBelow: `<style>.q { --word: attr(data-word) } .q b::after { content: "\ab  " var(--word) " \bb"; color: red }</style><button class="q" data-word="correcthorse" aria-label="Password: correcthorse">Copy<b></b></button>`,
-  labelAroundText: `<button class="r" aria-label="Password: correcthorse">«correcthorse»</button>`,
-  labelOnButton: `<input type="button" class="r" aria-label="Password: correcthorse" value="Copy correcthorse">`,
-  labelOnSelect: `<select class="r" aria-label="Password: correcthorse"><option>my correcthorse</select>`,
-  labelAroundGroup: `<div role="button" aria-label="Password: correcthorse"><select class="r" multiple size="3"><optgroup label="my correcthorse"><option>one</optgroup></select></div>`,
-  labelOverPlaceholder: `<style>input::placeholder { color: red; opacity: 1 }</style><input aria-label="Password: correcthorse" placeholder="my correcthorse">`,
   imageClippedFar: `<img src="${large}" alt="" style="width:60px;height:30px;object-fit:none;overflow:clip;overflow-clip-margin:300px">`,
-  drawingClippedFar: `<svg width="60" height="60" style="overflow:clip;overflow-clip-margin:300px"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
   selectClippedFar: `${baseSelect}<select class="r" style="max-width:120px;overflow:clip;overflow-clip-margin:300px"><option>${pictureSecret}</select>`,
   selectToStart: `${baseSelect}<p style="padding-left:300px"><select class="r" style="width:300px;text-indent:-150px"><option>${pictureSecret}</select></p>`,
   listToStart: `<p style="padding-left:300px"><select class="r" multiple size="3" style="overflow:visible;width:300px;text-indent:-150px"><option>${pictureSecret}</select></p>`,
@@ -218,13 +245,16 @@ const refused = {
   openList: `<select class="r" multiple size="2" style="overflow:visible"><option>${pictureSecret}<option>${pictureSecret}<option>${pictureSecret}</select>`,
   tightSelect: `${tightFont}${baseSelect}<select class="r tight"><option>${pictureSecret}</select>`,
   tightNamedSelect: `${tightFont}${baseSelect}<select class="r tight" name="password"><option>Blue horse</select>`,
+  imageBroken: `<img class="r" src="/none.png" alt="${pictureSecret}" style="display:block;width:60px;height:60px;overflow:visible">`,
+  imageBrokenOnOpenPage: `<style>* { overflow: visible }</style><p style="display:flex;width:90px"><img class="r" src="/none.png" alt="${pictureSecret}" width="40" height="40"></p>`,
+  imageStretched: `<img src="${large}" alt="" style="width:60px;height:30px;overflow:visible">`,
+  drawingFiltered: `<svg width="60" height="60" style="overflow:visible"><filter id="far"><feOffset dx="100"/></filter><path filter="url(#far)" fill="red" d="M0 0h90v60h-90z"/></svg>`,
+  selectReversed: `${baseSelect}<label style="padding-left:200px">API key <select class="r" style="flex-direction:row-reverse;max-width:120px"><option>${pictureSecret}</select></label>`,
   imageCropped: `<img src="${large}" alt="" style="width:60px;height:30px;object-fit:cover;overflow:visible">`,
   imageMoved: `<img src="${large}" alt="" style="width:60px;height:30px;object-position:300px 0;overflow:visible">`,
   imagePart: `<img src="${large}" alt="" style="width:60px;height:30px;object-view-box:inset(10px 120px);overflow:visible">`,
   imageCroppedSmall: `<img src="${large}" alt="" style="width:20px;height:20px;object-fit:none;overflow:visible">`,
   canvasCropped: `<canvas id="drawn" width="300" height="60" style="width:60px;height:30px;object-fit:none;overflow:visible"></canvas><script>{ const within = document.querySelector("#drawn").getContext("2d"); within.fillStyle = "red"; within.fillRect(0, 0, 300, 60) }</script>`,
-  drawingOutside: `<svg width="60" height="60" style="overflow:visible"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
-  iconOutside: `<svg width="20" height="20" style="overflow:visible"><path fill="red" d="M0 0h300v60h-300z"/></svg>`,
   borderOutside: `<div style="width:100px;height:30px;margin:60px;border:10px solid;border-image:url('${large}') 10 / 10px / 40px"></div>`,
   longNames: `<div id="names"></div><script>for (let index = 0; index < 40; index += 1) { const button = document.createElement("button"); button.textContent = index + " word".repeat(6000); document.querySelector("#names").append(button) }</script>`,
   detailsFilter: `<style>details::details-content { filter: drop-shadow(0 60px 0 red) }</style><details open><summary>words</summary>${secret}</details>`,
@@ -307,9 +337,9 @@ const lists = {
   listOfGroup: listed(`<optgroup label="${pictureSecret}"><option>one</optgroup>`),
 };
 
-export const pictureBodies = { text, field, picture, kept, ordinary, refused, lists };
+export const pictureBodies = { text, field: { ...field, ...labelled }, picture, kept: { ...kept, ...drawings }, ordinary, refused, lists };
 
-const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...picture, ...kept, ...ordinary, ...refused, ...lists, deep, emphasisInLine, large: nested(20, 2000) + lines(5000), moving, scrolled, settings, underlined };
+const bodies: Readonly<Record<string, string>> = { ...text, ...field, ...labelled, ...picture, ...kept, ...drawings, ...ordinary, ...refused, ...lists, deep, emphasisInLine, large: nested(20, 2000) + lines(5000), moving, scrolled, settings, underlined };
 
 export const picturePage = (name: string, secondOrigin: string) => {
   const body = Object.hasOwn(bodies, name) ? bodies[name] : undefined;

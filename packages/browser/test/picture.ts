@@ -256,16 +256,7 @@ const refusals = {
   columnsScrolled: "place",
   columnsBefore: "place",
   nameNotDrawn: "name",
-  labelByContent: "name",
-  labelByContentAbove: "name",
-  labelByContentBelow: "name",
-  labelAroundText: "name",
-  labelOnButton: "name",
-  labelOnSelect: "name",
-  labelAroundGroup: "name",
-  labelOverPlaceholder: "name",
   imageClippedFar: "place",
-  drawingClippedFar: "place",
   selectClippedFar: "place",
   selectToStart: "place",
   listToStart: "place",
@@ -276,13 +267,16 @@ const refusals = {
   openList: "place",
   tightSelect: "place",
   tightNamedSelect: "place",
+  imageBroken: "place",
+  imageBrokenOnOpenPage: "place",
+  imageStretched: "place",
+  drawingFiltered: "filter",
+  selectReversed: "place",
   imageCropped: "place",
   imageMoved: "place",
   imagePart: "place",
   imageCroppedSmall: "place",
   canvasCropped: "place",
-  drawingOutside: "place",
-  iconOutside: "place",
   borderOutside: "place",
   longNames: "size",
   detailsFilter: "filter",
@@ -355,7 +349,7 @@ for (const screen of screens)
       expect(await seenAs("emphasisInLine")).toEqual({ verdict: "masked", hides: true });
     });
 
-    test.each(Object.keys({ ...pictureBodies.field, ...pictureBodies.picture }))("masks the field or picture %s", async (name) => {
+    test.each(Object.keys({ ...pictureBodies.field, ...pictureBodies.picture }))("masks the field, label or picture %s", async (name) => {
       expect(await seenAs(name)).toMatchObject({ verdict: "masked" });
     });
 

@@ -3,9 +3,10 @@ import { originOf } from "./binding.ts";
 import { documentsOf, type Drawn, type Laid } from "./drawn.ts";
 import { type Field, fieldsIn, isSecretField } from "./fields.ts";
 import { changedIn, type Compared, makeMatching, type Matching, mostCompared } from "./matching.ts";
+import { piecesHolding } from "./hidden.ts";
 import { joinedTexts, textsUnread } from "./joined.ts";
 import { type Lettered, overhang } from "./letters.ts";
-import { namedIn } from "./named.ts";
+import { type Named, namedIn } from "./named.ts";
 import { failed, NoPicture } from "./no-picture.ts";
 import type { Page } from "./page.ts";
 import { makePause, type Pause } from "./pause.ts";
@@ -196,7 +197,7 @@ const placesIn = ({ drawn, svgs }: Shown, { page, view }: Around) => {
       const [first, ...others] = places;
       if (first === undefined) return Effect.fail(displaced);
       const place = spanning(first, others);
-      if (svgs[node] !== undefined && svgs[node] !== node) return Effect.succeed([place]);
+      if (svgs[node] !== undefined && svgs[node] !== node) return Effect.succeed([box, place]);
       return isInside(box, [place], slack) && (drawn.name(node).startsWith("::") || isInside(place, [box], slack)) ? Effect.succeed([box, place]) : Effect.fail(displaced);
     },
     ofText: (lines: ReadonlyArray<Box>, places: ReadonlyArray<Box>, isDrawing: boolean) => {
@@ -217,20 +218,26 @@ interface Wanted {
 
 const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, matching, pause }: Around, drawnInPlace: (node: number) => Effect.Effect<void, NoPicture>) =>
   Effect.gen(function* () {
-    const { drawn, svgs } = shown;
+    const { drawn, effects, svgs } = shown;
     const address = documents[0]?.address ?? "";
     const wanted: Array<Wanted> = [];
     const worded = new Set(pieces.flatMap(({ laid, shown: text }) => (text.trim() === "" ? [] : [svgs[laid.node]])));
     const fields = new Map(pieces.map(({ laid, field }) => [laid.node, field]));
     const markers = new Map(drawn.laid.flatMap((laid) => (drawn.name(laid.node) === "::marker" ? [[drawn.parent(laid.node), laid] as const] : [])));
     const openDrawings = new Map(drawn.laid.flatMap((laid) => (svgs[laid.node] === laid.node && !worded.has(laid.node) && isOpen(laid) ? [[laid.node, laid.box] as const] : [])));
+    const isDefined = downwards(drawn, false, (above, node) => above || drawn.name(node) === "symbol" || defining.has(drawn.name(node)));
     for (const laid of drawn.laid) {
       yield* pause;
       if (laid.text !== undefined) continue;
       const { node, box } = laid;
       const name = drawn.name(node);
-      const drawing = openDrawings.get(svgs[node] ?? -1);
-      if (isDrawnOutside(laid, isPicture(name, drawn.attribute(node, "type"))) || (drawing !== undefined && !isInside(box, [drawing], rounding))) return yield* displaced;
+      if (isDrawnOutside(laid, isPicture(name, drawn.attribute(node, "type")))) return yield* displaced;
+      const svg = svgs[node] ?? -1;
+      const drawing = openDrawings.get(svg);
+      if (drawing !== undefined && isDefined[node] !== true && !isInside(box, [drawing], rounding)) {
+        if (effects[node]?.has("filter") === true && effects[svg]?.has("filter") !== true) return yield* new NoPicture({ reason: "filter" });
+        wanted.push({ node, box, reason: "picture" });
+      }
       if (frames.has(name)) {
         const inner = documents[drawn.inner(node) ?? documents.length]?.address;
         if (inner === undefined || !isSameOrigin(inner, address)) wanted.push({ node, box, reason: "frame" });
@@ -250,7 +257,7 @@ const elementsIn = (shown: Shown, pieces: ReadonlyArray<Piece>, { documents, mat
     return wanted;
   });
 
-const readShown = (shown: Shown, index: number, around: Around) =>
+const readShown = (shown: Shown, index: number, around: Around, outer?: Named["hidden"]) =>
   Effect.gen(function* () {
     const { view, documents, matching, pause, page } = around;
     const { drawn, frame, effects, svgs } = shown;
@@ -281,7 +288,10 @@ const readShown = (shown: Shown, index: number, around: Around) =>
     if (yield* holdsCopied(shown, isCopied, matching)) return yield* new NoPicture({ reason: "use" });
     const { names, isBehind } = frame === undefined ? yield* page.names : { names: [], isBehind: true };
     const found = yield* matchedIn(drawn, pieces, isRead, { isFrame: frame !== undefined, isWhole: isBehind }, around);
-    if (frame === undefined) for (const index of yield* namedIn({ drawn, pieces, svgs, names }, page, matching, placesIn(shown, around).slack, pause)) found.add(index);
+    const named = yield* namedIn({ drawn, pieces, svgs, names }, page, matching, placesIn(shown, around).slack, pause);
+    for (const index of named.found) found.add(index);
+    const hidden = outer ?? named.hidden;
+    for (const index of yield* piecesHolding(drawn, pieces, hidden, frame !== undefined, pause)) if (pieces.slice(index, index + 1).some(isRead)) found.add(index);
     const matched = [...found].toSorted((one, other) => one - other).flatMap((at) => pieces[at] ?? []).filter(({ field, shown: text }) => field !== undefined || text.trim() !== "");
     for (const { laid } of matched) {
       yield* drawnInPlace(laid.node);
@@ -294,7 +304,7 @@ const readShown = (shown: Shown, index: number, around: Around) =>
         yield* cover(laid.node, [], "frame");
       }
       for (const { node, box, reason } of yield* elementsIn(shown, pieces, around, drawnInPlace)) yield* cover(node, [box], reason);
-      return { areas, matches };
+      return { areas, matches, hidden };
     }
 
     const covered = yield* elementsIn(shown, pieces, around, drawnInPlace);
@@ -322,7 +332,7 @@ const readShown = (shown: Shown, index: number, around: Around) =>
     for (const [at, { node, box, reason }] of wanted.entries()) yield* cover(node, yield* ofElement(node, box, elementPlace(at)), reason);
     const holderPlace = yield* placesOf(holders.map(({ node }) => node));
     for (const [at, { node, box }] of holders.entries()) yield* ofElement(node, box, holderPlace(at));
-    return { areas, matches };
+    return { areas, matches, hidden };
   });
 
 const keyOf = ({ node, reason, x, y, width, height }: Area) => [node, reason, x, y, width, height].join(" ");
@@ -337,9 +347,12 @@ export const readingOf = ({ metrics, snapshot }: Answers, compared: Compared, pa
     yield* pause;
     if (documents.some(({ laid }) => laid.some(isGlass))) return yield* new NoPicture({ reason: "backdrop" });
     const matching = yield* makeMatching(compared, pause);
-    const shownDocuments = shownIn(documents);
+    const [first, ...frames] = shownIn(documents);
     yield* pause;
-    const read = yield* Effect.forEach(shownDocuments, (shown) => readShown(shown, documents.indexOf(shown.drawn), { view, documents, matching, pause, page }));
+    if (first === undefined) return yield* failed;
+    const around = { view, documents, matching, pause, page };
+    const whole = yield* readShown(first, 0, around);
+    const read = [whole, ...(yield* Effect.forEach(frames, (shown) => readShown(shown, documents.indexOf(shown.drawn), around, whole.hidden)))];
     return { view, scroll: documents[0]?.scroll ?? [0, 0], matches: new Set(read.flatMap(({ matches }) => matches)), areas: once(read.flatMap(({ areas }) => areas)) };
   }).pipe(Effect.catchDefect(() => Effect.fail(failed)));
 

@@ -36,5 +36,4 @@ export const isOpen = (laid: Laid) => {
   return overflow.includes("visible") || (overflow.includes("clip") && hasLength(laid.style("overflow-clip-margin")));
 };
 
-export const isDrawnOutside = (laid: Laid, isOfPicture: boolean) =>
-  (isPictured(laid.style("border-image-source")) && hasLength(laid.style("border-image-outset"))) || (isOfPicture && isOpen(laid) && (laid.style("object-fit") !== "fill" || laid.style("object-position").includes("px") || laid.style("object-view-box") !== "none"));
+export const isDrawnOutside = (laid: Laid, isOfPicture: boolean) => (isPictured(laid.style("border-image-source")) && hasLength(laid.style("border-image-outset"))) || (isOfPicture && isOpen(laid));

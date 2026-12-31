@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import type { Piece } from "./areas.ts";
 import type { Drawn } from "./drawn.ts";
-import { changedIn, type Matching, withoutSpaces } from "./matching.ts";
+import { compact, hiddenIn } from "./hidden.ts";
+import { changedIn, type Matching } from "./matching.ts";
 import { NoPicture } from "./no-picture.ts";
 import type { Page } from "./page.ts";
 import type { Pause } from "./pause.ts";
@@ -19,8 +20,6 @@ interface Read {
   readonly names: ReadonlyArray<string>;
 }
 
-const compact = (text: string) => withoutSpaces(text).toLowerCase();
-
 const placedIn = (name: string) => {
   const placed = new Uint8Array(name.length);
   return {
@@ -37,6 +36,11 @@ const placedIn = (name: string) => {
     isPlaced: (start: number, end: number) => placed.subarray(start, end).every((one) => one === 1),
   };
 };
+
+export interface Named {
+  readonly found: ReadonlySet<number>;
+  readonly hidden: ReadonlySet<string>;
+}
 
 const lowest = (lines: ReadonlyArray<Box>) => Math.max(...lines.map(({ y, height }) => y + height));
 
@@ -67,16 +71,16 @@ const byPlace = (same: ReadonlyArray<Numbered>, svgs: ReadonlyArray<number | und
   };
 };
 
-export const namedIn = ({ drawn, pieces, svgs, names }: Read, page: Page, { copyOf }: Matching, slack: number, pause: Pause): Effect.Effect<ReadonlySet<number>, NoPicture> =>
+export const namedIn = ({ drawn, pieces, svgs, names }: Read, page: Page, { copyOf }: Matching, slack: number, pause: Pause): Effect.Effect<Named, NoPicture> =>
   Effect.gen(function* () {
-    const found = new Set<number>();
+    const [found, hidden] = [new Set<number>(), new Set<string>()];
     const changed: Array<{ readonly index: number; readonly name: string; readonly copy: string }> = [];
     for (const [index, name] of names.entries()) {
       const copy = yield* copyOf(name);
       if (copy !== name) changed.push({ index, name: compact(name), copy: compact(copy) });
     }
-    if (changed.length === 0) return found;
-    const texts = yield* page.textsOf(changed.map(({ index, name, copy }) => ({ index, hidden: name.slice(...changedIn(name, copy)) })));
+    if (changed.length === 0) return { found, hidden };
+    const texts = yield* page.textsOf(changed.map(({ index }) => index));
     const numbered = pieces.map((piece, index) => ({ ...piece, index }));
     const byText = Map.groupBy(numbered.filter(({ field }) => field === undefined), ({ written }) => written);
     const placed = new Map<string, ReturnType<typeof byPlace>>();
@@ -93,7 +97,7 @@ export const namedIn = ({ drawn, pieces, svgs, names }: Read, page: Page, { copy
     );
     for (const [at, { name, copy }] of changed.entries()) {
       const { place, leaveOut, isPlaced } = placedIn(name);
-      const { texts: below, undrawn } = texts[at] ?? { texts: [], undrawn: [] };
+      const { texts: below, labels } = texts[at] ?? { texts: [], labels: [] };
       for (const { data, boxes } of below.toSorted((one, other) => other.data.length - one.data.length)) {
         yield* pause;
         const text = compact(data);
@@ -109,8 +113,11 @@ export const namedIn = ({ drawn, pieces, svgs, names }: Read, page: Page, { copy
       }
       for (const text of alternatives) place(text);
       for (const [text, same] of others) if (place(text)) for (const { index } of same) found.add(index);
-      for (const label of undrawn) leaveOut(compact(label));
-      if (!isPlaced(...changedIn(name, copy))) return yield* new NoPicture({ reason: "name" });
+      const [start, end] = changedIn(name, copy);
+      if (isPlaced(start, end)) continue;
+      for (const part of hiddenIn(name, copy)) hidden.add(part);
+      for (const label of labels) leaveOut(compact(label));
+      if (!isPlaced(start, end)) return yield* new NoPicture({ reason: "name" });
     }
-    return found;
+    return { found, hidden };
   });
