@@ -69,7 +69,7 @@ const shownIn = (drawn: Drawn): Shown => {
   };
 };
 
-const frames = new Set(["fencedframe", "frame", "iframe"]);
+const frames = new Set(["embed", "fencedframe", "frame", "iframe", "object"]);
 
 const holdsDocument = (drawn: Drawn, node: number) => frames.has(drawn.name(node)) || drawn.inner(node) !== undefined;
 

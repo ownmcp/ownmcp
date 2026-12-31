@@ -80,13 +80,17 @@ function drawnInPage(this: InPage, texts: ReadonlyArray<string>): typeof Drawn.T
     while (above !== null && !isSeen(above) && getComputedStyle(above).display === "contents") above = this.bare(above).parentElement;
     return above === null || isSeen(above);
   };
+  const around = (node: PageNode) => {
+    const own = node.nodeType === 1 ? this.bare(node) : node;
+    return own.assignedSlot ?? own.parentElement ?? own.getRootNode().host;
+  };
   const [outlineOf, outlined] = [this.outlines(), new Map<PageNode, boolean>()];
-  const isOutlined = (element: PageNode | null | undefined): boolean => {
-    if (element == null) return false;
+  const isOutlined = (node: PageNode): boolean => {
+    const element = around(node);
+    if (element === undefined) return false;
     const before = outlined.get(element);
     if (before !== undefined) return before;
-    const own = this.bare(element);
-    const is = outlineOf(element) !== "none" || isOutlined(own.assignedSlot ?? own.parentElement ?? own.getRootNode().host);
+    const is = outlineOf(element, true) !== "none" || isOutlined(element);
     outlined.set(element, is);
     return is;
   };
@@ -95,7 +99,7 @@ function drawnInPage(this: InPage, texts: ReadonlyArray<string>): typeof Drawn.T
   const open = document.documentElement === null || asked.size === 0 ? [] : [document.documentElement];
   for (let node = open.pop(); node !== undefined; node = open.pop()) {
     const { nodeType, data = "" } = node;
-    if (nodeType === 3 && asked.has(data) && !drawn.has(data) && isLaid(node) && (this.boxesOf(node).some(isNear) || isOutlined(node.parentElement))) drawn.add(data);
+    if (nodeType === 3 && asked.has(data) && !drawn.has(data) && isLaid(node) && (this.boxesOf(node).some(isNear) || isOutlined(node))) drawn.add(data);
     if (nodeType !== 1 && nodeType !== 11) continue;
     const { childNodes, shadowRoot } = nodeType === 1 ? this.bare(node) : node;
     open.push(...childNodes, ...(shadowRoot == null ? [] : [shadowRoot]));

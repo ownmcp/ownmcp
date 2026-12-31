@@ -19,30 +19,33 @@ declare const CSS: { readonly escape: (name: string) => string; readonly support
 
 declare const getComputedStyle: (element: PageElement, pseudo?: string) => Styled;
 
-export type Outlines = () => (element: object) => "none" | "shadow" | "stroke";
+export type Outlines = () => (element: object, holdsText: boolean) => "filter" | "none" | "reflection" | "shadow" | "stroke";
 
-export function outlinesInPage(): ReturnType<Outlines> {
+export function outlinesInPage(this: { readonly bare: Bare }): ReturnType<Outlines> {
   const highlights = Array.from(CSS.highlights.keys(), (name) => `::highlight(${CSS.escape(name)})`);
   const marked = ["::spelling-error", "::grammar-error", "::search-text"].filter((pseudo) => CSS.supports(`selector(${pseudo})`));
   const pseudos = ["::first-line", "::selection", "::target-text", ...marked, ...highlights];
-  return (element) => {
-    for (const pseudo of pseudos) {
-      const { textShadow, webkitTextStrokeWidth } = getComputedStyle(element as PageElement, pseudo);
+  const hasContent = CSS.supports("selector(::details-content)");
+  return (given, holdsText) => {
+    const element = given as PageElement;
+    for (const pseudo of holdsText ? pseudos : []) {
+      const { textShadow, webkitTextStrokeWidth } = getComputedStyle(element, pseudo);
       if (textShadow !== "none") return "shadow";
       if (webkitTextStrokeWidth !== "0px") return "stroke";
     }
-    return "none";
+    if (!hasContent || !this.bare(element).matches("details")) return "none";
+    const { filter, webkitBoxReflect } = getComputedStyle(element, "::details-content");
+    return filter !== "none" ? "filter" : webkitBoxReflect !== "none" ? "reflection" : "none";
   };
 }
 
 function pseudoInPage(this: { readonly bare: Bare; readonly outlines: Outlines }, count: number, ...elements: ReadonlyArray<PageElement>) {
   const outlineOf = this.outlines();
-  const hasContent = CSS.supports("selector(::details-content)");
   const known = new Set<PageElement>();
   for (const [index, first] of elements.entries())
     for (let element: PageElement | undefined = first; element !== undefined && !known.has(element); ) {
       known.add(element);
-      const outline = index < count ? outlineOf(element) : "none";
+      const outline = outlineOf(element, index < count);
       if (outline !== "none") return outline;
       const own: PageElement = this.bare(element);
       if (own.matches("select, textarea")) {
@@ -52,9 +55,6 @@ function pseudoInPage(this: { readonly bare: Bare; readonly outlines: Outlines }
         if (own.matches(":open") && appearance === "base-select") return "place";
         if (isOpen && (!isClosed || own.scrollWidth > own.clientWidth || own.scrollHeight > own.clientHeight)) return "place";
       }
-      const { filter, webkitBoxReflect } = hasContent && own.matches("details") ? getComputedStyle(element, "::details-content") : { filter: "none", webkitBoxReflect: "none" };
-      if (filter !== "none") return "filter";
-      if (webkitBoxReflect !== "none") return "reflection";
       element = own.assignedSlot ?? own.parentElement ?? own.getRootNode().host;
     }
   return "none";
