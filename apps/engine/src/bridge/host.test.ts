@@ -27,13 +27,13 @@ const overChat = <A>(use: (host: Host, chat: Effect.Success<ReturnType<typeof ch
     Effect.scoped(
       Effect.gen(function* () {
         const chat = yield* chatPort([account], network);
-        return yield* use(hostOf(yield* bridgeLease(chatBridge, chat.port, account).acquire("bridge:chat")), chat);
+        return yield* use(hostOf(yield* bridgeLease(chatBridge, chat.port, account).acquire("bridge:chat", { unpaused: Effect.void })), chat);
       }),
     ).pipe(Effect.orDie),
   );
 
 const over = <A>(connection: Partial<Connection>, use: (host: Host) => Effect.Effect<A>, capabilities = chatBridge.capabilities) =>
-  Effect.runPromise(Effect.scoped(Effect.flatMap(bridgeLease({ capabilities }, portOver(new Map([[account, { events: Stream.empty, ...connection }]])).port, account).acquire("bridge:chat"), (executor) => use(hostOf(executor)))).pipe(Effect.orDie));
+  Effect.runPromise(Effect.scoped(Effect.flatMap(bridgeLease({ capabilities }, portOver(new Map([[account, { events: Stream.empty, ...connection }]])).port, account).acquire("bridge:chat", { unpaused: Effect.void }), (executor) => use(hostOf(executor)))).pipe(Effect.orDie));
 
 const message = (id: string) => ({ chat: "room", id, at: "2026-12-01T10:00:00.000Z", from: "ada", text: `Hello ${id}` });
 
@@ -44,7 +44,7 @@ const post = { thread: "room", content: { text: "Hello" } };
 describe("the port of the connections", () => {
   test("gives no connection until a worker fills it", async () => {
     const port = Context.get(Context.empty(), BridgeConnections);
-    const seen = await Effect.runPromise(Effect.scoped(Effect.result(bridgeLease(chatBridge, port, account).acquire("bridge:chat"))));
+    const seen = await Effect.runPromise(Effect.scoped(Effect.result(bridgeLease(chatBridge, port, account).acquire("bridge:chat", { unpaused: Effect.void }))));
     expect(Result.isFailure(seen) && seen.failure).toMatchObject({ _tag: "SessionUnavailable", account });
     expect(port.busy(account)).toBeUndefined();
     expect(await Effect.runPromise(port.health(account))).toBeUndefined();
@@ -52,7 +52,7 @@ describe("the port of the connections", () => {
 
   test("gets each connection back at the end of the call", async () => {
     const { port, given, open } = portOver(new Map([[account, { events: Stream.empty }]]));
-    const during = await Effect.runPromise(Effect.scoped(Effect.map(bridgeLease(chatBridge, port, account).acquire("bridge:chat"), open)));
+    const during = await Effect.runPromise(Effect.scoped(Effect.map(bridgeLease(chatBridge, port, account).acquire("bridge:chat", { unpaused: Effect.void }), open)));
     expect({ during, after: open(), given: given() }).toEqual({ during: 1, after: 0, given: 1 });
   });
 
@@ -61,7 +61,7 @@ describe("the port of the connections", () => {
     const request = { account, operation: "history", method: "GET", url: "https://chat.invented.example" };
     const ends = await Effect.runPromise(
       Effect.scoped(
-        Effect.flatMap(bridgeLease(chatBridge, port, account).acquire("bridge:chat"), ({ prepare, read, write }) =>
+        Effect.flatMap(bridgeLease(chatBridge, port, account).acquire("bridge:chat", { unpaused: Effect.void }), ({ prepare, read, write }) =>
           Effect.all([Effect.flip(prepare(request)), Effect.flip(read(request)), Effect.flip(write(request).pipe(Effect.provideService(Admitted, { claim, account })))]),
         ),
       ).pipe(Effect.orDie),
@@ -132,7 +132,7 @@ describe("what a bridge writes", () => {
     }
     const connection = new Kept();
     const { port } = portOver(new Map([[account, connection]]));
-    const answer = await Effect.runPromise(Effect.scoped(Effect.flatMap(bridgeLease(chatBridge, port, account).acquire("bridge:chat"), (executor) => writing(hostOf(executor), "post", post))).pipe(Effect.orDie));
+    const answer = await Effect.runPromise(Effect.scoped(Effect.flatMap(bridgeLease(chatBridge, port, account).acquire("bridge:chat", { unpaused: Effect.void }), (executor) => writing(hostOf(executor), "post", post))).pipe(Effect.orDie));
     expect({ answer: Result.getOrThrow(answer), sent: connection.sent }).toEqual({ answer: { request: claim }, sent: 1 });
   });
 

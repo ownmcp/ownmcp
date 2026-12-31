@@ -68,7 +68,7 @@ describe("the stop of an engine with several accounts", () => {
           const ended = Effect.timeoutOption(Effect.forEach(others, ({ stopped }) => stopped, { discard: true, concurrency: "unbounded" }), within);
           return Effect.as(Effect.addFinalizer(() => Effect.flatMap(ended, (seen) => Deferred.succeed(beside, Option.isSome(seen)))), chrome);
         });
-        for (const { account } of three) yield* engine.lease.leaseOf(account).acquire(site.origin);
+        for (const { account } of three) yield* engine.lease.leaseOf(account).acquire(site.origin, { unpaused: Effect.void });
         yield* Effect.asVoid(suspended(engine.chromes.find(({ account }) => account === "open-3")?.chrome.pid ?? 0));
         const stopping = yield* Effect.forkScoped(engine.stop);
         yield* Effect.timeoutOption(Effect.forEach(others, ({ stopped }) => stopped, { discard: true }), within);
@@ -85,7 +85,7 @@ describe("the stop of an engine with several accounts", () => {
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const engine = yield* engineOn(root, three, (account, chrome) => Effect.as(account === "open-1" ? Effect.addFinalizer(() => Effect.die(new Error("The stop of open-1 fails."))) : Effect.void, chrome));
-        for (const { account } of three) yield* engine.lease.leaseOf(account).acquire(site.origin);
+        for (const { account } of three) yield* engine.lease.leaseOf(account).acquire(site.origin, { unpaused: Effect.void });
         const stopped = yield* engine.stop;
         return { failed: Exit.isFailure(stopped), resolved: yield* stepsOf(engine.chromes), left: yield* processesOf(root, three) };
       }),
@@ -112,7 +112,7 @@ describe("the stop of an engine that forgets an account", () => {
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const engine = yield* engineOn(root, [open]);
-        const executor = yield* engine.lease.leaseOf(open.account).acquire(site.origin);
+        const executor = yield* engine.lease.leaseOf(open.account).acquire(site.origin, { unpaused: Effect.void });
         const held = yield* site.hold("status", "before");
         yield* Effect.forkScoped(Effect.exit(executor.read(stations({ account: open.account }))));
         yield* held.reached;
@@ -136,7 +136,7 @@ describe("the stop of an engine that forgets an account", () => {
         const site = yield* FixtureSite;
         const ending = yield* Deferred.make<void>();
         const engine = yield* engineOn(root, [open], (_, chrome) => Effect.as(Effect.addFinalizer(() => Deferred.succeed(ending, undefined)), chrome));
-        yield* engine.lease.leaseOf(open.account).acquire(site.origin);
+        yield* engine.lease.leaseOf(open.account).acquire(site.origin, { unpaused: Effect.void });
         yield* Effect.asVoid(suspended(engine.chromes[0]?.chrome.pid ?? 0));
         yield* Effect.forkScoped(Effect.exit(engine.lease.forget(open.account)));
         yield* Deferred.await(ending);

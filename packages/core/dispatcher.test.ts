@@ -11,7 +11,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type ActionReceipt, type AuthorAction, type AuthorChain, type CaptureDisposition, type Dispatcher, type Limits, makeDispatcher, openSchedule, type ReadBinding, type Session, type Settlement, settingsOf, type WhileOpen, type WriteBinding } from "./dispatcher.ts";
-import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, ConnectionReplaced, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, ReplyLost, RequestTooLarge, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, ConnectionReplaced, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseCheck, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, RecipeWithdrawn, ReplyLost, RequestTooLarge, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, principalOf, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -1780,6 +1780,58 @@ const markedAt = () => {
 const atCheckpoint = { error: { class: "AccountCheckpoint", code: "account_checkpoint", nextAction: { kind: "ask_the_user" } } };
 
 const accountPaused = { error: { class: "AccountPaused", code: "account_paused", nextAction: { kind: "ask_the_user" } } };
+
+describe("the check that a lease gets", () => {
+  const cooldown = { until: start + 120_000, untilOrigin: "provider" } as const;
+  const changes = {
+    pause: () => {
+      const { bound, pause } = pausedAt(() => false);
+      return { bound, change: pause };
+    },
+    mark: () => {
+      const { mark, bound } = markedAt();
+      return { bound, change: mark };
+    },
+    withdrawal: () => {
+      let withdrawn = false;
+      const unmarked = Effect.suspend(() => (withdrawn ? Effect.fail(new RecipeWithdrawn({ account: session.account })) : Effect.void));
+      return { bound: { ...session, unmarked }, change: Effect.sync(() => void (withdrawn = true)) };
+    },
+    cooldown: (journal: Journal) => ({ bound: session, change: Effect.orDie(journal.coolDown(session.account, fixture, cooldown)) }),
+  };
+
+  test.each([
+    ["pause", "AccountPaused", "AccountPaused"],
+    ["mark", "AccountMarked", "AccountCheckpoint"],
+    ["withdrawal", "RecipeWithdrawn", "RecipeRemoved"],
+    ["cooldown", "CoolingDown", "Cooldown"],
+  ] as const)("fails after a %s that comes while the lease is taken, and the write stays unsent and repeatable", async (kind, failure, error) => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const { bound, change } = changes[kind](journal);
+        const checked: Array<string> = [];
+        const noting = ({ unpaused }: LeaseCheck) => Effect.tapError(Effect.tap(unpaused, () => Effect.sync(() => void checked.push("open"))), ({ _tag }) => Effect.sync(() => void checked.push(_tag)));
+        const lease: ExecutorLease["Service"] = { acquire: (_, check) => Effect.as(Effect.andThen(noting(check), Effect.andThen(change, noting(check))), origin.executor) };
+        const answer = yield* callOf(yield* dispatcherOf(journal, origin.executor, {}, bound, limitsOf(), always, lease))("message_send", { text: "hello" });
+        return { checked, answer, sent: origin.sent().length, claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ checked: ["open", failure], answer: { error: expect.objectContaining({ class: error }) }, sent: 0, claims: [["released", "not_sent"]] });
+  });
+
+  test("a lease that may not reach the origin leaves the write unsent and repeatable", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const lease: ExecutorLease["Service"] = { acquire: () => Effect.fail(new OriginDenied({ operation: "message.send" })) };
+        const answer = yield* callOf(yield* dispatcherOf(journal, origin.executor, {}, session, limitsOf(), always, lease))("message_send", { text: "hello" });
+        return { answer, sent: origin.sent().length, claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ answer: { error: expect.objectContaining({ class: "OriginDenied" }) }, sent: 0, claims: [["released", "not_sent"]] });
+  });
+});
 
 describe("a pause of the account during a dispatch", () => {
   test("D13: a paused account answers no read, neither from a stored answer nor from the site, and leaves no claim", async () => {

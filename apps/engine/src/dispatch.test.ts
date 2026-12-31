@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant, Level } from "@ownmcp.dev/contracts/grant";
-import { type Executor, type SessionRequest, SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { type Executor, type LeaseCheck, type LeaseFailure, type SessionRequest, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
 import { Unicode } from "@ownmcp.dev/mirror/unicode";
 import { Context, Deferred, Effect, Fiber, Layer, Option, Result, Scheduler, Schema, type Scope, SubscriptionRef } from "effect";
@@ -61,7 +61,7 @@ type Reading = (current: Effect.Effect<ReadonlyArray<Enrolled>>) => Effect.Effec
 
 type Stage = { readonly journal?: Layer.Layer<never> | Layer.Layer<DispatchJournal>; readonly reading?: Reading; readonly known?: AccountRegistry["known"]; readonly recipes?: ReadonlyMap<string, CompiledRecipe> };
 
-const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string) => Effect.Effect<Executor, SessionUnavailable>, { journal = Layer.empty, reading = (current) => current, known = unreadRegistry.known, recipes }: Stage = {}) =>
+const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string, check: LeaseCheck) => Effect.Effect<Executor, LeaseFailure>, { journal = Layer.empty, reading = (current) => current, known = unreadRegistry.known, recipes }: Stage = {}) =>
   Effect.gen(function* () {
     const source = sourceWith(accounts);
     const root = installation();
@@ -588,6 +588,22 @@ describe("a kept session of an account", () => {
     ["the withdrawal of its recipe with a repaired one that has the same tools", "repaired", "RecipeRemoved"],
     ["the withdrawal of its recipe and the loss of its right", "no right", "GrantDenied"],
   ] as const;
+
+  test("a lease checks its own call: open for its account, and failed once the recipe of the call is withdrawn", async () => {
+    const site = fixtureSite();
+    const checked: Array<string> = [];
+    const observed = await run(
+      Effect.gen(function* () {
+        let withdraw = Effect.void;
+        const noting = ({ unpaused }: LeaseCheck) => Effect.tapError(Effect.tap(unpaused, () => Effect.sync(() => void checked.push("open"))), ({ _tag }) => Effect.sync(() => void checked.push(_tag)));
+        const { call, grant, recipes } = yield* composed([signedInAs("a", 1)], (_, check) => Effect.as(Effect.andThen(noting(check), Effect.andThen(Effect.suspend(() => withdraw), noting(check))), site.executor), { recipes: new Map([[integration, fixtureRecipe]]) });
+        yield* grant(everyAccount);
+        withdraw = Effect.sync(() => void recipes.withdraw([fixtureRecipe]));
+        return { answer: yield* call(profile, "send_message", { account: "a", ...message("hi", { intentId: "i-1" }) }), sent: site.requests().length };
+      }),
+    );
+    expect({ ...observed, checked }).toEqual({ answer: expect.objectContaining({ _tag: "RecipeRemoved" }), sent: 0, checked: ["open", "RecipeWithdrawn"] });
+  });
 
   test("a write that waits for its admission while its recipe is replaced by one that renames its limit class is sent once with a normal answer", async () => {
     const site = fixtureSite();
