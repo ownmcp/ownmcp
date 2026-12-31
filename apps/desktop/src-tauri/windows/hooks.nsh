@@ -32,7 +32,7 @@ Var SetupLock
     ${OrIf} $PassiveMode = 1
       !insertmacro WriteErrorToConsole "Another OwnMCP setup is running. Nothing was changed."
     ${Else}
-      MessageBox MB_ICONINFORMATION "Another OwnMCP setup is running. Finish it first."
+      MessageBox MB_ICONINFORMATION "OwnMCP is being installed or removed right now. Wait a minute, then start this setup again."
     ${EndIf}
     SetErrorLevel ${ANOTHER_SETUP_RUNS}
     Quit
@@ -133,38 +133,44 @@ Var SetupLock
 !macroend
 
 !macro WHOLE_NEW file
-  !tempfile SIZE_FILE
-  !system 'for %I in ("${SOURCE_OF_${file}}") do @(echo !define SIZE %~zI)>"${SIZE_FILE}"' = 0
-  !include "${SIZE_FILE}"
-  !delfile "${SIZE_FILE}"
-  !undef SIZE_FILE
-  StrCpy $R7 "missing"
-  ClearErrors
-  FileOpen $R8 "$INSTDIR\ownmcp-new\${file}" r
-  ${IfNot} ${Errors}
-    FileSeek $R8 0 END $R7
-    FileClose $R8
-  ${EndIf}
-  ${If} $R7 != ${SIZE}
-    Abort "A new file is not complete. Start the setup again: $INSTDIR\ownmcp-new\${file}"
-  ${EndIf}
-  !undef SIZE
+  !ifdef "SOURCE_OF_${file}"
+    !tempfile SIZE_FILE
+    !system 'for %I in ("${SOURCE_OF_${file}}") do @(echo !define SIZE %~zI)>"${SIZE_FILE}"' = 0
+    !include "${SIZE_FILE}"
+    !delfile "${SIZE_FILE}"
+    !undef SIZE_FILE
+    StrCpy $R7 "missing"
+    ClearErrors
+    FileOpen $R8 "$INSTDIR\ownmcp-new\${file}" r
+    ${IfNot} ${Errors}
+      FileSeek $R8 0 END $R7
+      FileClose $R8
+    ${EndIf}
+    ${If} $R7 != ${SIZE}
+      Abort "A new file is not complete. Start the setup again: $INSTDIR\ownmcp-new\${file}"
+    ${EndIf}
+    !undef SIZE
+  !endif
 !macroend
 
 !macro SET_ASIDE file
-  ${If} ${FileExists} "$INSTDIR\${file}"
-    !insertmacro TRY_MOVE "$INSTDIR\${file}" "$INSTDIR\${file}.$AsideNumber.old"
-    ${If} $R9 != "moved"
-      Abort "A program still uses OwnMCP. Close it, then try again: $INSTDIR\${file}"
+  !ifdef "SOURCE_OF_${file}"
+    ${If} ${FileExists} "$INSTDIR\${file}"
+      !insertmacro TRY_MOVE "$INSTDIR\${file}" "$INSTDIR\${file}.$AsideNumber.old"
+      ${If} $R9 != "moved"
+        Abort "A program still uses OwnMCP. Close it, then try again: $INSTDIR\${file}"
+      ${EndIf}
     ${EndIf}
-  ${EndIf}
+  !endif
 !macroend
 
 !macro TAKE_NEW file
-  !insertmacro TRY_MOVE "$INSTDIR\ownmcp-new\${file}" "$INSTDIR\${file}"
-  ${If} $R9 != "moved"
-    Abort "OwnMCP could not move a new file into its place: $INSTDIR\${file}"
-  ${EndIf}
+  !ifdef "SOURCE_OF_${file}"
+    !insertmacro TRY_MOVE "$INSTDIR\ownmcp-new\${file}" "$INSTDIR\${file}"
+    ${If} $R9 != "moved"
+      Abort "OwnMCP could not move a new file into its place: $INSTDIR\${file}"
+    ${EndIf}
+  !endif
 !macroend
 
 !macro TAKE_OUT file
