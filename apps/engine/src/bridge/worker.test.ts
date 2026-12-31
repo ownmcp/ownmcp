@@ -45,7 +45,7 @@ export default ({ binding, wasm, found }) => ({
     const { wasm, folder, variables, ...rest } = Schema.decodeUnknownSync(Told)(told());
     const needed = new Set(["systemdrive", "systemroot", "windir", "__cf_user_text_encoding"]);
     expect({ ...rest, wasm: new Map(wasm).get("large.wasm"), variables: variables.filter((name) => !needed.has(name.toLowerCase())) }).toEqual({
-      binding: { account: "a", route: "r", generation: 1 },
+      binding: { account: "a", route: "linked", generation: 1 },
       found: [],
       args: ["bridge-worker"],
       wasm: hash(module),
