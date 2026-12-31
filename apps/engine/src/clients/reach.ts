@@ -14,7 +14,7 @@ export type Reach = {
   readonly ready: Effect.Effect<void>;
   readonly answers: (path: string) => Effect.Effect<boolean>;
   readonly whenAnswers: (path: string) => Effect.Effect<void>;
-  readonly askAgain: (path: string) => Effect.Effect<void>;
+  readonly askAgain: Effect.Effect<void>;
 };
 
 type Running = { helper: Helper | undefined; readonly ready: Promise<void>; isReady: boolean; isProving: boolean; repeats: number };
@@ -128,8 +128,10 @@ export const makeReach = (start: StartHelper, { wait = 3000, freshFor = 100, idl
       if (asked.isAnswered || asked.by !== by) return;
       asked.timer = later(wait, () => {
         asked.isSilent = true;
-        asked.timer = later(asked.pause, () => ask(path, asked));
-        asked.pause = Math.min(asked.pause * 2, longestPause);
+        asked.timer = later(asked.pause, () => {
+          asked.pause = Math.min(asked.pause * 2, longestPause);
+          ask(path, asked);
+        });
         prove(by);
       });
     });
@@ -153,11 +155,12 @@ export const makeReach = (start: StartHelper, { wait = 3000, freshFor = 100, idl
       return asked.isAnswered;
     });
 
-  const askedAgain = (path: string) => {
-    const asked = known.get(path);
-    if (asked === undefined || asked.isAnswered || performance.now() - asked.at < between) return;
-    ask(path, asked);
-    asked.from = running().ready.then(() => performance.now());
+  const askAgain = () => {
+    for (const [path, asked] of [...known]) {
+      if (asked.isAnswered || performance.now() - asked.at < between) continue;
+      ask(path, asked);
+      asked.from = running().ready.then(() => performance.now());
+    }
   };
 
   return {
@@ -168,7 +171,7 @@ export const makeReach = (start: StartHelper, { wait = 3000, freshFor = 100, idl
     }),
     answers: (file) => Effect.flatMap(answersWithin(path.dirname(file)), (answered) => (answered ? answersWithin(file) : Effect.succeed(false))),
     whenAnswers: (file) => Effect.andThen(Effect.promise(() => askedFor(path.dirname(file)).answer), Effect.promise(() => askedFor(file).answer)),
-    askAgain: (file) => Effect.sync(() => [path.dirname(file), file].forEach(askedAgain)),
+    askAgain: Effect.sync(askAgain),
   };
 };
 

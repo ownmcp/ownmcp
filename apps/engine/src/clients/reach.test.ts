@@ -108,14 +108,39 @@ describe("whether a path answers", () => {
     expect({ answer: await answer, asked: started.map(({ asked }) => asked) }).toEqual({ answer: false, asked: [[drive], [drive]] });
   });
 
+  test("a second helper that dies does not make a silent folder readable", async () => {
+    const { started, start } = helpers();
+    const reach = makeReach(start, { wait: 30 });
+    const first = await run(reach.answers(`${drive}/codex`));
+    await Bun.sleep(20);
+    started[0]?.told.gone();
+    started[1]?.told.gone();
+    expect({ first, helpers: started.length, then: await run(reach.answers(`${drive}/codex`)) }).toEqual({ first: false, helpers: 2, then: false });
+  });
+
+  test("clicks do not put off the next look of the engine itself", async () => {
+    const { started, start } = helpers();
+    const reach = makeReach(start, { wait: 10, again: 150, between: 0 });
+    await run(reach.answers(`${drive}/codex`));
+    for (let click = 0; click < 4; click += 1) {
+      await run(reach.askAgain);
+      await Bun.sleep(20);
+    }
+    const clicked = started[0]?.asked.length ?? 0;
+    const from = performance.now();
+    expect(await eventually(() => (started[0]?.asked.length ?? 0) > clicked)).toBe(true);
+    expect(performance.now() - from).toBeLessThan(450);
+  });
+
   test("a helper that was replaced answers for nothing any more", async () => {
     const { started, start } = helpers();
     const reach = makeReach(start, { wait: 200 });
-    const answer = run(reach.answers(`${drive}/codex`));
+    const answer = run(Effect.timeoutOption(reach.whenAnswers(drive), 200));
     await Bun.sleep(20);
     started[0]?.told.gone();
+    started[0]?.told.answered(path.dirname(drive));
     started[0]?.told.answered(drive);
-    expect(await answer).toBe(false);
+    expect(Option.isSome(await answer)).toBe(false);
   });
 
   test("a helper that gives no sign any more is replaced, and healthy paths answer again", async () => {
@@ -170,12 +195,12 @@ describe("whether a path answers", () => {
       return {
         ask: (file) => {
           ask(file);
-          if (isBack && file !== proof) told.answered(file);
+          if (isBack && file !== proof) setTimeout(() => told.answered(file), 20);
         },
         end,
       };
     }, { wait: 50, between: 200 });
-    const click = () => run(Effect.andThen(reach.askAgain(`${drive}/codex`), reach.answers(`${drive}/codex`)));
+    const click = () => run(Effect.andThen(reach.askAgain, reach.answers(`${drive}/codex`)));
     const first = await click();
     isBack = true;
     const soon = await click();

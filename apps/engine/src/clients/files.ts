@@ -152,7 +152,7 @@ export const moveAside = (file: string, aside: string) =>
     }
   });
 
-export class Silent extends Data.TaggedError("Silent")<{ readonly file: string }> {}
+export class Silent extends Data.TaggedError("Silent")<{ readonly file: string; readonly isUnfinished?: boolean }> {}
 
 const lost = new Set(["ECONNABORTED", "ECONNRESET", "EHOSTDOWN", "EHOSTUNREACH", "EIO", "ENETDOWN", "ENETUNREACH", "ENODEV", "ENOTCONN", "ENXIO", "ESTALE", "ETIMEDOUT", ...(system === "win32" ? ["EFAULT", "EUNKNOWN"] : [])]);
 

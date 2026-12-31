@@ -3,7 +3,7 @@ import { alias, type AlsoThere, type Connected, type Launch, launchOf, type Left
 import type { ClientProfile } from "@ownmcp.dev/actions/registry";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
-import { classOf } from "@ownmcp.dev/core/log";
+import { traceOf } from "@ownmcp.dev/core/log";
 import { Context, Deferred, Duration, Effect, Option, Result, Schema, Semaphore } from "effect";
 import { bundledIn, bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
 import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
@@ -49,9 +49,11 @@ export type Configurator = {
 
 type Refused = CatalogError | Silent;
 
-type Waiting = { readonly operation: string; readonly program: string; readonly waits: Operation["kind"]; readonly settle: (isAsked: boolean) => Effect.Effect<boolean> };
+type Waiting = { readonly operation: string; readonly program: string; readonly waits: Operation["kind"]; readonly isAway: boolean; readonly settle: (isAsked: boolean) => Effect.Effect<boolean> };
 
-type Undoing = { readonly client: LocalClient; readonly onlyOn?: ReadonlyArray<string> | undefined; readonly onlyRecorded?: boolean };
+type Attempt = "settled" | "away" | "failed";
+
+type Undoing = { readonly client: LocalClient; readonly onlyOn?: ReadonlyArray<string> | undefined; readonly triesLeft?: number };
 
 export const ClientConfigurator = Context.Reference<Effect.Effect<Configurator, CatalogError>>("ownmcp/engine/ClientConfigurator", { defaultValue: () => Effect.fail({ _tag: "StoreRefused" }) });
 
@@ -76,6 +78,8 @@ const formerWait = 3000;
 const retryAfter = 30_000;
 
 const longestRetry = 10;
+
+const lateTries = 3;
 
 const fingerprintIn = (seen: Seen) => (seen._tag === "File" ? seen.fingerprint : undefined);
 
@@ -388,10 +392,8 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const profilesIn: Configurator["profilesIn"] = (client) =>
     Effect.gen(function* () {
       const current = destinationOf(client, system, settings.surroundings);
-      if (current !== undefined) {
-        yield* settings.reach.askAgain(current);
-        yield* Effect.catchCause(journal.remember(osUser, client.id, alias, current), () => Effect.void);
-      }
+      yield* settings.reach.askAgain;
+      if (current !== undefined) yield* Effect.catchCause(journal.remember(osUser, client.id, alias, current), () => Effect.void);
       const written = yield* Effect.option(settingsEntryIn(client));
       const held = yield* elsewhereIn(client);
       const named = [Option.getOrUndefined(written), ...held.map(({ entry }) => entry)].map(profileOf).filter((profile) => profile !== undefined);
@@ -423,7 +425,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const registration: Configurator["registration"] = (client, { chosen, find }) =>
     Effect.gen(function* () {
-      const open = [...waiting].find(([, { program }]) => readersOf(system, client).some((id) => id === program));
+      const open = [...waiting].find(([, { program, isAway }]) => isAway && readersOf(system, client).some((id) => id === program));
       if (open !== undefined) return { state: "not_answering" as const, waits: open[1].waits, destination: open[0] };
       if (settings.command === undefined) return unknownRegistration;
       const target = yield* targetOf(client, yield* journal.latestReceipt(osUser, readersOf(system, client), alias));
@@ -456,7 +458,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
           yield* journal.wantUndone(busy.operation, wanted);
           waiting.set(planned.path, { ...held, waits: "undo" });
         }
-        yield* settings.reach.askAgain(planned.path);
+        yield* settings.reach.askAgain;
         if (!(yield* settings.reach.answers(planned.path))) return yield* Effect.fail(new Silent({ file: planned.path }));
         const tried = yield* Deferred.make<boolean>();
         yield* settings.later(Effect.flatMap(held.settle(true), (isSettled) => Effect.asVoid(Deferred.succeed(tried, isSettled))));
@@ -468,16 +470,16 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const unanswered = (file: string) => Effect.fail<CatalogError>({ _tag: "ConfigUnreadable" }).pipe(Effect.tapError(() => Effect.logWarning(`no answer from the folder of ${path.basename(file)}`)));
 
-  const orWaiting = <A>(id: string, work: Effect.Effect<A, Refused>, wanted?: UndoWanted): Effect.Effect<A, CatalogError> =>
-    Effect.catchTag(work, "Silent", ({ file }) =>
+  const orWaiting = <A>(id: string, work: Effect.Effect<A, Refused>, wanted?: UndoWanted, triesLeft = lateTries): Effect.Effect<A, CatalogError> =>
+    Effect.catchTag(work, "Silent", ({ file, isUnfinished = false }) =>
       Effect.gen(function* () {
         const operation = yield* openOperation(id);
         if (operation?.kind === "connect" && operation.phase === "intent") yield* journal.finish(id, { phase: "settled", outcome: "silent" });
         else if (operation !== undefined) {
           if (wanted !== undefined) yield* journal.wantUndone(id, wanted);
-          yield* waitFor(operation);
+          yield* waitFor(operation, isUnfinished ? triesLeft - 1 : triesLeft, isUnfinished);
         }
-        return yield* unanswered(file);
+        return yield* isUnfinished ? Effect.fail(uncertain.unreadable) : unanswered(file);
       }),
     );
 
@@ -564,7 +566,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const isEnding = (onlyOn: ReadonlyArray<string> | undefined, entry: Schema.Json | undefined) => onlyOn === undefined || (startsThis(entry) && onlyOn.some((profile) => profile === profileOf(entry)));
 
-  const undoing = ({ client, onlyOn, onlyRecorded = false }: Undoing): Effect.Effect<Undone, Refused> =>
+  const undoing = ({ client, onlyOn, triesLeft }: Undoing): Effect.Effect<Undone, Refused> =>
     Effect.gen(function* () {
       const latest = yield* journal.latestReceipt(osUser, readersOf(system, client), alias);
       const receipt = latest?.state === "absent" ? undefined : latest;
@@ -587,12 +589,15 @@ export const makeConfigurator = (settings: Settings): Configurator => {
           }
           const foreign: CatalogError = { _tag: "ClientRegistrationChanged", ...owned };
           const registered = seen.fingerprint === receipt?.fingerprint;
-          if (!registered && (onlyRecorded || !isOwn(seen.entry)) && !(receipt === undefined && isWritten(client, seen.entry))) return yield* settle(id, "changed", Effect.fail(foreign));
+          if (!registered && (triesLeft !== undefined || !isOwn(seen.entry)) && !(receipt === undefined && isWritten(client, seen.entry))) return yield* settle(id, "changed", Effect.fail(foreign));
           if (!isEnding(onlyOn, seen.entry)) return yield* settle(id, "other_profile", Effect.fail(foreign));
           const whole = receipt?.state === "applied" && seen.generation === receipt.generation ? receipt : undefined;
           if (whole !== undefined && (yield* mayWrite(target.path)) && (yield* settings.qualifies(client, "removal", target.path))) return yield* remove(client, target.path, id, whole);
           const reason = whole === undefined ? "shared_file" : "no_qualified_operation";
-          const vendor = seen.noted || !isBare(client, seen.entry) ? undefined : yield* vendorFor(client, target.path);
+          const isForVendor = !seen.noted && isBare(client, seen.entry);
+          const vendor = isForVendor ? yield* vendorFor(client, target.path) : undefined;
+          const unfinished = isForVendor && triesLeft !== undefined && triesLeft > 0 ? Effect.fail(new Silent({ file: target.path, isUnfinished: true })) : Effect.void;
+          if (vendor === undefined) yield* unfinished;
           if (vendor === undefined) return yield* settle(id, reason, Effect.succeed({ ...managed(target.path, reason, removeStep(client, seen)), ...owned }));
           yield* observedBy(id, journal.advance(id, "staged", askedVendor));
           yield* reached("undo:asked");
@@ -602,10 +607,14 @@ export const makeConfigurator = (settings: Settings): Configurator => {
             yield* journal.finish(id, removedBy(receipt?.id));
             return { state: "removed", ...owned, destination: target.path, ...affected(changed) };
           }
-          if (after !== undefined && fingerprintIn(after) === seen.fingerprint) return yield* settle(id, reason, Effect.succeed({ ...managed(target.path, reason, removeStep(client, after)), ...owned, ...affected(changed) }));
+          if (after !== undefined && fingerprintIn(after) === seen.fingerprint) {
+            if (changed.length === 0) yield* unfinished;
+            return yield* settle(id, reason, Effect.succeed({ ...managed(target.path, reason, removeStep(client, after)), ...owned, ...affected(changed) }));
+          }
           return yield* ended(id, target.path, after, changed, removeStep(client), foreign);
         }),
         { onlyOn },
+        triesLeft,
       );
     });
 
@@ -663,34 +672,36 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       yield* journal.finish(operation.id, { phase: "unresolved", outcome: kind });
     });
 
-  const reconcileOne = (operation: Operation): Effect.Effect<void, Refused> => {
+  const reconcileOne = (operation: Operation, triesLeft = lateTries): Effect.Effect<void, Refused> => {
     const client = localClients.find(({ id }) => id === operation.program);
     if (client === undefined) return journal.finish(operation.id, { phase: "unresolved", outcome: "foreign_entry" });
     const settled = operation.generation === askedVendor ? reconcileVendor(operation, client) : operation.kind === "connect" ? reconcileConnect(operation, client) : reconcileUndo(operation, client);
     const wanted = undoWantedIn(operation.outcome);
-    return wanted === undefined ? settled : Effect.andThen(settled, unlessSilent(undoing({ client, ...wanted, onlyRecorded: true })));
+    return wanted === undefined ? settled : Effect.andThen(settled, unlessSilent(undoing({ client, ...wanted, triesLeft })));
   };
 
-  const leftOpen = (id: string, defect: unknown) => Effect.logWarning(`client operation ${id} stays open: ${isRefusal(defect) ? "the system refused access to its folder" : classOf(defect)}`);
+  const leftOpen = (id: string, defect: unknown) => Effect.logWarning(`client operation ${id} stays open: ${isRefusal(defect) ? "the system refused access to its folder" : traceOf(defect)}`);
 
   const openOperation = (id: string) => Effect.map(journal.open, (operations) => operations.find((operation) => operation.id === id));
 
-  const settledNow = ({ id, path: file }: Operation, isAsked: boolean): Effect.Effect<boolean> =>
+  const settledNow = ({ id, path: file }: Operation, isAsked: boolean, triesLeft: number): Effect.Effect<Attempt> =>
     Effect.gen(function* () {
       const operation = yield* openOperation(id);
-      if (operation === undefined) return true;
+      if (operation === undefined) return "settled" as const;
+      yield* settings.reach.askAgain;
       const seen = yield* observe(file);
-      if (seen._tag === "Unreadable" || (seen._tag === "Absent" && !seen.directory && !isAsked)) return false;
-      yield* reconcileOne(operation);
-      return true;
+      if (seen._tag === "Unreadable" || (seen._tag === "Absent" && !seen.directory && !isAsked)) return "away" as const;
+      yield* reconcileOne(operation, isAsked ? 0 : triesLeft);
+      return "settled" as const;
     }).pipe(
-      Effect.catch((error) => Effect.as(Effect.logWarning(`client operation ${id} stays open: ${error._tag}`), false)),
-      Effect.catchDefect((defect) => Effect.as(leftOpen(id, defect), false)),
+      Effect.catch((error) => Effect.as(Effect.logWarning(`client operation ${id} stays open: ${error._tag}`), error._tag === "Silent" ? ("away" as const) : ("failed" as const))),
+      Effect.catchDefect((defect) => Effect.as(leftOpen(id, defect), "failed" as const)),
     );
 
-  const settledOnAnswer = (file: string, settle: Effect.Effect<boolean>) =>
+  const settledOnAnswer = (file: string, settle: Effect.Effect<boolean>, isUnfinished: boolean) =>
     Effect.gen(function* () {
       const first = settings.retryAfter ?? retryAfter;
+      if (isUnfinished) yield* Effect.sleep(first);
       for (let pause = first; ; pause = Math.min(pause * 2, first * longestRetry)) {
         yield* settings.reach.whenAnswers(file);
         if (yield* settle) return;
@@ -698,7 +709,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       }
     });
 
-  const waitFor = (operation: Operation) =>
+  const waitFor = (operation: Operation, triesLeft = lateTries, isUnfinished = false) =>
     Effect.gen(function* () {
       const { id, program, path: file } = operation;
       const isHeld = () => waiting.get(file)?.operation === id;
@@ -706,14 +717,17 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const turn = yield* Semaphore.make(1);
       const settle = (isAsked: boolean) =>
         turn.withPermit(
-          Effect.tap(settledNow(operation, isAsked), (isSettled) =>
-            Effect.sync(() => {
-              if (isSettled && isHeld()) waiting.delete(file);
-            }),
-          ),
+          Effect.map(settledNow(operation, isAsked, triesLeft), (attempt) => {
+            const held = waiting.get(file);
+            if (held?.operation === id) {
+              if (attempt === "settled") waiting.delete(file);
+              else waiting.set(file, { ...held, isAway: attempt === "away" });
+            }
+            return attempt === "settled";
+          }),
         );
-      waiting.set(file, { operation: id, program, waits: undoWantedIn(operation.outcome) === undefined ? operation.kind : "undo", settle });
-      yield* settings.later(settledOnAnswer(file, settle(false)));
+      waiting.set(file, { operation: id, program, waits: undoWantedIn(operation.outcome) === undefined ? operation.kind : "undo", isAway: !isUnfinished, settle });
+      yield* settings.later(settledOnAnswer(file, settle(false), isUnfinished));
     });
 
   const reconcile = Effect.flatMap(

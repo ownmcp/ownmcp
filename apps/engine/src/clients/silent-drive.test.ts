@@ -17,13 +17,14 @@ const shown = ({ registration }: Configurator) => registration(codex, { chosen: 
 
 const answerOf = <A extends { readonly state: string }, E extends { readonly _tag: string }>(work: Effect.Effect<A, E>) => Effect.map(Effect.result(work), (result) => (Result.isSuccess(result) ? result.success.state : result.failure._tag));
 
-const settled = (configurator: Configurator) =>
+const settledFrom = (configurator: Configurator) =>
   shown(configurator).pipe(
     Effect.repeat({ until: ({ state }) => state !== "not_answering", schedule: Schedule.spaced("10 millis") }),
     Effect.timeout("4 seconds"),
-    Effect.map(({ state }) => state),
     Effect.orDie,
   );
+
+const settled = (configurator: Configurator) => Effect.map(settledFrom(configurator), ({ state }) => state);
 
 const onDrive = () => {
   const where = rootIn("silent-drive");
@@ -54,6 +55,8 @@ const takenAway = (file: string, how: Away) =>
       fs.renameSync(`${folder}.away`, folder);
     });
   });
+
+const eventually = (isTrue: () => boolean) => Effect.sync(isTrue).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced("10 millis") }), Effect.timeoutOption("8 seconds"));
 
 const entryIn = (file: string) => (bytesOf(file) ?? "").includes("ownmcp");
 
@@ -416,6 +419,155 @@ describe("a settings folder that does not answer", () => {
     );
     expect(seen).toEqual({ connect: "applied", undo: "ConfigUnreadable", waits: "not_answering", then: "absent", entry: false });
   }, 30_000);
+
+  const throughProgram = () => {
+    const where = rootIn("silent-late");
+    prepareDirectory(where, codex);
+    installVendor(where, "codex-cli");
+    const file = destinationIn(where, codex);
+    fs.writeFileSync(file, 'model = "x"\n');
+    const run = <A, E>(options: Options, use: (configurator: Configurator) => Effect.Effect<A, E>) => Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where, { retryAfter: 40, ...options }), use)));
+    return { where, file, run };
+  };
+
+  test.each([
+    { fails: 1, then: "absent", entry: false, tries: 2 },
+    { fails: 99, then: "valid", entry: true, tries: 4 },
+  ])("a late undo asks the program again when it failed $fails times, and ends after $tries tries", async ({ fails, then, entry, tries }) => {
+    const { file, run } = throughProgram();
+    const drive = driveAt(path.dirname(file));
+    let isLate = false;
+    let tried = 0;
+    const seen = await run(
+      { reach: drive.reach(), qualifies: (_, operation) => Effect.sync(() => operation === "vendorWrite" && (!isLate || (tried += 1) > fails)) },
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          yield* drive.stop;
+          yield* answerOf(configurator.undo({ client: codex }));
+          isLate = true;
+          yield* drive.answer;
+          yield* eventually(() => tried >= tries && entryIn(file) === entry);
+          yield* Effect.sleep(200);
+          const { state } = yield* shown(configurator);
+          return { state, entry: entryIn(file), tried };
+        }),
+    );
+    expect(seen).toEqual({ state: then, entry, tried: tries });
+  }, 20_000);
+
+  test("a click between two tries of a late undo tells the person what to remove", async () => {
+    const { file, run } = throughProgram();
+    const drive = driveAt(path.dirname(file));
+    let isLate = false;
+    const seen = await run(
+      { reach: drive.reach(), retryAfter: 60_000, qualifies: (_, operation) => Effect.sync(() => operation === "vendorWrite" && !isLate) },
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          yield* drive.stop;
+          yield* answerOf(configurator.undo({ client: codex }));
+          isLate = true;
+          yield* drive.answer;
+          const { state } = yield* settledFrom(configurator);
+          return { state, undo: yield* answerOf(configurator.undo({ client: codex })) };
+        }),
+    );
+    expect(seen).toEqual({ state: "valid", undo: "client_managed" });
+  });
+
+  test("an undo on a drive that was replaced also finds the program on that drive", async () => {
+    const { where, file, run } = throughProgram();
+    const drive = driveAt(where.surroundings.roots.home ?? "");
+    const reach = drive.reach();
+    const copies = copiesOf(system, where.surroundings, codex, reach);
+    const seen = await run(
+      { reach, retryAfter: 60_000, qualifies: (_, operation) => (operation === "vendorWrite" ? Effect.map(copies, ({ length }) => length > 0) : Effect.succeed(false)) },
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          yield* drive.stop;
+          yield* copies;
+          yield* answerOf(configurator.undo({ client: codex }));
+          yield* drive.replace;
+          return { undo: yield* answerOf(configurator.undo({ client: codex })), entry: entryIn(file) };
+        }),
+    );
+    expect(seen).toEqual({ undo: "already_absent", entry: false });
+  });
+
+  test("a late undo on a drive that was replaced looks for the program there before its own next look", async () => {
+    const { where, file, run } = throughProgram();
+    const drive = driveAt(where.surroundings.roots.home ?? "");
+    const reach = drive.reach(40, 0, 100);
+    const copies = copiesOf(system, where.surroundings, codex, reach);
+    const seen = await run(
+      { reach, retryAfter: 20, qualifies: (_, operation) => (operation === "vendorWrite" ? Effect.map(copies, ({ length }) => length > 0) : Effect.succeed(false)) },
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          yield* drive.stop;
+          yield* copies;
+          yield* Effect.sleep(200);
+          yield* answerOf(configurator.undo({ client: codex }));
+          yield* Effect.sleep(150);
+          yield* drive.replace;
+          yield* eventually(() => !entryIn(file));
+          return entryIn(file);
+        }),
+    );
+    expect(seen).toBe(false);
+  });
+
+  test("a full disk while a waiting connect ends is not told as a silent folder", async () => {
+    const { file, drive, life, stopAt } = onDrive();
+    const { rmSync } = fs;
+    let isFull = true;
+    let isTidied = false;
+    const full = spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      const isBeside = path.dirname(String(target)) === path.dirname(file);
+      if (isBeside && isFull) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "rm" });
+      rmSync(target, options);
+      isTidied ||= isBeside;
+    });
+    const seen = await life(
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* answerOf(configurator.connect(request));
+          const before = yield* shown(configurator);
+          yield* drive.answer;
+          const { state } = yield* settledFrom(configurator);
+          isFull = false;
+          yield* eventually(() => isTidied);
+          return { before: before.state, state, again: yield* answerOf(configurator.connect(request)) };
+        }),
+      { retryAfter: 20, ...stopAt("connect:linked") },
+    ).finally(() => full.mockRestore());
+    expect(seen).toEqual({ before: "not_answering", state: "valid", again: "already_registered" });
+  });
+
+  test.skipIf(system === "win32")("an undo ends although the program does not die", async () => {
+    const { where, run } = throughProgram();
+    const seen = await run(
+      { vendorWait: 3000, qualifies: (_, operation) => Effect.succeed(operation === "vendorWrite") },
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          installVendor(where, "codex-cli", { fault: "hangs" });
+          const { kill } = process;
+          const alive: Array<number> = [];
+          const deaf = spyOn(process, "kill").mockImplementation((pid) => {
+            alive.push(pid);
+            return true;
+          });
+          const undo = yield* Effect.timeoutOption(answerOf(configurator.undo({ client: codex })), "9 seconds");
+          deaf.mockRestore();
+          for (const pid of alive) kill.call(process, pid, "SIGKILL");
+          return { undo: Option.getOrUndefined(undo), alive: alive.length };
+        }),
+    );
+    expect(seen).toEqual({ undo: "client_managed", alive: 1 });
+  }, 20_000);
 
   test("a program in a silent folder is not looked at", async () => {
     const where = rootIn("silent-program");

@@ -100,7 +100,7 @@ export const environmentOf = ({ surroundings: { roots, loginPath, variables } }:
   return { ...inherited, HOME: roots.home, USERPROFILE: roots.home, PATH: [...loginPath, process.env["PATH"]].join(path.delimiter), ...variables };
 };
 
-export const alwaysAnswers: Reach = { ready: Effect.void, answers: () => Effect.succeed(true), whenAnswers: () => Effect.void, askAgain: () => Effect.void };
+export const alwaysAnswers: Reach = { ready: Effect.void, answers: () => Effect.succeed(true), whenAnswers: () => Effect.void, askAgain: Effect.void };
 
 export const configuratorIn = (where: Root, options: Options = {}) =>
   Effect.gen(function* () {

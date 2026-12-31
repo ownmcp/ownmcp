@@ -22,7 +22,7 @@ export const driveAt = (folder: string) => {
   };
   return {
     asked,
-    reach: (wait = 40, startsIn = 0) => makeReach(startedAfter(startsIn), { wait, freshFor: 0, between: 0 }),
+    reach: (wait = 40, startsIn = 0, again = 30_000) => makeReach(startedAfter(startsIn), { wait, freshFor: 0, between: 0, again }),
     stop: Effect.andThen(
       Effect.sync(() => void (back ??= Promise.withResolvers<void>())),
       Effect.sleep(noticed),
