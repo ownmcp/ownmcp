@@ -1,7 +1,7 @@
 import { ChatError } from "@ownmcp.dev/bridge-sdk";
 import type { BridgeEvent } from "@ownmcp.dev/bridge-sdk/connect";
 import { WriteOutcome } from "@ownmcp.dev/bridge-sdk/post";
-import { KeyUnread, SessionLocked, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
+import { KeyUnread, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
 import { type Cooldown, type ExecutorFailure, type HostWriteFailure, ProofFailed, Rejected, ReplyLost, SessionUnavailable, Throttled, UpstreamChanged } from "@ownmcp.dev/core/executor";
 import { retryFallback } from "@ownmcp.dev/core/kernel";
 import { DateTime, Duration, Result, Schema } from "effect";
@@ -36,7 +36,7 @@ const meaningOf = ({ _tag }: Reason) => (Object.hasOwn(meanings, _tag) ? meaning
 
 const askedWait = (reason: Reason) => (reason._tag === "RateLimited" && reason.retryAfter !== undefined ? Duration.toMillis(reason.retryAfter) : undefined);
 
-const isStoreError = (error: unknown) => error instanceof WriterRetired || error instanceof SessionLocked || error instanceof KeyUnread;
+const isStoreError = (error: unknown) => error instanceof WriterRetired || error instanceof KeyUnread;
 
 export const deniedBeforeCall = (operation: string) => new Rejected({ operation, error: "RequestDenied" });
 
