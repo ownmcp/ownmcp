@@ -24,11 +24,18 @@ const Unsaid = Schema.decodeUnknownOption(
 );
 const Emptied = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, headers: Schema.Record(Schema.String, Schema.String) }));
 const Named = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
+const Answered = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, frameId: Schema.String, type: Schema.Literal("Document"), response: Schema.Struct({ url: Schema.String, status: Schema.Number }) }));
+const Downloaded = Schema.decodeUnknownOption(Schema.Struct({ frameId: Schema.String, url: Schema.String }));
+const Navigated = Schema.decodeUnknownOption(Schema.Struct({ frame: Schema.Struct({ id: Schema.String }) }));
 const Redirected = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, redirectResponse: Schema.Struct({}), request: Schema.Struct({ hasPostData: Schema.optionalKey(Schema.Literal(false)) }) }));
 const Unshown = Schema.decodeUnknownOption(Schema.Struct({ response: Schema.Struct({ opcode: Schema.Literal(2), payloadData: Schema.Literal("") }) }));
 const Answer = Schema.decodeUnknownEffect(Schema.Struct({ postData: Schema.String, base64Encoded: Schema.optionalKey(Schema.Boolean) }));
 
 const isUpload = (headers: Readonly<Record<string, string>> = {}) => Object.entries(headers).some(([name, value]) => /^content-type$/iu.test(name) && /^multipart\/form-data\b/iu.test(value));
+
+const isWithoutDocument = (status: number) => status === 204 || status === 205;
+
+const withoutFragment = (url: string) => url.replace(/#.*$/su, "");
 
 const isAbsent = ({ _tag }: { readonly _tag: string }) => _tag === "Refused" || _tag === "NoAnswer";
 
@@ -48,7 +55,8 @@ const learnable = (body: string) => {
 
 export const makePosted = ({ ask, sessionOf, learn, document }: PostedOptions): Posted => {
   const missing = new Set<{ readonly request?: string; readonly document: string; isForgivable?: boolean }>();
-  const [empty, answered, failed, redirected] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
+  const [empty, undisplayed, failed, redirected] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
+  const answers = new Map<string, { readonly request: string; readonly url: string }>();
 
   const reads = (event: Event): Effect.Effect<void> | undefined => {
     const sent = Option.getOrUndefined(Unsaid(event.params));
@@ -74,7 +82,7 @@ export const makePosted = ({ ask, sessionOf, learn, document }: PostedOptions): 
     );
   };
 
-  const isForgiven = (request: string) => (failed.has(request) ? answered : redirected).has(request);
+  const isForgiven = (request: string) => (failed.has(request) ? undisplayed : redirected).has(request);
 
   return {
     see: (event) => {
@@ -85,7 +93,19 @@ export const makePosted = ({ ask, sessionOf, learn, document }: PostedOptions): 
           return undefined;
         }
         case "Network.responseReceived":
-          Option.map(Named(event.params), ({ requestId }) => answered.add(requestId));
+          Option.map(Answered(event.params), ({ requestId, frameId, response: { url, status } }) => {
+            answers.set(frameId, { request: requestId, url: withoutFragment(url) });
+            if (isWithoutDocument(status)) undisplayed.add(requestId);
+          });
+          return undefined;
+        case "Page.downloadWillBegin":
+          Option.map(Downloaded(event.params), ({ frameId, url }) => {
+            const answer = answers.get(frameId);
+            if (answer?.url === withoutFragment(url)) undisplayed.add(answer.request);
+          });
+          return undefined;
+        case "Page.frameNavigated":
+          Option.map(Navigated(event.params), ({ frame }) => answers.delete(frame.id));
           return undefined;
         case "Network.loadingFailed":
           Option.map(Named(event.params), ({ requestId }) => failed.add(requestId));

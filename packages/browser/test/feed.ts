@@ -59,7 +59,7 @@ export const exchange = (options: Exchange): ReadonlyArray<Event> => {
     }),
   ];
   if (until === "sent") return events;
-  events.push(event("responseReceived", { response: { status, headers: answered } }));
+  events.push(event("responseReceived", { type, response: { url, status, headers: answered }, ...(frame === undefined ? {} : { frameId: frame }) }));
   if (until === "answered") return events;
   const size = options.size ?? (typeof body === "string" ? Buffer.byteLength(body) : body.length);
   events.push(event("dataReceived", { dataLength: size }));

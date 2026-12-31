@@ -650,9 +650,18 @@ describe("a credential in a recording", () => {
   const message = (opcode: number, payloadData: string) => ({ method: "Network.webSocketFrameSent", params: { requestId: "socket", response: { opcode, payloadData } }, sessionId: tab.session });
   const replaced = (of: Parameters<typeof exchange>[0]) => exchange({ ...of, until: "failed" }).filter(({ method }) => method !== "Network.responseReceived");
   const next = { id: "form", loader: "form", frame: "child", type: "Document" } as const;
+  const downloads = (url: string, frameId = "child") => ({ method: "Page.downloadWillBegin", params: { frameId, guid: "g", url, suggestedFilename: "a.csv" }, sessionId: tab.session });
   const sentOn = (status: number) => ({ redirects: { status, headers: {} } });
   test.each([
-    ["a form with a file whose answer is no document", {}, exchange({ ...upload, until: "failed" }), 0],
+    ["a form with a file whose answer is empty", {}, exchange({ ...upload, status: 204, until: "failed" }), 0],
+    ["a form with a file whose answer is a download", {}, [...exchange({ ...upload, until: "failed" }), downloads(`${site}/api`)], 0],
+    ["a form with a file whose download Chrome reports before the failure", {}, [...exchange({ ...upload, until: "answered" }), downloads(`${site}/api#part`), ...exchange({ ...upload, until: "failed" }).slice(-1)], 0],
+    ["a form with a file that an empty page replaces after its answer, before a link downloads the same address", {}, [...exchange({ ...upload, until: "failed" }), navigated("blank", "child"), downloads(`${site}/api`)], 1],
+    ["a form with a file that another page replaces after its answer, while a link downloads the same address", {}, [...exchange({ ...upload, until: "failed" }), ...exchange({ ...next, id: "other", loader: "other", url: `${site}/other`, until: "answered" }), downloads(`${site}/api`)], 1],
+    ["a form with a file that is replaced after its answer", {}, exchange({ ...upload, until: "failed" }), 1],
+    ["a form with a file that is replaced after its answer, beside a download of another address", {}, [...exchange({ ...upload, until: "failed" }), downloads(`${site}/other`)], 1],
+    ["a form with a file that is replaced after its answer, beside a download in another frame", {}, [...exchange({ ...upload, until: "failed" }), downloads(`${site}/api`, tab.frame)], 1],
+    ["a form with a file that is replaced after its answer, and the same form again with a download", {}, [...exchange({ ...upload, id: "before", loader: "before", until: "failed" }), ...exchange({ ...upload, until: "failed" }), downloads(`${site}/api`)], 1],
     ["a form with a file that another navigation replaces before its answer", {}, replaced(upload), 1],
     ["a form with a file that a 303 sends on", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 0],
     ["a form with a file that a 302 sends on", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(302) })], 0],
@@ -685,7 +694,7 @@ describe("a credential in a recording", () => {
 
   test.each([
     ["a script", { id: "post", loader: "far", method: "POST", sent: "omitted" }],
-    ["a form with a file whose answer is no document", { ...upload, until: "failed" }],
+    ["a form with a file whose answer is empty", { ...upload, status: 204, until: "failed" }],
   ] as const)("the end waits for no body of a frame whose process is gone, and the body counts as missed: %s", async (_, of) => {
     const taken = await Effect.runPromise(
       Effect.gen(function* () {
