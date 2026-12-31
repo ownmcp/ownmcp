@@ -3,7 +3,7 @@ import { alias, type AlsoThere, type Connected, type Launch, launchOf, type Left
 import type { ClientProfile } from "@ownmcp.dev/actions/registry";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
-import { Context, Deferred, Duration, Effect, Option, Result, Schema } from "effect";
+import { Context, Deferred, Duration, Effect, Option, Result, Schema, Semaphore } from "effect";
 import { bundledIn, bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
 import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
 import { asideOf, type Contents, filesThrough, identityOf, isRefusal, type Observed, sharedContents, Silent, stageOf } from "./files.ts";
@@ -30,6 +30,7 @@ export type Settings = {
   readonly later: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly vendorWait?: number;
   readonly formerWait?: number;
+  readonly retryAfter?: number;
   readonly reached?: (point: Point) => Effect.Effect<void>;
   readonly contents?: (file: string) => Promise<Contents>;
 };
@@ -47,7 +48,7 @@ export type Configurator = {
 
 type Refused = CatalogError | Silent;
 
-type Waiting = { readonly operation: string; readonly program: string; readonly waits: Operation["kind"]; readonly settled: Deferred.Deferred<void> };
+type Waiting = { readonly operation: string; readonly program: string; readonly waits: Operation["kind"]; readonly settle: (isAsked: boolean) => Effect.Effect<boolean> };
 
 type Undoing = { readonly client: LocalClient; readonly onlyOn?: ReadonlyArray<string> | undefined; readonly onlyRecorded?: boolean };
 
@@ -70,6 +71,10 @@ const neverRemoved = "";
 const vendorWait = 30_000;
 
 const formerWait = 3000;
+
+const retryAfter = 30_000;
+
+const longestRetry = 10;
 
 const fingerprintIn = (seen: Seen) => (seen._tag === "File" ? seen.fingerprint : undefined);
 
@@ -252,9 +257,9 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       for (const launch of launches) {
         const others = after._tag === "File" ? after.others : {};
         yield* settings.write(vendor, { file: destination, launch, expected: fingerprintIn(after), until });
-        const seen = yield* Effect.option(look(vendor, destination));
-        if (Option.isNone(seen)) return { after: undefined, changed: Object.keys(others) };
-        after = seen.value;
+        const seen = yield* unlessSilent(look(vendor, destination));
+        if (seen === undefined) return { after: undefined, changed: Object.keys(others) };
+        after = seen;
         const left = after._tag === "File" ? after.others : {};
         const changed = Object.keys(others).filter((name) => left[name] !== others[name]);
         if (changed.length > 0 || (launch === undefined && fingerprintIn(after) !== undefined)) return { after, changed };
@@ -448,8 +453,11 @@ export const makeConfigurator = (settings: Settings): Configurator => {
           waiting.set(planned.path, { ...held, waits: "undo" });
         }
         if (!(yield* settings.reach.answers(planned.path))) return yield* Effect.fail(new Silent({ file: planned.path }));
-        yield* Effect.timeoutOption(Deferred.await(held.settled), settings.vendorWait ?? vendorWait);
-        return yield* journal.claim(planned);
+        const tried = yield* Deferred.make<boolean>();
+        yield* settings.later(Effect.flatMap(held.settle(true), (isSettled) => Effect.asVoid(Deferred.succeed(tried, isSettled))));
+        const isSettled = yield* Effect.timeoutOption(Deferred.await(tried), settings.vendorWait ?? vendorWait);
+        if (Option.isNone(isSettled)) return yield* Effect.fail(busy);
+        return !isSettled.value || waiting.has(planned.path) ? yield* Effect.fail(new Silent({ file: planned.path })) : yield* journal.claim(planned);
       }),
     );
 
@@ -658,36 +666,49 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     return wanted === undefined ? settled : Effect.andThen(settled, unlessSilent(undoing({ client, ...wanted, onlyRecorded: true })));
   };
 
-  const leftOpen = (operation: Operation) => (defect: unknown) =>
-    isRefusal(defect) ? Effect.logWarning(`client operation ${operation.id} stays open: the system refused access to its folder`) : Effect.die(defect);
+  const leftOpen = (id: string, defect: unknown) => Effect.logWarning(`client operation ${id} stays open: ${isRefusal(defect) ? "the system refused access to its folder" : "it failed"}`);
 
   const openOperation = (id: string) => Effect.map(journal.open, (operations) => operations.find((operation) => operation.id === id));
 
-  const settledOnAnswer = ({ id, path: file }: Pick<Operation, "id" | "path">): Effect.Effect<void, CatalogError> =>
+  const settledNow = ({ id, path: file }: Operation, isAsked: boolean): Effect.Effect<boolean> =>
     Effect.gen(function* () {
-      yield* settings.reach.whenAnswers(file);
       const operation = yield* openOperation(id);
-      if (operation !== undefined) yield* Effect.catchDefect(reconcileOne(operation), leftOpen(operation));
-    }).pipe(Effect.catchTag("Silent", (silent) => Effect.andThen(settings.reach.whenAnswers(silent.file), Effect.suspend(() => settledOnAnswer({ id, path: file })))));
+      if (operation === undefined) return true;
+      const seen = yield* observe(file);
+      if (seen._tag === "Unreadable" || (seen._tag === "Absent" && !seen.directory && !isAsked)) return false;
+      yield* reconcileOne(operation);
+      return true;
+    }).pipe(
+      Effect.catch((error) => Effect.as(Effect.logWarning(`client operation ${id} stays open: ${error._tag}`), false)),
+      Effect.catchDefect((defect) => Effect.as(leftOpen(id, defect), false)),
+    );
+
+  const settledOnAnswer = (file: string, settle: Effect.Effect<boolean>) =>
+    Effect.gen(function* () {
+      const first = settings.retryAfter ?? retryAfter;
+      for (let pause = first; ; pause = Math.min(pause * 2, first * longestRetry)) {
+        yield* settings.reach.whenAnswers(file);
+        if (yield* settle) return;
+        yield* Effect.sleep(pause);
+      }
+    });
 
   const waitFor = (operation: Operation) =>
     Effect.gen(function* () {
       const { id, program, path: file } = operation;
       const isHeld = () => waiting.get(file)?.operation === id;
       if (isHeld()) return;
-      const settled = yield* Deferred.make<void>();
-      const waits = undoWantedIn(operation.outcome) === undefined ? operation.kind : "undo";
-      waiting.set(file, { operation: id, program, waits, settled });
-      const done = Effect.suspend(() => {
-        if (isHeld()) waiting.delete(file);
-        return Deferred.succeed(settled, undefined);
-      });
-      yield* settings.later(
-        settledOnAnswer(operation).pipe(
-          Effect.catch((error) => Effect.logWarning(`client operation ${id} stays open: ${error._tag}`)),
-          Effect.ensuring(done),
-        ),
-      );
+      const turn = yield* Semaphore.make(1);
+      const settle = (isAsked: boolean) =>
+        turn.withPermit(
+          Effect.tap(settledNow(operation, isAsked), (isSettled) =>
+            Effect.sync(() => {
+              if (isSettled && isHeld()) waiting.delete(file);
+            }),
+          ),
+        );
+      waiting.set(file, { operation: id, program, waits: undoWantedIn(operation.outcome) === undefined ? operation.kind : "undo", settle });
+      yield* settings.later(settledOnAnswer(file, settle(false)));
     });
 
   const reconcile = Effect.flatMap(
@@ -697,7 +718,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
         undoWantedIn(operation.outcome) === undefined
           ? reconcileOne(operation).pipe(
               Effect.catchTag("Silent", () => waitFor(operation)),
-              Effect.catchDefect(leftOpen(operation)),
+              Effect.catchDefect((defect) => (isRefusal(defect) ? leftOpen(operation.id, defect) : Effect.die(defect))),
             )
           : waitFor(operation),
       { concurrency: "unbounded", discard: true },

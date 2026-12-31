@@ -1,24 +1,25 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { scratch } from "../../test/harness.ts";
+import { proof } from "./reach-mode.ts";
 import { helperOf, makeReach, type StartHelper, type Told } from "./reach.ts";
 
 const child = [process.execPath, path.join(import.meta.dir, "..", "..", "test", "reach-child.ts")];
 
 const drive = "/drive/bin";
 
-const helpers = ({ startsAtOnce = true } = {}) => {
+const helpers = ({ startsAtOnce = true, isDeafAt = -1 } = {}) => {
   const started: Array<{ readonly told: Told; readonly asked: Array<string>; isEnded: boolean }> = [];
   const start: StartHelper = (told) => {
     const helper = { told, asked: new Array<string>(), isEnded: false };
-    started.push(helper);
+    const isDeaf = started.push(helper) - 1 === isDeafAt;
     if (startsAtOnce) told.ready();
     return {
       ask: (file) => {
-        helper.asked.push(file);
-        if (!file.startsWith(drive)) queueMicrotask(() => told.answered(file));
+        if (file !== proof) helper.asked.push(file);
+        if (!isDeaf && !file.startsWith(drive)) queueMicrotask(() => told.answered(file));
       },
       end: () => void (helper.isEnded = true),
     };
@@ -27,6 +28,14 @@ const helpers = ({ startsAtOnce = true } = {}) => {
 };
 
 const run = <A>(work: Effect.Effect<A>) => Effect.runPromise(work);
+
+const eventually = async (isTrue: () => boolean) => {
+  const until = performance.now() + 4000;
+  while (!isTrue() && performance.now() < until) await Bun.sleep(5);
+  return isTrue();
+};
+
+afterEach(() => void setSystemTime());
 
 describe("whether a path answers", () => {
   test("a silent folder costs its limit once, and every other name in it is silent at once", async () => {
@@ -89,6 +98,55 @@ describe("whether a path answers", () => {
     expect({ answer: await run(reach.answers("/home/a")), helpers: started.length }).toEqual({ answer: true, helpers: 2 });
   });
 
+  test("a helper that dies during a question answers for no silent folder: another one is asked", async () => {
+    const { started, start } = helpers();
+    const reach = makeReach(start, { wait: 200 });
+    const answer = run(reach.answers(`${drive}/codex`));
+    await Bun.sleep(20);
+    started[0]?.told.gone();
+    expect({ answer: await answer, asked: started.map(({ asked }) => asked) }).toEqual({ answer: false, asked: [[drive], [drive]] });
+  });
+
+  test("a helper that gives no sign any more is replaced, and healthy paths answer again", async () => {
+    const { started, start } = helpers({ isDeafAt: 0 });
+    const reach = makeReach(start, { wait: 30, freshFor: 0 });
+    const first = await run(reach.answers("/home/a"));
+    expect({ first, isReplaced: await eventually(() => started[0]?.isEnded === true), then: await run(reach.answers("/home/a")), helpers: started.length }).toEqual({ first: false, isReplaced: true, then: true, helpers: 2 });
+  });
+
+  test("a silent folder is asked for again, so another drive in its place counts", async () => {
+    const { started, start } = helpers();
+    const reach = makeReach((told) => {
+      const { ask, end } = start(told);
+      return {
+        ask: (file) => {
+          ask(file);
+          if (started[0]?.asked.filter((each) => each === drive).length === 3) told.answered(file);
+        },
+        end,
+      };
+    }, { wait: 10, again: 10 });
+    expect({ first: await run(reach.answers(`${drive}/codex`)), then: await run(Effect.timeoutOption(reach.whenAnswers(drive), 4000)).then(Option.isSome) }).toEqual({ first: false, then: true });
+  });
+
+  test("asking again stops before it takes every thread of the helper", async () => {
+    const { started, start } = helpers();
+    const reach = makeReach(start, { wait: 1, again: 1, repeats: 5 });
+    await run(Effect.forEach(Array.from({ length: 10 }, (_, at) => `${drive}/${at}/codex`), reach.answers, { concurrency: "unbounded" }));
+    const asked = () => started[0]?.asked.length ?? 0;
+    await eventually(() => asked() >= 15);
+    await Bun.sleep(100);
+    expect(asked()).toBe(15);
+  });
+
+  test("a clock that is set back makes no question longer", async () => {
+    const reach = makeReach(helpers().start, { wait: 100 });
+    const answer = run(reach.answers(`${drive}/codex`));
+    await Bun.sleep(10);
+    setSystemTime(new Date(Date.now() - 3_600_000));
+    expect(await Promise.race([answer, Bun.sleep(4000).then(() => "still waits")])).toBe(false);
+  });
+
   test("a helper that cannot start leaves every path as readable as before", async () => {
     const reach = makeReach(helperOf([path.join(scratch("no-helper"), "missing")]));
     expect(await run(reach.answers("/home/a"))).toBe(true);
@@ -99,6 +157,44 @@ describe("whether a path answers", () => {
     const reach = makeReach(helperOf([process.execPath, "-e", deaf]));
     await run(reach.ready);
     expect(await run(reach.answers("/home/a"))).toBe(true);
+  });
+
+  test("only the newest question for a path counts", async () => {
+    const late = 'console.log("ready"); process.stdin.on("data", (data) => String(data).includes("2 ") && console.log("1"));';
+    const answered: Array<string> = [];
+    await new Promise<void>((resolve) => {
+      const helper = helperOf([process.execPath, "-e", late])({
+        ready: async () => {
+          helper.ask("/home/a");
+          await Bun.sleep(50);
+          helper.ask("/home/a");
+          await Bun.sleep(200);
+          helper.end();
+        },
+        answered: (file) => void answered.push(file),
+        gone: resolve,
+      });
+    });
+    expect(answered).toEqual([]);
+  });
+
+  test("the engine program itself is the helper", async () => {
+    const answered = await new Promise((resolve) => {
+      const helper = helperOf([process.execPath, path.join(import.meta.dir, "..", "main.ts")])({ ready: () => helper.ask("/home/a"), answered: (file) => (helper.end(), resolve(file)), gone: () => resolve("gone") });
+    });
+    expect(answered).toBe("/home/a");
+  });
+
+  test.skipIf(process.platform === "win32")("a healthy path answers while a hundred others hang in the helper, and each of those once its drive is back", async () => {
+    const root = scratch("hanging");
+    const silent = Array.from({ length: 100 }, (_, at) => path.join(root, `${at}.silent`));
+    expect(Bun.spawnSync(["mkfifo", ...silent]).exitCode).toBe(0);
+    const reach = makeReach(helperOf(child), { wait: 1000, freshFor: 0 });
+    const hanging = await run(Effect.forEach(silent, reach.answers, { concurrency: "unbounded" }));
+    const healthy = await run(reach.answers(path.join(root, "settings.json")));
+    const back = run(Effect.forEach(silent, reach.whenAnswers, { concurrency: "unbounded", discard: true }));
+    for (const file of silent) fs.closeSync(fs.openSync(file, "r+"));
+    expect({ hanging: hanging.includes(true), healthy, back: await Promise.race([back.then(() => true), Bun.sleep(4000).then(() => false)]) }).toEqual({ hanging: false, healthy: true, back: true });
   });
 
   test("one helper answers for a file, a missing file, a folder and a missing folder", async () => {

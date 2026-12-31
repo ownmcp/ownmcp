@@ -93,7 +93,7 @@ export const installVendor = (where: Root, id: VendorClient, { fault = "none", b
   placeProgram(folder, program, [process.execPath, path.join(import.meta.dir, "vendor-program.ts"), order]);
 };
 
-export type Options = { readonly qualified?: boolean; readonly unsupported?: Settings["unsupported"]; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly contents?: Settings["contents"]; readonly on?: System; readonly answers?: Settings["answers"]; readonly vendorWait?: number; readonly formerWait?: number; readonly reach?: Reach };
+export type Options = { readonly qualified?: boolean; readonly unsupported?: Settings["unsupported"]; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly contents?: Settings["contents"]; readonly on?: System; readonly answers?: Settings["answers"]; readonly vendorWait?: number; readonly formerWait?: number; readonly retryAfter?: number; readonly reach?: Reach };
 
 export const environmentOf = ({ surroundings: { roots, loginPath, variables } }: Root) => {
   const { CODEX_HOME: _, CLAUDE_CONFIG_DIR: __, ...inherited } = process.env;
@@ -125,6 +125,7 @@ export const configuratorIn = (where: Root, options: Options = {}) =>
       later: (work) => Effect.asVoid(Effect.forkIn(work, lifetime)),
       ...(options.vendorWait === undefined ? {} : { vendorWait: options.vendorWait }),
       ...(options.formerWait === undefined ? {} : { formerWait: options.formerWait }),
+      ...(options.retryAfter === undefined ? {} : { retryAfter: options.retryAfter }),
       ...(options.reached === undefined ? {} : { reached: options.reached }),
       ...(options.contents === undefined ? {} : { contents: options.contents }),
     });

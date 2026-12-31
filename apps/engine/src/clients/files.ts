@@ -154,11 +154,13 @@ export const moveAside = (file: string, aside: string) =>
 
 export class Silent extends Data.TaggedError("Silent")<{ readonly file: string }> {}
 
+const isLost = (error: unknown) => typeof error === "object" && error !== null && "syscall" in error && !isRefusal(error);
+
 export const filesThrough = (answers: (file: string) => Effect.Effect<boolean>) => {
   const through =
     <Rest extends ReadonlyArray<unknown>, A>(use: (file: string, ...rest: Rest) => Effect.Effect<A>) =>
     (file: string, ...rest: Rest): Effect.Effect<A, Silent> =>
-      Effect.flatMap(answers(file), (answered) => (answered ? use(file, ...rest) : Effect.fail(new Silent({ file }))));
+      Effect.flatMap(answers(file), (answered) => (answered ? Effect.catchDefect(use(file, ...rest), (defect) => (isLost(defect) ? Effect.fail(new Silent({ file })) : Effect.die(defect))) : Effect.fail(new Silent({ file }))));
   const reachable = (file: string) => Effect.catchDefect(Effect.orElseSucceed(through(inodeOf)(file), () => undefined), () => Effect.succeed(undefined));
   return {
     observe: through(observe),

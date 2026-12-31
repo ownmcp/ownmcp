@@ -23,6 +23,8 @@ const signedOut = ["-c", "features.plugins=false", "-c", "cli_auth_credentials_s
 
 const ownTestWait = 15_000;
 
+const endWait = 2000;
+
 const stopped = async (child: Started) => {
   if (system !== "win32") {
     try {
@@ -33,7 +35,7 @@ const stopped = async (child: Started) => {
   } else if (child.exitCode === null) {
     await Bun.spawn([path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "taskkill.exe"), "/T", "/F", "/PID", String(child.pid)], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true }).exited;
   }
-  await child.exited;
+  await Promise.race([child.exited, Bun.sleep(endWait)]);
 };
 
 const during = async <A>(program: string, args: ReadonlyArray<string>, env: Environment, wait: number, use: (child: Started) => Promise<A>): Promise<A | undefined> => {

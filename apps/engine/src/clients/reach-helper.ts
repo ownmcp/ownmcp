@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { Schema } from "effect";
-import { ready } from "./reach-mode.ts";
+import { proof, ready } from "./reach-mode.ts";
 
 const decodePath = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
 
@@ -15,7 +15,8 @@ const say = (line: string) => fs.writeSync(1, `${line}\n`);
 
 const answer = async (line: string) => {
   const space = line.indexOf(" ");
-  await touch(decodePath(line.slice(space + 1)));
+  const file = decodePath(line.slice(space + 1));
+  if (file !== proof) await touch(file);
   say(line.slice(0, space));
 };
 

@@ -2,9 +2,12 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { Effect, Fiber, Option, Result, Schedule } from "effect";
-import { bytesOf, configuratorIn, connectIn, definition, destinationIn, type Options, prepareDirectory, type Root, rootIn } from "../../test/configurator-fixture.ts";
+import { bytesOf, configuratorIn, connectIn, definition, destinationIn, installVendor, type Options, prepareDirectory, type Root, rootIn, vendorCalls, type VendorClient } from "../../test/configurator-fixture.ts";
 import { driveAt } from "../../test/silent-drive.ts";
+import { system } from "../system.ts";
 import type { Configurator, Point } from "./configurator.ts";
+import { copiesOf } from "./layer.ts";
+import type { Reach } from "./reach.ts";
 
 const codex = definition("codex-cli");
 
@@ -31,6 +34,26 @@ const onDrive = () => {
   const stopAt = (point: Point) => ({ reached: (at: Point) => (at === point ? drive.stop : Effect.void) });
   return { where, file, drive, life, stopAt };
 };
+
+const away = {
+  "is not mounted": () => undefined,
+  "answers with an error": (folder: string) => fs.symlinkSync(folder, folder),
+};
+
+type Away = keyof typeof away;
+
+const isAway: ReadonlyArray<Away> = system === "win32" ? ["is not mounted"] : ["is not mounted", "answers with an error"];
+
+const takenAway = (file: string, how: Away) =>
+  Effect.sync(() => {
+    const folder = path.dirname(file);
+    fs.renameSync(folder, `${folder}.away`);
+    away[how](folder);
+    return Effect.sync(() => {
+      fs.rmSync(folder, { force: true });
+      fs.renameSync(`${folder}.away`, folder);
+    });
+  });
 
 const entryIn = (file: string) => (bytesOf(file) ?? "").includes("ownmcp");
 
@@ -214,5 +237,166 @@ describe("a settings folder that does not answer", () => {
       }),
     );
     expect(seen).toEqual({ state: "changed", isKept: true });
+  });
+
+  test.each(isAway)("an undo still waits while the drive %s, and takes the entry out once it is back", async (how) => {
+    const { file, drive, life } = onDrive();
+    const seen = await life(
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          yield* drive.stop;
+          yield* answerOf(configurator.undo({ client: codex }));
+          const back = yield* takenAway(file, how);
+          yield* drive.answer;
+          yield* Effect.sleep(60);
+          const { state } = yield* shown(configurator);
+          yield* back;
+          return { state, then: yield* settled(configurator), entry: entryIn(file) };
+        }),
+      { retryAfter: 20 },
+    );
+    expect(seen).toEqual({ state: "not_answering", then: "absent", entry: false });
+  });
+
+  test.each(isAway)("a start while the drive %s keeps the undo waiting", async (how) => {
+    const { file, drive, life } = onDrive();
+    await life(({ connect, undo }) => Effect.gen(function* () {
+      yield* connect(request);
+      yield* drive.stop;
+      yield* answerOf(undo({ client: codex }));
+    }));
+    await Effect.runPromise(drive.answer);
+    const back = await Effect.runPromise(takenAway(file, how));
+    const seen = await life(
+      (configurator) =>
+        Effect.gen(function* () {
+          const { state } = yield* shown(configurator);
+          yield* back;
+          return { state, then: yield* settled(configurator), entry: entryIn(file) };
+        }),
+      { retryAfter: 20 },
+    );
+    expect(seen).toEqual({ state: "not_answering", then: "absent", entry: false });
+  });
+
+  test.skipIf(system === "win32")("a connect waits when the drive answers with an error after the entry was written, and counts once the drive is back", async () => {
+    const { file, life } = onDrive();
+    let back: Effect.Effect<void> = Effect.void;
+    const seen = await life(
+      (configurator) =>
+        Effect.gen(function* () {
+          const connect = yield* answerOf(configurator.connect(request));
+          const { state } = yield* shown(configurator);
+          yield* back;
+          return { connect, state, then: yield* settled(configurator), entry: entryIn(file) };
+        }),
+      { retryAfter: 20, reached: (point) => (point === "connect:linked" ? Effect.map(takenAway(file, "answers with an error"), (undo) => void (back = undo)) : Effect.void) },
+    );
+    expect(seen).toEqual({ connect: "ConfigUnreadable", state: "not_answering", then: "valid", entry: true });
+  });
+
+  test("another undo or connect goes on at once when the drive is back, and says that it cannot read the settings before", async () => {
+    const { file, drive, life } = onDrive();
+    const seen = await life(
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          yield* drive.stop;
+          yield* answerOf(configurator.undo({ client: codex }));
+          const aside = `${file}.aside`;
+          fs.renameSync(file, aside);
+          fs.mkdirSync(file);
+          yield* drive.answer;
+          const before = [yield* answerOf(configurator.undo({ client: codex })), yield* answerOf(configurator.connect(request))];
+          fs.rmdirSync(file);
+          fs.renameSync(aside, file);
+          return { before, undo: yield* answerOf(configurator.undo({ client: codex })), entry: entryIn(file), connect: yield* answerOf(configurator.connect(request)) };
+        }),
+      { retryAfter: 60_000 },
+    );
+    expect(seen).toEqual({ before: ["ConfigUnreadable", "ConfigUnreadable"], undo: "already_absent", entry: false, connect: "applied" });
+  });
+
+  test("an undo that the user repeats ends when the folder is gone for good", async () => {
+    const { file, drive, life } = onDrive();
+    const seen = await life(
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          yield* drive.stop;
+          yield* answerOf(configurator.undo({ client: codex }));
+          fs.rmSync(path.dirname(file), { recursive: true });
+          yield* drive.answer;
+          return { undo: yield* answerOf(configurator.undo({ client: codex })), state: yield* settled(configurator) };
+        }),
+      { retryAfter: 60_000 },
+    );
+    expect(seen).toEqual({ undo: "already_absent", state: "absent" });
+  });
+
+  test("a drive that goes silent again while a waiting undo ends keeps it waiting", async () => {
+    const { file, drive, life } = onDrive();
+    let stops = 0;
+    const seen = await life(
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          yield* drive.stop;
+          yield* answerOf(configurator.undo({ client: codex }));
+          stops = 1;
+          yield* drive.answer;
+          yield* Effect.sync(() => stops).pipe(Effect.repeat({ until: (left) => left === 0, schedule: Schedule.spaced("10 millis") }), Effect.timeout("4 seconds"), Effect.orDie);
+          yield* Effect.sleep(120);
+          const [{ state }, kept] = [yield* shown(configurator), entryIn(file)];
+          yield* drive.answer;
+          return { state, kept, then: yield* settled(configurator), entry: entryIn(file) };
+        }),
+      { retryAfter: 20, reached: (point) => Effect.suspend(() => (point === "undo:intent" && stops > 0 ? Effect.andThen(drive.stop, Effect.sync(() => void (stops -= 1))) : Effect.void)) },
+    );
+    expect(seen).toEqual({ state: "not_answering", kept: true, then: "absent", entry: false });
+  });
+
+  test.each(["codex-cli", "claude-code"] as const)("an undo waits when the folder goes silent while %s removes the entry", async (id: VendorClient) => {
+    const where = rootIn(`silent-${id}`);
+    const client = definition(id);
+    prepareDirectory(where, client);
+    installVendor(where, id);
+    const file = destinationIn(where, client);
+    fs.writeFileSync(file, id === "codex-cli" ? 'model = "x"\n' : '{"theme":"dark"}');
+    const drive = driveAt(path.dirname(file));
+    const base = drive.reach();
+    let isArmed = false;
+    const answers: Reach["answers"] = (each) => Effect.suspend(() => (isArmed && fs.existsSync(vendorCalls(where)) ? Effect.andThen(drive.stop, base.answers(each)) : base.answers(each)));
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const configurator = yield* configuratorIn(where, { reach: { ...base, answers }, qualifies: (_, operation) => Effect.succeed(operation === "vendorWrite"), retryAfter: 20 });
+          const registered = Effect.map(configurator.registration(client, { chosen: id, find: () => Effect.succeed(Option.some({})) }), ({ state }) => state);
+          const connect = yield* answerOf(configurator.connect({ client, profile: id }));
+          installVendor(where, id, { fault: "lies" });
+          fs.rmSync(vendorCalls(where), { force: true });
+          isArmed = true;
+          const undo = yield* answerOf(configurator.undo({ client }));
+          const waits = yield* registered;
+          isArmed = false;
+          installVendor(where, id);
+          yield* drive.answer;
+          const then = yield* registered.pipe(Effect.repeat({ until: (state) => state !== "not_answering", schedule: Schedule.spaced("20 millis") }), Effect.timeout("15 seconds"));
+          return { connect, undo, waits, then, entry: entryIn(file) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ connect: "applied", undo: "ConfigUnreadable", waits: "not_answering", then: "absent", entry: false });
+  }, 30_000);
+
+  test("a program in a silent folder is not looked at", async () => {
+    const where = rootIn("silent-program");
+    installVendor(where, "codex-cli");
+    const base = driveAt(where.root);
+    const copies = () => Effect.runPromise(copiesOf(system, where.surroundings, codex, base.reach()));
+    const before = (await copies()).length;
+    await Effect.runPromise(base.stop);
+    expect({ before, silent: await copies() }).toEqual({ before: 1, silent: [] });
   });
 });
