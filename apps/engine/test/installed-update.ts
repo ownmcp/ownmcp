@@ -371,6 +371,15 @@ const nextStarts = async (target: Target, feed: ReturnType<typeof serve>) => {
     });
   }
   await waits();
+  await row('a start with "Update automatically" off leaves the version to a click', async () => {
+    fs.writeFileSync(path.join(updateFolder(target), "automatic.json"), "false");
+    const app = await start(target);
+    const offered = await reaches("The row with the version", () => states(app.pid).some(({ kind }) => kind === "ready"));
+    await Bun.sleep(5_000);
+    const tried = fs.existsSync(path.join(updateFolder(target), "attempts.json"));
+    return verdict(offered && !tried && running(app.pid) && versionsOf().every(({ version }) => version === installed), `tried ${tried}, ${observed()}`);
+  });
+  await waits();
   await row("a version that was stopped after the download is not installed", async () => {
     feed.turn("stopped");
     await start(target);
