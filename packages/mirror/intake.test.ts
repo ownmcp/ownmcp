@@ -234,6 +234,36 @@ describe("the messages of a chat", () => {
   });
 });
 
+describe("the messages that an alias can join", () => {
+  const joined = (alias: Parameters<IntakeStore["joinedBy"]>[0], changes: ReadonlyArray<Change>, notes: ReadonlyArray<Note>) =>
+    onDesk(({ intake, commit }) => Effect.andThen(Effect.andThen(commit(...changes), intake.keep(notes)), Effect.map(intake.joinedBy(alias), (ids) => ids.toSorted())));
+
+  test("of a message are both groups", async () => {
+    expect(await joined({ kind: "message", from: "a", to: "c" }, [], [...group("message", "a", "b"), ...group("message", "c", "d")])).toEqual(["a", "b", "c", "d"]);
+  });
+
+  test("of a chat are the ones that stand under both ids or have a trace", async () => {
+    const changes = [said("both"), said("both", { chat: "garden-hidden" }), said("old"), said("new", { chat: "garden-hidden" }), said("traced"), said("alone"), said("elsewhere"), said("elsewhere", { chat: "kitchen" })];
+    expect(await joined({ kind: "thread", from: "garden", to: "garden-hidden" }, changes, [...group("message", "old", "new"), traced("traced", { thread: "garden-hidden" }), traced("unseen"), traced("far", { thread: "kitchen" })])).toEqual(["both", "new", "old", "traced", "unseen"]);
+  });
+
+  test("of a person are the ones with a trace of theirs, and their messages that stand under two ids in one chat", async () => {
+    const changes = [
+      said("both"),
+      said("both", { chat: "garden-hidden", by: "ada-hidden" }),
+      said("old"),
+      said("new", { by: "ada-hidden" }),
+      said("alone"),
+      said("bo's", { by: "bo" }),
+      said("bo's", { chat: "garden-hidden", by: "bo" }),
+      said("near"),
+      said("far", { chat: "kitchen", by: "ada-hidden" }),
+    ];
+    const notes = [...group("thread", "garden", "garden-hidden"), ...group("message", "old", "new"), ...group("message", "near", "far"), traced("deleted", { author: "ada-hidden" }), traced("another", { author: "bo" })];
+    expect(await joined({ kind: "person", from: "ada", to: "ada-hidden" }, changes, notes)).toEqual(["both", "deleted", "new", "old"]);
+  });
+});
+
 describe("a large store", () => {
   test("no question of the intake reads a whole table of messages, notes or occurrences, and the reads of today stay as they are", async () => {
     const texts = new Set<string>();
@@ -260,6 +290,7 @@ describe("a large store", () => {
           const intakePlans = yield* plansOf(
             Effect.all([
               intake.around(names),
+              ...(["message", "person", "thread"] as const).map((kind) => intake.joinedBy({ kind, from: "a", to: "b" })),
               intake.messagesIn({ thread: "garden", until: at("10:00"), limit: 1 }),
               intake.bounds,
               intake.recorded("stream", ["o1"]),
