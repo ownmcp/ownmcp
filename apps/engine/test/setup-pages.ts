@@ -79,7 +79,8 @@ public static class Setup {
       if (!IsWindowVisible(window) || !IsWindowEnabled(window) || !IsOf(window, "#32770") || !Title(window).StartsWith("OwnMCP")) return true;
       if (GetDlgItem(window, 1028) == IntPtr.Zero) {
         seen.Add(Text(GetDlgItem(window, 0xFFFF)));
-        PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        if (GetDlgItem(window, 1) == IntPtr.Zero) PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        else Choose(window, 1);
         return true;
       }
       var reason = Reason(window);
