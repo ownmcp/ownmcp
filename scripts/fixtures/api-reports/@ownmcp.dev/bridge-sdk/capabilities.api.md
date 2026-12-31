@@ -32,6 +32,7 @@ export const Capabilities: Schema.Struct<{
             readonly filesPerMessage: Schema.Int;
             readonly uploadBytes: Schema.Int;
             readonly minWriteInterval: Schema.DurationFromMillis;
+            readonly fileWithoutText: Schema.optionalKey<Schema.Literal<true>>;
         }>>;
     }>;
     readonly messageIds: Schema.optionalKey<Schema.Literal<"account">>;
@@ -170,6 +171,7 @@ export const Descriptor: Schema.Struct<{
         readonly filesPerMessage: Schema.Int;
         readonly uploadBytes: Schema.Int;
         readonly minWriteInterval: Schema.DurationFromMillis;
+        readonly fileWithoutText: Schema.optionalKey<Schema.Literal<true>>;
     }>>;
 }>;
 
@@ -199,6 +201,7 @@ export const Limits: Schema.Struct<{
     readonly filesPerMessage: Schema.Int;
     readonly uploadBytes: Schema.Int;
     readonly minWriteInterval: Schema.DurationFromMillis;
+    readonly fileWithoutText: Schema.optionalKey<Schema.Literal<true>>;
 }>;
 
 // @public (undocumented)
