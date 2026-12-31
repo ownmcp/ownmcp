@@ -1,4 +1,5 @@
-import { type Effect, type Redacted, Schema } from "effect";
+import { Effect, Option, type Redacted, Schema } from "effect";
+import { ChatError } from "effect/chat";
 import { isAppScheme, isAtPlace, isLink, isWebAddress, networkAddress } from "./address.ts";
 import { type SignInPlaces, SignInScheme, type SiteAddress } from "./capabilities.ts";
 import { ProvenIdentity } from "./identity.ts";
@@ -90,10 +91,27 @@ export type LoginAttempt = typeof LoginAttempt.Type;
 
 export class WaitEnded extends Schema.TaggedError<WaitEnded>()("WaitEnded", { stepId: StepId, cause: Schema.Literals(["replaced", "expired", "cutoff", "refused", "cancelled", "interrupted"]) }) {}
 
-export type StepAnswer<Step extends OfferedStep> = Step extends { readonly _tag: "Input" | "Unlock" } ? Readonly<Record<string, Redacted.Redacted<string>>> : Step extends { readonly _tag: "Browser" | "OAuth" } ? { readonly address: Redacted.Redacted<string> } : never;
+type Offered<Tag extends OfferedStep["_tag"]> = Extract<OfferedStep, { readonly _tag: Tag }>;
+
+export type KeyIn<Key> = (address: Redacted.Redacted<string>) => Option.Option<Key>;
+
+export interface Offer {
+  <Key>(step: Offered<"Browser">, keyIn: KeyIn<Key>): Effect.Effect<Key, WaitEnded | ChatError.ChatError>;
+  (step: Offered<"Input" | "Unlock">): Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>, WaitEnded>;
+  (step: Offered<"OAuth">): Effect.Effect<{ readonly address: Redacted.Redacted<string> }, WaitEnded>;
+  (step: Offered<"Display">): Effect.Effect<never, WaitEnded>;
+}
+
+export const keyOf = <Key>(platform: string, address: Redacted.Redacted<string>, keyIn: KeyIn<Key> | undefined): Effect.Effect<Key, ChatError.ChatError> =>
+  Effect.suspend(() =>
+    Option.match(keyIn === undefined ? Option.none<Key>() : Option.flatten(Option.filter(Option.liftThrowable(keyIn)(address), (found) => Option.isOption(found))), {
+      onNone: () => Effect.fail(new ChatError.ChatError({ platform, op: "sign_in", reason: new ChatError.Unauthenticated({}) })),
+      onSome: Effect.succeed,
+    }),
+  );
 
 export interface SignIn {
   readonly attempt: LoginAttemptId;
   readonly redirect: string;
-  readonly offer: <const Step extends OfferedStep>(step: Step) => Effect.Effect<StepAnswer<Step>, WaitEnded>;
+  readonly offer: Offer;
 }
