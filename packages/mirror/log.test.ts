@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
-import { Deferred, Effect, Fiber, Option } from "effect";
+import { Deferred, Effect, Fiber, Logger, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import { openWithThread, readOpened, type StoreOptions } from "./store.ts";
 import { copiedPages, mostLoggedPages, provingPages, waitedPages } from "./store-settings.ts";
-import { idleFor, makeStoreThread, storeWorker } from "./store-thread.ts";
+import { idleFor, makeStoreThread, type StoreThread, storeWorker } from "./store-thread.ts";
 import type { Job, Reply, Request } from "./store-worker.ts";
 import { memoryHolds } from "./test/memory.ts";
 import { bodies, carrier, keyOf, optionsOf, scratch, withStore, writtenLarge } from "./test/support.ts";
@@ -224,6 +224,39 @@ describe("the log of a store", () => {
         }),
       );
       expect(outcome).toEqual({ order: ["proof", "write"], copied: 0 });
+    });
+  }, 120_000);
+
+  test("has its size reported once while its thread gives no answer, and never where the thread answers", async () => {
+    await scratch(async (directory) => {
+      const reportedOf = (name: string, options: Partial<StoreOptions>, use: (file: string, thread: StoreThread) => Effect.Effect<void>) => {
+        const warnings: Array<unknown> = [];
+        const listening = Logger.layer([Logger.make(({ message }) => void warnings.push(message))]);
+        return withStore(
+          fresh(path.join(directory, `other-${name}`)),
+          Effect.gen(function* () {
+            const file = path.join(directory, name);
+            const { sql, thread } = yield* openWithThread(fresh(file, options));
+            yield* filledAbove(file, copiedPages, (turn) => Effect.provideService(writtenLarge(turn), SqlClient.SqlClient, sql));
+            yield* use(file, thread);
+            return [...warnings];
+          }).pipe(Effect.provide(listening)),
+        );
+      };
+      const { worker, release } = holding("Copy");
+      let bytes = 0;
+      const silent = await reportedOf("a.db", { worker, within: { waitedFor: 60_000, answersWithin: 20 } }, (file, thread) =>
+        Effect.gen(function* () {
+          const copy = thread.copied();
+          while (!thread.isGone()) yield* someTurns;
+          yield* someTurns;
+          bytes = statSync(`${file}-wal`).size;
+          release();
+          yield* Effect.promise(() => copy);
+        }),
+      );
+      const answering = await reportedOf("b.db", {}, (_file, thread) => Effect.asVoid(Effect.promise(() => thread.copied())));
+      expect({ silent, answering }).toEqual({ silent: [[`The background thread of a store gives no answer. The log of the store has ${bytes} bytes.`]], answering: [] });
     });
   }, 120_000);
 

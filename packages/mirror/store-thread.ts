@@ -12,6 +12,7 @@ export const storeWorker = () => new Worker(new URL("./store-worker.ts", import.
 export interface ThreadOptions extends Pick<Place, "addon" | "file" | "key"> {
   readonly worker?: () => Worker;
   readonly within?: Partial<Limits>;
+  readonly onSilent?: () => void;
 }
 
 interface Running {
@@ -33,7 +34,7 @@ const copyOf = (key: Uint8Array) => {
   return copy;
 };
 
-export const makeStoreThread = ({ addon, file, key, worker: started = storeWorker, within: own }: ThreadOptions) => {
+export const makeStoreThread = ({ addon, file, key, worker: started = storeWorker, within: own, onSilent }: ThreadOptions) => {
   const { answersWithin, closedWithin } = { ...limits, ...own };
   const held = copyOf(key);
   const stop = new SharedArrayBuffer(4);
@@ -77,6 +78,7 @@ export const makeStoreThread = ({ addon, file, key, worker: started = storeWorke
   const heard = async (answer: Promise<Answer>) => {
     const silence = setTimeout(() => {
       isSilent = true;
+      onSilent?.();
     }, answersWithin);
     silence.unref();
     const given = await answer;
