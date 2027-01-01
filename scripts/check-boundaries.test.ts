@@ -1024,8 +1024,8 @@ describe("checkNamedDependencies", () => {
     expect(
       await layered({ ...probe, "packages/core/data.json": "{}\n", "packages/core/label.tsx": 'import data from "./data.json" with { type: "json" };\nexport const label = <span>{data}</span>;\n' }),
     ).toEqual(unlisted("packages/core/label.tsx", "runtime/jsx-runtime", "runtime/jsx-dev-runtime"));
-    expect(await layered({ ...probe, "packages/core/label.tsx": "const props = {};\nexport const label = <span {...props} key=\"a\" />;\n" }, listed)).toEqual(
-      unlisted("packages/core/label.tsx", "react"),
+    expect(await layered({ ...probe, "packages/core/label.tsx": "/** @jsxImportSource planted */\nconst props = {};\nexport const label = <span {...props} key=\"a\" />;\n" }, listed)).toEqual(
+      unlisted("packages/core/label.tsx", "planted"),
     );
     expect(await layered({ ...probe, "packages/core/label.tsx": "/** @jsxImportSource planted */\nexport const label = <span />;\n" }, listed)).toEqual(
       unlisted("packages/core/label.tsx", "planted/jsx-runtime", "planted/jsx-dev-runtime"),

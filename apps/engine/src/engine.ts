@@ -258,6 +258,7 @@ export const runCommand = async <E>(command: Effect.Effect<void, E, Layer.Succes
   const serves = daemon || (args[0] === "probe" && args[1] === "issuer");
   const written = lineOf(system, daemon ? homeFolders() : []);
   const { broken, codeOf } = serves ? endsOnUncaught(written, within) : { broken: Effect.never, codeOf: (code: number) => code };
+  setInterval(() => undefined, 2 ** 31 - 1);
   const exit = await Effect.runPromiseExit(
     command.pipe(
       Effect.catchIf(CliError.isCliError, () => Effect.fail(new UsageError())),

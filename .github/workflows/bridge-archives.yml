@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 env:
-  BUN_PIN: 1.4.5
+  BUN_PIN: 1.5.0
   GIT_HTTP_LOW_SPEED_LIMIT: 1000
   GIT_HTTP_LOW_SPEED_TIME: 30
 

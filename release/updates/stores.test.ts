@@ -33,7 +33,7 @@ test("reads the stores of a released version from its tag, in the order of their
   await write({ dispatch: ["1_journal"] });
   expect(await storesAt(folder)("0.1.0")).toEqual({ dispatch: ["1_journal", "2_spent", "10_calls"] });
   expect(await storesHere(folder)).toEqual({ dispatch: ["1_journal"] });
-  expect(storesAt(folder)("0.2.0")).rejects.toThrow("The tag v0.2.0 has no release/stores.json.");
+  await expect(storesAt(folder)("0.2.0")).rejects.toThrow("The tag v0.2.0 has no release/stores.json.");
   await write({ dispatch: ["journal"] });
-  expect(storesHere(folder)).rejects.toThrow("release/stores.json has no list of migrations for dispatch.");
+  await expect(storesHere(folder)).rejects.toThrow("release/stores.json has no list of migrations for dispatch.");
 });
