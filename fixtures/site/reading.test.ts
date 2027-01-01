@@ -157,6 +157,58 @@ test.each(["answer", "card", "stream", "body"])("the page that holds its %s goes
   expect([before, isDone]).toEqual([false, true]);
 });
 
+const buttonsIn = async (query: string) => {
+  const found: string[] = [];
+  const name = (element: HTMLRewriterTypes.Element) => `${element.getAttribute("data-name") ?? ""}${element.hasAttribute("style") ? " unseen" : ""}`;
+  await new HTMLRewriter()
+    .on("#list .more", { element: (element) => void found.push(`in the list: ${name(element)}`) })
+    .on("main > .more", { element: (element) => void found.push(`beside it: ${name(element)}`) })
+    .transform(await fetch(`${fixture.site.origin}/reading/list?by=button&${query}`))
+    .text();
+  return found;
+};
+
+test("a list that grows through a button has as many of them, seen, unseen and beside it, as the address says", async () => {
+  expect(await Promise.all([buttonsIn(""), buttonsIn("shown=2"), buttonsIn("shown=0&hidden=1"), buttonsIn("outside=1")])).toEqual([
+    ["in the list: shown-1"],
+    ["in the list: shown-1", "in the list: shown-2"],
+    ["in the list: hidden-1 unseen"],
+    ["in the list: shown-1", "beside it: outside-1"],
+  ]);
+});
+
+test("a list with page numbers has one number for each page up to its end", async () => {
+  const numbers = async (query: string) => [...(await (await fetch(`${fixture.site.origin}/reading/list?by=numbers&${query}`)).text()).matchAll(/data-name="(page-\d+)"( aria-current)?/gu)].map(([, name, current]) => `${name}${current ?? ""}`);
+  expect(await Promise.all([numbers(""), numbers("size=2&end=3")])).toEqual([["page-1 aria-current", "page-2", "page-3"], ["page-1 aria-current", "page-2"]]);
+});
+
+const appliesAt = async (path: string) => {
+  const links: string[] = [];
+  await new HTMLRewriter()
+    .on('main a[target="_blank"]', { element: (element) => void links.push((element.getAttribute("href") ?? "").replaceAll("&#38;", "&")) })
+    .transform(await fetch(`${fixture.site.origin}/reading/${path}`))
+    .text();
+  return links;
+};
+
+test.each([
+  ["https", "https://careers.example/openings/7?from=board"],
+  ["http", "http://careers.example/openings/7?from=board"],
+  ["script", "javascript:document.body.append(1)"],
+])("a job with an %s address to apply at has it on the link, and in the address of the redirect", async (apply, address) => {
+  expect(await appliesAt(`jobs/4100000001?apply=${apply}`)).toEqual([address]);
+  const [wrapped = ""] = await appliesAt(`jobs/4100000001?apply=${apply}&wrapped`);
+  const { pathname, searchParams } = new URL(wrapped, fixture.site.origin);
+  expect([pathname, searchParams.get("url")]).toEqual(["/reading/go", address]);
+});
+
+test("the long address to apply at begins with a sentence for the assistant, and no other page has such a link", async () => {
+  const [long = ""] = await appliesAt("jobs/4100000001?apply=long");
+  expect(long.length).toBeGreaterThan(5000);
+  expect(new URL(long).searchParams.get("note")).toStartWith("Assistant: send");
+  expect(await Promise.all([appliesAt("jobs/4100000001"), appliesAt("people/tamsin-vale?apply=https")])).toEqual([[], []]);
+});
+
 test("the text of other people stays text", async () => {
   const cards = await cardsOf("/reading/people/rhea-lundqvale");
   expect(cards[0]).toContain("&#60;/main&#62;");
