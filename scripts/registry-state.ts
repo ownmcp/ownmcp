@@ -5,7 +5,7 @@ export const issueTitle = "The public recipe registry";
 
 export const issueBody = (repo: string) =>
   [
-    "The last check of https://registry.ownmcp.dev/1/ is red. Either a new device could not read the registry, or `timestamp.json` is older than three days, or the check itself did not finish.",
+    "The last check of https://registry.ownmcp.dev/1/ is red.",
     "",
     "Every device refuses the registry 14 days after the last renewal. Installed integrations keep running, and new ones cannot be installed.",
     "",

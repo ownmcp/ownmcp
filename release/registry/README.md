@@ -2,13 +2,16 @@
 
 ## State today
 
-`release/registry/root.json` and `release/tuf/root.json` are the first real roots. Both end on 2027-12-01. The secrets of the four environments are set. The registry has no release yet, so `https://registry.ownmcp.dev/1/` answers with HTTP 404.
+`release/registry/root.json` and `release/tuf/root.json` are the first real roots. Both end on 2027-12-01. The secrets of the four environments are set. The registry is public at `https://registry.ownmcp.dev/1/`.
 
-| Works today | Needs the workflows and the first release in `ownmcp-integrations/registry` |
-| --- | --- |
-| Tests in `release/registry/` and the local drill with `scripts/release/registry-drill.ts`, both with test keys | `registry verify` in `.github/workflows/registry-state.yml` against `https://registry.ownmcp.dev/1/` |
-| `keys.ts` (`check`, `renew`) and `root.ts check` | `.github/workflows/registry-workflows.yml` |
-| Building the desktop app for users, with the real roots inside | Installing a recipe from `https://registry.ownmcp.dev/1/` |
+Works today:
+
+- Tests in `release/registry/` and the local drill with `scripts/release/registry-drill.ts`, both with test keys
+- `keys.ts` (`check`, `renew`) and `root.ts check`
+- Building the desktop app for users, with the real roots inside
+- `registry verify` in `.github/workflows/registry-state.yml` against `https://registry.ownmcp.dev/1/`
+- `.github/workflows/registry-workflows.yml`
+- Installing a recipe from `https://registry.ownmcp.dev/1/`
 
 Build the desktop trust reader in `apps/desktop` before running the local drill:
 
@@ -22,7 +25,7 @@ Run the drill from the repository root:
 bun --no-install scripts/release/registry-drill.ts apps/desktop/target/debug/examples/check
 ```
 
-`registry verify` and `.github/workflows/registry-workflows.yml` start by hand (`workflow_dispatch`) only. Daily schedules start at launch.
+`registry verify` and `.github/workflows/registry-workflows.yml` start every day, and by hand (`workflow_dispatch`).
 
 ## What this folder contains
 
@@ -273,7 +276,7 @@ All three workflows need the real root. `registry-workflows.yml` also needs the 
 | Workflow | Starts | Red when |
 | --- | --- | --- |
 | `refresh.yml` in `ownmcp-integrations/registry` | Daily at 03:43 UTC, or by hand | The renewal or deployment fails, `targets.json` or `snapshot.json` has fewer than 60 days left, or the newest root has fewer than 120 days left. `expiry` runs even after a failed renewal or deployment and writes remaining device acceptance days to the summary. |
-| `registry-state.yml` in `ownmcp/ownmcp`, job `registry verify` | By hand | The desktop reader rejects `https://registry.ownmcp.dev/1/`, or `timestamp.json` is older than 3 days. Only a run on `main` against `https://registry.ownmcp.dev/1/` opens or closes the issue `The public recipe registry`. Job `registry report` opens it and assigns it to `stickerdaniel`. The next green run on `main` against that address closes it. |
-| `registry-workflows.yml` in `ownmcp/ownmcp` | By hand | The workflows on `main` of `ownmcp-integrations/registry` differ from `release/registry/workflows/` at the `OWNMCP_SHA` in `publish.yml`. It opens or updates the issue `Workflows of the recipe registry`, assigns it to `stickerdaniel`, and closes it when they match again. |
+| `registry-state.yml` in `ownmcp/ownmcp`, job `registry verify` | Daily at 06:29 UTC, or by hand | The desktop reader rejects `https://registry.ownmcp.dev/1/`, `timestamp.json` is older than 3 days, `refresh.yml` had no green run for 3 days, or the certificate of `registry.ownmcp.dev` ends within 14 days. Only a run on `main` against `https://registry.ownmcp.dev/1/` opens or closes the issue `The public recipe registry`. Job `registry report` opens it and assigns it to `stickerdaniel`. The next green run on `main` against that address closes it. |
+| `registry-workflows.yml` in `ownmcp/ownmcp` | Daily at 06:47 UTC, or by hand | The workflows on `main` of `ownmcp-integrations/registry` differ from `release/registry/workflows/` at the `OWNMCP_SHA` in `publish.yml`. It opens or updates the issue `Workflows of the recipe registry`, assigns it to `stickerdaniel`, and closes it when they match again. |
 
-Once the daily schedule of `registry-state.yml` starts at launch, a failed `refresh.yml` shows up in `registry verify` when `timestamp.json` is between 3 and 4 days old, which leaves at least 10 of the 14 days for a repair.
+A failed `refresh.yml` turns `registry verify` red between 3 and 4 days after its last green run, which leaves at least 10 of the 14 days for a repair.

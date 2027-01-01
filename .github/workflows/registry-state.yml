@@ -1,6 +1,8 @@
 name: registry state
 
 on:
+  schedule:
+    - cron: "29 6 * * *"
   workflow_dispatch:
     inputs:
       address:
@@ -39,7 +41,20 @@ jobs:
       - name: Read the registry from its public address as a new device
         run: apps/desktop/target/debug/examples/check "$RUNNER_TEMP/device" release/registry/root.json "$ADDRESS" recipes.json 4000000
       - name: Fail when timestamp.json is older than three days
-        run: bun --no-install release/registry/site.ts age "$ADDRESS" 3
+        run: |
+          young() { bun --no-install release/registry/site.ts age "$ADDRESS" 3; }
+          young || { sleep 60; young; }
+      - name: Fail when refresh.yml of the registry had no green run for three days
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          green() { gh api "repos/ownmcp-integrations/registry/actions/workflows/refresh.yml/runs?branch=main&status=success&created=%3E%3D$since&per_page=1" --jq '.workflow_runs[0].html_url // empty' | grep .; }
+          green || { sleep 60; green; }
+      - name: Fail when the certificate of the registry ends within 14 days
+        run: |
+          lasting() { openssl s_client -connect registry.ownmcp.dev:443 -servername registry.ownmcp.dev < /dev/null 2> /dev/null | openssl x509 -noout -enddate -checkend 1209600; }
+          lasting || { sleep 60; lasting; }
 
   report:
     name: registry report
