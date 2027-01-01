@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
-import { isolatedEnvironment, scratch, startDaemon, stopPid } from "./harness.ts";
+import { isolatedEnvironment, run, scratch, startDaemon, stopPid } from "./harness.ts";
 
 test("removes a directory right after the harness stops a process whose executable lies there, 3 times", async () => {
   const outcomes: string[] = [];
@@ -40,6 +40,23 @@ test("a passed and a failed test leave no scratch directory to the next test, an
   expect(left.filter((directory) => fs.existsSync(directory))).toEqual([]);
 });
 
+test("scratch directories lie in the folder for temporary files of the run, unless its path leaves no room for a socket", () => {
+  const short = fs.mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "run-"));
+  const long = path.join(short, "a-longer-folder-than-a-socket-allows");
+  fs.mkdirSync(long);
+  const rootFor = (temporary: string) => {
+    const child = Bun.spawnSync([process.execPath, "-e", `import { scratch } from ${JSON.stringify(path.join(import.meta.dir, "harness.ts"))}; console.log(scratch("place"));`], { env: { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary } });
+    const made = child.stdout.toString().trim();
+    fs.rmSync(made, { recursive: true, force: true });
+    return path.dirname(made);
+  };
+  try {
+    expect([rootFor(short), rootFor(long)]).toEqual([short, process.platform === "win32" ? long : "/tmp"]);
+  } finally {
+    fs.rmSync(short, { recursive: true, force: true });
+  }
+});
+
 const daemonOf = (source: string) => {
   const directory = scratch("daemon");
   fs.writeFileSync(path.join(directory, "daemon.ts"), source);
@@ -55,4 +72,20 @@ test("a daemon has started once it says that it listens, also when no doctor get
 test("a daemon that ends by itself hands over its exit code and what it wrote after its start", async () => {
   const daemon = await daemonOf('console.error("listening on a socket"); setTimeout(() => { console.error("broken"); process.exit(3); }, 200);');
   expect(await daemon.ended).toEqual({ exitCode: 3, log: "listening on a socket\nbroken\n" });
+});
+
+test("a program ends within its limit, also when a child of it keeps the output open", async () => {
+  const directory = scratch("holder");
+  const pid = path.join(directory, "pid");
+  fs.writeFileSync(path.join(directory, "child.ts"), "setTimeout(() => {}, 20_000);");
+  fs.writeFileSync(
+    path.join(directory, "parent.ts"),
+    `const child = Bun.spawn([process.execPath, "child.ts"], { cwd: import.meta.dir, detached: true, stdio: ["ignore", "inherit", "inherit"] });
+await Bun.write(${JSON.stringify(pid)}, String(child.pid));
+console.log("started");
+setTimeout(() => {}, 20_000);`,
+  );
+  const ran = await run([process.execPath, "parent.ts"], { cwd: directory, timeoutMs: 3_000 });
+  await stopPid(Number(fs.readFileSync(pid, "utf8")));
+  expect({ stdout: ran.stdout, ended: ran.ms < 10_000, passed: ran.exitCode === 0 }).toEqual({ stdout: "started\n", ended: true, passed: false });
 });

@@ -101,3 +101,11 @@ test.skipIf(process.platform === "win32")("a run that somebody stops ends at onc
 test("a run goes on after a signal that a test emits itself", async () => {
   expect((await afterSignal('process.emit("SIGTERM")')).wentOn).toBe(true);
 });
+
+test.skipIf(process.platform !== "linux")("a run with Bun's own limit of 5 s says so, and a run with another limit does not", async () => {
+  const file = path.join(directory, "limit.test.ts");
+  await Bun.write(file, 'import { test } from "bun:test";\ntest("passes", () => {});\n');
+  const says = (...command: ReadonlyArray<string>) =>
+    Bun.spawnSync([process.execPath, ...command, file], { cwd: root, env: { ...process.env, BUN_OPTIONS: "", FORCE_COLOR: "0" }, timeout: 60_000, killSignal: "SIGKILL" }).stderr.toString().includes("Bun ends each test after 5 s here.");
+  expect({ alone: says("test"), limited: says("test", "--timeout", "9000"), script: says("run", "test") }).toEqual({ alone: true, limited: false, script: false });
+});

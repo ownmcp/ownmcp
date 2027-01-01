@@ -23,3 +23,11 @@ test.each([
   await logged.promise;
   expect(daemon.logs.filter((shown) => shown.startsWith(start) && shown.includes("no such table: registration"))).toHaveLength(1);
 });
+
+test("an engine under test that breaks before it listens says why instead of leaving its test waiting", async () => {
+  const target = testEndpoint(scratch("taken-endpoint"));
+  const first = runDaemon(platformAt(scratch("taken-first")).place, target);
+  stops.push(first.stop);
+  await first.announced;
+  await expect(runDaemon(platformAt(scratch("taken-second")).place, target).announced).rejects.toThrow(/^The daemon ended before it listened: .*EngineAlreadyRunning/su);
+});

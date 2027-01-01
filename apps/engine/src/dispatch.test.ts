@@ -907,7 +907,7 @@ const servedMixed = async (mixed: CompiledRecipe, accounts: ReadonlyArray<Enroll
   const { lease } = scriptedLease(() => Effect.succeed(executor));
   const target = testEndpoint(installation());
   const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease, recipes));
-  await Promise.race([daemon.announced, daemon.exit.then((exit) => Promise.reject(new Error(`The daemon stopped at start: ${String(exit)}`)))]);
+  await daemon.announced;
   await grantOver(target, mixedGrant);
   const client = await mcpAt(target, "default");
   const replace = (next: CompiledRecipe, paused: boolean) => {
