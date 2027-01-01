@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
-import { isolatedEnvironment, run, scratch, startDaemon, stopPid } from "./harness.ts";
+import { isolatedEnvironment, run, scratch, startDaemon, startOf, stopPid, within } from "./harness.ts";
 
 test("removes a directory right after the harness stops a process whose executable lies there, 3 times", async () => {
   const outcomes: string[] = [];
@@ -30,6 +30,25 @@ test("removes a directory right after the harness stops a process whose executab
     }
   }
   expect(outcomes).toEqual(["removed", "removed", "removed"]);
+});
+
+test("stops the process it noted, and leaves a later one with the same number alone", async () => {
+  const start = () => Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "ignore"] });
+  const earlier = start();
+  const noted = startOf(earlier.pid);
+  await noted;
+  await Bun.sleep(1_100);
+  const later = start();
+  try {
+    await stopPid(later.pid, noted);
+    await stopPid(earlier.pid, noted);
+    await within(earlier.exited, 5_000, "The end of the noted process");
+    expect(later.exitCode ?? later.signalCode).toBeNull();
+  } finally {
+    earlier.kill();
+    later.kill();
+    await Promise.all([earlier.exited, later.exited]);
+  }
 });
 
 test("a passed and a failed test leave no scratch directory to the next test, and one for the whole file is gone after its last test", async () => {
