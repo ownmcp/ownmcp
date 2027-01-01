@@ -134,7 +134,7 @@ export type IssuerRun = {
 const serving = <E, R>(daemon: Effect.Effect<void, E, R>, supervised: boolean) => {
   const probe = Effect.provideServiceEffect(daemon, ServeHost, Effect.map(ServeHost, (host) => ({ ...host, isMeasured: true, needsApp: supervised })));
   if (supervised) return underSupervisor(probe);
-  return probe.pipe(Effect.provideService(ShellControl, shell), Effect.provideService(SupervisorChannel, { announce: (endpoint) => emit({ name: "issuer", endpoint }), ended: endOfInput }));
+  return probe.pipe(Effect.provideService(ShellControl, shell), Effect.provideService(SupervisorChannel, { announce: (endpoint) => emit({ name: "issuer", endpoint }), ended: endOfInput, isApp: () => false }));
 };
 
 export const probeIssuer = <E, R>(run: (issuer: IssuerRun) => Effect.Effect<void, E, R>) =>
@@ -187,7 +187,7 @@ export const probeIssuer = <E, R>(run: (issuer: IssuerRun) => Effect.Effect<void
             }),
           );
         const over = Effect.raceFirst(endOfInput, Effect.ignore(Deferred.await(closed)));
-        yield* run({ ...issuer, route }).pipe(Effect.provideService(ShellControl, shell), Effect.provideService(SupervisorChannel, { announce: () => Effect.void, ended: over }));
+        yield* run({ ...issuer, route }).pipe(Effect.provideService(ShellControl, shell), Effect.provideService(SupervisorChannel, { announce: () => Effect.void, ended: over, isApp: () => false }));
         if (yield* Deferred.isDone(closed)) return yield* Deferred.await(closed);
       }),
   );
