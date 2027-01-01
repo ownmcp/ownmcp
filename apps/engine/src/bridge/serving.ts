@@ -14,7 +14,7 @@ import { type FromEngine, type FromWorker, packed, unpacked, workerFrame } from 
 
 type Reply = Extract<FromEngine, { readonly _tag: "Values" | "Names" | "Saved" }>;
 type Asked = Extract<FromEngine, { readonly _tag: "Call" }>;
-export type Received = Exclude<FromEngine, { readonly _tag: "Start" | "Piece" | "End" }>;
+export type Received = Exclude<FromEngine, { readonly _tag: "Start" | "Piece" | "End" | "Answered" | "WaitOver" | "CheckSite" }>;
 
 export type Output = { readonly write: (frame: Uint8Array) => void; readonly sessionFailed: () => never };
 

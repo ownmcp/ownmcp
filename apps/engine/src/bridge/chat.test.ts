@@ -1,17 +1,20 @@
 import { describe, expect, test } from "bun:test";
+import { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { BridgeEvent } from "@ownmcp.dev/bridge-sdk/connect";
 import { HistoryRequestId } from "@ownmcp.dev/bridge-sdk/history";
-import { MessageId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import { MessageId, RouteId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { FileStopped } from "@ownmcp.dev/bridge-sdk/media";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { Duration, Effect, Fiber, Schema, type Scope, Stream } from "effect";
+import { Duration, Effect, Fiber, Redacted, Schema, type Scope, Stream } from "effect";
 import capabilities from "../../../../fixtures/chat/capabilities.json";
 import { savedSession } from "../../../../fixtures/chat/bridge.ts";
 import type { Happening } from "../../../../fixtures/chat/happening.ts";
 import { type Service, startService } from "../../../../fixtures/chat/service.ts";
 import { digestOf, engineWith } from "../../test/bridge/harness.ts";
 import { pooled } from "../../test/bridge/pooled.ts";
+import { bridge as libraryBridge } from "../../test/bridge/library.ts";
 import { settled } from "../../test/bridge/worker.ts";
+import type { StepNews } from "../sign-in-steps.ts";
 import type { BridgeCalls } from "./remote.ts";
 
 const at = "2026-12-01T10:00:00.000Z";
@@ -100,6 +103,32 @@ describe("the invented chat bridge in a worker", () => {
     const unwrapped = Object.fromEntries(Object.entries(inside).map(([name, value]) => [name, typeof value === "object" && value !== null && "json" in value ? value.json : value]));
     expect(plain(worker)).toEqual(plain(unwrapped));
     expect(worker.sentFiles).toEqual([{ name: "b.txt", contentType: "text/plain", size: content.length, sha256: digestOf(content) }]);
+  }, 60_000);
+
+  test("signs in through a renewed code, a scan and a PIN, and then connects with the new session", async () => {
+    const seen = await played((service) =>
+      Effect.gen(function* () {
+        const { pool, use, directoryOf, keeperOf, sessionOf } = yield* poolFor(service);
+        const steps = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const signIn = yield* pool.signIn("a", LoginAttemptId.make("attempt-1"), { bridge: libraryBridge, route: RouteId.make("r"), folders: { directory: directoryOf("a"), assets: directoryOf("assets") }, keeper: keeperOf("a") });
+            const after = (happening: Happening, handled?: StepNews) => Effect.andThen(service.play(happening), signIn.next(handled));
+            const first = yield* after({ _tag: "CodeShown", scan: "code-1" });
+            if (first._tag !== "Offer") return [first];
+            const second = yield* after({ _tag: "CodeShown", scan: "code-2" }, first);
+            if (second._tag !== "Offer") return [first, second];
+            const used = yield* after({ _tag: "CodeUsed" }, second);
+            if (used._tag !== "Withdrawn") return [first, second, used];
+            const asked = yield* after({ _tag: "SecretAsked", secret: "pin", accepts: "1234" }, used);
+            if (asked._tag !== "Offer") return [first, second, used, asked];
+            yield* signIn.answer(asked.offer, { _tag: "Values", values: { pin: Redacted.make("1234") } });
+            return [first, second, used, asked, yield* after({ _tag: "SignedIn", space: "space-1", who: "person-1", token: "token-2" }, asked)];
+          }),
+        );
+        return { steps: steps.map((step) => (step._tag === "Offer" ? step.offer : step)), token: tokenIn(sessionOf("a")), connects: yield* use("a", () => Effect.succeed(true)) };
+      }),
+    );
+    expect(seen).toEqual({ steps: [0, 1, { _tag: "Withdrawn", offer: 1 }, 2, { _tag: "Proven", identity: { authority: "space-1", subject: "person-1" } }], token: "token-2", connects: true });
   }, 60_000);
 
   test("sends no message after a file that stops", async () => {
