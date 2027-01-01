@@ -15,7 +15,7 @@ import type { SessionKeeper } from "./session.ts";
 import { type RunningSiteCheck, type RunningWorker, startSignIn, startSiteCheck, startWorker, type WorkerEnd, WorkerFailed, type WorkerOptions } from "./supervisor.ts";
 import type { Folders } from "./wire.ts";
 
-export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; readonly folders: Folders; readonly keeper: SessionKeeper; readonly intake: Intake; readonly site?: SiteAddress; readonly development?: string };
+export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; readonly folders: Folders; readonly keeper: SessionKeeper; readonly intake: Intake; readonly isStanding?: boolean; readonly site?: SiteAddress; readonly development?: string };
 
 export type PoolOptions = Pick<WorkerOptions, "library" | "workingFolders" | "program" | "limits"> & {
   readonly accountOf: (account: string) => Effect.Effect<BridgeAccount | undefined>;
@@ -168,6 +168,17 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         return slot;
       });
 
+    const stand = (account: string): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const plan = yield* accountOf(account);
+        const held = heldOf(account);
+        if (plan?.isStanding !== true || held.slot !== undefined || held.restart !== undefined || held.leaving !== undefined) return;
+        const { ready } = yield* begun(account, held);
+        yield* Deferred.await(ready);
+      }).pipe(Effect.scoped, Effect.ignore);
+
+    const standsAgain = (account: string) => Effect.asVoid(Effect.forkIn(stand(account), lifetime, { startImmediately: true }));
+
     const slotOf = (account: string): Effect.Effect<Slot, SessionUnavailable> =>
       Effect.suspend(() => {
         const held = heldOf(account);
@@ -224,7 +235,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           held.health = stateOf("disconnected");
           held.leaving = undefined;
           leaving.over.openUnsafe();
-        });
+        }).pipe(Effect.andThen(Effect.suspend(() => (leaving.isFinal ? Effect.void : standsAgain(account)))));
         return finished(Effect.ensuring(steps, done));
       });
 
@@ -271,7 +282,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
                   held.signIn = undefined;
                   mine.over.openUnsafe();
                 }),
-              );
+              ).pipe(Effect.andThen(standsAgain(account)));
         return Effect.flatMap(Effect.acquireRelease(taken, released), ({ mine, earlier }) => (mine === undefined ? Effect.andThen(earlier.over.await, signInOf(account, mayRun)) : Effect.as(left(account, false), mine)));
       });
 
@@ -332,12 +343,13 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       signIn,
       checkSites,
       away,
+      stand,
       retire,
       rest: (account: string) =>
         Effect.suspend(() => {
-          const { slot, leaving, restart } = heldOf(account);
+          const { slot, leaving, restart, starts } = heldOf(account);
           if (leaving !== undefined) return leaving.over.await;
-          const staysAsItIs = slot === undefined ? restart === undefined : slot.waiting + slot.calls > 0;
+          const staysAsItIs = slot === undefined ? restart === undefined && starts.length === 0 : slot.waiting + slot.calls > 0;
           return staysAsItIs ? Effect.void : left(account, false);
         }),
       renew: (accountsToRenew: ReadonlyArray<string>, change: () => void = () => {}, within: Duration.Duration = leaveWithin) =>
