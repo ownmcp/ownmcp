@@ -7,7 +7,7 @@ import { canonicalJson } from "@ownmcp.dev/format/json";
 import type { AuthorSchema } from "@ownmcp.dev/format/profile";
 import { answerDigest } from "@ownmcp.dev/format/registry";
 import { pageCodec } from "@ownmcp.dev/format/replay";
-import { buildRequest } from "@ownmcp.dev/format/request";
+import { buildRequest, sameJson } from "@ownmcp.dev/format/request";
 import { type Body, bodyOf, compileSelector, evaluate, readBody, select } from "@ownmcp.dev/format/selector";
 import type { Json } from "@ownmcp.dev/format/source";
 import { matchedOutcomes } from "@ownmcp.dev/format/outcome";
@@ -36,7 +36,6 @@ import {
   type WriteDecodeFailure,
   type WriteRole,
 } from "./executor.ts";
-import { sameJson } from "@ownmcp.dev/format/request";
 import type { JsonObject as ToolObject, ToolDefinition } from "./tool.ts";
 
 export interface RecipeContext {
