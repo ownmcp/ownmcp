@@ -39,7 +39,7 @@ import { fixedGrowth, hashes, scratch } from "./test/support.ts";
 type Refs = ReadonlyArray<readonly [string, string]>;
 type Body<A> = (handles: Handles, context: { readonly log: Log; readonly vault: Vault; readonly fence: Fence; readonly root: string }) => Effect.Effect<A, unknown, Provided | Scope.Scope>;
 
-type Overrides = (context: { readonly fence: Fence; readonly log: Log }) => Partial<HandlesOptions<unknown, Provided>>;
+type Overrides = (context: { readonly fence: Fence; readonly log: Log; readonly root: string }) => Partial<HandlesOptions<unknown, Provided>>;
 
 const scenario = <A>(refs: Refs, body: Body<A>, overrides: Overrides = () => ({})) =>
   scratch(async (root) => {
@@ -52,7 +52,7 @@ const scenario = <A>(refs: Refs, body: Body<A>, overrides: Overrides = () => ({}
         yield* seeded(root, refs);
         const fence = yield* openFence(root, "fresh");
         log.events.splice(0);
-        return yield* Effect.scoped(Effect.flatMap(handlesAt(root, fence, refs, log, overrides({ fence, log })), (handles) => body(handles, { log, vault, fence, root })));
+        return yield* Effect.scoped(Effect.flatMap(handlesAt(root, fence, refs, log, overrides({ fence, log, root })), (handles) => body(handles, { log, vault, fence, root })));
       }),
     );
     return { result, log };
@@ -459,6 +459,61 @@ describe("mirror handle lifetimes under the admission gate", () => {
       ],
       other: "unknown",
       stranger: "unknown",
+    });
+  });
+
+  test("an account keeps deleted text from a cleaning that did not finish until a later one has, also over a lock and a new opening, and a new generation starts without", async () => {
+    const rests: Array<{ now: boolean | undefined }> = [];
+    const { result } = await scenario(
+      ab,
+      (handles, { fence, root, vault }) =>
+        bounded(
+          Effect.gen(function* () {
+            const seen: Array<readonly [string, boolean]> = [];
+            const see = (when: string, now: boolean | undefined) =>
+              Effect.sync(() => {
+                const last = rests.at(-1);
+                if (last !== undefined) last.now = now;
+                seen.push([when, handles.keepsDeletedText("a")]);
+              });
+            yield* see("before the first read", undefined);
+            yield* read(handles, "a");
+            yield* see("an opened store", undefined);
+            yield* see("a cleaning that did not finish", true);
+            vault.locked.add("a");
+            yield* handles.retire("a", "Locked");
+            yield* see("a store closed by a lock", true);
+            vault.locked.delete("a");
+            yield* read(handles, "a");
+            yield* see("a new opening", undefined);
+            yield* see("a cleaning that finished", false);
+            yield* see("the next one that did not", true);
+            const other = handles.keepsDeletedText("b");
+            yield* eraserAt(handles, fence, root, vault).erase("a", [mirrorClass]);
+            yield* see("a deletion of the data", true);
+            return { seen, other };
+          }),
+        ),
+      ({ root }) => ({
+        acquire: (key) => Effect.map(mirrorAcquire((account, generation) => storeFile(root, account, generation))(key), (lifetime) => {
+          const rest: { now: boolean | undefined } = { now: undefined };
+          if (key.account === "a") rests.push(rest);
+          return { ...lifetime, mirror: { ...lifetime.mirror, hasRest: () => rest.now } };
+        }),
+      }),
+    );
+    expect(result).toEqual({
+      seen: [
+        ["before the first read", false],
+        ["an opened store", false],
+        ["a cleaning that did not finish", true],
+        ["a store closed by a lock", true],
+        ["a new opening", true],
+        ["a cleaning that finished", false],
+        ["the next one that did not", true],
+        ["a deletion of the data", false],
+      ],
+      other: false,
     });
   });
 
