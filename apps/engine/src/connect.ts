@@ -996,18 +996,19 @@ const make = Effect.gen(function* () {
     });
 
   const handedOver = (attempt: string, step: string, values: Parameters<PersonSteps["answer"]>[2]) =>
-    Effect.uninterruptible(
-      Effect.gen(function* () {
-        const kept = yield* heldOf(attempt);
-        if (isOver(kept)) return { held: kept, step: undefined };
-        const { open, fields } = yield* asking(kept, step);
-        const held = attempts.get(kept.attempt);
-        if (held === undefined) return yield* Effect.fail(wrongStep);
-        if (!isSameSet(Object.keys(values), fields.map(({ name }) => name))) return yield* Effect.fail(wrongValues);
-        if (!(yield* moved(held, { _tag: "Taken" }))) return isOver(held) ? { held, step: undefined } : yield* Effect.fail(wrongStep);
-        open.answer.put({ _tag: "Values", values });
-        return { held, step };
-      }),
+    Effect.flatMap(heldOf(attempt), (kept) =>
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          if (isOver(kept)) return { held: kept, step: undefined };
+          const { open, fields } = yield* asking(kept, step);
+          const held = attempts.get(kept.attempt);
+          if (held === undefined) return yield* Effect.fail(wrongStep);
+          if (!isSameSet(Object.keys(values), fields.map(({ name }) => name))) return yield* Effect.fail(wrongValues);
+          if (!(yield* moved(held, { _tag: "Taken" }))) return isOver(held) ? { held, step: undefined } : yield* Effect.fail(wrongStep);
+          open.answer.put({ _tag: "Values", values });
+          return { held, step };
+        }),
+      ),
     );
 
   const checked = ({ held, step }: { readonly held: Kept; readonly step: string | undefined }) =>

@@ -7,7 +7,7 @@ import { TestClock } from "effect/testing";
 import { connectedAs, connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
 import { type Cut, cutting, engineAt, fenceHeld, inFenceFile, personOf, sessionOf, signIn } from "../test/saved-accounts.ts";
-import { began, codeStep, guestWith, pageStep, pinStep, type ScriptedBridge, scriptedBridge, type Seen, type StepsWorld, until, withBridges, wordOf } from "../test/scripted-steps.ts";
+import { began, codeStep, guestWith, pageStep, pinStep, type ScriptedBridge, scriptedBridge, type Seen, settled, type StepsWorld, until, withBridges, wordOf } from "../test/scripted-steps.ts";
 import { mirrorLayout, registryFile } from "./mirror-layout.ts";
 import type { SignedIn } from "./saved-accounts.ts";
 
@@ -101,6 +101,26 @@ describe("the same start again", () => {
         const seen = yield* Fiber.join(both);
         yield* until(Effect.sync(() => bridge.runs.length > 0));
         expect({ before, seen, runs: bridge.runs.length }).toEqual({ before: 0, seen: [{ state: "opening", attempt: mine }, { state: "opening", attempt: mine }], runs: 1 });
+      }),
+    );
+  });
+
+  test("lets the caller of a value leave while the start still waits", () => {
+    const bridge = scriptedBridge();
+    return withBridges("start-leave", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        const change = Latch.makeUnsafe();
+        yield* Effect.forkChild(world.connects.between("relay", change.await));
+        yield* settled;
+        const starting = yield* Effect.forkChild(world.asks(relay, mine));
+        yield* settled;
+        const answering = yield* Effect.forkChild(world.answer(mine, "step", { pin: "1" }));
+        yield* settled;
+        const leaving = yield* Effect.forkChild(Fiber.interrupt(answering));
+        yield* until(Effect.sync(() => leaving.pollUnsafe() !== undefined));
+        const waits = starting.pollUnsafe() === undefined;
+        yield* change.open;
+        expect({ waits, start: wordOf(yield* Fiber.join(starting)) }).toEqual({ waits: true, start: "opening" });
       }),
     );
   });
