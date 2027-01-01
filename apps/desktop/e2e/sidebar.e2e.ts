@@ -379,6 +379,18 @@ test.describe("the edge", () => {
     expect((await box(shell(page).panel)).x).toBe(272);
   });
 
+  test("the line around the corners of the page leaves the page to the pointer", async ({ page }) => {
+    const { edge, panel } = shell(page);
+    const grip = await box(edge);
+    const { x, height } = await box(panel);
+    await page.mouse.move(grip.x + grip.width / 2, height / 2);
+    const reached = await page.evaluate(
+      ({ x, y }) => Array.from({ length: 16 }, (_, at) => document.elementFromPoint(x + at, y)?.getAttribute("role") === "separator").lastIndexOf(true) + 1,
+      { x, y: height / 2 },
+    );
+    expect(reached).toBe(grip.x + grip.width - x);
+  });
+
   test("arrow keys move the edge by 16 px, and Home and End stop at 208 and 384 px", async ({ page }) => {
     const { sidebar, edge } = shell(page);
     await edge.focus();
