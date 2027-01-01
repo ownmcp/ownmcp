@@ -4,6 +4,8 @@ import type { Generation } from "./supervisor.ts";
 
 const Frame = Schema.Struct({ id: Schema.String, loaderId: Schema.String, url: Schema.String });
 
+const TargetInfo = Schema.Struct({ targetId: Schema.String, type: Schema.String, subtype: Schema.optionalKey(Schema.String) });
+
 const commands = {
   "Target.attachToTarget": Schema.Struct({ sessionId: Schema.String }),
   "Page.getFrameTree": Schema.Struct({ frameTree: Schema.Struct({ frame: Frame }) }),
@@ -14,7 +16,20 @@ const commands = {
     exceptionDetails: Schema.optionalKey(Schema.Struct({ text: Schema.String })),
   }),
   "Network.getCookies": Schema.Struct({ cookies: Schema.Array(Schema.Struct({ name: Schema.String, httpOnly: Schema.Boolean })) }),
-  "Target.getTargetInfo": Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, subtype: Schema.optionalKey(Schema.String) }) }),
+  "Target.getTargetInfo": Schema.Struct({ targetInfo: TargetInfo }),
+  "Target.getTargets": Schema.Struct({ targetInfos: Schema.Array(TargetInfo) }),
+  "Target.setDiscoverTargets": Schema.Struct({}),
+  "Target.closeTarget": Schema.Struct({}),
+  "Fetch.enable": Schema.Struct({}),
+  "Fetch.disable": Schema.Struct({}),
+  "Fetch.continueRequest": Schema.Struct({}),
+  "Fetch.failRequest": Schema.Struct({}),
+  "Page.enable": Schema.Struct({}),
+  "Page.navigate": Schema.Struct({ frameId: Schema.String, loaderId: Schema.optionalKey(Schema.String), errorText: Schema.optionalKey(Schema.String) }),
+  "Page.handleJavaScriptDialog": Schema.Struct({}),
+  "Network.setBypassServiceWorker": Schema.Struct({}),
+  "Network.getResponseBody": Schema.Struct({ body: Schema.String, base64Encoded: Schema.Boolean }),
+  "Input.dispatchMouseEvent": Schema.Struct({}),
 } as const;
 
 type Params = {
@@ -25,6 +40,19 @@ type Params = {
   readonly "Runtime.evaluate": { readonly expression: string; readonly contextId: number; readonly awaitPromise: true; readonly returnByValue: true };
   readonly "Network.getCookies": { readonly urls: ReadonlyArray<string> };
   readonly "Target.getTargetInfo": { readonly targetId: string };
+  readonly "Target.getTargets": { readonly filter: ReadonlyArray<Record<string, never>> };
+  readonly "Target.setDiscoverTargets": { readonly discover: true; readonly filter: ReadonlyArray<Record<string, never>> };
+  readonly "Target.closeTarget": { readonly targetId: string };
+  readonly "Fetch.enable": { readonly patterns: ReadonlyArray<{ readonly urlPattern: string; readonly resourceType: "Document"; readonly requestStage: "Request" }> };
+  readonly "Fetch.disable": Record<string, never>;
+  readonly "Fetch.continueRequest": { readonly requestId: string };
+  readonly "Fetch.failRequest": { readonly requestId: string; readonly errorReason: "Aborted" };
+  readonly "Page.enable": Record<string, never>;
+  readonly "Page.navigate": { readonly url: string; readonly transitionType: "auto_toplevel" };
+  readonly "Page.handleJavaScriptDialog": { readonly accept: boolean };
+  readonly "Network.setBypassServiceWorker": { readonly bypass: true };
+  readonly "Network.getResponseBody": { readonly requestId: string };
+  readonly "Input.dispatchMouseEvent": { readonly type: "mouseMoved" | "mousePressed" | "mouseReleased" | "mouseWheel"; readonly x: number; readonly y: number; readonly button?: "left"; readonly clickCount?: 1; readonly deltaX?: number; readonly deltaY?: number };
 };
 
 export type Method = keyof typeof commands;

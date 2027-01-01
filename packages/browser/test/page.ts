@@ -1,0 +1,782 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import path from "node:path";
+import { FixtureSite } from "@ownmcp.dev/fixture-site";
+import type { Page, PageLink } from "@ownmcp.dev/format/page";
+import { Deferred, Duration, Effect, Exit, Fiber, Option, PubSub, Schedule, Schema, Scope } from "effect";
+import { waysToLeave } from "../../../fixtures/site/reading.ts";
+import { attach, browserOf } from "../cdp.ts";
+import { legacyLayout } from "../profile.ts";
+import { type PageFound, pageReader, type PageVisit } from "../page/reader.ts";
+import type { Generation } from "../supervisor.ts";
+import { account, data, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
+
+printSamplesAtTheEnd();
+
+const Created = Schema.Struct({ targetId: Schema.String });
+
+const place: { readonly background: true; readonly hidden?: true; readonly newWindow?: true } = process.platform === "darwin" ? { background: true, hidden: true } : { background: true, newWindow: true };
+
+const isTrue = Schema.is(Schema.Struct({ result: Schema.Struct({ value: Schema.Literal(true) }) }));
+
+const made = new Set<string>();
+
+const blank = (browser: Generation) =>
+  browser.call("Target.createTarget", { url: "about:blank", ...place }).pipe(
+    Effect.retry({ while: ({ _tag }) => _tag === "Refused", schedule: Schedule.spaced(Duration.millis(25)), times: 200 }),
+    Effect.flatMap((created) => Effect.orDie(Schema.decodeUnknownEffect(Created)(created))),
+    Effect.map(({ targetId }) => targetId),
+    Effect.tap((targetId) => Effect.sync(() => made.add(targetId))),
+  );
+
+const prepared = (browser: Generation) => (sessionId: string) =>
+  Effect.andThen(browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId), place.hidden === undefined ? Effect.void : browser.call("Emulation.setVisibleSize", { width: 1280, height: 720 }, sessionId));
+
+const readerAt = (browser: Generation, origin: string) => pageReader(browser, { account, origin, create: blank(browser), prepare: prepared(browser) });
+
+const openTabs = (browser: Generation) => Effect.map(browserOf(browser)("Target.getTargets", { filter: [{}] }), ({ targetInfos }) => targetInfos.filter(({ type, subtype, targetId }) => subtype === undefined && (type === "page" || made.has(targetId))).length);
+
+const whole: Page = { regions: { main: { select: "main", characters: 10_000 } } };
+
+const quick = { forMs: 400, withinMs: 8_000 };
+
+const visitTo = (url: string, page: Page = { ...whole, quiet: quick }, more: Partial<PageVisit> = {}): PageVisit => ({ operation: "page", url, page, ...more });
+
+const labelled = (exit: Exit.Exit<PageFound, { readonly _tag: string }>) => (Exit.isSuccess(exit) ? exit.value.kind : Option.getOrElse(Option.map(Exit.findErrorOption(exit), ({ _tag }) => _tag), () => "defect"));
+
+const textIn = (found: PageFound) => (found.kind === "read" ? found.page.regions["main"]?.text : found.kind);
+
+describe("a page that leaves its site", () => {
+  const pressed = `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => { const { x, y, width, height } = document.querySelector("#go").getBoundingClientRect(); resolve([x + width / 2, y + height / 2]); })))`;
+
+  const newTabs: ReadonlySet<string> = new Set(["tab", "tab-with-opener", "tab-of-form", "open", "open-without-opener", "open-empty"]);
+
+  const Spot = Schema.Struct({ result: Schema.Struct({ value: Schema.Tuple([Schema.Number, Schema.Number]) }) });
+
+  const click = (browser: Generation, targetId: string) =>
+    Effect.gen(function* () {
+      const session = yield* attach(browser, targetId);
+      const {
+        result: {
+          value: [x, y],
+        },
+      } = yield* Effect.flatMap(browser.call("Runtime.evaluate", { expression: pressed, awaitPromise: true, returnByValue: true }, session.id), Schema.decodeUnknownEffect(Spot));
+      for (const type of ["mousePressed", "mouseReleased"] as const) yield* session.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    });
+
+  const ready = (browser: Generation, targetId: string) =>
+    Effect.gen(function* () {
+      const session = yield* attach(browser, targetId);
+      yield* waitFor("the control of the page", Effect.option(browser.call("Runtime.evaluate", { expression: `document.readyState === "complete" && document.querySelector("#go") !== null`, returnByValue: true }, session.id)), Option.exists(isTrue));
+    });
+
+  const opensNoTab = process.platform === "darwin";
+
+  const unguarded = (browser: Generation, url: string, _origin: string, arrivals: Effect.Effect<ReadonlyArray<unknown>>) =>
+    Effect.gen(function* () {
+      const { targetInfos } = yield* browserOf(browser)("Target.getTargets", { filter: [{}] });
+      const targetId = yield* blank(browser);
+      for (const { targetId: before, type } of targetInfos) if (type === "page" || made.has(before)) yield* browser.call("Target.closeTarget", { targetId: before });
+      const session = yield* attach(browser, targetId);
+      yield* prepared(browser)(session.id);
+      yield* session.send("Page.navigate", { url, transitionType: "auto_toplevel" });
+      yield* ready(browser, targetId);
+      yield* click(browser, targetId);
+      if (opensNoTab && newTabs.has(new URL(url).pathname.replace("/reading/leaving/", ""))) yield* Effect.sleep(Duration.seconds(2));
+      else yield* waitFor("the document at the other origin", arrivals, (seen) => seen.length > 0, Duration.seconds(20));
+      return "left";
+    });
+
+  const guarded = (browser: Generation, url: string, origin: string, _arrivals: Effect.Effect<ReadonlyArray<unknown>>) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const reader = yield* readerAt(browser, origin);
+        const reading = yield* Effect.forkScoped(Effect.exit(reader.visit(visitTo(url, { ...whole, quiet: { forMs: 2_000, withinMs: 15_000 } }))));
+        yield* ready(browser, reader.targetId);
+        yield* click(browser, reader.targetId);
+        return labelled(yield* Fiber.join(reading));
+      }),
+    );
+
+  const left = (ways: ReadonlyArray<string>, to: "second" | "hops" | "own", by: typeof guarded) =>
+    Effect.gen(function* () {
+      const site = yield* FixtureSite;
+      const browser = yield* started(yield* data);
+      yield* browser.call("Browser.setDownloadBehavior", { behavior: "deny" });
+      yield* blank(browser);
+      const seen: Record<string, unknown> = {};
+      const arrivals = Effect.map(site.arrivals, (all) => all.filter(({ path: at }) => at === "/reading/arrived" || at === "/reading/file"));
+      for (const way of ways) {
+        yield* site.clearArrivals;
+        const outcome = yield* by(browser, `${site.origin}/reading/leaving/${way}?to=${to}`, site.origin, arrivals);
+        const arrived = yield* arrivals;
+        seen[way] = [outcome, arrived.map(({ at, destination }) => `${destination} at ${at}`), ...(by === guarded ? [yield* openTabs(browser)] : [])];
+      }
+      return seen;
+    });
+
+  const every = Object.keys(waysToLeave);
+
+  const expected = (ways: ReadonlyArray<string>, of: (way: string) => unknown) => Object.fromEntries(ways.map((way) => [way, of(way)]));
+
+  test.concurrent.each(["second", "hops"] as const)("sends no document to the other origin, and no tab stays: %s", async (to) => {
+    expect(await run(left(every, to, guarded))).toEqual(expected(every, (way) => (way === "frame" ? ["read", ["iframe at second"], 1] : newTabs.has(way) ? ["read", [], 1] : ["OriginDenied", [], 1])));
+  }, 120_000);
+
+  test.concurrent("gets no second tab for a page of its own site either", async () => {
+    expect(await run(left([...newTabs], "own", guarded))).toEqual(expected([...newTabs], () => ["read", [], 1]));
+  }, 120_000);
+
+  test.concurrent("reaches the other origin without the guard, in a new tab too where a hidden tab may open one", async () => {
+    expect(await run(left(every, "second", unguarded))).toEqual(expected(every, (way) => ["left", opensNoTab && newTabs.has(way) ? [] : [`${way === "frame" ? "iframe" : "document"} at second`]]));
+  }, 120_000);
+});
+
+const endless = Symbol("endless");
+
+type Answer = { readonly status?: number; readonly headers?: Readonly<Record<string, string>>; readonly body?: string | typeof endless };
+
+type Handler = (url: URL) => Answer | Promise<Answer>;
+
+const html = (body: string, { status, headers }: Answer = {}): Answer => ({ status: status ?? 200, headers: { "content-type": "text/html", ...headers }, body: `<!doctype html><html><head><meta charset="utf-8"><title>Page</title></head><body>${body}</body></html>` });
+
+const json = (value: unknown, status = 200): Answer => ({ status, headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
+
+const sentTo = (location: string): Answer => ({ status: 302, headers: { location } });
+
+const servedBy = (routes: Readonly<Record<string, Handler | string>>) =>
+  Effect.acquireRelease(
+    Effect.gen(function* () {
+      const paths: Array<string> = [];
+      const server = createServer(async (incoming, outgoing) => {
+        const url = new URL(incoming.url ?? "/", "http://site.invalid");
+        paths.push(url.pathname);
+        const route = routes[url.pathname];
+        const { status = 200, headers, body } = route === undefined ? html("<main>Nothing here</main>", { status: 404 }) : typeof route === "string" ? html(route) : await route(url);
+        outgoing.writeHead(status, headers);
+        if (body === endless) outgoing.write("begun");
+        else outgoing.end(body);
+      });
+      yield* Effect.promise(() => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)));
+      const address = server.address();
+      const port = typeof address === "object" ? address?.port : undefined;
+      return { origin: `http://127.0.0.1:${port}`, paths, stop: () => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve()))) };
+    }),
+    ({ stop }) => Effect.promise(stop),
+  );
+
+const after = (milliseconds: number, answer: () => Answer) => () => Bun.sleep(milliseconds).then(answer);
+
+describe("a page that is read", () => {
+  const scope = Scope.makeUnsafe();
+  let browser: Generation;
+
+  beforeAll(async () => {
+    browser = await run(Scope.provide(Effect.flatMap(data, (directory) => started(directory)), scope));
+    await Effect.runPromise(blank(browser));
+  }, 90_000);
+
+  afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)), 60_000);
+
+  const read = (routes: Readonly<Record<string, Handler | string>>, page: Page, more: Partial<PageVisit> = {}) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const site = yield* servedBy(routes);
+          const reader = yield* readerAt(browser, site.origin);
+          const exit = yield* Effect.exit(reader.visit(visitTo(`${site.origin}/`, { quiet: quick, ...page }, more)));
+          return { site, exit, found: Exit.isSuccess(exit) ? exit.value : undefined, label: labelled(exit) };
+        }),
+      ),
+    );
+
+  const mainOf = ({ found }: { readonly found: PageFound | undefined }) => (found === undefined ? undefined : textIn(found));
+
+  const pageOf = ({ found }: { readonly found: PageFound | undefined }) => (found?.kind === "read" ? found.page : undefined);
+
+  const entriesOf = (seen: { readonly found: PageFound | undefined }) => pageOf(seen)?.entries;
+
+  const linksOf = (seen: { readonly found: PageFound | undefined }) => pageOf(seen)?.regions["main"]?.links;
+
+  test("holds the card whose reply takes 3 s", async () => {
+    const seen = await read(
+      {
+        "/": `<main><h1>Ada</h1><section></section></main><script>fetch("/card").then((reply) => reply.json()).then(({ text }) => { document.querySelector("section").textContent = text; });</script>`,
+        "/card": after(3_000, () => json({ text: "Late card" })),
+      },
+      { ...whole, quiet: { forMs: 1_000, withinMs: 15_000 } },
+    );
+    expect(pageOf(seen)).toEqual(expect.objectContaining({ regions: { main: { text: "Ada\nLate card", links: [] } } }));
+    expect(pageOf(seen)).not.toHaveProperty("unsettled");
+  }, 30_000);
+
+  test("is done while one reply of it stays open for ever", async () => {
+    const seen = await read({ "/": `<main>Ada</main><script>fetch("/stream")</script>`, "/stream": () => ({ body: endless }) }, whole);
+    expect([mainOf(seen), pageOf(seen)?.unsettled]).toEqual(["Ada", undefined]);
+  }, 30_000);
+
+  test("that never stands still is read at the end of its time, and says so", async () => {
+    const seen = await read({ "/": `<main></main><script>setInterval(() => document.querySelector("main").append("x"), 50)</script>` }, { ...whole, quiet: { forMs: 500, withinMs: 2_000 } });
+    expect([seen.label, pageOf(seen)?.unsettled]).toEqual(["read", true]);
+  }, 30_000);
+
+  test.each([[404], [429], [999], [500]])("that answers %d gives this status, its headers and the address it landed on", async (status) => {
+    const seen = await read({ "/": () => sentTo("/refused"), "/refused": () => html("<main>No</main>", { status, headers: { "retry-after": "7" } }) }, whole);
+    expect(seen.found).toEqual({ kind: "status", status, headers: expect.objectContaining({ "retry-after": "7" }), landing: expect.stringMatching(/\/refused$/) });
+  }, 30_000);
+
+  test.each([[429], [999]])("whose card answers %d gives this status", async (status) => {
+    const seen = await read({ "/": `<main>Ada</main><script>fetch("/card")</script>`, "/card": () => json({}, status) }, whole);
+    expect(seen.found).toMatchObject({ kind: "status", status });
+  }, 30_000);
+
+  test("that leads to the sign-in page of its site gives the address it landed on", async () => {
+    const seen = await read({ "/": () => sentTo("/login?from=page"), "/login": "<main>Sign in</main>" }, whole);
+    expect(seen.found).toEqual({ kind: "elsewhere", landing: `${seen.site.origin}/login?from=page` });
+  }, 30_000);
+
+  test("may land on the addresses its format names", async () => {
+    const seen = await read({ "/": () => sentTo("/people/ada"), "/people/ada": "<main>Ada</main>" }, { ...whole, landing: ["/people/*"] });
+    expect(mainOf(seen)).toBe("Ada");
+  }, 30_000);
+
+  test.each([
+    ["has the sign that says so", "absent", { absent: [{ select: "#none" }] }],
+    ["has neither its region nor a sign", "changed", {}],
+  ] as const)("that %s is %s", async (_, kind, more) => {
+    const seen = await read({ "/": `<div id="none">Nothing</div>` }, { ...whole, ...more });
+    expect(seen.found).toEqual({ kind, landing: `${seen.site.origin}/` });
+  }, 30_000);
+
+  test("gives the text of each region without the parts left out, its one-line fields, and says where it was cut", async () => {
+    const seen = await read(
+      { "/": `<main><h1>Ada\n  Lovelace</h1><p>Mathematician</p><aside>Advertisement</aside></main><footer>0123456789</footer>` },
+      { regions: { main: { select: "main", omit: ["aside"], characters: 1_000 }, end: { select: "footer", characters: 4 } }, fields: { name: "h1", town: "#town" } },
+    );
+    expect(seen.found).toEqual({
+      kind: "read",
+      page: { landing: `${seen.site.origin}/`, entries: 0, fields: { name: "Ada Lovelace" }, regions: { main: { text: "Ada Lovelace\n\nMathematician", links: [] }, end: { text: "0123", links: [], cut: true } } },
+    });
+  }, 30_000);
+
+  test("names a link by its address on the site, by its query, by an address outside, and by the ids in its replies", async () => {
+    const long = `https://else.example/${"a".repeat(2_048)}`;
+    const seen = await read(
+      {
+        "/": `<main>
+          <a href="/people/ada-l/details">Ada</a><a href="/people/ada-l"></a><a href="/jobs?job=42">Job</a>
+          <a class="out" href="/away?to=${encodeURIComponent("https://ada.example/cv")}">Site</a><a class="out" href="http://plain.example/">Plain</a><a class="out" href="${long}">Long</a>
+          <a href="https://else.example/people/bob">Bob</a></main><script>fetch("/card")</script>`,
+        "/card": () => json({ a: "urn:x:post:71", b: "urn:x:post:71", c: "urn:x:person:9" }),
+      },
+      { ...whole, links: [{ kind: "person", path: "/people/{id}" }, { kind: "job", path: "/jobs", query: "job" }, { kind: "website", select: ".out", outside: { unwrap: [{ path: "/away", query: "to" }] } }, { kind: "post", replies: ["urn:x:post:"] }] },
+    );
+    expect(linksOf(seen)).toEqual([
+      { kind: "person", name: "Ada", id: "ada-l" },
+      { kind: "job", name: "Job", id: "42" },
+      { kind: "website", name: "Site", url: "https://ada.example/cv" },
+      { kind: "post", name: "", id: "urn:x:post:71" },
+    ]);
+  }, 30_000);
+
+  const more = (box: string) => `<main><div id="box" style="${box}"><ul></ul><div id="end" style="height:10px"></div></div></main><script>
+    const list = document.querySelector("ul");
+    const grow = (from) => fetch("/more?from=" + from).then((reply) => reply.json()).then((names) => { for (const name of names) { const item = document.createElement("li"); item.style.height = "150px"; item.textContent = name; list.append(item); } });
+    let loading = grow(0);
+    new IntersectionObserver(([end]) => { if (end.isIntersecting) loading = loading.then(() => grow(list.children.length)); }, { root: ${box === "" ? "null" : `document.querySelector("#box")`} }).observe(document.querySelector("#end"));
+  </script>`;
+
+  const ten: Handler = async (url) => {
+    await Bun.sleep(100);
+    const from = Number(url.searchParams.get("from"));
+    return json(Array.from({ length: Math.max(0, Math.min(10, 35 - from)) }, (_item, index) => `Entry ${from + index + 1}`));
+  };
+
+  test.each([
+    ["the window", "", {}],
+    ["a box inside the page", "height:400px;overflow:auto", { within: "#box" }],
+  ] as const)("loads the entries that come when somebody scrolls %s, up to the limit and up to the end", async (_, box, within) => {
+    const routes = { "/": more(box), "/more": ten };
+    const entries = { select: "li", perLoad: 10, most: 100, ...within };
+    const [limited, all] = [await read(routes, { ...whole, entries }, { limit: 15 }), await read(routes, { ...whole, entries }, { limit: 100 })];
+    expect([(entriesOf(limited) ?? 0) >= 15 && (entriesOf(limited) ?? 0) < 35, entriesOf(all)]).toEqual([true, 35]);
+  }, 60_000);
+
+  const buttons = (extra: string) => `<main><ul><li>1</li><li>2</li></ul><button class="more" onclick="fetch('/pressed').then(() => { for (const n of [1, 2]) document.querySelector('ul').append(document.createElement('li')); })">More</button>${extra}</main>`;
+
+  const wrong = (more = "") => `<button class="more" ${more} onclick="fetch('/wrong')">More</button>`;
+
+  test.each([
+    ["presses the one button for more until it has the most entries", "", "read", 2],
+    ["presses nothing outside of the list", `</main><aside>${wrong()}</aside><main>`, "read", 2],
+    ["presses nothing that cannot be seen", wrong(`style="display:none"`), "read", 2],
+    ["presses nothing that has no size", wrong(`style="width:0;height:0;padding:0;border:0;overflow:hidden"`), "read", 2],
+    ["presses nothing when two buttons fit", wrong(), "changed", 0],
+    ["presses nothing that lies under another part of the page", `<div style="position:fixed;inset:0" onclick="fetch('/wrong')"></div>`, "changed", 0],
+  ] as const)("%s", async (_, extra, label, presses) => {
+    const seen = await read({ "/": buttons(extra), "/pressed": () => json({}), "/wrong": () => json({}) }, { ...whole, entries: { select: "li", within: "main", button: ".more", perLoad: 2, most: 6 } }, { limit: 100 });
+    expect([seen.label, seen.site.paths.filter((at) => at === "/pressed").length, seen.site.paths.includes("/wrong")]).toEqual([label, presses, false]);
+  }, 30_000);
+
+  test("presses nothing when another button lies under the mouse once it arrives", async () => {
+    const swapping = `<main><ul><li>1</li></ul><button class="more" onclick="fetch('/pressed')">More</button></main><script>
+      document.querySelector(".more").addEventListener("mousemove", ({ target }) => { target.outerHTML = '<button class="other" onclick="fetch(\\'/wrong\\')">Delete</button>'; });
+    </script>`;
+    const seen = await read({ "/": swapping, "/pressed": () => json({}), "/wrong": () => json({}) }, { ...whole, entries: { select: "li", within: "main", button: ".more", perLoad: 2, most: 6 } });
+    expect([seen.label, seen.site.paths.filter((at) => at === "/pressed" || at === "/wrong")]).toEqual(["changed", []]);
+  }, 30_000);
+
+  const showAll = (more = "") => ({ "/": `<main><p>Three</p><a class="all" href="/all">Show all</a>${more}</main>`, "/all": "<main><p>Everything</p></main>" });
+
+  test.each([
+    ["is pressed once, and the page behind it is read", "", "Everything"],
+    ["is missing on the page", undefined, "absent"],
+    ["is there twice", `<a class="all" href="/wrong">Show all</a>`, "changed"],
+  ] as const)("whose one element to press %s", async (_, more, expected) => {
+    const seen = await read(more === undefined ? { "/": "<main>Three</main>" } : showAll(more), { ...whole, press: ".all", landing: ["/all"] });
+    expect([mainOf(seen), seen.site.paths.includes("/wrong")]).toEqual([expected, false]);
+  }, 30_000);
+
+  test("names the parts of its address that the site keeps", async () => {
+    const seen = await read({ "/": `<main>Ada</main><script>history.replaceState(null, "", "/?city=Turin")</script>` }, { ...whole, kept: ["city", "school"] });
+    expect(pageOf(seen)?.kept).toEqual(["city"]);
+  }, 30_000);
+
+  const marked = `<main>
+    <div data-key="menu-actions-71"><b>Ada</b></div><div data-key="menu-actions-" aria-label="No number"></div><div data-key="72 73" data-other="x-74">Bob</div>
+    <a href="/search?city=%5B%2242%22%2C%2243%22%5D">Turin</a><a href="/search?city=44">Milan</a><a href="/search?city=%5B%5D">Nowhere</a></main>`;
+
+  const byMark: readonly [PageLink, ...PageLink[]] = [
+    { kind: "contact", select: "div", attributes: [{ name: "data-key", after: "menu-actions-" }, { name: "data-other", after: "x-" }] },
+    { kind: "city", path: "/search", query: "city" },
+  ];
+
+  test("names a link by a mark of its element, and by the first entry of a list in its query", async () => {
+    expect(linksOf(await read({ "/": marked }, { ...whole, links: byMark }))).toEqual([
+      { kind: "city", name: "Turin", id: "42" },
+      { kind: "city", name: "Milan", id: "44" },
+      { kind: "contact", name: "Ada", id: "71" },
+      { kind: "contact", name: "Bob", id: "74" },
+    ]);
+  }, 30_000);
+
+  test("cuts names and fields at 200 characters, and leaves out a link whose id is longer", async () => {
+    const long = "a".repeat(300);
+    const seen = await read({ "/": `<main><h1>${long}</h1><a href="/people/ada">${long}</a><a href="/people/${long}">Bob</a></main>` }, { ...whole, fields: { name: "h1" }, links: [{ kind: "person", path: "/people/{id}" }] });
+    expect([pageOf(seen)?.fields, linksOf(seen)]).toEqual([{ name: "a".repeat(200) }, [{ kind: "person", name: "a".repeat(200), id: "ada" }]]);
+  }, 30_000);
+
+  const onSite = (query: string, page: Page, more: Partial<PageVisit> = {}) =>
+    run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        yield* site.clearArrivals;
+        const reader = yield* readerAt(browser, site.origin);
+        const exit = yield* Effect.exit(reader.visit(visitTo(`${site.origin}/reading/${query}`, { quiet: quick, ...page }, more)));
+        return { found: Exit.isSuccess(exit) ? exit.value : undefined, label: labelled(exit), presses: (yield* site.arrivals).flatMap(({ method, path: at }) => (method === "POST" ? [at.replace("/reading/pressed/", "")] : [])) };
+      }),
+    );
+
+  const posts: Page = { regions: { main: { select: "#list", characters: 100_000 } } };
+
+  test.each<[string, string, ReadonlyArray<unknown>]>([
+    ["two buttons that can be seen", "shown=2", ["changed", undefined, undefined]],
+    ["only a button that is hidden", "shown=0&hidden=1", ["read", 5, true]],
+    ["only a button outside of it", "shown=0&outside=1", ["read", 5, true]],
+    ["no button", "shown=0", ["read", 5, undefined]],
+  ])("a list with %s presses nothing, and gives its entries unless two buttons fit", async (_, buttons, expected) => {
+    const seen = await onSite(`list?by=button&size=5&end=20&${buttons}`, { ...posts, entries: { select: "article", within: "#list", button: ".more", perLoad: 5, most: 50 } });
+    expect([seen.label, entriesOf(seen), pageOf(seen)?.unsettled, seen.presses]).toEqual([...expected, []] as never);
+  }, 30_000);
+
+  test("a list that grows by one button is read to its end, past a hidden button and one outside of it", async () => {
+    const seen = await onSite("list?by=button&size=5&end=12&hidden=1&outside=1", { ...posts, entries: { select: "article", within: "#list", button: ".more", perLoad: 5, most: 50 } });
+    expect([seen.label, entriesOf(seen), [...new Set(seen.presses)]]).toEqual(["read", 12, ["shown-1"]]);
+  }, 40_000);
+
+  test("waits for the entries of the page whose number it pressed, and gives no old ones in their place", async () => {
+    const numbered = (delay: number, withinMs: number) => onSite(`list?by=numbers&size=3&end=9&delay=${delay}`, { ...posts, quiet: { forMs: 300, withinMs }, entries: { select: "article", perLoad: 3, most: 3 } }, { pager: { within: "nav", number: 2 } });
+    const first = mainOf(await onSite("list?by=numbers&size=3&end=9", posts));
+    const [late, never] = [await numbered(2_000, 8_000), await numbered(6_000, 2_000)];
+    expect([late.label, late.presses, entriesOf(late), mainOf(late) === first, never.label]).toEqual(["read", ["page-2"], 3, false, "changed"]);
+  }, 60_000);
+
+  test("names an address to apply at a company only if it is encrypted and short enough, also behind a page of the site", async () => {
+    const apply: Page = { regions: { main: { select: "main", characters: 10_000 } }, links: [{ kind: "application", select: `a[target="_blank"]`, outside: { unwrap: [{ path: "/reading/go", query: "url" }] } }] };
+    const seen: Array<unknown> = [];
+    for (const way of ["https", "http", "script", "long"]) for (const wrapped of ["", "&wrapped"]) seen.push((linksOf(await onSite(`jobs/4100000001?apply=${way}${wrapped}`, apply)) ?? ["not read"]).map((link) => (typeof link === "string" ? link : link.url)));
+    expect(seen).toEqual([["https://careers.example/openings/7?from=board"], ["https://careers.example/openings/7?from=board"], [], [], [], [], [], []]);
+  }, 90_000);
+
+  const pages = `<main><p>Page 1</p><nav><button onclick="location.hash = this.textContent; document.querySelector('p').textContent = 'Page ' + this.textContent">1</button><button onclick="document.querySelector('p').textContent = 'Page 2'">2</button><button>12</button></nav></main>`;
+
+  test("opens the page of results whose number stands in the bar, and gives none for a number that is missing", async () => {
+    const at = (number: number) => read({ "/": pages }, { regions: { main: { select: "p", characters: 100 } } }, { pager: { within: "nav", number } });
+    expect([mainOf(await at(1)), mainOf(await at(2)), mainOf(await at(3))]).toEqual(["Page 1", "Page 2", "absent"]);
+  }, 30_000);
+
+  test("goes on past a dialog of the page, and past the question before it leaves", async () => {
+    const pages = { "/": `<main>Ada</main><script>alert("Hello"); addEventListener("beforeunload", (event) => event.preventDefault());</script>`, "/next": "<main>Next</main>" };
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const site = yield* servedBy(pages);
+          const reader = yield* readerAt(browser, site.origin);
+          return [textIn(yield* reader.visit(visitTo(`${site.origin}/`))), textIn(yield* reader.visit(visitTo(`${site.origin}/next`)))];
+        }),
+      ),
+    );
+    expect(seen).toEqual(["Ada", "Next"]);
+  }, 30_000);
+
+  test("goes on when frames of it vanish before their document is let through", async () => {
+    const vanishing = `<main>Ada</main><iframe id="held" src="/frame"></iframe><script>
+      const adding = setInterval(() => { for (const stays of [0, 1, 2]) { const frame = document.createElement("iframe"); frame.src = "/frame"; document.body.append(frame); setTimeout(() => frame.remove(), stays); } }, 50);
+      setTimeout(() => clearInterval(adding), 1_000);
+    </script>`;
+    const answers = new Set<string>();
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const site = yield* servedBy({ "/": vanishing, "/frame": "Frame" });
+          let vanishes: Effect.Effect<unknown> = Effect.void;
+          const late: Generation = {
+            ...browser,
+            call: (method, ...rest) => {
+              const answer = browser.call(method, ...rest);
+              return method === "Fetch.continueRequest" && site.paths.includes("/") ? Effect.andThen(vanishes, Effect.tapError(answer, ({ _tag }) => Effect.sync(() => answers.add(_tag)))) : answer;
+            },
+          };
+          const reader = yield* readerAt(late, site.origin);
+          const session = yield* attach(browser, reader.targetId);
+          vanishes = Effect.andThen(Effect.ignore(browser.call("Runtime.evaluate", { expression: `document.querySelector("#held")?.remove()` }, session.id)), Effect.sleep(Duration.millis(100)));
+          return textIn(yield* reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet: { forMs: 1_500, withinMs: 10_000 } })));
+        }),
+      ),
+    );
+    expect([seen, [...answers]]).toEqual(["Ada", ["Refused"]]);
+  }, 30_000);
+
+  const small = `style="position:fixed;right:0;bottom:0;width:80px;height:40px"`;
+
+  const interruptions = {
+    "a dialog": `const dialog = document.createElement("dialog"); dialog.textContent = "Is it you?"; document.body.append(dialog); dialog.showModal();`,
+    "a dialog drawn by the page": `document.body.insertAdjacentHTML("beforeend", '<div role="dialog" aria-modal="true" ${small}>Is it you?</div>');`,
+    "a question in the page's own text": `document.querySelector("main").insertAdjacentHTML("beforeend", '<div role="alertdialog" ${small}>Is it you?</div>');`,
+    "a dialog inside a shadow root": `const host = document.createElement("div"); document.body.append(host); host.attachShadow({ mode: "open" }).innerHTML = '<div><div role="dialog" aria-modal="true" ${small}>Is it you?</div></div>';`,
+    "the address of the sign-in page": `history.pushState(null, "", "/login");`,
+    "the address of a security check": `history.pushState(null, "", "/checkpoint/challenge/7");`,
+  } as const;
+
+  const landsAt: Readonly<Record<string, string>> = { "the address of the sign-in page": "/login", "the address of a security check": "/checkpoint/challenge/7" };
+
+  const interrupted = (name: string, origin: string) => ({ kind: name in landsAt ? "elsewhere" : "changed", landing: `${origin}${landsAt[name] ?? "/"}` });
+
+  const named = Object.entries(interruptions);
+
+  test("gives no text when a dialog comes 6.5 s after it has loaded, while a card is on its way", async () => {
+    const routes = { "/": `<main>Ada</main><script>fetch("/card"); addEventListener("load", () => setTimeout(() => { ${interruptions["a dialog"]} }, 6_500));</script>`, "/card": after(7_500, () => json({})) };
+    const seen = await read(routes, { ...whole, quiet: { forMs: 1_000, withinMs: 15_000 } });
+    expect(seen.found).toEqual(interrupted("a dialog", seen.site.origin) as never);
+  }, 40_000);
+
+  test.each(named)("gives no text when %s comes late", async (name, script) => {
+    const seen = await read({ "/": `<main>Ada</main><script>fetch("/card"); setTimeout(() => { ${script} }, 800);</script>`, "/card": after(1_200, () => json({})) }, whole);
+    expect(seen.found).toEqual(interrupted(name, seen.site.origin) as never);
+  }, 30_000);
+
+  test.each(named)("presses no second time once %s is there", async (name, script) => {
+    const list = `<main><ul><li>1</li></ul><button class="more" onclick="fetch('/pressed').then(() => { document.querySelector('ul').append(document.createElement('li')); setTimeout(() => { ${script.replaceAll('"', "&quot;")} }, 100); })">More</button></main>`;
+    const seen = await read({ "/": list, "/pressed": () => json({}) }, { ...whole, entries: { select: "li", within: "main", button: ".more", perLoad: 1, most: 9 } });
+    expect([seen.found, seen.site.paths.filter((at) => at === "/pressed").length]).toEqual([interrupted(name, seen.site.origin), 1] as never);
+  }, 30_000);
+
+  test.each(named)("presses nothing when %s comes between the look at the page and the press", async (name, script) => {
+    const list = `<main><ul><li>1</li></ul><button class="more" onclick="fetch('/pressed')">More</button></main><script>document.querySelector(".more").addEventListener("mousemove", () => { ${script} }, { once: true });</script>`;
+    const seen = await read({ "/": list, "/pressed": () => json({}) }, { ...whole, entries: { select: "li", within: "main", button: ".more", perLoad: 1, most: 9 } });
+    expect([seen.found, seen.site.paths.includes("/pressed")]).toEqual([interrupted(name, seen.site.origin), false] as never);
+  }, 30_000);
+
+  test("opens no further page of results while a dialog asks something", async () => {
+    const seen = await read({ "/": `<main>Page 1</main><nav><button onclick="fetch('/pressed')">2</button></nav><script>${interruptions["a dialog drawn by the page"]}</script>`, "/pressed": () => json({}) }, whole, { pager: { within: "nav", number: 2 } });
+    expect([seen.label, seen.site.paths.includes("/pressed")]).toEqual(["changed", false]);
+  }, 30_000);
+
+  test.each([
+    ["the dialog that holds its region", `<dialog><section>Ada</section></dialog><script>document.querySelector("dialog").showModal()</script>`],
+    ["a chat window", `<section>Ada</section><div role="dialog" ${small}>Chat</div>`],
+    ["an empty place for dialogs", `<section>Ada</section><div role="dialog" aria-modal="true"></div>`],
+    ["a dialog nobody sees", `<section>Ada</section><div role="dialog" aria-modal="true" style="display:none">Is it you?</div>`],
+  ])("is read as usual with %s", async (_, body) => {
+    expect(mainOf(await read({ "/": `<main>${body}</main>` }, { regions: { main: { select: "section", characters: 100 } } }))).toBe("Ada");
+  }, 30_000);
+
+  test.each([
+    ["never answers", () => new Promise<Answer>(() => {})],
+    ["hangs in its script", () => html(`<main>Ada</main><script>for (;;) {}</script>`)],
+  ] as const)("that %s ends with ReplyLost", async (_, answer) => {
+    expect((await read({ "/": answer }, { ...whole, quiet: { forMs: 500, withinMs: 1_500 } })).label).toBe("ReplyLost");
+  }, 40_000);
+
+  const ended = (end: (targetId: string) => Effect.Effect<unknown, unknown>) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const site = yield* servedBy({ "/": `<main>Ada</main>` });
+          const reader = yield* readerAt(browser, site.origin);
+          const reading = yield* Effect.forkScoped(Effect.exit(reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet: { forMs: 5_000, withinMs: 10_000 } }))));
+          yield* Effect.sleep(Duration.millis(500));
+          yield* Effect.ignore(end(reader.targetId));
+          const exit = yield* Effect.timeoutOption(Fiber.join(reading), Duration.seconds(3));
+          return Option.match(exit, { onNone: () => "still reading", onSome: labelled });
+        }),
+      ),
+    );
+
+  test("whose tab somebody closes ends with SessionUnavailable", async () => {
+    expect(await ended((targetId) => browser.call("Target.closeTarget", { targetId }))).toBe("SessionUnavailable");
+  }, 30_000);
+
+  test.skipIf(process.platform === "darwin")("in a tab that draws nothing ends with PageNotDrawn", async () => {
+    const hidden = browser.call("Target.createTarget", { url: "about:blank", background: true, hidden: true }).pipe(Effect.flatMap((created) => Effect.orDie(Schema.decodeUnknownEffect(Created)(created))), Effect.map(({ targetId }) => targetId));
+    const label = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const site = yield* servedBy({ "/": "<main>Ada</main>" });
+          const reader = yield* pageReader(browser, { account, origin: site.origin, create: hidden, prepare: prepared(browser) });
+          return labelled(yield* Effect.exit(reader.visit(visitTo(`${site.origin}/`))));
+        }),
+      ),
+    );
+    expect(label).toBe("PageNotDrawn");
+  }, 30_000);
+
+  test("waits until the read before it in the same Chrome is over", async () => {
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const other = yield* servedBy({});
+          const site = yield* servedBy({ "/": "<main>Ada</main>", "/away": `<main>Ada</main><script>setTimeout(() => { location.href = "${other.origin}/"; }, 600)</script>` });
+          const reading = (at: string) => Effect.scoped(Effect.flatMap(readerAt(browser, site.origin), (reader) => Effect.exit(reader.visit(visitTo(`${site.origin}${at}`, { ...whole, quiet: { forMs: 1_500, withinMs: 8_000 } })))));
+          const [away, plain] = yield* Effect.all([reading("/away"), Effect.andThen(Effect.sleep(Duration.millis(200)), reading("/"))], { concurrency: 2 });
+          return { away: labelled(away), plain: labelled(plain), other: other.paths };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ away: "OriginDenied", plain: "read", other: [] });
+  }, 40_000);
+
+  test("gives no text when a part to leave out is no selector", async () => {
+    const seen = await read({ "/": "<main>Ada</main>" }, { regions: { main: { select: "main", omit: ["p { } main { color: red } x"], characters: 100 } } });
+    expect(seen.label).toBe("ReplyLost");
+  }, 30_000);
+
+  const stops = {
+    "is cancelled": (reading: Effect.Effect<unknown, unknown>, at: Duration.Duration) => Effect.flatMap(Effect.forkScoped(Effect.exit(reading)), (fiber) => Effect.andThen(Effect.sleep(at), Fiber.interrupt(fiber))),
+    "runs out of time": (reading: Effect.Effect<unknown, unknown>, at: Duration.Duration) => Effect.exit(Effect.timeoutOption(reading, at)),
+  } as const;
+
+  test.each(["is cancelled", "runs out of time"] as const)("leaves no document of the first tab waiting when the read %s, at any moment", async (how) => {
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const site = yield* servedBy({ "/": "<main>Ada</main>", "/first": "<main>First</main>" });
+          const first = yield* attach(browser, yield* blank(browser));
+          const loaded: Array<boolean> = [];
+          for (let round = 0; round < 12; round += 1) {
+            const at = round * 25;
+            const reading = Effect.scoped(Effect.flatMap(readerAt(browser, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/`))));
+            const moving = yield* Effect.forkScoped(Effect.andThen(Effect.sleep(Duration.millis(Math.max(0, at - 5))), Effect.exit(first.send("Page.navigate", { url: `${site.origin}/first?${round}`, transitionType: "auto_toplevel" }, Duration.seconds(4)))));
+            yield* stops[how](reading, Duration.millis(at));
+            const moved = yield* Fiber.join(moving);
+            loaded.push(Exit.isSuccess(moved) && moved.value.errorText === undefined);
+          }
+          return loaded;
+        }),
+      ),
+    );
+    expect(seen).toEqual(Array.from({ length: 12 }, () => true));
+  }, 90_000);
+
+  test("lets the first tab load while its own tab takes long to close", async () => {
+    const closing = Deferred.makeUnsafe<void>();
+    const slow: Generation = { ...browser, call: (method, ...rest) => (method === "Target.closeTarget" ? Effect.andThen(Deferred.succeed(closing, undefined), Effect.delay(browser.call(method, ...rest), Duration.seconds(4))) : browser.call(method, ...rest)) };
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const site = yield* servedBy({ "/": "<main>Ada</main>", "/first": "<main>First</main>" });
+          const first = yield* attach(browser, yield* blank(browser));
+          const reading = yield* Effect.forkScoped(Effect.scoped(Effect.flatMap(readerAt(slow, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/`)))));
+          yield* Deferred.await(closing);
+          const moved = yield* Effect.exit(first.send("Page.navigate", { url: `${site.origin}/first`, transitionType: "auto_toplevel" }, Duration.seconds(2)));
+          const stillClosing = reading.pollUnsafe() === undefined;
+          yield* Fiber.join(reading);
+          return [Exit.isSuccess(moved) && moved.value.errorText === undefined, stillClosing];
+        }),
+      ),
+    );
+    expect(seen).toEqual([true, true]);
+  }, 30_000);
+
+  test("loads nothing ahead of a click, neither on its site nor elsewhere", async () => {
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const other = yield* servedBy({});
+          const rules = JSON.stringify({ prefetch: [{ source: "list", urls: ["/fetched", `${other.origin}/fetched`] }], prerender: [{ source: "list", urls: ["/rendered", `${other.origin}/rendered`] }] });
+          const site = yield* servedBy({ "/": `<main>Ada</main><script type="speculationrules">${rules}</script>` });
+          const reader = yield* readerAt(browser, site.origin);
+          yield* reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet: { forMs: 1_500, withinMs: 8_000 } }));
+          return [...site.paths.filter((at) => at !== "/" && at !== "/favicon.ico"), ...other.paths];
+        }),
+      ),
+    );
+    expect(seen).toEqual([]);
+  }, 30_000);
+});
+
+const Processes = Schema.Struct({ processInfo: Schema.Array(Schema.Struct({ type: Schema.String, id: Schema.Number })) });
+
+const killPages = (browser: Generation) =>
+  Effect.gen(function* () {
+    const { processInfo } = yield* Effect.flatMap(browser.call("SystemInfo.getProcessInfo", {}), Schema.decodeUnknownEffect(Processes));
+    for (const { type, id } of processInfo) if (type === "renderer") process.kill(id, "SIGKILL");
+  });
+
+const isCrash = ({ method }: { readonly method: string }) => method === "Target.targetCrashed";
+
+test("a read whose page processes all die ends within 2 s with SessionUnavailable, and the next read works", async () => {
+  const seen = await run(
+    Effect.gen(function* () {
+      const site = yield* servedBy({ "/": "<main>Ada</main>" });
+      const browser = yield* started(yield* data);
+      yield* blank(browser);
+      const events = yield* browser.events;
+      const readOf = (quiet: Page["quiet"] = quick) => Effect.exit(Effect.scoped(Effect.flatMap(readerAt(browser, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet })))));
+      const reading = yield* Effect.forkScoped(readOf({ forMs: 10_000, withinMs: 20_000 }));
+      yield* waitFor("the request of the page", Effect.sync(() => site.paths.includes("/")), (arrived) => arrived);
+      yield* killPages(browser);
+      while (!isCrash(yield* PubSub.take(events)));
+      const ended = Option.match(yield* Effect.timeoutOption(Fiber.join(reading), Duration.seconds(2)), { onNone: () => "still reading", onSome: labelled });
+      return [ended, labelled(yield* readOf())];
+    }),
+  );
+  expect(seen).toEqual(["SessionUnavailable", "read"]);
+}, 90_000);
+
+test.skipIf(process.platform === "darwin")("a tab without an opener whose process dies is closed with the read, and sends nothing to the other origin", async () => {
+  const seen = await run(
+    Effect.gen(function* () {
+      const other = yield* servedBy({});
+      const site = yield* servedBy({ "/": "<main>Ada</main>" });
+      const browser = yield* started(yield* data);
+      yield* blank(browser);
+      const label = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const reader = yield* readerAt(browser, site.origin);
+          yield* browserOf(browser)("Target.setDiscoverTargets", { discover: true, filter: [{}] });
+          const events = yield* browser.events;
+          const session = yield* attach(browser, reader.targetId);
+          const reading = yield* Effect.forkScoped(Effect.exit(reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet: { forMs: 3_000, withinMs: 10_000 } }))));
+          yield* waitFor("the page", Effect.option(browser.call("Runtime.evaluate", { expression: `location.origin === "${site.origin}" && document.readyState === "complete"`, returnByValue: true }, session.id)), Option.exists(isTrue));
+          yield* browser.call("Runtime.evaluate", { expression: `open("${other.origin}/next", "_blank", "noopener"); open("about:blank", "_blank", "noopener"); 0`, userGesture: true }, session.id);
+          yield* killPages(browser);
+          while (!isCrash(yield* PubSub.take(events)));
+          return labelled(yield* Fiber.join(reading));
+        }),
+      );
+      return [label, yield* openTabs(browser), other.paths];
+    }),
+  );
+  expect(seen).toEqual(["SessionUnavailable", 1, []]);
+}, 90_000);
+
+test("a read ends with SessionUnavailable when Chrome is gone, and nothing waits for it", async () => {
+  const seen = await run(
+    Effect.gen(function* () {
+      const site = yield* servedBy({ "/": "<main>Ada</main>" });
+      const browser = yield* started(yield* data);
+      const reading = yield* Effect.forkScoped(Effect.exit(Effect.scoped(Effect.flatMap(readerAt(browser, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet: { forMs: 10_000, withinMs: 20_000 } }))))));
+      yield* waitFor("the request of the page", Effect.sync(() => site.paths.includes("/")), (arrived) => arrived);
+      process.kill(browser.pid, "SIGKILL");
+      return Option.match(yield* Effect.timeoutOption(Fiber.join(reading), Duration.seconds(5)), { onNone: () => "still reading", onSome: labelled });
+    }),
+  );
+  expect(seen).toBe("SessionUnavailable");
+}, 90_000);
+
+test("a profile from before gets the setting against loading ahead at its next start, and keeps its other settings", async () => {
+  const settings = await run(
+    Effect.gen(function* () {
+      const directory = yield* data;
+      const layout = legacyLayout(directory);
+      const file = path.join(layout.profile, "Default", "Preferences");
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ net: { network_prediction_options: 0 }, intl: { accept_languages: "de" } }));
+      yield* Effect.scoped(started(directory));
+      return JSON.parse(readFileSync(file, "utf8"));
+    }),
+  );
+  expect([settings.net.network_prediction_options, settings.intl.accept_languages]).toEqual([2, "de"]);
+}, 60_000);
+
+const settingsAfterStart = (place: (file: string) => void) =>
+  run(
+    Effect.gen(function* () {
+      const directory = yield* data;
+      const file = path.join(legacyLayout(directory).profile, "Default", "Preferences");
+      mkdirSync(path.dirname(file), { recursive: true });
+      place(file);
+      const exit = yield* Effect.exit(Effect.scoped(Effect.asVoid(started(directory))));
+      return { file, label: Exit.isSuccess(exit) ? "started" : Option.getOrElse(Option.map(Exit.findErrorOption(exit), ({ _tag }) => _tag), () => "defect") };
+    }).pipe(Effect.map(({ file, label }) => ({ label, isFolder: statSync(file).isDirectory(), kept: existsSync(`${file}.bad`) ? readFileSync(`${file}.bad`, "utf8") : undefined }))),
+  );
+
+test("a profile whose settings cannot be read keeps them, and its start fails by name", async () => {
+  expect(await settingsAfterStart((file) => mkdirSync(file))).toEqual({ label: "SetupFailed", isFolder: true, kept: undefined });
+}, 60_000);
+
+test("a profile whose settings are damaged starts with new ones, and keeps the damaged file in place of an older one", async () => {
+  const place = (file: string) => {
+    writeFileSync(`${file}.bad`, "older");
+    writeFileSync(file, "{ \"net\": ");
+  };
+  expect(await settingsAfterStart(place)).toEqual({ label: "started", isFolder: false, kept: "{ \"net\": " });
+}, 60_000);
+
+const Cookies = Schema.Struct({ cookies: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })) });
+
+test("a profile whose settings are damaged keeps its cookies", async () => {
+  const seen = await run(
+    Effect.gen(function* () {
+      const directory = yield* data;
+      const cookie = { name: "session", value: "kept", url: "https://site.example/", secure: true, httpOnly: true, expires: Math.floor(Date.now() / 1_000) + 86_400 };
+      yield* Effect.scoped(Effect.flatMap(started(directory), (browser) => browser.call("Storage.setCookies", { cookies: [cookie] })));
+      writeFileSync(path.join(legacyLayout(directory).profile, "Default", "Preferences"), "{ \"net\": ");
+      return yield* Effect.scoped(Effect.flatMap(started(directory), (browser) => Effect.flatMap(browser.call("Storage.getCookies", {}), Schema.decodeUnknownEffect(Cookies))));
+    }),
+  );
+  expect(seen.cookies).toEqual([{ name: "session", value: "kept" }]);
+}, 90_000);
+
+test("50 reads leave the first tab, the same Chrome and no request that waits", async () => {
+  const seen = await run(
+    Effect.gen(function* () {
+      const site = yield* servedBy({ "/": "<main>Ada</main>", "/first": "<main>First</main>" });
+      const browser = yield* started(yield* data);
+      const targetId = yield* blank(browser);
+      const first = yield* attach(browser, targetId);
+      yield* first.send("Page.navigate", { url: `${site.origin}/first`, transitionType: "auto_toplevel" });
+      const documentOf = Effect.map(first.send("Page.getFrameTree", {}), ({ frameTree }) => frameTree.frame.loaderId);
+      const before = yield* documentOf;
+      const labels = new Set<string>();
+      for (let round = 0; round < 50; round += 1) labels.add(labelled(yield* Effect.exit(Effect.scoped(Effect.flatMap(readerAt(browser, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet: { forMs: 100, withinMs: 8_000 } })))))));
+      const [after, tabs] = [yield* documentOf, yield* openTabs(browser)];
+      const moved = yield* first.send("Page.navigate", { url: `${site.origin}/first?again`, transitionType: "auto_toplevel" }, Duration.seconds(5));
+      process.kill(browser.pid, 0);
+      return { labels: [...labels], sameDocument: before === after, tabs, moved: moved.errorText === undefined };
+    }),
+  );
+  expect(seen).toEqual({ labels: ["read"], sameDocument: true, tabs: 1, moved: true });
+}, 170_000);
