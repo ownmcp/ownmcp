@@ -6,6 +6,10 @@ When you submit a contribution to this repository, you agree that OwnMCP may use
 
 Run the unit tests with `bun run test` from the repository root. The command runs the test files in four processes, and an explicit `--parallel` after the command takes precedence. The command gives each test a default of 60,000 ms. A test or a file can set its own timeout, and an explicit `--timeout` after the command takes precedence over the default. `bun run test ./<file>` runs one file, and `bun run test <part>` runs every file whose path contains the part, with or without a leading `./`. In the folder of a package, `bun run test <file>` runs the tests of that package with the same default. From another subdirectory, run `bun run --cwd <absolute-repository-root> test contracts` to run the tests whose path contains `contracts`. A direct `bun test` gets Bun's default of 5,000 ms. The type check, the lint and `bun run test` leave out the folder `scratch` at the repository root. Run a test file there with `bun test --timeout 60000 ./scratch/<file>`.
 
+## Updates of SQLCipher
+
+`packages/mirror/segments.ts` rewrites a record of the search index that only SQLite describes. Before you update SQLCipher in `packages/sqlcipher`, run `bun run test packages/mirror/segments.test.ts` with the new version. If the test `has the one format that OwnMCP can rewrite` fails, the record has a new format, so change `segments.ts` first.
+
 ## Pull request checks
 
 GitHub may skip `pull_request_target` for a branch whose name looks like a commit SHA, so `attribution` and `changelog` never appear and the pull request cannot merge. Push the branch under another name and open a new pull request from it.
