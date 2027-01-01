@@ -152,6 +152,27 @@ describe("the compiled command and a bridge in its worker", () => {
     expect({ quick: quick.exit, exit, answer, got: got() }).toEqual({ quick: 0, exit: 0, answer: expect.objectContaining({ state: "connected", attempt }), got: [ada] });
   }, 60_000);
 
+  test("R4 and AttemptActive: a start that names its attempt leaves the pipe alone and ends with the code of that sign-in", async () => {
+    const { connect, scripted, got } = await openedPlace();
+    const [mine, other] = [Bun.randomUUIDv7(), Bun.randomUUIDv7()];
+    const starts = (attempt: string) => ["--integration", bridge, "--attempt", attempt];
+    const seen = async (args: ReadonlyArray<string>) => {
+      const { exit, left, reply } = await connect(args, { pipe: "Ada\n" });
+      return [exit, reply.state ?? reply.error?._tag, reply.attempt, left];
+    };
+    const { reply } = await connect(starts(mine));
+    await scripted(mine, reply.step.id, "name/relay.example/again");
+    const calls = [starts(mine), starts(other), ["--form", "cancel", "--attempt", mine], starts(mine), starts(other)];
+    const rows = [];
+    for (const args of calls) rows.push(await seen(args));
+    const left = counts ? 4 : undefined;
+    const [refused, over] = [
+      [1, "AttemptActive", undefined, left],
+      [5, "cancelled", mine, left],
+    ];
+    expect({ rows, got: got() }).toEqual({ rows: [[7, "step", mine, left], refused, over, over, refused], got: [] });
+  }, 60_000);
+
   test("F4, F6 and F7: an engine that is not there or not safe", async () => {
     const start = ["--integration", bridge];
     const piped = { pipe: "Ada\n" };
