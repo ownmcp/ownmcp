@@ -49,6 +49,15 @@ describe("the network of a bridge", () => {
     expect(seen.map(({ host, body, headers }) => ({ host, body, own: headers.get("x-own"), length: headers.get("content-length"), te: headers.get("te") }))).toEqual([{ host: "chat.invented.example", body: "text", own: "kept", length: "4", te: null }]);
   });
 
+  const form = { method: "POST", headers: { "x-own": "kept" }, body: new URLSearchParams({ a: "1" }) };
+  test.each<[string, Parameters<ReturnType<typeof network>["fetch"]>]>([
+    ["an address", [`${home}/a`, form]],
+    ["a request", [new Request(`${home}/a`, form)]],
+  ])("sends a form as a form, given as %s", async (_, given) => {
+    await network().fetch(...given);
+    expect(seen.map(({ headers, body }) => [headers.get("content-type"), headers.get("x-own"), body])).toEqual([["application/x-www-form-urlencoded;charset=UTF-8", "kept", "a=1"]]);
+  });
+
   test("leaves out each option outside of the contract", async () => {
     const options = { proxy: "http://127.0.0.1:1", unix: "/nowhere", verbose: true, keepalive: false };
     expect({ status: (await network().fetch(`${home}/a`, options)).status, sent: seen.length }).toEqual({ status: 200, sent: 1 });
