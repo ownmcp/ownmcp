@@ -3,7 +3,7 @@ import type { Observed } from "../apps/engine/test/bridge/harness.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import { type Call, calls, hasAnswered, stopped, withPatience } from "./bridge-conformance-calls.ts";
 import { apart, type Asked, isObject, isSoon, judged, type Judged, lateAfter, type NamedProbe } from "./bridge-conformance-files.ts";
-import { withinTurns } from "../fixtures/chat/time.ts";
+import { turnsOf, withinTurns } from "../fixtures/chat/time.ts";
 
 const stateIn = (seen: Observed) => ("json" in seen && isObject(seen.json) && seen.json["_tag"] === "Health" ? String(seen.json["state"]) : undefined);
 
@@ -112,6 +112,7 @@ const goesOnWithoutItsCall = (asked: Asked, { ask }: Call) =>
     yield* Effect.sleep(answersAfter);
     yield* stage.play({ _tag: "RenewalAnswered" });
     const isAnswered = hasAnswered(yield* withPatience(asked, ask(asked, "write-3"))) || hasAnswered(yield* withPatience(asked, ask(asked, "write-4")));
+    yield* turnsOf(asked.resendWatch);
     const problems = [...(isAnswered ? [] : [`${when}: the next call has no answer with the new token`]), ...wrongRenewals(asked, when), ...(yield* stopped(asked, when))];
     return judged(problems.length > 0 ? problems : yield* afterARestart(asked, when));
   }).pipe(Effect.scoped);

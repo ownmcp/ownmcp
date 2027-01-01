@@ -22,6 +22,8 @@ const written = ({ engine, sample }: Asked, id: string) => ({ id: WriteRequestId
 
 const played = (happening: (asked: Asked) => Happening) => (asked: Asked) => asked.stage.play(happening(asked));
 
+const named = ({ stage, sample }: Asked, id: string) => stage.play({ _tag: "NextWrite", ends: "accepted", ...(id === "write-1" ? sample.mine : sample.later) });
+
 const first = ({ sample: { chat, person, one } }: Asked) => ({ chat, id: one.id, at: one.at, from: person, mine: false, text });
 
 export const calls: ReadonlyArray<Call> = [
@@ -35,8 +37,8 @@ export const calls: ReadonlyArray<Call> = [
   { name: "thread", needs: "getThread", prepare: played(({ sample }) => ({ _tag: "ChatSeen", chat: sample.chat, kind: "direct" })), ask: ({ engine, sample }) => engine.getThread(sample.chat) },
   { name: "download", needs: "download", prepare: (asked) => Effect.andThen(held(asked, known), shared(asked)), ask: (asked) => fetched(asked) },
   { name: "lookup", needs: "findPost", ask: ({ engine }, id) => engine.findPost(WriteRequestId.make(id)) },
-  { name: "post", needs: "post", ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text } }) },
-  { name: "upload", needs: "post", files: 1, ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text: besideAFile(asked, text), files: [outgoing()] } }) },
+  { name: "post", needs: "post", ask: (asked, id) => Effect.andThen(named(asked, id), asked.engine.post({ ...written(asked, id), content: { text } })) },
+  { name: "upload", needs: "post", files: 1, ask: (asked, id) => Effect.andThen(named(asked, id), asked.engine.post({ ...written(asked, id), content: { text: besideAFile(asked, text), files: [outgoing()] } })) },
   { name: "edit", needs: "edit", ask: (asked, id) => asked.engine.edit({ ...written(asked, id), messageId: MessageId.make(asked.sample.mine.id), content: { text } }) },
   { name: "deletion", needs: "delete", ask: (asked, id) => asked.engine.delete({ ...written(asked, id), messageId: MessageId.make(asked.sample.mine.id), authorId: PersonId.make(asked.sample.self), isSelf: true, scope: "everyone" }) },
 ];
