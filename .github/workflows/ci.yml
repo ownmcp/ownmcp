@@ -679,6 +679,15 @@ jobs:
       - *restore-bun
       - *restore-cargo
       - *install
+      - *sqlcipher
+      - *sqlcipher-cache
+      - *build-or-verify-the-sqlcipher-addon
+      - *icu-assets
+      - *icu-assets-cache
+      - *fetch-the-icu4c-assets-and-check
+      - *icu
+      - *icu-cache
+      - *build-or-verify-the-icu-library
       - *build-the-interface
       - *test-the-interface
       - *test-the-sidebar-in-webkit-and
