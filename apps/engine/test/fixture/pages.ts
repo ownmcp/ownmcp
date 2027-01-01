@@ -131,10 +131,11 @@ describe("a tool that reads a page of a signed-in account", () => {
     ["a security check", { status: "302", to: "/checkpoint/challenge" }, "AccountCheckpoint", "checkpoint"],
     ["429", { status: "429" }, "Cooldown", "active"],
     ["404", { status: "404" }, "NotFound", "active"],
-  ] as const)("names %s, and the account has the state that a request gives it", async (_name, input, error, state) => {
+  ] as const)("names %s within 8 s, and the account has the state that a request gives it", async (_name, input, error, state) => {
     const { reads, call, stateNow } = await worldOf(`named-${error.toLowerCase()}`);
     await call("whoami");
-    expect({ answer: await reads(input), state: await stateNow() }).toEqual({ answer: error, state } as never);
+    const { value: answer, within } = await timed(reads(input));
+    expect({ answer, soon: within(8_000), state: await stateNow() }).toEqual({ answer: error, soon: true, state } as never);
   }, 120_000);
 
   test.each(["location", "tab"] as const)("sends no request to another origin when its page leaves by %s", async (way) => {

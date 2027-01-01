@@ -1,4 +1,4 @@
-import { Deferred, Duration, Effect, Exit, PubSub, Schedule, Schema, Scope, Semaphore } from "effect";
+import { Deferred, Duration, Effect, Exit, Option, PubSub, Schedule, Schema, Scope, Semaphore } from "effect";
 import { browserOf } from "../cdp.ts";
 import type { BrowserFailure } from "../errors.ts";
 import type { Generation } from "../supervisor.ts";
@@ -16,6 +16,8 @@ const everyTarget = [{}];
 const everyDocument = [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] as const;
 
 const closedWithin = Duration.seconds(15);
+
+const askedAgainAfter = Duration.seconds(2);
 
 export type Guard = {
   readonly left: Effect.Effect<string>;
@@ -81,8 +83,9 @@ export const guardedTab = <E>(generation: Generation, origin: string, create: Ef
     yield* Effect.acquireRelease(browser("Fetch.enable", { patterns: everyDocument }), () =>
       Effect.gen(function* () {
         const open = Effect.map(targets, (now) => now.flatMap((info) => (!known.has(info.targetId) && (isTab(info) || info.targetId === tab) ? [info.targetId] : [])));
-        const closed = Effect.flatMap(open, (now) => (now.length === 0 ? Effect.void : Effect.andThen(Effect.forEach(now, close, { concurrency: "unbounded", discard: true }), Effect.fail("open" as const))));
-        yield* Effect.ignore(Effect.timeoutOption(Effect.retry(closed, { while: (failure) => failure === "open", schedule: Schedule.spaced(Duration.millis(50)) }), closedWithin));
+        const gone = Effect.repeat(open, { until: (now) => now.length === 0, schedule: Schedule.spaced(Duration.millis(50)) });
+        const closed = Effect.flatMap(open, (now) => Effect.andThen(Effect.forEach(now, close, { concurrency: "unbounded", discard: true }), Effect.timeoutOption(gone, askedAgainAfter)));
+        yield* Effect.ignore(Effect.timeoutOption(Effect.repeat(closed, { until: Option.isSome }), closedWithin));
         yield* Effect.ignore(browser("Fetch.disable", {}));
       }),
     );
