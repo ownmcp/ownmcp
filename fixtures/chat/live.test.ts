@@ -297,6 +297,7 @@ describe("a warning", () => {
 
   test("is not needed for a request that its caller ends", async () => {
     const { seen, network } = outside();
+    let isClosed = true;
     await ran(
       ({ gate }) =>
         Effect.promise(async () => {
@@ -305,11 +306,11 @@ describe("a warning", () => {
           const asked = Promise.allSettled([fetch("https://one.example", { signal: callers[0].signal }), fetch(new Request("https://one.example", { signal: callers[1].signal }))]);
           for (const caller of callers) caller.abort();
           await Promise.race([asked, Bun.sleep(1_000)]);
-          expect(seen).toMatchObject({ fetched: 2, aborted: 2 });
-          expect(gate.isClosed()).toBe(false);
+          isClosed = gate.isClosed();
         }),
       [],
     );
+    expect([seen, isClosed]).toMatchObject([{ fetched: 2, aborted: 2 }, false]);
   });
 
   test("ends the run while it waits for an answer, and a later answer starts nothing", async () => {
