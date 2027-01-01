@@ -89,8 +89,9 @@ test("a page of 1,200 messages is in the store before an edit that the bridge re
 
 const killedEngine = async (root: string, rule: Plan["rule"], last: number, moment: "before" | "after") => {
   const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "intake-commit-child.ts"), root, rule, `${last}`, moment], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
-  const [errors] = await Promise.all([child.stderr.text(), child.exited]);
-  if (child.signalCode !== "SIGKILL") throw new Error(`The engine was not killed: ${errors}`);
+  const [errors, code] = await Promise.all([child.stderr.text(), child.exited]);
+  const isKilled = child.signalCode === "SIGKILL" || (process.platform === "win32" && code !== 0);
+  if (!isKilled) throw new Error(`The engine was not killed: ${errors}`);
   await settled(() => !linesOf(path.join(root, "starts")).map(Number).some(isAlive));
 };
 
