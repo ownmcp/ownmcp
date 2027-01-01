@@ -33,6 +33,8 @@ export interface Field {
     // (undocumented)
     readonly each?: ReadonlyArray<Field>;
     // (undocumented)
+    readonly join?: ReadonlyArray<Selector>;
+    // (undocumented)
     readonly name: string;
     // (undocumented)
     readonly required: boolean;
