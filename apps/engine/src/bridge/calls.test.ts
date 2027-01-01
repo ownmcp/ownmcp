@@ -185,7 +185,9 @@ describe("the events of a worker", () => {
       yield* Effect.promise(() => settled(() => notes().some((note) => note.startsWith("left"))));
       const before = notes().filter((note) => note.startsWith("left"));
       yield* Deferred.succeed(gate, undefined);
-      return { before, answer: yield* Fiber.join(flooding), taken };
+      const answer = yield* Fiber.join(flooding);
+      yield* Effect.promise(() => settled(() => taken >= 500));
+      return { before, answer, taken };
     });
     expect(await Effect.runPromise(program)).toEqual({ before: ["left 435"], answer: 500, taken: 500 });
   });
