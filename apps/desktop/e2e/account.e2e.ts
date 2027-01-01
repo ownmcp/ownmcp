@@ -19,7 +19,6 @@ const view = (page: Page) => {
     use: page.getByRole("switch", { name: "Assistants and apps can use this account" }),
     unusable: page.getByText("Assistants and apps cannot use this account", { exact: true }),
     badge: panel.locator("[data-slot=badge]"),
-    copy: page.getByRole("button", { name: "Copy identifier" }),
     failure: page.getByRole("alert"),
     gone: page.getByText("This account is no longer on this device", { exact: true }),
     back: page.getByRole("link", { name: "Back to Accounts" }),
@@ -34,10 +33,6 @@ const open = async (page: Page, state: AccountState) => {
   await expect(view(page).badge).toBeVisible();
   return view(page);
 };
-
-test.beforeEach(async ({ browserName, context }) => {
-  if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-});
 
 const calls = (page: Page) => page.evaluate(() => ({ pauses: window.ownmcpShell.pauses, resumes: window.ownmcpShell.resumes }));
 
@@ -57,7 +52,6 @@ test.describe("what the page shows", () => {
       await expect(badge).toHaveText(word);
       await expect(panel.getByText("alex-morgan", { exact: true })).toBeVisible();
       await expect(panel.getByText("Runs on", { exact: true })).toHaveCount(state === "deleting" ? 0 : 1);
-      await expect(panel.getByText(selector, { exact: true })).toHaveCount(state === "deleting" ? 0 : 1);
       await expect(control).toHaveCount(use === null ? 0 : 1);
       await expect(unusable).toHaveCount(state === "disconnected" || state === "unsupported" ? 1 : 0);
       await expect(page.getByText("Some data of this account may still be on this device", { exact: true })).toHaveCount(state === "deleting" ? 1 : 0);
@@ -117,8 +111,8 @@ test.describe("the switch", () => {
     await expect(failure).toHaveCount(0);
   });
 
-  test("while a pause waits for its requests, the page says so, reads again, copies and leaves", async ({ page }) => {
-    const { use, badge, copy, crumb } = await open(page, "active");
+  test("while a pause waits for its requests, the page says so, reads again and leaves", async ({ page }) => {
+    const { use, badge, crumb } = await open(page, "active");
     const words = page.getByText(ending, { exact: true });
     await set(page, { holding: ["account pause"] });
     await use.press("Enter");
@@ -133,8 +127,6 @@ test.describe("the switch", () => {
     await expect.poll(() => lists(page)).toBeGreaterThan(before);
     await expect(badge).toHaveText("Paused");
     await expect(words).toBeVisible();
-    await copy.click();
-    await expect(page.getByText("Copied", { exact: true })).toBeVisible();
     await crumb.click();
     await expect(page.locator("[data-location]").getByRole("listitem").filter({ hasText: "alex-morgan" })).toContainText("Paused");
   });
@@ -200,12 +192,12 @@ test.describe("the switch", () => {
 
 test.describe("an account that is not in the list", () => {
   test("has one sentence and the way back, and takes the focus of the switch that left", async ({ page }) => {
-    const { use, gone, back, badge, copy } = await open(page, "active");
+    const { use, gone, back, badge } = await open(page, "active");
     await use.focus();
     await enroll(page, [sam("active")]);
     await reread(page);
     await expect(gone).toBeVisible();
-    await expect(use.or(badge).or(copy)).toHaveCount(0);
+    await expect(use.or(badge)).toHaveCount(0);
     await expect(back).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
@@ -231,32 +223,6 @@ test.describe("an account that is not in the list", () => {
     await expect(badge).toHaveText("Disconnected");
     await expect(use).toHaveCount(0);
     await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this accountConnect again");
-  });
-});
-
-test.describe("the identifier", () => {
-  test("copies the selector byte for byte", async ({ page }) => {
-    const { copy } = await open(page, "active");
-    await copy.click();
-    await expect(page.getByText("Copied", { exact: true })).toBeVisible();
-    await page.evaluate(() => {
-      const field = document.createElement("textarea");
-      document.querySelector("[data-location]")?.append(field);
-      field.focus();
-    });
-    await page.keyboard.press("ControlOrMeta+v");
-    await expect(page.locator("textarea")).toHaveValue(selector);
-  });
-
-  test("says how to copy it by hand when the browser refuses", async ({ page }) => {
-    const { copy, panel } = await open(page, "active");
-    await page.evaluate(() => {
-      navigator.clipboard.writeText = () => Promise.reject(new DOMException("Refused", "NotAllowedError"));
-    });
-    await copy.click();
-    await expect(page.getByText("Copying did not work. Select the identifier and copy it yourself.", { exact: true })).toBeVisible();
-    await panel.getByText(selector, { exact: true }).dblclick();
-    expect(await page.evaluate(() => getSelection()?.toString().trim())).not.toBe("");
   });
 });
 
