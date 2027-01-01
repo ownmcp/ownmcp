@@ -119,7 +119,7 @@ export const stepRule = fields({
   expiresAt: "kind",
 });
 
-const reasons = ["RateLimited", "Unsupported", "Transport", "PlatformUnavailable", "NoAdapter", "Unauthenticated", "Forbidden", "NotFound", "TooLarge", "InvalidRequest", "InvalidResponse", "Unknown"] as const satisfies ReadonlyArray<ChatError.ChatErrorReason["_tag"]>;
+export const reasons = ["RateLimited", "Unsupported", "Transport", "PlatformUnavailable", "NoAdapter", "Unauthenticated", "Forbidden", "NotFound", "TooLarge", "InvalidRequest", "InvalidResponse", "Unknown"] as const satisfies ReadonlyArray<ChatError.ChatErrorReason["_tag"]>;
 
 const reason = fields({ _tag: codes(...reasons), retry: codes("retry", "uncertain", "denied"), retryAfter: "kind", detail: "kind", subject: "kind", capability: "kind" });
 
