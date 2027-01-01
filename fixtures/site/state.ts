@@ -32,6 +32,18 @@ export type Side = "before" | "after";
 
 export type OriginName = "origin" | "transport";
 
+export type ArrivedAt = "origin" | "second";
+
+export interface Arrival {
+  readonly at: ArrivedAt;
+  readonly method: string;
+  readonly path: string;
+  readonly query: string;
+  readonly destination: string | undefined;
+  readonly mode: string | undefined;
+  readonly time: number;
+}
+
 export type Reply =
   | "receipt"
   | "accepted"
@@ -119,6 +131,7 @@ export const makeState = Effect.sync(() => {
   const connections = new WeakSet<object>();
   const armed: { misdirections: number; drops: Array<(session: string | undefined) => void>; repeatsAfter: string | undefined; secondOriginRequests: number } = { misdirections: 0, drops: [], repeatsAfter: undefined, secondOriginRequests: 0 };
   const secondOriginPaths: string[] = [];
+  let arrivals: readonly Arrival[] = [];
   const streamEnds = { cancelled: 0, completed: 0 };
 
   const bump = (operation: Operation, field: keyof Counts) => {
@@ -172,6 +185,14 @@ export const makeState = Effect.sync(() => {
         armed.secondOriginRequests += 1;
         secondOriginPaths.push(path);
       }),
+    arrive: (arrival: Arrival) =>
+      Effect.sync(() => {
+        arrivals = [...arrivals, arrival];
+      }),
+    arrivals: Effect.sync(() => arrivals),
+    clearArrivals: Effect.sync(() => {
+      arrivals = [];
+    }),
     pass,
     raise: (counter: Counter) =>
       Effect.sync(() => {
