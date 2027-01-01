@@ -508,7 +508,7 @@ describe("the start of a browser that keeps a sign-in", () => {
     await withData(async (data, layout) => {
       for (const profile of ["Default", "Profile 1"]) for (const folder of ["Sessions", "Sessions_Encrypted", "Network"]) tabsIn(path.join(layout.profile, profile, folder));
       const outcome = await startOn(data, layout);
-      expect({ outcome, first: readdirSync(path.join(layout.profile, "Default")), second: readdirSync(path.join(layout.profile, "Profile 1")) }).toEqual({ outcome: "started", first: ["Network"], second: ["Network"] });
+      expect({ outcome, first: readdirSync(path.join(layout.profile, "Default")).toSorted(), second: readdirSync(path.join(layout.profile, "Profile 1")) }).toEqual({ outcome: "started", first: ["Network", "Preferences"], second: ["Network"] });
     });
   }, 40_000);
 
@@ -519,7 +519,7 @@ describe("the start of a browser that keeps a sign-in", () => {
       tabsIn(path.join(layout.profile, "Default", "Sessions"));
       linked(outside, path.join(layout.profile, "Profile 1"));
       const outcome = await startOn(data, layout);
-      expect({ outcome, kept: namesIn(kept), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: [] });
+      expect({ outcome, kept: namesIn(kept), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: ["Preferences"] });
     });
   }, 40_000);
 
@@ -529,7 +529,7 @@ describe("the start of a browser that keeps a sign-in", () => {
       mkdirSync(path.join(layout.profile, "Default"), { recursive: true });
       linked(outside, path.join(layout.profile, "Default", "Sessions"));
       const outcome = await startOn(data, layout);
-      expect({ outcome, kept: namesIn(outside), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: [] });
+      expect({ outcome, kept: namesIn(outside), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: ["Preferences"] });
     });
   }, 40_000);
 
@@ -539,7 +539,7 @@ describe("the start of a browser that keeps a sign-in", () => {
       tabsIn(path.join(target, "Default", "Sessions"));
       linked(target, layout.profile);
       const outcome = await startOn(data, layout);
-      expect({ outcome, old: readdirSync(path.join(target, "Default")) }).toEqual({ outcome: "started", old: [] });
+      expect({ outcome, old: readdirSync(path.join(target, "Default")) }).toEqual({ outcome: "started", old: ["Preferences"] });
     });
   }, 40_000);
 
@@ -552,7 +552,7 @@ describe("the start of a browser that keeps a sign-in", () => {
       const started = await holders(layout);
       chmodSync(profile, 0o700);
       const next = await startOn(data, layout);
-      expect({ refused, started, next, old: readdirSync(profile) }).toEqual({ refused: "SetupFailed", started: [], next: "started", old: [] });
+      expect({ refused, started, next, old: readdirSync(profile) }).toEqual({ refused: "SetupFailed", started: [], next: "started", old: ["Preferences"] });
     });
   }, 40_000);
 });
@@ -575,13 +575,13 @@ describe("the first start of a browser", () => {
     });
   });
 
-  test.each(["Local State", "Local State0f8fad5b-d9cb-469f-a165-70867728950e.tmp"])("a profile that holds only %s stays as it is", async (name) => {
+  test.each(["Local State", "Local State0f8fad5b-d9cb-469f-a165-70867728950e.tmp"])("a profile that holds only %s keeps it as it is", async (name) => {
     await withData(async (data, layout) => {
       const own = '{ "os_crypt": { "encrypted_key": "a2V5" } }\n';
       mkdirSync(layout.profile, { recursive: true });
       writeFileSync(path.join(layout.profile, name), own);
       await beforeLaunch(data, layout);
-      expect({ files: readdirSync(layout.profile), kept: readFileSync(path.join(layout.profile, name), "utf8") }).toEqual({ files: [name], kept: own });
+      expect({ files: readdirSync(layout.profile).toSorted(), kept: readFileSync(path.join(layout.profile, name), "utf8") }).toEqual({ files: ["Default", name], kept: own });
     });
   });
 });

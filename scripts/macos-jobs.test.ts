@@ -114,7 +114,7 @@ test("a new push replaces the run of a pull request, and no other run replaces t
   expect(of("pull_request", 1, 440, 1, 2)).toBe(of("pull_request", 2, 440, 1, 2));
 });
 
-const chromeSteps = /chrome-stable\.sh offline|e2e:(?:browser|executor|runner|fixture)|coherence\/coherence\.ts/gu;
+const chromeSteps = /chrome-stable\.sh offline|e2e:(?:browser|executor|runner|reader|fixture)|coherence\/coherence\.ts/gu;
 
 test("a macOS job keeps Chrome off the internet before its Chrome suites, and never for the comparison with an ordinary Chrome", async () => {
   const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml")).sort();
@@ -130,7 +130,7 @@ test("a macOS job keeps Chrome off the internet before its Chrome suites, and ne
     }),
   );
   expect(found.flat()).toEqual([
-    { name: "platform macos-latest", chrome: ["chrome-stable.sh offline", "e2e:browser", "e2e:executor", "e2e:runner", "e2e:fixture"] },
+    { name: "platform macos-latest", chrome: ["chrome-stable.sh offline", "e2e:browser", "e2e:executor", "e2e:runner", "e2e:reader", "e2e:fixture"] },
     { name: "coherence macos-latest", chrome: ["coherence/coherence.ts"] },
   ]);
 });

@@ -2,7 +2,7 @@ import type { ExecutorFailure, Proof, Rejected, SessionUnavailable } from "@ownm
 import { Effect } from "effect";
 import type { SignInReport } from "./dispatch.ts";
 
-const rejections = { SignedOut: "SignedOut", AccountCheckpoint: "Checkpoint", RequestDenied: "Denied", UpstreamChanged: "Changed" } as const satisfies { readonly [error in Rejected["error"]]: SignInReport["_tag"] };
+const rejections = { SignedOut: "SignedOut", AccountCheckpoint: "Checkpoint", RequestDenied: "Denied", UpstreamChanged: "Changed", NotFound: "Changed" } as const satisfies { readonly [error in Rejected["error"]]: SignInReport["_tag"] };
 
 const proven = (proof: Proof): SignInReport => (proof._tag === "Subject" && proof.subject !== undefined && proof.subject !== "" ? { _tag: "Subject", subject: proof.subject } : { _tag: "NoSubject" });
 

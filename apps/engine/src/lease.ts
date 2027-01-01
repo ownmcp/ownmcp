@@ -4,6 +4,7 @@ import { type AppChromeExecutor, type Binding, bindAppChromeTab } from "@ownmcp.
 import { clearDisplay } from "@ownmcp.dev/browser/display";
 import type { BrowserFailure, Refused } from "@ownmcp.dev/browser/errors";
 import { locate } from "@ownmcp.dev/browser/locator";
+import { type PageTab, pageReader } from "@ownmcp.dev/browser/page-reader";
 import { processTable } from "@ownmcp.dev/browser/processes";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp.dev/browser/profile";
 import { type Generation, generation, type Options, type Place, type StopSteps, stopSteps } from "@ownmcp.dev/browser/supervisor";
@@ -11,7 +12,7 @@ import { markOf } from "@ownmcp.dev/core/account";
 import { AccountPaused, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { said } from "@ownmcp.dev/core/log";
 import { compileRecipe } from "@ownmcp.dev/core/recipe";
-import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
+import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { AccountRegistry, AccountSource, Recipes } from "./accounts.ts";
 import { removed } from "./browser-folder.ts";
@@ -212,12 +213,26 @@ const desktopSiteOn = (chrome: Generation, origin: string, unavailable: SessionU
     return yield* desktopTabOn(chrome, origin, unavailable, own, close);
   });
 
-type TabPlace = { readonly open: typeof hiddenTabOn | typeof desktopSiteOn; readonly targetType: Binding["targetType"]; readonly place: Place };
+type Beside = Pick<PageTab, "create" | "prepare">;
+
+const focused = (chrome: Generation) => (sessionId: string) => chrome.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+
+const hiddenBeside = (chrome: Generation, unavailable: SessionUnavailable): Beside => ({
+  create: Effect.flatMap(ownPages, (own) => Effect.map(hiddenTarget(chrome, unavailable, own), ({ targetId }) => targetId)),
+  prepare: (sessionId) => Effect.andThen(focused(chrome)(sessionId), Effect.mapError(sized(chrome, sessionId), () => unavailable)),
+});
+
+const desktopBeside = (chrome: Generation, unavailable: SessionUnavailable): Beside => ({
+  create: Effect.flatMap(ownPages, (own) => Effect.mapBoth(desktopTarget(chrome, "about:blank", own), { onFailure: () => unavailable, onSuccess: ({ targetId }) => targetId })),
+  prepare: focused(chrome),
+});
+
+type TabPlace = { readonly open: typeof hiddenTabOn | typeof desktopSiteOn; readonly beside: typeof hiddenBeside; readonly targetType: Binding["targetType"]; readonly place: Place };
 
 const tabPlaces: { readonly [system in NodeJS.Platform]?: TabPlace } = {
-  darwin: { open: hiddenTabOn, targetType: "other", place: "userDesktop" },
-  win32: { open: desktopSiteOn, targetType: "page", place: "ownDesktop" },
-  linux: { open: desktopSiteOn, targetType: "page", place: "ownDesktop" },
+  darwin: { open: hiddenTabOn, beside: hiddenBeside, targetType: "other", place: "userDesktop" },
+  win32: { open: desktopSiteOn, beside: desktopBeside, targetType: "page", place: "ownDesktop" },
+  linux: { open: desktopSiteOn, beside: desktopBeside, targetType: "page", place: "ownDesktop" },
 };
 
 const tabPlace = tabPlaces[process.platform];
@@ -403,13 +418,17 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           return { anonymous, bindings, document: recipe.value.document, layout: accountLayout(data, known.folder) };
         });
 
-      const watched = (executor: AppChromeExecutor, end: Effect.Effect<void>, running: Semaphore.Semaphore, preparing: Semaphore.Semaphore, beside: Scope.Scope, { called, written }: ChromeWatch, sessionId: string): AppChromeExecutor => {
+      const pausedOnce = (account: string) =>
+        Effect.flatMap(Stream.runHead(Stream.filter(source.changes, (rows) => rows.some((row) => row.account === account && row.paused === true))), (rows) => (Option.isSome(rows) ? Effect.fail(new AccountPaused({ account })) : Effect.never));
+
+      const watched = (account: string, executor: AppChromeExecutor, end: Effect.Effect<void>, running: Semaphore.Semaphore, preparing: Semaphore.Semaphore, beside: Scope.Scope, { called, written }: ChromeWatch, sessionId: string): AppChromeExecutor => {
         const ending = <A>(effect: Effect.Effect<A, ExecutorFailure>) => Effect.tapError(effect, (failure) => (failure._tag === "SessionChanged" ? Effect.asVoid(Effect.forkIn(end, beside)) : Effect.void));
         return {
           ...executor,
           prepare: (request) => preparing.withPermit(called(sessionId, ending(executor.prepare(request)))),
           read: (request) => running.withPermit(called(sessionId, ending(executor.read(request)))),
           write: (request) => running.withPermit(called(sessionId, written(sessionId, request, ending(executor.write(request))))),
+          visit: (visit) => Effect.raceFirst(called(sessionId, ending(executor.visit(visit))), pausedOnce(account)),
         };
       };
 
@@ -492,13 +511,16 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             yield* Effect.mapError(Scope.provide(lostTab(chrome, tabs, end, beside), scope), () => unavailable);
             if (process.platform === "darwin") yield* loadExtension(chrome, layout, account);
             yield* Effect.mapError(chrome.call("Browser.setDownloadBehavior", { behavior: "deny" }), () => unavailable);
+            let pages: Generation | undefined;
             for (const { origin, identity, proof, watching } of bindings) {
               const tab = yield* Effect.mapError(tabPlace.open(chrome, origin, unavailable, own), unlessLost(unavailable));
               tabs.add(tab.targetId);
+              pages ??= watch.heard(tab.sessionId);
+              const reader = pageReader(pages, { account, origin, ...tabPlace.beside(chrome, unavailable) });
               if (identity?._tag === "Subject") yield* signIn({ origin, subject: identity.subject, evaluate: tab.evaluate });
-              const { identify, executorFor } = yield* bindAppChromeTab({ generation: watch.heard(tab.sessionId), current, target: tab.targetId, targetType: tabPlace.targetType, account, origin, proof, ...watching, moved: Effect.asVoid(Effect.forkIn(end, beside)) });
+              const { identify, executorFor } = yield* bindAppChromeTab({ generation: watch.heard(tab.sessionId), current, target: tab.targetId, targetType: tabPlace.targetType, account, origin, proof, reader, ...watching, moved: Effect.asVoid(Effect.forkIn(end, beside)) });
               identities.set(origin, (pause) => reported(identify(pause.at(origin)), unavailable));
-              if (identity !== undefined) executors.set(origin, watched(executorFor(identity), end, running, preparing, beside, watch, tab.sessionId));
+              if (identity !== undefined) executors.set(origin, watched(account, executorFor(identity), end, running, preparing, beside, watch, tab.sessionId));
             }
             if (!anonymous && tabPlace.place === "ownDesktop") yield* keepSignIn(chrome, account, own, true);
             live.set(account, chrome);

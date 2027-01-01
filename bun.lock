@@ -109,6 +109,7 @@
       "dependencies": {
         "@ownmcp.dev/contracts": "workspace:*",
         "@ownmcp.dev/core": "workspace:*",
+        "@ownmcp.dev/format": "workspace:*",
         "@ownmcp.dev/protocol": "workspace:*",
         "effect": "4.2.0",
       },

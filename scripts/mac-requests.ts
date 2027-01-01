@@ -3,7 +3,7 @@ import { field, isObject } from "./github.ts";
 const macRequests: readonly string[] = ["platform", "platform 2", "platform 3"].map((call) => `${call} / platform macos-latest`);
 const leaveStep = "Leave the test to the first Mac";
 const takeStep = "Take the browser suites";
-const browserSuites = ["Test the browser supervisor against Google Chrome Stable", "Test the Chrome executor against the fixture site", "Test the browser runner against the fixture site", "Test one Chrome per account against the fixture site"] as const;
+const browserSuites = ["Test the browser supervisor against Google Chrome Stable", "Test the Chrome executor against the fixture site", "Test the browser runner against the fixture site", "Test the page reader against the fixture site", "Test one Chrome per account against the fixture site"] as const;
 
 const isRequest = (job: unknown): boolean => macRequests.includes(String(field(job, "name")));
 

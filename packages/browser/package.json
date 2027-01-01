@@ -16,6 +16,7 @@
     "./extension-executor": "./extension-executor.ts",
     "./job": "./job.ts",
     "./locator": "./locator.ts",
+    "./page-reader": "./page/reader.ts",
     "./processes": "./processes.ts",
     "./profile": "./profile.ts",
     "./supervisor": "./supervisor.ts",
@@ -24,6 +25,7 @@
   "dependencies": {
     "@ownmcp.dev/contracts": "workspace:*",
     "@ownmcp.dev/core": "workspace:*",
+    "@ownmcp.dev/format": "workspace:*",
     "@ownmcp.dev/protocol": "workspace:*",
     "effect": "4.2.0"
   },
