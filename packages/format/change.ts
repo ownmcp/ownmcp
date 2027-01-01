@@ -48,15 +48,17 @@ export type WriteTask = typeof WriteTask.Type;
 const Element = Schema.Struct({ select: Css, text: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)) });
 export type Element = typeof Element.Type;
 
+const DiscardStep = Schema.Union([Element, Schema.Struct({ key: Schema.Literal("Escape") })]);
+
 const Dialog = Schema.Struct({
   shadow: Schema.optionalKey(Css.annotate({ description: "The element whose open shadow root holds the form." })),
   form: Css,
-  question: Css,
+  question: Css.annotate({ description: "The element around one question. A visible field of the form outside every question is a question too, with its own label." }),
   label: Schema.optionalKey(Schema.NonEmptyArray(Css)),
   suggestion: Css,
   next: Element,
   submit: Element,
-  discard: Schema.NonEmptyArray(Element),
+  discard: Schema.NonEmptyArray(DiscardStep).annotate({ description: "The steps that close the form without a change: an element that is pressed, or the key Escape." }),
   uncheck: Schema.optionalKey(Schema.Struct({ select: Css, unless: Schema.String })),
 });
 export type Dialog = typeof Dialog.Type;
@@ -65,7 +67,9 @@ const Row = Schema.Struct({ select: Css, link: Schema.String });
 
 export const Press = Schema.Struct({
   ...PageAddress,
-  language: Schema.NonEmptyString,
+  language: Schema.String.check(Schema.isPattern(/^[a-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/u)).annotate({
+    description: "The language of the texts that are pressed, such as en. It takes a page in en and in each kind of it, such as en-US. On a page in another language the call ends before the first press.",
+  }),
   effect: Schema.Literals(["read", "write"]),
   repeatable: Schema.optionalKey(Schema.Literal(true)),
   row: Schema.optionalKey(Row),
@@ -84,6 +88,10 @@ export const Press = Schema.Struct({
   ...Charge,
 });
 export type Press = typeof Press.Type;
+
+export const takesLanguage = ({ language }: Pick<Press, "language">, page: string) => `${page.trim()}-`.toLowerCase().startsWith(`${language}-`.toLowerCase());
+
+export const pressStates = ({ effect, ends, form }: Press): ReadonlyArray<string> => ["done", ...new Set(ends?.map(({ state }) => state)), ...(effect === "write" && form !== undefined ? ["needs_answers"] : [])];
 
 export const PressTask = Schema.Struct({ kind: Schema.Literal("press"), press: Name, undo: Schema.optionalKey(Schema.NonEmptyString) });
 export type PressTask = typeof PressTask.Type;

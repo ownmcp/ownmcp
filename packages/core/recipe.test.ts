@@ -526,7 +526,7 @@ describe("an integration with parts that this engine lacks", () => {
       { name: "press", pointer: "/tools/apply/task" },
       { name: "exclusive_session", pointer: "/operations/send/condition" },
       { name: "apartSeconds", pointer: "/limits/classes/changes/apartSeconds" },
-    ];
+    ] as const;
     for (const place of places) expect(failure.parts).toContainEqual(place);
   });
 });

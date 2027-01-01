@@ -140,8 +140,12 @@ export const checkPages = (document: RecipeDocument, { refuse, authorSchema }: C
     (dialog.label ?? []).forEach((select, index) => css([...at, "label", index], select));
     elementAt([...at, "next"], dialog.next);
     elementAt([...at, "submit"], dialog.submit);
-    dialog.discard.forEach((element, index) => elementAt([...at, "discard", index], element));
-    if (sameElement(dialog.next, dialog.submit)) refuse([...at, "submit"], "the element that submits differs from the one that goes on");
+    if (shareButton(dialog.next, dialog.submit)) refuse([...at, "submit"], "no button that goes on also submits: one selector for both needs texts, and no text of one is a text of the other");
+    dialog.discard.forEach((step, index) => {
+      if ("key" in step) return;
+      elementAt([...at, "discard", index], step);
+      if (shareButton(step, dialog.submit)) refuse([...at, "discard", index], "no button that discards also submits: one selector for both needs texts, and no text of one is a text of the other");
+    });
     if (dialog.uncheck !== undefined) css([...at, "uncheck", "select"], dialog.uncheck.select);
     if (dialog.uncheck !== undefined && fieldOf(input, dialog.uncheck.unless)?.["type"] !== "boolean") refuse([...at, "uncheck", "unless"], `the input declares no boolean field ${dialog.uncheck.unless}`);
   };
@@ -191,7 +195,8 @@ export const filterOf = ({ request }: Pick<PageOperation, "request">, name: stri
   return slots.map((slot) => own(request?.slots, slot)).find((slot) => slot !== undefined);
 };
 
-const sameElement = (left: Element, right: Element) => left.select === right.select && JSON.stringify([...(left.text ?? [])].toSorted()) === JSON.stringify([...(right.text ?? [])].toSorted());
+const shareButton = (left: Element, right: Element) =>
+  left.select.trim() === right.select.trim() && (left.text === undefined || right.text === undefined || left.text.some((text) => right.text?.some((other) => other.trim() === text.trim())));
 
 export const regionOf = (page: Pick<Page, "regions"> | undefined, region: string | undefined): string | undefined => {
   const names = Object.keys(page?.regions ?? {});

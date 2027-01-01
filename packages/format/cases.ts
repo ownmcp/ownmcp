@@ -1,7 +1,7 @@
 import { catalog, pointerOf } from "@ownmcp.dev/contracts/errors";
 import { Record, Result, Schema, SchemaIssue } from "effect";
-import { PressRead } from "./change.ts";
-import { changes, type CompiledRecipe, HttpStatus, type Refusals, taskFor, translateInput } from "./document.ts";
+import { PressRead, pressStates } from "./change.ts";
+import { changes, type CompiledRecipe, HttpStatus, type Refusals, taskFor, tasksOf, translateInput } from "./document.ts";
 import { isObject, toolInputOf } from "./input.ts";
 import { PageRead } from "./page.ts";
 import type { Refusal } from "./profile.ts";
@@ -182,6 +182,8 @@ export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result
     const task = Object.hasOwn(recipe.document.tools, tool) ? recipe.document.tools[tool]?.task : undefined;
     return task !== undefined && changes(recipe.document, task);
   };
+  const pressed = (tools: ReadonlyArray<string>) =>
+    tools.flatMap((tool) => (Object.hasOwn(recipe.document.tools, tool) ? [recipe.document.tools[tool]] : [])).flatMap((tool) => (tool === undefined ? [] : tasksOf(tool))).flatMap((task) => (task.kind === "press" ? (recipe.presses.get(task.press)?.declaration ?? []) : []));
   decoded.success.cases.forEach((replayCase, index) => {
     if (!Object.hasOwn(recipe.document.tools, replayCase.tool)) refusals.push(refusalAt(["cases", index, "tool"], `the recipe declares no tool ${replayCase.tool}`));
     if (typedWrite(replayCase.tool) && replayCase.expect.write === undefined) refusals.push(refusalAt(["cases", index, "expect", "write"], `a case of ${replayCase.tool} states its write outcome`));
@@ -192,6 +194,13 @@ export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result
       if (typedWrite(tool) && call.expect.write === undefined) refusals.push(refusalAt(["cases", index, "then", position, "expect", "write"], `a call of ${tool} states its write outcome`));
     });
     replayCase.exchanges.forEach((recorded, exchange) => {
+      if ("press" in recorded && "did" in recorded && recorded.did !== undefined) {
+        const { state, fields } = recorded.did;
+        const presses = pressed([replayCase.tool, ...(replayCase.then ?? []).flatMap(({ tool }) => tool ?? [])]);
+        const states = new Set(presses.flatMap(pressStates));
+        if (!states.has(state)) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "did", "state"], `the press ends with one of ${[...states].join(", ")}`));
+        if (fields !== undefined && presses.every(({ form }) => form === undefined)) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "did", "fields"], "the press opens no form"));
+      }
       if (!("request" in recorded)) return;
       const { request, reply } = recorded;
       for (const { name, reason } of caseRepeats(request.headers)) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "request", "headers", name], reason));
