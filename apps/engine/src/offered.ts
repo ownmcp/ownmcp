@@ -1,6 +1,6 @@
 import type { IntegrationAction, IntegrationList } from "@ownmcp.dev/contracts/grant";
 import { type Binding, type Dispatcher, makeSession } from "@ownmcp.dev/core/dispatcher";
-import type { CurrentTool } from "@ownmcp.dev/core/grant";
+import type { Authorities, CurrentTool } from "@ownmcp.dev/core/grant";
 import { said } from "@ownmcp.dev/core/log";
 import type { ExecutorLease } from "@ownmcp.dev/core/executor";
 import { type CompiledTools, compileRecipe } from "@ownmcp.dev/core/recipe";
@@ -10,6 +10,7 @@ import { summarize, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Context, Effect, Option, Order, Result } from "effect";
 import type { AccountSource, Enrolled, Recipes } from "./accounts.ts";
 import type { AccountLease } from "./dispatch.ts";
+import { openKinds, type OpenKinds } from "./kinds.ts";
 import type { RecipeLimits } from "./settings.ts";
 import { type RefusedView, viewsOf, withView } from "./views.ts";
 
@@ -30,6 +31,7 @@ export type Provider = {
   readonly withView: (definition: ToolDefinition) => ToolDefinition;
   readonly refusedViews: () => ReadonlyArray<RefusedView>;
   readonly actions: Effect.Effect<ReadonlyArray<IntegrationAction>>;
+  readonly openKinds: (current: Authorities, account: string) => OpenKinds;
 };
 
 export const toolsOf = (integration: string, recipe: CompiledRecipe): ReadonlyArray<CurrentTool> =>
@@ -57,8 +59,6 @@ const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
   });
 
 const recipeBehind = new WeakMap<Provider, CompiledRecipe>();
-
-export const recipeOf = (provider: Provider) => recipeBehind.get(provider);
 
 const recipeSession: Provider["session"] = (device, ...opened) =>
   Effect.map(makeSession(...opened), (dispatcherOf) => {
@@ -104,6 +104,7 @@ export const recipeProvider = (id: string, recipe: CompiledRecipe, logo: string)
         onFailure: ({ _tag }) => Effect.die(said`The recipe does not summarize`.because({ _tag })),
       }),
     ),
+    openKinds: (current, account) => openKinds(current, account, recipe),
   };
   recipeBehind.set(provider, recipe);
   return provider;

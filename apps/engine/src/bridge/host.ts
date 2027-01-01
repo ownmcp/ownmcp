@@ -1,5 +1,5 @@
 import type { Bridge } from "@ownmcp.dev/bridge-sdk";
-import { type Capabilities, ChatOperation } from "@ownmcp.dev/bridge-sdk/capabilities";
+import { type Capabilities, chatOperationEntities, ChatOperation } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { type Connection, ThreadInfo } from "@ownmcp.dev/bridge-sdk/connect";
 import { Direction, HistoryAnswer, HistoryRequestId, KnownMessage, More } from "@ownmcp.dev/bridge-sdk/history";
 import { Coverage, MessageId, PersonId, Position, type ThreadAddress, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
@@ -34,6 +34,9 @@ export const effectIn = ({ descriptor, messaging, operations }: Capabilities, op
   const effect = chatEffects[operation];
   return effect === "read" || messaging.some(({ capability }) => capability === "messaging.send") ? effect : undefined;
 };
+
+export const entitiesIn = ({ operations }: Capabilities, operation: string): ReadonlyArray<string> =>
+  isChatOperation(operation) ? chatOperationEntities[operation] : operations.flatMap((own) => (own.effect === "read" && own.name === operation ? own.entities : []));
 
 const inThread = { thread: ThreadId };
 

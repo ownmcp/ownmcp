@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { Principal } from "@ownmcp.dev/contracts/grant";
 import type { EntityCursor } from "@ownmcp.dev/mirror/changelog";
 import { Option, Schema } from "effect";
-import type { Accepted } from "../policy.ts";
+import type { Accepted } from "../kinds.ts";
 
 export type Surface = "mcp" | "cli";
 

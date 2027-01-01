@@ -7,9 +7,10 @@ import type { RoleReservation } from "@ownmcp.dev/core/journal";
 import { makeSession, type Operation, type ReadFailure } from "@ownmcp.dev/core/kernel";
 import type { ReadTool, ToolDefinition, WriteTool } from "@ownmcp.dev/core/tool";
 import { DateTime, Effect, Layer, Result, Schema, SchemaRepresentation } from "effect";
+import { type Answering, openKindsIn } from "../kinds.ts";
 import { InstalledBridges, type Provider } from "../offered.ts";
 import type { RecipeLimits } from "../settings.ts";
-import { BridgeConnections, bridgeLease, effectIn } from "./host.ts";
+import { BridgeConnections, bridgeLease, effectIn, entitiesIn } from "./host.ts";
 import { Written } from "./outcomes.ts";
 
 type Json = Schema.Json;
@@ -150,6 +151,11 @@ const definitionOf = (tool: BridgeTool): ToolDefinition => (isWrite(tool) ? { ..
 
 const effectOf = (tool: BridgeTool) => (isWrite(tool) ? "write" : "read");
 
+const answeringOf = ({ bridge: { capabilities }, tools }: BridgeIntegration): Answering => {
+  const returned = new Map(tools.flatMap((tool) => (isWrite(tool) ? [] : [[tool.definition.name, entitiesIn(capabilities, tool.read.operation)] as const])));
+  return { returned, stored: [...new Set([...returned.values()].flat())].map((entity) => ({ digest: null, entity, rows: [] })) };
+};
+
 const behind = new WeakMap<Provider, { readonly integration: BridgeIntegration; readonly connections: BridgeConnections }>();
 
 const denied: ToolResultError = { _tag: "RequestDenied" };
@@ -170,6 +176,7 @@ const bridgeSession: Provider["session"] = (_, ...opened) =>
 
 export const bridgeProvider = (integration: BridgeIntegration, connections: BridgeConnections): Provider => {
   const { id, name, logo, bridge, limits, tools } = integration;
+  const answering = answeringOf(integration);
   const provider: Provider = {
     id,
     name,
@@ -186,6 +193,7 @@ export const bridgeProvider = (integration: BridgeIntegration, connections: Brid
     withView: (definition) => definition,
     refusedViews: () => [],
     actions: Effect.sync(() => tools.map((tool) => ({ name: tool.definition.name, effect: effectOf(tool), origins: [originOf(id)], entities: tool.entities }))),
+    openKinds: (current, account) => openKindsIn(current, account, answering),
   };
   behind.set(provider, { integration, connections });
   return provider;

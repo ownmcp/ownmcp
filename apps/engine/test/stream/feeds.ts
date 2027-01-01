@@ -13,6 +13,7 @@ import { installationIn } from "../../src/clients/installation.ts";
 import { Mirror } from "../../src/daemon.ts";
 import { platformOf } from "../../src/engine.ts";
 import { Feeds } from "../../src/events/feed.ts";
+import { InstalledBridges, type Provider } from "../../src/offered.ts";
 import { makeGrantAuthority } from "../../src/grant-generation.ts";
 import { type ActionCaller, actingAs, freshGrant, owner, Profiles, stdio, tailscale } from "../../src/profiles.ts";
 import { Registrations } from "../../src/registrations.ts";
@@ -86,17 +87,17 @@ export const rootOf = async () => {
   return root;
 };
 
-export const feedsAt = async (given?: string, recipe = fixtureRecipe, options: FixtureOptions = {}) => {
+export const feedsAt = async (given?: string, recipe = fixtureRecipe, options: FixtureOptions = {}, chats: Readonly<Record<string, Provider>> = {}) => {
   const root = given ?? (await rootOf());
   const seam = { beforeAccounts: Effect.void };
-  const source = sourceWith([enrolled("a"), enrolled("b")]);
+  const source = sourceWith(["a", "b"].map((account) => ({ ...enrolled(account), ...(chats[account] === undefined ? {} : { integration: chats[account].id }) })));
   const { lease } = scriptedLease(() => Effect.die(new Error("No test here reaches a site.")));
   const { promise, resolve } = Promise.withResolvers<Context.Context<Layer.Success<ReturnType<typeof platformOf>>>>();
   const store = await issuerAt(root, options, moving(), (place) =>
     Effect.gen(function* () {
       const enrolment = enrolmentOf(source, lease, new Map([...fixtureRecipes, [integration, recipe]]));
       const held = Layer.effect(AccountSource)(Effect.map(AccountSource, (accounts) => ({ ...accounts, current: Effect.andThen(Effect.suspend(() => seam.beforeAccounts), accounts.current) })));
-      const engine = yield* Effect.orDie(Layer.build(platformOf(place, installationIn(root), Layer.merge(enrolment, held.pipe(Layer.provide(enrolment))), () => Effect.void)));
+      const engine = yield* Effect.orDie(Layer.build(platformOf(place, installationIn(root), Layer.merge(enrolment, held.pipe(Layer.provide(enrolment))), () => Effect.void).pipe(Layer.provide(Layer.succeed(InstalledBridges)(new Map(Object.values(chats).map((provider) => [provider.id, provider])))))));
       resolve(engine);
       return Context.get(engine, IssuerStore);
     }),
