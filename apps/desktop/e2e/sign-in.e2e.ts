@@ -1353,6 +1353,7 @@ test.describe("Add account", () => {
     const { add, dialog, press } = await open(page, [alex("paused")]);
     await add.click();
     await expect(dialog).toHaveAccessibleName("Add an account");
+    await expect(dialog).toHaveAccessibleDescription("Choose where you want to sign in.");
     await expect(dialog.getByRole("listitem")).toHaveText(["LinkedInalex-morganPaused", "WhatsAppOpens a browser window"]);
     await expect(dialog.getByRole("listitem").getByRole("button")).toHaveText(["WhatsAppOpens a browser window"]);
     await dialog.getByRole("listitem").getByRole("button").click();
@@ -1361,9 +1362,10 @@ test.describe("Add account", () => {
     await expect.poll(async () => (await calls(page)).starts).toEqual([{ integration: "whatsapp" }]);
   });
 
-  test("stays in the header once each site has its account, and shows that account in its dialog", async ({ page }) => {
+  test("stays in the header once the only site has its account, and its dialog says that more sites follow", async ({ page }) => {
     const { add, dialog } = await open(page, [alex("signedOut")], oneSite);
     await add.click();
+    await expect(dialog).toHaveAccessibleDescription("LinkedIn is the only site so far. New sites appear here by themselves.");
     await expect(dialog.getByRole("listitem")).toHaveText(["LinkedInalex-morganSigned out"]);
   });
 });
