@@ -140,7 +140,9 @@ describe("a page that leaves its site", () => {
 
 const endless = Symbol("endless");
 
-type Answer = { readonly status?: number; readonly headers?: Readonly<Record<string, string>>; readonly body?: string | typeof endless };
+const broken = Symbol("broken");
+
+type Answer = { readonly status?: number; readonly headers?: Readonly<Record<string, string>>; readonly body?: string | typeof endless | typeof broken };
 
 type Handler = (url: URL) => Answer | Promise<Answer>;
 
@@ -161,6 +163,7 @@ const servedBy = (routes: Readonly<Record<string, Handler | string>>) =>
         const { status = 200, headers, body } = route === undefined ? html("<main>Nothing here</main>", { status: 404 }) : typeof route === "string" ? html(route) : await route(url);
         outgoing.writeHead(status, headers);
         if (body === endless) outgoing.write("begun");
+        else if (body === broken) outgoing.write("<main>Ada</main>", () => setTimeout(() => outgoing.destroy(), 100));
         else outgoing.end(body);
       });
       yield* Effect.promise(() => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)));
@@ -216,9 +219,36 @@ describe("a page that is read", () => {
     expect(pageOf(seen)).not.toHaveProperty("unsettled");
   }, 30_000);
 
-  test("is done while one reply of it stays open for ever", async () => {
-    const seen = await read({ "/": `<main>Ada</main><script>fetch("/stream")</script>`, "/stream": () => ({ body: endless }) }, whole);
-    expect([mainOf(seen), pageOf(seen)?.unsettled]).toEqual(["Ada", undefined]);
+  test.each<[string, string, Page["streams"], true | undefined]>([
+    ["sends events", "events", undefined, undefined],
+    ["has an address that the recipe names", "text", ["/reading/stream"], undefined],
+    ["has any other address", "text", undefined, true],
+  ])("with a reply that stays open for ever and %s is done, or says that it is not", async (_, as, streams, unsettled) => {
+    const seen = await onSite(`people/tamsin-vale/experience?cards=4&streams=${as}`, { ...whole, quiet: { forMs: 400, withinMs: 3_000 }, ...(streams === undefined ? {} : { streams }) });
+    expect([mainOf(seen)?.includes("Text of note 4"), pageOf(seen)?.unsettled]).toEqual([true, unsettled]);
+  }, 30_000);
+
+  test.each([
+    ["whose replies begin at once and end 3 s later", "cards=6&body=3000"],
+    ["whose six parts come one after the other, each 1.5 s after its reply began", "cards=6&in-turn&body=1500"],
+  ])("%s is whole", async (_, query) => {
+    const seen = await onSite(`people/tamsin-vale/experience?${query}`, { ...whole, quiet: { forMs: 1_000, withinMs: 15_000 } });
+    expect([mainOf(seen)?.includes("Text of note 6"), pageOf(seen)?.unsettled]).toEqual([true, undefined]);
+  }, 40_000);
+
+  test("with a part that the site answers with an error gives the others, and says so", async () => {
+    const seen = await onSite("people/tamsin-vale/experience?cards=6&fails=4", whole);
+    expect([mainOf(seen)?.includes("Text of note 4"), mainOf(seen)?.includes("Text of note 5"), mainOf(seen)?.includes("Text of note 6"), pageOf(seen)?.unsettled]).toEqual([true, false, true, true]);
+  }, 30_000);
+
+  test.each<[string, Readonly<Record<string, Handler | string>>, true | undefined]>([
+    ["a reply that breaks off", { "/": `<main>Ada</main><script>fetch("/part").then((reply) => reply.text()).catch(() => {})</script>`, "/part": () => ({ body: broken }) }, true],
+    ["a script of the site that is missing", { "/": `<main>Ada</main><script src="/part"></script>` }, true],
+    ["a document that breaks off", { "/": () => ({ headers: { "content-type": "text/html" }, body: broken }) }, true],
+    ["a reply that the page itself gives up", { "/": `<main>Ada</main><script>const ends = new AbortController(); fetch("/part", { signal: ends.signal }).catch(() => {}); setTimeout(() => ends.abort(), 100);</script>`, "/part": () => ({ body: endless }) }, undefined],
+  ])("with %s is read, and says whether text may be missing", async (_, routes, unsettled) => {
+    const seen = await read(routes, whole);
+    expect([mainOf(seen), pageOf(seen)?.unsettled]).toEqual(["Ada", unsettled]);
   }, 30_000);
 
   test("that never stands still is read at the end of its time, and says so", async () => {
@@ -252,6 +282,28 @@ describe("a page that is read", () => {
   ] as const)("that %s is %s", async (_, kind, more) => {
     const seen = await read({ "/": `<div id="none">Nothing</div>` }, { ...whole, ...more });
     expect(seen.found).toEqual({ kind, landing: `${seen.site.origin}/` });
+  }, 30_000);
+
+  test("is there although its sign for nothing there is in it, as long as nobody sees the sign", async () => {
+    const seen = await read({ "/": `<main>Ada<p id="none" style="display:none">Nothing</p></main>` }, { ...whole, absent: [{ select: "#none" }] });
+    expect(mainOf(seen)).toBe("Ada");
+  }, 30_000);
+
+  test("gives no region, no link and no field that nobody can see", async () => {
+    const people = { links: [{ kind: "person", path: "/reading/people/{id}" }] } satisfies Partial<Page>;
+    const at = (query: string) => onSite(`people/tamsin-vale?${query}`, { regions: { main: { select: "main", characters: 10_000 }, unseen: { select: "#unseen", characters: 1_000 } }, fields: { name: "h1", unseen: "#unseen h2" }, ...people });
+    const seen = await at("unseen");
+    expect([Object.keys(pageOf(seen)?.regions ?? {}), Object.keys(pageOf(seen)?.fields ?? {}), linksOf(seen)?.filter(({ id }) => id === "rhea-lundqvale"), mainOf(seen)?.includes("nobody sees")]).toEqual([["main"], ["name"], [], false]);
+  }, 30_000);
+
+  test("gives a region and a link that have no box of their own", async () => {
+    const seen = await read({ "/": `<style>main, a { display: contents }</style><main><a href="/people/ada">Ada</a></main>` }, { ...whole, links: [{ kind: "person", path: "/people/{id}" }] });
+    expect(pageOf(seen)?.regions).toEqual({ main: { text: "Ada", links: [{ kind: "person", name: "Ada", id: "ada" }] } });
+  }, 30_000);
+
+  test("says that a region is cut when it has more links than an answer holds", async () => {
+    const seen = await read({ "/": `<main>${Array.from({ length: 501 }, (_, index) => `<a href="/people/p${index}">P</a>`).join("")}</main>` }, { ...whole, links: [{ kind: "person", path: "/people/{id}" }] });
+    expect([linksOf(seen)?.length, pageOf(seen)?.regions["main"]?.cut]).toEqual([500, true]);
   }, 30_000);
 
   test("that leads to the address for nothing there is absent", async () => {
@@ -313,7 +365,7 @@ describe("a page that is read", () => {
     expect([(entriesOf(limited) ?? 0) >= 15 && (entriesOf(limited) ?? 0) < 35, entriesOf(all)]).toEqual([true, 35]);
   }, 60_000);
 
-  const buttons = (extra: string) => `<main><ul><li>1</li><li>2</li></ul><button class="more" onclick="fetch('/pressed').then(() => { for (const n of [1, 2]) document.querySelector('ul').append(document.createElement('li')); })">More</button>${extra}</main>`;
+  const buttons = (extra: string) => `<main><ul><li>1</li><li>2</li></ul><button class="more" onclick="fetch('/pressed').then(() => { for (const n of [1, 2]) document.querySelector('ul').insertAdjacentHTML('beforeend', '<li>' + n + '</li>'); })">More</button>${extra}</main>`;
 
   const wrong = (more = "") => `<button class="more" ${more} onclick="fetch('/wrong')">More</button>`;
 
@@ -330,10 +382,10 @@ describe("a page that is read", () => {
     expect([seen.label, seen.site.paths.filter((at) => at === "/pressed").length, seen.site.paths.includes("/wrong")]).toEqual([label, presses, false]);
   }, 30_000);
 
-  test("presses the button for more only as often as the most entries need", async () => {
-    const slow = `<main><ul><li>1</li></ul><button class="more" onclick="fetch('/pressed').then(() => document.querySelector('ul').append(document.createElement('li')))">More</button></main>`;
+  test("presses the button for more only as often as the most entries need, and says that there is more", async () => {
+    const slow = `<main><ul><li>1</li></ul><button class="more" onclick="fetch('/pressed').then(() => document.querySelector('ul').insertAdjacentHTML('beforeend', '<li>2</li>'))">More</button></main>`;
     const seen = await read({ "/": slow, "/pressed": () => json({}) }, { ...whole, entries: { select: "li", within: "main", button: ".more", perLoad: 2, most: 6 } });
-    expect([seen.label, entriesOf(seen), seen.site.paths.filter((at) => at === "/pressed").length]).toEqual(["read", 4, 3]);
+    expect([seen.label, entriesOf(seen), seen.site.paths.filter((at) => at === "/pressed").length, pageOf(seen)?.unsettled]).toEqual(["read", 4, 3, true]);
   }, 30_000);
 
   test("presses nothing when another button lies under the mouse once it arrives", async () => {
@@ -348,7 +400,7 @@ describe("a page that is read", () => {
 
   test.each([
     ["is pressed once, and the page behind it is read", "", "Everything"],
-    ["is missing on the page", undefined, "absent"],
+    ["is missing on the page", undefined, "Three"],
     ["is there twice", `<a class="all" href="/wrong">Show all</a>`, "changed"],
   ] as const)("whose one element to press %s", async (_, more, expected) => {
     const seen = await read(more === undefined ? { "/": "<main>Three</main>" } : showAll(more), { ...whole, press: ".all", landing: ["/all"] });
@@ -361,7 +413,7 @@ describe("a page that is read", () => {
   }, 30_000);
 
   const marked = `<main>
-    <div data-key="menu-actions-71"><b>Ada</b></div><div data-key="menu-actions-" aria-label="No number"></div><div data-key="72 73" data-other="x-74">Bob</div>
+    <div data-key="menu-actions-71"><b>Ada</b></div><div data-key="menu-actions-" aria-label="No number"></div><div data-key="72 73" data-other="x-74">Bob</div><div data-key="menu-actions-99" style="display:none">Eve</div>
     <a href="/search?city=%5B%2242%22%2C%2243%22%5D">Turin</a><a href="/search?city=44">Milan</a><a href="/search?city=%5B%5D">Nowhere</a></main>`;
 
   const byMark: readonly [PageLink, ...PageLink[]] = [
@@ -401,7 +453,7 @@ describe("a page that is read", () => {
     ["two buttons that can be seen", "shown=2", ["changed", undefined, undefined]],
     ["only a button that is hidden", "shown=0&hidden=1", ["read", 5, true]],
     ["only a button outside of it", "shown=0&outside=1", ["read", 5, true]],
-    ["no button", "shown=0", ["read", 5, undefined]],
+    ["no button", "shown=0", ["read", 5, true]],
   ])("a list with %s presses nothing, and gives its entries unless two buttons fit", async (_, buttons, expected) => {
     const seen = await onSite(`list?by=button&size=5&end=20&${buttons}`, { ...posts, entries: { select: "article", within: "#list", button: ".more", perLoad: 5, most: 50 } });
     expect([seen.label, entriesOf(seen), pageOf(seen)?.unsettled, seen.presses]).toEqual([...expected, []] as never);
@@ -409,8 +461,96 @@ describe("a page that is read", () => {
 
   test("a list that grows by one button is read to its end, past a hidden button and one outside of it", async () => {
     const seen = await onSite("list?by=button&size=5&end=12&hidden=1&outside=1", { ...posts, entries: { select: "article", within: "#list", button: ".more", perLoad: 5, most: 50 } });
-    expect([seen.label, entriesOf(seen), [...new Set(seen.presses)]]).toEqual(["read", 12, ["shown-1"]]);
+    expect([seen.label, entriesOf(seen), [...new Set(seen.presses)], pageOf(seen)?.unsettled]).toEqual(["read", 12, ["shown-1"], undefined]);
   }, 40_000);
+
+  test.each([
+    ["is missing", "people/tamsin-vale/experience?cards=4", "Text of note 4", []],
+    ["cannot be seen", "list?by=button&shown=0&outside=0&hidden=1", "Post 10", []],
+    ["changes nothing", "list?by=button&shown=0&outside=1", "Post 10", ["outside-1"]],
+  ] as const)("whose element to press %s gives its text, and says that more may be there", async (_, query, text, presses) => {
+    const seen = await onSite(query, { ...whole, press: ".more" });
+    expect([mainOf(seen)?.includes(text), pageOf(seen)?.unsettled, seen.presses]).toEqual([true, true, presses] as never);
+  }, 30_000);
+
+  const inTime = (query: string, entries: Partial<NonNullable<Page["entries"]>> = {}, seconds = 45, more: Partial<Page> = {}) =>
+    onSite(`list?${query}`, { ...posts, quiet: { forMs: 1_000, withinMs: 15_000 }, entries: { select: "article", perLoad: 10, most: 50, ...entries }, ...more }, { limit: 50, notAfter: Date.now() + seconds * 1_000 });
+
+  test.each([
+    ["700 px", "by=window&height=700&ahead=300"],
+    ["900 px", "by=window&height=900&ahead=300"],
+    ["1,100 px, where more comes early", "by=window&height=1100&ahead=1000"],
+    ["900 px in a box of its own", "by=box&height=900&ahead=300"],
+  ])("a list with entries of %s is read up to the limit", async (_, query) => {
+    const seen = await inTime(query, query.startsWith("by=box") ? { within: "#list" } : {});
+    expect([(entriesOf(seen) ?? 0) >= 50, pageOf(seen)?.unsettled]).toEqual([true, undefined]);
+  }, 60_000);
+
+  test("a list that brings fewer entries than its recipe says is read up to the limit, or says that there is more", async () => {
+    const seen = await inTime("by=window&size=4&height=900&ahead=300");
+    expect([seen.label, (entriesOf(seen) ?? 0) >= 50 || pageOf(seen)?.unsettled]).toEqual(["read", true]);
+  }, 60_000);
+
+  test("a list of tall entries is read to its end, and is whole", async () => {
+    const seen = await inTime("by=window&height=900&ahead=300&end=23");
+    expect([entriesOf(seen), pageOf(seen)?.unsettled]).toEqual([23, undefined]);
+  }, 60_000);
+
+  test.each([
+    ["the time is over", "by=window&height=900&ahead=300&delay=1500", {}, 5],
+    ["the wheel finds no place to turn", "by=window&size=5", { within: "#none" }, 45],
+  ])("a list says that there is more when %s", async (_, query, entries, seconds) => {
+    const seen = await inTime(query, entries, seconds);
+    expect([seen.label, (entriesOf(seen) ?? 0) < 50, pageOf(seen)?.unsettled]).toEqual(["read", true, true]);
+  }, 60_000);
+
+  test("says that there is more when the wheel turns beside the part that scrolls", async () => {
+    const seen = await read({ "/": more("height:100px;overflow:auto"), "/more": ten }, { ...whole, entries: { select: "li", perLoad: 10, most: 100 } });
+    expect([(entriesOf(seen) ?? 0) < 35, pageOf(seen)?.unsettled]).toEqual([true, true]);
+  }, 30_000);
+
+  test("does not take an entry that is empty or that nobody can see for one it has read", async () => {
+    const seen = await read({ "/": `<main><ul><li>1</li><li>2</li><li style="display:none">3</li><li style="height:20px"></li></ul></main>` }, { ...whole, entries: { select: "li", perLoad: 4, most: 4 } });
+    expect([seen.label, pageOf(seen)?.unsettled]).toEqual(["read", true]);
+  }, 30_000);
+
+  const windowed = `<main><div id="list" style="position:relative;height:6000px"></div></main><script>
+    const show = () => {
+      const first = Math.floor(scrollY / 150);
+      document.querySelector("#list").innerHTML = Array.from({ length: 10 }, (_, index) => first + index).filter((at) => at < 40).map((at) => '<article style="position:absolute;top:' + at * 150 + 'px">Entry ' + (at + 1) + "</article>").join("");
+    };
+    addEventListener("scroll", show);
+    show();
+  </script>`;
+
+  test("says that entries are missing when the page takes the first ones away while it scrolls", async () => {
+    const seen = await read({ "/": windowed }, { ...whole, entries: { select: "article", perLoad: 10, most: 40 } });
+    expect([mainOf(seen)?.includes("Entry 1\n"), pageOf(seen)?.unsettled]).toEqual([false, true]);
+  }, 40_000);
+
+  test("brings every entry into view, because some pages fill one only then", async () => {
+    const filled = `<main>${`<article style="height:300px"></article>`.repeat(30)}</main><script>
+      const seen = new IntersectionObserver((entries) => { for (const { isIntersecting, target } of entries) if (isIntersecting) target.textContent = "Filled"; });
+      for (const entry of document.querySelectorAll("article")) seen.observe(entry);
+    </script>`;
+    const seen = await read({ "/": filled }, { ...whole, entries: { select: "article", perLoad: 10, most: 30 } });
+    expect([mainOf(seen)?.match(/Filled/gu)?.length, pageOf(seen)?.unsettled]).toEqual([30, undefined]);
+  }, 40_000);
+
+  const pageAt = (number: number, query: string) => onSite(`list?by=numbers&size=3&${query}`, { ...posts, quiet: { forMs: 300, withinMs: 8_000 }, entries: { select: "article", perLoad: 3, most: 3 } }, { pager: { within: "nav", number } });
+
+  test.each<[string, number, string, string, ReadonlyArray<string>]>([
+    ["at once when the bar shows it", 9, "end=27&bar=short", "Post 25", ["page-9"]],
+    ["by way of the numbers before it", 5, "end=27&bar=short", "Post 13", ["page-3", "page-5"]],
+    ["by way of the numbers before it, in a bar that does not show its last one", 5, "end=27&bar=open", "Post 13", ["page-3", "page-5"]],
+    ["as absent when the last number is lower", 12, "end=27&bar=short", "absent", []],
+    ["as absent once the bar ends", 8, "end=18&bar=open", "absent", ["page-3", "page-5"]],
+    ["as changed after four numbers on the way", 14, "end=60&bar=short", "changed", ["page-3", "page-5", "page-7", "page-9"]],
+    ["as changed without a bar", 2, "end=27&bar=none", "changed", []],
+  ])("gives a page of results %s", async (_, number, query, text, presses) => {
+    const seen = await pageAt(number, query);
+    expect([mainOf(seen)?.includes(text), seen.presses, pageOf(seen)?.unsettled]).toEqual([true, presses, undefined] as never);
+  }, 60_000);
 
   test("waits for the entries of the page whose number it pressed, and gives no old ones in their place", async () => {
     const numbered = (delay: number, withinMs: number) => onSite(`list?by=numbers&size=3&end=9&delay=${delay}`, { ...posts, quiet: { forMs: 300, withinMs }, entries: { select: "article", perLoad: 3, most: 3 } }, { pager: { within: "nav", number: 2 } });
@@ -428,9 +568,9 @@ describe("a page that is read", () => {
 
   const pages = `<main><p>Page 1</p><nav><button onclick="location.hash = this.textContent; document.querySelector('p').textContent = 'Page ' + this.textContent">1</button><button onclick="document.querySelector('p').textContent = 'Page 2'">2</button><button>12</button></nav></main>`;
 
-  test("opens the page of results whose number stands in the bar, and gives none for a number that is missing", async () => {
+  test("opens the page of results whose number stands in the bar, and gives none for a number above the last", async () => {
     const at = (number: number) => read({ "/": pages }, { regions: { main: { select: "p", characters: 100 } } }, { pager: { within: "nav", number } });
-    expect([mainOf(await at(1)), mainOf(await at(2)), mainOf(await at(3))]).toEqual(["Page 1", "Page 2", "absent"]);
+    expect([mainOf(await at(1)), mainOf(await at(2)), mainOf(await at(13)), mainOf(await at(3))]).toEqual(["Page 1", "Page 2", "absent", "changed"]);
   }, 30_000);
 
   test("goes on past a dialog of the page, and past the question before it leaves", async () => {

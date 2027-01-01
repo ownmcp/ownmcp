@@ -7,12 +7,16 @@ interface Found {
   readonly textContent: string | null;
   readonly getAttribute: (name: string) => string | null;
   readonly getBoundingClientRect: () => Box;
-  readonly checkVisibility: (options: { readonly visibilityProperty: true }) => boolean;
+  readonly checkVisibility: (options?: { readonly visibilityProperty: true }) => boolean;
   readonly scrollIntoView: (options: { readonly block: "center"; readonly behavior: "instant" }) => void;
   readonly contains: (other: Found | null) => boolean;
   readonly querySelectorAll: (selector: string) => Iterable<Found>;
   readonly matches: (selector: string) => boolean;
   readonly shadowRoot: Pick<Found, "querySelectorAll"> | null;
+  readonly parentElement: Found | null;
+  readonly clientHeight: number;
+  readonly scrollHeight: number;
+  readonly scrollTop: number;
 }
 
 declare class CSSStyleSheet {
@@ -20,11 +24,13 @@ declare class CSSStyleSheet {
 }
 
 declare const location: { readonly href: string; readonly origin: string };
+declare const getComputedStyle: (element: Found) => { readonly display: string; readonly overflowY: string };
 declare const innerWidth: number;
 declare const innerHeight: number;
 declare const document: {
   readonly readyState: string;
   adoptedStyleSheets: ReadonlyArray<CSSStyleSheet>;
+  readonly scrollingElement: Found | null;
   readonly querySelector: (selector: string) => Found | null;
   readonly querySelectorAll: (selector: string) => Iterable<Found>;
   readonly elementFromPoint: (x: number, y: number) => Found | null;
@@ -43,7 +49,7 @@ export const standing = ({ regions, entries }: Page): Standing => {
   return { landing: location.href, asks: modals.some((modal) => !read.some((part) => part !== null && modal.contains(part)) && [modal, ...modal.querySelectorAll("*")].some(isSeen)) };
 };
 
-export type Look = { readonly loaded: boolean; readonly text: number; readonly entries: number; readonly shown: number };
+export type Look = { readonly loaded: boolean; readonly text: number; readonly entries: number; readonly empty: number; readonly first: number; readonly shown: number };
 
 export const look = (page: Page): Look => {
   const digestOf = (parts: ReadonlyArray<string>) => {
@@ -53,7 +59,28 @@ export const look = (page: Page): Look => {
   };
   const text = digestOf(Object.values(page.regions).map(({ select }) => document.querySelector(select)?.innerText ?? ""));
   const entries = page.entries === undefined ? [] : [...document.querySelectorAll(page.entries.select)];
-  return { loaded: document.readyState === "complete", text, entries: entries.length, shown: page.entries === undefined ? text : digestOf(entries.map((entry) => entry.textContent ?? "")) };
+  const texts = entries.flatMap((entry) => ((entry.checkVisibility() || getComputedStyle(entry).display === "contents") && (entry.textContent ?? "").trim() !== "" ? [entry.textContent ?? ""] : []));
+  return { loaded: document.readyState === "complete", text, entries: texts.length, empty: entries.length - texts.length, first: digestOf(texts.slice(0, 1)), shown: page.entries === undefined ? text : digestOf(texts) };
+};
+
+export type Bar = { readonly last: number; readonly goesOn: boolean; readonly shown: ReadonlyArray<number> };
+
+export const barOf = (wanted: { readonly within: string; readonly button: string }): Bar => {
+  const bar = document.querySelector(wanted.within);
+  const numbersIn = (elements: Iterable<Found>) => [...elements].flatMap((element) => (/^\s*\d+\s*$/u.test(element.textContent ?? "") ? [Number(element.textContent)] : []));
+  const isSeen = (element: Found) => element.checkVisibility({ visibilityProperty: true });
+  if (bar === null) return { last: 0, goesOn: false, shown: [] };
+  return { last: Math.max(0, ...numbersIn(bar.querySelectorAll("*"))), goesOn: /(?:\u2026|\.\.\.)\D*$/u.test(bar.textContent ?? ""), shown: numbersIn([...bar.querySelectorAll(wanted.button)].filter(isSeen)) };
+};
+
+export type Way = { readonly atEnd: boolean; readonly height: number; readonly top: number };
+
+export const wayOf = ({ select, within }: { readonly select: string; readonly within?: string }): Way => {
+  const scrolls = (element: Found) => element.scrollHeight > element.clientHeight + 1 && /auto|scroll/u.test(getComputedStyle(element).overflowY);
+  let area = [...document.querySelectorAll(select)].at(-1) ?? (within === undefined ? null : document.querySelector(within));
+  while (area !== null && !scrolls(area)) area = area.parentElement;
+  const { scrollTop, clientHeight, scrollHeight } = area ?? document.scrollingElement ?? { scrollTop: 0, clientHeight: innerHeight, scrollHeight: 0 };
+  return { atEnd: scrollTop + clientHeight >= scrollHeight - 2, height: Math.min(clientHeight, innerHeight), top: scrollTop };
 };
 
 export type Spot = { readonly kind: "at"; readonly x: number; readonly y: number } | { readonly kind: "none" | "hidden" | "covered" | "several" };
@@ -82,7 +109,7 @@ type Link = { readonly kind: string; readonly name: string; readonly id?: string
 
 export type Extract =
   | { readonly kind: "absent" | "changed" }
-  | { readonly kind: "read"; readonly fields: Readonly<Record<string, string>>; readonly regions: Readonly<Record<string, { readonly text: string; readonly links: ReadonlyArray<Link>; readonly cut?: true }>>; readonly entries: number };
+  | { readonly kind: "read"; readonly fields: Readonly<Record<string, string>>; readonly regions: Readonly<Record<string, { readonly text: string; readonly links: ReadonlyArray<Link>; readonly cut?: true }>> };
 
 export const extract = (page: Page): Extract => {
   const longest = 2048;
@@ -117,8 +144,9 @@ export const extract = (page: Page): Extract => {
     }
   };
   const isId = (id: string | undefined): id is string => id !== undefined && id !== "" && id.length <= longestName;
+  const isRendered = (element: Found): boolean => element.checkVisibility({ visibilityProperty: true }) || (getComputedStyle(element).display === "contents" && (element.parentElement === null || isRendered(element.parentElement)));
   const nameOf = (element: Found) => line(element.innerText) || line(element.getAttribute("aria-label"));
-  if ((page.absent ?? []).some((sign) => "select" in sign && document.querySelector(sign.select) !== null)) return { kind: "absent" };
+  if ((page.absent ?? []).some((sign) => "select" in sign && [...document.querySelectorAll(sign.select)].some(isRendered))) return { kind: "absent" };
 
   const outsideOf = (href: URL, unwrap: ReadonlyArray<{ readonly path: string; readonly query: string }>) => {
     const wrapped = href.origin === location.origin ? unwrap.find((wrapper) => fits(wrapper.path, href.pathname)) : undefined;
@@ -126,6 +154,7 @@ export const extract = (page: Page): Extract => {
     return target !== null && target.protocol === "https:" && target.origin !== location.origin && target.href.length <= longest ? target.href : undefined;
   };
   const linkOf = (anchor: Found): Link | undefined => {
+    if (!isRendered(anchor)) return undefined;
     const href = URL.parse(anchor.getAttribute("href") ?? "", landing);
     if (href === null) return undefined;
     const name = nameOf(anchor);
@@ -145,7 +174,7 @@ export const extract = (page: Page): Extract => {
   const markedIn = (region: Found) =>
     (page.links ?? []).flatMap((link) => {
       if (!("attributes" in link)) return [];
-      return [...region.querySelectorAll(link.select)].map((element) => {
+      return [...region.querySelectorAll(link.select)].filter(isRendered).map((element) => {
         const ids = link.attributes.flatMap(({ name, after = "" }) => {
           const value = element.getAttribute(name) ?? "";
           const start = value.indexOf(after);
@@ -163,7 +192,7 @@ export const extract = (page: Page): Extract => {
       if (link === undefined || omitted.some((part) => part.contains(element))) continue;
       const key = JSON.stringify([link.kind, link.id ?? link.url]);
       const held = links.get(key);
-      if (held === undefined ? links.size < most : held.name === "") links.set(key, link);
+      if (held === undefined || held.name === "") links.set(key, link);
     }
     return [...links.values()];
   };
@@ -184,19 +213,20 @@ export const extract = (page: Page): Extract => {
   for (const [name, { select, omit = [], characters }] of Object.entries(page.regions)) {
     const region = document.querySelector(select);
     if (region === null) return { kind: "changed" };
+    if (!isRendered(region)) continue;
     const omitted = omit.flatMap((selector) => [...region.querySelectorAll(selector)]);
     const text = textOf(region, omit).trim();
     const links = linksIn(region, omitted);
     const whole = [...text];
-    regions[name] = whole.length > characters ? { text: whole.slice(0, characters).join(""), links, cut: true } : { text, links };
+    regions[name] = { text: whole.slice(0, characters).join(""), links: links.slice(0, most), ...(whole.length > characters || links.length > most ? { cut: true } : {}) };
   }
   const fields = Object.fromEntries(
     Object.entries(page.fields ?? {}).flatMap(([name, select]) => {
       const element = document.querySelector(select);
-      return element === null ? [] : [[name, line(element.innerText)] as const];
+      return element === null || !isRendered(element) ? [] : [[name, line(element.innerText)] as const];
     }),
   );
-  return { kind: "read", fields, regions, entries: page.entries === undefined ? 0 : [...document.querySelectorAll(page.entries.select)].length };
+  return { kind: "read", fields, regions };
 };
 
 export const seeing = <I, O>(page: Page, run: (input: I) => O, input: I) => `"use strict"; ({ standing: (${standing.toString()})(${JSON.stringify(page)}), found: (${run.toString()})(${JSON.stringify(input)}) })`;
