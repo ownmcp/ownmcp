@@ -770,6 +770,14 @@ describe.concurrent("a right bridge passes", () => {
     });
   });
 
+  test("with mentions that its platform finds in the text itself", async () => {
+    const { lines, failures } = await reportOf({ ...defaultCandidate, without: ["marked ranges"] }, [suiteOf("LINE")]);
+    expect({ declined: lines.filter((line) => line.startsWith("not declared")).toSorted(), failures }).toEqual({
+      declined: ["broken-mentions-left-out", "mentions-in-utf16-units"].map((id) => `not declared: Every platform, route linked, case ${id}: the candidate is without marked ranges`),
+      failures: 0,
+    });
+  });
+
   test("if its session has one format and it needs no state", async () => {
     const { state: _, ...others } = chatBridge;
     const plain: Candidate = { ...defaultCandidate, bridge: defineBridge({ ...others, capabilities: { ...JSON.parse(readFileSync(path.join(import.meta.dir, "..", "fixtures", "chat", "capabilities.json"), "utf8")), state: { reads: [2], writes: 2, migrations: [] } } }) };

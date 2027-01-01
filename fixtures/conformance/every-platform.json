@@ -252,7 +252,7 @@
       "self": "$self",
       "starts": "linked",
       "changeKinds": ["MessageCreated"],
-      "needs": { "has": ["mentions"] },
+      "needs": { "has": ["mentions", "marked ranges"] },
       "steps": [
         { "service": { "_tag": "MessageSent", "message": { "chat": "$chat", "id": "$one", "at": "$one.at", "from": "$person", "mine": false, "text": "🚀 @Ada, café with @Bo at noon", "marks": [{ "who": "$self", "start": 3, "end": 7 }, { "who": "$person", "start": 20, "end": 23 }] } } },
         {
@@ -279,7 +279,7 @@
       "self": "$self",
       "starts": "linked",
       "changeKinds": ["MessageCreated"],
-      "needs": { "has": ["mentions"] },
+      "needs": { "has": ["mentions", "marked ranges"] },
       "steps": [
         {
           "service": {
