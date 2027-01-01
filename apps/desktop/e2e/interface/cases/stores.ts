@@ -63,7 +63,7 @@ test("a record that was moved comes back with its file, and a person can also st
   expect(await checked(engine)).toEqual({ journal: "missing", settings: "ready", accounts: "ready", account_list: "ready" });
   await confirm.click();
   await expect(started).toContainText("OwnMCP started a new recordEvery limit counts as used up until it resets.");
-  await expect(badge).toHaveText("Connected");
+  await expect(badge).toHaveText("Limit reached");
   await expect(limit).toHaveText(/^message7 a weekUsed up until .+ at \d\d:\d\d$/);
   expect(await checked(engine)).toEqual({ journal: "ready, new", settings: "ready", accounts: "ready", account_list: "ready" });
 });
@@ -119,7 +119,7 @@ test("one agreement starts both files anew, one after the other", async ({ page,
   await expect(dialog).toHaveAccessibleName("Start without the missing files?");
   await confirm.click();
   await expect(started).toContainText("OwnMCP started with new files");
-  await expect(badge).toHaveText("Connected");
+  await expect(badge).toHaveText("Limit reached");
   expect(await checked(engine)).toEqual({ journal: "ready, new", settings: "ready, new", accounts: "ready", account_list: "ready" });
 });
 
