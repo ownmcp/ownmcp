@@ -51,7 +51,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
         const { requestId, loaderId, type, request } = params;
         const card = cards.has(type) && sameOrigin(request.url, origin);
         if (card || type === "Script") {
-          const sent = { loaderId, address: addressOf(request.url), isGet: request.method === "GET", type };
+          const sent = counted.get(requestId) ?? { loaderId, address: addressOf(request.url), isGet: request.method === "GET", type };
           waiting.set(requestId, sent);
           counted.set(requestId, sent);
         }

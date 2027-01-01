@@ -71,6 +71,7 @@ const Looked = Schema.Struct({
   empty: Schema.Number,
   first: Schema.Number,
   shown: Schema.Number,
+  isAstray: Schema.Boolean,
   way: Way,
 });
 
@@ -294,7 +295,7 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
       unsettled ||= !state.quiet || (!isEnough(state) && (!isWhole || state.empty > 0));
     }
     yield* atTop;
-    unsettled ||= looks.some(({ entries: count, first }) => count > 0 && first !== state.first);
+    unsettled ||= looks.some(({ entries: count, first, isAstray }) => isAstray || (count > 0 && first !== state.first));
 
     let further = false;
     if (pager !== undefined) {

@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { Page } from "@ownmcp.dev/format/page";
 import { Effect } from "effect";
 import { printSamplesAtTheEnd } from "./chrome.ts";
-import { after, type Answer, broken, browser, endless, type Handler, inView, json, lateCard, mainOf, onSite, pageOf, read, readerAt, readsInOneChrome, servedBy, tall, textIn, textsOf, visitTo, whole } from "./page-support.ts";
+import { after, type Answer, broken, browser, endless, type Handler, inView, json, lateCard, mainOf, onSite, pageOf, read, readerAt, readsInOneChrome, sentTo, servedBy, tall, textIn, textsOf, visitTo, whole } from "./page-support.ts";
 
 printSamplesAtTheEnd();
 
@@ -178,6 +178,21 @@ describe("a page that is read", () => {
     const seen = await read({ "/": `<main>${parts}</main><script>${inView("section")}</script>`, ...lateCard }, { ...whole, scroll: "main" });
     expect([seen.label, pageOf(seen)?.unsettled, Date.now() - started < most]).toEqual(["read", true, true]);
   }, 60_000);
+
+  test("says that text may be missing when the element to scroll is not on the page", async () => {
+    const parts = { "/": `<style>main { height: 90vh; overflow: auto }</style><main>${tall("section", 4, 900)}</main><script>${inView("section")}</script>`, ...lateCard };
+    const [renamed, right] = [await read(parts, { ...whole, scroll: "#workspace" }), await read(parts, { ...whole, scroll: "main" })];
+    expect([renamed.label, pageOf(renamed)?.unsettled, textsOf(right), pageOf(right)?.unsettled]).toEqual(["read", true, 4, undefined]);
+  }, 40_000);
+
+  test.each<[string, number, string, true | undefined]>([
+    ["waits for", 200, "Ada Card", undefined],
+    ["says so when the site refuses", 500, "Ada", true],
+  ])("%s a needed request that the site sends on to another address", async (_, status, text, unsettled) => {
+    const routes = { "/": `<main>Ada</main><script>fetch("/cards").then((reply) => reply.ok && reply.json()).then((card) => card && document.querySelector("main").append(card))</script>`, "/cards": () => sentTo("/store/cards/7"), "/store/cards/7": after(1_500, () => json(" Card", status)) };
+    const seen = await read(routes, { ...whole, needed: ["/cards"] });
+    expect([mainOf(seen), pageOf(seen)?.unsettled]).toEqual([text, unsettled]);
+  }, 30_000);
 
   test("is read at its top, where a header is that hides on scroll", async () => {
     const hiding = `<main><h1 style="position:sticky;top:0">Ada</h1>${tall("section", 3, 900)}</main><script>addEventListener("scroll", () => { document.querySelector("h1").style.display = scrollY > 100 ? "none" : "block"; });</script>`;

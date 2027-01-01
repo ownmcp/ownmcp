@@ -21,6 +21,19 @@ describe("a page that is read", () => {
     expect([mainOf(reused)?.match(/Entry \d+/gu), pageOf(reused)?.unsettled, mainOf(advertised)?.match(/Title \d+/gu)?.length, pageOf(advertised)?.unsettled]).toEqual([["Entry 1", "Entry 2", "Entry 3"], undefined, 10, undefined]);
   }, 30_000);
 
+  test("keeps the entries inside the last entry of the limit, and gives none after it", async () => {
+    const post = (number: number) => `<li>Post ${number}<ul><li>Comment ${number}a</li><li>Comment ${number}b</li><li>Comment ${number}c</li></ul></li>`;
+    const seen = await read({ "/": `<main><ul>${[1, 2, 3].map(post).join("")}</ul></main>` }, { ...whole, entries: { select: "li", perLoad: 3, most: 12 } }, { limit: 2 });
+    expect([mainOf(seen)?.match(/\w+ \d\w?/gu), entriesOf(seen), pageOf(seen)?.unsettled]).toEqual([["Post 1", "Comment 1a", "Comment 1b", "Comment 1c"], 2, undefined]);
+  }, 30_000);
+
+  test("says that there is more when the element around the list is not on the page", async () => {
+    const list = { "/": `<style>main { height: 90vh; overflow: auto }</style><main>${tall("article", 12, 700)}</main><script>${inView("article")}</script>`, ...lateCard };
+    const entries = { select: "article", perLoad: 12, most: 12 };
+    const [renamed, right] = [await read(list, { ...whole, entries: { ...entries, within: "#workspace" } }), await read(list, { ...whole, entries: { ...entries, within: "main" } })];
+    expect([renamed.label, pageOf(renamed)?.unsettled, textsOf(right), pageOf(right)?.unsettled]).toEqual(["read", true, 12, undefined]);
+  }, 40_000);
+
   const moreBelow = `const add = () => { const from = document.querySelectorAll("article").length; for (let at = from + 1; at <= from + 12; at += 1) { document.querySelector("main").insertAdjacentHTML("beforeend", '<article id="' + at + '" style="height:500px">Title ' + at + "</article>"); observer.observe(document.querySelector("main").lastElementChild); } };
     addEventListener("scroll", () => { if (document.querySelectorAll("article").length < 36 && scrollY + innerHeight > document.documentElement.scrollHeight - 300) add(); });`;
 

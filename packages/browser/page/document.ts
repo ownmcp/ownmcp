@@ -67,6 +67,7 @@ export type Look = {
   readonly empty: number;
   readonly first: number;
   readonly shown: number;
+  readonly isAstray: boolean;
   readonly way: Way;
 };
 
@@ -100,6 +101,7 @@ export const look = ({ page, to }: { readonly page: Page; readonly to?: number }
     empty: entries.length - filled.length,
     first: digestOf(texts.slice(0, 1)),
     shown: page.entries === undefined ? text : digestOf(texts),
+    isAstray: scrolling !== undefined && within === null,
     way: { x: (from + until) / 2, y: (above + below) / 2, height: Math.max(0, below - above), top: scroller.scrollTop, atEnd: scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2 },
   };
 };
@@ -254,7 +256,8 @@ export const extract = ({ page, kept, isDoubtful }: { readonly page: Page; reado
   const placeOf = (element: Found): string => (element.parentElement === null ? ":root" : `${placeOf(element.parentElement)} > :nth-child(${[...element.parentElement.children].indexOf(element) + 1})`);
   const shown = page.entries === undefined || kept === undefined ? [] : [...document.querySelectorAll(page.entries.select)].filter((entry) => entry.checkVisibility() || getComputedStyle(entry).display === "contents");
   const last = shown.filter(({ textContent }) => (textContent ?? "").trim() !== "")[(kept ?? 0) - 1];
-  const unseen = last === undefined ? [] : shown.slice(shown.indexOf(last) + 1).map(placeOf);
+  const held = last === undefined ? shown : shown.slice(0, shown.indexOf(last) + 1);
+  const unseen = shown.slice(held.length).filter((entry) => !held.some((outer) => outer.contains(entry))).map(placeOf);
 
   const regions: Record<string, { text: string; links: ReadonlyArray<Link>; cut?: true }> = {};
   for (const [name, { select, omit: left = [], characters }] of Object.entries(page.regions)) {
