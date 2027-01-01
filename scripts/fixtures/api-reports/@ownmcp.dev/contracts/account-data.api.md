@@ -21,6 +21,18 @@ export const AccountDeletion: Schema.Struct<{
         readonly name: Schema.String;
     }>]>>;
     readonly kept: Schema.Boolean;
+    readonly unconfirmed: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
+    }>]>>>;
     readonly account: Schema.String;
     readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
     readonly classes: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
@@ -115,6 +127,18 @@ export type DataClass = typeof DataClass.Type;
 
 // @public (undocumented)
 export const DataDeletion: Schema.Struct<{
+    readonly unconfirmed: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
+    }>]>>>;
     readonly account: Schema.String;
     readonly state: Schema.Literals<readonly ["disconnected", "deleting", "erased"]>;
     readonly classes: Schema.$Array<Schema.Union<readonly [Schema.Struct<{

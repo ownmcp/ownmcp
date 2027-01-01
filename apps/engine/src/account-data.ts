@@ -8,6 +8,7 @@ import { Context, Duration, Effect, Layer } from "effect";
 import type { ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects } from "./connect.ts";
+import { EventAuthority } from "./events/authority.ts";
 import { DeviceStores, FenceStore } from "./platform.ts";
 import { isConnected, isDisconnected } from "./publication-rule.ts";
 import { SavedAccounts } from "./saved-accounts.ts";
@@ -34,6 +35,7 @@ export const layerAccountData = Layer.effect(AccountData)(
     const connects = yield* Connects;
     const every = yield* HeldRetry;
     const { leftover: held } = stores;
+    const authority = yield* EventAuthority;
     const pending = fence.use((register) => register.pending);
     const unfinished = Effect.map(Effect.all([fence.use((register) => register.erasures), pending, registry.known]), ([asked, open, rows]) =>
       asked.filter((account) => open.some((row) => row.account === account) || rows.some((row) => row.account === account && isDisconnected(row))),
@@ -84,6 +86,7 @@ export const layerAccountData = Layer.effect(AccountData)(
         Effect.gen(function* () {
           for (;;) {
             if (!(yield* isKept(account))) yield* connects.ended(account);
+            yield* authority.settled(account);
             const answer = yield* erased(account, classes, permitted, choice);
             if (answer !== undefined) return answer;
           }
