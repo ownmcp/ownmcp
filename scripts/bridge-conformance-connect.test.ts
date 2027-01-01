@@ -5,6 +5,7 @@ import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
 import type { Candidate } from "../fixtures/chat/case.ts";
 import type { BridgeEvent, Connection } from "../packages/bridge-sdk/connect.ts";
+import { PersonId } from "../packages/bridge-sdk/identity.ts";
 import type { Bridge } from "../packages/bridge-sdk/index.ts";
 import { probeReport } from "./bridge-conformance.ts";
 import { connectProbes } from "./bridge-conformance-connect.ts";
@@ -60,6 +61,12 @@ describe.concurrent("the begin of a connection", () => {
 
   test("passes with a bridge whose connect waits for its provider", async () => {
     expect(await reportOf(reading((ready) => ready), outage)).toEqual(right);
+  });
+
+  test("passes with a bridge that joins two ids of the account before it is ready", async () => {
+    const alias: BridgeEvent = { _tag: "AliasFound", alias: { kind: "person", from: PersonId.make("hidden-1"), to: PersonId.make("person-1"), evidence: "session" } };
+    const joining = reporting((events) => Stream.flatMap(events, (event) => Stream.fromIterable(event._tag === "Health" && event.state === "ready" ? [alias, event] : [event])));
+    expect(await reportOf(joining)).toEqual(right);
   });
 
   test.each([
