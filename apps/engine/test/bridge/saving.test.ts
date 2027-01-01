@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { MessageId } from "@ownmcp.dev/bridge-sdk/identity";
-import { Effect, Latch, Result } from "effect";
+import { Effect, Fiber, Latch, Result } from "effect";
 import type { BridgeNews, Intake } from "../../src/bridge/intake-commit.ts";
+import type { BridgeCalls } from "../../src/bridge/remote.ts";
 import { concealed, created, deleted, edited, text } from "./changes.ts";
 import { endsBefore, scratch } from "./folder.ts";
-import { batch, page, question, step } from "./intake-desk.ts";
+import { batch, coverage, news, page, question, step } from "./intake-desk.ts";
 import { notes, plans, type ReportingEngine, reportingEngine, type ReportingOptions, reportingPlace } from "./reporting.ts";
 import type { Plan } from "./reporting-bridge.ts";
 import { carrierWith } from "./saved.ts";
@@ -43,7 +44,9 @@ const withHeldPage = () => {
   return { around, reached: () => Effect.runPromise(reached.await), open: () => void open.openUnsafe() };
 };
 
-const asksPage = ({ use }: ReportingEngine) => use(({ history }) => (history === undefined ? Effect.die(new Error("no history")) : Effect.result(history(question("q1")))));
+const readsPage = ({ history }: BridgeCalls) => (history === undefined ? Effect.die(new Error("no history")) : Effect.result(history(question("q1"))));
+
+const asksPage = ({ use }: ReportingEngine) => use(readsPage);
 
 const readsById = ({ use }: ReportingEngine, id: string) =>
   use(({ fetchMessage }) =>
@@ -90,6 +93,31 @@ describe("a message that the bridge still has is not found by its id", () => {
     await running.prepares(page([text("one", "First"), text("two", "Second")]));
     await running.tell(...events);
     expect([await readsById(running, "one"), await readsById(running, "two")]).toEqual(["NotFound", "Second"]);
+  }, 60_000);
+});
+
+describe("the end of a history that arrives after its call", () => {
+  const end = news({ _tag: "HistoryDone", request: "q1", more: "no", coverage: coverage({ since: "09:00", until: "11:00" }) });
+
+  test("claims its time when the call was answered with a later end", async () => {
+    const running = await (await placeWith()).engine();
+    await running.prepares({ _tag: "Pending", request: question("q1").id });
+    const shown = shownIn(await asksPage(running));
+    await running.tell(end);
+    await running.settles();
+    expect({ shown, ranges: (await running.ranges()).length }).toEqual({ shown: "Pending", ranges: 1 });
+  }, 60_000);
+
+  test("claims none when the call was cancelled", async () => {
+    const place = await placeWith();
+    const running = await place.engine();
+    await running.settles();
+    const call = Effect.runFork(Effect.scoped(Effect.flatMap(running.pool.connection("account-1"), readsPage)));
+    const isAsked = await settled(() => place.notes().includes("asked for a page"));
+    await Effect.runPromise(Fiber.interrupt(call));
+    await running.tell(end);
+    await running.settles();
+    expect({ isAsked, ranges: await running.ranges() }).toEqual({ isAsked: true, ranges: [] });
   }, 60_000);
 });
 

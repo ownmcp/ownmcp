@@ -101,6 +101,7 @@ export const reportingEngine = async (root: string, { rule = "checkpointed", aro
     prepares: (answer: HistoryAnswer, ...events: ReadonlyArray<BridgeNews>) => asks("prepare", encodeAnswer({ events, answer }) as Schema.Json),
     held: () => inStore((sql) => inspected(sql).held),
     lost: () => inStore((sql) => inspected(sql).lost),
+    ranges: () => inStore((sql) => inspected(sql).ranges),
     close: () =>
       (ending ??= (async () => {
         await Effect.runPromise(Scope.close(scope, Exit.void));
