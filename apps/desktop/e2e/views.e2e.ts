@@ -615,12 +615,12 @@ test("Settings opens the access page of the desktop, and its saves write the des
 });
 
 const pages = [
-  { name: "Accounts", path: "/accounts", tags: ["account list", "integration list"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
+  { name: "Accounts", path: "/accounts", tags: ["account list", "integration list", "limit show", "schedule show"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
   { name: "an account", path: "/accounts/alex-morgan", tags: ["account list", "integration list", "limit show", "schedule show"], content: (page: Page) => page.getByRole("region", { name: "Limits" }) },
-  { name: "Assistants", path: "/assistants", tags: ["client list", "account list", "integration list", "client access"], content: (page: Page) => page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Claude/ }) }).getByRole("img", { name: "LinkedIn" }) },
-  { name: "an assistant", path: "/assistant/claude-desktop", tags: ["client list", "client access"], content: (page: Page) => accountRow(page, "alex-morgan") },
+  { name: "Assistants", path: "/assistants", tags: ["client list", "account list", "integration list", "client access", "limit show", "schedule show"], content: (page: Page) => page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Claude/ }) }).getByRole("img", { name: "LinkedIn" }) },
+  { name: "an assistant", path: "/assistant/claude-desktop", tags: ["client list", "client access", "limit show", "schedule show"], content: (page: Page) => accountRow(page, "alex-morgan") },
   { name: "an integration of an assistant", path: "/assistant/claude-desktop/linkedin", tags: ["client list", "client access"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "LinkedIn" }) },
-  { name: "App access", path: "/settings/access", tags: ["client access"], content: (page: Page) => page.getByText("New accounts", { exact: true }) },
+  { name: "App access", path: "/settings/access", tags: ["client access", "limit show", "schedule show"], content: (page: Page) => page.getByText("New accounts", { exact: true }) },
   { name: "Storage", path: "/settings/storage", tags: ["storage show", "account list"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "Your accounts" }) },
   { name: "Activity", path: "/activity", tags: ["activity writes", "activity device", "account list"], content: (page: Page) => page.getByText("Nothing yet", { exact: true }) },
   { name: "the activity of an account", path: "/activity/alex-morgan", tags: ["activity writes", "activity device", "account list"], content: (page: Page) => page.getByText("Nothing yet", { exact: true }) },
@@ -651,7 +651,7 @@ const reads = (page: Page, tags: readonly string[]) =>
 
 for (const { name, path, tags, content } of pages) {
   const none = { refused: 0, read: tags.map(() => 0) };
-  const each = tags.map((tag) => (tag === "client list" || ((tag === "account list" || tag === "integration list") && !path.startsWith("/accounts")) ? 2 : 1));
+  const each = tags.map((tag) => (tag === "client list" || ((tag === "account list" || tag === "integration list") && !path.startsWith("/accounts")) || ((tag === "limit show" || tag === "schedule show") && name !== "an account") ? 2 : 1));
   const once = { refused: 0, read: each };
   const twice = { refused: 0, read: each.map((count) => 2 * count) };
 
