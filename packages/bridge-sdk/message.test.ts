@@ -44,6 +44,7 @@ describe("Message", () => {
   test.each([
     ["a normal one", normal],
     ["a reply by an unknown author", { ...normal, author: { id: null, isSelf: null }, replyTo: { messageId: "message-0" } }],
+    ["a file with a locator", { ...normal, attachments: [{ id: "file-1", locator: "invented-key" }] }],
     ["one that expires", { ...shown, contentState: "expiring", expiresAt: "2026-12-02T10:00:00.000Z" }],
     ["one that can be opened once", { ...shown, contentState: "view_once" }],
     ["one that the bridge cannot show", { ...shown, contentState: "withheld" }],
