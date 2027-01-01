@@ -45,8 +45,8 @@ test.describe("what the page shows", () => {
   for (const [state, word, use] of [
     ["active", "Connected", true],
     ["paused", "Paused", false],
-    ["checkpoint", "Check needed", true],
-    ["signedOut", "Signed out", true],
+    ["checkpoint", "Check needed", null],
+    ["signedOut", "Signed out", null],
     ["disconnected", "Disconnected", null],
     ["deleting", "Deleting", null],
     ["unsupported", "Not supported", null],
@@ -59,7 +59,7 @@ test.describe("what the page shows", () => {
       await expect(panel.getByText("Runs on", { exact: true })).toHaveCount(state === "deleting" ? 0 : 1);
       await expect(panel.getByText(selector, { exact: true })).toHaveCount(state === "deleting" ? 0 : 1);
       await expect(control).toHaveCount(use === null ? 0 : 1);
-      await expect(unusable).toHaveCount(use === null && state !== "deleting" ? 1 : 0);
+      await expect(unusable).toHaveCount(state === "disconnected" || state === "unsupported" ? 1 : 0);
       await expect(page.getByText("Some data of this account may still be on this device", { exact: true })).toHaveCount(state === "deleting" ? 1 : 0);
       if (use !== null) await expect(control).toBeChecked({ checked: use });
     });
@@ -100,7 +100,8 @@ test.describe("the switch", () => {
     await set(page, { resume: { state: "signedOut" } });
     await use.click();
     await expect(badge).toHaveText("Signed out");
-    await expect(use).toBeChecked();
+    await expect(use).toHaveCount(0);
+    await expect(page.locator("[data-part=use]")).toBeFocused();
   });
 
   test("a refused pause leaves the switch on and says why until the next good try", async ({ page }) => {

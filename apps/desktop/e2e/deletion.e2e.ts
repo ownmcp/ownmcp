@@ -1119,16 +1119,16 @@ const becomes = async (page: Page, state: AccountState, word: string) => {
 };
 
 test.describe("a connected account", () => {
-  for (const [state, word] of [
-    ["active", "Connected"],
-    ["checkpoint", "Check needed"],
+  for (const [state, word, says] of [
+    ["active", "Connected", "Assistants and apps can use this account"],
+    ["checkpoint", "Check needed", "LinkedIn wants to confirm that it is you"],
   ] as const) {
     test(`that is ${word} says nothing of a deletion that failed before it was connected again`, async ({ page }) => {
       const { use, failure } = await ask(page, "active");
       await unanswered(page);
       await expect(use).toContainText("Deleting its data did not finish");
       await becomes(page, state, word);
-      await expect(use).toContainText("Assistants and apps can use this account");
+      await expect(use).toContainText(says);
       await expect(failure).toHaveCount(0);
     });
   }
