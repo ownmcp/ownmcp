@@ -91,6 +91,7 @@ export const Page: Schema.Struct<{
         readonly forMs: Schema.Int;
         readonly withinMs: Schema.Int;
     }>>;
+    readonly streams: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
 }>;
 
 // @public (undocumented)
@@ -198,6 +199,7 @@ export const PageOperation: Schema.Struct<{
             readonly forMs: Schema.Int;
             readonly withinMs: Schema.Int;
         }>>;
+        readonly streams: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
     }>;
     readonly paging: Schema.optionalKey<Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"pageNumber">;

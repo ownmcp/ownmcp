@@ -24,6 +24,8 @@ describe("an integration that reads pages", () => {
     ["a link without an id", "/pages/overview/page/links/0/path", [[[...overview, "page", "links", 0, "path"], "/company/"]]],
     ["a landing path with an id", "/pages/overview/page/landing/0", [[[...overview, "page", "landing"], ["/in/{person}/"]]]],
     ["a landing path of another site", "/pages/skills/page/absent/0/landing", [[["pages", "skills", "page", "absent", 0, "landing"], "https://other.example/"]]],
+    ["a stream at another site", "/pages/skills/page/streams/0", [[["pages", "skills", "page", "streams"], ["//other.example/live"]]]],
+    ["a stream with a placeholder", "/pages/skills/page/streams/0", [[["pages", "skills", "page", "streams"], ["/live/{person}"]]]],
     ["a list with a button and no element around both", "/pages/search/page/entries/within", [[[...search, "page", "entries", "within"], undefined]]],
     ["a limit that the input does not declare", "/pages/search/page/entries/limit", [[[...search, "page", "entries", "limit"], "count"]]],
     ["a load above the whole list", "/pages/search/page/entries/perLoad", [[[...search, "page", "entries", "perLoad"], 60]]],

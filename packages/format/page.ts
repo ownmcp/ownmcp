@@ -44,6 +44,7 @@ export const Page = Schema.Struct({
   entries: Schema.optionalKey(Entries),
   kept: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: "Query names that the site keeps in its address if it applies them. The answer names the input of one that is gone." })),
   quiet: Schema.optionalKey(Quiet),
+  streams: Schema.optionalKey(Schema.NonEmptyArray(PathTemplate).annotate({ description: "The paths of replies that stay open for as long as the page does. The page is done without their end." })),
 });
 export type Page = typeof Page.Type;
 

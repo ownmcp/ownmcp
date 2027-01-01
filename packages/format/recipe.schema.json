@@ -1905,6 +1905,19 @@
                         "withinMs"
                       ],
                       "additionalProperties": false
+                    },
+                    "streams": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string"
+                        }
+                      ],
+                      "minItems": 1,
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The paths of replies that stay open for as long as the page does. The page is done without their end."
                     }
                   },
                   "required": [
