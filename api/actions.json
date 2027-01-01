@@ -1713,6 +1713,13 @@
                             "entry": {
                               "type": "string"
                             },
+                            "place": {
+                              "type": "string",
+                              "enum": [
+                                "whole_file",
+                                "start_of_servers"
+                              ]
+                            },
                             "commandBefore": {
                               "type": "array",
                               "items": {
@@ -2074,6 +2081,13 @@
                   "entry": {
                     "type": "string"
                   },
+                  "place": {
+                    "type": "string",
+                    "enum": [
+                      "whole_file",
+                      "start_of_servers"
+                    ]
+                  },
                   "commandBefore": {
                     "type": "array",
                     "items": {
@@ -2165,6 +2179,13 @@
                   },
                   "entry": {
                     "type": "string"
+                  },
+                  "place": {
+                    "type": "string",
+                    "enum": [
+                      "whole_file",
+                      "start_of_servers"
+                    ]
                   },
                   "commandBefore": {
                     "type": "array",
@@ -2427,6 +2448,13 @@
                   "entry": {
                     "type": "string"
                   },
+                  "place": {
+                    "type": "string",
+                    "enum": [
+                      "whole_file",
+                      "start_of_servers"
+                    ]
+                  },
                   "commandBefore": {
                     "type": "array",
                     "items": {
@@ -2500,6 +2528,13 @@
                         },
                         "entry": {
                           "type": "string"
+                        },
+                        "place": {
+                          "type": "string",
+                          "enum": [
+                            "whole_file",
+                            "start_of_servers"
+                          ]
                         },
                         "commandBefore": {
                           "type": "array",
@@ -2631,6 +2666,13 @@
                   "entry": {
                     "type": "string"
                   },
+                  "place": {
+                    "type": "string",
+                    "enum": [
+                      "whole_file",
+                      "start_of_servers"
+                    ]
+                  },
                   "commandBefore": {
                     "type": "array",
                     "items": {
@@ -2701,6 +2743,13 @@
                         },
                         "entry": {
                           "type": "string"
+                        },
+                        "place": {
+                          "type": "string",
+                          "enum": [
+                            "whole_file",
+                            "start_of_servers"
+                          ]
                         },
                         "commandBefore": {
                           "type": "array",

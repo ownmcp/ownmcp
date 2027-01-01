@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { checkedSignalsIn, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, httpRouteOf, isOffered, launchOf, type LocalClient, placeText, protocolRevision, qualifiedIn, separators, type Signal, type SignalKind, signalText, type System, systems, type Verdict, verdictOf } from "./clients.ts";
+import { checkedSignalsIn, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, httpRouteOf, isOffered, launchOf, type LocalClient, localClients, placeText, protocolRevision, qualifiedIn, separators, type Signal, type SignalKind, signalText, type System, systems, type Verdict, verdictOf } from "./clients.ts";
 
 export const clientsDocumentFile = new URL("../../docs/clients.md", import.meta.url);
 
@@ -67,8 +67,15 @@ const commandLines = (client: LocalClient) => {
   ];
 };
 
+const sharesFile = (one: LocalClient, other: LocalClient, system: System) => {
+  const [file, otherFile] = [one, other].map(({ systems }) => systems[system]?.destination);
+  return file !== undefined && JSON.stringify(file) === JSON.stringify(otherFile);
+};
+
 const offerText = (client: LocalClient, evidence: Evidence) => {
   const offered = systems.filter((system) => isOffered(qualifiedIn(evidence), client.id, system)).map((system) => systemNames[system]);
+  const partner = localClients.find((other) => other.id !== client.id && systems.some((system) => sharesFile(other, client, system) && isOffered(qualifiedIn(evidence), other.id, system)));
+  if (offered.length === 0 && partner !== undefined) return `The app offers one setup for "${partner.name}, ${partner.surface}" and "${client.name}, ${client.surface}", because both read the same settings file. No observed row has a read of an account through "${client.name}, ${client.surface}" yet.`;
   return offered.length === 0 ? "The app offers no setup, because no observed row has a read of an account." : `The app offers its setup on ${offered.join(", ")}: an observed row has a read of an account there.`;
 };
 

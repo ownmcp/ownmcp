@@ -284,7 +284,7 @@ After a write: Start a new Codex session.
 
 Program `codex-desktop`, group "On this device", logo `packages/actions/logos/openai.svg`.
 
-The app offers no setup, because no observed row has a read of an account.
+The app offers one setup for "Codex, Terminal" and "Codex, ChatGPT desktop app", because both read the same settings file. No observed row has a read of an account through "Codex, ChatGPT desktop app" yet.
 
 Read on ChatGPT desktop app: unverified.
 
@@ -394,7 +394,7 @@ After a write: Start a new Antigravity session. Antigravity asks you before it u
 
 Program `antigravity-desktop`, group "On this device", logo `packages/actions/logos/antigravity.svg`.
 
-The app offers no setup, because no observed row has a read of an account.
+The app offers one setup for "Antigravity, Terminal" and "Antigravity, Desktop app", because both read the same settings file. No observed row has a read of an account through "Antigravity, Desktop app" yet.
 
 Read on Desktop app: unverified.
 

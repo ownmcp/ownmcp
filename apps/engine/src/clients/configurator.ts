@@ -5,7 +5,7 @@ import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Context, Duration, Effect, Option, Result, Schema } from "effect";
 import { bundledIn, bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
-import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
+import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff, memberText } from "./document.ts";
 import { asideOf, type Contents, generationAt, identityOf, inodeOf, isLinked, isRefusal, isSameFile, mayWrite, moveAside, observe, type Observed, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
 import type { Finish, Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, resolve, type Surroundings } from "./places.ts";
@@ -50,7 +50,7 @@ type Held = { readonly file: string; readonly reason: ManagedReason; readonly st
 
 type Intended = { readonly launch: Launch; readonly entry: Entry; readonly fingerprint: string; readonly registered?: string | undefined };
 
-type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | { readonly _tag: "File"; readonly fingerprint: string | undefined; readonly entry: Schema.Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form; readonly digest: string; readonly generation: string | undefined };
+type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | { readonly _tag: "File"; readonly fingerprint: string | undefined; readonly entry: Schema.Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form; readonly blank: boolean; readonly digest: string; readonly generation: string | undefined };
 
 type Present = Extract<Seen, { readonly _tag: "File" }>;
 
@@ -145,7 +145,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     if (observed._tag === "Unreadable") return Effect.fail({ _tag: "ConfigUnreadable" });
     const decoded = decode(client.format, new TextDecoder().decode(observed.bytes));
     if (decoded._tag === "Invalid") return Effect.fail({ _tag: "InvalidConfig", reason: decoded.reason });
-    return Effect.succeed({ _tag: "File", fingerprint: decoded.entry === undefined ? undefined : fingerprintOf(decoded.entry), entry: decoded.entry, others: decoded.others, noted: decoded.noted, form: decoded.form, digest: digestOf(observed.bytes), generation: observed.generation });
+    return Effect.succeed({ _tag: "File", fingerprint: decoded.entry === undefined ? undefined : fingerprintOf(decoded.entry), entry: decoded.entry, others: decoded.others, noted: decoded.noted, form: decoded.form, blank: decoded.blank, digest: digestOf(observed.bytes), generation: observed.generation });
   };
 
   const look = (client: LocalClient, file: string) => Effect.flatMap(observe(file), (observed) => seenOf(client, observed));
@@ -155,9 +155,16 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const commandsFor = (client: LocalClient, seen: Seen | undefined) => (formIn(seen) === "inline" ? (writerOf(system, client) ?? client).commands : client.commands?.overwrites ? undefined : client.commands);
 
-  const addStep = (client: LocalClient, { launch, entry }: Intended, seen?: Seen): Step => {
+  const textFor = ({ format }: LocalClient, { entry }: Intended, seen?: Seen): Pick<Step, "entry" | "place"> => {
+    if (format.format === "toml") return { entry: entryText(format, entry) };
+    if (seen?._tag === "Absent" || seen?.blank === true) return { entry: entryText(format, entry), place: "whole_file" };
+    if (seen?.entry !== undefined) return { entry: memberText(format, entry, false) };
+    return { entry: memberText(format, entry, Object.keys(seen?.others ?? {}).some((name) => name.startsWith(`${format.key[0]}.`))), place: "start_of_servers" };
+  };
+
+  const addStep = (client: LocalClient, wanted: Intended, seen?: Seen): Step => {
     const commands = commandsFor(client, seen);
-    return { kind: "add", key: client.format.key.join("."), entry: entryText(client.format, entry), ...(commands === undefined ? {} : { command: commands.add.stdio(launch) }), after: client.after };
+    return { kind: "add", key: client.format.key.join("."), ...textFor(client, wanted, seen), ...(commands === undefined ? {} : { command: commands.add.stdio(wanted.launch) }), after: client.after };
   };
 
   const argumentsStep = (client: LocalClient, { launch }: Intended): Step => ({ kind: "add", key: [...client.format.key, "args"].join("."), entry: argumentsText(launch.args), after: client.after });
@@ -167,7 +174,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const replaceStep = (client: LocalClient, wanted: Intended, seen: Present): Step => {
     if (!isWhole(client, wanted, seen)) return argumentsStep(client, wanted);
     const commands = client.writer === "commands" ? commandsFor(client, seen) : undefined;
-    return { ...addStep(client, wanted), ...(commands === undefined ? {} : { commandBefore: commands.remove }) };
+    return { ...addStep(client, wanted, seen), ...(commands === undefined ? {} : { commandBefore: commands.remove }) };
   };
 
   const removeStep = (client: LocalClient, seen?: Seen): Step => {

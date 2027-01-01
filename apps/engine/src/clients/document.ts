@@ -10,7 +10,7 @@ export type Fingerprints = { readonly [name: string]: string };
 
 export type Form = "plain" | "inline" | "extended" | "commented";
 
-export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form } | { readonly _tag: "Invalid"; readonly reason: Invalid };
+export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form; readonly blank: boolean } | { readonly _tag: "Invalid"; readonly reason: Invalid };
 
 const isObject = (value: unknown): value is { readonly [key: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -179,6 +179,7 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
     entry: entryIn(format, decoded.value),
     others: { ...fingerprintsOf(entries, `${table}.`), ...(format.format === "json" ? {} : fingerprintsOf(settings)) },
     noted: format.format === "toml" && noteAbove.test(text),
+    blank: Object.keys(decoded.value).length === 0,
     form: format.format === "toml" ? formOf(text, servers) : text.trim() === "" || parsedJson(text).ok ? "plain" : "commented",
   };
 };
@@ -222,6 +223,8 @@ const tomlString = (text: string) => JSON.stringify(text).replace(/\u007f/gu, "\
 const tomlValue = (value: Json): string => (Array.isArray(value) ? `[${value.map(tomlValue).join(", ")}]` : typeof value === "string" ? tomlString(value) : JSON.stringify(value));
 
 export const argumentsText = (args: ReadonlyArray<string>) => `[${args.map((argument) => JSON.stringify(argument)).join(", ")}]\n`;
+
+export const memberText = ({ key: [, alias] }: Format, entry: { readonly [name: string]: Json }, more: boolean) => `${JSON.stringify(alias)}: ${JSON.stringify(entry, null, 2)}${more ? "," : ""}\n`;
 
 export const entryText = (format: Format, entry: { readonly [name: string]: Json }) => {
   const [table, alias] = format.key;
