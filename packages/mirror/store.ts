@@ -5,7 +5,7 @@ import { Clock, Effect, Layer, Predicate, Schema, type Scope, Semaphore, Stream 
 import { Reactivity } from "effect/reactivity";
 import { Migrator, SqlClient, type SqlConnection, SqlError, Statement } from "effect/sql";
 import { Carrier } from "./carrier.ts";
-import { cleaningPages, copiedPages, corrupt, isDamagedPage, limits, notADatabase, provingPages, settings, waitedPages } from "./store-settings.ts";
+import { cleaningPages, copiedPages, corrupt, isDamagedPage, limits, mostLoggedPages, notADatabase, provingPages, settings, waitedPages } from "./store-settings.ts";
 import { makeStoreThread, type StoreThread, type ThreadOptions, within } from "./store-thread.ts";
 
 export const applicationId = 0x6f6d6370;
@@ -339,6 +339,7 @@ const makeLog = ({ values }: Opened, thread: StoreThread, waitedFor: number) => 
   };
   const committed = () => {
     look();
+    if (thread.isGone() && uncopied > 0 && logged >= mostLoggedPages) values("PRAGMA wal_checkpoint(PASSIVE)");
     if (uncopied >= copiedPages) void thread.copied();
   };
   const emptied = async () => {
