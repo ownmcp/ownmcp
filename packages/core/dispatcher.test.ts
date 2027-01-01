@@ -2978,6 +2978,33 @@ describe("the role vector in the dispatcher", () => {
   });
 });
 
+describe("an operation that counts in a daily and a weekly class", () => {
+  const weekly: ReadBinding = { ...detailed, ...(detailed.summary === undefined ? {} : { summary: { ...detailed.summary, roles: detailed.summary.roles.map((role) => (role.role === "detail" ? { ...role, furtherClasses: ["weekly"] } : role)) } }) };
+  const inBoth = (limit: number, items: number) =>
+    fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ request }) => (request.operation === "conversation.list" ? ok(keys(items)) : undefined)));
+        const { classes, routes, ...rest } = limitsOf();
+        const dispatcher = yield* makeDispatcher<Tools>(journal, settingsOf({ ...rest, classes: { ...classes, weekly: { window: "utcWeek", limit } }, routes: { ...routes, detail: { perMinute: 10 } } }, always), { message_send: writeBinding, conversation_list: weekly }, session).pipe(
+          Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
+          Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
+        );
+        const outcome = yield* callOf(dispatcher)("conversation_list", {});
+        const spent = (name: string, period: "utcDay" | "utcWeek") => Effect.map(journal.balances(session.account, budgetOf({ classWindow: periodWindow(period) }), { class: name, route: "detail" }), (balances) => balances.class.spent);
+        const { detail, day } = yield* vectorLedger(journal);
+        return { outcome, daily: yield* spent("read", "utcDay"), weekly: yield* spent("weekly", "utcWeek"), detail, day, sent: origin.sent().length };
+      }),
+    );
+
+  test("spends both for each read that was sent, and one request", async () => {
+    expect(await inBoth(3, 2)).toEqual({ outcome: { result: { items: [{ id: "c" }, { id: "c" }] } }, daily: 3, weekly: 2, detail: 4, day: 5, sent: 3 });
+  });
+
+  test("is refused without a request if the weekly class has too little room", async () => {
+    expect(await inBoth(2, 1)).toEqual({ outcome: { error: expect.objectContaining({ class: "RateLimited" }) }, daily: 0, weekly: 0, detail: 0, day: 0, sent: 0 });
+  });
+});
+
 const failingAt = (operation: string) => site(({ request }) => (request.operation === operation ? "lost" : undefined));
 
 const silentAt = (inner: Executor, operation: string) =>
