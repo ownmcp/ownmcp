@@ -28,7 +28,7 @@ import { Accounts } from "./pages/Accounts.ts";
 import { Activity } from "./pages/Activity.ts";
 import { AppSurface, Launcher } from "./pages/Apps.ts";
 import { Assistant, Leaves } from "./pages/Assistant.ts";
-import { AssistantIntegration } from "./pages/AssistantIntegration.ts";
+import { AssistantIntegration, Editing, Pressed } from "./pages/AssistantIntegration.ts";
 import { Assistants, connectLabel } from "./pages/Assistants.ts";
 import { ConnectionDetails } from "./pages/ConnectionDetails.ts";
 import { Inbox } from "./pages/Inbox.ts";
@@ -79,6 +79,8 @@ const AppMessage = UiSchema.TaggedEnum({
   FollowedLink: { location: Schema.String, account: Schema.NullOr(Schema.String), replace: Schema.Boolean },
   NamedAssistant: { label: Schema.NullOr(Schema.String), leaves: Schema.NullOr(Leaves) },
   NamedIntegration: { holder: Schema.NullOr(Schema.String), label: Schema.NullOr(Schema.String) },
+  ChangedEditing: { editing: Schema.NullOr(Editing) },
+  Pressed: { step: Pressed.fields.step },
   NamedAccount: { label: Schema.NullOr(Schema.String), offers: Schema.Array(Offer), renews: Schema.NullOr(Target) },
   PickedSignIn: { target: Target },
   ChangedMenu: { open: Schema.Boolean },
@@ -164,6 +166,7 @@ const named = (route: AppRoute) => route._tag === "Account" || route._tag === "A
 
 const integrationEvents = {
   Named: ({ holder, label }: Parameters<typeof AppMessage.NamedIntegration>[0]) => AppMessage.NamedIntegration({ holder, label }),
+  Edited: ({ editing }: Parameters<typeof AppMessage.ChangedEditing>[0]) => AppMessage.ChangedEditing({ editing }),
 };
 
 const assistantEvents = {
@@ -337,6 +340,8 @@ export const App = Html.component({
     assistant: Schema.NullOr(Schema.String),
     holder: Schema.NullOr(Schema.String),
     naming: Schema.Boolean,
+    editing: Schema.NullOr(Editing),
+    pressed: Schema.NullOr(Pressed),
     offers: Schema.Array(Offer),
     removal: RemovalStep,
     entry: AccountEntry,
@@ -371,6 +376,8 @@ export const App = Html.component({
       assistant: null,
       holder: null,
       naming: named($.props.route),
+      editing: null,
+      pressed: null,
       offers: [],
       removal: "closed" as const,
       entry: "remove" as const,
@@ -404,7 +411,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, holder: null, naming: named(route), offers: [], renews: null, removal: "closed", choosing: false, leaves: null, asksToRemove: false, asksToLeave: $.model.toList && route._tag === "Assistants", toList: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
+        return $.evolve({ route, location, assistant: null, holder: null, naming: named(route), editing: null, pressed: null, offers: [], renews: null, removal: "closed", choosing: false, leaves: null, asksToRemove: false, asksToLeave: $.model.toList && route._tag === "Assistants", toList: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -422,6 +429,8 @@ export const App = Html.component({
       },
       NamedAssistant: ({ label, leaves }) => $.evolve({ assistant: label, naming: false, leaves }),
       NamedIntegration: ({ holder, label }) => $.evolve({ holder, assistant: label, naming: false, leaves: null }),
+      ChangedEditing: ({ editing }) => $.evolve({ editing }),
+      Pressed: ({ step }) => $.evolve({ pressed: { step, at: ($.model.pressed?.at ?? 0) + 1 } }),
       NamedAccount: ({ label, offers, renews }) => $.evolve({ assistant: label, naming: false, offers, renews, removal: offers.length > 0 && ($.model.removal === "menu" || offers.includes($.model.entry)) ? $.model.removal : "closed" }),
       ChangedMenu: ({ open }) => $.evolve({ removal: menuStep($.model.removal, open) }),
       PickedOffer: ({ offer }) => {
@@ -575,7 +584,7 @@ export const App = Html.component({
                 }).attrs({ "aria-label": openerName(shown ? 0 : model.needs), "aria-controls": "sidebar" }),
                 Separator(h, { orientation: "vertical", class: "data-[orientation=vertical]:h-4 self-center" }),
                 ...parents.map(({ label, href }, at) =>
-                  h.div.key(`parent ${at}`).class(cn("-mr-0.5 flex items-center gap-1.5 text-sm", at === 0 ? "shrink-0 pl-2" : "min-w-0")).children(
+                  h.div.key(`parent ${at}`).class(cn("-mr-0.5 flex items-center gap-1.5 text-sm", at === 0 ? "shrink-0 pl-2" : "min-w-0", model.editing !== null && "max-md:hidden")).children(
                     h.a.class("text-muted-foreground hover:text-foreground truncate rounded-sm").attr("href", href).children(h.bdi.children(label)),
                     Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-3.5 shrink-0" }),
                   ),
@@ -605,6 +614,13 @@ export const App = Html.component({
                       .attr("aria-haspopup", "dialog")
                       .children(leavingStep === "disconnecting" ? disconnectLabel.running : disconnectLabel.idle)
                   : null,
+                model.editing === null
+                  ? null
+                  : h.div.key("editing").class("ml-auto flex min-w-0 shrink-[99] items-center gap-2").children(
+                      model.editing.note === null ? null : h.p.attr("data-slot", "save-note").class("text-muted-foreground truncate text-sm leading-5 max-lg:hidden").children(model.editing.note),
+                      Button(h, { variant: "outline", size: "sm", class: "shrink-0", props: { disabled: model.editing.saving, focusableWhenDisabled: true }, onPress: AppMessage.Pressed({ step: "cancel" }) }).children("Cancel"),
+                      Button(h, { size: "sm", class: "shrink-0", props: { disabled: model.editing.saving, focusableWhenDisabled: true }, onPress: AppMessage.Pressed({ step: "save" }) }).children("Save"),
+                    ),
               ),
               Separator(h),
               Scrolled(h, { location, visit: model.visit, arrivals: model.arrivals })(
@@ -619,7 +635,7 @@ export const App = Html.component({
                   AccessIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
-                      props: { holder: desktop, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
+                      props: { holder: desktop, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting, pressed: model.pressed },
                       onEmit: integrationEvents,
                     }),
                   Apps: () => Launcher(h),
@@ -650,7 +666,7 @@ export const App = Html.component({
                   AssistantIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
-                      props: { holder: stdio(params.id), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
+                      props: { holder: stdio(params.id), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting, pressed: model.pressed },
                       onEmit: integrationEvents,
                     }),
                   Registration: ({ params }) =>
@@ -662,7 +678,7 @@ export const App = Html.component({
                   RegistrationIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
-                      props: { holder: registration(params.registration), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
+                      props: { holder: registration(params.registration), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting, pressed: model.pressed },
                       onEmit: integrationEvents,
                     }),
                   Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),

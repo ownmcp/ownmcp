@@ -341,7 +341,7 @@ test.describe("the page of an assistant on the private network", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("LinkedIn");
     await expect(main.getByText("This assistant can look things up. Nothing changes on LinkedIn.", { exact: true })).toBeVisible();
     await main.getByRole("checkbox", { name: /read.inbox/i }).click();
-    await main.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.ownmcpShell.saves)).toEqual([expect.objectContaining({ grant: expect.objectContaining({ principal: { entry: "tailscale", issuer: remoteClaude.issuer, clientId: remoteClaude.clientId } }) })]);
   });
 });
