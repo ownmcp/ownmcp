@@ -32,6 +32,29 @@ describe("a tool with sections", () => {
     ]).toEqual([[], [], []]);
   });
 
+  test("keeps the sections it read when a later page gives no answer, and fails without any", async () => {
+    const asked = { person: "ada", sections: ["overview", "skills"] };
+    const skills = { page: { url: `${site}/in/ada/details/skills/` } };
+    const partly = { result: { person: { id: "ada", name: "Ada Test" }, sections: { overview: shown("Engineer") }, notRead: [{ section: "similar", reason: "not_asked" }, { section: "skills", reason: "time" }] } };
+    expect([
+      await failuresOf(caseOf("get_person", asked, partly, [overviewAt("ada"), { ...skills, failed: "NetworkUnavailable" }])),
+      await failuresOf(caseOf("get_person", asked, partly, [overviewAt("ada"), { ...skills, failed: "SessionUnavailable" }])),
+      await failuresOf(caseOf("get_person", { person: "ada", sections: ["skills"] }, { error: "NetworkUnavailable" }, [{ ...skills, failed: "NetworkUnavailable" }])),
+    ]).toEqual([[], [], []]);
+  });
+
+  test("loads at most six pages, and the rest says call_limit", async () => {
+    const names = ["a", "b", "c", "d", "e", "f", "g"];
+    const overview = people().document.pages?.["overview"];
+    const edits = names.flatMap((name): ReadonlyArray<Edit> => [
+      [["pages", `page_${name}`], { ...overview, path: `/in/{person}/${name}/`, page: { regions: { main: { select: "main", characters: 100 } } } }],
+      [["tools", "get_person", "task", "sections", name], { description: `Part ${name}.`, page: `page_${name}` }],
+    ]);
+    const pages = names.slice(0, 6).map((name) => ({ page: { url: `${site}/in/ada/${name}/` }, read: read(`/in/ada/${name}/`, { main: region(name) }) }));
+    const unread = [...["overview", "similar", "skills"].map((section) => ({ section, reason: "not_asked" })), { section: "g", reason: "call_limit" }];
+    expect(await failuresOf(caseOf("get_person", { person: "ada", sections: names }, { result: { person: { id: "ada" }, sections: Object.fromEntries(names.slice(0, 6).map((name) => [name, shown(name)])), notRead: unread } }, pages), ...edits)).toEqual([]);
+  });
+
   test("takes the own person from the site and reads a page of that person", async () => {
     const head = { id: "m-0", handle: "me-test" };
     expect([

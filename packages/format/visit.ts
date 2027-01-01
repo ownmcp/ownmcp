@@ -66,6 +66,8 @@ export const askedSections = ({ sections, default: first }: SectionsTask, input:
   return Array.isArray(asked) ? Object.keys(sections).filter((name) => asked.includes(name)) : first;
 };
 
+export const askedPages = ({ sections }: Pick<SectionsTask, "sections">, asked: ReadonlyArray<string>): ReadonlyArray<string> => [...new Set(asked.flatMap((name) => own(sections, name)?.page ?? []))];
+
 const subjectOf = (head: Head, subject: Json, seen: ReadonlyArray<Seen | undefined>): Json => {
   if ("operation" in head) return subject;
   const { name } = head;

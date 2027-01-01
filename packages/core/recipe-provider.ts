@@ -52,16 +52,13 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
 const reservationsOf = (binding: Bound<unknown>): ReadonlyArray<RoleReservation> =>
   binding.summary === undefined
     ? [{ role: "operation", operation: binding.operation, class: binding.class, route: binding.route, weight: binding.weight, multiplicity: 1, attempts: binding.allowance.invocation, handoffs: binding.allowance.invocation }]
-    : binding.summary.roles.map((role) => ({
-        role: role.role,
-        operation: role.operation,
-        class: role.class,
-        route: role.route,
-        weight: role.weight,
-        multiplicity: role.multiplicity,
-        attempts: role.maxOriginRequests,
-        handoffs: role.maxHandoffs,
-      }));
+    : binding.summary.roles.flatMap((role) => {
+        const shared = { operation: role.operation, route: role.route, weight: role.weight, multiplicity: role.multiplicity };
+        return [
+          { ...shared, role: role.role, class: role.class, attempts: role.maxOriginRequests, handoffs: role.maxHandoffs },
+          ...(role.furtherClasses ?? []).map((name) => ({ ...shared, role: `${role.role}+${name}`, class: name, attempts: 0, handoffs: 0 })),
+        ];
+      });
 
 const nothingReserved: ToolResultError = { _tag: "RateLimited", reason: "requestAllowance" };
 
