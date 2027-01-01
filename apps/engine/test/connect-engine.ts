@@ -244,6 +244,7 @@ export const connectEngineAt = async (root: string, browser: Lease, { chromes = 
   return {
     target,
     logs: daemon.logs,
+    tell: daemon.tell,
     replies,
     send,
     start,
