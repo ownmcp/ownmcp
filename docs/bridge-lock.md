@@ -14,12 +14,16 @@ bun release/bridge-lock.ts write <bridges file> <lock file>
 Bun looks for an imported package in every folder above the library too. A package that lies there by chance would run inside OwnMCP. So `write` reads each JavaScript file of the archives, for each target, and stops with the file and each place at:
 
 - an import that leads outside the tree, or to a file other than `.js`, `.cjs`, `.mjs` and `.json`. Built-in modules are fine.
-- `import()` of a computed name
+- `import()`, `require()` and `process.getBuiltinModule()` of a computed name. A `require` that goes on under another name counts too, such as `const load = require` or `require.call(null, "fs")`, because its names are hidden then.
 - an import of a package that Bun replaces with its own code. The list is in `apps/engine/src/bridge/replaced.ts`.
 - `eval`, `Function`, `Worker`, `_compile` and `node:vm`. A call of `x.constructor(...)` counts as `Function`, also when it copies an object.
+- `node:child_process`, `node:cluster`, `process.execve`, `Bun.spawn`, `Bun.spawnSync` and `Bun.$`, because a new process answers each `require` from every folder above it. `Bun.cron`, `Bun.openInEditor`, `Bun.WebView`, `Bun.ModuleGraph` and `Bun.plugin` run or find code past that rule as well. The module `bun` counts too, and so does each use of `Bun` that hides which member is called, such as `start(Bun)` or `Bun[name]`. `typeof Bun`, a member such as `Bun.version` and a check whether `Bun` is there, such as `if (globalThis.Bun)`, are fine. `BUN_BE_BUN` and `BUN_OPTIONS` also stop the release: with them OwnMCP itself runs any file as a new process.
+- `dlopen`, `bun:ffi`, the `loadExtension` of a SQLite database and `Database.setCustomSQLite`, because they run native code from any path.
 - a syntax error. Octal numbers and escapes of CommonJS are fine.
 
-`write` leaves `require` alone. The process that runs the library answers each `require` from the tree or with `MODULE_NOT_FOUND`.
+`write` leaves a `require` of a written name alone. The process that runs the library answers it from the tree or with `MODULE_NOT_FOUND`.
+
+The check reads the names that the code writes out, also in a pattern such as `const { "eval": run } = globalThis`. A member that is computed itself, such as `globalThis["re" + "quire"]`, passes.
 
 ## Known places
 
