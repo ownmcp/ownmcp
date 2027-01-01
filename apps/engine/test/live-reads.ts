@@ -332,7 +332,7 @@ export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60
       return AccountLease.of({
         ...inner,
         identify: (account, pause) => guarded(account, inner.identify(account, pause)),
-        leaseOf: (account) => ({ acquire: (origin) => Effect.map(guarded(account, inner.leaseOf(account).acquire(origin)), (executor) => over(account, executor)) }),
+        leaseOf: (account) => ({ acquire: (origin, check) => Effect.map(guarded(account, inner.leaseOf(account).acquire(origin, check)), (executor) => over(account, executor)) }),
       });
     }),
   );

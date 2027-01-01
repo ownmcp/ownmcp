@@ -3,7 +3,7 @@ import { type Controls, readControlProperties } from "@ownmcp.dev/contracts/cont
 import { CatalogError, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { markOf } from "@ownmcp.dev/core/account";
 import { type Dispatched, layerDispatch, type Settings, SettingsUnavailable, type WhileOpen } from "@ownmcp.dev/core/dispatcher";
-import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, RecipeWithdrawn, type SessionRequest, type SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, type LeaseCheck, RecipeWithdrawn, type SessionRequest, type SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, idOf, resourceLevel, type Scope as CallerScope, scopeOf } from "@ownmcp.dev/core/grant";
 import type { Journal } from "@ownmcp.dev/core/journal";
 import { MirrorAnswers } from "@ownmcp.dev/core/mirror-answers";
@@ -154,9 +154,9 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
       const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(Effect.flatMap(called, ({ provider }) => stores.snapshot(account, provider.limits)), (error) => new SettingsUnavailable(error._tag === "SqlError" || error._tag === "StorageFull" ? {} : { told: error })), use));
       const whileOpen = turns.whileOpen(account, open(enrolled));
       const inConnection: WhileOpen = (work) => Effect.flatMap(CallConnection, ({ during }) => during(new AccountPaused({ account }))(whileOpen(work)));
-      const leased = (origin: string) => Effect.flatMap(called, ({ provider }) => provider.leaseOf(leases, account).acquire(origin));
+      const leased = (origin: string, check: LeaseCheck) => Effect.flatMap(called, ({ provider }) => provider.leaseOf(leases, account).acquire(origin, check));
       return session(source.device, journal, settings, { account, scope, ...rights, whileOpen: inConnection, unmarked: Effect.andThen(installedFor(account), unmarked(account)) }).pipe(
-        Effect.provideService(ExecutorLease, { acquire: (origin) => inItsOwnFiber(inConnection(Effect.updateContext(leased(origin), (current: Context.Context<Scope.Scope>) => Context.merge(own, current)))) }),
+        Effect.provideService(ExecutorLease, { acquire: (origin, check) => inItsOwnFiber(inConnection(Effect.updateContext(leased(origin, check), (current: Context.Context<Scope.Scope>) => Context.merge(own, current)))) }),
         Effect.provideService(MirrorAnswers, answers),
         Effect.provideService(MirrorPages, pages),
         Effect.provide(layerDispatch),
