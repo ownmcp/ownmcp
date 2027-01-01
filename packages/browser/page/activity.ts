@@ -86,11 +86,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
     },
     answered: (loaderId) => documents.has(loaderId),
     busy: (loaderId, needed) => [...waiting.values()].some((request) => request.loaderId === loaderId && (needed === undefined || request.type === "Script" || brings(request, needed))),
-    failed: (loaderId, needed) =>
-      [...failures.values()].some((request) => {
-        if (request.loaderId !== loaderId || request.type === "Document") return request.loaderId === loaderId;
-        return needed === undefined ? sameOrigin(request.address, origin) || delivered.has(sourceOf(request)) : request.type !== "Script" && brings(request, needed);
-      }),
+    failed: (loaderId, needed) => [...failures.values()].some((request) => request.loaderId === loaderId && (needed === undefined ? sameOrigin(request.address, origin) || delivered.has(sourceOf(request)) : request.type !== "Script" && brings(request, needed))),
     refusal: (loaderId) => {
       const answer = refusals.get(loaderId);
       return answer === undefined ? undefined : { ...answer, landing: documents.get(loaderId) ?? "" };

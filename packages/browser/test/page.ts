@@ -382,12 +382,13 @@ describe("a page that is read", () => {
   }, 40_000);
 
   test.each([
-    ["has more than 20 screens", tall("section", 40, 900)],
-    ["goes back to its top by itself", `${tall("section", 3, 900)}<script>addEventListener("scroll", () => scrollTo(0, 0))</script>`],
-  ])("says that text may be missing when a page to scroll %s", async (_, parts) => {
+    ["has more than 20 screens", tall("section", 40, 900), 60_000],
+    ["goes back to its top by itself, without another 19 tries", `${tall("section", 3, 900)}<script>addEventListener("scroll", () => scrollTo(0, 0))</script>`, 8_000],
+  ])("says that text may be missing when a page to scroll %s", async (_, parts, most) => {
+    const started = Date.now();
     const seen = await read({ "/": `<main>${parts}</main><script>${inView("section")}</script>`, ...lateCard }, { ...whole, scroll: "main" });
-    expect([seen.label, pageOf(seen)?.unsettled]).toEqual(["read", true]);
-  }, 40_000);
+    expect([seen.label, pageOf(seen)?.unsettled, Date.now() - started < most]).toEqual(["read", true, true]);
+  }, 60_000);
 
   test("is read at its top, where a header is that hides on scroll", async () => {
     const hiding = `<main><h1 style="position:sticky;top:0">Ada</h1>${tall("section", 3, 900)}</main><script>addEventListener("scroll", () => { document.querySelector("h1").style.display = scrollY > 100 ? "none" : "block"; });</script>`;
