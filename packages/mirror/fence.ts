@@ -1,4 +1,6 @@
-import { Brand, Effect, Option, Schema } from "effect";
+import { CancelledBy, CutoffSource } from "@ownmcp.dev/contracts/connect";
+import { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { Brand, Clock, Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Migrations } from "./store.ts";
 
@@ -36,6 +38,10 @@ export const fenceMigrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`CREATE TABLE file (id TEXT PRIMARY KEY, account TEXT NOT NULL, generation TEXT NOT NULL, source TEXT NOT NULL, version TEXT, class TEXT NOT NULL CHECK (class IN ('retained', 'cache')), type TEXT NOT NULL, size INTEGER NOT NULL, committed INTEGER NOT NULL CHECK (committed BETWEEN 0 AND size), sha256 TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('incomplete', 'publishing', 'ready')), path TEXT NOT NULL, inode TEXT, modified TEXT, progressed INTEGER NOT NULL, CHECK ((state = 'incomplete') = (inode IS NULL)), CHECK ((inode IS NULL) = (modified IS NULL)))`;
     yield* sql`CREATE UNIQUE INDEX file_unfinished ON file (account, source) WHERE state <> 'ready'`;
+  }),
+  "0013_sign_in_starts": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE sign_in_start (attempt TEXT PRIMARY KEY, caller TEXT NOT NULL, arguments TEXT NOT NULL, integration TEXT NOT NULL, account TEXT, number INTEGER, issued INTEGER NOT NULL, ended INTEGER, result TEXT, CHECK (number IS NULL OR account IS NOT NULL), CHECK ((ended IS NULL) = (result IS NULL)))`;
   }),
 } satisfies Migrations;
 
@@ -138,6 +144,31 @@ const FileRow = Schema.Struct({
 export type FileRow = typeof FileRow.Type;
 const decodeFile = Schema.decodeUnknownSync(FileRow);
 const encodeFile = Schema.encodeSync(FileRow);
+
+const StartResult = Schema.TaggedUnion({
+  Connected: { account: Schema.String },
+  Cancelled: { by: CancelledBy },
+  Expired: { source: CutoffSource },
+  Refused: { reason: Schema.optional(Schema.Literal("noKey")) },
+  Failed: { error: CatalogError },
+});
+export type StartResult = typeof StartResult.Type;
+
+const StartRow = Schema.Struct({
+  attempt: Schema.String,
+  caller: Schema.String,
+  arguments: Schema.String,
+  integration: Schema.String,
+  account: Schema.NullOr(Schema.String),
+  number: Schema.NullOr(Schema.Number),
+  issued: Schema.Number,
+  ended: Schema.NullOr(Schema.Number),
+  result: Schema.NullOr(Schema.fromJsonString(Schema.toCodecJson(StartResult))),
+});
+export type StartRow = typeof StartRow.Type;
+export type AcceptedStart = Omit<StartRow, "ended" | "result">;
+const decodeStart = Schema.decodeUnknownSync(StartRow);
+const encodeStart = Schema.encodeSync(StartRow);
 
 export type Unnamed = Removal & Brand.Brand<"Unnamed">;
 
@@ -302,11 +333,29 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const ownFiles = ({ folder, generation }: CandidateRow): Removal => ({ folder, account: null, store: folder, generation });
 
+  const start = (attempt: string) => Effect.map(sql<object>`SELECT * FROM sign_in_start WHERE attempt = ${attempt}`, ([row]) => (row === undefined ? undefined : decodeStart(row)));
+
+  const startsOpen = Effect.map(sql<object>`SELECT * FROM sign_in_start WHERE ended IS NULL ORDER BY attempt`, (rows) => rows.map((row) => decodeStart(row)));
+
+  const startAccepted = (row: AcceptedStart) => Effect.asVoid(sql`INSERT INTO sign_in_start ${sql.insert(encodeStart({ ...row, ended: null, result: null }))}`);
+
+  const startEnded = (row: AcceptedStart, result: StartResult, ended: number) =>
+    Effect.asVoid(sql`INSERT INTO sign_in_start ${sql.insert(encodeStart({ ...row, ended, result }))} ON CONFLICT (attempt) DO UPDATE SET ended = excluded.ended, result = excluded.result WHERE sign_in_start.ended IS NULL`);
+
+  const startsLeft = (before: number) => Effect.asVoid(sql`DELETE FROM sign_in_start WHERE ended < ${before} AND issued < ${before}`);
+
+  const startConnected = (attempt: string, account: string) =>
+    Effect.gen(function* () {
+      const row = yield* start(attempt);
+      if (row !== undefined) yield* startEnded(row, { _tag: "Connected", account }, yield* Clock.currentTimeMillis);
+    });
+
   const finished = (attempt: string) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const row = yield* candidate(attempt);
         if (row === undefined) return undefined;
+        if (row.account !== null) yield* startConnected(attempt, row.account);
         if (row.former !== null) return yield* handedOver(row, { ...ownFiles(row), folder: row.former, account: row.account });
         yield* sql`DELETE FROM candidate WHERE attempt = ${attempt}`;
         return undefined;
@@ -392,7 +441,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, files, fileAdded, fileSaved, fileGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, requestsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
+  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, files, fileAdded, fileSaved, fileGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, start, startsOpen, startAccepted, startEnded, startsLeft, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, requestsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;
