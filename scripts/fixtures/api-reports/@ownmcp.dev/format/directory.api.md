@@ -101,8 +101,8 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
             }[];
             readonly binding?: {
                 readonly account?: string;
-                readonly subject?: string;
                 readonly device?: string;
+                readonly subject?: string;
                 readonly generation?: number;
             };
             readonly then?: readonly {
@@ -113,12 +113,12 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved";
                     readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
                 };
-                readonly follow?: true;
                 readonly input?: Json_2;
+                readonly follow?: true;
                 readonly binding?: {
                     readonly account?: string;
-                    readonly subject?: string;
                     readonly device?: string;
+                    readonly subject?: string;
                     readonly generation?: number;
                 };
                 readonly tool?: string;

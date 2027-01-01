@@ -202,7 +202,7 @@ export const SignInNoDeps = Html.component({
     Subscription.make("known", Stream.map(knowns, (known) => Message.Changed({ known }))),
     Subscription.make("reading", Stream.drain(reading)),
     ...(known.checking === null ? [] : [Subscription.make("checking", Stream.drain(Stream.fromEffect(check)))]),
-    ...(known.screen !== null && isLoading(known.registry) ? [Subscription.make("loading", Stream.drain(Stream.fromEffect(untilLoaded)))] : []),
+    ...(isLoading(known.registry) ? [Subscription.make("loading", Stream.drain(Stream.fromEffect(untilLoaded)))] : []),
     ...(known.behind ? [Subscription.make("behind", Stream.drain(Stream.fromEffect(catchUp)))] : []),
     ...known.signIns.flatMap((held) => (held.attempt === null || phaseOf(held) === undefined ? [] : [Subscription.make("follow", held.attempt, (attempt) => Stream.drain(Stream.fromEffect(follow(attempt))))])),
     ...[...new Set(known.signIns.flatMap((held) => pausesUntil(held) ?? []))].map((until) => Subscription.make("pausing", until, (until) => Stream.drain(Stream.fromEffect(rest(until))))),

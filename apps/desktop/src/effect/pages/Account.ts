@@ -9,7 +9,7 @@ import { firstTurn, Turn } from "$lib/turn.ts";
 import { changeAccount, Site } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
 import { inUse, LackBadge, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
-import { known as knowns, note, now, readAccounts, readAgain, untilLoaded } from "../accounts.ts";
+import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
 import { untilArmed } from "../assistant-dialog.ts";
 import { failureText, places } from "../catalog.ts";
 import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
@@ -372,7 +372,6 @@ export const AccountNoDeps = Html.component({
       Stream.map(knowns, (known) => messageOf(known, selector)),
     ),
     Subscription.make("again", Stream.drain(Stream.fromEffect(readAgain))),
-    ...(lackIn(model)?._tag === "Loading" ? [Subscription.make("loading", Stream.drain(Stream.fromEffect(untilLoaded)))] : []),
     ...(model.armed ? [] : [Subscription.make("arm", Stream.fromEffect(Effect.as(Effect.sleep(untilArmed), AccountMessage.Armed())))]),
     ...(model.pending === "disconnect" && !model.late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],

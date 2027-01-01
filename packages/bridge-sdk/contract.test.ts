@@ -13,6 +13,13 @@ const thread = { platform: "fixture", account: "account-1", id: "thread-1" };
 
 const place = { device: "other_device", destination: "Linked devices", action: "Scan the code", outcome: "This window closes by itself" };
 
+const settings = {
+  android: [{ text: "Tap" }, { name: "More options" }],
+  iphone: [{ text: "Tap" }, { name: "Settings" }],
+};
+
+const showing = (steps: unknown) => step({ _tag: "Display", place: { ...place, steps }, code: { qr: "2@abc" } });
+
 const message = { id: "message-1", thread, timestamp: at, contentState: "withheld" };
 
 const later = "2026-12-01T10:00:00.001Z";
@@ -43,6 +50,7 @@ describe("what crosses between the engine and a bridge comes back unchanged from
     ["a consent page", LoginAttempt, step({ _tag: "OAuth", place, address: "https://site.example/authorize" })],
     ["a code to scan, with the end that the provider gives and the one of the engine", LoginAttempt, { ...step({ _tag: "Display", place, code: { qr: "2@abc", text: "ABCD-1234" }, open: "tg://login?token=abc", expiresAt: at }), cutoff: at }],
     ["a PIN to type on the phone", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" } })],
+    ["a code to scan, with the steps on the phone", LoginAttempt, showing([settings, { any: [{ text: "Tap" }, { name: "Link a device" }] }])],
     ["the end of a sign-in", LoginAttempt, step({ _tag: "Complete", identity: { authority: "fixture", subject: "person-1", displayName: "Zoë" } })],
     ["a page with its coverage", HistoryAnswer, { _tag: "Page", rows: [message], reached: "p-1", more: "unknown", coverage: { from: "p-1", to: "p-9", covered: ["text"] } }],
     ["a page whose coverage names a time", HistoryAnswer, covering({ since: at, until: later })],
@@ -111,6 +119,12 @@ describe("the contract refuses", () => {
     ["a rejection after an answer that nobody can read", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "InvalidResponse" } }],
     ["a rejection without a known reason", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "Unknown" } }],
     ["a display with nothing to show", LoginAttempt, step({ _tag: "Display", place, code: { text: "" } })],
+    ["a step on the phone for Android alone", LoginAttempt, showing([{ android: settings.android }])],
+    ["a step on the phone for the iPhone alone", LoginAttempt, showing([{ iphone: settings.iphone }])],
+    ["a list without a step on the phone", LoginAttempt, showing([])],
+    ["a step on the phone without a word", LoginAttempt, showing([{ any: [] }])],
+    ["a step on the phone with an empty text", LoginAttempt, showing([{ any: [{ text: "" }] }])],
+    ["a step on the phone with an empty name", LoginAttempt, showing([{ any: [{ name: "" }] }])],
     ["a page that is no web address", LoginAttempt, step({ _tag: "Browser", place, address: "file:///etc/passwd", scheme: "moodlemobile" })],
     ["a page with a name and a password in its address", LoginAttempt, step({ _tag: "OAuth", place, address: "https://person:secret@site.example/authorize" })],
     ["a link that runs a script", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" }, open: "javascript:alert(1)" })],

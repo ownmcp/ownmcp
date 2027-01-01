@@ -27,8 +27,10 @@ export const AccountList: Schema.Struct<{
     }>>;
     readonly attempts: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
         readonly integration: Schema.String;
+        readonly site: Schema.optionalKey<Schema.String>;
         readonly account: Schema.optionalKey<Schema.String>;
-        readonly state: Schema.Literals<readonly ["opening", "waiting", "checking"]>;
+        readonly state: Schema.Literals<readonly ["opening", "waiting", "step", "checking"]>;
+        readonly showedCode: Schema.optionalKey<Schema.String>;
         readonly attempt: Schema.String;
     }>>>;
 }>;

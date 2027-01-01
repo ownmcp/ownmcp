@@ -22,6 +22,9 @@ const attempt = "019b6f3e-7c00-7000-8000-000000000001";
 const opening: AccountConnectState = { state: "opening", attempt };
 const waiting: AccountConnectState = { state: "waiting", attempt, finish: "automatic" };
 
+const place = { device: "other_device", destination: "Linked devices", action: "Scan the code", outcome: "This window closes by itself" } as const;
+const cutoff = { at: DateTime.makeUnsafe("2026-12-05T10:00:00.000Z"), seconds: 60, source: "provider" } as const;
+
 type Reply = AccountConnectState | { readonly fails: CatalogError };
 
 const start = ["account", "connect", "--integration", "linkedin"];
@@ -50,6 +53,11 @@ describe("ownmcp account connect", () => {
     [{ ...waiting, finish: "close_window", cooldown: { until: DateTime.makeUnsafe("2026-12-05T10:00:00.000Z"), untilOrigin: "provider" } }, 6],
     [opening, 7],
     [{ state: "checking", attempt }, 7],
+    [{ state: "expired", attempt, source: "provider" }, 3],
+    [{ state: "refused", attempt }, 4],
+    [{ state: "step", attempt, step: { kind: "browser", id: "s-1", place, host: "learn.norvale.example", app: "site" }, cutoff }, 6],
+    [{ state: "step", attempt, step: { kind: "display", id: "s-1", place }, cutoff }, 7],
+    [{ state: "step", attempt, step: { kind: "unlock", id: "s-1", place, fields: [{ name: "pin", label: "PIN", secret: true }] }, cutoff }, 7],
   ] satisfies ReadonlyArray<readonly [AccountConnectState, number]>)("prints the state %j once and exits with %i", async (reply, code) => {
     const seen = await ran([...follow, "--json"], reply);
     expect({ ...seen, out: seen.out.map((line) => (JSON.parse(String(line)) as AccountConnectState).state) }).toEqual({ code, silent: true, asked: [{ form: "follow", attempt }], out: [reply.state], err: [] });

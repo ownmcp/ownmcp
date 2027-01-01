@@ -2930,6 +2930,9 @@
                   "integration": {
                     "type": "string"
                   },
+                  "site": {
+                    "type": "string"
+                  },
                   "account": {
                     "type": "string"
                   },
@@ -2938,8 +2941,12 @@
                     "enum": [
                       "opening",
                       "waiting",
+                      "step",
                       "checking"
                     ]
+                  },
+                  "showedCode": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -2962,6 +2969,9 @@
                 "integration": {
                   "type": "string"
                 },
+                "site": {
+                  "type": "string"
+                },
                 "account": {
                   "type": "string"
                 },
@@ -2970,8 +2980,12 @@
                   "enum": [
                     "opening",
                     "waiting",
+                    "step",
                     "checking"
                   ]
+                },
+                "showedCode": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -3139,6 +3153,9 @@
               "state": {
                 "not": {}
               },
+              "step": {
+                "not": {}
+              },
               "integration": {
                 "type": "string",
                 "maxLength": 64
@@ -3169,6 +3186,9 @@
                 "not": {}
               },
               "state": {
+                "not": {}
+              },
+              "step": {
                 "not": {}
               },
               "account": {
@@ -3215,8 +3235,12 @@
                 "enum": [
                   "opening",
                   "waiting",
+                  "step",
                   "checking"
                 ]
+              },
+              "step": {
+                "$ref": "#/$defs/StepId"
               }
             },
             "required": [
@@ -3251,6 +3275,9 @@
               },
               "state": {
                 "not": {}
+              },
+              "step": {
+                "not": {}
               }
             },
             "required": [
@@ -3258,8 +3285,52 @@
               "attempt"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "form": {
+                "type": "string",
+                "enum": [
+                  "present"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              },
+              "integration": {
+                "not": {}
+              },
+              "account": {
+                "not": {}
+              },
+              "label": {
+                "not": {}
+              },
+              "state": {
+                "not": {}
+              },
+              "step": {
+                "$ref": "#/$defs/StepId"
+              }
+            },
+            "required": [
+              "form",
+              "attempt",
+              "step"
+            ],
+            "additionalProperties": false
           }
-        ]
+        ],
+        "$defs": {
+          "StepId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
       },
       "output": {
         "anyOf": [
@@ -3348,6 +3419,35 @@
               "state": {
                 "type": "string",
                 "enum": [
+                  "step"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              },
+              "step": {
+                "$ref": "#/$defs/SignInStep"
+              },
+              "cutoff": {
+                "$ref": "#/$defs/StepCutoff"
+              }
+            },
+            "required": [
+              "state",
+              "attempt",
+              "step",
+              "cutoff"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
                   "checking"
                 ]
               },
@@ -3355,6 +3455,9 @@
                 "type": "string",
                 "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
                 "format": "uuid"
+              },
+              "step": {
+                "$ref": "#/$defs/SignInStep"
               }
             },
             "required": [
@@ -3406,7 +3509,8 @@
                 "enum": [
                   "caller",
                   "window",
-                  "engine"
+                  "engine",
+                  "site"
                 ]
               }
             },
@@ -3416,8 +3520,391 @@
               "by"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "expired"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "provider",
+                  "engine"
+                ]
+              }
+            },
+            "required": [
+              "state",
+              "attempt",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "refused"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "noKey"
+                ]
+              }
+            },
+            "required": [
+              "state",
+              "attempt"
+            ],
+            "additionalProperties": false
           }
-        ]
+        ],
+        "$defs": {
+          "StepId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "PlaceWord": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "PlaceStep": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "any": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "$ref": "#/$defs/PlaceWord"
+                      }
+                    ],
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/PlaceWord"
+                    }
+                  }
+                },
+                "required": [
+                  "any"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "android": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "$ref": "#/$defs/PlaceWord"
+                      }
+                    ],
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/PlaceWord"
+                    }
+                  },
+                  "iphone": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "$ref": "#/$defs/PlaceWord"
+                      }
+                    ],
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/PlaceWord"
+                    }
+                  }
+                },
+                "required": [
+                  "android",
+                  "iphone"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "StepPlace": {
+            "type": "object",
+            "properties": {
+              "device": {
+                "type": "string",
+                "enum": [
+                  "this_device",
+                  "other_device"
+                ]
+              },
+              "destination": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "steps": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "$ref": "#/$defs/PlaceStep"
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/PlaceStep"
+                }
+              }
+            },
+            "required": [
+              "device",
+              "destination",
+              "action",
+              "outcome"
+            ],
+            "additionalProperties": false
+          },
+          "StepField": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string"
+              },
+              "secret": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "label",
+              "secret"
+            ],
+            "additionalProperties": false
+          },
+          "SignInStep": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "input"
+                    ]
+                  },
+                  "id": {
+                    "$ref": "#/$defs/StepId"
+                  },
+                  "place": {
+                    "$ref": "#/$defs/StepPlace"
+                  },
+                  "fields": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "$ref": "#/$defs/StepField"
+                      }
+                    ],
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/StepField"
+                    }
+                  },
+                  "refused": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "place",
+                  "fields"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "unlock"
+                    ]
+                  },
+                  "id": {
+                    "$ref": "#/$defs/StepId"
+                  },
+                  "place": {
+                    "$ref": "#/$defs/StepPlace"
+                  },
+                  "fields": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "$ref": "#/$defs/StepField"
+                      }
+                    ],
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/StepField"
+                    }
+                  },
+                  "refused": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "place",
+                  "fields"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "display"
+                    ]
+                  },
+                  "id": {
+                    "$ref": "#/$defs/StepId"
+                  },
+                  "place": {
+                    "$ref": "#/$defs/StepPlace"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "place"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "browser"
+                    ]
+                  },
+                  "id": {
+                    "$ref": "#/$defs/StepId"
+                  },
+                  "place": {
+                    "$ref": "#/$defs/StepPlace"
+                  },
+                  "host": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "app": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "place",
+                  "host",
+                  "app"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "StepCutoff": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "seconds": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "provider",
+                  "engine"
+                ]
+              }
+            },
+            "required": [
+              "at",
+              "seconds",
+              "source"
+            ],
+            "additionalProperties": false
+          }
+        }
       }
     },
     "account delete-data": {
@@ -11155,9 +11642,12 @@
                               "enum": [
                                 "opening",
                                 "waiting",
+                                "step",
                                 "checking",
                                 "connected",
-                                "cancelled"
+                                "cancelled",
+                                "expired",
+                                "refused"
                               ]
                             }
                           },
