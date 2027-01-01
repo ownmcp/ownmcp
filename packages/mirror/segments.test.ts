@@ -72,21 +72,49 @@ const levelsIn = (structure: Uint8Array) => {
   return { segments, counter, levels: read, isWhole: at === structure.length };
 };
 
+const smallIndex = (sql: SqlClient.SqlClient) =>
+  Effect.gen(function* () {
+    let count = 0;
+    const set = (name: string, value: number) => sql`INSERT INTO search (search, rank) VALUES (${name}, ${value})`;
+    const structure = Effect.map(sql<{ readonly block: Uint8Array }>`SELECT block FROM search_data WHERE id = ${structureRow}`, ([row]) => row?.block ?? new Uint8Array());
+    const written = (times: number) => Effect.forEach(names("x", times), () => sql.withTransaction(write(`harbour ${varied(`${++count}`)}`)), { discard: true });
+    yield* set("pgsz", 64);
+    yield* set("automerge", 0);
+    for (let turn = 0; turn < 3; turn += 1) yield* Effect.andThen(written(4), set("merge", 1_000));
+    yield* written(4);
+    return { set, structure, written, count: () => count };
+  });
+
+const newerFormat = "ff000001";
+
 describe("the structure of an index", () => {
+  test("has the one format that OwnMCP can rewrite", async () => {
+    await scratch(async (directory) => {
+      const { structure, segments } = await withStore(
+        optionsOf(path.join(directory, "a.db"), { generation: "fresh" }),
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { structure } = yield* smallIndex(sql);
+          const [row] = yield* sql<{ readonly segments: number }>`SELECT count(DISTINCT segid) AS segments FROM search_idx`;
+          return { structure: yield* structure, segments: row?.segments ?? 0 };
+        }),
+      );
+      const { isWhole, levels } = levelsIn(structure);
+      const head = Buffer.from(structure.subarray(4, 8)).toString("hex");
+      const listed = levels.flatMap((level) => level.segments).length;
+      expect(head).not.toBe(newerFormat);
+      expect({ isWhole, listed, counted: segmentsIn(structure) }).toEqual({ isWhole: true, listed: segments, counted: segments });
+      expect(segments).toBeGreaterThan(4);
+    });
+  });
+
   test("loses the unfinished merge of each level and nothing else, and the index stays sound", async () => {
     await scratch(async (directory) => {
       const outcome = await withStore(
         optionsOf(path.join(directory, "a.db"), { generation: "fresh" }),
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          const set = (name: string, value: number) => sql`INSERT INTO search (search, rank) VALUES (${name}, ${value})`;
-          const structure = Effect.map(sql<{ readonly block: Uint8Array }>`SELECT block FROM search_data WHERE id = ${structureRow}`, ([row]) => row?.block ?? new Uint8Array());
-          let count = 0;
-          const written = (times: number) => Effect.forEach(names("x", times), () => sql.withTransaction(write(`harbour ${varied(`${++count}`)}`)), { discard: true });
-          yield* set("pgsz", 64);
-          yield* set("automerge", 0);
-          for (let turn = 0; turn < 3; turn += 1) yield* Effect.andThen(written(4), set("merge", 1_000));
-          yield* written(4);
+          const { set, structure, written, count } = yield* smallIndex(sql);
           for (let step = 0; step < 1_000 && (levelsIn(yield* structure).levels[1]?.merging ?? 0) === 0; step += 1) yield* set("merge", 1);
           yield* written(6);
           yield* set("merge", 1);
@@ -99,7 +127,7 @@ describe("the structure of an index", () => {
           yield* written(4);
           yield* set("merge", -1_000);
           yield* set("integrity-check", 1);
-          return { before, after, found, count, foundLast: yield* hits("harbour") };
+          return { before, after, found, count: count(), foundLast: yield* hits("harbour") };
         }),
       );
       const before = levelsIn(outcome.before);
