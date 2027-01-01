@@ -5279,95 +5279,6 @@
             "minLength": 1,
             "maxLength": 64
           },
-          "PlaceWord": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "text": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "text"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "name"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
-          "PlaceStep": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "any": {
-                    "type": "array",
-                    "prefixItems": [
-                      {
-                        "$ref": "#/$defs/PlaceWord"
-                      }
-                    ],
-                    "minItems": 1,
-                    "items": {
-                      "$ref": "#/$defs/PlaceWord"
-                    }
-                  }
-                },
-                "required": [
-                  "any"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "android": {
-                    "type": "array",
-                    "prefixItems": [
-                      {
-                        "$ref": "#/$defs/PlaceWord"
-                      }
-                    ],
-                    "minItems": 1,
-                    "items": {
-                      "$ref": "#/$defs/PlaceWord"
-                    }
-                  },
-                  "iphone": {
-                    "type": "array",
-                    "prefixItems": [
-                      {
-                        "$ref": "#/$defs/PlaceWord"
-                      }
-                    ],
-                    "minItems": 1,
-                    "items": {
-                      "$ref": "#/$defs/PlaceWord"
-                    }
-                  }
-                },
-                "required": [
-                  "android",
-                  "iphone"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
           "StepPlace": {
             "type": "object",
             "properties": {
@@ -5386,18 +5297,6 @@
               },
               "outcome": {
                 "type": "string"
-              },
-              "steps": {
-                "type": "array",
-                "prefixItems": [
-                  {
-                    "$ref": "#/$defs/PlaceStep"
-                  }
-                ],
-                "minItems": 1,
-                "items": {
-                  "$ref": "#/$defs/PlaceStep"
-                }
               }
             },
             "required": [
