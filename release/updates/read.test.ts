@@ -15,13 +15,16 @@ afterEach(async () => {
 
 const digest = "a".repeat(64);
 
-test("the website leads packages to the GitHub release and every other file to GitHub Pages", () => {
+test.each([
+  ["as written", redirects],
+  ["in the opposite order", redirects.toReversed()],
+])("the website leads packages to the GitHub release and every other file to GitHub Pages, with the rules %s", (_, rules) => {
   const pages = "https://ownmcp.github.io/ownmcp";
   expect(
-    ["stable.json", "metadata/timestamp.json", `targets/${digest}.updater/minisign.pub`, `targets/${digest}.releases/stable/windows/x86_64/nsis/0.1.1/OwnMCP_0.1.1_x64-setup.exe`].map((name) => redirectOf(`/updates/${name}`)),
+    ["stable.json", "metadata/timestamp.json", `targets/${digest}.updater/minisign.pub`, `targets/${digest}.releases/stable/windows/x86_64/nsis/0.1.1/OwnMCP_0.1.1_x64-setup.exe`].map((name) => redirectOf(`/updates/${name}`, rules)),
   ).toEqual([`${pages}/stable.json`, `${pages}/metadata/timestamp.json`, `${pages}/targets/${digest}.updater/minisign.pub`, "https://github.com/ownmcp/ownmcp/releases/download/v0.1.1/OwnMCP_0.1.1_x64-setup.exe"]);
-  expect(redirectOf("/index.html")).toBeUndefined();
-  expect(redirects.map(({ from }) => from.startsWith("/updates/"))).toEqual([true, true]);
+  expect(["/index.html", "/updates/", "/updates/other", `/updates/targets/${digest}`, `/updates/targets/${digest}.releases/stable/windows`].map((name) => redirectOf(name, rules))).toEqual(Array(5).fill(undefined));
+  expect(rules.filter(({ from }) => !from.startsWith("/updates/"))).toEqual([]);
 });
 
 const release = async () => {

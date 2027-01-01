@@ -2,7 +2,7 @@ import type { ClosedProfile } from "@ownmcp.dev/contracts/profile";
 import type { Locator, Page } from "@playwright/test";
 import { enter, heldReplies, release, reread } from "./accounts.ts";
 import { added, allowed, assistant, change, type Client, closeSlowly, elsewhere, foundHere, inSettings, openAssistants, openDialog, requests } from "./assistants.ts";
-import { expect, pauseClock, running, settle, test } from "./fixture.ts";
+import { centreOf, expect, pauseClock, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -29,12 +29,6 @@ const runUntil = (page: Page, shown: Locator) =>
       { intervals: [20] },
     )
     .toBe(true);
-
-const centreOf = async (place: Locator) => {
-  const box = await place.boundingBox();
-  if (box === null) throw new Error("The button is not on the screen.");
-  return [box.x + box.width / 2, box.y + box.height / 2] as const;
-};
 
 const connected = (...ids: ReadonlyArray<Client>) => ({ profiles: ids.map((id) => assistant(id)), setup: ids.map((id) => inSettings(id)) });
 
@@ -253,6 +247,42 @@ test.describe("a connect", () => {
     await expect(dialog).toHaveCount(0);
     await opener.click();
     await expect(dialog).toHaveAccessibleName("Connect an assistant");
+  });
+
+  for (const [name, options, after] of [
+    ["the accounts", {}, { role: "img", name: "LinkedIn" }],
+    ["that there is no account", { accounts: [] }, { role: "link", name: "Add account" }],
+  ] as const) {
+    test(`closes with a press on Done that is held until the box knows ${name}`, async ({ page }) => {
+      const { dialog, connect, press } = await openDialog(page, { connects: added, profiles: [assistant("claude-code")], ...options });
+      await settle(page);
+      await page.evaluate(() => void Object.assign(window.ownmcpShell, { holding: ["account list"] }));
+      await connect("Claude Code").click();
+      await expect(dialog).toHaveAccessibleName("Added to Claude Code");
+      await expect(dialog).toContainText("Checking the accountsChange");
+      await expect.poll(() => heldReplies(page)).toBeGreaterThan(0);
+      await press("Done").hover();
+      await page.mouse.down();
+      await release(page);
+      await expect(dialog.getByRole(after.role, { name: after.name })).toBeVisible();
+      await page.mouse.up();
+      await expect(dialog).toHaveCount(0);
+    });
+  }
+
+  test("offers Done and the way to the accounts while they cannot be read, and shows them later", async ({ page }) => {
+    await page.clock.install();
+    const { dialog, connect, press } = await openDialog(page, { connects: added, profiles: [assistant("claude-code")] });
+    await page.evaluate(() => void Object.assign(window.ownmcpShell, { accountsFailing: { _tag: "OutcomeUnknown" } }));
+    await connect("Claude Code").click();
+    await expect(dialog).toContainText("OwnMCP cannot check the accounts right now.");
+    await expect(dialog.getByRole("link", { name: "Choose accounts" })).toHaveAttribute("href", "/assistant/claude-code");
+    await expect(press("Done")).toBeEnabled();
+    await page.evaluate(() => void Object.assign(window.ownmcpShell, { accountsFailing: null }));
+    await page.clock.fastForward(6_000);
+    await expect(dialog.getByRole("img", { name: "LinkedIn" })).toBeVisible();
+    await press("Done").click();
+    await expect(dialog).toHaveCount(0);
   });
 
   test("shows its answer until the dialog is gone from the screen", async ({ page }) => {
@@ -565,6 +595,46 @@ test.describe("an assistant that lost OwnMCP", () => {
       await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
     });
   }
+
+  test.describe("and that the page finds connected after the dialog closed", () => {
+    const left = async (page: Page) => {
+      const { dialog, press } = await openAssistants(page, { profiles: [assistant("claude-code", { disconnected: true })], setup: [inSettings("claude-code")], connects: added, path: "/assistant/claude-code" });
+      const again = page.getByRole("button", { name: "Connect again" });
+      const heading = page.getByRole("heading", { level: 1 });
+      await again.click();
+      await expect(dialog).toHaveAccessibleName("Added to Claude Code");
+      await press("Done").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(again).toBeFocused();
+      await settle(page);
+      return { again, heading, found: async () => {
+        await change(page, connected("claude-code"));
+        await expect(again).toHaveCount(0);
+        await settle(page);
+      } };
+    };
+
+    test("gives the focus of its button to the heading", async ({ page }) => {
+      const { heading, found } = await left(page);
+      await found();
+      await expect(heading).toBeFocused();
+    });
+
+    test("gives the heading no focus when nothing had it", async ({ page }) => {
+      const { again, found } = await left(page);
+      await again.blur();
+      await found();
+      await expect(page.locator("body")).toBeFocused();
+    });
+
+    test("leaves the focus where the person put it", async ({ page }) => {
+      const { found } = await left(page);
+      const settings = page.getByRole("link", { name: "Settings" });
+      await settings.focus();
+      await found();
+      await expect(settings).toBeFocused();
+    });
+  });
 
   test("has the badge Needs setup in the list in place of its sites", async ({ page }) => {
     const { listed } = await openAssistants(page, { profiles: [assistant("claude-code"), assistant("codex-cli")], setup: [elsewhere("claude-code"), inSettings("codex-cli")] });

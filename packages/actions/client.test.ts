@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp.dev/contracts/errors";
-import { Cause, Effect, Exit, Fiber, Latch, Logger, Queue, Result, Schema, type Scope, Stream } from "effect";
+import { Cause, Effect, Exit, Fiber, Latch, Logger, Option, Queue, Result, Schema, type Scope, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
-import { connect, connectCaller, type Methods } from "./client.ts";
+import { type Client, connect, connectCaller, type Methods } from "./client.ts";
 import { type ActionNameForm, type ActionOptions, action, actions, collisionsOf, group } from "./registry.ts";
 
 type Holds<T extends true> = T;
@@ -159,6 +159,46 @@ describe("a client with two calls in flight", () => {
       }),
     );
     expect(seen).toEqual({ later: { _tag: "OutcomeUnknown" }, sent: 1 });
+  });
+});
+
+describe("a call right after the client connected", () => {
+  const connected = (ends: "before the call" | "after its first line") =>
+    Effect.suspend(() => {
+      let end = () => {};
+      const readable = new ReadableStream<Uint8Array>({ start: (controller) => void (end = () => controller.close()) });
+      const writable = new WritableStream<Uint8Array>({ write: () => (ends === "after its first line" ? end() : undefined) });
+      if (ends === "before the call") end();
+      return Effect.flatMap(Socket.fromTransformStream(Effect.succeed({ readable, writable })), (socket) => connect(socket));
+    });
+  const calls: ReadonlyArray<readonly [action: string, ended: CatalogError["_tag"], call: (client: Client) => Effect.Effect<unknown, CatalogError>]> = [
+    ["settings show", "EngineStopped", (client) => client["settings show"]({})],
+    ["settings set", "OutcomeUnknown", (client) => client["settings set"]({ autostart: true })],
+  ];
+  const lost = calls.flatMap(([action, ended, call]) => (["before the call", "after its first line"] as const).map((ends) => [action, ended, ends, call] as const));
+
+  test.each(lost)("of %s ends as %s when the connection ends %s, whatever the caller did before", async (_, ended, ends, call) => {
+    const afterSteps = (steps: number) =>
+      Effect.gen(function* () {
+        for (let step = 0; step < steps; step++) yield* Effect.sync(() => step);
+        return yield* Effect.flip(call(yield* connected(ends)));
+      }).pipe(Effect.scoped, Effect.timeoutOption("3 seconds"), Effect.map(Option.match({ onNone: () => `waits after ${steps} steps`, onSome: ({ _tag }) => _tag })));
+    const errors = await run(Effect.forEach(Array.from({ length: 512 }, (_, index) => index * 4), afterSteps, { concurrency: 32 }));
+    expect(errors.filter((error) => error !== ended)).toEqual([]);
+  });
+
+  test("is not sent once its caller has left, and the connection serves the next call", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const engine = yield* standIn;
+        const left = yield* Effect.forkChild(engine.client["settings set"]({ autostart: false }), { startImmediately: true });
+        yield* Fiber.interrupt(left);
+        const next = yield* Effect.forkChild(engine.client["settings show"]({}));
+        yield* engine.answer(yield* engine.arrived, success({ autostart: true }));
+        return { next: yield* Fiber.join(next), sent: engine.sent.map(({ action }) => action) };
+      }),
+    );
+    expect(seen).toEqual({ next: { autostart: true }, sent: ["settings show"] });
   });
 });
 

@@ -38,7 +38,7 @@ export const Leaves = Schema.Struct({ client: ConnectRequest.fields.client, ende
 const leavesOf = ({ profile, client }: Shown) => (client === null || profile.id === defaultProfile ? null : { client, ended: profile.disconnected === true });
 
 const AssistantMessage = UiSchema.TaggedEnum({
-  Read: { shown: Shown, at: Schema.Number },
+  Read: { shown: Shown, holdsNotice: Schema.Boolean, at: Schema.Number },
   ReadRegistration: { read: RegistrationRead, isNew: Schema.Boolean, at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   Toggled: { desktopControl: Schema.Boolean },
@@ -129,6 +129,10 @@ const lost = ({ profile, standing }: Shown) => {
   return standing === "needsSetup" ? `${name} still looks for an earlier OwnMCP on this device` : undefined;
 };
 
+const connectsAgain = (shown: Shown) => lost(shown) !== undefined && shown.client !== null;
+
+const isInNotice = () => document.activeElement?.closest("[data-part=notice]") != null;
+
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
   props: Schema.Struct({ holder: Holder, waiting: Schema.NullOr(Schema.String), every: Schema.Number, connecting: Schema.Boolean, asksToRemove: Schema.Boolean }),
@@ -154,7 +158,10 @@ export const AssistantNoDeps = Html.component({
   update: ($, message) => {
     const { access, shown: held, registration } = $.model;
     return AssistantMessage.match(message, {
-      Read: ({ shown, at }) => $.evolve({ shown, failure: null, unread: null, now: at }).emit(AssistantEvents.Named(namedIn(shown))),
+      Read: ({ shown, holdsNotice, at }) => {
+        const evolved = $.evolve({ shown, failure: null, unread: null, now: at }).emit(AssistantEvents.Named(namedIn(shown)));
+        return holdsNotice && !connectsAgain(shown) ? evolved.run(KeepFocus.make().pipe(Command.asNoop)) : evolved;
+      },
       ReadRegistration: ({ read, isNew, at }) => {
         const next = "unread" in read ? registration : read.registration;
         return $.evolve({ registration: next, isNew: $.model.isNew || isNew, listUnread: "unread" in read ? read.unread : null, unread: null, now: at }).emit(AssistantEvents.Named(namedIn(null, next)));
@@ -202,7 +209,7 @@ export const AssistantNoDeps = Html.component({
         ? [
             Subscription.make(
               `profile ${id} ${every}`,
-              rereading(shownOf(id), place, every).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.Read({ shown: read.answer, at: read.at })))),
+              rereading(shownOf(id), place, every).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.Read({ shown: read.answer, holdsNotice: isInNotice(), at: read.at })))),
             ),
           ]
         : []),
@@ -244,7 +251,7 @@ export const AssistantNoDeps = Html.component({
     const notice =
       shown === null || reason === undefined
         ? null
-        : h.div.key("notice").attr("role", "alert").class("flex items-center gap-3 rounded-[10px] border px-4 py-3").children(
+        : h.div.key("notice").attrs({ role: "alert", "data-part": "notice" }).class("flex items-center gap-3 rounded-[10px] border px-4 py-3").children(
             h.span.class("self-start pt-0.5").children(Icon(h, AlertCircleIcon, { class: "size-4 shrink-0" })),
             h.div.class("flex min-w-0 grow flex-col").children(
               h.p.class("text-sm leading-5 font-medium").children(reason),

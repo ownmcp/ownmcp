@@ -1,9 +1,8 @@
-import type { ClassResult, HeldCause } from "@ownmcp.dev/contracts/account-data";
+import type { ClassResult, FilesChoice, FilesHeld, HeldCause } from "@ownmcp.dev/contracts/account-data";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { AccountList } from "@ownmcp.dev/contracts/grant";
 import type { Bytes } from "@ownmcp.dev/contracts/storage";
-import { Effect, Schema } from "effect";
-import { Mount } from "effect/ui";
+import { Schema } from "effect";
 import type { Html } from "effect/ui/html";
 import { keyStore, windows, YourKeyStore } from "$lib/platform.ts";
 import type { Turn } from "$lib/turn.ts";
@@ -11,7 +10,8 @@ import type { Site } from "./access/contract.ts";
 import { accountCopy } from "./account-copy.ts";
 import { removable, type ShownState } from "./account-state.ts";
 import { failureText } from "./catalog.ts";
-import type { Deletion } from "./deletion-run.ts";
+import { choiceFor, FilesBox, heldReason, IgnoreSecondPress, namesFiles } from "./deletion-files.ts";
+import type { Deletion, FilesRead, FolderNote } from "./deletion-run.ts";
 import { CircleMinusIcon, HistoryIcon } from "./icons.ts";
 import { Logo } from "./logo.ts";
 import { type RemovalStep, signInItem } from "./removal.ts";
@@ -27,8 +27,12 @@ const copy = {
   title: { connected: "Remove this account and delete its data?", removed: "Delete the data of this account?" },
   endsText: "Assistants and apps can no longer use it.",
   deleted: "Deleted",
-  deletedText: (size: string | null, recordings: boolean) => `Saved messages and profiles${recordings ? ", recordings" : ""}, and the sign-in${size === null ? "" : `: ${size} on this device`}. This cannot be undone.`,
-  staysText: (site: string | null) => `Your account on ${site ?? "the site"}. OwnMCP also keeps the limits, the active times, a record of changes, and which assistants could use it.`,
+  deletedText: ({ size, recordings, files }: { readonly size: string | null; readonly recordings: boolean; readonly files: "saved" | "own" | null }) => {
+    const recorded = recordings ? ", recordings" : "";
+    if (files === "saved") return `Saved messages, profiles${recorded} and files, and the sign-in. This cannot be undone.`;
+    return `Saved messages and profiles${recorded}, ${files === "own" ? "the files in this folder, " : ""}and the sign-in${size === null || files === "own" ? "" : `: ${size} on this device`}. This cannot be undone.`;
+  },
+  staysText: (site: string | null, files: boolean) => `${files ? "The files, and your" : "Your"} account on ${site ?? "the site"}. OwnMCP also keeps the limits, the active times, a record of changes, and which assistants could use it.`,
   later: "Later",
   laterText: "If you sign in again, it starts as a new account. Used limits still count until they reset.",
   confirm: { connected: "Remove and delete data", removed: "Delete data" },
@@ -37,9 +41,10 @@ const copy = {
   running: "Deleting the data of this account",
   runningText: "This can take about 25 seconds. It goes on when you leave this page.",
   again: "Try again",
+  files: "Show files",
   data: "Data on this device",
-  parts: { mirror: "Saved messages and profiles", browser: "Sign-in and browser", capture: "Recordings", other: "Other data" },
-  part: { running: "Deleting", gone: "Deleted", there: "Still on this device" },
+  parts: { mirror: "Saved messages and profiles", browser: "Sign-in and browser", capture: "Recordings", file: "Files", other: "Other data" },
+  part: { running: "Deleting", erased: "Deleted", kept: "Kept", held: "Still on this device" },
   retried: "OwnMCP also tries again by itself every 30 seconds.",
   gone: "The data of this account is deleted",
   goneText: "You have nothing left to do. The account leaves the list by itself.",
@@ -110,9 +115,27 @@ export const AccountPageMenu = <Msg>(
 export const DeletionContent = <Msg>(
   h: Html.H<Msg>,
   dialog: DialogParts,
-  { label, site, connected, bytes, recordings, waits, onDelete }: { readonly label: string; readonly site: typeof Site.Type | null; readonly connected: boolean; readonly bytes: Bytes | null; readonly recordings: boolean; readonly waits: boolean; readonly onDelete: NoInfer<Msg> },
+  {
+    label,
+    site,
+    connected,
+    bytes,
+    recordings,
+    files,
+    keeps,
+    note,
+    waits,
+    armed,
+    onKeep,
+    onOpen,
+    onDelete,
+  }: { readonly label: string; readonly site: typeof Site.Type | null; readonly connected: boolean; readonly bytes: Bytes | null; readonly recordings: boolean; readonly files: FilesRead; readonly keeps: boolean; readonly note: FolderNote; readonly waits: boolean; readonly armed: boolean; readonly onKeep: (keeps: boolean) => NoInfer<Msg>; readonly onOpen: NoInfer<Msg>; readonly onDelete: (files: FilesChoice) => NoInfer<Msg> },
 ) => {
   const form = connected ? "connected" : "removed";
+  const choice = choiceFor(files, keeps);
+  const box = FilesBox(h, files, { keeps, note, waits, onKeep, onOpen });
+  const goes = choice === "keep" || files.step !== "read" ? null : files.files.files > 0 ? "saved" : "own";
+  const measured = typeof bytes === "number" && bytes > 0 && box === null ? sizeText(bytes) : null;
   const fact = (name: string, text: string) => [h.dt.class("font-medium").children(name), h.dd.class("text-muted-foreground").children(text)];
   return DialogContent(
     h,
@@ -123,32 +146,35 @@ export const DeletionContent = <Msg>(
     DialogBody(
       h,
       { key: "facts", label: copy.title[form] },
-      h.dl.class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 leading-5").children(
+      ...(box === null ? [] : [h.div.key("box").class("mb-6").children(box)]),
+      h.dl.key("list").class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 leading-5 text-pretty").children(
         ...(connected ? fact(accountCopy.ends, copy.endsText) : []),
-        ...fact(copy.deleted, copy.deletedText(typeof bytes === "number" && bytes > 0 ? sizeText(bytes) : null, recordings)),
-        ...fact(accountCopy.stays, copy.staysText(site?.label ?? null)),
+        ...fact(copy.deleted, copy.deletedText({ size: measured, recordings, files: goes })),
+        ...fact(accountCopy.stays, copy.staysText(site?.label ?? null, keeps && namesFiles(files))),
         ...fact(copy.later, copy.laterText),
       ),
     ),
     DialogFooter(h).children(
-      Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(accountCopy.cancel),
-      Button(h, { variant: "destructive", size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onDelete }).children(copy.confirm[form]),
+      Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).key("cancel").children(accountCopy.cancel),
+      Button(h, { variant: "destructive", size: "sm", props: { disabled: waits || !armed || files.step === "reading", focusableWhenDisabled: true }, onPress: onDelete(choice) }).key(choice).children(copy.confirm[form]),
     ),
   );
 };
 
-type Told = { readonly reasons: ReadonlyArray<{ readonly title: string; readonly help: string }>; readonly again: boolean };
+type Told = { readonly reasons: ReadonlyArray<{ readonly title: string; readonly help: string }>; readonly step: "again" | "files" | null };
 
 const messagesFirst = <Part extends { readonly name: string }>(parts: ReadonlyArray<Part>) => [...parts].sort((left, right) => Number(right.name === "mirror") - Number(left.name === "mirror"));
+
+const besidesFiles = (classes: ReadonlyArray<ClassResult>) => classes.filter(({ name }) => name !== "file");
 
 const heldCauses = (classes: ReadonlyArray<ClassResult>) => [...new Set(messagesFirst(classes).flatMap((part) => (part.result === "held" ? [part.cause] : [])))];
 
 const stoppedText = (error: CatalogError, there: string) =>
   failureText(error, { failed: error._tag === "OutcomeUnknown" ? "" : there, again: "Then try again.", look: "Some of its data may already be deleted. This page shows its real state within a minute." });
 
-const toldIn = ({ state, deletion }: Seen): Told | null => {
-  if (deletion?.step === "removing") return { reasons: [{ title: accountCopy.removing, help: deletion.late ? copy.removingLate : copy.removingSoon }], again: false };
-  if (deletion?.step === "deleting") return { reasons: [{ title: copy.running, help: copy.runningText }], again: false };
+const toldIn = ({ state, deletion }: Seen, files: FilesHeld | null): Told | null => {
+  if (deletion?.step === "removing") return { reasons: [{ title: accountCopy.removing, help: deletion.late ? copy.removingLate : copy.removingSoon }], step: null };
+  if (deletion?.step === "deleting") return { reasons: [{ title: copy.running, help: copy.runningText }], step: null };
   if (state !== "deleting" && state !== "disconnected") return null;
   if (deletion?.step === "stopped")
     return {
@@ -158,48 +184,66 @@ const toldIn = ({ state, deletion }: Seen): Told | null => {
           help: deletion.during === "removing" ? copy.unstarted : stoppedText(deletion.error, state === "deleting" ? "Some of its data is still on this device." : "The account is removed, but its data is still on this device."),
         },
       ],
-      again: true,
+      step: "again",
     };
-  const held = deletion?.step === "answered" ? heldCauses(deletion.classes) : [];
-  if (held.length > 0) return { reasons: held.map((cause) => causes[cause]), again: true };
+  const held = deletion?.step === "answered" ? heldCauses(files === null ? deletion.classes : besidesFiles(deletion.classes)) : [];
+  if (state === "deleting" && files !== null) return { reasons: [heldReason(files), ...held.map((cause) => causes[cause])], step: "files" };
+  if (held.length > 0) return { reasons: held.map((cause) => causes[cause]), step: "again" };
   if (state === "disconnected") return null;
-  return deletion?.step === "answered" ? { reasons: [{ title: copy.gone, help: copy.goneText }], again: false } : { reasons: [{ title: copy.unsure, help: copy.unsureText }], again: true };
+  return deletion?.step === "answered" ? { reasons: [{ title: copy.gone, help: copy.goneText }], step: null } : { reasons: [{ title: copy.unsure, help: copy.unsureText }], step: "again" };
 };
 
-export const offersRetry = (seen: Seen) => toldIn(seen)?.again === true;
+export const tells = (seen: Seen) => toldIn(seen, null) !== null;
 
-const IgnoreSecondPress = Mount.make("ownmcp/IgnoreSecondPress", {}, (part: HTMLElement) =>
-  Effect.callback<never>(() => {
-    const ignore = (event: MouseEvent) => {
-      if (event.detail < 2 || !(event.target instanceof Node && part.contains(event.target))) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
-    window.addEventListener("click", ignore, true);
-    return Effect.sync(() => window.removeEventListener("click", ignore, true));
-  }),
-);
+export const stepIn = (seen: Seen, files: FilesHeld | null) => toldIn(seen, files)?.step ?? null;
 
-export const DeletionRow = <Msg>(h: Html.H<Msg>, seen: Seen, { waits, onAgain }: { readonly waits: boolean; readonly onAgain: NoInfer<Msg> }) => {
-  const told = toldIn(seen);
+export const DeletionRow = <Msg>(
+  h: Html.H<Msg>,
+  dialog: DialogParts,
+  seen: Seen,
+  files: FilesHeld | null,
+  { waits, onAgain, onFiles }: { readonly waits: boolean; readonly onAgain: NoInfer<Msg>; readonly onFiles: NoInfer<Msg> },
+) => {
+  const told = toldIn(seen, files);
   if (told === null) return null;
+  const props = { disabled: waits, focusableWhenDisabled: true };
+  const button = {
+    again: () => Button(h, { size: "sm", props, onPress: onAgain }).key("again").children(copy.again),
+    files: () => Button(h, { size: "sm", element: dialog.finalFocus(h.button), onPress: onFiles }).key("files").attr("aria-haspopup", "dialog").children(copy.files),
+  };
   return h.div.key("told").class("flex min-h-14 items-center gap-3 px-4 py-2").children(
     h.div.class("flex min-w-0 grow flex-col gap-3").children(
       told.reasons.map(({ title, help }) =>
         h.div.key(title).class("flex flex-col").children(h.p.class("text-sm leading-5 font-medium").children(title), h.p.attr("role", "status").class("text-muted-foreground text-xs leading-4 text-pretty").children(help)),
       ),
     ),
-    told.again
-      ? h.div.attr("data-part", "again").onMount(IgnoreSecondPress()).class("shrink-0").children(Button(h, { size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onAgain }).children(copy.again))
-      : null,
+    told.step === null ? null : h.div.attr("data-part", "again").onMount(IgnoreSecondPress()).class("shrink-0").children(button[told.step]()),
   );
 };
 
-const partName = (name: string) => (name === "mirror" || name === "browser" || name === "capture" ? copy.parts[name] : copy.parts.other);
+const partName = (name: string) => (name === "mirror" || name === "browser" || name === "capture" || name === "file" ? copy.parts[name] : copy.parts.other);
+
+type Part = { readonly name: string; readonly result: keyof typeof copy.part };
+
+const filesPart = (classes: ReadonlyArray<ClassResult>, { held, hasFiles }: { readonly held: FilesHeld | null; readonly hasFiles: boolean }): ReadonlyArray<Part> => {
+  const part = classes.find(({ name }) => name === "file");
+  if (part?.result === "erased" && part.emptied !== undefined) return [{ name: part.name, result: "erased" }];
+  if (part?.result === "erased" && part.folder !== undefined) return [{ name: part.name, result: "kept" }];
+  return held !== null || (hasFiles && part?.result === "held") ? [{ name: "file", result: "held" }] : [];
+};
+
+const partsIn = (deletion: Deletion | null): ReadonlyArray<Part> => {
+  if (deletion?.step === "answered") return [...besidesFiles(deletion.classes).map(({ name, result }) => ({ name, result: result === "erased" ? result : ("held" as const) })), ...filesPart(deletion.classes, deletion)];
+  if (deletion?.step !== "deleting") return [];
+  const isErased = (name: string) => deletion.before.some((part) => part.name === name && part.result === "erased");
+  return [
+    ...["mirror", "browser", ...(deletion.recordings ? ["capture"] : [])].map((name): Part => ({ name, result: isErased(name) ? "erased" : "running" })),
+    ...filesPart(deletion.before, deletion),
+  ];
+};
 
 export const DataParts = <Msg>(h: Html.H<Msg>, { state, deletion }: Seen) => {
-  const running = deletion?.step === "deleting";
-  const known = running ? ["mirror", "browser", ...(deletion.recordings ? ["capture"] : [])].map((name) => ({ name, result: "running" })).map((part) => deletion.before.find(({ name, result }) => name === part.name && result === "erased") ?? part) : deletion?.step === "answered" ? deletion.classes : [];
+  const known = partsIn(deletion);
   if (known.length === 0) return null;
   const rows = messagesFirst(known);
   return h.section.key("data").attrs({ "aria-labelledby": "account-data", "data-part": "data" }).class("flex flex-col gap-2").children(
@@ -208,7 +252,7 @@ export const DataParts = <Msg>(h: Html.H<Msg>, { state, deletion }: Seen) => {
       rows.map(({ name, result }) =>
         h.div.key(name).class("flex min-h-14 items-center gap-3 px-4 py-2").children(
           h.p.class("min-w-0 grow text-sm leading-5 font-medium").children(partName(name)),
-          h.p.class(result === "erased" || result === "running" ? "text-muted-foreground shrink-0 text-sm leading-5" : "shrink-0 text-sm leading-5 font-medium").children(result === "erased" ? copy.part.gone : result === "running" ? copy.part.running : copy.part.there),
+          h.p.class(result === "held" ? "shrink-0 text-sm leading-5 font-medium" : "text-muted-foreground shrink-0 text-sm leading-5").children(copy.part[result]),
         ),
       ),
     ),

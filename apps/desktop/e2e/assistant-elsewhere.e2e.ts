@@ -1,8 +1,8 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { RouteState } from "@ownmcp.dev/contracts/tailscale";
-import { enter, release, reread } from "./accounts.ts";
+import { enter, release, reread, set } from "./accounts.ts";
 import { alex, assistant, change, foundHere, inSettings, openDialog } from "./assistants.ts";
-import { clipboard, copiedTexts, expect, running, settle, test } from "./fixture.ts";
+import { centreOf, clipboard, copiedTexts, expect, expectUncovered, holds, lowWindows, placeOf, resize, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 import { address, inState, networkView, openPage, setRoute } from "./network.ts";
 import { idOf, registered } from "./registrations.ts";
@@ -277,6 +277,159 @@ test.describe("the sign-in from the other computer", () => {
     await expect(dialog.getByRole("link", { name: "Choose accounts" })).toHaveAttribute("href", `/assistants/${clientId}`);
   });
 });
+
+test.describe("Cancel in the step for the other computer", () => {
+  const fromNetwork = async (page: Page, after: RouteState) => {
+    await openPage(page, "/settings/private-network", { shown: inState("ready") });
+    const row = networkView(page).setUp.getByRole("button");
+    await expect(row).toBeVisible();
+    await set(page, { holding: ["tailscale show"] });
+    await setRoute(page, { shown: inState(after) });
+    await row.press("Enter");
+    await expect(page.getByRole("dialog")).toHaveAccessibleName(stepName);
+    return () => release(page, "tailscale show");
+  };
+
+  const fromAssistants = async (page: Page, after: RouteState) => {
+    const { dialog } = await open(page, "starting");
+    await expect(dialog).toHaveAccessibleName("Your private network is starting");
+    return () => setRoute(page, { shown: inState(after) });
+  };
+
+  for (const [change, start, after, name] of [
+    ["the address arrives", fromNetwork, "ready", "Copy"],
+    ["the network turns out to be off", fromNetwork, "off", "Open Private network"],
+    ["the network becomes ready", fromAssistants, "ready", "Copy"],
+  ] as const) {
+    const opened = async (page: Page) => {
+      const arrive = await start(page, after);
+      await clipboard(page, true);
+      const dialog = page.getByRole("dialog");
+      const footer = dialog.locator("[data-slot=dialog-footer]");
+      const cancel = footer.getByRole("button", { name: "Cancel", exact: true });
+      const main = page.locator("[data-location]");
+      const from = await main.getAttribute("data-location");
+      await expect(footer.getByText(name, { exact: true })).toHaveCount(0);
+      await settle(page);
+      return {
+        cancel,
+        arrive: async () => {
+          await arrive();
+          await expect(footer.getByText(name, { exact: true })).toBeVisible();
+          await settle(page);
+        },
+        cancelled: () => expect.poll(async () => ({ open: await dialog.count(), copied: await copiedTexts(page), at: await main.getAttribute("data-location") })).toEqual({ open: 0, copied: [], at: from }),
+      };
+    };
+
+    for (const [key, hold] of holds) {
+      test(`closes it when a person holds ${key} on it while ${change}`, async ({ page }) => {
+        const { cancel, arrive, cancelled } = await opened(page);
+        const letGo = await hold(page, cancel);
+        await arrive();
+        await letGo();
+        await cancelled();
+      });
+    }
+
+    test(`closes it with a click where it was when ${change}`, async ({ page }) => {
+      const { cancel, arrive, cancelled } = await opened(page);
+      const place = await centreOf(cancel);
+      await arrive();
+      await page.mouse.click(...place);
+      await cancelled();
+    });
+  }
+});
+
+for (const [name, size] of lowWindows)
+  test.describe(`the step for the other computer in a window of ${name}`, () => {
+    const long = inState("ready", { address: `https://${"studio-with-a-long-name".repeat(3)}.tail7f3k.ts.net/mcp` });
+
+    const buttons = (dialog: Locator) => {
+      const footer = dialog.locator("[data-slot=dialog-footer]");
+      return { cancel: footer.getByRole("button", { name: "Cancel", exact: true }), copy: footer.getByRole("button", { name: "Copy", exact: true }), network: footer.getByRole("link", { name: "Open Private network", exact: true }) };
+    };
+
+    test("keeps both buttons in place while the text above them scrolls", async ({ page }) => {
+      const { dialog, noBrowser } = await openStep(page, { route: routed(long) });
+      const { cancel, copy } = buttons(dialog);
+      await resize(page, size);
+      const places = async () => [await placeOf(cancel), await placeOf(copy)];
+      const before = await places();
+      const seen = async () => {
+        await settle(page);
+        await expect(dialog).toBeInViewport({ ratio: 1 });
+        expect(await places()).toEqual(before);
+        await expectUncovered(cancel);
+        await expectUncovered(copy);
+      };
+      await seen();
+      await dialog.getByRole("button", { name: "Show the text" }).press("Enter");
+      await noBrowser.press("Space");
+      await expect(noBrowser).toBeChecked();
+      await seen();
+      const area = dialog.locator("[data-slot=scroll-area-viewport]").first();
+      expect(await area.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+      for (const top of [100_000, 0]) {
+        await area.evaluate((element, top) => void (element.scrollTop = top), top);
+        await seen();
+      }
+      const help = dialog.locator("#no-browser-help");
+      for (const edge of ["start", "end"] as const)
+        expect(
+          await help.evaluate((element, edge) => {
+            element.scrollIntoView({ block: edge });
+            const { left, top, bottom } = element.getBoundingClientRect();
+            return element.contains(document.elementFromPoint(left + 4, edge === "start" ? top + 4 : bottom - 4));
+          }, edge),
+        ).toBe(true);
+    });
+
+    test("brings each control into view when a person reaches it with the Tab key", async ({ page }) => {
+      const { dialog, noBrowser } = await openStep(page, { route: routed(long) });
+      await resize(page, size);
+      await dialog.getByRole("button", { name: "Show the text" }).press("Enter");
+      await noBrowser.press("Space");
+      await settle(page);
+      const tab = test.info().project.name.startsWith("webkit") ? "Alt+Tab" : "Tab";
+      for (const key of [tab, tab.replace("Tab", "Shift+Tab")]) {
+        const reached = new Set<string>();
+        for (let step = 0; step < 9; step++) {
+          await page.keyboard.press(key);
+          const focused = dialog.locator(":focus");
+          await expect(focused).toHaveCount(1);
+          if ((await focused.getAttribute("data-slot")) === "scroll-area-viewport") continue;
+          await expectUncovered(focused);
+          reached.add(await focused.evaluate((element) => element.getAttribute("aria-label") ?? (element.id === "" ? (element.textContent ?? "") : element.id)));
+        }
+        expect([...reached].sort()).toEqual(["Cancel", "Close", "Copy", "Hide the text", "no-browser"]);
+      }
+    });
+
+    for (const [change, after, main] of [
+      ["the address arrives", long, "copy"],
+      ["the network turns out to be off", inState("off"), "network"],
+    ] as const)
+      test(`closes with a click on Cancel where it was when ${change}`, async ({ page }) => {
+        const { dialog } = await open(page, "starting");
+        await clipboard(page, true);
+        await resize(page, size);
+        const { cancel, [main]: arrived } = buttons(dialog);
+        const place = await centreOf(cancel);
+        const before = await placeOf(cancel);
+        await setRoute(page, { shown: after });
+        await expect(arrived).toBeVisible();
+        await settle(page);
+        expect(await placeOf(cancel)).toEqual(before);
+        await expect(dialog).toBeInViewport({ ratio: 1 });
+        await expectUncovered(cancel);
+        await expectUncovered(arrived);
+        await page.mouse.click(...place);
+        await expect(dialog).toHaveCount(0);
+        expect(await copiedTexts(page)).toEqual([]);
+      });
+  });
 
 test.describe("from the page Private network", () => {
   const openRow = async (page: Page, route: MockedShell["route"]["shown"]) => {

@@ -497,7 +497,7 @@ export const integrationList = action("integration list", {
 
 export const integrationRefresh = action("integration refresh", {
   description:
-    "Asks the OwnMCP registry for new versions of the integrations now, installs what fits this version of ownmcp, and returns the version of each integration, the time of the last check that passed and why this check failed. needsNewerApp says that a newer version of an integration waits for an update of the app.",
+    "Asks the OwnMCP registry at registry.ownmcp.dev for new versions of the integrations now, installs what fits this version of ownmcp, and returns the version of each integration, the time of the last check that passed and why this check failed. needsNewerApp says that a newer version of an integration waits for an update of the app. The app also asks by itself, at each start and every 6 hours.",
   effect: "write",
   audience: "owner",
   mcp: "none",

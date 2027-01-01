@@ -1,6 +1,6 @@
 import { type Face, faceHeader } from "@ownmcp.dev/contracts/device-activity";
 import { type CatalogError, invalidInput } from "@ownmcp.dev/contracts/errors";
-import { Context, Effect, Layer, Option, Predicate, Result, Schedule, Schema, Scope } from "effect";
+import { Context, Effect, Latch, Layer, Option, Predicate, Result, Schedule, Schema, Scope } from "effect";
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, type RpcMessage, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { type ActionName, actions, type Declared, effectOf, type Input, type Output } from "./registry.ts";
@@ -44,6 +44,7 @@ const failedWith = (message: RpcMessage.ResponseExitEncoded, error: CatalogError
 const isInterrupted = ({ exit }: RpcMessage.ResponseExitEncoded) => exit._tag === "Failure" && exit.cause.length > 0 && exit.cause.every(({ _tag }) => _tag === "Interrupt");
 
 const readable = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) => (protocol: RpcClient.Protocol["Service"]): RpcClient.Protocol["Service"] => {
+  const listening = Latch.makeUnsafe();
   const read = (message: RpcMessage.ResponseExitEncoded): Effect.Effect<RpcMessage.ResponseExitEncoded> => {
     const rpc = group.requests.get(methods.get(String(message.requestId)) ?? "");
     if (rpc === undefined) return Effect.succeed(message);
@@ -66,8 +67,8 @@ const readable = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) => (protocol
     );
   return {
     ...protocol,
-    run: (clientId, deliver) => protocol.run(clientId, (message) => (message._tag === "Exit" ? Effect.flatMap(read(message), deliver) : deliver(message))),
-    send: (clientId, request, transferables) => (request._tag === "Request" ? Effect.andThen(remember(request), protocol.send(clientId, request, transferables)) : protocol.send(clientId, request, transferables)),
+    run: (clientId, deliver) => Effect.andThen(listening.open, protocol.run(clientId, (message) => (message._tag === "Exit" ? Effect.flatMap(read(message), deliver) : deliver(message)))),
+    send: (clientId, request, transferables) => (request._tag === "Request" ? listening.whenOpen(Effect.andThen(remember(request), Effect.suspend(() => protocol.send(clientId, request, transferables)))) : protocol.send(clientId, request, transferables)),
   };
 };
 

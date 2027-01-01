@@ -2,16 +2,13 @@
 
 ## State today
 
-`release/registry/root.json` and `release/tuf/root.json` are placeholders. No real key exists, and no registry is public. `keys.ts` has run with test keys only, with stand-ins for `vault-run`, `security`, and `gh`, and with the real `security` command on a GitHub Mac.
+`release/registry/root.json` and `release/tuf/root.json` are the first real roots. Both end on 2027-12-01. The secrets of the four environments are set. The registry has no release yet, so `https://registry.ownmcp.dev/1/` answers with HTTP 404.
 
-| Works today with test keys | Blocked until the real root is on `main` of `ownmcp/ownmcp` |
+| Works today | Needs the workflows and the first release in `ownmcp-integrations/registry` |
 | --- | --- |
-| Tests in `release/registry/` | `check.yml`, `publish.yml`, and `refresh.yml` in `ownmcp-integrations/registry` (require matching `release/registry/root.json`) |
-| Local drill with `scripts/release/registry-drill.ts` | Secrets in the four environments (set by `keys.ts make`) |
-| `keys.ts` (`make`, `check`, `renew`) and `root.ts check` | First release |
-| | `registry verify` in `.github/workflows/registry-state.yml` against `https://registry.ownmcp.dev/1/` |
-| | `.github/workflows/registry-workflows.yml` (`ownmcp-integrations/registry` has no workflows yet) |
-| | Installing a recipe from `https://registry.ownmcp.dev/1/` |
+| Tests in `release/registry/` and the local drill with `scripts/release/registry-drill.ts`, both with test keys | `registry verify` in `.github/workflows/registry-state.yml` against `https://registry.ownmcp.dev/1/` |
+| `keys.ts` (`check`, `renew`) and `root.ts check` | `.github/workflows/registry-workflows.yml` |
+| Building the desktop app for users, with the real roots inside | Installing a recipe from `https://registry.ownmcp.dev/1/` |
 
 Build the desktop trust reader in `apps/desktop` before running the local drill:
 
@@ -38,8 +35,8 @@ bun --no-install scripts/release/registry-drill.ts apps/desktop/target/debug/exa
 | `state.ts` | Reads the newest signed state across `https://registry.ownmcp.dev/1/` and branch `served` against reviewed roots (`newest`, `news`, `check-renew`, `check-deploy`, `left`). |
 | `keys.ts` | Makes the root and online keys for the registry and app updates (`make`), compares both copies of each root key (`check`), and signs the next root (`renew`). |
 | `root.ts` | Checks a root chain (`check`), refuses a root that names more than one key for a role, and detects unreviewed roots. |
-| `root.json` | Placeholder for the first root, which the app carries. |
-| `roots/` | `N.root.json`, every root of the registry. `make` creates the folder. |
+| `root.json` | The first root, which the app carries. |
+| `roots/` | `N.root.json`, every root of the registry. |
 | `workflows/` | Workflow templates `check.yml`, `publish.yml`, and `refresh.yml` for `ownmcp-integrations/registry`. |
 | `*.test.ts`, `*.fixture.ts` | Tests, test-key fixtures, and stand-ins for `vault-run`, `security`, and `gh`. |
 
@@ -61,14 +58,14 @@ A release rebuilds `served` from the metadata and target files verified by the n
 
 ## Keys
 
-Every key is an Ed25519 key, and one signature is enough.
+Every key is an Ed25519 key, and one signature is enough. A root of Ed25519 keys ends on 2027-12-01 at the latest, also after `renew`. From that day on, `make` and `renew` refuse to write a root.
 
 | Line | Key | Signs | Valid | Place |
 | --- | --- | --- | --- | --- |
-| Registry | Root | `N.root.json` | 2 years | Vault and login keychain |
+| Registry | Root | `N.root.json` | 2 years, until 2027-12-01 at the latest | Vault and login keychain |
 | Registry | Recipes | `targets.json`, `snapshot.json` | 365 days | `REGISTRY_RECIPES_KEY` in `registry-publish` |
 | Registry | Freshness | `timestamp.json` | 14 days | `REGISTRY_FRESHNESS_KEY` in `registry-publish` and `registry-refresh` |
-| App updates | Root | `N.root.json` and the list `N.targets.json` | 2 years | Vault and login keychain |
+| App updates | Root | `N.root.json` and the list `N.targets.json` | 2 years, until 2027-12-01 at the latest | Vault and login keychain |
 | App updates | Releases | `releases.json` | Set by the release workflow | `UPDATES_RELEASES_KEY` in `app-release` |
 | App updates | Snapshot | `snapshot.json` | Set by the release workflow | `UPDATES_SNAPSHOT_KEY` in `app-release` |
 | App updates | Timestamp | `timestamp.json` | Set by the release workflow | `UPDATES_TIMESTAMP_KEY` in `app-release` and `app-refresh` |
@@ -91,7 +88,7 @@ Public files on `main` of `ownmcp/ownmcp`:
 
 `make` runs on the MacBook before the first release. It needs `vault-run`, a signed-in `gh`, and the repository packages.
 
-Run `make` and `renew` only from a fresh checkout of `main`. An outdated checkout still holds the placeholders, so running `make` there replaces online keys that are already in use.
+Run `make` and `renew` only from a fresh checkout of `main`. An outdated checkout still holds the placeholders, so running `make` there replaces online keys that are already in use. The same happens while the pull request with the first roots is open, so never run `make` again after it has ended without an error.
 
 1. Create the four environments: `registry-publish` and `registry-refresh` in `ownmcp-integrations/registry`, and `app-release` and `app-refresh` in `ownmcp/ownmcp`. Each allows branch `main` alone and has no required reviewer. `make` stops before creating any key when an environment differs.
 2. Run from the repository root:
@@ -161,7 +158,7 @@ For `updates`, `renew` also writes the target list `N+1.targets.json`.
 | A root key leaked | Run `renew <line> --root --online` and publish the new root. | Installed and new apps take root `N+1` and refuse a root that the old key alone signed. |
 | An online key leaked or is wrong | Start no release. Leave the secret in place, so that the daily renewal goes on. Run `renew <line> --online` and publish the new root. | Apps take root `N+1` and refuse files signed with the old key. |
 | A stolen online key signed a release or a far-future version | Follow [Foreign release on the host](#foreign-release-on-the-host). | Apps drop the version numbers of the replaced key and take the next release. |
-| A root is close to its date | Run `renew <line>` and publish the new root. | Apps take root `N+1`, also after the date of root `N`. |
+| A root is close to its date | Run `renew <line>` and publish the new root. A root of Ed25519 keys that ends on 2027-12-01 needs another kind of key first, because `renew` gives it no later date. | Apps take root `N+1`, also after the date of root `N`. |
 | Both copies of a root key are lost | Follow [Both copies are lost](#both-copies-are-lost). | Installed apps go on, and take the new app version, until the date of the root. |
 
 A thief with a root key who also controls the download address can publish a root `N+1` first. Installed apps then follow the thief until a person installs a version with a new trust folder from GitHub.

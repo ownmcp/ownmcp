@@ -6,8 +6,8 @@ import { updaterKinds } from "../targets.ts";
 import { address, downloads, pages, redirects } from "./addresses.ts";
 import { feedOf, type Manifest, manifestIn, packagesIn, stableName, type Trust, treeReader, trustIn } from "./feed.ts";
 
-export const redirectOf = (pathname: string): string | undefined => {
-  for (const { from, to } of redirects) {
+export const redirectOf = (pathname: string, rules: readonly (typeof redirects)[number][] = redirects): string | undefined => {
+  for (const { from, to } of rules) {
     const names: string[] = [];
     const pattern = from.replace(/:([a-z]+)|\*$/gu, (_, name?: string) => {
       names.push(name ?? "splat");

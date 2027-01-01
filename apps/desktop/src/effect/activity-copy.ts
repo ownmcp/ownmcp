@@ -30,7 +30,7 @@ export const activityCopy = {
   accountIs: (site: string | null, label: string) => (site === null ? label : `${site}, ${label}`),
   oneAccount: "One account",
   goneText: "This account is no longer in OwnMCP.",
-  goneKept: "This account is no longer in OwnMCP. What was sent with it stays in this list.",
+  goneKept: "This account is no longer in OwnMCP. What was done with it stays in this list.",
   openAccount: "Open account",
   openAccountOf: (label: string) => `Open account: ${label}`,
   running: "Running",
@@ -40,11 +40,11 @@ export const activityCopy = {
   done: "Done",
   unlistedChange: "Made another change",
   noValues: "OwnMCP did not keep the values of this change.",
-  empty: { title: "Nothing yet", text: "When an assistant sends or changes something, it shows up here." },
+  empty: { title: "Nothing yet", text: "When an assistant changes something, it shows up here." },
   earlier: "Show earlier",
   unreadEarlier: "Earlier entries did not load.",
-  unread: { writes: "Sent messages and other actions did not load.", settings: "Changes of limits and active times did not load.", device: "Changes on this device did not load." },
-  since: (day: string) => `OwnMCP started this list anew on ${day}. Earlier messages are not in it.`,
+  unread: { writes: "Actions of assistants did not load.", settings: "Changes of limits and active times did not load.", device: "Changes on this device did not load." },
+  since: (day: string) => `OwnMCP started this list anew on ${day}. Earlier entries are not in it.`,
   details: (sentence: string) => `Details: ${sentence}`,
   facts: { account: "Account", action: "Action", result: "Result", ended: "Ended" },
   restore: "Restore",
@@ -93,7 +93,7 @@ const resultOf = (state: ListedWrite["state"], site: string) => {
 export const writeTold = ({ tool, integration, state }: Pick<ListedWrite, "tool" | "integration" | "state">, names: Names): Told => {
   const site = names.site(integration);
   return {
-    sentence: tool === null ? `Changed something${onSite(site)}` : `${verbs[state]} ${quoted(actionTitle(tool))}${onSite(site)}`,
+    sentence: tool === null ? `Changed something${onSite(site)}` : `${verbs[state]} ${quoted(actionTitle(integration, tool))}${onSite(site)}`,
     named: null,
     word: words[state],
     result: resultOf(state, site ?? "the site"),
@@ -197,7 +197,7 @@ const deedOf = (attempt: ListedAttempt, names: Names): Deed => {
     case "account delete-data":
       return deed("Deleted", "delete", `the data of ${accountOn(names.siteOf(attempt.target))}`);
     case "account delete":
-      return deed("Deleted", "delete", `${accountOn(names.siteOf(attempt.target))}${attempt.files === "delete" ? " and its saved files" : ""}`);
+      return deed("Deleted", "delete", `the data ${attempt.files === "delete" ? "and saved files " : ""}of ${accountOn(names.siteOf(attempt.target))}`);
     case "capture delete":
       return deed("Deleted", "delete", attempt.target === null ? "the recordings of a site" : `the recordings of ${accountOn(names.siteOf(attempt.target))}`);
     case "storage reclaim":
