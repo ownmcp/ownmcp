@@ -60,6 +60,8 @@ export const PageAddress = {
   request: Schema.optionalKey(Schema.Struct({ query: Schema.optionalKey(Schema.Array(QueryEntry)), slots: Schema.optionalKey(Schema.Record(Name, Schema.Union([InputSlot, LookupSlot]).pipe(Schema.toTaggedUnion("from")))) })),
 };
 
+export const Invalidates = Schema.Array(Schema.Struct({ entity: Name, key: Schema.String }));
+
 export const Charge = {
   class: Name,
   furtherClasses: Schema.optionalKey(Schema.NonEmptyArray(Name)),

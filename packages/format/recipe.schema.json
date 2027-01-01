@@ -2862,6 +2862,27 @@
                   ],
                   "additionalProperties": false
                 },
+                "invalidates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "entity": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "entity",
+                      "key"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "What the change makes stale in the store: an entity and the input field with its key. It counts from the moment the change is sent, so an unclear outcome makes it stale too."
+                },
                 "proof": {
                   "type": "object",
                   "properties": {

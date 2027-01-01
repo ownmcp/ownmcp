@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Charge, PageAddress } from "./page.ts";
+import { Charge, Invalidates, PageAddress } from "./page.ts";
 import { Name, QueryEntry, StateName } from "./values.ts";
 
 const Css = Schema.NonEmptyString;
@@ -78,6 +78,7 @@ export const Press = Schema.Struct({
   open: Schema.NonEmptyArray(Element),
   form: Schema.optionalKey(Schema.Struct({ answers: Schema.optionalKey(Schema.String), dialogs: Schema.NonEmptyArray(Dialog) })),
   submit: Schema.optionalKey(Element),
+  invalidates: Schema.optionalKey(Invalidates.annotate({ description: "What the change makes stale in the store: an entity and the input field with its key. It counts from the moment the change is sent, so an unclear outcome makes it stale too." })),
   proof: Schema.optionalKey(
     Schema.Struct({
       path: Schema.String,

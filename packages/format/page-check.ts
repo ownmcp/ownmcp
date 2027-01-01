@@ -172,12 +172,17 @@ export const checkPages = (document: RecipeDocument, { refuse, authorSchema }: C
     (declaration.ends ?? []).forEach((end, index) => elementAt(at("ends", index), end));
     declaration.open.forEach((element, index) => elementAt(at("open", index), element));
     if (submit !== undefined) elementAt(at("submit"), submit);
+    (declaration.invalidates ?? []).forEach(({ entity, key }, index) => {
+      if (own(document.entities, entity) === undefined) refuse(at("invalidates", index, "entity"), `entities declares no ${entity}`);
+      if (!declaredOf(input).includes(key)) refuse(at("invalidates", index, "key"), `the input declares no field ${key}`);
+    });
     form?.dialogs.forEach((dialog, index) => dialogAt(at("form", "dialogs", index), dialog, input));
     if (write && declaration.compare === undefined) refuse(at("compare"), "a changing press compares the page with the input before it submits");
     if (write && proof === undefined) refuse(at("proof"), "a changing press names the page that shows its success");
     if (write && (form === undefined) === (submit === undefined)) refuse(at("submit"), "a changing press submits a form or presses one element");
     if (!write && (submit !== undefined || proof !== undefined)) refuse(at(submit === undefined ? "proof" : "submit"), "a reading press submits nothing");
     if (!write && form === undefined) refuse(at("form"), "a reading press reads a form");
+    if (!write && declaration.invalidates !== undefined) refuse(at("invalidates"), "a read invalidates nothing");
     if (!write && declaration.repeatable !== undefined) refuse(at("repeatable"), "a read is never held, so only a write is repeatable");
     const answers = form?.answers === undefined ? undefined : fieldOf(input, form.answers)?.["additionalProperties"];
     if (write && form !== undefined && form.answers === undefined) refuse(at("form", "answers"), "a form that is submitted names the input field with its answers");
