@@ -37,7 +37,7 @@ pub fn start(open: impl Fn(Press) + Clone + Send + 'static) -> Sender<Change> {
     let (sender, changes) = channel::<Change>();
     std::thread::spawn(move || {
         let mut service: Option<Service> = None;
-        for Change { told, fine, done } in changes {
+        for Change { told, fine, done, .. } in changes {
             if let Some(service) = &service {
                 let ends = if done.is_some() { service.open() } else { fine };
                 ends.iter().for_each(|id| report(service.withdraw(id)));
