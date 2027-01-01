@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Result } from "effect";
-import type { ReplayCase } from "./cases.ts";
+import { type ReplayCase, validateCases } from "./cases.ts";
+import { takesLanguage } from "./change.ts";
 import { runCase } from "./replay.ts";
 import { caseOf, type Edit, people, refusedAt } from "./test/people.ts";
 import { toolSchemasOf } from "./tool-schema.ts";
@@ -182,6 +183,12 @@ describe("a change by pressing on a page", () => {
     ["a form without answers", "/presses/apply/form/answers", [[[...apply, "form", "answers"], undefined]]],
     ["answers that are no texts", "/presses/apply/form/answers", [[[...apply, "input", "properties", "answers"], { type: "object" }]]],
     ["a next button that also submits", "/presses/apply/form/dialogs/0/submit", [[[...apply, "form", "dialogs", 0, "submit", "text"], ["Review", "Next"]]]],
+    ["a next button that submits at one of its texts", "/presses/apply/form/dialogs/0/submit", [[[...apply, "form", "dialogs", 0, "submit", "text"], ["Submit application", "Review"]]]],
+    ["a next button with any text beside the one that submits", "/presses/apply/form/dialogs/0/submit", [[[...apply, "form", "dialogs", 0, "next", "text"], undefined]]],
+    ["a discard button that also submits", "/presses/apply/form/dialogs/0/discard/0", [[[...apply, "form", "dialogs", 0, "discard", 0], { select: "footer button", text: ["Submit application"] }]]],
+    ["another key than Escape", "/presses/apply/form/dialogs/0/discard/0/key", [[[...apply, "form", "dialogs", 0, "discard", 0], { key: "Enter" }]]],
+    ["a selector that does not parse in a later step", "/presses/apply/form/dialogs/0/discard/1/select", [[[...apply, "form", "dialogs", 0, "discard"], [{ key: "Escape" }, { select: "button:contains(Discard)" }]]]],
+    ["a language that is a name", "/presses/apply/language", [[[...apply, "language"], "English"]]],
     ["a checkbox bound to a text", "/presses/apply/form/dialogs/0/uncheck/unless", [[[...apply, "form", "dialogs", 0, "uncheck", "unless"], "title"]]],
     ["a row without its link", "/presses/archive/row/link", [[[...archive, "row", "link"], "/jobs/"]]],
     ["a selector that does not parse", "/presses/apply/open/0/select", [[[...apply, "open", 0, "select"], "button:contains(Apply)"]]],
@@ -207,8 +214,34 @@ describe("a change by pressing on a page", () => {
     ]).toEqual([[], [], []]);
   });
 
+  test("closes its form with Escape and a button, and asks for a field outside every question by its own label", async () => {
+    const phone = { label: "Mobile phone number", kind: "text" as const, required: true, value: "123", problem: "not_named" as const };
+    const replayCase = caseOf("apply", input, { result: { state: "needs_answers", fields: [years, phone] }, write: "not_sent" }, [{ ...at, did: { state: "needs_answers", fields: [years, phone] } }]);
+    expect(await failuresOf(replayCase, [[...apply, "form", "dialogs", 0, "discard"], [{ key: "Escape" }, { select: "button", text: ["Discard"] }]])).toEqual([]);
+  });
+
+  test("takes buttons without a text if each has a selector of its own", () => {
+    const dialog = ["presses", "apply", "form", "dialogs", 0] as const;
+    expect(() => people([[...dialog, "next"], { select: "[data-next]" }], [[...dialog, "submit"], { select: "[data-submit]" }], [[...dialog, "discard"], [{ select: "[data-close]" }, { select: "[data-discard]" }]])).not.toThrow();
+  });
+
+  test("takes a page in its language and in each kind of it", () => {
+    const taken = (language: string, pages: ReadonlyArray<string>) => pages.filter((page) => takesLanguage({ language }, page));
+    expect([taken("en", ["en", "en-US", "EN-gb", "de", "eng", ""]), taken("en-US", ["en", "en-US", "en-GB"])]).toEqual([["en", "en-US", "EN-gb"], ["en-US"]]);
+  });
+
   test("is unclear if the page was lost after the press, and not sent if the page differs before it", async () => {
     expect([await sends("apply", input, { error: "OutcomeUnknown", write: "maybe_committed" }, [at]), await sends("apply", input, { error: "UpstreamChanged", write: "not_sent" }, [{ ...at, failed: "UpstreamChanged" }])]).toEqual([[], []]);
+  });
+
+  test.each<readonly [string, string, ReplayCase, ReadonlyArray<Edit>]>([
+    ["a state that the press no longer has", "/cases/0/exchanges/0/did/state", caseOf("apply", input, { result: { state: "already_applied" }, write: "not_sent" }, [{ ...at, did: { state: "already_applied" } }]), [[[...apply, "ends"], undefined]]],
+    ["open answers of a reading press", "/cases/0/exchanges/0/did/state", caseOf("get_form", { job: "j-1", title: "Engineer" }, { result: { state: "needs_answers" } }, [{ ...at, did: { state: "needs_answers" } }]), []],
+    ["fields of a press without a form", "/cases/0/exchanges/0/did/fields", caseOf("archive_job", { job: "j-1", title: "Engineer" }, { result: { state: "done" }, write: "committed" }, [{ press: { url: `${site}/tracker/?stage=saved` }, did: { state: "done", fields: [years] } }]), []],
+  ])("refuses a case with %s", (_, pointer, replayCase, edits) => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ format: "ownmcp.cases", version: 1, cases: [replayCase] }));
+    expect(Result.match(validateCases(bytes, people(...edits)), { onSuccess: () => [], onFailure: (refusals) => refusals.map((refusal) => refusal.pointer) })).toEqual([pointer]);
+    expect(Result.isSuccess(validateCases(new TextEncoder().encode(JSON.stringify({ format: "ownmcp.cases", version: 1, cases: [caseOf("apply", input, { result: { state: "already_applied" }, write: "not_sent" }, [{ ...at, did: { state: "already_applied" } }])] })), people()))).toBe(true);
   });
 
   test("reads the fields of a form without a change", async () => {

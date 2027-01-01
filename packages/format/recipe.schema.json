@@ -2182,7 +2182,8 @@
                 },
                 "language": {
                   "type": "string",
-                  "minLength": 1
+                  "pattern": "^[a-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$",
+                  "description": "The language of the texts that are pressed, such as en. It takes a page in en and in each kind of it, such as en-US. On a page in another language the call ends before the first press."
                 },
                 "effect": {
                   "type": "string",
@@ -2407,7 +2408,8 @@
                             },
                             "question": {
                               "type": "string",
-                              "minLength": 1
+                              "minLength": 1,
+                              "description": "The element around one question. A visible field of the form outside every question is a question too, with its own label."
                             },
                             "label": {
                               "type": "array",
@@ -2485,61 +2487,100 @@
                               "type": "array",
                               "prefixItems": [
                                 {
-                                  "type": "object",
-                                  "properties": {
-                                    "select": {
-                                      "type": "string",
-                                      "minLength": 1
-                                    },
-                                    "text": {
-                                      "type": "array",
-                                      "prefixItems": [
-                                        {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "select": {
                                           "type": "string",
                                           "minLength": 1
+                                        },
+                                        "text": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "string",
+                                              "minLength": 1
+                                            }
+                                          ],
+                                          "minItems": 1,
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
                                         }
+                                      },
+                                      "required": [
+                                        "select"
                                       ],
-                                      "minItems": 1,
-                                      "items": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      }
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "key": {
+                                          "type": "string",
+                                          "enum": [
+                                            "Escape"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "key"
+                                      ],
+                                      "additionalProperties": false
                                     }
-                                  },
-                                  "required": [
-                                    "select"
-                                  ],
-                                  "additionalProperties": false
+                                  ]
                                 }
                               ],
                               "minItems": 1,
                               "items": {
-                                "type": "object",
-                                "properties": {
-                                  "select": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "text": {
-                                    "type": "array",
-                                    "prefixItems": [
-                                      {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "select": {
                                         "type": "string",
                                         "minLength": 1
+                                      },
+                                      "text": {
+                                        "type": "array",
+                                        "prefixItems": [
+                                          {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        ],
+                                        "minItems": 1,
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
                                       }
+                                    },
+                                    "required": [
+                                      "select"
                                     ],
-                                    "minItems": 1,
-                                    "items": {
-                                      "type": "string",
-                                      "minLength": 1
-                                    }
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "key": {
+                                        "type": "string",
+                                        "enum": [
+                                          "Escape"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
                                   }
-                                },
-                                "required": [
-                                  "select"
-                                ],
-                                "additionalProperties": false
-                              }
+                                ]
+                              },
+                              "description": "The steps that close the form without a change: an element that is pressed, or the key Escape."
                             },
                             "uncheck": {
                               "type": "object",
@@ -2585,7 +2626,8 @@
                           },
                           "question": {
                             "type": "string",
-                            "minLength": 1
+                            "minLength": 1,
+                            "description": "The element around one question. A visible field of the form outside every question is a question too, with its own label."
                           },
                           "label": {
                             "type": "array",
@@ -2663,61 +2705,100 @@
                             "type": "array",
                             "prefixItems": [
                               {
-                                "type": "object",
-                                "properties": {
-                                  "select": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "text": {
-                                    "type": "array",
-                                    "prefixItems": [
-                                      {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "select": {
                                         "type": "string",
                                         "minLength": 1
+                                      },
+                                      "text": {
+                                        "type": "array",
+                                        "prefixItems": [
+                                          {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        ],
+                                        "minItems": 1,
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
                                       }
+                                    },
+                                    "required": [
+                                      "select"
                                     ],
-                                    "minItems": 1,
-                                    "items": {
-                                      "type": "string",
-                                      "minLength": 1
-                                    }
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "key": {
+                                        "type": "string",
+                                        "enum": [
+                                          "Escape"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
                                   }
-                                },
-                                "required": [
-                                  "select"
-                                ],
-                                "additionalProperties": false
+                                ]
                               }
                             ],
                             "minItems": 1,
                             "items": {
-                              "type": "object",
-                              "properties": {
-                                "select": {
-                                  "type": "string",
-                                  "minLength": 1
-                                },
-                                "text": {
-                                  "type": "array",
-                                  "prefixItems": [
-                                    {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "select": {
                                       "type": "string",
                                       "minLength": 1
+                                    },
+                                    "text": {
+                                      "type": "array",
+                                      "prefixItems": [
+                                        {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      ],
+                                      "minItems": 1,
+                                      "items": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
                                     }
+                                  },
+                                  "required": [
+                                    "select"
                                   ],
-                                  "minItems": 1,
-                                  "items": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  }
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "enum": [
+                                        "Escape"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "key"
+                                  ],
+                                  "additionalProperties": false
                                 }
-                              },
-                              "required": [
-                                "select"
-                              ],
-                              "additionalProperties": false
-                            }
+                              ]
+                            },
+                            "description": "The steps that close the form without a change: an element that is pressed, or the key Escape."
                           },
                           "uncheck": {
                             "type": "object",

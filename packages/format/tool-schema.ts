@@ -1,6 +1,6 @@
 import { pointerOf } from "@ownmcp.dev/contracts/errors";
 import { Result } from "effect";
-import { answerProblems, FormField } from "./change.ts";
+import { answerProblems, FormField, pressStates } from "./change.ts";
 import { type CompiledOperation, type CompiledRecipe, contracts, type Refusals, type Tool } from "./document.ts";
 import { within } from "./inclusion.ts";
 import { inputSourcesOf, turnsPages } from "./input.ts";
@@ -206,7 +206,7 @@ const taskSchemasOf = (recipe: CompiledRecipe, name: string, tool: Tool, place: 
       }
       case "press": {
         const press = recipe.presses.get(task.press)?.declaration;
-        const states = ["done", ...new Set((press?.ends ?? []).map(({ state }) => state)), ...(press?.effect === "write" && press.form !== undefined ? ["needs_answers"] : [])];
+        const states = press === undefined ? [] : pressStates(press);
         return imported("output", {
           type: "object",
           properties: { state: { type: "string", enum: states }, ...(press?.form === undefined ? {} : { fields: { type: "array", items: fieldSchema } }), ...(task.undo === undefined ? {} : { undo: { type: "string" } }) },
