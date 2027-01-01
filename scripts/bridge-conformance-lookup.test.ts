@@ -140,6 +140,13 @@ describe.concurrent("the lookup of a post", () => {
     expect(await reportOf(calm, name)).toEqual(failing(name, ...["the status 502", "a cut connection", "an answer that nobody can read"].map((when) => `${when}: findPost answered null, and only a failure is right`)));
   });
 
+  test("finds the end of a post that expires", async () => {
+    const name = "lookup-of-an-expiring-post";
+    const lasting = looking(({ findPost }) => ({ findPost: (id) => Effect.map(findPost(id), (found) => (found === null ? null : { ...found, contentState: "normal" as const })) }));
+    expect(await reportOf(defaultCandidate, name)).toEqual(right);
+    expect((await reportOf(lasting, name)).failures).toBe(1);
+  });
+
   test("fails for a post without a time, and the clock of the device is wrong there", async () => {
     const name = "lookup-without-a-time";
     const clocked = looking(({ post, findPost }) => {

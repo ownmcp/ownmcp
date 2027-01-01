@@ -24,7 +24,7 @@ const posted = (asked: Asked, id: string, ends: "accepted" | "lost", place: { re
     return outcomeOf(answer) === wanted ? [] : [`the post ${id} answered ${shown(answer)}, and only ${wanted} is right`];
   });
 
-const addressOf = ({ engine, sample }: Asked, { id, at }: { readonly id: string; readonly at: string }): Schema.Json => ({ id, thread: { ...engine.address(sample.chat) }, timestamp: at, authorId: sample.self, contentState: "normal" });
+const addressOf = ({ engine, sample }: Asked, { id, at }: { readonly id: string; readonly at: string }): Schema.JsonObject => ({ id, thread: { ...engine.address(sample.chat) }, timestamp: at, authorId: sample.self, contentState: "normal" });
 
 const isThePost = ({ engine }: Asked, answer: Answered, wanted: Schema.Json) => "json" in answer && isDeepStrictEqual(withWantedAuthor(engine, wanted, answer.json), wanted);
 
@@ -40,6 +40,16 @@ const finds = (asked: Asked, id: string, when: string, place: { readonly id: str
   const wanted = addressOf(asked, place);
   return lookedUp(asked, id, when, (answer) => isThePost(asked, answer, wanted), JSON.stringify(wanted));
 };
+
+const findsExpiring = (asked: Asked) =>
+  Effect.gen(function* () {
+    if (asked.isWithout("expiring posts")) return judged([], ["the candidate is without expiring posts"]);
+    const { mine, later } = asked.sample;
+    yield* asked.stage.play({ _tag: "NextWrite", ends: "lost", ...mine, hides: "timer", until: later.at });
+    yield* post(asked, "write-1");
+    const wanted = { ...addressOf(asked, mine), contentState: "expiring", expiresAt: later.at };
+    return judged(yield* lookedUp(asked, "write-1", "a post that expires", (answer) => isThePost(asked, answer, wanted), JSON.stringify(wanted)));
+  });
 
 const messages = ({ stage }: Asked, wanted: number, when: string) => (stage.count("writes") === wanted ? [] : [`${when}: the service has ${stage.count("writes")} messages, and only ${wanted} is right`]);
 
@@ -106,6 +116,7 @@ const failsAloud = (asked: Asked) =>
 
 const failsWithoutATime = (asked: Asked) =>
   Effect.gen(function* () {
+    if (asked.isWithout("posts without a time")) return judged([], ["the candidate is without posts without a time"]);
     const sent = yield* posted(asked, "write-1", "lost", { id: asked.sample.later.id });
     if (sent.length > 0) return judged(sent);
     return judged(yield* lookedUp(asked, "write-1", "a post without a time", (answer) => "refused" in answer, "a failure"));
@@ -118,5 +129,6 @@ export const lookupProbes: ReadonlyArray<NamedProbe> = [
   { name: "lookup-of-equal-texts", needs: "findPost", probe: tellsApart },
   { name: "lookup-of-an-unknown-id", needs: "findPost", probe: findsNone },
   { name: "lookup-that-fails", needs: "findPost", probe: failsAloud },
+  { name: "lookup-of-an-expiring-post", needs: "findPost", probe: findsExpiring },
   { name: "lookup-without-a-time", needs: "findPost", probe: failsWithoutATime },
 ];

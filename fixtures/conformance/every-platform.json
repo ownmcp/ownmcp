@@ -112,10 +112,11 @@
     },
     {
       "id": "own-post-without-a-time",
-      "rule": "Without a time from the provider, the bridge reports a `SyncGap` for the chat in place of `PostLinked`, and `findPost` fails.",
+      "rule": "Without a time from the provider, the bridge reports a `live` `SyncGap` for the chat in place of `PostLinked`, and `findPost` fails.",
       "self": "$self",
       "starts": "linked",
       "changeKinds": [],
+      "needs": { "has": ["posts without a time"] },
       "steps": [
         { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "$mine" } },
         { "engine": { "_tag": "Post", "id": "write-1", "chat": "$chat", "text": "The key is under the pot" } },
@@ -129,11 +130,26 @@
       "self": "$self",
       "starts": "linked",
       "changeKinds": ["MessageEdited"],
+      "needs": { "has": ["edit times"] },
       "steps": [
         { "service": { "_tag": "NextWrite", "ends": "accepted", "at": "$later.at" } },
         { "engine": { "_tag": "Edit", "id": "write-1", "chat": "$chat", "message": "$mine", "text": "The key is under the other pot" } },
         { "answer": { "_tag": "Submitted", "request": "write-1" } },
         { "change": { "_tag": "MessageEdited", "timestamp": "$later.at", "thread": "$chat", "messageId": "$mine", "content": { "text": "The key is under the other pot", "mentions": [] } }, "source": "live" }
+      ]
+    },
+    {
+      "id": "own-edit-without-a-time",
+      "rule": "An own edit has no `timestamp` if the provider gives none.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageEdited"],
+      "needs": { "has": ["edits without a time"] },
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted" } },
+        { "engine": { "_tag": "Edit", "id": "write-1", "chat": "$chat", "message": "$mine", "text": "The key is under the other pot" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1" } },
+        { "change": { "_tag": "MessageEdited", "thread": "$chat", "messageId": "$mine", "content": { "text": "The key is under the other pot", "mentions": [] } }, "source": "live" }
       ]
     },
     {

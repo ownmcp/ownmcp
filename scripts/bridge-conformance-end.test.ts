@@ -67,6 +67,8 @@ describe.concurrent("the end of a connection", () => {
         [later, "lookup after the end: it ended with null and no failure, and only a BridgeFailure is right"],
         ...["post", "upload", "edit", "deletion"].map((name) => [later, `${name} after the end: it answered {"_tag":"Submitted","request":"write-of-${name}"}, and only Rejected with Transport is right`] as const),
         [later, "calls after the end: the bridge called the service 12 times, and only 0 is right"],
+        [later, "edit write-of-edit: the service accepted it, and no MessageEdited arrived"],
+        [later, "delete write-of-deletion: the service accepted it, and no MessageDeleted arrived"],
       ),
     );
   });

@@ -370,9 +370,9 @@ describe.concurrent("a file that moves through a bridge", () => {
     const name = "upload-after-another-one";
     const { lines, failures } = await reportOf(oneOutcome, name);
     expect(await reportOf(defaultCandidate, name)).toEqual(right);
-    expect(failures).toBe(2);
+    expect(failures).toBe(3);
     expect(lines[0]).toStartWith(`FAIL Every platform, route linked, probe ${name}: the second of two posts: the service holds {"operation":"post"`);
-    expect(lines.slice(1)).toEqual(failing(name, "two posts: the service has 1 messages, and only 2 is right").lines);
+    expect(lines.slice(1)).toEqual(failing(name, "two posts: the service has 1 messages, and only 2 is right", "post write-2: the service accepted it, and no PostLinked, no SyncGap of its chat and no MessageCreated arrived").lines);
   });
 
   test("closes a dropped download, and a long poll that stays open is none", async () => {

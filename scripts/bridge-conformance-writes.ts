@@ -1,9 +1,10 @@
-import { type Duration, Effect } from "effect";
+import { type Duration, Effect, Schema } from "effect";
 import type { Answered, Engine } from "../apps/engine/test/bridge/harness.ts";
-import { clashingLinks, hiddenWrites, type OwnWrite } from "../apps/engine/test/bridge/own-writes.ts";
+import { hiddenWrites, type OwnWrite, writeProblems } from "../apps/engine/test/bridge/own-writes.ts";
 import type { Stage } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
-import { isObject, isSoon } from "./bridge-conformance-files.ts";
+import type { Change } from "../packages/bridge-sdk/connect.ts";
+import { isSoon } from "./bridge-conformance-files.ts";
 
 export interface Watched {
   readonly engine: Engine;
@@ -11,19 +12,25 @@ export interface Watched {
   readonly problems: (limit: Duration.Duration) => Effect.Effect<ReadonlyArray<string>>;
 }
 
-const isSubmitted = (answer: Answered) => "json" in answer && isObject(answer.json) && answer.json["_tag"] === "Submitted";
+type NextWrite = Extract<Happening, { readonly _tag: "NextWrite" }>;
 
-export const watchedWrites = (engine: Engine, stage: Stage): Watched => {
+const hasOutcome = Schema.is(Schema.Struct({ json: Schema.Struct({ _tag: Schema.Literals(["Submitted", "Rejected", "Unknown"]) }) }));
+
+const outcomeOf = (answer: Answered): OwnWrite["outcome"] => (hasOutcome(answer) ? answer.json._tag : "Unknown");
+
+const saidOf = ({ id, at, hides, until }: NextWrite) => ({ message: id, ...(at === undefined ? {} : { at }), ...(hides === undefined ? {} : { expires: until === undefined ? {} : { until } }) });
+
+export const watchedWrites = (engine: Engine, stage: Stage, self: string, problemsOf: (change: Change) => ReadonlyArray<string>): Watched => {
   const writes: Array<OwnWrite> = [];
-  let next: Extract<Happening, { readonly _tag: "NextWrite" }> | undefined;
+  let next: NextWrite | undefined;
   const watching = (operation: OwnWrite["operation"], { id, thread, messageId }: { readonly id: string; readonly thread: { readonly id: string }; readonly messageId?: string }, asking: Effect.Effect<Answered>) =>
     Effect.suspend(() => {
       const after = engine.known.events(engine.binding).length;
       return Effect.tap(asking, (answer) =>
         Effect.sync(() => {
-          const message = messageId ?? (next?.ends === "accepted" ? next.id : undefined);
+          const said = operation === "post" && next !== undefined ? saidOf(next) : { message: messageId };
           next = undefined;
-          if (isSubmitted(answer) && message !== undefined) writes.push({ operation, request: id, thread: thread.id, message, after });
+          writes.push({ operation, request: id, outcome: outcomeOf(answer), self, thread: thread.id, after, ...said });
         }),
       );
     });
@@ -45,6 +52,6 @@ export const watchedWrites = (engine: Engine, stage: Stage): Watched => {
           return stage.play(happening);
         }),
     },
-    problems: (limit) => Effect.map(isSoon(() => hiddenWrites(engine, writes).length === 0, limit), () => [...hiddenWrites(engine, writes), ...clashingLinks(engine)]),
+    problems: (limit) => Effect.map(isSoon(() => hiddenWrites(engine, writes).length === 0, limit), () => writeProblems(engine, writes, problemsOf)),
   };
 };

@@ -10,6 +10,7 @@ import type { Happening, Sent } from "../fixtures/chat/happening.ts";
 import { inventedDomain } from "../fixtures/chat/service.ts";
 import { withWantedAuthor } from "../apps/engine/test/bridge/own-writes.ts";
 import { type ChatOperation, ChatOperation as ChatOperations, Capabilities, rowEntities } from "../packages/bridge-sdk/capabilities.ts";
+import type { Change } from "../packages/bridge-sdk/connect.ts";
 import { HistoryRequest } from "../packages/bridge-sdk/history.ts";
 import { type Bridge, defineBridge } from "../packages/bridge-sdk/index.ts";
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
@@ -274,7 +275,7 @@ const mixedKinds = (change: Schema.JsonObject, texts: ReadonlyArray<string>) => 
   return texts.filter((text) => text.length >= shortestSearched && held.some((value) => value.includes(text))).map((text) => `a row of the kind ${kind} holds ${shown(text)}, the text of a row of the kind message`);
 };
 
-const kindProblems = (change: Schema.JsonObject, isRepeatable: boolean, capabilities: Capabilities) => {
+const kindProblems = (change: Readonly<Record<string, unknown>>, isRepeatable: boolean, capabilities: Capabilities) => {
   const kind = String(change["_tag"]);
   const rules = capabilities.deliveries.filter(({ changeKinds }) => changeKinds.some((declared) => declared === kind));
   const entity = change["entity"];
@@ -287,6 +288,8 @@ const kindProblems = (change: Schema.JsonObject, isRepeatable: boolean, capabili
     ...(kind === "RowObserved" && !rowEntities(capabilities).some((declared) => declared === entity) ? [`a row of the kind ${String(entity)} arrived, and no operation returns ${String(entity)} as a kind of the bridge itself`] : []),
   ];
 };
+
+const ownChangeProblems = (capabilities: Capabilities) => (change: Change) => kindProblems({ ...change }, false, capabilities);
 
 type Arrived = { readonly change: Schema.JsonObject; readonly source: Json; readonly request?: Json; readonly repeatable?: true } | { readonly event: Schema.JsonObject };
 
@@ -438,6 +441,13 @@ const removalOfTheOld = (step: CaseStep, first: Arrived, next: Arrived | undefin
 
 const isAlias = (arrived: Arrived) => "event" in arrived && isObject(arrived.event) && arrived.event["_tag"] === "AliasFound";
 
+const joinsAnOwnId = (arrived: Arrived, { self, steps }: BridgeCase) => {
+  if (!("event" in arrived) || !isAlias(arrived) || !isObject(arrived.event["alias"])) return false;
+  const { kind, from, to } = arrived.event["alias"];
+  const other = from === self ? to : from;
+  return kind === "person" && [from, to].includes(self) && !JSON.stringify(steps).includes(JSON.stringify(other));
+};
+
 const listedIn = (change: Json): Schema.JsonObject | undefined => {
   if (!isObject(change)) return undefined;
   const held = change["_tag"] === "ThreadUpdated" ? change["info"] : change["_tag"] === "PersonUpdated" ? change["person"] : undefined;
@@ -470,7 +480,7 @@ const hasOneReaction = (suites: ReadonlyArray<Suite>) => suites.length > 0 && su
 const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: BridgeCase, route: string, { within }: Waits, isOneReaction: boolean, at: (place: string) => void) =>
   Effect.gen(function* () {
     const given = yield* staged({ ...bridgeCase, route });
-    const { engine, stage, problems: ownProblems } = watchedWrites(yield* engineWith({ bridge, account: "account-1", route, reach: given.reach, session: given.session }), given);
+    const { engine, stage, problems: ownProblems } = watchedWrites(yield* engineWith({ bridge, account: "account-1", route, reach: given.reach, session: given.session }), given, bridgeCase.self, ownChangeProblems(bridge.capabilities));
     const { capabilities } = bridge;
     const texts = textsOf(bridgeCase);
     const answers: Array<Answered> = [];
@@ -530,12 +540,14 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     const isOwn = (arrived: Arrived) =>
       "change" in arrived &&
       posted.some((change) => {
-        const [expected, actual] = comparableArrival({ change, source: "live" }, arrived, capabilities);
+        const message = arrived.change["message"];
+        const isTimeOpen = isObject(message) && isObject(change["message"]) && change["message"]["timestamp"] === undefined;
+        const [expected, actual] = comparableArrival({ change, source: "live" }, isTimeOpen ? { ...arrived, change: { ...arrived.change, message: without(message, "timestamp") } } : arrived, capabilities);
         return differences(expected, withoutLocators(actual), "arrived").length === 0;
       });
 
     const isAllowed = (arrived: Arrived, step?: CaseStep) => {
-      if (isListed(arrived, bridgeCase, step)) return true;
+      if (isListed(arrived, bridgeCase, step) || joinsAnOwnId(arrived, bridgeCase)) return true;
       if ("change" in arrived) return isOwn(arrived) && !(step !== undefined && "change" in step && isObject(arrived.change["message"]) && isMessageOf(step.change, arrived.change["message"]["id"]));
       const { _tag: kind, state } = arrived.event;
       const isAwaited = step !== undefined && "event" in step && isObject(step.event) && step.event["state"] === state;
@@ -589,10 +601,10 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         const wanted = writeOf(action);
         const { operation } = wanted;
         const before = stage.count("writes");
-        if (action._tag === "Post" && nextWrite?.id !== undefined && nextWrite.at !== undefined) {
+        if (action._tag === "Post" && nextWrite?.id !== undefined) {
           const { id, at: timestamp, hides, until } = nextWrite;
           const content = hides === "timer" ? { contentState: "expiring", ...(until === undefined ? {} : { expiresAt: until }) } : { contentState: "normal", author: { id: bridgeCase.self, isSelf: true }, text: action.text, mentions: [], attachments: [] };
-          posted.push({ _tag: "MessageCreated", message: { id, thread: action.chat, timestamp, ...content } });
+          posted.push({ _tag: "MessageCreated", message: { id, thread: action.chat, ...(timestamp === undefined ? {} : { timestamp }), ...content } });
         }
         nextWrite = undefined;
         const answer = yield* within(askedWith(engine, action), () => `${operation} did not answer`);
@@ -882,7 +894,7 @@ const probing = ({ bridge, stage: staged }: Candidate, route: string, { longest 
     const connected = yield* within(engine.connect, () => "connect did not end");
     if (connected !== undefined) return [`connect ended with ${JSON.stringify(connected)}`];
     yield* Effect.option(within(firstOf(engine), () => "no event arrived after connect"));
-    const watched = watchedWrites(engine, stage);
+    const watched = watchedWrites(engine, stage, sample.self, ownChangeProblems(bridge.capabilities));
     const problems = yield* trial(watched.engine, watched.stage, within);
     const own = yield* watched.problems(resendWatch);
     yield* within(engine.stop, theEnd);
@@ -928,6 +940,11 @@ const sentOnce = (action: WriteAction, ends: Ending, sample: Sample): Trial => (
       ...(sent === 1 ? differences({ ...wanted }, { ...stage.lastWrite() }, `${operation} ${after}: sent`) : [`${operation} reached the service ${sent} times ${after}, and a bridge sends once`]),
     ];
   });
+
+const deletedForSelf = (action: WriteAction, sample: Sample): Trial => (engine, stage, within) => {
+  const ownSide = sentOnce(action, "accepted", sample)(engine, stage, within);
+  return Effect.map(ownSide, (problems) => (stage.count("writes") === 0 ? [] : problems.map((problem) => `on the own side, ${problem}`)));
+};
 
 const outages = { ConnectionLost: "a server error", ConnectionSilent: "no answer" } as const;
 
@@ -1040,6 +1057,7 @@ export const operationProblems = (candidate: Candidate, route: string, options: 
     const probes: ReadonlyArray<NamedTrial> = [
       { name: "undeclared-operations", trial: declaredProblems(bridge, asks) },
       ...writes.flatMap((action) => allEndings.map((ends) => ({ name: `${writeOf(action).operation}-${ends}`, trial: sentOnce(action, ends, sample) }))),
+      ...writes.flatMap((action) => (action._tag === "Delete" ? [{ name: "delete-for-self", trial: deletedForSelf({ ...action, scope: "self" }, sample) }] : [])),
       ...(isWithoutRenewal(candidate) ? [] : renewalProbes),
       { name: "rest-after-the-end", trial: restsAtTheEnd },
     ];

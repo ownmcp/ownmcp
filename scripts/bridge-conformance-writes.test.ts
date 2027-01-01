@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Duration, Effect, Semaphore, Stream } from "effect";
+import { DateTime, Duration, Effect, Queue, Semaphore, Stream } from "effect";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
 import type { BridgeCase, Candidate, CaseStep } from "../fixtures/chat/case.ts";
 import type { Sent } from "../fixtures/chat/happening.ts";
-import type { BridgeEvent, Connection } from "../packages/bridge-sdk/connect.ts";
+import type { BridgeEvent, Change, Connection } from "../packages/bridge-sdk/connect.ts";
 import { MessageId, PersonId, ThreadId } from "../packages/bridge-sdk/identity.ts";
-import type { PostRequest } from "../packages/bridge-sdk/post.ts";
+import type { Bridge } from "../packages/bridge-sdk/index.ts";
+import type { DeleteRequest, EditRequest, Posted, PostRequest } from "../packages/bridge-sdk/post.ts";
 import { fileProbes } from "./bridge-conformance-files.ts";
+import { sessionProbes } from "./bridge-conformance-session.ts";
 import { casesFolder, generalCases, operationProblems, probeReport, readSuites, runCase, sampleOf } from "./bridge-conformance.ts";
 
 const briefly = Duration.seconds(10);
@@ -29,6 +31,8 @@ const reporting = (change: (event: BridgeEvent, sent: ReadonlyMap<string, PostRe
       ...(post === undefined ? {} : { post: (request: PostRequest) => Effect.andThen(Effect.sync(() => sent.set(request.id, request)), post(request)) }),
     };
   });
+
+const live = (change: Change): BridgeEvent => ({ _tag: "Batch", source: "live", changes: [change] });
 
 const isChange = (event: BridgeEvent, _tag: string) => event._tag === "Batch" && event.changes.some((change) => change._tag === _tag);
 
@@ -62,6 +66,20 @@ describe.concurrent("an own post with files", () => {
   test("fails if the bridge reports a gap of another kind or of another chat", async () => {
     expect(await withFiles(instead((_, { thread }) => [{ _tag: "SyncGap", source: "live", changeKinds: ["ReactionAdded"], thread }]))).toHaveLength(3);
     expect(await withFiles(instead((_, { thread }) => [{ _tag: "SyncGap", source: "live", changeKinds: ["MessageCreated"], thread: { ...thread, id: ThreadId.make("chat-other") } }]))).toHaveLength(3);
+  });
+
+  const linked = (wrong: (thread: PostRequest["thread"]) => Partial<Posted>) => instead((link, { thread }) => [{ ...link, posted: { ...link.posted, ...wrong(thread) } }]);
+
+  test.each([
+    ["time", linked(() => ({ timestamp: DateTime.nowUnsafe() }))],
+    ["author", linked(() => ({ authorId: PersonId.make("person-2") }))],
+    ["author, which is null,", linked(() => ({ authorId: null }))],
+    ["state", linked(() => ({ contentState: "expiring" }))],
+    ["id", linked(() => ({ id: MessageId.make("message-other") }))],
+    ["chat", linked((thread) => ({ thread: { ...thread, id: ThreadId.make("chat-other") } }))],
+    ["time in the message itself", instead((_, { thread, content: { text } }) => [live({ _tag: "MessageCreated", message: { id: MessageId.make("message-5"), thread, timestamp: DateTime.nowUnsafe(), contentState: "normal", author: { id: PersonId.make("person-1"), isSelf: true }, text, mentions: [], attachments: [] } })])],
+  ] as const)("fails with a wrong %s", async (_, candidate) => {
+    expect((await withFiles(candidate)).some((line) => line.startsWith("FAIL Every platform, route linked, probe upload-in-three-chunks: post write-1: the bridge told the "))).toBe(true);
   });
 
   test("passes with its link, with a gap of its chat and with the message itself", async () => {
@@ -102,11 +120,20 @@ describe.concurrent("an own post and the message that the service sends back", (
   });
 
   test.each([
-    ["time", sentBack({ ...own, at: later }, normal("person-1", later)), `time ${at}, and MessageCreated of message-9 has ${later}`],
-    ["author", sentBack(other, normal("hidden-1")), "author person-1, and MessageCreated of message-9 has hidden-1"],
-    ["state", sentBack({ ...own, hides: "timer" }, { id: own.id, thread: own.chat, timestamp: at, contentState: "expiring" }), "state normal, and MessageCreated of message-9 has expiring"],
+    ["time", sentBack({ ...own, at: later }, normal("person-1", later)), `time ${later}, and only ${at} is right`],
+    ["author", sentBack(other, normal("hidden-1")), "author hidden-1, and only person-1 is right"],
+    ["state", sentBack({ ...own, hides: "timer" }, { id: own.id, thread: own.chat, timestamp: at, contentState: "expiring" }), "state expiring, and only normal is right"],
   ] as const)("fail if they differ in the %s", async (_, bridgeCase, problem) => {
-    expect(await problemsWith(defaultCandidate, bridgeCase)).toEqual([`post write-1: PostLinked has the ${problem}`]);
+    expect(await problemsWith(defaultCandidate, bridgeCase)).toEqual([`post write-1: the bridge told the ${problem}`]);
+  });
+
+  test("pass with an alias of the own person before the link, and fail with one that joins a known person", async () => {
+    const aliased = (id: string) => reporting((event) => (event._tag === "PostLinked" ? [{ _tag: "AliasFound", alias: { kind: "person", from: PersonId.make(id), to: PersonId.make(sample.self), evidence: "event" } }, { ...event, posted: { ...event.posted, authorId: PersonId.make(id) } }] : [event]));
+    const linked = general("message-linked-by-its-id");
+    const withAStranger: BridgeCase = { ...linked, steps: [{ service: { _tag: "PersonSeen", who: "person-2" } }, { change: { _tag: "PersonUpdated", person: { id: "person-2", isSelf: false } } as never, source: "live" }, ...linked.steps], changeKinds: [...linked.changeKinds, "PersonUpdated"] };
+    expect(await problemsWith(aliased("second-own-id"), linked)).toEqual([]);
+    expect(await problemsWith(defaultCandidate, withAStranger)).toEqual([]);
+    expect(await problemsWith(aliased("person-2"), withAStranger)).not.toEqual([]);
   });
 
   test("pass with two ids of the author that the bridge has joined", async () => {
@@ -124,6 +151,21 @@ describe.concurrent("an own post whose id comes without a time", () => {
     expect(await problemsWith(clocked, general("own-post-without-a-time"))).not.toEqual([]);
     expect(await problemsWith(defaultCandidate, general("own-post-without-a-time"))).toEqual([]);
   });
+
+  test("passes if the message itself brings the time later", async () => {
+    const later = reporting((event, sent) => {
+      const [request] = sent.values();
+      if (event._tag !== "SyncGap" || request === undefined) return [event];
+      return [event, live({ _tag: "MessageCreated", message: { id: MessageId.make(sample.mine.id), thread: request.thread, timestamp: DateTime.makeUnsafe(sample.mine.at), contentState: "normal", author: { id: PersonId.make(sample.self), isSelf: true }, text: request.content.text, mentions: [], attachments: [] } })];
+    });
+    expect(await problemsWith(later, general("own-post-without-a-time"))).toEqual([]);
+  });
+
+  test("is no case for a platform whose ids come with their time", async () => {
+    const timed: Candidate = { ...defaultCandidate, without: ["posts without a time", "edit times", "edits without a time"] };
+    const undeclared = await Promise.all(["own-post-without-a-time", "own-edit", "own-edit-without-a-time"].map((id) => alone(Effect.map(runCase(timed, general(id), "linked", briefly), (verdict) => verdict.undeclared))));
+    expect(undeclared.map((missing) => missing.length)).toEqual([1, 1, 1]);
+  });
 });
 
 describe.concurrent("an own edit and an own deletion", () => {
@@ -134,17 +176,76 @@ describe.concurrent("an own edit and an own deletion", () => {
     ["delete", "MessageDeleted"],
   ] as const)("fail if the service accepts the %s and no %s arrives", async (operation, kind) => {
     const silent = reporting((event) => (isChange(event, kind) ? [] : [event]));
-    expect(await probed(silent)).toEqual([`${operation} write-1: the service accepted it, and no ${kind} arrived`]);
+    expect(await probed(silent)).toEqual(Array.from({ length: operation === "delete" ? 2 : 1 }, () => `${operation} write-1: the service accepted it, and no ${kind} arrived`));
   });
 
   test("fail with another message in the change", async () => {
     const astray = reporting((event) => (event._tag === "Batch" ? [{ ...event, changes: event.changes.map((change) => (change._tag === "MessageDeleted" ? { ...change, messageId: MessageId.make("message-other") } : change)) }] : [event]));
-    expect(await probed(astray)).toHaveLength(1);
+    expect(await probed(astray)).toHaveLength(2);
   });
 
-  test("fail with the clock of the device as the time of an edit", async () => {
-    const clocked = reporting((event) => (event._tag === "Batch" ? [{ ...event, changes: event.changes.map((change) => (change._tag === "MessageEdited" ? { ...change, timestamp: DateTime.nowUnsafe() } : change)) }] : [event]));
-    expect((await problemsWith(clocked, general("own-edit"))).join("\n")).toMatch(/^step 4: arrived\.change\.timestamp: expected/u);
+  type Told = Extract<Change, { readonly _tag: "MessageEdited" | "MessageDeleted" }>;
+  const retold = (change: (told: Told) => Change, parts: Partial<Bridge> = {}): Candidate => {
+    const candidate = reporting((event) => (event._tag === "Batch" ? [{ ...event, changes: event.changes.map((held) => (held._tag === "MessageEdited" || held._tag === "MessageDeleted" ? change(held) : held)) }] : [event]));
+    return { ...candidate, bridge: { ...candidate.bridge, ...parts } };
+  };
+
+  test.each([["own-edit"], ["own-edit-without-a-time"]])("fail with the clock of the device in %s", async (id) => {
+    const clocked = retold((change) => (change._tag === "MessageEdited" ? { ...change, timestamp: DateTime.nowUnsafe() } : change));
+    expect((await problemsWith(clocked, general(id))).join("\n")).toMatch(/^step 4: arrived\.change\.timestamp: /u);
+  });
+
+  test("fail with another author", async () => {
+    const wrong = "the bridge told the author person-2, and only";
+    const problems = await probed(retold((change) => ({ ...change, authorId: PersonId.make("person-2") })));
+    expect(problems.map((problem) => problem.slice(0, problem.indexOf(wrong) + wrong.length))).toEqual(["edit", "delete", "delete"].map((operation) => `${operation} write-1: ${wrong}`));
+  });
+
+  test("fail without the chat if an id is unique in its chat alone", async () => {
+    const { messageIds: _, ...capabilities } = chatBridge.capabilities;
+    const withoutChat = (change: Told): Change => {
+      if (change._tag === "MessageEdited") return change;
+      const { thread: __, ...rest } = change;
+      return rest;
+    };
+    expect(await probed(retold(withoutChat))).toEqual([]);
+    expect(await probed(retold(withoutChat, { capabilities }))).toEqual(Array.from({ length: 2 }, () => "delete write-1: MessageDeleted arrived without its thread, and messageIds does not say that an id is unique in the whole account"));
+  });
+
+  test("fail with a kind that the bridge does not declare", async () => {
+    const deliveries: Bridge["capabilities"]["deliveries"] = [{ scope: "account", delivery: "checkpointed", changeKinds: ["MessageCreated", "MessageDeleted"] }];
+    expect(await probed(retold((change) => change, { capabilities: { ...chatBridge.capabilities, deliveries } }))).toEqual(["edit write-1: MessageEdited arrived, and deliveries does not declare it"]);
+  });
+
+  test("fail if the bridge tells of them and the service has refused them", async () => {
+    const eager = connectedAs(({ events, edit, delete: remove }) => {
+      const early = Effect.runSync(Queue.unbounded<BridgeEvent>());
+      if (edit === undefined || remove === undefined) return {};
+      return {
+        events: Stream.merge(Stream.filter(events, (event) => !isChange(event, "MessageEdited") && !isChange(event, "MessageDeleted")), Stream.fromQueue(early)),
+        edit: (request: EditRequest) => Effect.andThen(Queue.offer(early, live({ _tag: "MessageEdited", thread: request.thread, messageId: request.messageId, content: { text: request.content.text, mentions: [] } })), edit(request)),
+        delete: (request: DeleteRequest) => Effect.andThen(Queue.offer(early, live({ _tag: "MessageDeleted", thread: request.thread, messageId: request.messageId })), remove(request)),
+      };
+    });
+    expect(await probed(eager)).toEqual(["edit", "delete"].map((operation) => `${operation} write-1: the service refused it, and the bridge told of it`));
+  });
+
+  test("pass if the service sends them back later", async () => {
+    const late = connectedAs(({ events }) => ({ events: Stream.mapEffect(events, (event) => (isChange(event, "MessageEdited") || isChange(event, "MessageDeleted") ? Effect.delay(Effect.succeed(event), "500 millis") : Effect.succeed(event))) }));
+    expect(await probed(late)).toEqual([]);
+    expect(await alone(probeReport(late, "linked", { longest: briefly }, sessionProbes.filter(({ name }) => ["refused-session-and-edit", "refused-session-and-deletion"].includes(name))))).toEqual({ lines: [], failures: 0 });
+  });
+
+  test("fail if the bridge keeps a deletion on the own side to itself", async () => {
+    const silent = connectedAs(({ events, delete: remove }) => {
+      const quiet = new Set<string>();
+      if (remove === undefined) return {};
+      return {
+        events: Stream.filter(events, (event) => event._tag !== "Batch" || !event.changes.some((change) => change._tag === "MessageDeleted" && quiet.has(change.messageId))),
+        delete: (request: DeleteRequest) => Effect.andThen(Effect.sync(() => void (request.scope === "self" && quiet.add(request.messageId))), remove(request)),
+      };
+    });
+    expect(await probed(silent)).toEqual(["delete write-1: the service accepted it, and no MessageDeleted arrived"]);
   });
 });
 
