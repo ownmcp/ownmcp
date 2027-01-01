@@ -441,8 +441,9 @@ const removalOfTheOld = (step: CaseStep, first: Arrived, next: Arrived | undefin
 
 const isAlias = (arrived: Arrived) => "event" in arrived && isObject(arrived.event) && arrived.event["_tag"] === "AliasFound";
 
-const joinsAnOwnId = (arrived: Arrived, { self, steps }: BridgeCase) => {
-  if (!("event" in arrived) || !isAlias(arrived) || !isObject(arrived.event["alias"])) return false;
+const joinsAnOwnId = (arrived: Arrived, { self, steps }: BridgeCase, step?: CaseStep) => {
+  const isAwaited = step !== undefined && "event" in step && isObject(step.event) && step.event["_tag"] === "AliasFound";
+  if (isAwaited || !("event" in arrived) || !isAlias(arrived) || !isObject(arrived.event["alias"])) return false;
   const { kind, from, to } = arrived.event["alias"];
   const other = from === self ? to : from;
   return kind === "person" && [from, to].includes(self) && !JSON.stringify(steps).includes(JSON.stringify(other));
@@ -547,7 +548,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
       });
 
     const isAllowed = (arrived: Arrived, step?: CaseStep) => {
-      if (isListed(arrived, bridgeCase, step) || joinsAnOwnId(arrived, bridgeCase)) return true;
+      if (isListed(arrived, bridgeCase, step) || joinsAnOwnId(arrived, bridgeCase, step)) return true;
       if ("change" in arrived) return isOwn(arrived) && !(step !== undefined && "change" in step && isObject(arrived.change["message"]) && isMessageOf(step.change, arrived.change["message"]["id"]));
       const { _tag: kind, state } = arrived.event;
       const isAwaited = step !== undefined && "event" in step && isObject(step.event) && step.event["state"] === state;
