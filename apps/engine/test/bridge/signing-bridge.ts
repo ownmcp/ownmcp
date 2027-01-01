@@ -78,6 +78,7 @@ export const signingBridge = (mark: string): Bridge => {
           case "loops":
             yield* Effect.forkChild(offer(code), { startImmediately: true });
             yield* Effect.sleep("50 millis");
+            noted("loops");
             for (;;);
           default:
             return yield* offer(code);

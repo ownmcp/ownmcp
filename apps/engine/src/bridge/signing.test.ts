@@ -51,7 +51,7 @@ describe("a sign-in in a worker of its own", () => {
     const { run, start, saved } = await placed();
     const end = await run(
       Effect.gen(function* () {
-        const { clock, pass } = yield* clockThatSkips(limits.readyMillis);
+        const { clock, pass } = yield* clockThatSkips(limits.readyMillis + limits.cleanEndMillis);
         return yield* Effect.gen(function* () {
           const signIn = yield* start("asks");
           const first = offered(yield* signIn.next());
@@ -68,7 +68,7 @@ describe("a sign-in in a worker of its own", () => {
     const { run, start } = await placed({ limits: { lockMillis: 0 }, program: { executable: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"] } });
     const end = await run(
       Effect.gen(function* () {
-        const { clock, pass } = yield* clockThatSkips(limits.readyMillis);
+        const { clock, pass } = yield* clockThatSkips(limits.readyMillis + limits.cleanEndMillis);
         return yield* Effect.gen(function* () {
           const signIn = yield* start("asks");
           yield* pass;
@@ -99,6 +99,11 @@ describe("a sign-in in a worker of its own", () => {
     }));
     expect({ end, again, alive, started: pids().length }).toEqual({ end: expected, again: expected, alive: [], started: 1 });
     expect(logs.join()).not.toContain("canary");
+  }, 60_000);
+
+  test("proves the person also if its scope closes only after the time for a start", async () => {
+    const { run, start } = await placed({ limits: { readyMillis: 4_000 } });
+    expect(await run(Effect.flatMap(start("never-closes"), ({ next }) => next()))).toEqual(proven);
   }, 60_000);
 
   test("is over only after a save that was still on its way", async () => {

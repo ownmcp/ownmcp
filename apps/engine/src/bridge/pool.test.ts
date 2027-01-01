@@ -682,6 +682,82 @@ describe("the sign-in of an account that has a worker", () => {
     expect({ ...seen, started: pids().length }).toEqual({ alive: 0, folder: how === "retire", end: "Stopped", waiting: "Failure", started: 1 });
   }, 60_000);
 
+  test("is let go by its caller only after its process is gone, also while a disconnect ends it", async () => {
+    const { pool, start, alive, notes } = await signing({ limits: { cleanEndMillis: 1_000 } });
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const caller = yield* Scope.fork(yield* Effect.scope);
+      yield* Effect.flatMap(Scope.provide(start("loops"), caller), ({ next }) => next());
+      yield* Effect.promise(() => settled(() => notes().includes("loops")));
+      const disconnect = yield* Effect.forkScoped(pool.retire("a"));
+      yield* Effect.sleep("100 millis");
+      const before = alive();
+      yield* Scope.close(caller, Exit.void);
+      const after = alive();
+      yield* Fiber.join(disconnect);
+      return { before, after };
+    })));
+    expect(seen).toEqual({ before: 1, after: 0 });
+  }, 60_000);
+
+  test.each(["cancel", "retire"] as const)("is gone with its process once a deletion beside a running %s is done", async (how) => {
+    const { pool, start, alive, notes, directoryOf } = await signing({ limits: { cleanEndMillis: 1_000 } });
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const caller = yield* Scope.fork(yield* Effect.scope);
+      yield* Effect.flatMap(Scope.provide(start("loops"), caller), ({ next }) => next());
+      yield* Effect.promise(() => settled(() => notes().includes("loops")));
+      yield* Effect.forkScoped(how === "cancel" ? Scope.close(caller, Exit.void) : pool.retire("a"));
+      yield* Effect.sleep("100 millis");
+      const before = alive();
+      yield* pool.forget("a");
+      return { before, after: alive(), folder: existsSync(directoryOf("a")) };
+    })));
+    expect(seen).toEqual({ before: 1, after: 0, folder: false });
+  }, 60_000);
+
+  test("is refused while the account is deleted", async () => {
+    const { pool, use, start, plant, alive, directoryOf } = await signing();
+    plant("a", "slow-end");
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      yield* use("a", read("echo"));
+      const deleting = yield* Effect.forkScoped(pool.forget("a"));
+      yield* Effect.sleep("300 millis");
+      const arrived = yield* Effect.exit(start("shows"));
+      yield* Fiber.join(deleting);
+      return { arrived: arrived._tag, alive: alive(), folder: existsSync(directoryOf("a")) };
+    })));
+    expect(seen).toEqual({ arrived: "Failure", alive: 0, folder: false });
+  }, 60_000);
+
+  test.each([["waits", "stop"], ["waits", "close"], ["runs", "stop"], ["runs", "close"]] as const)("that %s ends with a %s of its bridge or of the pool", async (when, how) => {
+    let isStopped = false;
+    const { pool, use, start, plant, alive, close } = await signing({ isStopped: () => isStopped });
+    plant("a", "slow-end");
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      if (when === "waits") yield* use("a", read("echo"));
+      const starting = yield* Effect.forkScoped(Effect.exit(Effect.tap(start("shows"), ({ next }) => next())));
+      yield* when === "waits" ? Effect.sleep("300 millis") : Fiber.join(starting);
+      const before = alive();
+      yield* how === "stop" ? pool.renew(["a"], () => void (isStopped = true)) : Effect.promise(close);
+      const signIn = yield* Fiber.join(starting);
+      return { before, started: signIn._tag, alive: alive() };
+    })));
+    expect(seen).toEqual({ before: 1, started: when === "waits" ? "Failure" : "Success", alive: 0 });
+  }, 60_000);
+
+  test("is gone once a disconnect during its start is done", async () => {
+    const { pool, start, alive } = await signing();
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const starting = yield* Effect.forkScoped(Effect.exit(start("shows")));
+      yield* Effect.yieldNow;
+      yield* pool.retire("a");
+      const after = alive();
+      yield* Fiber.join(starting);
+      yield* Effect.sleep("1 second");
+      return { after, later: alive() };
+    })));
+    expect(seen).toEqual({ after: 0, later: 0 });
+  }, 60_000);
+
   test("is refused for a bridge that is not admitted or is stopped, without a process", async () => {
     const outcomes = await Promise.all([{ admits: () => false }, { isStopped: () => true }].map(async (options) => {
       const { pool, start, pids } = await signing(options);
