@@ -33,6 +33,10 @@ const Side = Schema.Literals(["read", "write"]);
 
 type Side = typeof Side.Type;
 
+export const Editing = Schema.Struct({ note: Schema.NullOr(Schema.String), saving: Schema.Boolean });
+
+export const Pressed = Schema.Struct({ step: Schema.Literals(["save", "cancel"]), at: Schema.Number });
+
 const IntegrationMessage = UiSchema.TaggedEnum({
   Read: { profile: ClientProfile },
   ReadRegistration: { read: RegistrationRead, at: Schema.Number },
@@ -54,6 +58,7 @@ const IntegrationMessage = UiSchema.TaggedEnum({
 
 const IntegrationEvents = UiSchema.TaggedEnum({
   Named: { holder: Schema.NullOr(Schema.String), label: Schema.NullOr(Schema.String) },
+  Edited: { editing: Schema.NullOr(Editing) },
 });
 
 class SaveIntegration extends Command.Service<SaveIntegration>()("ownmcp/SaveIntegration", {
@@ -106,11 +111,26 @@ const subtitle = (accounts: number, actions: ReadonlyArray<IntegrationAction>) =
   return `${held}, ${every ? "all" : "most"} actions on ${siteOf(common)}`;
 };
 
+const offeredTo = ({ access, registration }: { readonly access: AccessView | null; readonly registration: ClientRegistration | null }) => (registration !== null && principalOf(registration) === null ? null : access);
+
+const editingOf = (model: { readonly access: AccessView | null; readonly registration: ClientRegistration | null; readonly saving: boolean }, integration: string): typeof Editing.Type | null => {
+  const access = offeredTo(model);
+  const offering = access?.offered[integration];
+  if (access === null || offering === undefined || !dirty(access.draft)) return null;
+  const labelFor = labelOf(access.accounts);
+  return {
+    note: saveNote(access.draft, ownAccounts(access.accounts, integration), offering.actions.map((action) => actionOf(integration, action)), (account) => labelFor(keyOf(account))),
+    saving: model.saving,
+  };
+};
+
+const sameEditing = Schema.toEquivalence(Schema.NullOr(Editing));
+
 const band = "bg-muted/50 flex items-center gap-3 border-t px-4 py-3";
 
 export const AssistantIntegrationNoDeps = Html.component({
   name: "AssistantIntegration",
-  props: Schema.Struct({ holder: Holder, integration: Schema.String, account: Schema.NullOr(Schema.String), waiting: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({ holder: Holder, integration: Schema.String, account: Schema.NullOr(Schema.String), waiting: Schema.NullOr(Schema.String), pressed: Schema.NullOr(Pressed) }),
   model: Schema.Struct({
     profile: Schema.NullOr(ClientProfile),
     registration: Schema.NullOr(ClientRegistration),
@@ -145,7 +165,7 @@ export const AssistantIntegrationNoDeps = Html.component({
     const actionsNamed = (names: ReadonlyArray<string>): ReadonlyArray<Action> =>
       (access?.offered[integration]?.actions ?? []).filter((action) => names.includes(action.name)).map((action) => actionOf(integration, action));
     const refreshed = (snapshot: Snapshot) => viewOf(access, snapshot, integration, $.props.account);
-    return IntegrationMessage.match(message, {
+    const next = IntegrationMessage.match(message, {
       Read: ({ profile }) => {
         const evolved = $.evolve({ profile, unread: null });
         return access === null && $.model.accessUnread === null ? evolved : evolved.emit(named(profile, access));
@@ -184,12 +204,15 @@ export const AssistantIntegrationNoDeps = Html.component({
       SaveRefused: ({ error, snapshot, at }) =>
         $.evolve({ saving: false, savedAt: at, accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess), accessUnread: null, access: snapshot === null ? access : refreshed(snapshot) }),
     });
+    const editing = editingOf(next.model, integration);
+    return sameEditing(editing, editingOf($.model, integration)) ? next : next.emit(IntegrationEvents.Edited({ editing }));
   },
-  subscriptions: ({ props: { holder }, model: { registration } }) => {
+  subscriptions: ({ props: { holder, pressed }, model: { registration } }) => {
     const held = kindOf(holder);
     const { id, place } = held;
     const principal = held.kind === "registration" ? registration && principalOf(registration) : held.principal;
     return [
+      ...(pressed === null ? [] : [Subscription.make(`press ${pressed.at}`, Stream.make(pressed.step === "save" ? IntegrationMessage.SaveRequested() : IntegrationMessage.Cancelled()))]),
       ...(held.kind === "profile"
         ? [
             Subscription.make(
@@ -220,8 +243,7 @@ export const AssistantIntegrationNoDeps = Html.component({
     const { integration, waiting } = h.props;
     const { registration, listUnread } = model;
     const held = kindOf(h.props.holder);
-    const closed = registration !== null && principalOf(registration) === null;
-    const access = closed ? null : model.access;
+    const access = offeredTo(model);
     const offering = access?.offered[integration];
     const refusal = access?.refused[integration];
     const failure = model.unread ?? (listUnread === null ? model.accessUnread : null) ?? model.accessFailure ?? (refusal === undefined ? null : failureText(refusal, held.place));
@@ -239,10 +261,9 @@ export const AssistantIntegrationNoDeps = Html.component({
     const common = commonOrigin(offering.actions);
     const searching = model.query.trim() !== "";
     const found = new Set(offering.actions.filter((action) => matches(action, model.query)).map((action) => action.name));
-    const editing = dirty(draft);
     const labelFor = labelOf(access.accounts);
     const name = (account: Account) => labelFor(keyOf(account));
-    const note = editing ? saveNote(draft, accounts, actions, name) : null;
+    const note = editingOf(model, integration)?.note ?? null;
 
     const row = (action: Action) => {
       const state = stateOf(draft, accounts, action);
@@ -316,18 +337,10 @@ export const AssistantIntegrationNoDeps = Html.component({
 
     return h.div.class("contents").children(
       ...notices,
-      h.div.key("identity").class("flex flex-col gap-3 md:flex-row md:items-start").children(
-        h.div.class("flex min-w-0 grow flex-col").children(
-          h.h2.class("text-xl leading-7 font-semibold wrap-break-word").children(offering.label),
-          h.p.class("text-muted-foreground text-sm leading-5").children(subtitle(accounts.length, offering.actions)),
-        ),
-        editing
-          ? h.div.class("flex shrink-0 items-center gap-2").children(
-              note === null ? null : h.p.attr("data-slot", "save-note").class("text-muted-foreground mr-2 text-sm leading-5").children(note),
-              Button(h, { variant: "outline", props: { disabled: model.saving, focusableWhenDisabled: true }, onPress: IntegrationMessage.Cancelled() }).children("Cancel"),
-              Button(h, { props: { disabled: model.saving, focusableWhenDisabled: true }, onPress: IntegrationMessage.SaveRequested() }).children("Save"),
-            )
-          : null,
+      h.div.key("identity").class("flex min-w-0 flex-col").children(
+        h.h2.class("text-xl leading-7 font-semibold wrap-break-word").children(offering.label),
+        h.p.class("text-muted-foreground text-sm leading-5").children(subtitle(accounts.length, offering.actions)),
+        note === null ? null : h.p.attr("data-slot", "save-note").class("text-sm leading-5 wrap-break-word lg:hidden").children(note),
       ),
       access.changed.length === 0 ? null : h.p.key("changed").attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed)),
       AccountChips(h, {
