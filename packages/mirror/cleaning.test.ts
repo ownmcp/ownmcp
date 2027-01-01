@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { copyFile } from "node:fs/promises";
 import path from "node:path";
-import { Deferred, Effect, Exit } from "effect";
-import type { SqlClient } from "effect/sql";
+import { Deferred, Effect, Exit, Fiber } from "effect";
+import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Carrier } from "./carrier.ts";
-import { type AtCommitPoint, largeDeletion } from "./generation.ts";
+import { type AtCommitPoint, batchRows, largeDeletion } from "./generation.ts";
 import { type Mirror, type MirrorOptions, mirrorMigrations } from "./mirror.ts";
 import { search } from "./search.ts";
 import { searchChecked } from "./snapshot.ts";
@@ -187,6 +187,83 @@ describe("the words of a large deletion", () => {
       expect(outcome).toEqual({ hits: left, settled: ["stay1"], words: [], sound: ["ok"] });
     });
   });
+
+  const mostRounds = 200;
+  for (const [what, halt] of [["go on without an end", 0], ["go on, also after a stop on the way", 2]] as const) {
+    test(`leave beside new messages that ${what}, and the index changes with each message in it once`, async () => {
+      await scratch(async (directory) => {
+        const file = await template(directory);
+        const halted = Deferred.makeUnsafe<void>();
+        const rests: Array<number> = [];
+        const written: Array<ReadonlyArray<string>> = [];
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            const arrivals = Deferred.makeUnsafe<Mirror>();
+            const writer = Deferred.makeUnsafe<Fiber.Fiber<void>>();
+            let isOver = false;
+            const arrived = (mirror: Mirror) =>
+              Effect.suspend(() => {
+                if (written.length === mostRounds) return Effect.void;
+                const ids = names(`late${written.length}x`, batchRows + 100);
+                const edited = written.at(-1)?.[0];
+                written.push(ids);
+                return mirror.commit(batch([...ids.map((id) => change(`harbour late ${id}`, { id })), ...(edited === undefined ? [] : [change(`harbour edited ${edited}`, { id: edited, at: 2 })])]));
+              });
+            const atCommitPoint: AtCommitPoint = (point) =>
+              Effect.gen(function* () {
+                if (point === "C*") isOver = true;
+                if (!point.startsWith("caught up")) return;
+                yield* Effect.orDie(Effect.flatMap(Deferred.await(arrivals), arrived));
+                const [left] = yield* Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ readonly texts: number }>`SELECT count(*) AS texts FROM search_dirty_b`);
+                rests.push(left?.texts ?? -1);
+                if (rests.length === halt) return yield* Effect.andThen(Deferred.succeed(halted, undefined), Effect.never);
+              });
+            const proven = () =>
+              Effect.as(
+                Effect.orDie(
+                  Effect.flatMap(Deferred.await(arrivals), (mirror) =>
+                    Effect.andThen(
+                      Effect.forEach([1, 2, 3, 4], () => arrived(mirror)),
+                      Effect.flatMap(
+                        Effect.forkDetach(
+                          Effect.orDie(
+                            Effect.gen(function* () {
+                              while (!isOver && written.length < mostRounds) yield* Effect.andThen(arrived(mirror), Effect.yieldNow);
+                            }),
+                          ),
+                        ),
+                        (fiber) => Deferred.succeed(writer, fiber),
+                      ),
+                    ),
+                  ),
+                ),
+                { _tag: "Proven", isSound: true } as const,
+              );
+            const { mirror, sql } = yield* opened(file, { atCommitPoint, proven });
+            yield* Deferred.succeed(arrivals, mirror);
+            yield* removedAll(mirror, goes);
+            yield* halt === 0 ? mirror.cleaned : Deferred.await(halted);
+            isOver = true;
+            yield* Fiber.join(yield* Deferred.await(writer));
+            return { slot: (yield* mirror.active).slot, sound: yield* sound(sql) };
+          }),
+        );
+        const after = await runMirror(
+          Effect.gen(function* () {
+            const { mirror, sql } = yield* opened(file);
+            const hits = Effect.forEach(["harbour note", ...written.keys().map((at) => `late${at}x`)], (query) => found(mirror, query));
+            const atOnce = yield* hits;
+            yield* mirror.cleaned;
+            return { atOnce, hits: yield* hits, words: yield* columnsWith(sql, secret), careful: yield* careful(sql), sound: yield* sound(sql) };
+          }),
+        );
+        const hits = [stays.toSorted(), ...written.map((ids) => ids.toSorted())];
+        expect({ outcome, after }).toEqual({ outcome: { slot: halt === 0 ? "b" : "a", sound: ["ok"] }, after: { ...clean, atOnce: hits, hits } });
+        expect(written.length).toBeLessThan(mostRounds);
+        expect({ steps: rests.length > 1, last: halt === 0 ? rests.at(-1) : 0 }).toEqual({ steps: true, last: 0 });
+      });
+    });
+  }
 
   test("take no hit from a search that began before the index changed", async () => {
     await scratch(async (directory) => {
