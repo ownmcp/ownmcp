@@ -38,7 +38,7 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                 readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved";
                 readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
             };
-            readonly exchanges: readonly {
+            readonly exchanges: readonly ({
                 readonly request: {
                     readonly url: string;
                     readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -98,13 +98,77 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     };
                     readonly redirect?: string;
                 };
-            }[];
+            } | {
+                readonly page: {
+                    readonly url: string;
+                    readonly number?: number;
+                };
+                readonly read: {
+                    readonly entries: number;
+                    readonly landing: string;
+                    readonly regions: {
+                        readonly [x: string]: {
+                            readonly text: string;
+                            readonly links: readonly {
+                                readonly name: string;
+                                readonly kind: string;
+                                readonly id?: string;
+                                readonly url?: string;
+                            }[];
+                            readonly cut?: true;
+                        };
+                    };
+                    readonly fields: {
+                        readonly [x: string]: string;
+                    };
+                    readonly kept?: readonly string[];
+                    readonly unsettled?: true;
+                };
+            } | {
+                readonly page: {
+                    readonly url: string;
+                    readonly number?: number;
+                };
+                readonly absent: true;
+            } | {
+                readonly page: {
+                    readonly url: string;
+                    readonly number?: number;
+                };
+                readonly failed: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved";
+            } | {
+                readonly press: {
+                    readonly url: string;
+                    readonly number?: number;
+                };
+                readonly did?: {
+                    readonly state: string;
+                    readonly fields?: readonly {
+                        readonly required: boolean;
+                        readonly kind: "number" | "text" | "choices" | "suggestion" | "choice" | "checkbox";
+                        readonly label: string;
+                        readonly value?: string;
+                        readonly options?: readonly string[];
+                        readonly problem?: "missing" | "not_named" | "unknown_field" | "unknown_option";
+                    }[];
+                };
+            } | {
+                readonly press: {
+                    readonly url: string;
+                    readonly number?: number;
+                };
+                readonly failed: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved";
+            })[];
+            readonly unique?: {
+                readonly [x: string]: string;
+            };
             readonly binding?: {
                 readonly account?: string;
                 readonly subject?: string;
                 readonly device?: string;
                 readonly generation?: number;
             };
+            readonly continuation?: string;
             readonly then?: readonly {
                 readonly expect: {
                     readonly result: Json_2;
@@ -113,18 +177,17 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved";
                     readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
                 };
-                readonly follow?: true;
                 readonly input?: Json_2;
+                readonly follow?: true;
                 readonly binding?: {
                     readonly account?: string;
                     readonly subject?: string;
                     readonly device?: string;
                     readonly generation?: number;
                 };
-                readonly tool?: string;
                 readonly continuation?: string;
+                readonly tool?: string;
             }[];
-            readonly continuation?: string;
             readonly cookies?: {
                 readonly [x: string]: string;
             };

@@ -7,6 +7,7 @@
 import { CoreType } from '@ownmcp.dev/contracts/core';
 import { Result } from 'effect';
 import { Schema } from 'effect';
+import { SchemaIssue } from 'effect';
 
 // @public (undocumented)
 export const Binding: Schema.Struct<{
@@ -87,11 +88,18 @@ export type Expectation = typeof Expectation.Type;
 // @public (undocumented)
 export const fileRefusals: (name: string) => {
     refusalAt: (path: ReadonlyArray<string | number>, reason: string) => Refusal;
+    refusalsOf: (issue: SchemaIssue.Issue, above?: ReadonlyArray<string | number>) => Refusal[];
     failed: (refusals: ReadonlyArray<Refusal>) => Result.Result<never, Refusals>;
 };
 
 // @public (undocumented)
 export const Generation: Schema.Int;
+
+// @public (undocumented)
+export type PageExchange = (typeof pageExchanges)[number]["Type"];
+
+// @public (undocumented)
+export type PressExchange = (typeof pressExchanges)[number]["Type"];
 
 // @public (undocumented)
 export const RecordedBody: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
@@ -196,7 +204,8 @@ export const ReplayCase: Schema.Struct<{
         readonly generation: Schema.Int;
         readonly identities: Schema.$Array<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
     }>>>;
-    readonly exchanges: Schema.$Array<Schema.Struct<{
+    readonly unique: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+    readonly exchanges: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
         readonly request: Schema.Struct<{
             readonly method: Schema.Literals<readonly ["GET", "POST", "PUT", "PATCH", "DELETE"]>;
             readonly url: Schema.String;
@@ -242,7 +251,63 @@ export const ReplayCase: Schema.Struct<{
             headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
             redirect: Schema.optionalKey<Schema.String>;
         }>]>>;
-    }>>;
+    }>, Schema.Struct<{
+        readonly page: Schema.Struct<{
+            readonly url: Schema.String;
+            readonly number: Schema.optionalKey<Schema.Int>;
+        }>;
+        readonly read: Schema.Struct<{
+            readonly landing: Schema.String;
+            readonly fields: Schema.$Record<Schema.String, Schema.String>;
+            readonly regions: Schema.$Record<Schema.String, Schema.Struct<{
+                readonly text: Schema.String;
+                readonly links: Schema.$Array<Schema.Struct<{
+                    readonly kind: Schema.String;
+                    readonly name: Schema.String;
+                    readonly id: Schema.optionalKey<Schema.String>;
+                    readonly url: Schema.optionalKey<Schema.String>;
+                }>>;
+                readonly cut: Schema.optionalKey<Schema.Literal<true>>;
+            }>>;
+            readonly entries: Schema.Int;
+            readonly kept: Schema.optionalKey<Schema.$Array<Schema.String>>;
+            readonly unsettled: Schema.optionalKey<Schema.Literal<true>>;
+        }>;
+    }>, Schema.Struct<{
+        readonly page: Schema.Struct<{
+            readonly url: Schema.String;
+            readonly number: Schema.optionalKey<Schema.Int>;
+        }>;
+        readonly absent: Schema.Literal<true>;
+    }>, Schema.Struct<{
+        readonly page: Schema.Struct<{
+            readonly url: Schema.String;
+            readonly number: Schema.optionalKey<Schema.Int>;
+        }>;
+        readonly failed: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved")[]>;
+    }>, Schema.Struct<{
+        readonly press: Schema.Struct<{
+            readonly url: Schema.String;
+            readonly number: Schema.optionalKey<Schema.Int>;
+        }>;
+        readonly did: Schema.optionalKey<Schema.Struct<{
+            readonly state: Schema.String;
+            readonly fields: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+                readonly label: Schema.String;
+                readonly kind: Schema.Literals<readonly ["text", "number", "choice", "choices", "suggestion", "checkbox"]>;
+                readonly required: Schema.Boolean;
+                readonly value: Schema.optionalKey<Schema.String>;
+                readonly options: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                readonly problem: Schema.optionalKey<Schema.Literals<readonly ["missing", "not_named", "unknown_field", "unknown_option"]>>;
+            }>>>;
+        }>>;
+    }>, Schema.Struct<{
+        readonly press: Schema.Struct<{
+            readonly url: Schema.String;
+            readonly number: Schema.optionalKey<Schema.Int>;
+        }>;
+        readonly failed: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved")[]>;
+    }>]>>;
 }>;
 
 // @public (undocumented)
@@ -299,7 +364,8 @@ export const ReplayCases: Schema.Struct<{
             readonly generation: Schema.Int;
             readonly identities: Schema.$Array<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
         }>>>;
-        readonly exchanges: Schema.$Array<Schema.Struct<{
+        readonly unique: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+        readonly exchanges: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
             readonly request: Schema.Struct<{
                 readonly method: Schema.Literals<readonly ["GET", "POST", "PUT", "PATCH", "DELETE"]>;
                 readonly url: Schema.String;
@@ -345,7 +411,63 @@ export const ReplayCases: Schema.Struct<{
                 headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
                 redirect: Schema.optionalKey<Schema.String>;
             }>]>>;
-        }>>;
+        }>, Schema.Struct<{
+            readonly page: Schema.Struct<{
+                readonly url: Schema.String;
+                readonly number: Schema.optionalKey<Schema.Int>;
+            }>;
+            readonly read: Schema.Struct<{
+                readonly landing: Schema.String;
+                readonly fields: Schema.$Record<Schema.String, Schema.String>;
+                readonly regions: Schema.$Record<Schema.String, Schema.Struct<{
+                    readonly text: Schema.String;
+                    readonly links: Schema.$Array<Schema.Struct<{
+                        readonly kind: Schema.String;
+                        readonly name: Schema.String;
+                        readonly id: Schema.optionalKey<Schema.String>;
+                        readonly url: Schema.optionalKey<Schema.String>;
+                    }>>;
+                    readonly cut: Schema.optionalKey<Schema.Literal<true>>;
+                }>>;
+                readonly entries: Schema.Int;
+                readonly kept: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                readonly unsettled: Schema.optionalKey<Schema.Literal<true>>;
+            }>;
+        }>, Schema.Struct<{
+            readonly page: Schema.Struct<{
+                readonly url: Schema.String;
+                readonly number: Schema.optionalKey<Schema.Int>;
+            }>;
+            readonly absent: Schema.Literal<true>;
+        }>, Schema.Struct<{
+            readonly page: Schema.Struct<{
+                readonly url: Schema.String;
+                readonly number: Schema.optionalKey<Schema.Int>;
+            }>;
+            readonly failed: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved")[]>;
+        }>, Schema.Struct<{
+            readonly press: Schema.Struct<{
+                readonly url: Schema.String;
+                readonly number: Schema.optionalKey<Schema.Int>;
+            }>;
+            readonly did: Schema.optionalKey<Schema.Struct<{
+                readonly state: Schema.String;
+                readonly fields: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+                    readonly label: Schema.String;
+                    readonly kind: Schema.Literals<readonly ["text", "number", "choice", "choices", "suggestion", "checkbox"]>;
+                    readonly required: Schema.Boolean;
+                    readonly value: Schema.optionalKey<Schema.String>;
+                    readonly options: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                    readonly problem: Schema.optionalKey<Schema.Literals<readonly ["missing", "not_named", "unknown_field", "unknown_option"]>>;
+                }>>>;
+            }>>;
+        }>, Schema.Struct<{
+            readonly press: Schema.Struct<{
+                readonly url: Schema.String;
+                readonly number: Schema.optionalKey<Schema.Int>;
+            }>;
+            readonly failed: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved")[]>;
+        }>]>>;
     }>>;
 }>;
 
