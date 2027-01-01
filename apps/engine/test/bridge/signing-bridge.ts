@@ -68,7 +68,12 @@ export const signingBridge = (mark: string): Bridge => {
             return identity;
           }
           case "never-closes":
-            yield* Effect.addFinalizer(() => Effect.never);
+          case "fails-and-never-closes":
+            yield* Effect.addFinalizer(() => Effect.andThen(Effect.ignore(save("closing")), Effect.never));
+            return attempt === "never-closes" ? identity : yield* failures.unauthenticated();
+          case "saves-beside":
+            yield* Effect.forkDetach(save("beside"), { startImmediately: true });
+            yield* Effect.sleep("300 millis");
             return identity;
           case "loops":
             yield* Effect.forkChild(offer(code), { startImmediately: true });

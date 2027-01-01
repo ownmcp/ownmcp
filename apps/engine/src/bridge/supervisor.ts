@@ -201,7 +201,7 @@ export const startSignIn = (options: SignInOptions): Effect.Effect<RunningSignIn
     const offers = makeOffers();
     let proof: SourceEnd | undefined;
     const work = { keeper: options.keeper, name: `sign-in worker of account ${options.binding.account}`, purpose: { _tag: "SignIn" as const, ...serves(options, limits), attempt: options.attempt }, settlesWithin: limits.readyMillis };
-    const { end, isOver, talk } = yield* inOwnScope(
+    const { end, isOver, remote, talk } = yield* inOwnScope(
       started(options, limits, work, ({ post }) => ({
         post,
         isSettled: offers.hasOffered,
@@ -214,7 +214,7 @@ export const startSignIn = (options: SignInOptions): Effect.Effect<RunningSignIn
         }),
       })),
     );
-    const over = Effect.map(end, () => proof ?? stopped);
+    const over = Effect.map(Effect.andThen(end, remote.drained), () => proof ?? stopped);
     const sent = (offer: number, message: FromEngine) =>
       Effect.suspend(() => {
         if (isOver() || !offers.isOpen(offer)) return Effect.void;
