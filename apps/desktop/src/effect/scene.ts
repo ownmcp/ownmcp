@@ -5,7 +5,7 @@ import "./scene.css"
 import { installHook, report, until } from "./gate-hook.ts"
 import { Button } from "./ui/button.ts"
 import { Checkbox } from "./ui/checkbox.ts"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog.ts"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, LeaveButton } from "./ui/dialog.ts"
 import { DropdownMenu } from "./ui/dropdown-menu.ts"
 import { ScrollArea } from "./ui/scroll-area.ts"
 import { Select } from "./ui/select.ts"
@@ -136,12 +136,12 @@ const Scene = Html.component({
               DialogContent(
                 h,
                 dialog,
-                { closeLabel: "Close" },
+                {
+                  closeLabel: "Close",
+                  label: "Discard this draft?",
+                  footer: DialogFooter(h, { apart: true }).children(LeaveButton(h, dialog, "Keep editing"), Button(h, { size: "sm", onPress: SceneMessage.Discarded() }).children("Discard")),
+                },
                 DialogHeader(h).children(DialogTitle(h, dialog).children("Discard this draft?"), DialogDescription(h, dialog).children("Your text is lost.")),
-                DialogFooter(h).children(
-                  Button(h, { variant: "outline", element: dialog.close(h.button) }).children("Keep editing"),
-                  Button(h, { onPress: SceneMessage.Discarded() }).children("Discard"),
-                ),
               ),
             ),
         }),

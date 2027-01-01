@@ -3,7 +3,7 @@ import { commandLine } from "@ownmcp.dev/actions/reports";
 import type { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { Button, buttonVariants } from "./ui/button.ts";
-import { DialogBody, DialogDescription, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
+import { ComeIntoView, DialogDescription, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
 import { Icon } from "./ui/icon.ts";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "./ui/icons.ts";
 import { cn } from "./ui/utils.ts";
@@ -45,20 +45,16 @@ export const header = <Msg>(h: Html.H<Msg>, dialog: DialogParts, title: View.Inp
       about === null ? null : DialogDescription(h, dialog).class("text-pretty wrap-anywhere").children(about),
     );
 
-type Fold<Msg> = { readonly label: string; readonly name: string; readonly unfolded: boolean; readonly onToggle: NoInfer<Msg> };
+type Fold<Msg> = { readonly name: string; readonly unfolded: boolean; readonly onToggle: NoInfer<Msg> };
 
-export const FoldBox = <Msg>(h: Html.H<Msg>, { label, name, unfolded, onToggle }: Fold<Msg>, content: View.Content<NoInfer<Msg>>) =>
-  DialogBody(
-    h,
-    { key: "text", label },
-    h.div.class(card).children(
-      h.button
-        .class("flex h-10 w-full items-center justify-between px-3 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset")
-        .attrs({ type: "button", "aria-expanded": unfolded ? "true" : "false" })
-        .on("click", onToggle)
-        .children(name, Icon(h, unfolded ? ChevronUpIcon : ChevronDownIcon, { class: "text-muted-foreground size-4" })),
-      unfolded ? content : null,
-    ),
+export const FoldBox = <Msg>(h: Html.H<Msg>, { name, unfolded, onToggle }: Fold<Msg>, content: View.Content<NoInfer<Msg>>) =>
+  h.div.class(card).children(
+    h.button
+      .class("flex h-10 w-full items-center justify-between px-3 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset")
+      .attrs({ type: "button", "aria-expanded": unfolded ? "true" : "false" })
+      .on("click", onToggle)
+      .children(name, Icon(h, unfolded ? ChevronUpIcon : ChevronDownIcon, { class: "text-muted-foreground size-4" })),
+    unfolded ? content : null,
   );
 
 export const TextBox = <Msg>(h: Html.H<Msg>, { text, ...fold }: Omit<Fold<Msg>, "name"> & { readonly text: string }) =>
@@ -72,7 +68,7 @@ export const TextBox = <Msg>(h: Html.H<Msg>, { text, ...fold }: Omit<Fold<Msg>, 
   );
 
 export const copyLine = <Msg>(h: Html.H<Msg>, copied: boolean | null, extra?: string) =>
-  h.p.attr("role", "status").class(copied === false ? cn("text-muted-foreground text-sm leading-5", extra) : "sr-only").children(copied === null ? null : copied ? copy.copied : copy.uncopied);
+  h.p.attr("role", "status").class(copied === false ? cn("text-muted-foreground text-sm leading-5", extra) : "sr-only").children(copied === null ? null : copied ? copy.copied : h.span.onMount(ComeIntoView()).children(copy.uncopied));
 
 export const CopyTextButton = <Msg>(h: Html.H<Msg>, { copied, onCopy }: { readonly copied: boolean | null; readonly onCopy: NoInfer<Msg> }) =>
   Button(h, { size: "sm", onPress: onCopy }).children(Icon(h, copied === true ? CheckIcon : CopyIcon), copy.copy);
