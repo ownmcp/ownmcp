@@ -31,6 +31,7 @@ import { hasDesktopControl, readingWrites } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
 import { type ActionCaller, actionCaller, desktop, type Ended, type Entries, opensNothing, owner, Principal, Profiles, stdio, tailscale, unknownAssistant } from "./profiles.ts";
 import { type RegistrationEntry, Registrations } from "./registrations.ts";
+import { RecipeRegistry } from "./registry.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { refreshRegistry, showStatus } from "./status.ts";
 import { checkStorage, reclaimStorage, renewStorage, showStorage } from "./storage-actions.ts";
@@ -321,6 +322,7 @@ const handlers = {
       const settings = { autostart: wanted.autostart ?? (yield* shell.autostart), updates: wanted.updates ?? (yield* shell.updates) };
       if (wanted.autostart !== undefined) settings.autostart = yield* changed("autostart", wanted.autostart, shell.setAutostart);
       if (wanted.updates !== undefined) settings.updates = yield* changed("updates", wanted.updates, shell.setUpdates);
+      if (wanted.updates !== undefined && settings.updates) yield* (yield* RecipeRegistry).turnedOn;
       return settings;
     }),
   "client list": ({ profilesOnly = false }) =>
