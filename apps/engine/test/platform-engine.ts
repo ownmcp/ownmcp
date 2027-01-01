@@ -8,7 +8,7 @@ import { type ActionName, actions, type Input } from "@ownmcp.dev/actions/regist
 import { type Grant, GrantAccess } from "@ownmcp.dev/contracts/grant";
 import { firstConnection } from "@ownmcp.dev/core/account";
 import { ceilings } from "@ownmcp.dev/core/dispatcher";
-import { type Executor, type ExecutorLease, type SessionReply, type SessionRequest, SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { type Executor, type ExecutorLease, type LeaseCheck, type SessionReply, type SessionRequest, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { type Journal, makeJournal } from "@ownmcp.dev/core/journal";
 import { compileRecipe } from "@ownmcp.dev/core/recipe";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
@@ -432,10 +432,10 @@ export const seededSite = () => {
   });
 };
 
-export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorLease["Service"]["acquire"]>) => {
+export const scriptedLease = (acquire: (account: string, check: LeaseCheck) => ReturnType<ExecutorLease["Service"]["acquire"]>) => {
   const acquired: Array<string> = [];
   const lease: AccountLease["Service"] = {
-    leaseOf: (account) => ({ acquire: () => Effect.andThen(Effect.sync(() => acquired.push(account)), acquire(account)) }),
+    leaseOf: (account) => ({ acquire: (_, check) => Effect.andThen(Effect.sync(() => acquired.push(account)), acquire(account, check)) }),
     window: (account) => Effect.fail(new SessionUnavailable({ account })),
     identify: (account) => Effect.fail(new SessionUnavailable({ account })),
     forget: (account) => Effect.fail(new SessionUnavailable({ account })),
@@ -615,7 +615,7 @@ export const chromeEnrolment = (root: string, accounts: Source, instrument?: Ins
     Effect.gen(function* () {
       const inner = yield* AccountLease;
       leased.resolve(inner);
-      return { ...inner, leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
+      return { ...inner, leaseOf: (account: string) => ({ acquire: (origin, check) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin, check)) }) };
     }),
   );
   const enrolment: Satisfied = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, table, instrument, every)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(Layer.merge(BunServices.layer, layerComposed)));

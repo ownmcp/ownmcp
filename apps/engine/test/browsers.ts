@@ -307,7 +307,7 @@ describe("one Chrome per account across engine starts", () => {
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const leases = Context.get(yield* Layer.build(chromeEnrolment(data, sourceOf(["a"])).enrolment), AccountLease);
-        yield* Effect.orDie(leases.leaseOf("a").acquire(site.origin));
+        yield* Effect.orDie(leases.leaseOf("a").acquire(site.origin, { unpaused: Effect.void }));
         return yield* Effect.promise(() => doctor(["--reset=browser-profile"]));
       }),
     );
@@ -327,7 +327,7 @@ describe("one Chrome per account across engine starts", () => {
         const context = yield* Layer.build(chromeEnrolment(root, sourceOf(["a", "b"])).enrolment);
         const leases = Context.get(context, AccountLease);
         const held = (account: string) => ({ account, operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } });
-        const read = (account: string) => Effect.exit(Effect.scoped(Effect.flatMap(leases.leaseOf(account).acquire(site.origin), (executor) => executor.read(held(account)))));
+        const read = (account: string) => Effect.exit(Effect.scoped(Effect.flatMap(leases.leaseOf(account).acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.read(held(account)))));
         const heldA = yield* site.hold("held", "before");
         const waiterA = yield* Effect.forkChild(read("a"));
         yield* heldA.reached;
@@ -357,7 +357,7 @@ describe("one Chrome per account across engine starts", () => {
         const context = yield* Layer.build(chromeEnrolment(root, sourceOf(["a"]), unseen).enrolment);
         const lease = Context.get(context, AccountLease).leaseOf("a");
         const request = { account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } };
-        const read = Effect.exit(Effect.scoped(Effect.flatMap(lease.acquire(site.origin), (executor) => executor.read(request))));
+        const read = Effect.exit(Effect.scoped(Effect.flatMap(lease.acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.read(request))));
         const first = yield* read;
         const killed = recordOf(root, "a").pid;
         process.kill(killed, "SIGKILL");
@@ -392,7 +392,7 @@ describe("one Chrome per account across engine starts", () => {
         const context = yield* Layer.build(chromeEnrolment(root, sourceOf(["a"]), held, recipes).enrolment);
         const lease = Context.get(context, AccountLease).leaseOf("a");
         const request = { account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } };
-        const read = Effect.exit(Effect.scoped(Effect.flatMap(lease.acquire(site.origin), (executor) => executor.read(request))));
+        const read = Effect.exit(Effect.scoped(Effect.flatMap(lease.acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.read(request))));
         const first = yield* read;
         const [old] = started;
         if (old === undefined) throw new Error("The lease started no Chrome for a.");
@@ -772,7 +772,7 @@ describe("a signed-in account whose tab goes away", () => {
   test("a request of a for an address on another origin ends with OriginDenied and no request there, and the next whoami returns a from the same Chrome", async () => {
     const observed = await withEngine([enrolled("a")], async ({ lease, watch, whoami }, site) => {
       const request = { account: "a", operation: "landing", method: "GET", url: `${site.secondOrigin}/landing`, subject: { reply: ["account", "id"] } } as const;
-      const direct = outcomeOf(await Effect.runPromiseExit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(site.origin), (executor) => executor.read(request)))));
+      const direct = outcomeOf(await Effect.runPromiseExit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.read(request)))));
       await Bun.sleep(1_000);
       return { direct, requests: await Effect.runPromise(site.secondOriginRequests), next: await whoami(), starts: watch.watched().length };
     });
@@ -1650,7 +1650,7 @@ describe("the sign-in window of an account", () => {
         const context = yield* Layer.build(chromeEnrolment(root, sourceOf(["a"]), endsLate).enrolment);
         const lease = Context.get(context, AccountLease);
         const request = { account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } };
-        const read = Effect.map(Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(site.origin), (executor) => executor.read(request)))), outcomeOf);
+        const read = Effect.map(Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.read(request)))), outcomeOf);
         const first = yield* read;
         const scope = yield* Scope.make();
         yield* Effect.forkChild(Scope.provide(lease.window("a", site.origin), scope));
@@ -1774,7 +1774,7 @@ describe("the sign-in window of an account", () => {
     const observed = await using([enrolled("a")], async ({ root, lease, time, watch, window, whoami }, site) => {
       await Effect.runPromise(site.sendSignedOutAway);
       const listed = mainProcessesOf(root);
-      const call = Effect.scoped(lease.leaseOf("a").acquire(site.origin));
+      const call = Effect.scoped(lease.leaseOf("a").acquire(site.origin, { unpaused: Effect.void }));
       const calls = Effect.runPromiseExit(Effect.provideService(Effect.catch(call, () => call), Clock.Clock, time.clock));
       const duringSecond = async () => {
         await settles(async () => watch.watched().length === 2, "The second start of Chrome");
@@ -1807,7 +1807,7 @@ describe("the sign-in window of an account", () => {
         const { enrolment } = chromeEnrolment(root, sourceOf(["a"]), watch.instrument, undefined, signedInExceptA);
         const lease = Context.get(yield* Layer.build(Layer.provide(enrolment, Layer.succeed(AccountRegistry)({ ...unreadRegistry, known }))), AccountLease);
         const { window } = windowsOver({ lease, time, watch });
-        const call = Effect.scoped(lease.leaseOf("a").acquire(site.origin));
+        const call = Effect.scoped(lease.leaseOf("a").acquire(site.origin, { unpaused: Effect.void }));
         const refusal = Effect.map(Effect.flip(call), ({ _tag }) => _tag);
         return yield* Effect.promise(async () => {
           const listed = mainProcessesOf(root);
@@ -2095,7 +2095,7 @@ describe("an account that rests or leaves", () => {
       const lease = Context.get(yield* Layer.build(chromeEnrolment(temporary("ownmcp-browsers-"), source, instrument).enrolment), AccountLease);
       const read = (account: string) =>
         Effect.map(
-          Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf(account).acquire(site.origin), (executor) => executor.read({ account, operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))),
+          Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf(account).acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.read({ account, operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))),
           outcomeOf,
         );
       const running = (account: string) => started.some((launch) => launch.account === account && alive(launch.pid));
@@ -2242,7 +2242,7 @@ describe("an account that rests or leaves", () => {
   const borrowing = (lease: AccountLease["Service"], origin: string) =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();
-      return { ...(yield* Scope.provide(lease.leaseOf("a").acquire(origin), scope)), done: Scope.close(scope, Exit.void) };
+      return { ...(yield* Scope.provide(lease.leaseOf("a").acquire(origin, { unpaused: Effect.void }), scope)), done: Scope.close(scope, Exit.void) };
     });
 
   test("a renewed a keeps its Chrome until the write between its preparation and its send has ended, a second renewal joins the first, reads that come after it wait and share the next Chrome, and b keeps its own", async () => {
@@ -2365,7 +2365,7 @@ describe("an account that rests or leaves", () => {
             };
           });
         const lease = Context.get(yield* Layer.build(chromeEnrolment(temporary("ownmcp-browsers-"), sourceOf(["a"]), instrument).enrolment), AccountLease);
-        const read = Effect.map(Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(site.origin), (executor) => executor.read({ account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))), outcomeOf);
+        const read = Effect.map(Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.read({ account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))), outcomeOf);
         const renewedTwice = Effect.andThen(lease.renew(["a"], undefined, Duration.minutes(5)), Effect.andThen(lease.renew(["a"], undefined, Duration.millis(1)), Effect.sleep("1 second")));
         const kept = () => started.length === 1 && started.every(alive);
         const hold = yield* site.hold("held", "before");
@@ -2405,7 +2405,7 @@ describe("an account that rests or leaves", () => {
             return Effect.as(Effect.andThen(Effect.andThen(Deferred.succeed(starting, undefined), Deferred.await(fails)), killed), chrome);
           });
         const lease = Context.get(yield* Layer.build(chromeEnrolment(temporary("ownmcp-browsers-"), sourceOf(["a"]), instrument).enrolment), AccountLease);
-        const read = Effect.map(Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(site.origin), (executor) => executor.read({ account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))), outcomeOf);
+        const read = Effect.map(Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.read({ account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))), outcomeOf);
         const before = yield* Effect.forkChild(read);
         yield* Deferred.await(starting);
         yield* lease.renew(["a"]);
@@ -2754,7 +2754,7 @@ describe("a Chrome that stands still", () => {
         const other = await answers(made[0]);
         const read = async (origin: string, url: string) => {
           const request = { account: "a", operation: "held", method: "GET", url, subject: { reply: ["account", "id"] } } as const;
-          const answer = Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(origin), (executor) => executor.read(request)));
+          const answer = Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(origin, { unpaused: Effect.void }), (executor) => executor.read(request)));
           return outcomeOf(await Effect.runPromiseExit(Effect.provideService(answer, Clock.Clock, time.clock)));
         };
         const hold = await run(site.hold("held", "before"));

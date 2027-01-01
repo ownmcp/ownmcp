@@ -100,7 +100,7 @@ const engineAt = (root: string, { accounts = [], signIn = () => Effect.void, rec
         return "error" in answer ? answer.error : "forgotten";
       },
       acquire: async (account: string) => {
-        const answer = await tagged(Effect.scoped(lease.leaseOf(account).acquire(site.origin)));
+        const answer = await tagged(Effect.scoped(lease.leaseOf(account).acquire(site.origin, { unpaused: Effect.void })));
         return "error" in answer ? answer.error : "acquired";
       },
       call: async (tool: string, account: string, input: Schema.JsonObject = {}, caller = actingAs("default")) => {
