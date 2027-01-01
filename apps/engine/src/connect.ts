@@ -9,7 +9,7 @@ import { asksToWait, cooldownUntil } from "@ownmcp.dev/core/dispatcher";
 import { type Cooldown, isSilent } from "@ownmcp.dev/core/executor";
 import { grantDenied } from "@ownmcp.dev/core/grant";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
-import type { AcceptedStart, Person } from "@ownmcp.dev/mirror/fence";
+import type { AcceptedStart, Person, StartRow } from "@ownmcp.dev/mirror/fence";
 import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Layer, Option, Redacted, Result, Schedule, Schema, Scope, Semaphore } from "effect";
 import { AccountTurns } from "./account-turns.ts";
 import { type AccountLimit, AccountRegistry, type Registered, Recipes } from "./accounts.ts";
@@ -18,13 +18,13 @@ import { unknownIntegration } from "./catalog-actions.ts";
 import { described, Mirror, storeLockedBy } from "./daemon.ts";
 import { AccountLease, type SignInPause, SignInPaused, type WindowEnd, type WindowFailure } from "./dispatch.ts";
 import { DeviceJournal, DeviceStores, FenceStore } from "./platform.ts";
-import { isConnected, settledStart } from "./publication-rule.ts";
+import { isConnected, startCut } from "./publication-rule.ts";
 import { RecipeRegistry } from "./registry.ts";
 import { type Confirmed, forgottenOn, pauseNameOf, type Prepared, type Published, SavedAccounts, type Session, type SignedIn } from "./saved-accounts.ts";
 import { unknownAccount } from "./settings-actions.ts";
 import { besideSaved, foundIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved } from "./sign-in-finding.ts";
 import { type SignInSource, SignInSources, type StepCode } from "./sign-in-steps.ts";
-import { argumentsOf, firstUse, issuedAt, keptFor, type StartReference, startsCleared, storedResult } from "./start-reference.ts";
+import { argumentsOf, firstUse, idOf, issuedAt, keptFor, type StartReference, startsCleared, storedResult } from "./start-reference.ts";
 import { codeOf, cutoffOf, personOf, type ShownStep, stepping, type Stepping } from "./stepping.ts";
 
 type NewAccount = { readonly integration: string; readonly label?: string | undefined; readonly site?: SiteAddress | undefined };
@@ -68,8 +68,8 @@ type Repair = Place & { readonly kind: "repair"; readonly provider: Provider; re
 type Held = {
   readonly attempt: string;
   readonly target: Add | Repair;
-  readonly reference: StartReference | undefined;
-  readonly written: Latch.Latch;
+  readonly start: AcceptedStart | undefined;
+  stored: boolean;
   readonly steps: Deferred.Deferred<Fiber.Fiber<void>>;
   readonly finished: Latch.Latch;
   readonly readers: Set<string>;
@@ -82,7 +82,7 @@ type Held = {
   endedAt: number;
 };
 
-type Kept = Pick<Held, "attempt" | "reference" | "readers" | "state" | "changed" | "endedAt"> & { readonly target: Pick<Add, "kind" | "integration"> | Pick<Repair, "kind" | "integration" | "account"> };
+type Kept = Pick<Held, "attempt" | "start" | "stored" | "readers" | "state" | "changed" | "endedAt"> & { readonly target: Pick<Add, "kind" | "integration"> | Pick<Repair, "kind" | "integration" | "account"> };
 
 type Restore = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
@@ -305,7 +305,30 @@ const make = Effect.gen(function* () {
 
   const seenIn = (held: Kept, now: number) => phaseOf(held, held.target.kind === "repair" && turns.busy(held.target.account), now);
 
-  const seen = (held: Kept) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.fromResult(seenIn(held, now)));
+  const owes = ({ start, stored, state }: Kept) => start !== undefined && !stored && state._tag === "Ended";
+
+  const endStored = (held: Kept): Effect.Effect<void, CatalogError> =>
+    Effect.suspend(() => {
+      const { start, state, endedAt } = held;
+      if (start === undefined || held.stored || state._tag !== "Ended") return Effect.void;
+      const given = storedResult(state.result);
+      return Effect.uninterruptible(
+        Effect.map(fence.use((kept) => kept.startEnded(start, given, endedAt)), ({ result, ended }) => {
+          held.stored = true;
+          held.endedAt = ended;
+          if (!Bun.deepEquals(result, given)) held.state = { _tag: "Ended", result };
+        }),
+      );
+    });
+
+  const told = <A>(held: Kept, read: (now: number) => Result.Result<A, CatalogError>): Effect.Effect<A, CatalogError> =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) => (owes(held) ? Effect.andThen(endStored(held), told(held, read)) : Effect.fromResult(read(now))));
+
+  const seen = (held: Kept) => told(held, (now) => seenIn(held, now));
+
+  const logged = (what: string, work: Effect.Effect<void, CatalogError>) => Effect.catch(work, (error) => Effect.logWarning(`${what}: ${described(error)}.`));
+
+  const endsStored = Effect.suspend(() => Effect.forEach([...attempts.values()].filter(owes), (held) => logged("The result of a sign-in could not be stored", endStored(held)), { discard: true }));
 
   const moved = (held: Held, event: Event) =>
     Effect.map(Clock.currentTimeMillis, (now) => {
@@ -324,7 +347,7 @@ const make = Effect.gen(function* () {
   yield* Effect.addFinalizer(() =>
     Effect.suspend(() => {
       stopping = true;
-      return Effect.forEach(attempts.values(), (held) => moved(held, endedByEngine), { discard: true });
+      return Effect.andThen(Effect.forEach(attempts.values(), (held) => moved(held, endedByEngine), { discard: true }), endsStored);
     }),
   );
 
@@ -332,16 +355,26 @@ const make = Effect.gen(function* () {
 
   const chromesEnded = Effect.suspend(() => (stopping ? untilStopped(Effect.interruptible(Effect.never)) : Effect.void));
 
+  const settledStart = (start: StartRow) =>
+    Effect.gen(function* () {
+      const proposed = (yield* fence.use((held) => held.candidates)).find((held) => held.attempt === start.attempt);
+      const account = proposed?.account ?? (start.publishing === 1 ? start.account : null);
+      if (account !== null) yield* saved.inSettledTurn(account, Effect.void);
+      return yield* fence.use((held) => startCut(held, start));
+    });
+
   const past = (attempt: string): Effect.Effect<Kept | undefined, CatalogError> =>
     Effect.gen(function* () {
+      yield* stores.resume;
       if ((yield* mirror.current)._tag === "Absent") return undefined;
-      const found = yield* fence.use((held) => held.start(attempt));
-      if (found === undefined) return undefined;
-      const { caller, integration, account, arguments: given, result, ended } = found.ended === null ? yield* Effect.flatMap(registry.known, (rows) => fence.use((held) => settledStart(held, rows, found))) : found;
-      if (result === null || ended === null) return undefined;
+      const start = yield* fence.use((held) => held.start(attempt));
+      if (start === undefined) return undefined;
+      const { result, ended } = start.result === null || start.ended === null ? yield* settledStart(start) : { result: start.result, ended: start.ended };
+      const { caller, integration, account } = start;
       return {
         attempt,
-        reference: { attempt, caller, arguments: given },
+        start,
+        stored: true,
         target: account === null ? { kind: "add", integration } : { kind: "repair", integration, account },
         readers: new Set([caller]),
         state: { _tag: "Ended", result },
@@ -351,17 +384,6 @@ const make = Effect.gen(function* () {
     });
 
   const isGone = (held: Pick<Held, "state" | "endedAt">, now: number) => isOver(held) && now - held.endedAt > keptFor;
-
-  const heldOf = (attempt: string, caller = callerOf(undefined)): Effect.Effect<Kept, CatalogError> =>
-    Effect.flatMap(Clock.currentTimeMillis, (now) => {
-      for (const held of attempts.values()) if (held.finished.isOpen() && isGone(held, now)) attempts.delete(held.attempt);
-      const held = attempts.get(attempt);
-      if (held !== undefined) return isGone(held, now) ? Effect.fail(receiptUnavailable) : Effect.succeed(held);
-      return Effect.flatMap(
-        Effect.orElseSucceed(past(attempt), () => undefined),
-        (kept) => (kept === undefined || kept.reference?.caller !== caller || isGone(kept, now) ? Effect.fail(receiptUnavailable) : Effect.succeed(kept)),
-      );
-    });
 
   const aloneWith =
     (attempt: string) =>
@@ -381,19 +403,38 @@ const make = Effect.gen(function* () {
           }),
       );
 
+  const liveOrPast = (attempt: string): Effect.Effect<Kept | undefined, CatalogError> =>
+    Effect.suspend(() => {
+      const live = attempts.get(attempt);
+      return live === undefined ? past(attempt) : Effect.succeed(live);
+    });
+
+  const heldOf = (given: string, caller = callerOf(undefined)): Effect.Effect<Kept, CatalogError> =>
+    Effect.gen(function* () {
+      const attempt = idOf(given);
+      const now = yield* Clock.currentTimeMillis;
+      for (const held of attempts.values()) if (held.finished.isOpen() && isGone(held, now) && !owes(held)) attempts.delete(held.attempt);
+      const held = attempts.get(attempt) ?? (yield* aloneWith(attempt)(liveOrPast(attempt)));
+      if (held === undefined || (attempts.get(attempt) !== held && held.start?.caller !== caller)) return yield* Effect.fail(receiptUnavailable);
+      yield* endStored(held);
+      return isGone(held, now) ? yield* Effect.fail(receiptUnavailable) : held;
+    });
+
   const replayed = ({ attempt, caller, arguments: given }: StartReference): Effect.Effect<Kept | undefined, CatalogError> =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      yield* stores.resume;
-      const kept = attempts.get(attempt) ?? (yield* past(attempt));
+      const kept = yield* liveOrPast(attempt);
       if (kept === undefined) {
         const use = firstUse(attempt, now);
         if (use !== "in time") return yield* Effect.fail(use === "late" ? receiptUnavailable : notYetValid);
-        return undefined;
+        const left = (yield* mirror.current)._tag === "Absent" ? undefined : yield* fence.use((held) => held.newestStartLeft);
+        return left !== undefined && issuedAt(attempt) <= left ? yield* Effect.fail(receiptUnavailable) : undefined;
       }
-      const { reference, readers } = kept;
-      if (isGone(kept, now) || !(reference === undefined ? readers.has(caller) : reference.caller === caller)) return yield* Effect.fail(receiptUnavailable);
-      if (reference?.arguments !== given) return yield* Effect.fail(otherArguments);
+      const { start, readers } = kept;
+      if (!(start === undefined ? readers.has(caller) : start.caller === caller)) return yield* Effect.fail(receiptUnavailable);
+      yield* endStored(kept);
+      if (isGone(kept, now)) return yield* Effect.fail(receiptUnavailable);
+      if (start?.arguments !== given) return yield* Effect.fail(otherArguments);
       return kept;
     });
 
@@ -430,8 +471,6 @@ const make = Effect.gen(function* () {
         return yield* Effect.fail(error);
       }),
     );
-
-  const logged = (what: string, work: Effect.Effect<void, CatalogError>) => Effect.catch(work, (error) => Effect.logWarning(`${what}: ${described(error)}.`));
 
   const closed = (former: ReadonlyArray<Held>) => Effect.forEach(former, ({ finished }) => finished.await, { discard: true });
 
@@ -507,7 +546,7 @@ const make = Effect.gen(function* () {
       }),
       judged: (finding) => (finding._tag === "Expected" ? Effect.map(fence.use((held) => held.compared(account, finding.person)), (comparison) => besideSaved(account, finding, comparison)) : Effect.succeed(finding)),
       publish: (person, session) => {
-        if (provider.by === "window" || prepared === undefined || session === undefined) return Effect.map(saved.confirm(account, connection, limitOf(provider), person), publicationOf);
+        if (provider.by === "window" || prepared === undefined || session === undefined) return Effect.map(saved.confirm(account, connection, limitOf(provider), person, held.start?.attempt), publicationOf);
         return Effect.map(saved.publish(prepared, person, limitOf(provider), undefined, { session, isFree: () => true, freed: () => Effect.void, away: provider.source.away, repairs: { account, connection } }), publicationOf);
       },
       event: (event) => (isFailing(event) && !isNamed(event) ? Effect.match(rowOf, { onFailure: () => event, onSuccess: (row) => (row?.held?.connection === connection ? event : endedByEngine) }) : Effect.succeed(event)),
@@ -662,20 +701,10 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const accepted = ({ reference, target, written }: Held) =>
-    reference === undefined
-      ? Effect.void
-      : Effect.ensuring(
-          Effect.uninterruptible(Effect.andThen(stores.ensure, fence.use((held) => Effect.andThen(startsCleared(held), held.startAccepted(startOn(reference, target)))))),
-          Effect.sync(() => void written.openUnsafe()),
-        );
-
-  const recorded = ({ reference, target, state, endedAt }: Held) =>
-    reference === undefined || state._tag !== "Ended" ? Effect.void : logged("The result of a sign-in could not be stored", fence.use((held) => held.startEnded(startOn(reference, target), storedResult(state.result), endedAt)));
-
   const run = (held: Held, way: Way) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        yield* endsStored;
         const scope = yield* Scope.make();
         const steps = yield* Effect.forkChild(Scope.provide(stepsOf(held, way), scope));
         yield* Deferred.succeed(held.steps, steps);
@@ -687,7 +716,7 @@ const make = Effect.gen(function* () {
           yield* moved(held, refused({ _tag: "OutcomeUnknown" }));
         }
         yield* moved(held, endedByEngine);
-        yield* recorded(held);
+        yield* endsStored;
         yield* Scope.close(scope, Exit.void);
       }),
     );
@@ -700,12 +729,12 @@ const make = Effect.gen(function* () {
 
   const isCurrent = ({ integration, provider }: Add | Repair) => !changing.has(integration) && (provider.by === "window" ? Option.contains(recipes.of(integration), provider.recipe) : Option.contains(sources.of(integration), provider.source));
 
-  const begin = (target: Add | Repair, caller: string, reference: StartReference | undefined) => {
+  const begin = (target: Add | Repair, caller: string, start: AcceptedStart | undefined) => {
     const held: Held = {
-      attempt: reference?.attempt ?? Bun.randomUUIDv7(),
+      attempt: start?.attempt ?? Bun.randomUUIDv7(),
       target,
-      reference,
-      written: Latch.makeUnsafe(),
+      start,
+      stored: false,
       steps: Deferred.makeUnsafe(),
       finished: Latch.makeUnsafe(),
       readers: new Set([caller]),
@@ -720,21 +749,33 @@ const make = Effect.gen(function* () {
     const former = formerOf(target);
     attempts.set(held.attempt, held);
     const way = target.kind === "add" ? adding(held, target, former) : repairing(held, target, former);
-    const begins = leases.fork(way.key, run(held, { ...way, prepare: Effect.andThen(accepted(held), way.prepare) }));
-    return Effect.as(Effect.map(begins, (fiber) => fiber.addObserver(() => held.finished.openUnsafe())), held);
+    return Effect.as(Effect.map(leases.fork(way.key, run(held, way)), (fiber) => fiber.addObserver(() => held.finished.openUnsafe())), held);
   };
 
-  const isWritten = ({ reference, written, finished }: Held) => (reference === undefined ? Effect.void : Effect.raceFirst(written.await, finished.await));
+  type Beside = { readonly restore: Restore; readonly rival: (live: Held, reference: StartReference) => Effect.Effect<AccountConnectState, CatalogError>; readonly again: Effect.Effect<AccountConnectState, CatalogError> };
+
+  const beginsOnce = (target: Add | Repair, caller: string, reference: StartReference | undefined, { restore, rival, again }: Beside, first: (held: Held) => Effect.Effect<AccountConnectState, CatalogError>) =>
+    Effect.gen(function* () {
+      if (reference === undefined) return yield* Effect.flatMap(begin(target, caller, undefined), first);
+      const start = startOn(reference, target);
+      yield* restore(stores.ensure);
+      yield* fence.use((held) => Effect.andThen(startsCleared(held), held.startAccepted(start)));
+      const live = liveIn(joinedBy(target));
+      if (live !== undefined) return yield* rival(live, reference);
+      if (isCurrent(target)) return yield* Effect.flatMap(begin(target, caller, start), first);
+      yield* fence.use((held) => held.startDropped(start.attempt));
+      return yield* restore(again);
+    });
 
   const joinedTo = (live: Held, reference: StartReference | undefined, target: ConnectTarget) => (reference === undefined ? seen(live) : rivalOf(live, reference, target, true));
 
-  const begun = (target: Add | Repair, reference: StartReference | undefined, cooldown: Cooldown | undefined, again: Effect.Effect<AccountConnectState, CatalogError>) =>
+  const begun = (aim: ConnectTarget, target: Add | Repair, reference: StartReference | undefined, cooldown: Cooldown | undefined, again: Effect.Effect<AccountConnectState, CatalogError>) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.suspend(() => {
         if (!isCurrent(target)) return restore(again);
         const live = liveIn(joinedBy(target));
-        if (live !== undefined) return joinedTo(live, reference, target);
-        return cooldown === undefined ? Effect.flatMap(begin(target, callerOf(undefined), reference), (held) => Effect.andThen(restore(isWritten(held)), seen(held))) : Effect.fail(cooldownError(cooldown));
+        if (live !== undefined) return joinedTo(live, reference, aim);
+        return cooldown === undefined ? beginsOnce(target, callerOf(undefined), reference, { restore, again, rival: (held, given) => rivalOf(held, given, aim, true) }, seen) : Effect.fail(cooldownError(cooldown));
       }),
     );
 
@@ -798,11 +839,11 @@ const make = Effect.gen(function* () {
         const found = yield* Effect.fromResult(targetIn(rows, target));
         const cooldown = yield* pauseAtStart(found);
         if (cooldown === undefined && found.provider.by === "window") yield* chromeThere;
-        return yield* begun(found, reference, cooldown, started(target, reference));
+        return yield* begun(target, found, reference, cooldown, started(target, reference));
       });
     });
 
-  const referenceOf = (caller: string, target: ConnectTarget, attempt: string | undefined): StartReference | undefined => (attempt === undefined ? undefined : { attempt, caller, arguments: argumentsOf(target) });
+  const referenceOf = (caller: string, target: ConnectTarget, attempt: string | undefined): StartReference | undefined => (attempt === undefined ? undefined : { attempt: idOf(attempt), caller, arguments: argumentsOf(target) });
 
   const start: Connects["start"] = (target, attempt) => {
     const reference = referenceOf(callerOf(undefined), target, attempt);
@@ -861,7 +902,7 @@ const make = Effect.gen(function* () {
         const view = yield* permitted;
         if (!mayFollow(guest, view, kept)) return yield* Effect.fail(grantDenied);
         const rows = yield* registry.known;
-        return yield* Effect.fromResult(answerTo(view, rows, kept, yield* Clock.currentTimeMillis));
+        return yield* told(kept, (now) => answerTo(view, rows, kept, now));
       });
     const started = (loaded?: Result.Result<void, CatalogError>): Effect.Effect<AccountConnectState, CatalogError> =>
       Effect.gen(function* () {
@@ -872,19 +913,21 @@ const make = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const joined = (held: Held) => {
           held.readers.add(callerOf(guest));
-          return Effect.flatMap(Clock.currentTimeMillis, (at) => Effect.fromResult(answerTo(view, rows, held, at)));
+          return told(held, (at) => answerTo(view, rows, held, at));
         };
+        const rival = (held: Held, given: StartReference) => rivalOf(held, given, target, mayFollow(guest, view, held));
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.suspend(() => {
+            const again = (integration: string) => restore(Effect.andThen(unchanging(integration), started(loaded)));
             const choice = "account" in target ? repairFor(view, rows, target.account, now) : addFor(view, rows, target, now);
             if (Result.isFailure(choice)) return Effect.fail(choice.failure);
             if ("held" in choice.success) {
               const { held } = choice.success;
               if (isOver(held)) return cooldown === undefined ? joined(held) : Effect.fail(cooldownError(cooldown));
-              return reference === undefined ? joined(held) : rivalOf(held, reference, target, mayFollow(guest, view, held));
+              return reference === undefined ? joined(held) : rival(held, reference);
             }
             const { integration, begins } = choice.success;
-            if (changing.has(integration)) return restore(Effect.andThen(unchanging(integration), started(loaded)));
+            if (changing.has(integration)) return again(integration);
             if (Option.isNone(sources.of(integration)) && Option.isNone(recipes.of(integration))) {
               const leaves = Effect.andThen(guest.leaves, Effect.fail(notLoaded));
               if (loaded === undefined) return restore(Effect.flatMap(Effect.result(Effect.raceFirst(registered.loaded(integration, "assistant"), leaves)), started));
@@ -893,7 +936,7 @@ const make = Effect.gen(function* () {
             if (Result.isFailure(begins)) return Effect.fail(begins.failure);
             if (cooldown !== undefined) return Effect.fail(cooldownError(cooldown));
             if (Result.isFailure(chrome) && begins.success.provider.by === "window") return Effect.fail(chrome.failure);
-            return Effect.flatMap(begin(begins.success.kind === "add" ? { ...begins.success, guest } : begins.success, callerOf(guest), reference), (held) => Effect.andThen(restore(isWritten(held)), joined(held)));
+            return beginsOnce(begins.success.kind === "add" ? { ...begins.success, guest } : begins.success, callerOf(guest), reference, { restore, rival, again: again(integration) }, joined);
           }),
         );
       });
@@ -936,7 +979,7 @@ const make = Effect.gen(function* () {
       if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(Effect.raceFirst(another(before, known, step), guest.leaves), followWithin));
       else if (step !== undefined) yield* asking(before, step);
       const { rows, view, held } = yield* allowed;
-      return yield* Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.fromResult(answerTo(view, rows, held, now)));
+      return yield* told(held, (now) => answerTo(view, rows, held, now));
     });
   };
 
@@ -953,8 +996,9 @@ const make = Effect.gen(function* () {
   const handedOver = (attempt: string, step: string, values: Parameters<PersonSteps["answer"]>[2]) =>
     Effect.uninterruptible(
       Effect.gen(function* () {
-        const { open, fields } = yield* asking(yield* heldOf(attempt), step);
-        const held = attempts.get(attempt);
+        const kept = yield* heldOf(attempt);
+        const { open, fields } = yield* asking(kept, step);
+        const held = attempts.get(kept.attempt);
         if (held === undefined) return yield* Effect.fail(wrongStep);
         if (!isSameSet(Object.keys(values), fields.map(({ name }) => name))) return yield* Effect.fail(wrongValues);
         if (!(yield* moved(held, { _tag: "Taken" }))) return yield* Effect.fail(wrongStep);
@@ -1029,7 +1073,7 @@ const make = Effect.gen(function* () {
   const cancel: Connects["cancel"] = (attempt) =>
     Effect.gen(function* () {
       const held = yield* heldOf(attempt);
-      const live = attempts.get(attempt);
+      const live = attempts.get(held.attempt);
       if (live !== undefined) yield* stopped(live, "caller");
       return yield* seen(held);
     });

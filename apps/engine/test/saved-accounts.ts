@@ -195,6 +195,20 @@ export const inFenceFile = (root: string, text: string) => {
   return values;
 };
 
+export const fenceHeld = (root: string) => {
+  const connection = nativeCarrier.openExisting(mirrorLayout(root).fence, new Uint8Array(readFileSync(keyFile(root, { purpose: "journal", account: "fence", generation: "0" }))));
+  const runs = (text: string) => {
+    const statement = nativeCarrier.prepare(connection, text);
+    nativeCarrier.run(statement);
+    nativeCarrier.finalize(statement);
+  };
+  runs("BEGIN IMMEDIATE");
+  return () => {
+    runs("ROLLBACK");
+    nativeCarrier.close(connection);
+  };
+};
+
 export { markerBody };
 
 export type Cut = "killBefore" | "killAfter" | "refuse" | "unclearDone" | "unclearVoid";

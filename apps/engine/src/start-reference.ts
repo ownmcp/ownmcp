@@ -17,6 +17,8 @@ export const argumentsOf = (target: { readonly account: string } | { readonly in
     .update(JSON.stringify("account" in target ? ["repair", target.account] : ["add", target.integration, target.site ?? null, target.label ?? null]))
     .digest("hex");
 
+export const idOf = (attempt: string) => attempt.toLowerCase();
+
 export const issuedAt = (attempt: string) => Number.parseInt(attempt.replaceAll("-", "").slice(0, 12), 16);
 
 export const firstUse = (attempt: string, now: number) => {

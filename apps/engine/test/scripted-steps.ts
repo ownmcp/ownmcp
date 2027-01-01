@@ -8,9 +8,10 @@ import { installationIn } from "../src/clients/installation.ts";
 import { Connects, type ConnectTarget, type Guest, PersonSteps, type View } from "../src/connect.ts";
 import { platformOf } from "../src/engine.ts";
 import { type RunningSignIn, type SignInPerson, type SignInPlace, type SignInSource, SignInSources, type SourceEnd, type StepNews, type StepOffer } from "../src/sign-in-steps.ts";
+import { SavedAccounts } from "../src/saved-accounts.ts";
 import { enrolmentWith, scriptedBrowser } from "./connect-engine.ts";
 import { scratch } from "./harness.ts";
-import { platformAt } from "./platform-engine.ts";
+import { type FixtureOptions, platformAt } from "./platform-engine.ts";
 
 export const began = Date.UTC(2027, 0, 1, 12);
 
@@ -131,14 +132,14 @@ export const until = (holds: Effect.Effect<boolean>) =>
 
 export const settled = Effect.promise(() => Bun.sleep(30));
 
-export type WorldPlace = { readonly root?: string; readonly at?: number };
+export type WorldPlace = { readonly root?: string; readonly at?: number; readonly fixture?: FixtureOptions };
 
-const worldIn = (label: string, bridges: Readonly<Record<string, ScriptedBridge>>, logs: ReadonlyArray<string>, { root = scratch(label), at = began }: WorldPlace) =>
+const worldIn = (label: string, bridges: Readonly<Record<string, ScriptedBridge>>, logs: ReadonlyArray<string>, { root = scratch(label), at = began, fixture }: WorldPlace) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(at);
     const scope = yield* Scope.make();
     const sources = Layer.succeed(SignInSources)({ of: (integration) => Option.map(Option.fromNullishOr(bridges[integration]), ({ source }) => source) });
-    const context = yield* Scope.provide(Layer.build(platformOf(platformAt(root).place, installationIn(root), enrolmentWith(scriptedBrowser(root), [])).pipe(Layer.provide(sources))), scope);
+    const context = yield* Scope.provide(Layer.build(platformOf(platformAt(root, fixture).place, installationIn(root), enrolmentWith(scriptedBrowser(root), [])).pipe(Layer.provide(sources))), scope);
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
@@ -147,6 +148,7 @@ const worldIn = (label: string, bridges: Readonly<Record<string, ScriptedBridge>
     );
     const connects = Context.get(context, Connects);
     const person = Context.get(context, PersonSteps);
+    const saved = Context.get(context, SavedAccounts);
     const registry = Context.get(context, AccountRegistry);
     const follow = (attempt: string, known?: ConnectPhase, step?: string) => seenOf(connects.follow(attempt, known, step));
     for (const bridge of Object.values(bridges)) bridge.watchedBy((attempt) => Effect.map(follow(attempt), wordOf));
@@ -198,6 +200,7 @@ const worldIn = (label: string, bridges: Readonly<Record<string, ScriptedBridge>
       accounts: Effect.map(Effect.orDie(registry.known), (rows) => rows.map(({ account }) => account)),
       connected,
       disconnect: (account: string) => Effect.asVoid(registry.apply(account, { _tag: "Disconnect" })),
+      settles: (account: string) => saved.inSettledTurn(account, Effect.void),
       signsOut: (account: string) => Effect.flatMap(registry.known, (rows) => Effect.asVoid(registry.apply(account, { _tag: "SignedOutSeen", connection: rows.find((row) => row.account === account)?.held?.connection ?? 0 }))),
       close: Scope.close(scope, Exit.void),
     };
