@@ -32,6 +32,32 @@ describe("a value typed at a terminal", () => {
     expect({ answer, shown: screen.includes("ann@example.org"), leaked: screen.includes("c4nary") }).toEqual({ answer: { typing: true, seen: ["ann@example.org", "c4nary"] }, shown: true, leaked: false });
   });
 
+  test("a secret one that is pasted with a visible one stays off the screen", async () => {
+    const { screen, answer } = await typedIn(["now", "Address", "*Password"], [["Address:", "ann@example.org\rc4nary\r"]]);
+    expect({ answer, shown: screen.includes("ann@example.org"), leaked: screen.includes("c4nary") }).toEqual({ answer: { typing: true, seen: ["ann@example.org", "c4nary"] }, shown: true, leaked: false });
+  });
+
+  test.skipIf(process.platform === "win32")("a visible one is drawn as it is corrected", async () => {
+    const { screen } = await typedIn(["now", "Name"], [["Name:", "x"], ["x", "\u0015Ad\u8a9e"], ["\u8a9e", "\u007fa\r"]]);
+    const cells: string[] = [];
+    let at = 0;
+    for (const character of screen.split("\n")[0] ?? "") {
+      if (character === "\b") at -= 1;
+      else for (const cell of [character, ""].slice(0, Bun.stringWidth(character))) cells[at++] = cell;
+    }
+    expect(cells.join("").trim()).toBe("Name: Ada");
+  });
+
+  test.each([
+    ["Escape before it", [["PIN:", "\u001b"], ["", "1234\r"]], "1234"],
+    ["Escape after it", [["PIN:", "1234\u001b\r"]], "1234"],
+    ["an arrow key", [["PIN:", "12\u001b[D34\u001bOC\r"]], "1234"],
+    ["a letter with Alt", [["PIN:", "12\u001bx34\r"]], "1234"],
+    ["Ctrl-U", [["PIN:", "99\u00151234\r"]], "1234"],
+  ] satisfies ReadonlyArray<readonly [string, Keys, string]>)("keeps its characters with %s", async (_, keys, seen) => {
+    expect((await typedIn(["now", "*PIN"], [...keys])).answer).toEqual({ typing: true, seen: [seen] });
+  });
+
   test("comes after standard input has ended once", async () => {
     const { screen, answer } = await typedIn(["after-input", "*PIN"], [["", `{}${endsInput}`], ["PIN:", "c4nary\r"]]);
     expect({ answer, leaked: screen.includes("c4nary") }).toEqual({ answer: { typing: true, seen: ["c4nary"] }, leaked: false });
@@ -49,6 +75,14 @@ describe("a value typed at a terminal", () => {
 });
 
 describe("a value from a pipe", () => {
+  test("is given up after 64 KiB while the writer goes on", async () => {
+    const child = Bun.spawn([program, "whole", "now"], { stdin: "pipe", stdout: "pipe" });
+    void child.stdin.write("1".repeat(90_000));
+    void child.stdin.flush();
+    const said = await new Response(child.stdout).text();
+    expect(said).toContain("Unreadable");
+  });
+
   const piped = async (way: string, bytes: string) => {
     const child = Bun.spawn([program, way, "now"], { stdin: new TextEncoder().encode(bytes), stdout: "pipe" });
     return JSON.parse((await new Response(child.stdout).text()).trim().slice(1, -1));

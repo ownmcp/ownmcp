@@ -233,6 +233,7 @@ fn each_start_hands_the_engine_a_new_key_in_its_first_line_and_nowhere_else() {
         assert_eq!(text_within(&state.0.join(format!("first-{pid}"))), format!("key {key}"));
         let mut beside = vec![format!("{status:?}"), text_within(&log)];
         if cfg!(target_os = "linux") {
+            assert!(std::fs::File::open(format!("/proc/{pid}/fd/0")).is_err());
             beside.extend(
                 ["environ", "cmdline"].map(|name| String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/{name}")).expect("the process")).into_owned()),
             );

@@ -104,11 +104,14 @@ const controlsOf = (intentId: Option.Option<string>): Effect.Effect<Controls, Ac
 
 const parsed = (text: string, refusal: ActionFailed) => Effect.try({ try: (): Schema.Json => JSON.parse(text), catch: () => refusal });
 
+const windowsEndOfInput = "\u001a";
+
 const inputFrom = (source: string) =>
   Effect.gen(function* () {
     if (source === "-") {
       const stdio = yield* Stdio.Stdio;
-      const text = yield* stdio.stdin.pipe(Stream.decodeText(), Stream.mkString, Effect.mapError(() => invalid("Standard input cannot be read.")));
+      const typed = yield* stdio.stdinIsTerminal;
+      const text = yield* stdio.stdin.pipe(Stream.decodeText(), Stream.takeWhile((line) => !typed || !line.startsWith(windowsEndOfInput)), Stream.mkString, Effect.mapError(() => invalid("Standard input cannot be read.")));
       return yield* parsed(text, invalid("Standard input holds no JSON."));
     }
     const fs = yield* FileSystem.FileSystem;

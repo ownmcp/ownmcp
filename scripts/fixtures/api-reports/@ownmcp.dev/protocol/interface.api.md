@@ -5,6 +5,7 @@
 ```ts
 
 import { Effect } from 'effect';
+import { Redacted } from 'effect';
 import { Schema } from 'effect';
 import { YieldableError } from 'effect/Cause';
 
@@ -32,6 +33,7 @@ export type Routed = {
     readonly route: Route;
     readonly profile: string | undefined;
     readonly installation: string | undefined;
+    readonly key: Redacted.Redacted<string> | undefined;
     readonly readable: ReadableStream<Uint8Array>;
 };
 

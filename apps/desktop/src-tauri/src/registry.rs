@@ -569,7 +569,7 @@ mod tests {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             if line == "ping" {
                 say("pong");
-            } else {
+            } else if line.starts_with('{') {
                 let reply: Value = serde_json::from_str(&line).expect("a reply");
                 writeln!(answers, "{}", json!([asked.elapsed().as_millis(), reply["result"]["running"]])).expect("the record takes an answer");
                 thread::sleep(Duration::from_millis(20));

@@ -362,7 +362,7 @@ impl Worker {
             command.env_remove(variable);
         }
         let stderr = self.engine.log.as_deref().map_or_else(Stdio::null, log::appended);
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(stderr);
+        command.stdout(Stdio::piped()).stderr(stderr);
         command
     }
 
