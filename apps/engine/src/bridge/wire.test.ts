@@ -91,4 +91,14 @@ describe("the frames between the engine and a worker", () => {
     const { push } = makeDecoder(FromWorker);
     expect([push(framed('{"_tag":"Failed","reason":"library"}')), push(framed('{"_tag":"Failed","reason":"a text of a library"}'))].map(Result.isSuccess)).toEqual([true, false]);
   });
+
+  test.each([
+    ["https://school.invented.example/login", true],
+    ["schoolapp://token=canary", false],
+    ["file:///canary", false],
+  ])("an offer of the page %s is read: %p", (address, isRead) => {
+    const offer = { _tag: "Offer", offer: 1, step: { _tag: "Browser", place: { device: "this_device", destination: "School", action: "Sign in", outcome: "Signed in" }, address, scheme: "schoolapp" } };
+    const pushed = makeDecoder(FromWorker).push(framed(JSON.stringify(offer)));
+    expect({ isRead: Result.isSuccess(pushed), shown: `${inspect(pushed, { depth: 9 })}${JSON.stringify(pushed)}`.includes("canary") }).toEqual({ isRead, shown: false });
+  });
 });
