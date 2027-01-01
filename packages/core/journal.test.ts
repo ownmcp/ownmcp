@@ -486,7 +486,7 @@ describe("the migration to the author chain", () => {
           yield* admitted("claimed", { intent: "i-claimed" });
           yield* journal.release(yield* admitted("released"), "sessionLost");
           const running = yield* admitted("running", { roles: [roleOf("token", "csrf.token", { class: "read", route: "read" }, 1, 1), roleOf("write", "message.send", names, 2, 2)] });
-          yield* journal.handoff(running, Effect.void, { source: "source", place: "1" });
+          yield* journal.handoff(running, Effect.void, { occurrence: { source: "source", place: "1" } });
           const uncertain = yield* admitted("uncertain");
           yield* sent(journal, uncertain);
           yield* journal.settle(uncertain, { outcome: "maybe_committed", cooldown: { until: start + hour, untilOrigin: "provider" } }, "outcomeUnknown");
@@ -527,10 +527,35 @@ describe("the migration to the author chain", () => {
           const chained = migrationsBefore("12_unit");
           yield* seeded(file);
           const old = yield* rowsIn(file, chained);
-          const migrated = yield* rowsIn(file, journalMigrations);
+          const migrated = yield* rowsIn(file, migrationsBefore("13_executor"));
           const counted = ["claim_role", "history"];
           expect(counted.map((name) => (old.get(name)?.length ?? 0) > 0)).toEqual([true, true]);
           expect(migrated).toEqual(new Map([...old].map(([name, rows]) => [name, counted.includes(name) ? rows.map((row) => ({ ...row, unit: "request" })) : rows])));
+        }),
+      ),
+    );
+  });
+
+  test("the migration to a named browser keeps every row without a name, and an open claim from before it is sent and settled with one", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* seeded(file);
+          const old = yield* rowsIn(file, migrationsBefore("13_executor"));
+          const migrated = yield* rowsIn(file, journalMigrations);
+          expect(old.get("claim")?.length).toBeGreaterThan(0);
+          expect(migrated).toEqual(new Map([...old].map(([name, rows]) => [name, name === "claim" ? rows.map((row) => ({ ...row, executor: null })) : rows])));
+          const observed = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              const named = (intent: string) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), Option.map(({ attempt, executor }) => [attempt.state, executor]));
+              const { claim } = yield* journal.admit(budgetOf(), writeOf({ identity: "claimed", intent: "i-claimed" }));
+              yield* journal.resume(claim.id, budgetOf(), 1, () => Effect.void, () => true);
+              yield* journal.handoff(claim.id, Effect.void, { executor: "companion" });
+              yield* journal.settle(claim.id, { outcome: "committed" }, "succeeded");
+              return [yield* named("i-claimed"), yield* named("i-committed")];
+            }),
+          );
+          expect(observed).toEqual([Option.some(["committed", "companion"]), Option.some(["committed", undefined])]);
         }),
       ),
     );
@@ -768,7 +793,7 @@ describe("dispatch marker and fences", () => {
             (journal) =>
               Effect.gen(function* () {
                 const write = yield* journal.admit(budgetOf(), writeOf({ account: "account-b" }));
-                yield* journal.handoff(write.claim.id, Effect.void, { source: "timer", place: "t1" });
+                yield* journal.handoff(write.claim.id, Effect.void, { occurrence: { source: "timer", place: "t1" } });
                 yield* journal.consumeDuplicate({ source: "timer", place: "t2" }, write.claim.id);
                 return write.claim.id;
               }),
