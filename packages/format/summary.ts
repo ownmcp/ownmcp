@@ -81,8 +81,12 @@ const exact = (value: number, role?: RoleName) => {
 };
 const distinct = <A>(values: ReadonlyArray<A>): ReadonlyArray<A> => [...new Set(values)];
 const sum = (values: ReadonlyArray<number>) => values.reduce((total, value) => exact(total + value), 0);
-const entityKindsOf = (recipe: CompiledRecipe, operations: ReadonlyArray<CompiledOperation>, pages: ReadonlyArray<string>): ReadonlyArray<EntityKind> =>
-  distinct([...pages.flatMap((id) => recipe.pages.get(id)?.declaration.cache?.entity ?? []), ...operations.flatMap(({ declaration }) => [...(declaration.output.entity === undefined ? [] : [declaration.output.entity]), ...(declaration.rows ?? []).map(({ entity }) => entity), ...(declaration.invalidates ?? []).map(({ entity }) => entity)])])
+const entityKindsOf = (recipe: CompiledRecipe, operations: ReadonlyArray<CompiledOperation>, task: Task): ReadonlyArray<EntityKind> =>
+  distinct([
+    ...(task.kind === "press" ? (recipe.presses.get(task.press)?.declaration.invalidates ?? []).map(({ entity }) => entity) : []),
+    ...pagesOfTask(task).flatMap((id) => recipe.pages.get(id)?.declaration.cache?.entity ?? []),
+    ...operations.flatMap(({ declaration }) => [...(declaration.output.entity === undefined ? [] : [declaration.output.entity]), ...(declaration.rows ?? []).map(({ entity }) => entity), ...(declaration.invalidates ?? []).map(({ entity }) => entity)]),
+  ])
     .toSorted()
     .map((id) => {
       const label = recipe.document.entities?.[id]?.label;
@@ -189,7 +193,7 @@ export const summarizeTask = (recipe: CompiledRecipe, tool: string, declared: Pi
       kind: task.kind,
       ...(group === undefined ? {} : { group }),
       effect: changes(recipe.document, task) ? "write" : "read",
-      entities: entityKindsOf(recipe, bound.map(({ operation }) => operation), pagesOfTask(task)),
+      entities: entityKindsOf(recipe, bound.map(({ operation }) => operation), task),
       operations: distinct(roles.map((role) => role.operation)),
       origins: distinct(roles.map((role) => role.origin)),
       methods: distinct(roles.map((role) => role.method)),

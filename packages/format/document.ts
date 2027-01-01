@@ -7,7 +7,7 @@ import { BrandColor, logoFile } from "./brand.ts";
 import { otherFields, Press, PressTask, WriteTask } from "./change.ts";
 import { coreGaps } from "./conformance.ts";
 import { type Located, within } from "./inclusion.ts";
-import { PageOperation, PageTask, SectionsTask } from "./page.ts";
+import { Invalidates, PageOperation, PageTask, SectionsTask } from "./page.ts";
 import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
 import { caseRepeats, sameJson } from "./request.ts";
 import { chargeIssuesOf, checkPages, checkTasks } from "./page-check.ts";
@@ -123,7 +123,7 @@ export const Operation = Schema.Struct({
   route: Name,
   batchElement: Schema.optionalKey(Schema.Boolean),
   cache: Schema.optionalKey(Schema.Struct({ maxAge: Count })),
-  invalidates: Schema.optionalKey(Schema.Array(Schema.Struct({ entity: Name, key: Schema.String }))),
+  invalidates: Schema.optionalKey(Invalidates),
   subject: Schema.optionalKey(Schema.String),
   outcomes: Schema.optionalKey(Schema.NonEmptyArray(Predicate)),
   condition: Schema.optionalKey(

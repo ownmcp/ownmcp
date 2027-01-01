@@ -3,6 +3,7 @@ import { Effect, Result } from "effect";
 import { type ReplayCase, validateCases } from "./cases.ts";
 import { takesLanguage } from "./change.ts";
 import { runCase } from "./replay.ts";
+import { summarizeTool } from "./summary.ts";
 import { caseOf, type Edit, people, refusedAt } from "./test/people.ts";
 import { toolSchemasOf } from "./tool-schema.ts";
 
@@ -197,6 +198,9 @@ describe("a change by pressing on a page", () => {
     ["a reading press that submits", "/presses/readForm/submit", [[[...readForm, "submit"], { select: "button" }]]],
     ["a reading press without a form", "/presses/readForm/form", [[[...readForm, "form"], undefined]]],
     ["a repeatable reading press", "/presses/readForm/repeatable", [[[...readForm, "repeatable"], true]]],
+    ["a stale entity that it lacks", "/presses/apply/invalidates/0/entity", [[[...apply, "invalidates"], [{ entity: "job", key: "job" }]]]],
+    ["a stale entity without its input", "/presses/apply/invalidates/0/key", [[[...apply, "invalidates"], [{ entity: "person", key: "person" }]]]],
+    ["a reading press that makes something stale", "/presses/readForm/invalidates", [[[...readForm, "invalidates"], [{ entity: "person", key: "job" }]]]],
     ["a press that is not declared", "/tools/apply/task/press", [[["tools", "apply", "task", "press"], "none"]]],
   ])("is refused for %s", (_, pointer, edits) => {
     expect(refusedAt(...edits)).toContain(pointer);
@@ -262,4 +266,9 @@ test("the result of a change lists its states", () => {
     return properties.state.enum;
   });
   expect(states).toEqual([["done", "already_connected", "already_invited"], ["done", "no_open_invitation"], ["done", "already_applied", "needs_answers"], ["done"], ["done"]]);
+});
+
+test("the summary of a press names what it makes stale", () => {
+  const entitiesOf = (...edits: ReadonlyArray<Edit>) => Result.getOrThrow(summarizeTool(people(...edits), "apply")).entities;
+  expect([entitiesOf(), entitiesOf([[...apply, "invalidates"], [{ entity: "person", key: "job" }]])]).toEqual([[], [{ id: "person" }]]);
 });
