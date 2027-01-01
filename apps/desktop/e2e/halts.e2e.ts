@@ -121,6 +121,10 @@ test("the page of an account follows its own limits and times", async ({ page })
   await set(page, { schedule: closed });
   await page.clock.runFor(60_000);
   await expect(badge).toHaveText("Back at 08:00");
+  await use.click();
+  await expect(badge).toHaveText("Paused");
+  await use.click();
+  await expect(badge).toHaveText("Back at 08:00");
   await page.getByRole("switch", { name: "Only act at these times" }).click();
   await expect(badge).toHaveText("Connected");
 });
@@ -147,7 +151,7 @@ test.describe("the icon of a site on the page Assistants", () => {
     });
   }
 
-  test("turns dark at the opening, and its word leaves", async ({ page }) => {
+  test("turns dark at the opening, and its word returns only on hover", async ({ page }) => {
     await start(page, "/assistants", alex, { schedule: closed, ...assist }, "2026-12-25T06:59:50.000Z");
     const entry = page.locator("[data-location]").getByRole("listitem");
     await entry.getByLabel("LinkedIn, back at 08:00", { exact: true }).hover();
@@ -155,6 +159,12 @@ test.describe("the icon of a site on the page Assistants", () => {
     await expect(word(page)).toHaveText("Back at 08:00");
     await page.clock.runFor(12_000);
     await expect(entry.getByRole("img", { name: "LinkedIn", exact: true })).toBeVisible();
+    await expect(word(page)).toHaveCount(0);
+    await page.mouse.move(0, 0);
+    const used = limits(3, 200);
+    await set(page, { limits: { ...used, rows: used.rows.map((row) => ({ ...row, resetAt: "2026-12-25T23:00:00.000Z" })) } });
+    await page.clock.runFor(60_000);
+    await expect(entry.getByLabel("LinkedIn, limit reached", { exact: true })).toBeVisible();
     await expect(word(page)).toHaveCount(0);
   });
 });
