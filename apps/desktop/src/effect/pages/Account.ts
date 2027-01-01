@@ -14,7 +14,7 @@ import { untilArmed } from "../assistant-dialog.ts";
 import { failureText, places } from "../catalog.ts";
 import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
 import { accountLack, canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
-import { CopyButton, CopyText } from "../copy.ts";
+import { CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, seenIn, stepIn, stoppedLine, tells, withActivity } from "../deletion.ts";
 import { choiceFor, heldIn, HeldContent, holdsFiles, isUndecided, namesFiles, storedChoice, turnsToDelete, uncheckedText } from "../deletion-files.ts";
 import { DeleteData, Deletion, deletionOf, filesOf, FilesRead, FolderNote, hasRecordings, OpenFolder, readFiles, storedBytes } from "../deletion-run.ts";
@@ -76,8 +76,6 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedContinue: { target: Target },
   ClickedTryAgain: { target: Target },
   ClickedDismiss: { target: Target },
-  ClickedCopy: {},
-  Copied: { done: Schema.Boolean },
   ClickedCheck: {},
   ClickedCopyLink: {},
   CopiedLink: { done: Schema.Boolean },
@@ -108,7 +106,6 @@ const Model = Schema.Struct({
   leaves: Schema.Boolean,
   armed: Schema.Boolean,
   unchecked: Schema.Boolean,
-  copied: Schema.NullOr(Schema.Boolean),
   linked: Schema.NullOr(Schema.Boolean),
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
 });
@@ -272,7 +269,7 @@ export const AccountNoDeps = Html.component({
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, linked: null, deletion: null, bytes: null, recordings: null, files: { step: "reading" as const }, keeps: false, folder: null, shows: false, leaves: false, armed: true, unchecked: false, stores: null }),
+  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, linked: null, deletion: null, bytes: null, recordings: null, files: { step: "reading" as const }, keeps: false, folder: null, shows: false, leaves: false, armed: true, unchecked: false, stores: null }),
   update: ($, message) => {
     const { found: before, unread, refusal, pending } = $.model;
     const refocused = (focused: string | null, change: Partial<Model>) => {
@@ -283,7 +280,7 @@ export const AccountNoDeps = Html.component({
       if (seen.state === null) return next.found === null || focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
       const unused = !removable(seen.state);
       const lack = lackIn(next);
-      const left = { use: (unused && seenBy($.model).state !== seen.state) || lackIn($.model)?._tag !== lack?._tag || (hasSwitch($.model) && !hasSwitch(next)), limits: unused || lack !== null || !limitsOpen(next.stores), times: unused || lack !== null || !areOpen(next.stores, "settings"), hint: unused || lack !== null || !accountsOpen(next.stores), more: offersOf(next).length === 0, again: stepIn(seen, heldBy(next)) !== stepIn(seenBy($.model), heldBy($.model)), details: seen.state === "deleting" };
+      const left = { use: (unused && seenBy($.model).state !== seen.state) || lackIn($.model)?._tag !== lack?._tag || (hasSwitch($.model) && !hasSwitch(next)), limits: unused || lack !== null || !limitsOpen(next.stores), times: unused || lack !== null || !areOpen(next.stores, "settings"), hint: unused || lack !== null || !accountsOpen(next.stores), more: offersOf(next).length === 0, again: stepIn(seen, heldBy(next)) !== stepIn(seenBy($.model), heldBy($.model)) };
       return Object.entries(left).some(([part, gone]) => part === focused && gone) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
     };
     const show = (read: Found, focused: string | null, change: Partial<Model>) => {
@@ -368,8 +365,6 @@ export const AccountNoDeps = Html.component({
       ClickedContinue: ({ target }) => $.evolve({}).run(ShowSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedTryAgain: ({ target }) => $.evolve({}).run(StartSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedDismiss: ({ target }) => $.evolve({}).run(DismissSignIn.make({ target }).pipe(Command.asNoop), HtmlCommand.focus(Use, () => AccountMessage.Focused())),
-      ClickedCopy: () => $.evolve({ copied: null }).run(CopyText.make({ text: $.props.selector }).pipe(Command.map((done) => AccountMessage.Copied({ done })))),
-      Copied: ({ done }) => $.evolve({ copied: done }),
       ClickedCheck: () => $.evolve({ linked: null }).run(CheckIntegrations.make({ starts: null }).pipe(Command.asNoop)),
       ClickedCopyLink: () => $.evolve({ linked: null }).run(CopyNewestLink.pipe(Command.map((done) => AccountMessage.CopiedLink({ done })))),
       CopiedLink: ({ done }) => $.evolve({ linked: done }),
@@ -392,7 +387,7 @@ export const AccountNoDeps = Html.component({
     ...(model.pending === "disconnect" && !model.late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],
   view: (h, model) => {
-    const { found, known, unread, refusal, pending, late, deletion, copied, linked, bytes, recordings, files, keeps, folder, shows, leaves, armed, unchecked, stores } = model;
+    const { found, known, unread, refusal, pending, late, deletion, linked, bytes, recordings, files, keeps, folder, shows, leaves, armed, unchecked, stores } = model;
     const { waiting, asking, entry } = h.props;
     const seen = seenBy(model);
     const { account, state } = seen;
@@ -451,18 +446,10 @@ export const AccountNoDeps = Html.component({
         account === null ? null : DataParts(h, seen),
         account === null || state === "deleting"
           ? null
-          : h.section.key("details").attrs({ "aria-labelledby": "account-details", "data-part": "details" }).class("flex flex-col gap-2").children(
+          : h.section.key("details").attr("aria-labelledby", "account-details").class("flex flex-col gap-2").children(
               h.h2.attr("id", "account-details").class("text-muted-foreground text-xs leading-4 font-medium").children(accountCopy.details),
               panel(h).children(
                 row(h).children(h.p.class("min-w-0 grow text-sm leading-5 font-medium").children(accountCopy.runsOn), h.p.class("text-muted-foreground shrink-0 text-sm leading-5").children(accountCopy.device)),
-                row(h).children(
-                  texts(h).children(
-                    h.p.class("text-sm leading-5 font-medium").children(accountCopy.identifier),
-                    status(h).children(copied === null ? null : copied ? accountCopy.copied : accountCopy.uncopied),
-                  ),
-                  h.p.class("selectable text-muted-foreground shrink-0 text-sm leading-5").attr("data-slot", "account-selector").children(account.selector),
-                  CopyButton(h, { label: accountCopy.copy, copied, onCopy: AccountMessage.ClickedCopy() }),
-                ),
               ),
             ),
         waitingOrFailure(h, { loaded: found !== null, waiting, failure: (explainsList(stores) ? null : unread) ?? refusal?.text ?? (unchecked && !(shows && held !== null) ? uncheckedText : stoppedLine(seen)) }),

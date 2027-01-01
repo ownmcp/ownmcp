@@ -599,9 +599,9 @@ test.describe("data that is still there", () => {
     await expect(done).toBeVisible();
   });
 
-  test("that another program began to delete takes the details along, and the focus goes to the account", async ({ page }) => {
-    const { badge, use } = await open(page, "disconnected");
-    await page.getByRole("button", { name: "Copy identifier" }).focus();
+  test("that another program began to delete takes the details and the switch along, and the focus goes to the account", async ({ page }) => {
+    const { badge, use } = await open(page, "active");
+    await page.getByRole("switch", { name: "Assistants and apps can use this account" }).focus();
     await enroll(page, [alex("deleting"), sam("paused")]);
     await reread(page);
     await expect(badge).toHaveText("Deleting");
