@@ -52,6 +52,7 @@ import { recipe } from "./recipe.ts";
 import { layerRecipes, type RecipeSource } from "./recipes.ts";
 import { followRegistry, layerRegistryRecipes } from "./registry.ts";
 import { stdio } from "./shim.ts";
+import { withStepValues } from "./step-command.ts";
 import { type IssuerStore, layerIssuer } from "./tailscale-route/issuer/issuer.ts";
 import { serveDriver } from "./tailscale-route/serve/driver.ts";
 import { layerRouteSwitch, type RouteDriven } from "./tailscale-route/serve/switch.ts";
@@ -100,7 +101,7 @@ const builtIns = CliConfig.layer({ builtIns: [GlobalFlag.Help, versionFlag] });
 
 type ProductToolbox = Effect.Effect<Toolbox, never, AdmissionServices>;
 
-export const productCommands = actionCommands(actions, pastOpening(callEngine(actions)), nouns);
+export const productCommands = actionCommands(actions, pastOpening(withStepValues(callEngine)), nouns);
 
 type Commands = typeof productCommands;
 
@@ -203,7 +204,7 @@ const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<
 
 const publicCommand = (commands: Commands | ReturnType<typeof probedCommands>) => Command.make("ownmcp").pipe(Command.withSubcommands([...commands, recipe]), Command.provideEffect(Console.Console, escapingConsole));
 
-const probedCommands = (folder: string) => actionCommands(actions, pastOpening(callProbe(folder)(actions)), nouns);
+const probedCommands = (folder: string) => actionCommands(actions, pastOpening(withStepValues(callProbe(folder))), nouns);
 
 const reported = (daemon: boolean) => (cause: Cause.Cause<unknown>) => {
   if (Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))) return Effect.void;
