@@ -726,7 +726,7 @@ const Processes = Schema.Struct({ processInfo: Schema.Array(Schema.Struct({ type
 const killPages = (browser: Generation) =>
   Effect.gen(function* () {
     const { processInfo } = yield* Effect.flatMap(browser.call("SystemInfo.getProcessInfo", {}), Schema.decodeUnknownEffect(Processes));
-    for (const { type, id } of processInfo) if (type === "renderer") process.kill(id, "SIGKILL");
+    for (const { type, id } of processInfo) if (type === "renderer") yield* Effect.exit(Effect.sync(() => process.kill(id, "SIGKILL")));
   });
 
 const isCrash = ({ method, params }: { readonly method: string; readonly params?: unknown }, targetId: string) => method === "Target.targetCrashed" && Option.exists(Schema.decodeUnknownOption(Created)(params), (crashed) => crashed.targetId === targetId);
