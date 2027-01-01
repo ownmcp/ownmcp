@@ -8,6 +8,7 @@ import { clientHeader, socketOrigin } from "../fixtures/chat/service.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
 import type { BridgeCase, Candidate, CaseStep } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
+import type { Offer, OfferedStep, SignIn } from "../packages/bridge-sdk/attempt.ts";
 import type { BridgeEvent, Change, Connection } from "../packages/bridge-sdk/connect.ts";
 import { type Bridge, ChatError, defineBridge } from "../packages/bridge-sdk/index.ts";
 import { MessageId, OccurrenceId, PersonId, Position, RouteId } from "../packages/bridge-sdk/identity.ts";
@@ -79,6 +80,11 @@ const suiteOnly = async (candidate: Candidate, suite: Suite, at = now) => {
 
 const stateOf = (seen: Observed) => ("json" in seen ? (seen.json as { readonly state?: string }).state : seen.malformed);
 
+const offeringOther = (attempt: SignIn, other: (step: OfferedStep) => OfferedStep): SignIn => {
+  const offer = attempt.offer as (step: OfferedStep, ...check: ReadonlyArray<unknown>) => unknown;
+  return { ...attempt, offer: ((step: OfferedStep, ...check: ReadonlyArray<unknown>) => offer(other(step), ...check)) as Offer };
+};
+
 const moodle = "Moodle has no case here. Its cases come with its own bridge.";
 
 const behindAll = (passed: number, cases = passed, undeclared = 0) => `Behind the bridge: invented service. ${passed} of ${cases} cases pass, 0 recorded, ${undeclared} not declared.`;
@@ -93,8 +99,8 @@ describe.concurrent("the conformance cases", () => {
   test("name platform, route, case, evidence, rule and difference of a code that a bridge does not renew", async () => {
     const stale = candidateWith({
       signIn: (host, attempt) => {
-        let first: Parameters<typeof attempt.offer>[0] | undefined;
-        return chatBridge.signIn(host, { ...attempt, offer: (step) => ((first ??= step), attempt.offer({ ...step, ...first })) });
+        let first: OfferedStep | undefined;
+        return chatBridge.signIn(host, offeringOther(attempt, (step) => ((first ??= step), { ...step, ...first })));
       },
     });
     const { lines, failures } = await suiteOnly(stale, suiteOf("WhatsApp"));
@@ -739,14 +745,14 @@ describe.concurrent("a right bridge passes", () => {
   const named = (label: string) =>
     candidateWith({
       signIn: (host, attempt) =>
-        chatBridge.signIn(host, {
-          ...attempt,
-          offer: (step) => {
-            if (step._tag !== "Input" && step._tag !== "Unlock") return attempt.offer(step);
+        chatBridge.signIn(
+          host,
+          offeringOther(attempt, (step) => {
+            if (step._tag !== "Input" && step._tag !== "Unlock") return step;
             const [first, ...others] = step.fields;
-            return attempt.offer({ ...step, fields: [{ ...first, label }, ...others] });
-          },
-        }),
+            return { ...step, fields: [{ ...first, label }, ...others] };
+          }),
+        ),
     });
   const refusedPost = invented([{ service: { _tag: "NextWrite", ends: "refused" } }, { engine: { _tag: "Post", id: "write-1", chat: "chat-1", text: "An invented text" } }, { answer: { _tag: "Rejected", request: "write-1", reason: { _tag: "Forbidden" } } }]);
   const suffering = reporting((event) => (event._tag === "Health" ? { ...event, symptom: "The invented server is slow" } : event));

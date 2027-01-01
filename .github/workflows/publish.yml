@@ -12,7 +12,7 @@ on:
       text:
         description: Second start. The SHA-256 of the release notes that the owner read.
         required: false
-      yes:
+      "yes":
         description: The link to the owner's yes for exactly this version and text. An offer of an older version needs none.
         required: false
       offer:
@@ -166,10 +166,11 @@ jobs:
           INPUTS: ${{ toJSON(inputs) }}
         run: |
           { echo '```json'; echo "$INPUTS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$(jq -r '.offer != "" and (.run != "" or .version != "" or .text != "")' <<< "$INPUTS")" = true ]; then
-            echo "::error::A start has either run, version, text and yes, or offer."
-            exit 1
-          fi
+      - name: Refuse a start that names a new version and an offer
+        if: inputs.offer != '' && (inputs.run != '' || inputs.version != '' || inputs.text != '')
+        run: |
+          echo "::error::A start has either run, version, text and yes, or offer."
+          exit 1
       - name: Download the packages and the notes of the first start
         if: inputs.offer == ''
         env:
@@ -203,7 +204,7 @@ jobs:
           RUN: ${{ inputs.run }}
           VERSION: ${{ inputs.version }}
           TEXT: ${{ inputs.text }}
-          YES: ${{ inputs.yes }}
+          "YES": ${{ inputs.yes }}
           OFFER: ${{ inputs.offer }}
         run: |
           if [ -n "$OFFER" ]; then

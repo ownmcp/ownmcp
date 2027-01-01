@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { account, enroll, enter, heldReplies, lists, release, reread, set, sites } from "./accounts.ts";
-import { expect, resize, running, settle, test } from "./fixture.ts";
+import { centreOf, expect, expectUncovered, holds, lowWindows, placeOf, resize, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "linkedin", state);
@@ -587,6 +587,122 @@ test.describe("the end of a sign-in", () => {
     await expect(dialog).toHaveCount(0);
     expect((await calls(page)).cancels).toHaveLength(2);
   });
+
+  for (const [key, hold] of holds) {
+    for (const [change, before, after, shown] of [
+      ["appears", { state: "opening" }, waitingToClose, 1],
+      ["goes", waitingToClose, { state: "checking" }, 0],
+    ] as const) {
+      test(`comes by Cancel when a person holds ${key} on it while Show the window ${change}`, async ({ page }) => {
+        const { dialog, press } = await repairing(page);
+        await move(page, before);
+        await expect(press("Show the window")).toHaveCount(1 - shown);
+        await settle(page);
+        const letGo = await hold(page, press("Cancel"));
+        await move(page, after);
+        await expect(press("Show the window")).toHaveCount(shown);
+        await settle(page);
+        await letGo();
+        await expect.poll(async () => ({ open: await dialog.count(), cancels: (await calls(page)).cancels.length, presents: (await calls(page)).presents.length })).toEqual({ open: 0, cancels: 1, presents: 0 });
+      });
+    }
+  }
+
+  for (const [during, before, title] of [
+    ["opens its window", { state: "opening" }, "Opening LinkedIn"],
+    ["waits for the person", waitingToClose, "Finish signing in to LinkedIn"],
+    ["is checked", { state: "checking" }, "Checking your sign-in"],
+  ] as const) {
+    for (const [end, after] of [
+      ["the person closes the window", closedEarly],
+      ["it fails", { refused: { _tag: "RequestDenied" } }],
+    ] as const) {
+      test(`closes with a click where Cancel was, and starts nothing, when ${end} while it ${during}`, async ({ page }) => {
+        const { dialog, press } = await repairing(page);
+        await move(page, before);
+        await expect(dialog).toHaveAccessibleName(title);
+        await settle(page);
+        const place = await centreOf(press("Cancel"));
+        await move(page, after);
+        await expect(press("Close")).toBeVisible();
+        await settle(page);
+        await page.mouse.click(...place);
+        await expect.poll(async () => ({ open: await dialog.count(), starts: (await calls(page)).starts.length })).toEqual({ open: 0, starts: 1 });
+      });
+    }
+  }
+
+  const upperEdge = (dialog: Locator) =>
+    dialog.evaluate((popup) => {
+      const surface = popup.querySelector("[data-slot=dialog-surface]")!;
+      return { moving: surface.getAnimations().length > 0, behind: Math.round(surface.getBoundingClientRect().top - popup.getBoundingClientRect().top) };
+    });
+
+  for (const [change, before, after] of [
+    ["grows for Show the window", { state: "opening" }, waitingToClose],
+    ["shrinks for the check", waitingToClose, { state: "checking" }],
+  ] as const)
+    test(`takes a press on Cancel while its upper edge ${change}`, async ({ page }) => {
+      const { dialog, press } = await repairing(page);
+      await move(page, before);
+      await settle(page);
+      const place = await placeOf(press("Cancel"));
+      await page.mouse.move(...(await centreOf(press("Cancel"))));
+      await page.evaluate(() => {
+        const { animate } = Element.prototype;
+        Element.prototype.animate = function (...how) {
+          const held = animate.apply(this, how);
+          held.pause();
+          held.currentTime = 80;
+          return held;
+        };
+      });
+      await move(page, after);
+      await expect.poll(async () => (await upperEdge(dialog)).behind).not.toBe(0);
+      expect(await placeOf(press("Cancel"))).toEqual(place);
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect.poll(async () => ({ open: await dialog.count(), cancels: (await calls(page)).cancels.length, presents: (await calls(page)).presents.length })).toEqual({ open: 0, cancels: 1, presents: 0 });
+    });
+
+  test("jumps to its new height for a person who asked for less motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { dialog, press } = await repairing(page);
+    await move(page, { state: "opening" });
+    await settle(page);
+    const height = (await dialog.boundingBox())!.height;
+    await move(page, waitingToClose);
+    await expect(press("Show the window")).toBeVisible();
+    expect((await dialog.boundingBox())!.height).toBeGreaterThan(height);
+    expect(await upperEdge(dialog)).toEqual({ moving: false, behind: 0 });
+  });
+
+  for (const [name, size] of lowWindows)
+    test(`keeps its buttons in view and in place in a window of ${name}`, async ({ page }) => {
+      const { dialog, press } = await repairing(page);
+      await resize(page, size);
+      await move(page, { state: "opening" });
+      await settle(page);
+      const place = await placeOf(press("Cancel"));
+      const seen = async (...names: ReadonlyArray<string>) => {
+        await expect(press(names[0]!)).toBeVisible();
+        await settle(page);
+        await expect(dialog).toBeInViewport({ ratio: 1 });
+        expect(await placeOf(press(names[0]!))).toEqual(place);
+        for (const name of names) await expectUncovered(press(name));
+      };
+      await seen("Cancel");
+      await move(page, waitingToClose);
+      await expect(press("Show the window")).toBeVisible();
+      await seen("Cancel", "Show the window");
+      await dialog.locator("[data-slot=scroll-area-viewport]").first().evaluate((element) => void (element.scrollTop = 100_000));
+      await seen("Cancel", "Show the window");
+      await move(page, { state: "checking" });
+      await expect(press("Show the window")).toHaveCount(0);
+      await seen("Cancel");
+      await move(page, closedEarly);
+      await seen("Close", "Try again");
+    });
 
   test("by Cancel before the engine has answered cancels the attempt it then names", async ({ page }) => {
     const { step, press, dialog } = await open(page, [alex("signedOut")]);
@@ -1228,7 +1344,7 @@ test.describe("Add account", () => {
   test("opens the dialog of the only site at once, and leaves out a site that needs no sign-in", async ({ page }) => {
     const { first, dialog } = await open(page, [], { ...oneSite, weather: { label: "Weather", logo: sites.linkedin.logo, actions: [], auth: "anonymous" } });
     await expect(page.getByText("Add your first account", { exact: true })).toBeVisible();
-    await expect(page.getByText("Sign in to LinkedIn once to connect your account. Your AI assistant can then read and reply for you.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Sign in to LinkedIn once to connect your account. Your AI assistant can then read it for you.", { exact: true })).toBeVisible();
     await first.click();
     await expect(dialog).toHaveAccessibleName("Connect LinkedIn");
   });

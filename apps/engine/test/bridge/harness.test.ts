@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import type { SignIn, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
 import { BridgeEvent } from "@ownmcp.dev/bridge-sdk/connect";
 import { MessageId } from "@ownmcp.dev/bridge-sdk/identity";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { Effect, Queue, Schema, Stream } from "effect";
+import { Effect, Option, Queue, Redacted, Schema, Stream } from "effect";
 import candidate from "../../../../fixtures/chat/candidate.ts";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import type { Happening, Sent } from "../../../../fixtures/chat/happening.ts";
@@ -120,6 +121,33 @@ describe("the small engine of the conformance cases", () => {
     const file = { name: "invented.bin", contentType: "application/octet-stream", size: 3, sha256: digestOf(bytes), content: Stream.make(bytes) };
     const answer = await Effect.runPromise(Effect.flatMap(engineOf(refusing), (engine) => engine.post({ id: WriteRequestId.make("write-1"), thread: engine.address("chat-1"), content: { text: "", files: [file] } })).pipe(Effect.scoped));
     expect({ answer, sent }).toEqual({ answer: { json: { _tag: "Rejected", request: "write-1", reason: { _tag: "Transport", retry: "retry" } } }, sent: ["/part"] });
+  });
+
+  const signingIn = (signIn: (attempt: SignIn) => ReturnType<typeof chatBridge.signIn>, answer: string) =>
+    Effect.gen(function* () {
+      const stage = yield* candidate.stage({ self: "person-1", starts: "signed out", route: "linked" });
+      const capabilities = { ...chatBridge.capabilities, signIn: { pages: ["https://school.example"], schemes: ["invented"] } };
+      const engine = yield* engineWith({ bridge: { ...chatBridge, capabilities, signIn: (_, attempt) => signIn(attempt) }, account: "account-1", route: "linked", reach: stage.reach });
+      yield* engine.signIn;
+      yield* Queue.take(engine.steps);
+      yield* engine.answer({ address: Redacted.make(answer) });
+      return yield* engine.signedIn;
+    }).pipe(Effect.scoped, Effect.runPromise);
+
+  const page = { _tag: "Browser", place: { device: "this_device", destination: "An invented school", action: "Sign in", outcome: "Your courses" }, address: "https://school.example/launch?attempt=own", scheme: "invented" } as const;
+
+  test.each([
+    ["the key in the address of this attempt", "invented://own/person-7", { json: { authority: "invented", subject: "person-7" } }],
+    ["the end of the sign-in for the address of another attempt", "invented://other/person-7", { refused: "Unauthenticated" }],
+  ])("gives a bridge %s", async (_, address, end) => {
+    const signIn = ({ offer }: SignIn) =>
+      Effect.map(offer(page, (found) => Option.fromUndefinedOr(/^invented:\/\/own\/(.+)$/u.exec(Redacted.value(found))?.[1])), (subject) => ({ authority: "invented", subject }));
+    expect(await signingIn(signIn, address)).toEqual(end);
+  });
+
+  test("ends the sign-in of a bridge that asks for the address without a check", async () => {
+    const unchecked = ({ offer }: SignIn) => Effect.map(Reflect.apply(offer, undefined, [page]) as Effect.Effect<string, WaitEnded>, (subject) => ({ authority: "invented", subject }));
+    expect(await signingIn(unchecked, "invented://own/person-7")).toEqual({ refused: "Unauthenticated" });
   });
 
   const askedOf = (answer: (request: Request) => Response, init: RequestInit) =>

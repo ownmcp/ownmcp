@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Clock, Context, Duration, Effect, Option, Schema } from "effect";
+import { Clock, Context, Duration, Effect, Option, Schedule, Schema } from "effect";
 import { ProfileHeld, SetupFailed } from "./errors.ts";
 import { holdersOf, identitiesOf, processTable, type Row } from "./processes.ts";
 
@@ -15,6 +15,21 @@ export const legacyLayout = (data: string): Layout => layoutAt(path.join(data, "
 export const accountLayout = (data: string, folder: string): AccountLayout => {
   const root = path.join(data, "browser", Buffer.from(folder, "utf8").toString("hex"));
   return { ...layoutAt(root, path.join(root, "profile")), account: folder };
+};
+
+const signInRoot = (data: string) => path.join(data, "sign-in");
+
+export const signInLayout = (data: string, attempt: string): Layout => {
+  const root = path.join(signInRoot(data), attempt);
+  return layoutAt(root, path.join(root, "profile"));
+};
+
+export const signInLayouts = (data: string): ReadonlyArray<Layout> => {
+  try {
+    return readdirSync(signInRoot(data)).map((attempt) => signInLayout(data, attempt));
+  } catch {
+    return [];
+  }
 };
 
 const strictText = new TextDecoder("utf-8", { fatal: true });
@@ -210,7 +225,13 @@ export const clearLeftovers = (
     return ours.length;
   });
 
-const reasonOf = (cause: unknown) => (cause instanceof Error && "code" in cause ? String(cause.code) : String(cause));
+export const reasonOf = (cause: unknown) => (cause instanceof Error && "code" in cause ? String(cause.code) : String(cause));
+
+export const removed = (layout: Layout, table: ProcessTable) =>
+  Effect.andThen(
+    clearLeftovers(layout, process.platform, table),
+    Effect.try(() => rmSync(layout.root, { recursive: true, force: true })).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced(Duration.millis(50)) })),
+  );
 
 export type Reset = { readonly _tag: "Cleared"; readonly profiles: ReadonlyArray<string> } | { readonly _tag: "Pending"; readonly profile: string };
 

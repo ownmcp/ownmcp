@@ -52,7 +52,7 @@ const accepts = (value: unknown) => Result.isSuccess(Schema.decodeUnknownResult(
 
 describe("capabilities.json", () => {
   test("comes back unchanged for a chat and for a site with its own operations", () => {
-    for (const file of [chat, school]) expect(Schema.encodeSync(Capabilities)(Schema.decodeUnknownSync(Capabilities)(file)) as unknown).toEqual(file);
+    for (const file of [chat, school, { ...school, signIn: { pages: ["site"], schemes: ["site"] } }]) expect(Schema.encodeSync(Capabilities)(Schema.decodeUnknownSync(Capabilities)(file)) as unknown).toEqual(file);
     expect(Schema.decodeUnknownSync(Capabilities)(chat).descriptor.limits?.minWriteInterval).toEqual(Duration.millis(1500));
   });
 
@@ -75,6 +75,7 @@ describe("capabilities.json", () => {
     ["messaging on a route that no line declares", { ...chat, routes: [{ id: "other", targets: ["linux-x64"] }] }],
     ["the address of a school for a site that is fixed", { ...school, site: "fixed", signIn: { pages: [], schemes: [] } }],
     ["the page of a school for a site that is fixed", { ...chat, signIn: { pages: ["site"], schemes: [] } }],
+    ["an app scheme that the site decides for a site that is fixed", { ...chat, signIn: { pages: [], schemes: ["site"] } }],
     ["a sign-in page without encryption", { ...chat, signIn: { pages: ["http://login.example"], schemes: [] } }],
     ["a web address as the scheme of an app", { ...chat, signIn: { pages: [], schemes: ["https"] } }],
     ["a result of a write", { ...school, operations: [{ name: "upload", effect: "write", input: { type: "object" }, output: { type: "object" } }] }],
@@ -206,6 +207,15 @@ describe("allowsStep", () => {
   test("opens no other page and no other app, and returns nothing to the scheme of another app", () => {
     const steps = [browser("https://slack.example/oauth/authorize"), browser("https://school.example/moodle/launch", "slack"), browser("https://school.example/admin"), consent("https://evil.example/?key=secret"), consent("http://login.example/authorize"), display("ms-msdt:/id"), display("https://evil.example/?key=secret")];
     expect(opened(...steps)).toEqual(steps.map(() => false));
+  });
+
+  test("leaves the scheme to the site only for a page under the site, and opens no link with that word", () => {
+    const decided: SignInPlaces = { ...declared, schemes: ["site"] };
+    const under = "https://school.example/moodle/admin/tool/mobile/launch.php";
+    const answers = (places: SignInPlaces, ...steps: ReadonlyArray<OfferedStep>) => steps.map((step) => allowsStep(places, step, "https://school.example/moodle"));
+    expect(answers(decided, browser(under, "site"), browser("https://login.example/launch", "site"), browser(under), display("site:x"), display("SITE:x"))).toEqual([true, false, false, false, false]);
+    expect(answers(declared, browser(under, "site"))).toEqual([false]);
+    expect(allowsStep(decided, browser(under, "site"))).toBe(false);
   });
 });
 

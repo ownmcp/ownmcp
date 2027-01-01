@@ -6,9 +6,15 @@ const offered = (name: string, fields: Partial<IntegrationAction> = {}): Integra
 
 describe("integration actions", () => {
   test("names an action after its identifier", () => {
-    expect(actionTitle("send_message")).toBe("Send message");
-    expect(actionTitle("read_inbox")).toBe("Read inbox");
-    expect(actionTitle("whoami")).toBe("Whoami");
+    expect(actionTitle("example", "send_message")).toBe("Send message");
+    expect(actionTitle("example", "read_inbox")).toBe("Read inbox");
+    expect(actionTitle("example", "whoami")).toBe("Whoami");
+  });
+
+  test("leaves the integration out of a title only at the start and only if a name remains", () => {
+    expect(actionTitle("example", "example_list_rooms")).toBe("List rooms");
+    expect(actionTitle("example", "list_example_rooms")).toBe("List example rooms");
+    expect(actionTitle("example", "example_")).toBe("Example");
   });
 
   test("shows the labels an action touches, its identifier without a label, and Other data without an entity", () => {
@@ -23,6 +29,7 @@ describe("integration actions", () => {
     expect(matches(inbox, "conversations")).toBe(true);
     expect(matches(inbox, "jobs")).toBe(false);
     expect(matches(offered("whoami"), "other data")).toBe(true);
+    for (const query of ["example_list_rooms", "Example list rooms", "List rooms"]) expect(matches(offered("example_list_rooms"), query)).toBe(true);
   });
 
   test("names the common website once and each other website on its action", () => {

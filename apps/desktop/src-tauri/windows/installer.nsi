@@ -415,6 +415,7 @@ Var InstalledFileCount
 Var InstalledDirCount
 
 Section Install
+  !insertmacro KEEP_THE_SAME_VERSION
   ${IfNot} ${Silent}
     !insertmacro ONE_SETUP
     Call RefuseOlderSetup
@@ -426,7 +427,11 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${If} ${Silent}
+    !insertmacro CLOSE_THE_APP
+  ${Else}
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${EndIf}
 
   ; Copy main executable
   ClearErrors

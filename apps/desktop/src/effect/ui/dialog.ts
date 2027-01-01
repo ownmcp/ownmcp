@@ -15,6 +15,9 @@ export const dialogOverlayClass =
 export const dialogContentClass =
   "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 gap-(--dialog-gap) rounded-xl bg-background p-(--dialog-inset) text-sm ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 motion-safe:data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 motion-safe:data-closed:zoom-out-95"
 
+export const dialogStandingClass =
+  "top-auto bottom-[max(1rem,calc(50%-var(--dialog-below)))] max-h-[min(calc(100%-2rem),calc(50%+var(--dialog-below)-1rem))] translate-y-0"
+
 export const dialogHeaderClass = "flex flex-col gap-2"
 
 export const dialogFooterClass = "flex justify-end gap-2"
@@ -75,19 +78,40 @@ export const Dialog = <Msg>(
     view: options.view
   })
 
+const following = { duration: 200, easing: "cubic-bezier(0, 0, 0.2, 1)" }
+
+const FollowHeight = Mount.make("ownmcp/FollowHeight", {}, (surface: HTMLElement) =>
+  Effect.callback<never>(() => {
+    const popup = surface.parentElement ?? surface
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)")
+    let height = 0
+    const watcher = new ResizeObserver(() => {
+      const from = height === 0 ? 0 : popup.offsetHeight - height + surface.offsetTop
+      height = popup.offsetHeight
+      if (from === 0 || reduced.matches) return
+      surface.animate({ top: [`${from}px`, "0px"] }, following)
+      for (const part of popup.querySelectorAll("[data-slot=dialog-logo], [data-slot=dialog-close]")) part.animate({ transform: [`translateY(${from}px)`, "none"] }, following)
+    })
+    watcher.observe(popup)
+    return Effect.sync(() => watcher.disconnect())
+  }))
+
+const DialogSurface = <Msg>(h: Html.H<Msg>) => h.div.class("absolute inset-0 -z-10 rounded-[inherit] bg-background ring-1 ring-foreground/10").attr("data-slot", "dialog-surface").onMount(FollowHeight())
+
 export const DialogContent = <Msg>(
   h: Html.H<Msg>,
   dialog: DialogParts,
-  options: { readonly closeLabel: string; readonly class?: string | undefined },
+  options: { readonly closeLabel: string; readonly class?: string | undefined; readonly standing?: "jumps" | "grows" | undefined },
   ...children: ReadonlyArray<View.Input<NoInfer<Msg>>>
 ) =>
   dialog.portal(h.div)?.children(
     dialog.backdrop(h.div.class(cn(dialogOverlayClass, "supports-backdrop-filter:backdrop-blur-none")))?.attr("data-slot", "dialog-overlay"),
     dialog
-      .popup(h.div.class(cn(dialogContentClass, "flex max-h-[calc(100%-2rem)] flex-col", options.class)))
+      .popup(h.div.class(cn(dialogContentClass, "flex max-h-[calc(100%-2rem)] flex-col", options.standing !== undefined && dialogStandingClass, options.standing === "grows" && "bg-transparent ring-0", options.class)))
       .onMount(HoldRepeatedPress())
       .attr("data-slot", "dialog-content")
       .children(
+        options.standing === "grows" ? DialogSurface(h) : null,
         ...children,
         Button(h, { variant: "ghost", size: "icon-sm", class: "absolute top-2 right-2", element: dialog.close(h.button) })
           .attrs({ "aria-label": options.closeLabel, "data-slot": "dialog-close" })
@@ -100,7 +124,7 @@ export const DialogHeader = <Msg>(h: Html.H<Msg>) => h.div.class(dialogHeaderCla
 export const DialogBody = <Msg>(h: Html.H<Msg>, options: { readonly key: string; readonly label: string }, ...children: ReadonlyArray<View.Content<NoInfer<Msg>>>) =>
   ScrollArea(h, { key: options.key, label: options.label, class: "-mr-(--dialog-inset) flex min-h-0 flex-col", contentClass: "pr-(--dialog-inset)" }, ...children)
 
-export const DialogFooter = <Msg>(h: Html.H<Msg>) => h.div.class(dialogFooterClass).attr("data-slot", "dialog-footer")
+export const DialogFooter = <Msg>(h: Html.H<Msg>, options: { readonly apart?: boolean } = {}) => h.div.class(cn(dialogFooterClass, options.apart === true && "justify-between")).attr("data-slot", "dialog-footer")
 
 export const DialogTitle = <Msg>(h: Html.H<Msg>, dialog: DialogParts) => dialog.title(h.h2.class(dialogTitleClass)).attr("data-slot", "dialog-title")
 

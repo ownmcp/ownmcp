@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { type Bridge, ChatError, type Host, RequestRefused, type WebSocketOptions } from "@ownmcp.dev/bridge-sdk";
-import { allowsStep, LoginAttemptId, OfferedStep, type SignIn, type StepAnswer, StepId, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
+import { allowsStep, type KeyIn, keyOf, LoginAttemptId, type Offer, OfferedStep, type SignIn, StepId, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
 import { allowsRequest, type ChatOperation, type SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { BridgeEvent, type BridgeFailure, type Change, type Checkpoint, type Connection, ThreadInfo } from "@ownmcp.dev/bridge-sdk/connect";
 import { HistoryAnswer, type HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
@@ -9,7 +9,7 @@ import { type Download, type DownloadRequest, DownloadStopped, FileStopped, type
 import { Mention, Message, validMentions } from "@ownmcp.dev/bridge-sdk/message";
 import { type DeleteRequest, type EditRequest, Posted, type PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { KeyUnread, type SessionStore, type SessionStoreError, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
-import { Deferred, Effect, Exit, Option, Queue, type Redacted, Result, Schema, Scope, Stream } from "effect";
+import { Deferred, Effect, Exit, Option, Queue, Redacted, Result, Schema, Scope, Stream } from "effect";
 
 export const interfaceMajor = 1;
 
@@ -350,21 +350,20 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
         return held === undefined ? Effect.void : Effect.asVoid(Deferred.fail(held.answer, new WaitEnded({ stepId: held.id, cause })));
       });
 
-    const attempt: SignIn = {
-      attempt: LoginAttemptId.make("attempt-1"),
-      redirect: "https://ownmcp.example/oauth",
-      offer: <const Step extends OfferedStep>(step: Step) =>
-        Effect.gen(function* () {
-          yield* stopOffer("replaced");
-          const id = StepId.make(`step-${(stepNumber += 1)}`);
-          if (!allowsStep(capabilities.signIn, step, site)) return yield* new WaitEnded({ stepId: id, cause: "refused" });
-          const answer = yield* Deferred.make<Readonly<Record<string, Redacted.Redacted<string>>>, WaitEnded>();
-          offered = { id, step, answer };
-          stepIds.push(id);
-          yield* Queue.offer(steps, observed(OfferedStep, "step", step));
-          return (yield* Deferred.await(answer)) as StepAnswer<Step>;
-        }),
-    };
+    const offer = <Key>(step: OfferedStep, keyIn?: KeyIn<Key>) =>
+      Effect.gen(function* () {
+        yield* stopOffer("replaced");
+        const id = StepId.make(`step-${(stepNumber += 1)}`);
+        if (!allowsStep(capabilities.signIn, step, site)) return yield* new WaitEnded({ stepId: id, cause: "refused" });
+        const answer = yield* Deferred.make<Readonly<Record<string, Redacted.Redacted<string>>>, WaitEnded>();
+        offered = { id, step, answer };
+        stepIds.push(id);
+        yield* Queue.offer(steps, observed(OfferedStep, "step", step));
+        const fields = yield* Deferred.await(answer);
+        return step._tag === "Browser" ? yield* keyOf(platform, fields["address"] ?? Redacted.make(""), keyIn) : fields;
+      });
+
+    const attempt: SignIn = { attempt: LoginAttemptId.make("attempt-1"), redirect: "https://ownmcp.example/oauth", offer: offer as Offer };
 
     const signIn = Effect.gen(function* () {
       proven = yield* Deferred.make<Answered>();

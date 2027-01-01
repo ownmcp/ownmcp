@@ -45,6 +45,7 @@
       "dependencies": {
         "@effect/platform-bun": "4.2.0",
         "@ownmcp.dev/actions": "workspace:*",
+        "@ownmcp.dev/bridge-sdk": "workspace:*",
         "@ownmcp.dev/browser": "workspace:*",
         "@ownmcp.dev/contracts": "workspace:*",
         "@ownmcp.dev/core": "workspace:*",
@@ -60,7 +61,6 @@
       "devDependencies": {
         "@modelcontextprotocol/client": "2.4.0",
         "@modelcontextprotocol/ext-apps": "2.1.0",
-        "@ownmcp.dev/bridge-sdk": "workspace:*",
       },
     },
     "apps/extension": {
@@ -107,6 +107,7 @@
       "name": "@ownmcp.dev/browser",
       "version": "0.0.0",
       "dependencies": {
+        "@ownmcp.dev/bridge-sdk": "workspace:*",
         "@ownmcp.dev/contracts": "workspace:*",
         "@ownmcp.dev/core": "workspace:*",
         "effect": "4.2.0",

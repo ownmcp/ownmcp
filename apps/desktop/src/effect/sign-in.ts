@@ -12,7 +12,7 @@ import { isLoading, type Lack, lackOf, listedSites, listState, siteIn } from "./
 import { Notice } from "./locked.ts";
 import { Logo } from "./logo.ts";
 import { Button } from "./ui/button.ts";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, dialogHeaderClass, type DialogParts, DialogTitle } from "./ui/dialog.ts";
 import { Icon } from "./ui/icon.ts";
 import { CheckIcon, ChevronRightIcon, CircleAlertIcon, InfoIcon, PlusIcon } from "./ui/icons.ts";
 import { Skeleton } from "./ui/skeleton.ts";
@@ -129,6 +129,8 @@ export const namedIn = (known: Known, target: Target): Named => {
 const tile = <Msg>(h: Html.H<Msg>, logo: string | null, options: { readonly class?: string } = {}) =>
   h.span.class(cn("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg", options.class)).children(logo === null ? null : Logo(h, logo, { class: "size-5" }));
 
+const arriving = "animate-in fade-in-0 motion-reduce:animate-none";
+
 const wholeWords = <Msg>(h: Html.H<Msg>, text: string) => text.split(/(\S*-\S*)/).map((part) => (part.includes("-") ? h.span.class("inline-block max-w-full wrap-anywhere").children(part) : part));
 
 const markers = {
@@ -138,7 +140,7 @@ const markers = {
 };
 
 const steps = <Msg>(h: Html.H<Msg>, current: number) =>
-  h.ol.attrs({ "aria-label": connectCopy.steps, role: "list" }).class("bg-muted flex items-center gap-2 rounded-[10px] px-4 py-3").children(
+  h.ol.attrs({ "aria-label": connectCopy.steps, role: "list" }).class(cn("bg-muted flex items-center gap-2 rounded-[10px] px-4 py-3", arriving)).children(
     connectCopy.done.flatMap((label, index) => {
       const kind = index < current ? "done" : index === current ? "current" : "later";
       const step = h.li
@@ -210,11 +212,13 @@ export const SignInNoDeps = Html.component({
     const { waiting } = h.props;
     const { screen } = drawn;
     const quiet = { variant: "outline", size: "sm" } as const;
-    const main = (label: string, onPress: typeof Message.Type) => Button(h, { size: "sm", props: { disabled: waiting, focusableWhenDisabled: true }, onPress }).children(label);
+    const main = (label: string, onPress: typeof Message.Type) => Button(h, { size: "sm", class: arriving, props: { disabled: waiting, focusableWhenDisabled: true }, onPress }).children(label);
 
     const footer = (...buttons: ReadonlyArray<View.Content<typeof Message.Type> | null>) => DialogFooter(h).key("footer").children(...buttons);
 
     const ways = (offers: ReadonlyArray<Offer>, starts: Target | null) => WayButtons(h, offers, { trying: waiting || drawn.checking !== null, copied, onCheck: Message.ClickedCheck({ starts }), onCopy: Message.ClickedCopy() });
+
+    const steady = (leaving: View.Content<typeof Message.Type>, coming: View.Content<typeof Message.Type> | null = null) => DialogFooter(h, { apart: true }).key("footer").children(leaving, coming);
 
     const noted = (note: string | null, ...buttons: ReadonlyArray<View.Content<typeof Message.Type> | null>) =>
       footer(h.p.key("note").attr("role", "status").class("text-muted-foreground min-w-0 grow self-center text-xs leading-4 text-pretty").children(note), ...buttons);
@@ -277,17 +281,26 @@ export const SignInNoDeps = Html.component({
       );
     };
 
-    const framed = (dialog: DialogParts, { logo }: Named, { title, text, unsent }: Words, ...rest: ReadonlyArray<View.Content<typeof Message.Type>>) =>
+    const framed = (dialog: DialogParts, { logo }: Named, { title, text, unsent }: Words, buttons: View.Content<typeof Message.Type>, about: View.Content<typeof Message.Type> | null = null) =>
       DialogContent(
         h,
         dialog,
-        { closeLabel: connectCopy.close },
-        tile(h, logo),
-        DialogHeader(h).attr("aria-live", "polite").children(DialogTitle(h, dialog).children(title), DialogDescription(h, dialog).class("text-pretty").children(...wholeWords(h, text)), unsent === undefined ? null : h.p.key("unsent").attr("data-slot", "sign-in-unsent").class("text-destructive text-sm text-pretty").children(unsent)),
-        ...rest,
+        { closeLabel: connectCopy.close, class: "[--dialog-below:9.25rem]", standing: "grows" },
+        tile(h, logo).attr("data-slot", "dialog-logo"),
+        DialogBody(
+          h,
+          { key: "body", label: title },
+          h.div.class("flex flex-col gap-(--dialog-gap)").children(
+            DialogHeader(h).attr("aria-live", "polite").children(
+              h.div.key([title, text, unsent].join(" ")).class(cn(dialogHeaderClass, arriving)).children(DialogTitle(h, dialog).children(title), DialogDescription(h, dialog).class("text-pretty").children(...wholeWords(h, text)), unsent === undefined ? null : h.p.key("unsent").attr("data-slot", "sign-in-unsent").class("text-destructive text-sm text-pretty").children(unsent)),
+            ),
+            about,
+          ),
+        ),
+        buttons,
       );
 
-    const leave = (dialog: DialogParts, label: string) => Button(h, { ...quiet, element: dialog.close(h.button) }).children(label);
+    const leave = (dialog: DialogParts, label: string) => Button(h, { ...quiet, class: "min-w-18", element: dialog.close(h.button) }).key("leave").children(label);
 
     const ask = (dialog: DialogParts, target: Target, named: Named, lack: Lack | null) => {
       const { site, label } = named;
@@ -305,8 +318,8 @@ export const SignInNoDeps = Html.component({
           dialog,
           named,
           words,
-          Notice(h, { role: "status", icon: InfoIcon, title, text: text ?? "" }).key("lack"),
           noted(noteOf(drawn, copied, lack._tag === "SwitchedOff" ? "switchedOff" : "failure"), ...ways(waysOf(lack), null)),
+          Notice(h, { role: "status", icon: InfoIcon, title, text: text ?? "" }).key("lack"),
         );
       }
       return framed(dialog, named, words, footer(main(label === null ? connectCopy.connect : connectCopy.repair, Message.ClickedStart({ target }))));
@@ -318,24 +331,24 @@ export const SignInNoDeps = Html.component({
         dialog,
         named,
         { ...runningWords(held, named), unsent: held.unsent === null ? undefined : unsentText[held.unsent] },
-        steps(h, progress[phaseOf(held) ?? "opening"]),
-        footer(
-          Button(h, { ...quiet, onPress: Message.ClickedCancel({ target: targetOf(held) }) }).children(connectCopy.cancel),
+        steady(
+          Button(h, { ...quiet, class: "min-w-18", onPress: Message.ClickedCancel({ target: targetOf(held) }) }).key("leave").children(connectCopy.cancel),
           held.step._tag === "Waiting" && attempt !== null ? main(connectCopy.show, Message.ClickedShow({ attempt })) : null,
         ),
+        steps(h, progress[phaseOf(held) ?? "opening"]),
       );
     };
 
     const ended = (dialog: DialogParts, held: Held, named: Named) => {
       if (held.step._tag === "Other") {
         const connected = namedIn(drawn, { ...targetOf(held), account: held.step.account });
-        return framed(dialog, named, { title: connectCopy.otherTitle(connected.label ?? named.site), text: connectCopy.otherText(named.site, named.label ?? named.site) }, footer(leave(dialog, connectCopy.finished)));
+        return framed(dialog, named, { title: connectCopy.otherTitle(connected.label ?? named.site), text: connectCopy.otherText(named.site, named.label ?? named.site) }, steady(leave(dialog, connectCopy.finished)));
       }
       return framed(
         dialog,
         named,
         { title: endTitle(held, named), text: endText(held, named) ?? "" },
-        footer(leave(dialog, connectCopy.close), canTryAgain(held) ? main(connectCopy.tryAgain, Message.ClickedStart({ target: targetOf(held) })) : null),
+        steady(leave(dialog, connectCopy.close), canTryAgain(held) ? main(connectCopy.tryAgain, Message.ClickedStart({ target: targetOf(held) })) : null),
       );
     };
 

@@ -46,6 +46,16 @@ Var SetupLock
   ${EndIf}
 !macroend
 
+!macro KEEP_THE_SAME_VERSION
+  ${If} ${Silent}
+  ${AndIf} $UpdateMode = 1
+  ${AndIf} $ExistingVersion == "${VERSION}"
+  ${AndIf} ${FileExists} "$INSTDIR\ownmcp-desktop.exe"
+  ${AndIfNot} ${FileExists} "$INSTDIR\ownmcp-put-back-*.cmd"
+    Return
+  ${EndIf}
+!macroend
+
 !macro EACH_PROGRAM_FILE_APP_LAST action
   !insertmacro ${action} "ownmcp-sqlcipher.node"
   !insertmacro ${action} "ownmcp-icu.dll"
@@ -298,6 +308,15 @@ Var SetupLock
     FindNext $R8 $R9
   ${Loop}
   FindClose $R8
+!macroend
+
+!macro CLOSE_THE_APP
+  !insertmacro RestartManager_StartSession $RestartManagerSession
+  ${If} $RestartManagerSession != ""
+    !insertmacro RestartManager_RegisterFile $RestartManagerSession "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro RestartManager_Shutdown $RestartManagerSession
+    !insertmacro RestartManager_EndSession $RestartManagerSession
+  ${EndIf}
 !macroend
 
 !macro END_PROGRAMS programs
