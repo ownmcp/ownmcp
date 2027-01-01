@@ -42,7 +42,7 @@ const firstGeneration = "g1";
 
 const withoutFolder = (error: CatalogError): CatalogError => (error._tag === "StorageFull" ? { ...error, store: "the mirror of a new account" } : error);
 
-export const pauseNameOf = (site: string) => `site:${site}`;
+export const pauseNameOf = (integration: string, site?: string) => `site:${integration}${site === undefined ? "" : `:${site}`}`;
 
 export const forgottenOn = (site: string, rows: ReadonlyArray<Registered>, identities: ReadonlyArray<{ readonly account: string }>) =>
   rows.flatMap((row) => (row.integration === site && row.held !== undefined && !isConnected(row) && !identities.some(({ account }) => account === row.account) ? [row.account] : []));
