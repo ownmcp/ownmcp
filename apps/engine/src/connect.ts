@@ -363,11 +363,15 @@ const make = Effect.gen(function* () {
       return yield* fence.use((held) => startCut(held, start));
     });
 
-  const past = (attempt: string): Effect.Effect<Kept | undefined, CatalogError> =>
+  const storedStart = (attempt: string): Effect.Effect<StartRow | undefined, CatalogError> =>
     Effect.gen(function* () {
       yield* stores.resume;
-      if ((yield* mirror.current)._tag === "Absent") return undefined;
-      const start = yield* fence.use((held) => held.start(attempt));
+      return (yield* mirror.current)._tag === "Absent" ? undefined : yield* fence.use((held) => held.start(attempt));
+    });
+
+  const past = (attempt: string): Effect.Effect<Kept | undefined, CatalogError> =>
+    Effect.gen(function* () {
+      const start = yield* storedStart(attempt);
       if (start === undefined) return undefined;
       const { result, ended } = start.result === null || start.ended === null ? yield* settledStart(start) : { result: start.result, ended: start.ended };
       const { caller, integration, account } = start;
@@ -415,7 +419,10 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       for (const held of attempts.values()) if (held.finished.isOpen() && isGone(held, now) && !owes(held)) attempts.delete(held.attempt);
       const held = attempts.get(attempt) ?? (yield* aloneWith(attempt)(liveOrPast(attempt)));
-      if (held === undefined || (attempts.get(attempt) !== held && held.start?.caller !== caller)) return yield* Effect.fail(receiptUnavailable);
+      if (held === undefined) return yield* Effect.fail(receiptUnavailable);
+      if (attempts.get(attempt) !== held) {
+        if (held.start?.caller !== caller) return yield* Effect.fail(receiptUnavailable);
+      } else if (caller !== callerOf(undefined) && !held.readers.has(caller)) return yield* Effect.andThen(storedStart(attempt), Effect.fail(receiptUnavailable));
       yield* endStored(held);
       return isGone(held, now) ? yield* Effect.fail(receiptUnavailable) : held;
     });
@@ -423,6 +430,7 @@ const make = Effect.gen(function* () {
   const replayed = ({ attempt, caller, arguments: given }: StartReference): Effect.Effect<Kept | undefined, CatalogError> =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
+      if (!attempts.has(attempt) && (yield* mirror.current)._tag === "Unavailable") yield* stores.ensure;
       const kept = yield* liveOrPast(attempt);
       if (kept === undefined) {
         const use = firstUse(attempt, now);

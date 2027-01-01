@@ -49,6 +49,8 @@ export class SavedAccounts extends Context.Service<
   }
 >()("ownmcp/engine/SavedAccounts") {}
 
+const outcomeUnknown: CatalogError = { _tag: "OutcomeUnknown" };
+
 const storeRefused = Effect.fail<CatalogError>({ _tag: "StoreRefused" });
 
 const storeLocked = Effect.fail<CatalogError>({ _tag: "StoreLocked" });
@@ -164,17 +166,19 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           case "Void":
             return Effect.succeed({ _tag: "Refused", reason: answer.reason });
           case "Unclear":
-            return Effect.flatMap(registry.known, (rows): Effect.Effect<Committed, CatalogError> => {
+            return Effect.flatMap(Effect.mapError(registry.known, () => outcomeUnknown), (rows): Effect.Effect<Committed, CatalogError> => {
               const row = rows.find((held) => held.account === account);
               if (row === undefined) return Effect.succeed({ _tag: "Unpublished" });
-              if (row.held === undefined) return storeRefused;
+              if (row.held === undefined) return Effect.fail(outcomeUnknown);
               return Effect.succeed(happened(rows, account, number) ? { _tag: "Connected", account, connection: row.held.connection } : { _tag: "Unpublished" });
             });
         }
       };
 
-      const ended = (account: string, left: Left, end: (held: Fence) => Effect.Effect<Removal | undefined, unknown>) =>
-        logged("The end of a sign-in could not be stored", owing(Effect.map(fence.use(end), left), inTurn(account, (again) => settled(account, again))));
+      const ended = (account: string, left: Left, end: Effect.Effect<Removal | undefined, CatalogError>) =>
+        logged("The end of a sign-in could not be stored", owing(Effect.map(end, left), inTurn(account, (again) => settled(account, again))));
+
+      const reopened = (account: string) => inTurn(account, () => Effect.flatMap(registry.known, (rows) => (rows.some((held) => held.account === account && isConnected(held)) ? opened(account) : Effect.void)));
 
       const attempted = (prepared: Prepared, person: Person, limit: AccountLimit, label: string | undefined, account: string, left: Left, signedIn: SignedIn | undefined, freed: Freed | undefined): Effect.Effect<Published | Moved, CatalogError> =>
         Effect.gen(function* () {
@@ -193,7 +197,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           const number = row?.held?.connection ?? 0;
           yield* unchanging(account);
           if (row !== undefined && !isBack) yield* created(account);
-          const withdrawn = Effect.andThen(ended(account, left, (held) => held.withdrawn(attempt)), signedIn === undefined ? Effect.void : closed(account, rows));
+          const withdrawn = Effect.andThen(ended(account, left, fence.use((held) => held.withdrawn(attempt))), signedIn === undefined ? Effect.void : closed(account, rows));
           const deleted = row === undefined ? forgottenOn(integration, rows, yield* fence.use((held) => held.identities)) : [];
           const site = pauseNameOf(integration, address);
           const paused = (yield* Effect.mapError(journal.use((held) => held.longestCooldown([site])), storeLockedBy)) !== undefined;
@@ -211,8 +215,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
               return answer._tag === "Unpublished" ? yield* storeRefused : answer;
             }
             if (deleted.length > 0) yield* logged("The used limits of a deleted account could not be cleared", journal.use((held) => held.passedOn(deleted)));
-            yield* opened(account);
-            yield* ended(account, left, (held) => held.finished(attempt));
+            yield* ended(account, left, Effect.andThen(opened(account), fence.use((held) => held.finished(attempt))));
             return answer;
           });
           return yield* (isBack && signedIn !== undefined ? signedIn.away(account, publication) : publication);
@@ -247,7 +250,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
             if (answer._tag === "Unpublished") return yield* storeRefused;
             if (answer._tag !== "Connected") return answer;
             if (person !== undefined) yield* logged("The way to recognize the person of an account could not be stored", fence.use((held) => held.reproven(account, person)));
-            yield* opened(account);
+            yield* logged("The store of a connected account could not be opened", owing(opened(account), reopened(account)));
             return answer;
           }),
         );

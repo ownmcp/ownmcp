@@ -232,6 +232,23 @@ describe("an assistant", () => {
       }),
     );
   });
+
+  test("reads nothing more of its repair once it may no longer manage the account, before and after the end", () => {
+    const bridge = scriptedBridge({ accounts: "several" });
+    return withBridges("accounts-unmanaged", { relay: bridge }, ({ beginsFor, connected, followsFor, signsOut, word }) =>
+      Effect.gen(function* () {
+        const account = yield* connected(bridge, { integration: "relay" }, "ann");
+        yield* signsOut(account);
+        const [manages, sees] = [guestWith("default", [account]), guestWith("default", [], [account])];
+        const { attempt, run } = yield* beginsFor(bridge, manages, { account });
+        const before = yield* followsFor(sees, attempt);
+        run.ends(proven());
+        const end = yield* word(attempt, "connected");
+        const unreadable = { _tag: "ReceiptUnavailable" } as const;
+        expect({ before, after: yield* followsFor(sees, attempt), managed: yield* followsFor(manages, attempt) }).toEqual({ before: unreadable, after: unreadable, managed: end });
+      }),
+    );
+  });
 });
 
 describe("a call that names a step of an ended sign-in", () => {
