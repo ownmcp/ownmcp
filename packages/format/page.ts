@@ -6,7 +6,7 @@ const PathTemplate = Schema.String;
 
 const Region = Schema.Struct({
   select: Css,
-  omit: Schema.optionalKey(Schema.NonEmptyArray(Css)),
+  omit: Schema.optionalKey(Schema.NonEmptyArray(Css).annotate({ description: "Text that changes inside an omitted element still keeps the page from becoming quiet." })),
   characters: Positive,
 });
 export type Region = typeof Region.Type;
@@ -23,9 +23,9 @@ const PageSign = Schema.Union([Schema.Struct({ select: Css }), Schema.Struct({ l
 export type PageSign = typeof PageSign.Type;
 
 const Entries = Schema.Struct({
-  select: Css,
-  within: Schema.optionalKey(Css),
-  button: Schema.optionalKey(Css),
+  select: Css.annotate({ description: "A first entry that changes its text sets unsettled." }),
+  within: Schema.optionalKey(Css.annotate({ description: "The element that scrolls and holds the list and the button, or the window if it does not scroll. It stands on every version of the page, an empty one too: if missing, unsettled is set." })),
+  button: Schema.optionalKey(Css.annotate({ description: "A list with a button that was never there counts as unfinished." })),
   perLoad: Positive,
   limit: Schema.optionalKey(Schema.String),
   most: Positive,
@@ -44,6 +44,11 @@ export const Page = Schema.Struct({
   entries: Schema.optionalKey(Entries),
   kept: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: "Query names that the site keeps in its address if it applies them. The answer names the input of one that is gone." })),
   quiet: Schema.optionalKey(Quiet),
+  scroll: Schema.optionalKey(Css.annotate({ description: "The element that scrolls to load more, or the window if it does not scroll. It stands on every version of the page, an empty one too: if missing, unsettled is set. Scrolled once, at most 20 screens. Only for pages that keep what they have shown: rows that are reused or emptied need entries, or are lost without a sign." })),
+  needed: Schema.optionalKey(Schema.NonEmptyArray(PathTemplate).annotate({ description: "The paths of the requests to the page's own origin that bring the content, * for one whole segment. A redirected request counts by its first address. Only these hold the page, besides scripts until loaded, and only their failure sets unsettled. Without them, all fetches of the page's own origin count." })),
+}).annotate({
+  description:
+    "The reader does exactly what is declared here. Declare needed, scroll, and entries for a list that grows, with its button for more and within if a part of the page scrolls. An answer without unsettled may still miss text: undeclared loading on scroll, a part that loads only after scrolling rests for over about 150 ms, frames and shadow roots, text below a list whose limit is reached, columns that grow, entries with display: contents, a worker, a request the page itself gives up or one that starts after the quiet time without any sign. A dialog that opens while scrolling ends the read, and a Next disabled only by a class counts as a further page.",
 });
 export type Page = typeof Page.Type;
 
@@ -118,6 +123,7 @@ export const PageRead = Schema.Struct({
   entries: Count,
   kept: Schema.optionalKey(Schema.Array(Schema.String)),
   unsettled: Schema.optionalKey(Schema.Literal(true)),
+  further: Schema.optionalKey(Schema.Literal(true).annotate({ description: "The bar of page numbers shows that a page comes after this one." })),
 });
 export type PageRead = typeof PageRead.Type;
 

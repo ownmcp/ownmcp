@@ -1,8 +1,8 @@
 import { pointerOf, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { Attribution, RowAttribution } from "@ownmcp.dev/contracts/result";
-import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
+import { authorshipOf, type CompiledOperation, type CompiledPage, type CompiledRecipe, type Entity, type Operand, pagesOfTask, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
 import { pageOf } from "@ownmcp.dev/format/evidence";
-import { chosenTask } from "@ownmcp.dev/format/input";
+import { chosenTask, toolInputOf } from "@ownmcp.dev/format/input";
 import { canonicalJson } from "@ownmcp.dev/format/json";
 import type { AuthorSchema } from "@ownmcp.dev/format/profile";
 import { answerDigest } from "@ownmcp.dev/format/registry";
@@ -13,7 +13,8 @@ import type { Json } from "@ownmcp.dev/format/source";
 import { matchedOutcomes } from "@ownmcp.dev/format/outcome";
 import { type Part, partsOf } from "@ownmcp.dev/format/parts";
 import { toolSchemasOf } from "@ownmcp.dev/format/tool-schema";
-import { operandValueOf, slotValueOf } from "@ownmcp.dev/format/values";
+import { lookupValueOf, operandValueOf, slotValueOf } from "@ownmcp.dev/format/values";
+import { hasNextPage, pageAnswer, visitAddress, wantedEntries } from "@ownmcp.dev/format/visit";
 import { type SummaryFailure, summarizeTask, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Effect, Option, Result, Schema } from "effect";
 import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
@@ -23,6 +24,8 @@ import {
   CommittedUnreadable,
   type CookieHeader,
   OriginDenied,
+  type PageRole,
+  type PageVisit,
   type ProbeRole,
   type Proof,
   Redirected,
@@ -64,6 +67,7 @@ export interface CompiledTools {
 type JsonObject = { readonly [name: string]: Json };
 type Token = { readonly value: Json; readonly request: SessionRequest };
 type Refused = "InputInvalid" | "OriginDenied";
+type Named = Pick<CompiledOperation, "id">;
 
 const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 const own = <V>(record: { readonly [name: string]: V } | undefined, name: string): V | undefined => (record !== undefined && Object.hasOwn(record, name) ? record[name] : undefined);
@@ -95,7 +99,19 @@ const objectRooted = (schema: AuthorSchema): schema is AuthorSchema & { readonly
 const refusalOf = (refused: Refused): ToolResultError =>
   refused === "InputInvalid" ? { _tag: "InputInvalid", details: [{ origin: "core", text: "The input does not fit the recipe's request for this tool." }] } : { _tag: refused };
 
-const builtParts: ReadonlySet<Part["name"]> = new Set([]);
+const unreadable = (error: "InputInvalid" | "CursorExpired"): ToolResultError => (error === "InputInvalid" ? refusalOf(error) : { _tag: error });
+
+const builtParts: ReadonlySet<Part["name"]> = new Set(["page", "notFound"] as const);
+
+const pagesInTurn = { kind: "cursor", next: "#", slot: "page" } as const;
+
+const ordinal = /^[1-9]\d{0,5}$/u;
+
+const withoutContinuation = (raw: Json) => {
+  const continuation = isObject(raw) ? own(raw, "continuation") : undefined;
+  const rest = isObject(raw) ? Object.fromEntries(Object.entries(raw).filter(([name]) => name !== "continuation")) : raw;
+  return continuation === undefined || typeof continuation === "string" ? Result.succeed({ continuation, rest }) : Result.fail(refusalOf("InputInvalid"));
+};
 
 export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, policy: unknown = {}): Result.Result<CompiledTools, CompileFailure> => {
   const { document } = recipe;
@@ -106,6 +122,12 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const operation = recipe.operations.get(id);
     if (operation === undefined) throw new Error(`The compiled recipe holds no operation ${id}.`);
     return operation;
+  };
+
+  const declaredPage = (id: string): CompiledPage => {
+    const page = recipe.pages.get(id);
+    if (page === undefined) throw new Error(`The compiled recipe holds no page ${id}.`);
+    return page;
   };
 
   const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
@@ -170,12 +192,12 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     return Result.isSuccess(built) ? Effect.succeed(built.success) : Effect.fail(new OriginDenied({ operation: operation.id }));
   };
 
-  const unchanged = (operation: CompiledOperation) => new UpstreamChanged({ operation: operation.id });
+  const unchanged = (operation: Named) => new UpstreamChanged({ operation: operation.id });
 
-  const throttled = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean) =>
+  const throttled = (operation: Named, reply: SessionReply, zeroEffect: boolean) =>
     Effect.flatMap(cooldownUntil(reply), (cooldown) => Effect.fail(new Throttled({ operation: operation.id, ...cooldown, zeroEffect })));
 
-  const mappedError = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean): Effect.Effect<never, WriteDecodeFailure> | undefined => {
+  const mappedError = (operation: Named, reply: SessionReply, zeroEffect: boolean): Effect.Effect<never, WriteDecodeFailure> | undefined => {
     const mapped = statusErrorOf(document, reply.status);
     if (mapped === undefined) return undefined;
     if (mapped === "SignedOut") return Effect.fail(new Rejected({ operation: operation.id, error: "SignedOut", ...(reply.status === 401 && probes.has(operation.id) ? { sign: "unauthorized" } : {}) }));
@@ -243,6 +265,19 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       case "const":
         return operand.value;
     }
+  };
+
+  const isMissing = (url: string, { status, redirect }: SessionReply) => {
+    const landed = redirect === undefined ? null : URL.parse(redirect, url);
+    return status === 404 || (landed !== null && (document.notFound ?? []).some(({ location }) => landed.pathname.startsWith(location)));
+  };
+
+  const pageRefused = (page: CompiledPage, { url }: PageVisit, reply: SessionReply): Effect.Effect<never, WriteDecodeFailure> => {
+    const left = reply.redirect === undefined ? undefined : redirectErrorOf(document, url, reply);
+    if (left !== undefined) return Effect.fail(new Rejected({ operation: page.id, error: left }));
+    if (isMissing(url, reply)) return Effect.fail(new Rejected({ operation: page.id, error: "NotFound" }));
+    if (reply.status >= 300 && reply.status < 400) return Effect.fail(new Redirected({ operation: page.id }));
+    return mappedError(page, reply, false) ?? Effect.fail(unchanged(page));
   };
 
   const decodeWrite = (operation: CompiledOperation) => (reply: SessionReply, input: JsonObject, roles: ReadonlyMap<RoleName, Json>) =>
@@ -354,7 +389,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const summary: ToolSummary = summarized.success;
     const roles = rolesOf(tool.task).map(([role, id]) => [role, operationOf(id)] as const);
     const operations = roles.map(([, operation]) => operation);
-    const origins = [...new Set(operations.map(({ origin }) => origin))];
+    const origins = [...new Set([...operations, ...pagesOfTask(tool.task).map(declaredPage)].map(({ origin }) => origin))];
     const [origin] = origins;
     if (origin === undefined || origins.length > 1) return Result.fail({ _tag: "OriginsMixed", tool: name, origins });
     const defined = definitionOf(name, tool);
@@ -375,7 +410,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const signedOut = document.auth.kind !== "anonymous" && context.subject === undefined;
     const screening = context.subject ?? "subject";
     const allowance = { invocation: summary.maxHandoffs, roles: Object.fromEntries(summary.roles.map(({ operation }) => [operation, summary.roles.filter((role) => role.operation === operation).reduce((total, role) => total + role.maxHandoffs, 0)])) };
-    const keysOf = (operation: CompiledOperation) => ({ output: defined.success.output, operation: operation.id, origin, class: operation.declaration.class, route: operation.declaration.route, weight: operation.declaration.weight, allowance, summary, signedOut });
+    const keysOf = (operation: CompiledOperation | CompiledPage) => ({ output: defined.success.output, operation: operation.id, origin, class: operation.declaration.class, route: operation.declaration.route, weight: operation.declaration.weight, allowance, summary, signedOut });
     const firstOf = (operation: CompiledOperation) => (raw: Json) => sure(Result.flatMap(inputFor(raw), (input) => requestOf(operation, input, none)), operation.id);
     const screenOf =
       (first: ReadonlyArray<CompiledOperation>) =>
@@ -425,13 +460,10 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         const operation = operationOf(task.list);
         const { paging } = operation.declaration;
         const positionOf = (raw: Json) => {
-          const continuation = isObject(raw) ? own(raw, "continuation") : undefined;
-          const rest = isObject(raw) ? Object.fromEntries(Object.entries(raw).filter(([name]) => name !== "continuation")) : raw;
-          if ((paging?.kind !== "cursor" && paging?.kind !== "nextLink") || (continuation !== undefined && typeof continuation !== "string")) return Result.fail(refusalOf("InputInvalid"));
-          return Result.flatMap(Result.mapError(inputFor(rest), refusalOf), (input) =>
-            Result.map(
-              Result.mapError(pageCodec.read(operation.id, continuation, paging, context, input), (error): ToolResultError => (error === "InputInvalid" ? refusalOf(error) : { _tag: error })),
-              (position) => ({ input, paging, position, consumed: continuation }),
+          if (paging?.kind !== "cursor" && paging?.kind !== "nextLink") return Result.fail(refusalOf("InputInvalid"));
+          return Result.flatMap(withoutContinuation(raw), ({ continuation, rest }) =>
+            Result.flatMap(Result.mapError(inputFor(rest), refusalOf), (input) =>
+              Result.map(Result.mapError(pageCodec.read(operation.id, continuation, paging, context, input), unreadable), (position) => ({ input, paging, position, consumed: continuation })),
             ),
           );
         };
@@ -500,7 +532,70 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         };
         return Result.succeed(binding);
       }
-      case "page":
+      case "page": {
+        const page = declaredPage(task.page);
+        const { declaration } = page;
+        const lookup = task.lookup === undefined ? undefined : { operation: operationOf(task.lookup.operation), when: task.lookup.when };
+        const inputAt = (raw: Json) => Result.flatMap(Result.filterOrFail(translateInput(whole, raw), isObject, () => "InputInvalid" as const), (input) => Result.flatMap(chosenTask(recipe, whole, input), () => toolInputOf(recipe, task, input)));
+        const placeAt = (raw: Json) =>
+          Result.flatMap(withoutContinuation(raw), ({ continuation, rest }) =>
+            Result.flatMap(Result.mapError(inputAt(rest), refusalOf), (input) =>
+              Result.flatMap(Result.mapError(pageCodec.read(page.id, continuation, pagesInTurn, context, input), unreadable), (position) => {
+                const turned = position?.cursor ?? "1";
+                return (continuation !== undefined && declaration.paging === undefined) || !ordinal.test(turned) ? Result.fail(refusalOf("InputInvalid")) : Result.succeed({ input, number: Number(turned) });
+              }),
+            ),
+          );
+        const visitAt = (raw: Json, found?: JsonObject): Result.Result<PageVisit, ToolResultError> =>
+          Result.flatMap(placeAt(raw), ({ input, number }) =>
+            Result.flatMap(Result.mapError(visitAddress(declaration, page.origin, input, number, found), () => refusalOf("InputInvalid")), (url) =>
+              new URL(url).origin === page.origin
+                ? Result.succeed({
+                    account: context.account,
+                    operation: page.id,
+                    url,
+                    page: declaration.page,
+                    limit: wantedEntries(declaration, input),
+                    ...(declaration.paging?.kind === "pager" ? { pager: { within: declaration.paging.within, number } } : {}),
+                  })
+                : Result.fail(refusalOf("OriginDenied")),
+            ),
+          );
+        const lookupAt = (raw: Json, subject = context.subject) =>
+          lookup === undefined ? Result.succeed(undefined) : Result.flatMap(placeAt(raw), ({ input }) => (Object.hasOwn(input, lookup.when) ? Result.mapError(requestOf(lookup.operation, input, none, undefined, subject), refusalOf) : Result.succeed(undefined)));
+        const read: PageRole<Json, Json> = {
+          lookup: (asked) => {
+            const request = sure(lookupAt(asked), "the lookup");
+            if (lookup === undefined || request === undefined) return undefined;
+            return {
+              request: () => request,
+              decode: (reply, raw) =>
+                Effect.flatMap(decodeRead(lookup.operation)(reply), (value): Effect.Effect<PageVisit, UpstreamChanged> => {
+                  const found = isObject(value) ? value : undefined;
+                  const misses = Object.values(declaration.request?.slots ?? {}).some((slot) => slot.from === "lookup" && lookupValueOf(slot, found) === undefined);
+                  return misses ? Effect.fail(unchanged(lookup.operation)) : Effect.succeed(sure(visitAt(raw, found), "the page"));
+                }),
+            };
+          },
+          visit: (raw) => sure(visitAt(raw), "the page"),
+          decode: (seen, visit, raw): Effect.Effect<Json, WriteDecodeFailure> => {
+            if (seen.kind === "reply") return pageRefused(page, visit, seen.reply);
+            if (seen.kind === "changed") return Effect.fail(unchanged(page));
+            if (seen.kind === "absent") return Effect.succeed({ text: "", links: [], ageSeconds: 0 });
+            const { input, number } = sure(placeAt(raw), "the page");
+            const next = hasNextPage(declaration, seen.page) ? String(number + 1) : undefined;
+            const issued = pageCodec.issue(page.id, pagesInTurn, context, input, { request: visit, next });
+            const answer = Result.isFailure(issued) ? undefined : pageAnswer(page, task, { read: seen.page, ageSeconds: 0 }, visit.url, issued.success);
+            return answer === undefined ? Effect.fail(unchanged(page)) : Effect.succeed(answer);
+          },
+        };
+        const binding: ReadBinding = {
+          ...keysOf(page),
+          task: { kind: "page", page: read },
+          screen: (raw) => Result.flatMap(lookupAt(raw, screening), () => Result.map(visitAt(raw), () => undefined)),
+        };
+        return Result.succeed(binding);
+      }
       case "sections":
       case "write":
       case "press":

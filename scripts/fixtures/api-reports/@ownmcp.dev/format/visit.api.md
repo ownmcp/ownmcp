@@ -100,7 +100,7 @@ export type Seen = ReadSeen | {
 export const visitAddress: (input2: Pick<PageOperation, "path" | "request" | "paging">, origin: string, input: JsonObject, ordinal?: number, found?: JsonObject) => Result.Result<string, BuildFailure>;
 
 // @public (undocumented)
-export const wantedEntries: (input2: Pick<PageOperation, "page" | "input">, input: JsonObject) => number;
+export const wantedEntries: (input2: Pick<PageOperation, "page" | "input" | "paging">, input: JsonObject) => number;
 
 // (No @packageDocumentation comment for this package)
 

@@ -9,7 +9,7 @@ const site = "https://people.example";
 const run = (replayCase: ReplayCase, ...edits: ReadonlyArray<Edit>) => Effect.runPromise(runCase(people(...edits), replayCase));
 const failuresOf = async (replayCase: ReplayCase, ...edits: ReadonlyArray<Edit>) => (await run(replayCase, ...edits)).failures;
 const region = (text: string, more: { readonly cut?: true } = {}) => ({ text, links: [], ...more });
-const read = (landing: string, regions: { readonly [name: string]: ReturnType<typeof region> }, more: { readonly fields?: { readonly [name: string]: string }; readonly entries?: number; readonly kept?: ReadonlyArray<string>; readonly unsettled?: true } = {}) => ({ landing, fields: {}, entries: 0, ...more, regions });
+const read = (landing: string, regions: { readonly [name: string]: ReturnType<typeof region> }, more: { readonly fields?: { readonly [name: string]: string }; readonly entries?: number; readonly kept?: ReadonlyArray<string>; readonly unsettled?: true; readonly further?: true } = {}) => ({ landing, fields: {}, entries: 0, ...more, regions });
 const overviewAt = (person: string) => ({ page: { url: `${site}/in/${person}/` }, read: read(`/in/${person}/`, { main: region("Engineer"), similar: region("Pat") }, { fields: { name: "Ada Test" } }) });
 const me = { request: { method: "GET" as const, url: `${site}/api/me` }, reply: { status: 200, json: { id: "m-0", handle: "me-test" } } };
 const shown = (text: string) => ({ text, links: [], ageSeconds: 0 });
@@ -83,13 +83,14 @@ describe("a tool that searches a page", () => {
     expect(await failuresOf(caseOf("search_people", { words: "ai", knows: "pat" }, { error: "UpstreamChanged" }, [member]))).toEqual([]);
   });
 
-  test("goes on after a full page alone, by address or by the numbers below the list", async () => {
+  test("goes on by address after a full page alone, and by the numbers below the list while they go further", async () => {
     const followed = async (tool: string, input: { readonly [name: string]: string }, exchanges: ReplayCase["exchanges"]) => {
       const verdict = await run(caseOf(tool, input, { result: null }, exchanges, { then: [{ follow: true, expect: { result: shown(tool) } }] }));
       return [verdict.attempts, verdict.outcome];
     };
-    const tracked = (entries: number, number?: number) => ({ page: { url: `${site}/tracker/`, ...(number === undefined ? {} : { number }) }, read: read("/tracker/", { main: region("list_tracked") }, { entries }) });
-    expect(await followed("list_tracked", {}, [tracked(10), tracked(9, 2)])).toEqual([2, { _tag: "result", value: shown("list_tracked") }]);
+    const tracked = (entries: number, further: boolean, number?: number) => ({ page: { url: `${site}/tracker/`, ...(number === undefined ? {} : { number }) }, read: read("/tracker/", { main: region("list_tracked") }, { entries, ...(further ? { further } : {}) }) });
+    expect(await followed("list_tracked", {}, [tracked(9, true), tracked(10, false, 2)])).toEqual([2, { _tag: "result", value: shown("list_tracked") }]);
+    expect(await failuresOf(caseOf("list_tracked", {}, { result: shown("list_tracked") }, [tracked(10, false)]))).toEqual([]);
     const verdict = await run(caseOf("search_people", { words: "ai" }, { result: null }, [found("keywords=ai&start=0", 10), found("keywords=ai&start=25", 4)], { then: [{ follow: true, expect: result() }] }));
     expect([verdict.attempts, verdict.outcome]).toEqual([2, { _tag: "result", value: shown("Found") }]);
   });
@@ -107,10 +108,12 @@ describe("a tool that searches a page", () => {
     expect(await failuresOf(caseOf("search_people", { words: "ai" }, { result: { text: "Found", links: [], cut: true, unsettled: true, ageSeconds: 0 } }, [exchange]))).toEqual([]);
   });
 
-  test("wants the entries of the input, else the default, at most what the page allows", () => {
+  test("wants the entries of the input, else the default, at most what the page allows, and the whole page of a list with pages", () => {
     const search = people([["pages", "search", "input", "properties", "limit", "default"], 15]).document.pages?.["search"];
     if (search === undefined) throw new Error("The example has no search.");
-    expect([wantedEntries(search, { limit: 25 }), wantedEntries(search, {}), wantedEntries(search, { limit: 900 })]).toEqual([25, 15, 50]);
+    const { paging, ...single } = search;
+    const wanted = (page: Parameters<typeof wantedEntries>[0]) => [{ limit: 25 }, {}, { limit: 900 }, { limit: 5 }].map((input) => wantedEntries(page, input));
+    expect([paging === undefined, wanted(single), wanted(search)]).toEqual([false, [25, 15, 50, 5], [0, 0, 0, 0]]);
   });
 });
 

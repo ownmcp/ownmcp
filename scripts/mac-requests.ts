@@ -5,7 +5,7 @@ const leaveStep = "Leave the test to the first Mac";
 const takeStep = "Take the browser suites";
 export const macRecorder = "platform / recorder macos-latest";
 const recorderSuite = "Test the browser runner against the fixture site";
-const everySuite: readonly string[] = ["Test the browser supervisor against Google Chrome Stable", "Test the Chrome executor against the fixture site", recorderSuite, "Test one Chrome per account against the fixture site"];
+const everySuite: readonly string[] = ["Test the browser supervisor against Google Chrome Stable", "Test the Chrome executor against the fixture site", recorderSuite, "Test the page reader against the fixture site", "Test one Chrome per account against the fixture site"];
 
 const suitesIn = (jobs: readonly unknown[]): readonly string[] => (jobs.some((job) => field(job, "name") === macRecorder && field(job, "conclusion") !== "skipped") ? everySuite.filter((suite) => suite !== recorderSuite) : everySuite);
 
