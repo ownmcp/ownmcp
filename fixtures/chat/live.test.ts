@@ -7,7 +7,7 @@ import type { OfferedStep } from "@ownmcp.dev/bridge-sdk/attempt";
 import { BridgeEvent, type Connection } from "@ownmcp.dev/bridge-sdk/connect";
 import { DateTime, Effect, Exit, Fiber, Option, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { type Action, casesOf, declaredNetwork, factsShown, type Facts, isInCheckout, notedConnection, ofOurs, openLog, recordedRun, recordingIn, type Run, sessionInMemory, shownCodes, Stopped, temporaryFolder } from "./live.ts";
+import { type Action, casesOf, declaredNetwork, factsShown, type Facts, isInCheckout, notedConnection, ofOurs, openLog, openPace, recordedRun, recordingIn, type Run, sessionInMemory, shownCodes, Stopped, temporaryFolder } from "./live.ts";
 import { openedRecording } from "./recording.ts";
 
 const mark = "Zyxwv Qwertzuiop";
@@ -24,7 +24,7 @@ const signedOut = eventOf({ _tag: "Health", state: "signed_out" });
 
 const ended = "second-session-replaces";
 
-const ran = async (run: (held: Run, told: Array<string>) => Effect.Effect<void, unknown>, answers: ReadonlyArray<string>, isTerminal = true, leaving: AbortSignal = new AbortController().signal) => {
+const ran = async (run: (held: Run, told: Array<string>) => Effect.Effect<void, unknown>, answers: ReadonlyArray<string>, isTerminal = true, leaving: AbortSignal = new AbortController().signal, whileAsked = () => {}) => {
   const told: Array<string> = [];
   const questions: Array<string> = [];
   const saved: Array<string> = [];
@@ -37,6 +37,7 @@ const ran = async (run: (held: Run, told: Array<string>) => Effect.Effect<void, 
     show: () => {},
     ask: async (question: string) => {
       questions.push(question);
+      whileAsked();
       return left.shift() ?? "";
     },
   };
@@ -125,6 +126,13 @@ describe("an action", () => {
     const { count, acted } = counted();
     const { questions } = await ran((held) => Effect.asVoid(acted(held, { cases: [ended], repeats: () => false })), ["OK", "OK"]);
     expect([count.runs, questions.length]).toEqual([1, 1]);
+  });
+
+  test.each([[true, 2], [false, 1]])("decides with the name of a failure whether another time is offered: %p", async (again, times) => {
+    const names: Array<unknown> = [];
+    const repeats = ({ failed }: Facts) => (names.push(failed), again);
+    const { questions } = await ran(({ action }) => Effect.asVoid(action({ title: "One", does: "Fails.", cases: [ended], repeats }, Effect.fail(new Stopped({ why: "nobody_scanned" })) as Effect.Effect<readonly [Facts, undefined], Stopped>)), ["OK"]);
+    expect([names, questions.length]).toEqual([["nobody_scanned"], times]);
   });
 
   test("records nothing before its OK and after its end", async () => {
@@ -235,6 +243,114 @@ describe("the recording", () => {
     const { told, questions, end } = await ran(recorded, ["OK", "SAVE"], false);
     expect([told, questions, Option.getOrUndefined(Exit.findErrorOption(end))]).toEqual([[], [], new Stopped({ why: "no_terminal" })]);
   });
+});
+
+describe("a warning", () => {
+  const outside = () => {
+    const seen = { fetched: 0, aborted: 0, opened: 0, closed: 0 };
+    const network = {
+      fetch: (_: unknown, init?: RequestInit) => {
+        seen.fetched += 1;
+        return new Promise<Response>((_, fails) => void init?.signal?.addEventListener("abort", () => ((seen.aborted += 1), fails(new Error("aborted")))));
+      },
+      webSocket: () => {
+        seen.opened += 1;
+        return Object.assign(new EventTarget(), { close: () => void (seen.closed += 1) }) as unknown as WebSocket;
+      },
+    };
+    return { seen, network };
+  };
+
+  test("closes the network, asks no further step and still offers the recording", async () => {
+    const { seen, network } = outside();
+    const { promise: guarded, resolve } = Promise.withResolvers<typeof network>();
+    const { told, questions, saved, end } = await ran(
+      ({ action, note, gate }) =>
+        Effect.gen(function* () {
+          const { fetch, webSocket } = gate.guarded(network);
+          resolve({ fetch, webSocket } as typeof network);
+          yield* action({ title: "One", does: "Ends.", cases: [ended] }, Effect.sync(() => (note.service("SessionEnded", { code: "NOT_AUTHORIZED_DEVICE" }), note.event(signedOut), [{}, undefined] as const)));
+          yield* action(
+            { title: "Two", does: "Is warned.", cases: ["token-renewal-without-an-answer"] },
+            Effect.gen(function* () {
+              note.service("TokenEnds", { answer: "lost" });
+              webSocket("wss://one.example");
+              const asked = Promise.allSettled([fetch("https://one.example", { signal: new AbortController().signal }), fetch(new Request("https://one.example"))]);
+              gate.warns("one");
+              gate.warns("two");
+              yield* Effect.promise(() => asked);
+              return [{}, undefined] as const;
+            }),
+          );
+          yield* action({ title: "Three", does: "Is never offered." }, Effect.succeed([{}, undefined] as const));
+        }),
+      ["OK", "OK", "SAVE"],
+    );
+    const { fetch, webSocket } = await guarded;
+    await expect(fetch("https://one.example")).rejects.toThrow(TypeError);
+    expect(() => webSocket()).toThrow(TypeError);
+    expect([seen, Option.getOrUndefined(Exit.findErrorOption(end))]).toEqual([{ fetched: 2, aborted: 2, opened: 1, closed: 1 }, new Stopped({ why: "warned" })]);
+    expect(told.filter((line) => line.includes("warning"))).toEqual(["  A warning: one. The network of this run is closed, and nothing more goes out."]);
+    expect([questions.length, told.join("\n").includes("Three"), saved.map((text) => Object.keys(JSON.parse(text).cases))]).toEqual([3, false, [[ended]]]);
+  });
+
+  test("ends the run while it waits for an answer, and a later answer starts nothing", async () => {
+    const { count, acted } = counted();
+    let warns = () => {};
+    const { end } = await ran(
+      (held) => {
+        warns = () => held.gate.warns("one");
+        return Effect.asVoid(acted(held));
+      },
+      ["OK"],
+      true,
+      undefined,
+      () => warns(),
+    );
+    expect([count.runs, Option.getOrUndefined(Exit.findErrorOption(end))]).toEqual([0, new Stopped({ why: "warned" })]);
+  });
+
+  test("that a step expects closes the network without a word, and the step goes on", async () => {
+    const { seen, network } = outside();
+    const { told, end } = await ran(
+      ({ gate, sees }) =>
+        Effect.gen(function* () {
+          const { webSocket } = gate.guarded(network);
+          webSocket("wss://one.example");
+          gate.expects((sign) => sign === "removed");
+          gate.warns("removed");
+          gate.warns("other");
+          expect(yield* sees("Is it gone?")).toBe(true);
+          expect(gate.isClosed()).toBe(true);
+        }),
+      ["yes"],
+    );
+    expect([seen.closed, told.some((line) => line.includes("warning")), Exit.isSuccess(end)]).toEqual([1, false, true]);
+  });
+});
+
+test("two paced steps have the pause between the end of one and the start of the next", async () => {
+  const told: Array<string> = [];
+  const starts = await Effect.runPromise(
+    Effect.gen(function* () {
+      const seen: Array<number> = [];
+      const paced = openPace("30 seconds", (line) => Effect.sync(() => void told.push(line)));
+      const at = Effect.map(DateTime.now, (now) => void seen.push(now.epochMilliseconds));
+      const all = yield* Effect.forkChild(Effect.gen(function* () {
+        yield* paced(Effect.andThen(at, Effect.sleep("10 seconds")));
+        yield* Effect.sleep("5 seconds");
+        yield* Effect.exit(paced(Effect.andThen(at, Effect.fail("lost"))));
+        yield* paced(at);
+        yield* Effect.sleep("31 seconds");
+        yield* paced(at);
+      }), { startImmediately: true });
+      yield* TestClock.adjust("2 minutes");
+      yield* Fiber.join(all);
+      return seen;
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(starts).toEqual([0, 40_000, 70_000, 101_000]);
+  expect(told).toEqual(["  Waits 25 seconds first, as a person would.", "  Waits 30 seconds first, as a person would."]);
 });
 
 describe("files", () => {
@@ -383,19 +499,19 @@ describe("the events of a run", () => {
     const [noted, pushed, answers]: [Array<unknown>, Array<unknown>, Array<unknown>] = [[], [], []];
     const answer = { _tag: "Unknown", request: "r" };
     const connection = { events: Stream.make(eventOf(batch(message("other"), message("ours"))), eventOf(batch(message("other")))), post: () => Effect.succeed(answer) } as unknown as Connection;
-    const held = notedConnection(connection, { event: (event) => void noted.push(event), answer: (given) => void answers.push(given) }, { isOurs: (id) => id === "ours", push: (event) => void pushed.push(event), tell: () => {} });
+    const held = notedConnection(connection, { event: (event) => void noted.push(event), answer: (given) => void answers.push(given) }, { isOurs: (id) => id === "ours", push: (event) => void pushed.push(event), tell: () => {}, warns: () => {} });
     const all = await Effect.runPromise(Stream.runCollect(held.events));
     await Effect.runPromise((held.post as unknown as (request: object) => Effect.Effect<unknown>)({}));
     expect([all.length, noted, pushed, answers, held.history]).toEqual([2, [eventOf(batch(message("ours")))], [eventOf(batch(message("ours")))], [answer], undefined]);
   });
 
-  test("name on the terminal each state that ends the connection", async () => {
-    const told: Array<string> = [];
+  test("name on the terminal each state that ends the connection, and warn", async () => {
+    const [told, signs]: [Array<string>, Array<string>] = [[], []];
     const states = ["ready", "disconnected", "signed_out", "rate_limited"];
     const connection = { events: Stream.fromIterable(states.map((state) => eventOf({ _tag: "Health", state, symptom: mark }))) } as unknown as Connection;
-    const { events } = notedConnection(connection, { event: () => {}, answer: () => {} }, { isOurs: () => true, push: () => {}, tell: (line) => void told.push(line) });
+    const { events } = notedConnection(connection, { event: () => {}, answer: () => {} }, { isOurs: () => true, push: () => {}, tell: (line) => void told.push(line), warns: (sign) => void signs.push(sign) });
     await Effect.runPromise(Stream.runDrain(events));
-    expect(told).toEqual(["  The connection says: signed_out.", "  The connection says: rate_limited."]);
+    expect([told, signs]).toEqual([["  The connection says: signed_out.", "  The connection says: rate_limited."], ["signed_out", "rate_limited"]]);
   });
 
   test("are found from a mark on, until enough came or the time is over", async () => {

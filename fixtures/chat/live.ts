@@ -7,7 +7,7 @@ import { type ShownCode, type SignIn, StepId, WaitEnded } from "@ownmcp.dev/brid
 import { allowsRequest, type Capabilities } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { BridgeEvent, Change, Connection } from "@ownmcp.dev/bridge-sdk/connect";
 import { KeyUnread, type SessionStore } from "@ownmcp.dev/bridge-sdk/session-store";
-import { Clock, Data, Deferred, type Duration, Effect, Exit, Option, Schema, type Scope, Stream } from "effect";
+import { Clock, Data, Deferred, Duration, Effect, Exit, Option, Schema, type Scope, Stream } from "effect";
 import { type BridgeCase, BridgeCases } from "./case.ts";
 import { lackingIn, type Library, mostItems, openedRecording, openRecording, reasons, type Rules } from "./recording.ts";
 
@@ -53,6 +53,7 @@ const reasonsToStop = {
   wrong_numbers: "The program needs two different phone numbers with their country code.",
   nobody_scanned: "No sign-in ended in time.",
   left: "The run ended before its last step.",
+  warned: "The service gave a warning, so the run is over.",
   terminal_closed: "The terminal closed.",
 } as const;
 
@@ -103,6 +104,49 @@ export interface RunParts {
 
 export type Run = Effect.Success<ReturnType<typeof openRun>>;
 
+const openGate = (tell: Terminal["tell"]) => {
+  const warned = Deferred.makeUnsafe<never, Stopped>();
+  const closing = new AbortController();
+  const sockets = new Set<WebSocket>();
+  let isExpected: (sign: string) => boolean = () => false;
+  let isWarned = false;
+
+  const check = () => {
+    if (closing.signal.aborted) throw new TypeError("The run sends nothing more.");
+  };
+
+  const warns = (sign: string) => {
+    if (closing.signal.aborted) return;
+    closing.abort();
+    for (const socket of sockets) socket.close();
+    if (isExpected(sign)) return;
+    isWarned = true;
+    tell(`  A warning: ${sign}. The network of this run is closed, and nothing more goes out.`);
+    Deferred.doneUnsafe(warned, Effect.fail(new Stopped({ why: "warned" })));
+  };
+
+  const guarded = ({ fetch, webSocket }: Network): Network => ({
+    fetch: async (input, init) => {
+      check();
+      const held = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      return fetch(input, { ...init, signal: AbortSignal.any([...(held ? [held] : []), closing.signal]) });
+    },
+    webSocket: (address, options) => {
+      check();
+      const socket = webSocket(address, options);
+      sockets.add(socket);
+      socket.addEventListener("close", () => void sockets.delete(socket));
+      return socket;
+    },
+  });
+
+  return {
+    warned: Deferred.await(warned),
+    untilWarned: Effect.suspend(() => (isWarned ? Effect.never : Effect.void)),
+    gate: { warns, guarded, expects: (signs: (sign: string) => boolean) => void (isExpected = signs), isClosed: () => closing.signal.aborted },
+  };
+};
+
 const openRun = ({ terminal, platform, library, rules, cases, place, save, failed }: RunParts) =>
   Effect.gen(function* () {
     if (!terminal.isTerminal) return yield* new Stopped({ why: "no_terminal" });
@@ -113,9 +157,11 @@ const openRun = ({ terminal, platform, library, rules, cases, place, save, faile
     const begun = new Set<string>();
     let noting: ReadonlyArray<Held> = [];
     let lost = 0;
+    const { warned, untilWarned, gate } = openGate(terminal.tell);
 
     const tell = (line: string) => Effect.sync(() => terminal.tell(line));
-    const asked = (question: string) => Effect.map(Effect.promise((signal) => terminal.ask(question, signal)), (answer) => answer.trim());
+    const typed = (question: string) => Effect.map(Effect.promise((signal) => terminal.ask(question, signal)), (answer) => answer.trim());
+    const asked = (question: string) => Effect.andThen(untilWarned, Effect.tap(typed(question), () => untilWarned));
     const sees = (question: string) => asked(`${question} Type yes or no.`).pipe(Effect.map((answer) => answer.toLowerCase()), Effect.repeat({ until: (answer) => answer === "yes" || answer === "no" }), Effect.map((answer) => answer === "yes"));
 
     const each = (write: (held: Held) => void) => {
@@ -150,6 +196,7 @@ const openRun = ({ terminal, platform, library, rules, cases, place, save, faile
     };
 
     const action = Effect.fnUntraced(function* <A, E>({ title, does, cases: ids = [], shows = {}, proves, repeats = () => true }: Action, run: Effect.Effect<readonly [Facts, A], E, Scope.Scope>) {
+      yield* untilWarned;
       yield* tell(`\n${title}\n  ${does}`);
       let result = Option.none<A>();
       for (let time = 1; time <= mostTimes; time += 1) {
@@ -164,6 +211,7 @@ const openRun = ({ terminal, platform, library, rules, cases, place, save, faile
         lost = 0;
         const from = now();
         const end = yield* Effect.exit(Effect.scoped(run)).pipe(
+          Effect.tap(() => untilWarned),
           Effect.onInterrupt(() =>
             Effect.sync(() => {
               noting = [];
@@ -180,7 +228,7 @@ const openRun = ({ terminal, platform, library, rules, cases, place, save, faile
         if (Exit.isSuccess(end)) result = Option.some(end.value[1]);
         const lacks = ids.map((id) => [id, lacksOf(id)] as const);
         for (const [id, why] of lacks) yield* tell(`  ${id}: ${why.length === 0 ? "recorded" : isProven ? why.join(", ") : "this step did not show it"}`);
-        if (lacks.every(([, why]) => why.length === 0) || (Exit.isSuccess(end) && !repeats(end.value[0]))) break;
+        if (lacks.every(([, why]) => why.length === 0) || !repeats(Exit.isSuccess(end) ? end.value[0] : facts)) break;
       }
       return result;
     });
@@ -192,12 +240,12 @@ const openRun = ({ terminal, platform, library, rules, cases, place, save, faile
       if (problems.length > 0) return yield* tell("\nThe recording does not pass its own check, so it is dropped.");
       yield* tell(`\n${text}`);
       yield* tell(`The lines above are the whole recording. Recorded cases: ${Object.keys(recording.cases).filter((id) => lacksOf(id).length === 0).length} of ${Object.keys(recording.cases).length}.`);
-      if ((yield* asked(`Type SAVE to write these ${text.split("\n").length - 1} lines to ${place}. Anything else drops them.`)) !== "SAVE") return yield* tell("Nothing is saved.");
+      if ((yield* typed(`Type SAVE to write these ${text.split("\n").length - 1} lines to ${place}. Anything else drops them.`)) !== "SAVE") return yield* tell("Nothing is saved.");
       yield* Effect.sync(() => save(text));
       yield* tell("Saved.");
     });
 
-    return { tell, asked, sees, note, action, drop, keep };
+    return { tell, asked, sees, note, action, drop, keep, gate, warned };
   });
 
 const leaves = ({ leaving }: Pick<Terminal, "leaving">) =>
@@ -211,7 +259,7 @@ const leaves = ({ leaving }: Pick<Terminal, "leaving">) =>
 export const recordedRun = <E>(parts: RunParts, run: (held: Run) => Effect.Effect<void, E, Scope.Scope>) =>
   Effect.gen(function* () {
     const held = yield* openRun(parts);
-    const end = yield* Effect.exit(Effect.raceFirst(leaves(parts.terminal), Effect.scoped(run(held))));
+    const end = yield* Effect.exit(Effect.raceFirst(Effect.raceFirst(leaves(parts.terminal), held.warned), Effect.scoped(run(held))));
     yield* held.keep;
     return yield* end;
   });
@@ -268,6 +316,19 @@ export const shownCodes = ({ show }: Pick<Terminal, "show">, { step: noteStep }:
       return yield* Effect.raceFirst(Deferred.await(wait), over);
     })) as SignIn["offer"];
   return { offer, shown };
+};
+
+export const openPace = (pause: Duration.Input, tell: (line: string) => Effect.Effect<void>) => {
+  let last: number | undefined;
+  return <A, E, R>(work: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const left = last === undefined ? 0 : last + Duration.toMillis(pause) - (yield* Clock.currentTimeMillis);
+      if (left > 0) {
+        yield* tell(`  Waits ${Math.ceil(left / 1000)} seconds first, as a person would.`);
+        yield* Effect.sleep(left);
+      }
+      return yield* work;
+    }).pipe(Effect.ensuring(Effect.map(Clock.currentTimeMillis, (at) => void (last = at))));
 };
 
 type IsOurs = (id: string) => boolean;
@@ -333,9 +394,10 @@ interface Watcher {
   readonly isOurs: IsOurs;
   readonly push: (event: BridgeEvent) => void;
   readonly tell: Terminal["tell"];
+  readonly warns: (sign: string) => void;
 }
 
-export const notedConnection = (connection: Connection, { event: noteEvent, answer }: Pick<Note, "event" | "answer">, { isOurs, push, tell }: Watcher): Connection => {
+export const notedConnection = (connection: Connection, { event: noteEvent, answer }: Pick<Note, "event" | "answer">, { isOurs, push, tell, warns }: Watcher): Connection => {
   const { history, post, edit, delete: remove } = connection;
   const noted = <Request, A extends Parameters<Note["answer"]>[0], E>(call: (request: Request) => Effect.Effect<A, E>) => (request: Request) => Effect.tap(call(request), (given) => Effect.sync(() => answer(given)));
   return {
@@ -346,7 +408,9 @@ export const notedConnection = (connection: Connection, { event: noteEvent, answ
         if (ours === undefined) return;
         noteEvent(ours);
         push(ours);
-        if (event._tag === "Health" && event.state !== "ready" && event.state !== "disconnected") tell(`  The connection says: ${event.state}.`);
+        if (event._tag !== "Health" || event.state === "ready" || event.state === "disconnected") return;
+        tell(`  The connection says: ${event.state}.`);
+        warns(event.state);
       }),
     ),
     ...(history === undefined ? {} : { history: noted(history) }),
