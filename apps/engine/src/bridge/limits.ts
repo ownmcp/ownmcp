@@ -12,6 +12,7 @@ export const limits = {
   callBytes: 8 * mebi,
   busyMillis: 2_000,
   readyMillis: 30_000,
+  siteMillis: 30_000,
   lockMillis: 10_000,
   settleMillis: 1_000,
   lastAnswersMillis: 500,
@@ -23,4 +24,4 @@ export const limits = {
   restartMillis: 1_000,
 };
 
-export type WorkerLimits = Pick<typeof limits, "readyMillis" | "lockMillis" | "cleanEndMillis" | "hardEndMillis">;
+export type WorkerLimits = Pick<typeof limits, "readyMillis" | "siteMillis" | "lockMillis" | "cleanEndMillis" | "hardEndMillis">;

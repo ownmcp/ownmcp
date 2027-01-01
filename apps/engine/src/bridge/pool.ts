@@ -1,15 +1,17 @@
+import type { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Binding, RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { type Cooldown, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Result, Scope } from "effect";
 import { FolderKept } from "../dispatch.ts";
 import { leaveWithin } from "../running-calls.ts";
+import type { RunningSignIn } from "../sign-in-steps.ts";
 import { isAdmitted } from "./admitted.ts";
 import { removedOnceFree } from "./generation.ts";
 import { limits as standard } from "./limits.ts";
 import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
 import type { SessionKeeper } from "./session.ts";
-import { type RunningWorker, startWorker, type WorkerEnd, WorkerFailed, type WorkerOptions } from "./supervisor.ts";
+import { type RunningSiteCheck, type RunningWorker, startSignIn, startSiteCheck, startWorker, type WorkerEnd, WorkerFailed, type WorkerOptions } from "./supervisor.ts";
 import type { Folders } from "./wire.ts";
 
 export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; readonly folders: Folders; readonly keeper: SessionKeeper; readonly site?: SiteAddress; readonly development?: string };
@@ -39,7 +41,7 @@ type Slot = {
 
 type Leaving = { readonly over: Latch.Latch; readonly slot: Slot | undefined; isFinal: boolean };
 
-type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; restart: Fiber.Fiber<void> | undefined };
+type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Latch.Latch | undefined; restart: Fiber.Fiber<void> | undefined };
 
 type Verdict = "restart" | Health["state"];
 
@@ -66,7 +68,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     let isStopping = false;
 
     const heldOf = (account: string): Held => {
-      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, restart: undefined };
+      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, restart: undefined };
       accounts.set(account, held);
       return held;
     };
@@ -103,6 +105,8 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         );
       });
 
+    const isOffered = (bridge: string, development?: string) => (development === undefined ? admits(bridge) : isDevelopment);
+
     const closed = (slot: Slot) => Effect.uninterruptible(Effect.andThen(Scope.close(slot.scope, Exit.void), Deferred.await(slot.closed)));
 
     const running = (account: string, held: Held, slot: Slot): Effect.Effect<Verdict> =>
@@ -111,7 +115,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         if (plan === undefined) return "disconnected";
         const { bridge: id, folders, keeper, site, development } = plan;
         slot.bridge = id;
-        if (development === undefined ? !admits(id) : !isDevelopment) return "incompatible";
+        if (!isOffered(id, development)) return "incompatible";
         if (isStopped(id)) return "disconnected";
         const now = yield* Clock.currentTimeMillis;
         held.starts = [...recent(held, now), now];
@@ -159,6 +163,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       Effect.suspend(() => {
         const held = heldOf(account);
         const { leaving } = held;
+        if (leaving === undefined && held.signIn !== undefined) return Effect.fail(unavailable(account));
         if (leaving === undefined) return held.restart === undefined ? begun(account, held) : Effect.fail(unavailable(account));
         return Effect.flatMap(leaving.over.await, () => (leaving.isFinal ? Effect.fail(unavailable(account)) : slotOf(account)));
       });
@@ -227,6 +232,36 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
 
     const renewed = (account: string, within: Duration.Duration): Effect.Effect<void> => Effect.suspend(() => heldOf(account).leaving?.over.await ?? left(account, false, within));
 
+    const signInOf = (account: string): Effect.Effect<void, never, Scope.Scope> =>
+      Effect.suspend(() => {
+        const held = heldOf(account);
+        if (held.signIn !== undefined) return Effect.andThen(held.signIn.await, signInOf(account));
+        const over = Latch.makeUnsafe();
+        const taken = Effect.sync(() => void (held.signIn = over));
+        const released = Effect.sync(() => {
+          held.signIn = undefined;
+          over.openUnsafe();
+        });
+        return Effect.andThen(Effect.acquireRelease(taken, () => released), left(account, false));
+      });
+
+    const signIn = (account: string, attempt: LoginAttemptId, { bridge: id, route, folders, keeper, site, development }: BridgeAccount): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> =>
+      Effect.gen(function* () {
+        if (isStopping || !isOffered(id, development) || isStopped(id)) return yield* unavailable(account);
+        yield* signInOf(account);
+        const held = heldOf(account);
+        held.generation += 1;
+        const binding: Binding = { account, route, generation: held.generation };
+        return yield* startSignIn({ ...options, id, attempt, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(development === undefined ? {} : { development }) });
+      });
+
+    const checkSites = ({ bridge: id, assets, development }: { readonly bridge: string; readonly assets: string; readonly development?: string }): Effect.Effect<RunningSiteCheck, WorkerFailed, Scope.Scope> =>
+      Effect.suspend(() => {
+        const notStarted = () => new WorkerFailed({ reason: "not started" });
+        if (isStopping || !isOffered(id, development) || isStopped(id)) return Effect.fail(notStarted());
+        return Effect.catchTag(startSiteCheck({ ...options, id, assets, ...(development === undefined ? {} : { development }) }), "Incompatible", () => Effect.fail(notStarted()));
+      });
+
     yield* Effect.addFinalizer(() => Effect.sync(() => (isStopping = true)));
 
     return {
@@ -237,6 +272,8 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         const isFull = slot !== undefined && (slot.waiting + slot.calls >= standard.callsAtOnce || slot.worker?.isFull() === true);
         return isFull ? { until: Date.now() + standard.busyMillis, untilOrigin: "core" } : undefined;
       },
+      signIn,
+      checkSites,
       retire,
       rest: (account: string) =>
         Effect.suspend(() => {

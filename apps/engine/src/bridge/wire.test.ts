@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
-import { Result } from "effect";
+import { inspect } from "node:util";
+import { Redacted, Result } from "effect";
 import { limits } from "./limits.ts";
 import { type BrokenReason, engineFrame, FromEngine, FromWorker, makeDecoder, workerFrame } from "./wire.ts";
 
@@ -9,9 +10,7 @@ const start: FromEngine = {
   id: "chat",
   root: "/tree",
   placements: ["node_modules/app"],
-  binding: { account: "a", route: RouteId.make("r"), generation: 1 },
-  folders: { directory: "/private", assets: "/assets" },
-  lockMillis: 10,
+  purpose: { _tag: "Connect", binding: { account: "a", route: RouteId.make("r"), generation: 1 }, folders: { directory: "/private", assets: "/assets" }, lockMillis: 10 },
   wasm: [{ placement: "node_modules/app", member: "a.wasm", size: 3 }],
 };
 const piece: FromEngine = { _tag: "Piece", bytes: Uint8Array.of(0, 255, 123) };
@@ -53,6 +52,21 @@ describe("the frames between the engine and a worker", () => {
 
   test("refuse a value above the limit before it is sent", () => {
     expect(() => engineFrame({ _tag: "Piece", bytes: new Uint8Array(limits.messageBytes) })).toThrow();
+  });
+
+  const answer = (offer: number): FromEngine => ({ _tag: "Answered", offer, answer: { _tag: "Values", values: { password: Redacted.make("canary-value") } } });
+
+  test("carry the value of a person, which no print of the frame shows", () => {
+    const read = readAll(engineFrame(answer(1)));
+    const [frame] = typeof read === "string" ? [] : read;
+    const value = frame?._tag === "Answered" && frame.answer._tag === "Values" ? frame.answer.values["password"] : undefined;
+    expect({ value: value && Redacted.value(value), shown: `${inspect(read, { depth: 9 })}${JSON.stringify(read)}`.includes("canary") }).toEqual({ value: "canary-value", shown: false });
+  });
+
+  test("name no byte of a broken frame that has a value", () => {
+    const whole = engineFrame(answer(1));
+    const pushes = [Buffer.from(whole).fill("!", whole.length - 1), Buffer.from(Buffer.from(whole).toString("latin1").replace('"offer":1', '"offer":x'), "latin1")].map((bytes) => makeDecoder(FromEngine).push(bytes));
+    expect({ reasons: pushes.map((pushed) => Result.isFailure(pushed) && pushed.failure.reason), shown: pushes.some((pushed) => `${inspect(pushed, { depth: 9 })}${JSON.stringify(pushed)}`.includes("canary")) }).toEqual({ reasons: ["malformed", "malformed"], shown: false });
   });
 
   const cases: readonly (readonly [string, Uint8Array, BrokenReason])[] = [

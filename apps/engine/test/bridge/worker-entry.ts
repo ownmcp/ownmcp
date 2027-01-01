@@ -7,10 +7,15 @@ import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import { runWorker, type WorkerBridge } from "../../src/bridge/worker.ts";
 import { bridge } from "./library.ts";
 import { probeBridge } from "./probe-bridge.ts";
+import { signingBridge } from "./signing-bridge.ts";
+import { isAlive, linesOf } from "./worker.ts";
 
-const Options = Schema.fromJsonString(Schema.Struct({ starts: Schema.optionalKey(Schema.String), bridge: Schema.optionalKey(Schema.Literals(["chat", "probe", "own"])), service: Schema.optionalKey(Schema.String), mark: Schema.optionalKey(Schema.String) }));
+const Options = Schema.fromJsonString(Schema.Struct({ starts: Schema.optionalKey(Schema.String), bridge: Schema.optionalKey(Schema.Literals(["chat", "probe", "own", "signing"])), service: Schema.optionalKey(Schema.String), mark: Schema.optionalKey(Schema.String) }));
 const { starts, bridge: chosen, service, mark } = Schema.decodeUnknownSync(Options)(process.argv[3] ?? "{}");
-if (starts !== undefined) appendFileSync(starts, `${process.pid}\n`);
+if (starts !== undefined) {
+  for (const pid of linesOf(starts).map(Number).filter(isAlive)) appendFileSync(`${starts}-beside`, `${pid}\n`);
+  appendFileSync(starts, `${process.pid}\n`);
+}
 const found = readdirSync(process.cwd());
 
 const planted = path.join(process.cwd(), "node_modules", "in-working-folder");
@@ -52,6 +57,6 @@ const own: WorkerBridge = ({ root, folders }) =>
 const withLibrary = (open: WorkerBridge): WorkerBridge => (start) =>
   Effect.map(open(start), (opened) => ({ ...opened, capabilities: { ...opened.capabilities, library: { name: "app", version: "1.0.0", source: "https://registry.npmjs.org/app" } } }));
 
-const implementations = { chat: withLibrary(() => Effect.succeed(chatBridge)), probe: withLibrary(() => Effect.succeed(probeBridge(mark ?? ""))), own } satisfies Record<string, WorkerBridge>;
+const implementations = { chat: withLibrary(() => Effect.succeed(chatBridge)), probe: withLibrary(() => Effect.succeed(probeBridge(mark ?? ""))), own, signing: withLibrary(() => Effect.succeed(signingBridge(mark ?? ""))) } satisfies Record<string, WorkerBridge>;
 
 await runWorker({ [bridge]: chosen === undefined ? withLibrary(reported) : implementations[chosen] }, ({ protocol, pathname, search, href }) => (service === undefined ? href : `${protocol === "wss:" ? "ws" : "http"}://${service}${pathname}${search}`));

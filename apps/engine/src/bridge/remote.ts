@@ -15,7 +15,7 @@ export type BridgeCalls = Omit<Connection, "events">;
 export type Health = Extract<BridgeEvent, { readonly _tag: "Health" }>;
 export type BridgeNews = Exclude<BridgeEvent, Health>;
 export type Parcel = () => Uint8Array | undefined;
-export type Sent = Exclude<FromWorker, { readonly _tag: "Ready" | "Ended" | "Failed" }>;
+export type Sent = Exclude<FromWorker, { readonly _tag: "Ready" | "Ended" | "Failed" | "Offer" | "Withdrawn" | "Proven" | "Unproven" | "Site" }>;
 
 export type RemoteOptions = {
   readonly platform: string;
@@ -221,5 +221,7 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
       }),
     };
   });
+
+export type Remote = Effect.Success<ReturnType<typeof makeRemote>>;
 
 const isDownloadFailure = (failure: CallFailure): failure is BridgeFailure | DownloadStopped => !(failure instanceof FileStopped);
