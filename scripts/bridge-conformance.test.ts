@@ -82,7 +82,7 @@ const moodle = "Moodle has no case here. Its cases come with its own bridge.";
 
 describe.concurrent("the conformance cases", () => {
   test("pass with the invented bridge for each platform", async () => {
-    const counts = { Discord: 6, "E-mail": 3, iMessage: 3, LINE: 7, Signal: 5, Telegram: 5, Threema: 3, WhatsApp: 17, X: 2 };
+    const counts = { Discord: 6, "E-mail": 3, iMessage: 3, LINE: 8, Signal: 5, Telegram: 5, Threema: 3, WhatsApp: 17, X: 2 };
     const { lines, failures } = await reportOf(defaultCandidate, suites);
     expect({ lines: lines.toSorted(), failures }).toEqual({ lines: [...Object.entries(counts).map(([platform, count]) => `${platform}, route linked: ${count} of ${count} cases pass, ${count} with current evidence`), "LinkedIn: 2 of 2 cases pass, 2 with current evidence", shared, moodle].toSorted(), failures: 0 });
   });
@@ -730,11 +730,11 @@ describe.concurrent("a right bridge passes", () => {
   test("if its session has one format and it needs no state", async () => {
     const { state: _, ...others } = chatBridge;
     const plain: Candidate = { ...defaultCandidate, bridge: defineBridge({ ...others, capabilities: { ...JSON.parse(readFileSync(path.join(import.meta.dir, "..", "fixtures", "chat", "capabilities.json"), "utf8")), state: { reads: [2], writes: 2, migrations: [] } } }) };
-    expect(await reportOf(plain, [suiteOf("LINE")])).toEqual(lastly("LINE, route linked: 7 of 7 cases pass, 7 with current evidence", shared));
+    expect(await reportOf(plain, [suiteOf("LINE")])).toEqual(lastly("LINE, route linked: 8 of 8 cases pass, 8 with current evidence", shared));
   });
 
   test("if its only route has another name", async () => {
-    expect(await reportOf(candidateWith({ capabilities: routedOver("web") }), [suiteOf("LINE")])).toEqual(lastly("LINE, route web: 7 of 7 cases pass, 7 with current evidence", "Every platform, route web: 13 of 13 cases pass"));
+    expect(await reportOf(candidateWith({ capabilities: routedOver("web") }), [suiteOf("LINE")])).toEqual(lastly("LINE, route web: 8 of 8 cases pass, 8 with current evidence", "Every platform, route web: 13 of 13 cases pass"));
   });
 
   const named = (label: string) =>
@@ -950,12 +950,12 @@ describe.concurrent("the evidence of a case", () => {
 
   test("is expired from its review on, and the case still runs", async () => {
     const due = Date.parse("2027-03-29T00:00:00Z");
-    expect(await suiteOnly(defaultCandidate, line, due - 1)).toEqual({ lines: ["LINE, route linked: 7 of 7 cases pass, 7 with current evidence"], failures: 0 });
+    expect(await suiteOnly(defaultCandidate, line, due - 1)).toEqual({ lines: ["LINE, route linked: 8 of 8 cases pass, 8 with current evidence"], failures: 0 });
     const { lines, failures } = await suiteOnly(defaultCandidate, line, due);
     expect({ first: lines[0], last: lines.at(-1), expired: lines.filter((text) => text.startsWith("expired: ")).length, failures }).toEqual({
       first: "expired: LINE, case code-then-pin, evidence line-code-then-pin: the review was due by 2027-03-29T00:00:00Z",
-      last: "LINE, route linked: 7 of 7 cases pass, 0 with current evidence",
-      expired: 7,
+      last: "LINE, route linked: 8 of 8 cases pass, 0 with current evidence",
+      expired: 8,
       failures: 0,
     });
   });
@@ -963,7 +963,7 @@ describe.concurrent("the evidence of a case", () => {
   test("is not current for another version of the library than the one it was read at", async () => {
     const moved = { ...line, cases: { ...line.cases, sources: { ...line.cases.sources, "LINE Help Center": "read on 2027-01-15" } } };
     expect(await suiteOnly(defaultCandidate, moved)).toEqual({
-      lines: [`expired: LINE, case second-session-replaces, evidence line-second-session-replaces: the entry was read at LINE Help Center ${line.cases.sources["LINE Help Center"]}, and the cases name read on 2027-01-15`, "LINE, route linked: 7 of 7 cases pass, 6 with current evidence"],
+      lines: [...["second-session-replaces", "device-removed-on-the-phone"].map((id) => `expired: LINE, case ${id}, evidence line-${id}: the entry was read at LINE Help Center ${line.cases.sources["LINE Help Center"]}, and the cases name read on 2027-01-15`), "LINE, route linked: 8 of 8 cases pass, 6 with current evidence"],
       failures: 0,
     });
   });
@@ -972,7 +972,7 @@ describe.concurrent("the evidence of a case", () => {
     const claims = { ...line.claims, entries: line.claims.entries.flatMap((entry) => (entry.case === "token-renewed" ? [] : entry.case === "code-then-pin" ? [{ ...entry, expectation: { ...entry.expectation, sha256: "0".repeat(64) } }] : [entry])) };
     const known = line.claims.entries.find((entry) => entry.case === "code-then-pin")?.expectation.sha256;
     expect(await suiteOnly(defaultCandidate, { ...line, claims })).toEqual({
-      lines: [`FAIL LINE, case code-then-pin, evidence line-code-then-pin: the expectation has the SHA-256 ${known}`, "FAIL LINE, case token-renewed: no evidence entry names it", "LINE, route linked: 7 of 7 cases pass, 5 with current evidence"],
+      lines: [`FAIL LINE, case code-then-pin, evidence line-code-then-pin: the expectation has the SHA-256 ${known}`, "FAIL LINE, case token-renewed: no evidence entry names it", "LINE, route linked: 8 of 8 cases pass, 6 with current evidence"],
       failures: 2,
     });
   });
@@ -988,7 +988,7 @@ describe.concurrent("the table of the platforms", () => {
 
   test("fails for each sentence without a case", async () => {
     const { lines, failures } = await reportOf(defaultCandidate, [withCases((cases) => cases.filter(({ id }) => id !== "receipt-for-all-before"))]);
-    expect({ lines, failures }).toEqual({ lines: ["LINE, route linked: 6 of 6 cases pass, 6 with current evidence", shared, 'FAIL LINE: no case has "A receipt holds for all earlier messages."', moodle], failures: 1 });
+    expect({ lines, failures }).toEqual({ lines: ["LINE, route linked: 7 of 7 cases pass, 7 with current evidence", shared, 'FAIL LINE: no case has "A receipt holds for all earlier messages."', moodle], failures: 1 });
   });
 
   const problemsIn = (suite: Suite) => coverageProblems(contract, [suite], ["LINE"]);
@@ -1188,7 +1188,7 @@ describe.concurrent("the command", () => {
   test("exits with 0 if every case passes and with 1 for a platform that has no case or is unknown", async () => {
     const seen = await Promise.all([run("--platform", "LINE"), run("--platform", "Elsewhere"), run("--platform", "Moodle")].map(async (child) => ({ exitCode: await child.exited, last: (await new Response(child.stdout).text()).trim().split("\n") })));
     expect(seen).toEqual([
-      { exitCode: 0, last: ["LINE, route linked: 7 of 7 cases pass, 7 with current evidence", shared, moodle] },
+      { exitCode: 0, last: ["LINE, route linked: 8 of 8 cases pass, 8 with current evidence", shared, moodle] },
       { exitCode: 1, last: ["REFUSED the contract names no platform Elsewhere", "No case ran."] },
       { exitCode: 1, last: ["REFUSED no platform with cases is chosen", "No case ran."] },
     ]);

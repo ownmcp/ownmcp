@@ -49,9 +49,36 @@
         {
           "provider": "LINE Help Center",
           "surface": "https://help.line.me/line/win/?contentId=50001462",
-          "sourceRevision": "read on 2026-12-31",
+          "sourceRevision": "read on 2027-01-01",
           "field": "a login from another sub device logs this one out",
-          "readAt": "2026-12-31T00:00:00Z",
+          "readAt": "2027-01-01T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "line-device-removed-on-the-phone",
+      "suite": "cases.json",
+      "case": "device-removed-on-the-phone",
+      "caseSha256": "7f5156a10544c0f9727fdb3e91e4c7fdabae3456d0c5fb31a6775d9d76d5afed",
+      "expectation": {
+        "basis": "If a session needs a new sign-in or a PIN, the bridge reports `signed_out` or `locked`, and the engine asks the person.",
+        "sha256": "c05fb2f6d2d01aa2eed099126f56debaa819223158b135839d18cc83a3a83c48"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://help.line.me/line/win/?contentId=50001462"
+      },
+      "assertions": [
+        {
+          "provider": "LINE Help Center",
+          "surface": "https://help.line.me/line/win/?contentId=50001462",
+          "sourceRevision": "read on 2027-01-01",
+          "field": "a logout from Devices on the main device logs the sub device out",
+          "readAt": "2027-01-01T00:00:00Z",
           "reviewBy": "2027-03-29T00:00:00Z"
         }
       ]
