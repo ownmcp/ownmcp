@@ -41,8 +41,6 @@ const between = Duration.millis(200);
 
 const answerWithin = Duration.seconds(5);
 
-const drawnWithin = Duration.seconds(1);
-
 const nextFrame = "new Promise((resolve) => requestAnimationFrame(() => resolve(true)))";
 
 const staleRounds = 3;
@@ -116,7 +114,7 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
 
     const world = Effect.map(session.send("Page.createIsolatedWorld", { frameId, worldName }, answerWithin), ({ executionContextId }) => executionContextId);
 
-    const drawn = Effect.flatMap(world, (contextId) => session.send("Runtime.evaluate", { expression: nextFrame, contextId, awaitPromise: true, returnByValue: true }, drawnWithin)).pipe(
+    const drawn = Effect.flatMap(world, (contextId) => session.send("Runtime.evaluate", { expression: nextFrame, contextId, awaitPromise: true, returnByValue: true }, answerWithin)).pipe(
       Effect.retry({ while: (failure) => failure._tag === "Refused", times: 3 }),
       Effect.mapError((failure) => (failure._tag === "NoAnswer" ? new PageNotDrawn({ operation }) : lost)),
     );

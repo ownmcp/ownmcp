@@ -704,6 +704,24 @@ describe("a page that is read", () => {
     expect(await ended((targetId) => browser.call("Target.closeTarget", { targetId }))).toBe("SessionUnavailable");
   }, 30_000);
 
+  test("in a tab that draws its first picture after 2 s is read", async () => {
+    const late: Generation = {
+      ...browser,
+      call: (method, params, sessionId, within) =>
+        browser.call(method, method === "Runtime.evaluate" && params !== undefined && "expression" in params ? { ...params, expression: String(params.expression).replace("requestAnimationFrame(", "((draw) => setTimeout(() => requestAnimationFrame(draw), 2_000))(") } : params, sessionId, within),
+    };
+    const text = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const site = yield* servedBy({ "/": "<main>Ada</main>" });
+          const reader = yield* readerAt(late, site.origin);
+          return textIn(yield* reader.visit(visitTo(`${site.origin}/`)));
+        }),
+      ),
+    );
+    expect(text).toBe("Ada");
+  }, 30_000);
+
   test.skipIf(process.platform === "darwin")("in a tab that draws nothing ends with PageNotDrawn", async () => {
     const hidden = browser.call("Target.createTarget", { url: "about:blank", background: true, hidden: true }).pipe(Effect.flatMap((created) => Effect.orDie(Schema.decodeUnknownEffect(Created)(created))), Effect.map(({ targetId }) => targetId));
     const label = await Effect.runPromise(
