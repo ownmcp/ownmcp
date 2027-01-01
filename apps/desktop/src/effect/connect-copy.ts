@@ -4,6 +4,7 @@ import { mac } from "$lib/platform.ts";
 import type { NextStep } from "./account-state.ts";
 import { failureText, places, timeOf } from "./catalog.ts";
 import type { SignIn } from "./connecting.ts";
+import { integrationCopy } from "./integration-copy.ts";
 
 type Named = { readonly site: string; readonly label: string | null; readonly holder: string | null; readonly lack: string | null };
 
@@ -11,6 +12,7 @@ export const connectCopy = {
   add: "Add account",
   addTitle: "Add an account",
   addText: "Choose where you want to sign in.",
+  onlyText: (site: string) => `${site} is the only site so far. ${integrationCopy.emptyText}`,
   opensWindow: "Opens a browser window",
   firstTitle: "Add your first account",
   firstText: (site: string) => `Sign in to ${site} once to connect your account. Your AI assistant can then read it for you.`,
