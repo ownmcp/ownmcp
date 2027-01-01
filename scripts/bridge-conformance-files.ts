@@ -402,9 +402,10 @@ const sendsAnotherDuring = (asked: Asked) =>
     const content = Stream.concat(Stream.take(streamOf(known), 1), Stream.concat(waiting, Stream.drop(streamOf(known), 1)));
     const overtaken = { id: "write-1", said: text, file: outgoing(content), when: "a post that another one overtakes" };
     const overtaking = { id: "write-2", said: "Another invented text with a file", file: outgoing(streamOf(changed), changed), when: "a post during the upload of another one" };
-    yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...sample.later });
+    yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...sample.mine });
     const sent = yield* Effect.forkScoped(sentAs(asked, overtaken, overtaking));
     yield* Effect.raceFirst(Deferred.await(reached), Effect.asVoid(Fiber.await(sent)));
+    yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...sample.later });
     const second = yield* sentAs(asked, overtaking, overtaken);
     yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...sample.mine });
     yield* Deferred.succeed(going, undefined);

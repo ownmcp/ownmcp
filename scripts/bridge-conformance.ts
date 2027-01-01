@@ -444,7 +444,7 @@ const isAlias = (arrived: Arrived) => "event" in arrived && isObject(arrived.eve
 const ownIdsIn = (steps: BridgeCase["steps"], self: string): Readonly<Record<"person" | "thread" | "message", ReadonlyArray<Json | undefined>>> => {
   const writes = steps.flatMap((step) => ("engine" in step && (step.engine._tag === "Post" || step.engine._tag === "Edit" || step.engine._tag === "Delete") ? [step.engine] : []));
   const named = steps.flatMap((step) => ("service" in step && step.service._tag === "NextWrite" && step.service.id !== undefined ? [step.service.id] : []));
-  return { person: [self], thread: writes.map(({ chat }) => chat), message: [...named, ...writes.flatMap((write) => (write._tag === "Post" ? [] : [write.message]))] };
+  return { person: [self], thread: [self, ...writes.map(({ chat }) => chat)], message: [...named, ...writes.flatMap((write) => (write._tag === "Post" ? [] : [write.message]))] };
 };
 
 const joinsAnOwnId = (arrived: Arrived, { self, steps }: BridgeCase, step?: CaseStep) => {
@@ -548,6 +548,15 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     const owed: Array<Schema.JsonObject> = [];
 
     const withOwnIds = (link: Schema.JsonObject, event: Schema.JsonObject): Schema.JsonObject => (event["posted"] === undefined ? event : { ...event, posted: withWantedIds(engine, link["posted"], event["posted"]) });
+
+    const ownChanges: ReadonlyArray<Json | undefined> = ["MessageEdited", "MessageDeleted"];
+
+    const withOneId = (step: CaseStep, arrived: Arrived): Arrived => {
+      if ("event" in step && "event" in arrived) return isObject(step.event) ? { event: withOwnIds(step.event, arrived.event) } : arrived;
+      if (writes === 0 || !("change" in step) || !("change" in arrived) || !ownChanges.includes(arrived.change["_tag"])) return arrived;
+      const change = withWantedIds(engine, step.change, arrived.change);
+      return isObject(change) ? { ...arrived, change } : arrived;
+    };
 
     const isMessageItself = (step: CaseStep, arrived: Arrived | undefined): step is Extract<CaseStep, { readonly event: Json }> & { readonly event: Schema.JsonObject } => {
       if (arrived === undefined || !("change" in arrived) || !("event" in step) || !isObject(step.event) || !isObject(step.event["posted"]) || !isOwn(arrived)) return false;
@@ -722,7 +731,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         if (typeof old === "string") replaced.add(old);
         const arrived = old === undefined ? first : waiting.shift();
         if (arrived === undefined) return;
-        yield* compare(...comparableArrival(step, "event" in step && "event" in arrived && isObject(step.event) ? { event: withOwnIds(step.event, arrived.event) } : arrived, capabilities), "arrived");
+        yield* compare(...comparableArrival(step, withOneId(step, arrived), capabilities), "arrived");
       });
 
     if (bridgeCase.starts === "linked") yield* connected.pipe(Effect.mapError(({ problems, end }) => new CaseEnded(problems.map((problem) => `${beforeAll}: ${problem}`), end)));
@@ -904,8 +913,11 @@ interface NamedTrial {
   readonly trial: Trial;
 }
 
-const joinedStrangers = ({ known, binding }: Engine, { self, chat, person, other }: Sample) =>
-  [...new Set([chat, person, other])].filter((id) => id !== self && known.isSame(binding, "person", self, id)).map((id) => `AliasFound joined the own person ${self} with ${id}, and they are two`);
+const joinedStrangers = ({ known, binding }: Engine, { self, chat, person, other, one, two, three, mine, later }: Sample) => {
+  const strangers = { person: [[self, chat, other], [self, person, other]], thread: [[self, chat, other]], message: [[one, two, three, mine, later].map(({ id }) => id)] } as const;
+  const joined = (["person", "thread", "message"] as const).flatMap((kind) => strangers[kind].flatMap((ids) => ids.flatMap((id, index) => ids.slice(index + 1).flatMap((next) => (id !== next && known.isSame(binding, kind, id, next) ? [`AliasFound joined the ${kind} ${id} with ${next}, and they are two`] : [])))));
+  return [...new Set(joined)];
+};
 
 const probing = ({ bridge, stage: staged }: Candidate, route: string, { longest = patience, sample = invented }: Probe, { name, trial }: NamedTrial) => {
   const { within, last } = waitsOf(longest);
@@ -919,7 +931,7 @@ const probing = ({ bridge, stage: staged }: Candidate, route: string, { longest 
     const problems = yield* trial(watched.engine, watched.stage, within);
     const own = yield* watched.problems(resendWatch);
     yield* within(engine.stop, theEnd);
-    return [...problems, ...own, ...joinedStrangers(engine, sample)];
+    return [...problems, ...own, ...watched.extras(), ...joinedStrangers(engine, sample)];
   }).pipe(Effect.scoped, Effect.catch(({ problems }) => Effect.succeed(problems)), Effect.catchCause((cause) => Effect.succeed([Cause.pretty(cause)])));
   return limited(run, longest, (late) => [`${last()}, and the probe ${name} ${late}`]);
 };

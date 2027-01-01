@@ -1,6 +1,6 @@
 import { type Duration, Effect, Schema } from "effect";
 import type { Answered, Engine } from "../apps/engine/test/bridge/harness.ts";
-import { hiddenWrites, type OwnWrite, writeProblems } from "../apps/engine/test/bridge/own-writes.ts";
+import { extraChanges, hiddenWrites, type OwnWrite, writeProblems } from "../apps/engine/test/bridge/own-writes.ts";
 import type { Stage } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import type { Change } from "../packages/bridge-sdk/connect.ts";
@@ -10,6 +10,7 @@ export interface Watched {
   readonly engine: Engine;
   readonly stage: Stage;
   readonly problems: (limit: Duration.Duration) => Effect.Effect<ReadonlyArray<string>>;
+  readonly extras: () => ReadonlyArray<string>;
 }
 
 type NextWrite = Extract<Happening, { readonly _tag: "NextWrite" }>;
@@ -58,5 +59,6 @@ export const watchedWrites = (engine: Engine, stage: Stage, self: string, proble
         }),
     },
     problems: (limit) => Effect.map(isSoon(() => hiddenWrites(engine, writes).length === 0, limit), () => writeProblems(engine, writes, problemsOf)),
+    extras: () => extraChanges(engine, writes),
   };
 };
