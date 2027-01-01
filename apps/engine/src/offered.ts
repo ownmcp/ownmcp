@@ -2,12 +2,14 @@ import type { IntegrationAction, IntegrationList } from "@ownmcp.dev/contracts/g
 import { type Binding, type Dispatcher, makeSession } from "@ownmcp.dev/core/dispatcher";
 import type { CurrentTool } from "@ownmcp.dev/core/grant";
 import { said } from "@ownmcp.dev/core/log";
+import type { ExecutorLease } from "@ownmcp.dev/core/executor";
 import { type CompiledTools, compileRecipe } from "@ownmcp.dev/core/recipe";
 import type { ToolDefinition } from "@ownmcp.dev/core/tool";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { summarize, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Context, Effect, Option, Order, Result } from "effect";
 import type { AccountSource, Enrolled, Recipes } from "./accounts.ts";
+import type { AccountLease } from "./dispatch.ts";
 import type { RecipeLimits } from "./settings.ts";
 import { type RefusedView, viewsOf, withView } from "./views.ts";
 
@@ -24,6 +26,7 @@ export type Provider = {
   readonly tools: ReadonlyArray<CurrentTool>;
   readonly offer: (device: string) => Result.Result<ReadonlyArray<ToolDefinition>, string>;
   readonly session: (device: string, ...opened: Parameters<typeof makeSession>) => Effect.Effect<DispatcherFor, Effect.Error<Opened>, Effect.Services<Opened>>;
+  readonly leaseOf: (browser: Pick<AccountLease["Service"], "leaseOf">, account: string) => ExecutorLease["Service"];
   readonly withView: (definition: ToolDefinition) => ToolDefinition;
   readonly refusedViews: () => ReadonlyArray<RefusedView>;
   readonly actions: Effect.Effect<ReadonlyArray<IntegrationAction>>;
@@ -90,6 +93,7 @@ export const recipeProvider = (id: string, recipe: CompiledRecipe, logo: string)
     tools: toolsOf(id, recipe),
     offer: (device) => Result.mapBoth(compileRecipe(recipe, { account: "", device, generation: 0, subject: undefined }), { onSuccess: ({ definitions }) => definitions, onFailure: ({ _tag }) => `does not compile: ${_tag}` }),
     session: recipeSession,
+    leaseOf: (browser, account) => browser.leaseOf(account),
     withView: withView(recipe),
     refusedViews: () => viewsOf(recipe).refused,
     actions: Effect.suspend(() =>
@@ -114,11 +118,17 @@ export const providerIn = (recipes: Pick<Recipes["Service"], "of" | "logoOf">, i
     return provider;
   });
 
+export const InstalledBridges = Context.Reference<ReadonlyMap<string, Provider>>("ownmcp/engine/InstalledBridges", { defaultValue: () => new Map() });
+
+export const installedIn = (recipes: Pick<Recipes["Service"], "of" | "logoOf">, bridges: ReadonlyMap<string, Provider>) => (integration: string) =>
+  Option.orElse(providerIn(recipes, integration), () => Option.fromUndefinedOr(bridges.get(integration)));
+
 export type Offer = { readonly provider: Provider; readonly tools: ReturnType<Provider["offer"]>; readonly isWithdrawn: () => boolean };
 
 export class Offered extends Context.Service<Offered, { readonly current: Effect.Effect<ReadonlyArray<Offer>>; readonly holderOf: (tool: string) => string | undefined; readonly isUsable: (provider: Provider) => boolean; readonly compiles: (provider: Provider) => boolean }>()("ownmcp/engine/Offered") {}
 
-export const makeOffered = (source: AccountSource["Service"], recipes: Recipes["Service"]): Offered["Service"] => {
+export const makeOffered = (source: AccountSource["Service"], recipes: Recipes["Service"], bridges: ReadonlyMap<string, Provider>): Offered["Service"] => {
+  const installed = installedIn(recipes, bridges);
   const holders = new Map<string, string>();
   const known = new WeakMap<Provider, Offer["tools"]>();
   const offeredBy = (provider: Provider) => {
@@ -133,10 +143,11 @@ export const makeOffered = (source: AccountSource["Service"], recipes: Recipes["
     return taken === undefined ? offer : Result.fail(`uses the tool name ${taken.name} of ${holders.get(taken.name)}`);
   };
   const offerOf = (integration: string) =>
-    Option.map(Option.all({ provider: providerIn(recipes, integration), recipe: recipes.of(integration) }), ({ provider, recipe }): Offer => {
+    Option.map(installed(integration), (provider): Offer => {
       const tools = checked(provider);
       if (Result.isSuccess(tools)) for (const { name } of provider.tools) holders.set(name, provider.id);
-      return { provider, tools, isWithdrawn: () => recipes.isWithdrawn(recipe) };
+      const recipe = recipeBehind.get(provider);
+      return { provider, tools, isWithdrawn: () => recipe !== undefined && recipes.isWithdrawn(recipe) };
     });
   return {
     current: Effect.map(source.current, (enrolled) => [...new Set(enrolled.map(({ integration }) => integration))].flatMap((integration) => Option.toArray(offerOf(integration)))),
