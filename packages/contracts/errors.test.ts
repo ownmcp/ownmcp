@@ -34,6 +34,7 @@ describe("the error catalog", () => {
       IntegrationUnavailable: "integration_unavailable",
       ResultTooLarge: "result_too_large",
       RequestTooLarge: "request_too_large",
+      LanguageUnsupported: "language_unsupported",
       DesktopAppNotRunning: "desktop_app_not_running",
       InstallationUnavailable: "installation_unavailable",
       AssistantDisconnected: "assistant_disconnected",
@@ -219,7 +220,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(56 * 56);
+    expect(pairs).toHaveLength(57 * 57);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable" && errorClass !== "AssistantDisconnected")
@@ -444,6 +445,19 @@ describe("a checkpoint and a denial by the site", () => {
         text: ["AccountCheckpoint (account_checkpoint): The site holds the account at a security check that the user passes at the device.", `Engine diagnostic: "Only a new sign-in by the user in OwnMCP on the device ends this. Until then, a new try ends the same way. Stored messages stay readable."`, advice],
       },
       { meta: { class: "RequestDenied", code: "request_denied", nextAction: { kind: "ask_the_user" } }, text: ["RequestDenied (request_denied): The site denied the request.", advice] },
+    ]);
+  });
+});
+
+describe("a site in another language", () => {
+  test.each([
+    ["en", "English"],
+    ["pt-BR", "Portuguese (pt-BR)"],
+  ])("names the language that works, %s", (language, name) => {
+    expect(lines({ _tag: "LanguageUnsupported", language })).toEqual([
+      "LanguageUnsupported (language_unsupported): The site shows its pages to this account in a language that this tool does not work in. Nothing was changed.",
+      `Engine diagnostic: "The tool needs the language ${name}. The user can set it in the account's settings on the site."`,
+      "Engine advice: Ask the user to act at the device, then call again.",
     ]);
   });
 });

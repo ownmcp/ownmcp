@@ -75,6 +75,7 @@ export const CatalogError = Schema.Union([
     IntegrationUnavailable: { reason: Schema.Literals(["not_loaded", "app_outdated", "not_saved"]) },
     ResultTooLarge: {},
     RequestTooLarge: {},
+    LanguageUnsupported: { language: Schema.String.check(Schema.isPattern(/^[a-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/u)) },
     DesktopAppNotRunning: {},
     InstallationUnavailable: {},
     AssistantDisconnected: {},
@@ -138,6 +139,12 @@ const waitUntil = ({ until, untilOrigin }: { readonly until: DateTime.Utc; reado
 const readCurrentSettings = ({ read }: { readonly read: SettingsRead }): NextAction => ({ kind: "read_current_settings", read });
 
 const engineText = (text: string): ReadonlyArray<Detail> => [{ origin: "core", text }];
+
+export const languageName = (tag: string) => {
+  const [base = tag, ...region] = tag.split("-");
+  const name = new Intl.DisplayNames(["en"], { type: "language" }).of(base) ?? base;
+  return region.length === 0 ? name : `${name} (${tag})`;
+};
 
 export const accountLink = (selector: string) => `ownmcp://accounts/${encodeURIComponent(selector)}`;
 
@@ -256,6 +263,12 @@ export const catalog = {
   },
   ResultTooLarge: { code: "result_too_large", summary: "The result is larger than the ceiling.", next: correctInput },
   RequestTooLarge: { code: "request_too_large", summary: "The request is larger than OwnMCP can send to the site. This request was not sent. A write with corrected input needs a new intentId.", next: correctInput },
+  LanguageUnsupported: {
+    code: "language_unsupported",
+    summary: "The site shows its pages to this account in a language that this tool does not work in. Nothing was changed.",
+    details: ({ language }) => engineText(`The tool needs the language ${languageName(language)}. The user can set it in the account's settings on the site.`),
+    next: askTheUser,
+  },
   DesktopAppNotRunning: { code: "desktop_app_not_running", summary: "OwnMCP does not answer. Open the app. If it is open, choose Restart engine in its settings.", next: askTheUser },
   InstallationUnavailable: {
     code: "installation_unavailable",
