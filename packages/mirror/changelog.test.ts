@@ -403,6 +403,17 @@ describe("a batch of occurrences", () => {
     expect(outcome).toEqual({ written: [["applied", "known"], ["known"]], news: ["1 stream/o1 applied m1 first"], hints: [1] });
   });
 
+  test("an edit with an occurrence of its own replaces the body, also at the time of the message, and an edit with a known occurrence is dropped", async () => {
+    const outcome = await onLog(({ mirror, news }) =>
+      Effect.gen(function* () {
+        const told = [event("o1", "first", { at: 10 }), event("o2", "second", { at: 10 }), event("o3", "third", { at: 11 }), event("o1", "fourth", { at: 12 })];
+        const written = verdictsOf(yield* mirror.commit(batch(told)));
+        return { written, body: (yield* mirror.get("message", "m1"))?.body, news: yield* news };
+      }),
+    );
+    expect(outcome).toEqual({ written: ["applied", "applied", "applied", "known"], body: "third", news: ["1 stream/o1 applied m1 first", "2 stream/o2 applied m1 second", "3 stream/o3 applied m1 third"] });
+  });
+
   test("an occurrence brings its author and its scope to the entity", async () => {
     const attribution = { author: { id: "author-2", name: "Pat" } };
     const outcome = await onLog(({ mirror }) =>
