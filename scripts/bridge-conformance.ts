@@ -873,7 +873,7 @@ const probing = ({ bridge, stage: staged }: Candidate, route: string, { longest 
     const problems = yield* trial(engine, stage, within);
     yield* within(engine.stop, theEnd);
     return problems;
-  }).pipe(Effect.scoped, Effect.catch(({ problems }) => Effect.succeed(problems)));
+  }).pipe(Effect.scoped, Effect.catch(({ problems }) => Effect.succeed(problems)), Effect.catchCause((cause) => Effect.succeed([Cause.pretty(cause)])));
   return limited(run, longest, (late) => [`${last()}, and the probe ${name} ${late}`]);
 };
 
