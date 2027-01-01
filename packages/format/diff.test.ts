@@ -470,6 +470,7 @@ describe("diffRecipes", () => {
       { level: "patch", changes: [{ level: "patch", direction: "tool", path: "/tools/whoami", reason: "the tool changes in prose or form, not in meaning" }] },
     ]);
     const dictionaries = (document: Node) => {
+      delete at(document, "tools")["list_conversations"];
       const list = at(document, "operations", "listConversations");
       list.input = { type: "object", additionalProperties: { type: "integer" } };
       list.request = { query: [{ name: "cursor", value: "{cursor}" }] };
@@ -485,10 +486,7 @@ describe("diffRecipes", () => {
       { level: "patch", changes: [{ level: "patch", direction: "tool", path: "/tools/list_conversation_details", reason: form }] },
       {
         level: "patch",
-        changes: [
-          { level: "patch", direction: "tool", path: "/tools/list_conversation_details", reason: form },
-          { level: "patch", direction: "tool", path: "/tools/list_conversations", reason: form },
-        ],
+        changes: [{ level: "patch", direction: "tool", path: "/tools/list_conversation_details", reason: form }],
       },
     ]);
   });

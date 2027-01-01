@@ -13,6 +13,7 @@ import { caseRepeats, sameJson } from "./request.ts";
 import { chargeIssuesOf, checkPages, checkTasks } from "./page-check.ts";
 import { bodyOf, compileSelector, type Field, type Projection, select, type Selector } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
+import { toolSchemasOf } from "./tool-schema.ts";
 import { Count, InputOperand, InputSlot, Name, Positive, QueryEntry, ToolName } from "./values.ts";
 import { checkStyleSheet, compileTemplate, ViewRejected } from "./view.ts";
 
@@ -1038,5 +1039,8 @@ export const validateRecipe = (bytes: Uint8Array): Result.Result<CompiledRecipe,
     const [first, ...rest] = located(decoded.failure.issue).issues.map(({ path = [], message }) => refusalAt(path.map((key) => (typeof key === "object" ? String(key.key) : String(key))), message));
     return Result.fail([first ?? refusalAt([], "the document does not match format version 1"), ...rest]);
   }
-  return checkDocument(decoded.success);
+  return Result.flatMap(checkDocument(decoded.success), (recipe) => {
+    const [first, ...rest] = Object.entries(recipe.document.tools).flatMap(([name, tool]) => Result.match(toolSchemasOf(recipe, name, tool), { onFailure: (refusals): ReadonlyArray<Refusal> => refusals, onSuccess: () => [] }));
+    return first === undefined ? Result.succeed(recipe) : Result.fail([first, ...rest]);
+  });
 };
