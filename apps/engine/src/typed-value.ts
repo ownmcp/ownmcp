@@ -19,6 +19,10 @@ const sequenceWithin = 100;
 
 const [endOfText, endOfInput, backspace, clearLine, escape, deletion] = ["\u0003", "\u0004", "\b", "\u0015", "\u001b", "\u007f"];
 
+const letters = new Intl.Segmenter();
+
+const lettersOf = (text: ReadonlyArray<string>) => Array.from(letters.segment(text.join("")), ({ segment }) => segment);
+
 const isBreak = (character: string) => character === "\r" || character === "\n";
 
 type Typing = { text: string[]; sequence: "none" | "started" | "open"; startedAt: number };
@@ -31,7 +35,7 @@ const typed = (typing: Typing, character: string): "more" | "line" | "interrupte
     if (belongs) return "more";
   }
   if (typing.sequence === "open") {
-    if (/[@-~]/u.test(character)) typing.sequence = "none";
+    if (/[@-Z\\-~]/u.test(character)) typing.sequence = "none";
     return "more";
   }
   if (isBreak(character)) return "line";
@@ -94,9 +98,9 @@ export const typedValues = (fields: ReadonlyArray<AskedField>): Effect.Effect<Va
       };
       const lineOf = (typing: Typing, secret: boolean): Effect.Effect<string | undefined> =>
         Effect.suspend(() => {
-          const before = [...typing.text];
+          const before = lettersOf(typing.text);
           const now = typedAhead(typing);
-          if (!secret) say(redrawn(before, typing.text));
+          if (!secret) say(redrawn(before, lettersOf(typing.text)));
           if (now === "line") return Effect.succeed(typing.text.join(""));
           if (now === "interrupted") return Effect.interrupt;
           if (now === "ended") return Effect.undefined;
