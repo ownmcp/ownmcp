@@ -141,6 +141,16 @@ describe("an assistant whose call finds the account signed out", () => {
     expect({ first, marked, end: await ends(attempt), next: await outcome("whoami", { account }) }).toEqual({ first: "SignedOut", marked: "active", end: { state: "connected", attempt, account }, next: ann });
   });
 
+  test("and repeats its start with the attempt that it chose gets the same sign-in, and no second window", async () => {
+    const { account, asks, during, opens } = await signedOutAnn("own-attempt");
+    const attempt = Bun.randomUUIDv7("hex", start);
+    const first = await asks({ account, attempt });
+    await opens(attempt);
+    const again = await during(() => asks({ account, attempt }));
+    const other = await during(() => asks({ account, attempt: Bun.randomUUIDv7("hex", start) }));
+    expect({ first, again, other }).toMatchObject({ first: { state: "opening", attempt }, again: { value: { state: "waiting", attempt }, windows: 0 }, other: { value: "AttemptActive", windows: 0 } });
+  });
+
   test("and answers again without a sign-in in between gets no new sign-in", async () => {
     const { account, first, outcome, asks, during, browser } = await signedOutAnn("good-again");
     browser.script.probe = Effect.succeed({ status: 200, body: JSON.stringify({ account: { id: "ann" } }) });

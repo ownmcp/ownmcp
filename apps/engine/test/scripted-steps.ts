@@ -131,10 +131,11 @@ export const until = (holds: Effect.Effect<boolean>) =>
 
 export const settled = Effect.promise(() => Bun.sleep(30));
 
-const worldIn = (label: string, bridges: Readonly<Record<string, ScriptedBridge>>, logs: ReadonlyArray<string>) =>
+export type WorldPlace = { readonly root?: string; readonly at?: number };
+
+const worldIn = (label: string, bridges: Readonly<Record<string, ScriptedBridge>>, logs: ReadonlyArray<string>, { root = scratch(label), at = began }: WorldPlace) =>
   Effect.gen(function* () {
-    yield* TestClock.setTime(began);
-    const root = scratch(label);
+    yield* TestClock.setTime(at);
     const scope = yield* Scope.make();
     const sources = Layer.succeed(SignInSources)({ of: (integration) => Option.map(Option.fromNullishOr(bridges[integration]), ({ source }) => source) });
     const context = yield* Scope.provide(Layer.build(platformOf(platformAt(root).place, installationIn(root), enrolmentWith(scriptedBrowser(root), [])).pipe(Layer.provide(sources))), scope);
@@ -179,8 +180,12 @@ const worldIn = (label: string, bridges: Readonly<Record<string, ScriptedBridge>
       registry,
       follow,
       start,
-      begins: (bridge: ScriptedBridge, target: ConnectTarget) => begins(bridge, connects.start(target)),
-      beginsFor: (bridge: ScriptedBridge, guest: Guest, target: ConnectTarget) => begins(bridge, connects.startFor(guest, target)),
+      asks: (target: ConnectTarget, attempt?: string) => seenOf(connects.start(target, attempt)),
+      asksFor: (guest: Guest, target: ConnectTarget, attempt?: string) => seenOf(connects.startFor(guest, target, attempt)),
+      followsFor: (guest: Guest, attempt: string) => seenOf(connects.followFor(guest, attempt)),
+      cancels: (attempt: string) => seenOf(connects.cancel(attempt)),
+      begins: (bridge: ScriptedBridge, target: ConnectTarget, attempt?: string) => begins(bridge, connects.start(target, attempt)),
+      beginsFor: (bridge: ScriptedBridge, guest: Guest, target: ConnectTarget, attempt?: string) => begins(bridge, connects.startFor(guest, target, attempt)),
       reaches,
       word: (attempt: string, word: string) => reaches(attempt, (seen) => wordOf(seen) === word),
       step: (attempt: string, known?: string) =>
@@ -193,17 +198,18 @@ const worldIn = (label: string, bridges: Readonly<Record<string, ScriptedBridge>
       accounts: Effect.map(Effect.orDie(registry.known), (rows) => rows.map(({ account }) => account)),
       connected,
       disconnect: (account: string) => Effect.asVoid(registry.apply(account, { _tag: "Disconnect" })),
+      signsOut: (account: string) => Effect.flatMap(registry.known, (rows) => Effect.asVoid(registry.apply(account, { _tag: "SignedOutSeen", connection: rows.find((row) => row.account === account)?.held?.connection ?? 0 }))),
       close: Scope.close(scope, Exit.void),
     };
   });
 
 export type StepsWorld = Effect.Success<ReturnType<typeof worldIn>>;
 
-export const withBridges = <A>(label: string, bridges: Readonly<Record<string, ScriptedBridge>>, body: (world: StepsWorld) => Effect.Effect<A, Seen, Scope.Scope>) =>
+export const withBridges = <A>(label: string, bridges: Readonly<Record<string, ScriptedBridge>>, body: (world: StepsWorld) => Effect.Effect<A, Seen, Scope.Scope>, place: WorldPlace = {}) =>
   Effect.suspend(() => {
     const logs: Array<string> = [];
     const logger = Logger.layer([Logger.make(({ message, cause }) => void logs.push(`${Bun.inspect(message)} ${Cause.pretty(cause)}`))]);
-    return Effect.scoped(Effect.flatMap(worldIn(label, bridges, logs), body)).pipe(Effect.provide(Layer.merge(TestClock.layer(), logger)));
+    return Effect.scoped(Effect.flatMap(worldIn(label, bridges, logs, place), body)).pipe(Effect.provide(Layer.merge(TestClock.layer(), logger)));
   }).pipe(Effect.runPromise);
 
 export const guestWith = (profile: string, manages: ReadonlyArray<string>, sees: ReadonlyArray<string> = manages): Guest => {

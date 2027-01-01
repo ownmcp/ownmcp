@@ -46,6 +46,8 @@ A script can read the state from the exit code of ownmcp account connect:
 - 6: a person has to finish the sign-in in the Chrome window
 - 7: OwnMCP is still working, so follow the attempt again
 
+A script can also choose the id of the sign-in itself, with --attempt and a new UUID of version 7. If it loses the answer, it runs the same command again. OwnMCP then returns the same sign-in, also after a restart, and opens no second one. The first start has to come within 10 minutes after the id was made.
+
 The code names the state of the sign-in. So --form cancel ends with 5 when it worked, and --form present with 6.
 
 Some sites ask for a password or a PIN in a step of the sign-in. A script can take that secret from a password manager and hand it over with --secret-stdin. Put the ids of the attempt and of the step from the last answer in place of ATTEMPT and STEP:

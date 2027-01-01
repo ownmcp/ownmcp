@@ -70,7 +70,7 @@ export const ConnectPhase = Schema.Literals(["opening", "waiting", "step", "chec
 
 export type ConnectPhase = typeof ConnectPhase.Type;
 
-const start = { form: Schema.optionalKey(Schema.Literal("start")), attempt: absent, state: absent, step: absent };
+const start = { form: Schema.optionalKey(Schema.Literal("start")), attempt: Schema.optionalKey(ConnectAttemptId), state: absent, step: absent };
 
 const running = { attempt: ConnectAttemptId, integration: absent, account: absent, label: absent };
 
