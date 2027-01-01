@@ -339,12 +339,12 @@ Var SetupLock
   ${EndIf}
 !macroend
 
-!macro END_PROGRAMS programs
+!macro END_PROGRAMS
   InitPluginsDir
   FileOpen $R9 "$PLUGINSDIR\end-programs.ps1" w
-  FileWrite $R9 `param($$folder, $$programs)$\r$\n`
+  FileWrite $R9 `param($$folder)$\r$\n`
   FileWrite $R9 `$$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value$\r$\n`
-  FileWrite $R9 `$$ours = '^' + [regex]::Escape($$folder + '\') + '(' + $$programs + ')\.exe(\.\d+\.old)?$$'$\r$\n`
+  FileWrite $R9 `$$ours = '^' + [regex]::Escape($$folder + '\') + 'ownmcp(-\w+)?\.exe(\.\d+\.old)?$$'$\r$\n`
   FileWrite $R9 `$$installed = Get-CimInstance Win32_Process -Filter "Name LIKE 'ownmcp%'" | Where-Object { $$_.ExecutablePath -match $$ours -and (Invoke-CimMethod -InputObject $$_ -MethodName GetOwnerSid).Sid -eq $$user }$\r$\n`
   FileWrite $R9 `foreach ($$found in @($$installed)) {$\r$\n`
   FileWrite $R9 `  try {$\r$\n`
@@ -361,7 +361,7 @@ Var SetupLock
   ${If} ${RunningX64}
     StrCpy $R8 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
   ${EndIf}
-  nsExec::Exec `"$R8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\end-programs.ps1" "$INSTDIR" "${programs}"`
+  nsExec::Exec `"$R8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\end-programs.ps1" "$INSTDIR"`
   Pop $R9
 !macroend
 
@@ -437,7 +437,7 @@ FunctionEnd
   !insertmacro REMOVE_PUT_BACKS
   StrCpy $AsideNumber ""
   RMDir /r "$INSTDIR\ownmcp-new"
-  !insertmacro END_PROGRAMS "ownmcp-desktop|ownmcp-engine"
+  !insertmacro END_PROGRAMS
   StrCpy $R7 0
   ${Do}
     !insertmacro REMOVE_OLD_FILES
@@ -454,7 +454,7 @@ FunctionEnd
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
-    !insertmacro END_PROGRAMS "ownmcp-desktop|ownmcp-engine|ownmcp-stdio|ownmcp"
+    !insertmacro END_PROGRAMS
     !insertmacro REMOVE_OLD_FILES
     RMDir /r "$INSTDIR\ownmcp-new"
     !insertmacro REMOVE_PUT_BACKS
