@@ -6,7 +6,7 @@ import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Context, Duration, Effect, Option, Result, Schema } from "effect";
 import { bundledIn, bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
 import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
-import { asideOf, type Contents, generationAt, identityOf, inodeOf, isRefusal, isSameFile, mayWrite, moveAside, type Observed, observe, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
+import { asideOf, type Contents, generationAt, identityOf, inodeOf, isLinked, isRefusal, isSameFile, mayWrite, moveAside, observe, type Observed, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
 import type { Finish, Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, resolve, type Surroundings } from "./places.ts";
 import type { Write } from "./programs.ts";
@@ -153,7 +153,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const lookOrForeign = (client: LocalClient, file: string, fingerprint: string) =>
     Effect.map(Effect.exit(look(client, file)), (seen) => (seen._tag === "Success" ? { seen: seen.value, kind: kindOf(seen.value, fingerprint) } : { seen: undefined, kind: "foreign_entry" as const }));
 
-  const commandsFor = (client: LocalClient, seen: Seen | undefined) => (formIn(seen) === "inline" ? (writerOf(system, client) ?? client).commands : client.writer === "appServer" ? undefined : client.commands);
+  const commandsFor = (client: LocalClient, seen: Seen | undefined) => (formIn(seen) === "inline" ? (writerOf(system, client) ?? client).commands : client.commands?.overwrites ? undefined : client.commands);
 
   const addStep = (client: LocalClient, { launch, entry }: Intended, seen?: Seen): Step => {
     const commands = commandsFor(client, seen);
@@ -164,8 +164,11 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const isWhole = (client: LocalClient, { registered }: Intended, { entry, fingerprint, form }: Present) => form === "plain" && isBare(client, entry) && (fingerprint === registered || (client.writer === "commands" && isWritten(client, entry)));
 
-  const replaceStep = (client: LocalClient, wanted: Intended, seen: Present): Step =>
-    isWhole(client, wanted, seen) ? { ...addStep(client, wanted), ...(client.writer !== "commands" || client.commands === undefined ? {} : { commandBefore: client.commands.remove }) } : argumentsStep(client, wanted);
+  const replaceStep = (client: LocalClient, wanted: Intended, seen: Present): Step => {
+    if (!isWhole(client, wanted, seen)) return argumentsStep(client, wanted);
+    const commands = client.writer === "commands" ? commandsFor(client, seen) : undefined;
+    return { ...addStep(client, wanted), ...(commands === undefined ? {} : { commandBefore: commands.remove }) };
+  };
 
   const removeStep = (client: LocalClient, seen?: Seen): Step => {
     const commands = commandsFor(client, seen);
@@ -224,6 +227,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     Effect.gen(function* () {
       const writer = writerOf(system, client);
       if (writer === undefined || !(yield* mayWrite(destination)) || destination !== destinationOf(client, system, settings.surroundings)) return undefined;
+      if (writer.commands?.replacesLink && (yield* isLinked(destination))) return undefined;
       return (yield* settings.qualifies(writer, "vendorWrite", destination)) ? writer : undefined;
     });
 

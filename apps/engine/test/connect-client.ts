@@ -58,7 +58,7 @@ const expectedEntry = (where: Root, client: LocalClient) => {
   return client.id === "claude-code" ? { type: "stdio", command: where.command, args } : { command: where.command, args };
 };
 
-const decoded = (client: LocalClient, text: string): unknown => (client.format.format === "json" ? JSON.parse(text) : Bun.TOML.parse(text));
+const decoded = (client: LocalClient, text: string): unknown => (client.format.format === "toml" ? Bun.TOML.parse(text) : JSON.parse(text));
 
 const stateOf = (outcome: Outcome) => ("ok" in outcome && typeof outcome.ok === "object" && outcome.ok !== null && "state" in outcome.ok ? outcome.ok.state : "error" in outcome ? outcome.error._tag : "unknown");
 
@@ -119,7 +119,7 @@ describe("the personal formats in two fixture roots", () => {
       }),
     );
 
-  const connected = { "claude-desktop": "applied", "claude-code": "applied", "grok-build": "applied", "codex-cli": "applied", "codex-desktop": "already_registered", "grok-terminal": "applied" };
+  const connected = { "claude-desktop": "applied", "claude-code": "applied", "grok-build": "applied", "codex-cli": "applied", "codex-desktop": "already_registered", "antigravity-cli": "applied", "antigravity-desktop": "already_registered", "grok-terminal": "applied" };
 
   test("with CODEX_HOME and GROK_HOME unset, each program gets its complete private entry at the vendor default, and both Codex readers share one registration in one config.toml", async () => {
     const where = rootIn("formats-unset");
@@ -161,7 +161,7 @@ describe("the personal formats in two fixture roots", () => {
 
 describe("the outcomes of a connect", () => {
   const foreign = (where: Root, client: LocalClient, entry: { readonly [name: string]: unknown }) =>
-    client.format.format === "json" ? JSON.stringify({ mcpServers: { ownmcp: entry }, other: 1 }, null, 4) : `# kept\n[mcp_servers.ownmcp]\ncommand = ${JSON.stringify(entry["command"])}\nargs = ${JSON.stringify(entry["args"])}\n\n[other]\nx = 1\n`;
+    client.format.format !== "toml" ? JSON.stringify({ mcpServers: { ownmcp: entry }, other: 1 }, null, 4) : `# kept\n[mcp_servers.ownmcp]\ncommand = ${JSON.stringify(entry["command"])}\nargs = ${JSON.stringify(entry["args"])}\n\n[other]\nx = 1\n`;
 
   type Case = { readonly name: string; readonly client: LocalClient["id"]; readonly before: (where: Root, client: LocalClient) => string | undefined; readonly expected: unknown; readonly qualified?: boolean; readonly only?: boolean };
 
@@ -170,6 +170,11 @@ describe("the outcomes of a connect", () => {
     { name: "an equal entry with the empty env that Claude Code 2.1.333 adds yields already_configured", client: "claude-code", before: (where, client) => foreign(where, client, { ...expectedEntry(where, client), env: {} }), expected: "already_configured" },
     { name: "an equal entry with the enabled = true that Grok Build 1.0.116 adds yields already_configured", client: "grok-terminal", before: (where, client) => foreign(where, client, expectedEntry(where, client)).replace("\n\n[other]", "\nenabled = true\n\n[other]"), expected: "already_configured" },
     { name: "an equal entry that is switched off yields NameInUse", client: "grok-terminal", before: (where, client) => foreign(where, client, expectedEntry(where, client)).replace("\n\n[other]", "\nenabled = false\n\n[other]"), expected: "NameInUse" },
+    { name: "an equal entry with the disabled = false that Antigravity 1.6.7 adds yields already_configured", client: "antigravity-cli", before: (where, client) => foreign(where, client, { ...expectedEntry(where, client), disabled: false }), expected: "already_configured" },
+    { name: "an equal entry that Antigravity has disabled yields NameInUse", client: "antigravity-cli", before: (where, client) => foreign(where, client, { ...expectedEntry(where, client), disabled: true }), expected: "NameInUse" },
+    { name: "the empty file that Antigravity creates yields the documented step", client: "antigravity-desktop", before: () => "", expected: "client_managed existing_file" },
+    { name: "an Antigravity file with a comment that breaks off yields InvalidConfig", client: "antigravity-desktop", before: () => '{\n  // mine\n  "mcpServers": ', expected: "InvalidConfig malformed" },
+    { name: "an Antigravity file with a comment and a key that decodes twice yields InvalidConfig", client: "antigravity-desktop", before: () => '{\n  // mine\n  "mcpServers": {}, "mcpServers": {},\n}\n', expected: "InvalidConfig duplicate_key" },
     { name: "an equal entry with a variable in its env yields already_configured", client: "claude-code", before: (where, client) => foreign(where, client, { ...expectedEntry(where, client), env: { DEBUG: "1" } }), expected: "already_configured" },
     { name: "an equal entry with a limit on its tools yields already_configured", client: "codex-cli", before: (where, client) => foreign(where, client, expectedEntry(where, client)).replace("\n\n[other]", '\nenabled_tools = ["ownmcp_status_show"]\n\n[other]'), expected: "already_configured" },
     { name: "an equal entry of another command with a variable in its env yields NameInUse", client: "claude-code", before: (where, client) => foreign(where, client, { ...expectedEntry(where, client), command: "/usr/bin/other", env: { DEBUG: "1" } }), expected: "NameInUse" },
@@ -1191,7 +1196,9 @@ describe("a file that OwnMCP created and that this user may not write any more",
 });
 
 describe.skipIf(!posix)("the program of the vendor changes its own settings", () => {
-  const both = ["claude-code", "codex-cli"] as const;
+  const vendors = ["claude-code", "codex-cli", "antigravity-cli"] as const;
+
+  const added = { "claude-code": { env: {} }, "codex-cli": {}, "antigravity-cli": { disabled: false } };
 
   const token = "TOKEN-VALUE-5d1e";
 
@@ -1199,7 +1206,9 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
 
   const codexBefore = `model = "m"\nsince = 2026-01-01T00:00:00Z\n\n# about other\n[mcp_servers.other]\ncommand = "x"\n\n[mcp_servers.other.env]\nKEY = "${token}"\n\n[tools]\nweb = true\n`;
 
-  const beforeOf = { "claude-code": claudeBefore, "codex-cli": codexBefore };
+  const antigravityBefore = JSON.stringify({ more: true, mcpServers: { other: { command: "x", env: { KEY: token } }, third: { serverUrl: "https://example.com" } } }, null, 2);
+
+  const beforeOf = { "claude-code": claudeBefore, "codex-cli": codexBefore, "antigravity-cli": antigravityBefore };
 
   type Setup = { readonly fault?: string; readonly build?: string; readonly text?: (where: Root) => string | undefined };
 
@@ -1232,34 +1241,36 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
   const described = (outcome: Outcome) => [stateOf(outcome), field(outcome, "reason"), field(outcome, "changed")];
 
   const entryText = (id: VendorClient, command: string, args: ReadonlyArray<string>, extra = "") =>
-    id === "claude-code"
-      ? JSON.stringify({ mcpServers: { other: { command: "x" }, ownmcp: { type: "stdio", command, args, env: {} } } })
+    id !== "codex-cli"
+      ? JSON.stringify({ mcpServers: { other: { command: "x" }, ownmcp: { ...(id === "claude-code" ? { type: "stdio" } : {}), command, args, ...added[id] } } })
       : `[mcp_servers.other]\ncommand = "x"\n\n[mcp_servers.ownmcp]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(args)}\n${extra}\n[tools]\nweb = true\n`;
+
+  const commandIn = (outcome: Outcome) => Reflect.get(Object(field(outcome, "step")), "command");
 
   const profiled = (profile: string, installation: string) => ["--client-profile", profile, "--installation", installation];
 
-  test.each(both)("%s: connect, connect again, undo and undo again leave every other entry and setting as it was", async (id) => {
+  test.each(vendors)("%s: connect, connect again, undo and undo again leave every other entry and setting as it was", async (id) => {
     const { where, file } = placed("vendor-round", id);
     const { [tableOf(id)]: _, ...rest } = settingsIn(id, file) ?? {};
     const entries = entriesIn(id, file);
     const first = await connectIn(where, id);
-    const added = settingsIn(id, file);
+    const connected = settingsIn(id, file);
     const outcomes = [first, await connectIn(where, id), await undoIn(where, id), await undoIn(where, id)];
     const numbered = id === "claude-code" ? { numStartups: 1 } : {};
-    expect({ outcomes: outcomes.map(described), receipts: new Set(outcomes.map((outcome) => field(outcome, "receipt"))).size, added, after: settingsIn(id, file) }).toEqual({
+    expect({ outcomes: outcomes.map(described), receipts: new Set(outcomes.map((outcome) => field(outcome, "receipt"))).size, connected, after: settingsIn(id, file) }).toEqual({
       outcomes: [["applied"], ["already_registered"], ["removed"], ["removed"]].map(([state]) => [state, undefined, undefined]),
       receipts: 1,
-      added: { ...rest, ...numbered, [tableOf(id)]: { ...entries, ownmcp: { ...expectedEntry(where, definition(id)), ...(id === "claude-code" ? { env: {} } : {}) } } },
+      connected: { ...rest, ...numbered, [tableOf(id)]: { ...entries, ownmcp: { ...expectedEntry(where, definition(id)), ...added[id] } } },
       after: { ...rest, ...numbered, [tableOf(id)]: entries },
     });
   });
 
-  test.each(both)("%s: a connect creates the missing settings, and its undo keeps the entries that came later", async (id) => {
+  test.each(vendors)("%s: a connect creates the missing settings, and its undo keeps the entries that came later", async (id) => {
     const { where, file } = placed("vendor-missing", id, { text: () => undefined });
     const onlyVendor = { qualifies: (_: LocalClient, operation: string) => Effect.succeed(operation === "vendorWrite") };
     const applied = await connectIn(where, id, onlyVendor);
     const text = bytesOf(file) ?? "";
-    fs.writeFileSync(file, id === "claude-code" ? text.replace('"mcpServers":{', '"mcpServers":{"later":{"command":"y"},') : `${text}\n[mcp_servers.later]\ncommand = "y"\n`);
+    fs.writeFileSync(file, id !== "codex-cli" ? text.replace('"mcpServers":{', '"mcpServers":{"later":{"command":"y"},') : `${text}\n[mcp_servers.later]\ncommand = "y"\n`);
     expect({ applied: described(applied), undone: described(await undoIn(where, id)), entries: entriesIn(id, file) }).toEqual({ applied: ["applied", undefined, undefined], undone: ["removed", undefined, undefined], entries: { later: { command: "y" } } });
   });
 
@@ -1282,8 +1293,91 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
     });
   });
 
+  test("the Antigravity desktop app gets and loses its entry through the terminal program that reads the same file", async () => {
+    const { where, file } = placed("vendor-antigravity-desktop", "antigravity-cli");
+    const applied = await connectIn(where, "antigravity-desktop");
+    const written = ownIn("antigravity-cli", file);
+    expect({ applied: described(applied), written, undone: described(await undoIn(where, "antigravity-desktop")), left: ownIn("antigravity-cli", file) }).toEqual({
+      applied: ["applied", undefined, undefined],
+      written: { ...expectedEntry(where, definition("antigravity-cli")), disabled: false },
+      undone: ["removed", undefined, undefined],
+      left: undefined,
+    });
+  });
+
+  describe("the settings file of Antigravity", () => {
+    const own = (where: Root, profile = "default") => JSON.stringify(expectedEntry(where, definition("antigravity-cli"))).replace('"default"', JSON.stringify(profile));
+
+    test("that is empty is written, and the undo takes the entry out again", async () => {
+      const { where, file } = placed("vendor-empty", "antigravity-cli", { text: () => "" });
+      const applied = await connectIn(where, "antigravity-cli");
+      const written = ownIn("antigravity-cli", file);
+      expect({ applied: described(applied), written, undone: described(await undoIn(where, "antigravity-cli")), entries: entriesIn("antigravity-cli", file) }).toEqual({
+        applied: ["applied", undefined, undefined],
+        written: { ...expectedEntry(where, definition("antigravity-cli")), disabled: false },
+        undone: ["removed", undefined, undefined],
+        entries: {},
+      });
+    });
+
+    const noted: ReadonlyArray<readonly [string, (entries: string) => string]> = [
+      ["a comment above a server", (entries) => `{\n  "mcpServers": {\n    // work\n    "other": { "command": "x" }${entries}\n  }\n}\n`],
+      ["a comment in a block", (entries) => `/* mine */\n{ "mcpServers": { "other": { "command": "x" }${entries} } }\n`],
+      ["a comma at the end", (entries) => `{\n  "mcpServers": {\n    "other": { "command": "x" }${entries},\n  },\n}\n`],
+    ];
+
+    test.each(noted)("with %s keeps every byte, and the steps of connect, of another profile and of undo have no command, because the command of Antigravity would drop it and would replace an entry of the same name", async (_, text) => {
+      const cases = [
+        { text: () => text(""), change: (where: Root) => connectIn(where, "antigravity-cli") },
+        { text: (where: Root) => text(`, "ownmcp": ${own(where, "work")}`), change: (where: Root) => connectIn(where, "antigravity-cli") },
+        { text: (where: Root) => text(`, "ownmcp": ${own(where)}`), change: (where: Root) => undoIn(where, "antigravity-cli") },
+      ];
+      const seen: Array<unknown> = [];
+      for (const { text: before, change } of cases) {
+        const { where, file, before: written } = placed("vendor-noted", "antigravity-cli", { text: before });
+        const outcome = await change(where);
+        seen.push([...described(outcome), Reflect.get(Object(field(outcome, "step")), "key"), commandIn(outcome), bytesOf(file) === written, callsOf(where)]);
+      }
+      expect(seen).toEqual([
+        ["client_managed", "existing_file", undefined, "mcpServers.ownmcp", undefined, true, []],
+        ["client_managed", "replacement", undefined, "mcpServers.ownmcp.args", undefined, true, []],
+        ["client_managed", "shared_file", undefined, "mcpServers.ownmcp", undefined, true, []],
+      ]);
+    });
+
+    test.skipIf(!posix)("that is a link stays one, and the steps of connect and undo are for the file, because the command of Antigravity would replace the link with a file", async () => {
+      const cases = [
+        { text: () => '{ "mcpServers": {} }', change: (where: Root) => connectIn(where, "antigravity-cli") },
+        { text: (where: Root) => `{ "mcpServers": { "ownmcp": ${own(where)} } }`, change: (where: Root) => undoIn(where, "antigravity-cli") },
+      ];
+      const seen: Array<unknown> = [];
+      for (const { text, change } of cases) {
+        const { where, file, before } = placed("vendor-linked", "antigravity-cli", { text });
+        linkedAway(file);
+        const outcome = await change(where);
+        seen.push([...described(outcome), commandIn(outcome), fs.lstatSync(file).isSymbolicLink(), bytesOf(file) === before, callsOf(where)]);
+      }
+      expect(seen).toEqual([
+        ["client_managed", "existing_file", undefined, undefined, true, true, []],
+        ["client_managed", "shared_file", undefined, undefined, true, true, []],
+      ]);
+    });
+
+    test("with a comment and a foreign entry yields NameInUse and keeps every byte", async () => {
+      const text = '{\n  // mine\n  "mcpServers": { "ownmcp": { "command": "/usr/bin/other" } }\n}\n';
+      const { where, file } = placed("vendor-noted-foreign", "antigravity-cli", { text: () => text });
+      expect({ outcome: described(await connectIn(where, "antigravity-cli"))[0], bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: "NameInUse", bytes: text, calls: [] });
+    });
+
+    test("that is ordinary and gets no write has a step without a command, because the command of Antigravity would replace an entry that takes the name", async () => {
+      const { where, file, before } = placed("vendor-unqualified", "antigravity-cli");
+      const outcome = await connectIn(where, "antigravity-cli", { qualifies: () => Effect.succeed(false) });
+      expect({ outcome: described(outcome), command: commandIn(outcome), bytes: bytesOf(file) }).toEqual({ outcome: ["client_managed", "existing_file", undefined], command: undefined, bytes: before });
+    });
+  });
+
   describe("the test of the own side", () => {
-    test.each(both)("%s: a silent ownmcp-stdio yields InstalledCommandFailed, starts no program of the vendor and leaves the file", async (id) => {
+    test.each(vendors)("%s: a silent ownmcp-stdio yields InstalledCommandFailed, starts no program of the vendor and leaves the file", async (id) => {
       const { where, file, before } = placed("vendor-own-side", id);
       const outcome = await connectIn(where, id, { answers: () => Effect.succeed(false) });
       expect({ outcome, bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: { error: { _tag: "InstalledCommandFailed" } }, bytes: before, calls: [] });
@@ -1313,7 +1407,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
   });
 
   describe("a name that is taken", () => {
-    test.each(both)("%s: a foreign entry yields NameInUse, and no program of the vendor writes", async (id) => {
+    test.each(vendors)("%s: a foreign entry yields NameInUse, and no program of the vendor writes", async (id) => {
       const { where, file, before } = placed("vendor-foreign", id, { text: () => entryText(id, "/usr/bin/other", ["serve"]) });
       expect({ outcome: described(await connectIn(where, id))[0], bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: "NameInUse", bytes: before, calls: [] });
     });
@@ -1327,19 +1421,26 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       expect({ outcome: described(await connectIn(where, id))[0], entry: ownIn(id, file) }).toEqual({ outcome: "NameInUse", entry: { command: "/usr/bin/theirs" } });
     });
 
+    test.each(vendors)("%s: an entry that takes the name while OwnMCP tests itself stays and yields NameInUse, and no program of the vendor writes", async (id) => {
+      const { where, file } = placed("vendor-taken-early", id);
+      const theirs = entryText(id, "/usr/bin/theirs", []);
+      const outcome = await connectIn(where, id, { answers: () => Effect.sync(() => (fs.writeFileSync(file, theirs), true)) });
+      expect({ outcome: described(outcome)[0], bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: "NameInUse", bytes: theirs, calls: [] });
+    });
+
     const older: ReadonlyArray<readonly [string, (where: Root) => ReadonlyArray<string>]> = [
       ["another installation", () => profiled("default", otherId)],
       ["another profile", (where) => profiled("work", installationOf(where))],
     ];
 
-    test.each(both.flatMap((id) => older.map(([name, args]) => [id, name, args] as const)))("%s: the own entry of %s is replaced, and the others stay", async (id, _, args) => {
+    test.each(vendors.flatMap((id) => older.map(([name, args]) => [id, name, args] as const)))("%s: the own entry of %s is replaced, and the others stay", async (id, _, args) => {
       const { where, file } = placed("vendor-outdated", id, { text: (root) => entryText(id, root.command, args(root)) });
       const outcome = await connectIn(where, id);
       expect({ outcome: described(outcome), own: ownIn(id, file), other: entriesIn(id, file)["other"], writes: callsOf(where).length }).toEqual({
         outcome: ["applied", undefined, undefined],
-        own: { ...expectedEntry(where, definition(id)), ...(id === "claude-code" ? { env: {} } : {}) },
+        own: { ...expectedEntry(where, definition(id)), ...added[id] },
         other: { command: "x" },
-        writes: id === "claude-code" ? 2 : 1,
+        writes: id === "codex-cli" ? 1 : 2,
       });
     });
 
@@ -1364,8 +1465,6 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
   type Written = (own: { readonly command: string; readonly args: string }) => string;
 
   const others = '[mcp_servers.other]\ncommand = "x"\n';
-
-  const commandIn = (outcome: Outcome) => Reflect.get(Object(field(outcome, "step")), "command");
 
   const table: Written = ({ command, args }) => `[mcp_servers.ownmcp]\n${command}\n${args}\n`;
 
@@ -1478,7 +1577,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       ],
     ];
 
-    test.each(both.flatMap((id) => closing.map(([name, close]) => [id, name, close] as const)))("%s: a file %s keeps every byte, and connect and undo answer with the step by hand", async (id, _, close) => {
+    test.each(vendors.flatMap((id) => closing.map(([name, close]) => [id, name, close] as const)))("%s: a file %s keeps every byte, and connect and undo answer with the step by hand", async (id, _, close) => {
       const { where, file, before } = placed("vendor-closed", id);
       const connecting = close(file);
       const connected = described(await connectIn(where, id));
@@ -1500,6 +1599,8 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
     const damages: ReadonlyArray<readonly [VendorClient, string, string]> = [
       ["claude-code", "loses", "mcpServers.other"],
       ["claude-code", "changes", "mcpServers.other"],
+      ["antigravity-cli", "loses", "mcpServers.other"],
+      ["antigravity-cli", "changes", "mcpServers.other"],
       ["codex-cli", "loses", "mcp_servers.other"],
       ["codex-cli", "changes", "model"],
     ];
@@ -1520,14 +1621,14 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       expect({ outcome: described(outcome), entries: entriesIn("claude-code", file), calls: callsOf(where).length }).toEqual({ outcome: ["client_managed", "existing_file", ["mcpServers.other"]], entries: {}, calls: 1 });
     });
 
-    test.each(both)("%s: a program that breaks the file yields an unresolved answer that names every other entry", async (id) => {
+    test.each(vendors)("%s: a program that breaks the file yields an unresolved answer that names every other entry", async (id) => {
       const { where } = placed("vendor-breaks", id, { fault: "breaks" });
       const outcome = await connectIn(where, id);
-      const changed = id === "claude-code" ? ["mcpServers.other", "mcpServers.third"] : ["mcp_servers.other", "model", "since", "tools"];
+      const changed = { "claude-code": ["mcpServers.other", "mcpServers.third"], "codex-cli": ["mcp_servers.other", "model", "since", "tools"], "antigravity-cli": ["mcpServers.other", "mcpServers.third", "more"] }[id];
       expect([stateOf(outcome), field(outcome, "observed"), field(outcome, "changed")]).toEqual(["unresolved", "unreadable", changed]);
     });
 
-    test.each(both)("%s: a program that reports success and writes nothing leaves the step by hand, for the connect and the undo", async (id) => {
+    test.each(vendors)("%s: a program that reports success and writes nothing leaves the step by hand, for the connect and the undo", async (id) => {
       const { where, file, before } = placed("vendor-lies", id, { fault: "lies" });
       const connected = await connectIn(where, id);
       const kept = bytesOf(file) === before;
@@ -1538,7 +1639,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       expect({ connected: described(connected), kept, undone: described(undone), present: ownIn(id, file) !== undefined }).toEqual({ connected: ["client_managed", "existing_file", undefined], kept: true, undone: ["client_managed", "shared_file", undefined], present: true });
     });
 
-    test.each(both)("%s: a program that fails after its write counts by the file", async (id) => {
+    test.each(vendors)("%s: a program that fails after its write counts by the file", async (id) => {
       const { where, file } = placed("vendor-late-failure", id, { fault: "fails after its write" });
       const connected = stateOf(await connectIn(where, id));
       const written = ownIn(id, file) !== undefined;
@@ -1546,7 +1647,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
     });
   });
 
-  test.each(both)("%s: no file of OwnMCP and no answer holds a value of the settings", async (id) => {
+  test.each(vendors)("%s: no file of OwnMCP and no answer holds a value of the settings", async (id) => {
     const { where } = placed("vendor-secret", id);
     const outcomes = [await connectIn(where, id), await undoIn(where, id)];
     const stored = fs.readdirSync(where.data).map((name) => fs.readFileSync(path.join(where.data, name)).toString("latin1"));
@@ -1583,7 +1684,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
     expect({ outcome: described(await connectIn(where, "codex-cli")), bytes: bytesOf(file) }).toEqual({ outcome: ["client_managed", "existing_file", undefined], bytes: before });
   });
 
-  test.each(both)("%s: a program that hangs ends with the program it started once its time is up, and the step by hand follows", async (id) => {
+  test.each(vendors)("%s: a program that hangs ends with the program it started once its time is up, and the step by hand follows", async (id) => {
     const { where, file, before } = placed("vendor-hangs", id, { fault: "hangs" });
     const began = performance.now();
     const outcome = await connectIn(where, id, { vendorWait: 1500 });
@@ -1596,7 +1697,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
   describe("an engine that stops", () => {
     const openClaims = (where: Root) => Effect.runPromise(Effect.scoped(Effect.flatMap(openJournal(journalIn(where.data), osUserOf(system)), (journal) => journal.open)));
 
-    test.each<readonly [VendorClient, Point, string]>(both.flatMap((id) => [[id, "connect:asked", "applied"], [id, "connect:changed", "already_registered"]] as const))("%s: a connect stopped after %s is settled at the next start by the file, and the next connect answers %s", async (id, point, next) => {
+    test.each<readonly [VendorClient, Point, string]>(vendors.flatMap((id) => [[id, "connect:asked", "applied"], [id, "connect:changed", "already_registered"]] as const))("%s: a connect stopped after %s is settled at the next start by the file, and the next connect answers %s", async (id, point, next) => {
       const { where, file } = placed("vendor-cut-connect", id);
       const { killed } = await cutAt(where, id, "connect", point);
       await reconcileIn(where);
@@ -1605,7 +1706,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       expect({ killed, claims, again, own: ownIn(id, file) !== undefined, undone: stateOf(await undoIn(where, id)) }).toEqual({ killed: true, claims: [], again: next, own: true, undone: "removed" });
     });
 
-    test.each<readonly [VendorClient, Point]>(both.flatMap((id) => [[id, "undo:asked"], [id, "undo:changed"]] as const))("%s: an undo stopped after %s is settled at the next start by the file, and the next undo answers removed", async (id, point) => {
+    test.each<readonly [VendorClient, Point]>(vendors.flatMap((id) => [[id, "undo:asked"], [id, "undo:changed"]] as const))("%s: an undo stopped after %s is settled at the next start by the file, and the next undo answers removed", async (id, point) => {
       const { where, file } = placed("vendor-cut-undo", id);
       await connectIn(where, id);
       const { killed } = await cutAt(where, id, "undo", point);
@@ -1622,7 +1723,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       const where = { ...base, surroundings: { ...base.surroundings, loginPath: [path.join(base.root, "other")] } };
       write(destinationIn(where, definition(id)), text === undefined ? beforeOf[id] : text(where));
       for (const [index, build] of builds.entries()) installVendor(where, id, { build, ...(index === 0 ? {} : { folder: path.join(base.root, "other") }) });
-      const passed: ReadonlyArray<QualifiedOperation> = [{ client: id, build: id === "claude-code" ? "2.1.358" : "0.180.0", system, route: "localStdio", scope: "personal", operation: "vendorWrite", date: "2026-12-24" }];
+      const passed: ReadonlyArray<QualifiedOperation> = [{ client: id, build: { "claude-code": "2.1.358", "codex-cli": "0.180.0", "antigravity-cli": "1.6.7" }[id], system, route: "localStdio", scope: "personal", operation: "vendorWrite", date: "2026-12-24" }];
       const outcome = await connectIn(where, id, { qualifies: qualifiedBy(passed, system, buildsOf(system, where.surroundings)) });
       return { where, outcome };
     };
@@ -1632,6 +1733,8 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       ["claude-code", ["2.2.0", "2.1.358"], "applied"],
       ["claude-code", ["2.1.357"], "client_managed"],
       ["claude-code", ["2.1.358", "2.1.9"], "client_managed"],
+      ["antigravity-cli", ["1.6.8"], "applied"],
+      ["antigravity-cli", ["1.6.6"], "client_managed"],
       ["codex-cli", ["0.181.0-alpha.2"], "applied"],
       ["codex-cli", ["0.180.0", "0.179.0"], "client_managed"],
     ])("%s with the copies %j is %s", async (id, builds, state) => {
@@ -1639,19 +1742,20 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       expect(stateOf(outcome)).toBe(state);
     });
 
-    test("the step for an older entry of Claude Code is two commands, and the one of Codex has none", async () => {
+    test("the step for an older entry of Claude Code is two commands, and the ones of Codex and Antigravity have none", async () => {
       const olderIn = (id: VendorClient) => (where: Root) => entryText(id, where.command, profiled("default", otherId));
-      const [claude, codex] = [await connectAt("claude-code", ["2.1.357"], olderIn("claude-code")), await connectAt("codex-cli", ["0.179.0"], olderIn("codex-cli"))];
+      const [claude, codex, antigravity] = [await connectAt("claude-code", ["2.1.357"], olderIn("claude-code")), await connectAt("codex-cli", ["0.179.0"], olderIn("codex-cli")), await connectAt("antigravity-cli", ["1.6.6"], olderIn("antigravity-cli"))];
       const step = (outcome: Outcome) => field(outcome, "step");
-      expect([step(claude.outcome), step(codex.outcome)]).toEqual([
+      expect([step(claude.outcome), step(codex.outcome), step(antigravity.outcome)]).toEqual([
         expect.objectContaining({ commandBefore: ["claude", "mcp", "remove", "ownmcp", "--scope", "user"], command: expect.arrayContaining(["add", claude.where.command, installationOf(claude.where)]) }),
         { kind: "add", key: "mcp_servers.ownmcp.args", entry: expect.stringContaining(installationOf(codex.where)), after: "Start a new Codex session." },
+        { kind: "add", key: "mcpServers.ownmcp", entry: expect.stringContaining(installationOf(antigravity.where)), after: definition("antigravity-cli").after },
       ]);
     });
   });
 
   describe("an undo", () => {
-    test.each(both)("%s: an entry that came back after the undo is removed again, and a foreign one stays", async (id) => {
+    test.each(vendors)("%s: an entry that came back after the undo is removed again, and a foreign one stays", async (id) => {
       const { where, file } = placed("vendor-undo-back", id);
       const applied = await connectIn(where, id);
       const connected = bytesOf(file) ?? "";
@@ -1665,7 +1769,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       expect({ again: stateOf(again), left, foreign, bytes: bytesOf(file) }).toEqual({ again: "removed", left: undefined, foreign: { error: { _tag: "ClientRegistrationChanged", receipt: String(field(applied, "receipt")) } }, bytes: theirs });
     });
 
-    test.each(both)("%s: without a receipt, an entry that OwnMCP wrote for an earlier installation is removed, and any other content stays", async (id) => {
+    test.each(vendors)("%s: without a receipt, an entry that OwnMCP wrote for an earlier installation is removed, and any other content stays", async (id) => {
       const earlier = placed("vendor-undo-earlier", id, { text: (root) => entryText(id, root.command, profiled("work", otherId)) });
       const removed = await undoIn(earlier.where, id);
       const edited = placed("vendor-undo-edited", id, { text: (root) => entryText(id, root.command, [...profiled("work", otherId), "--verbose"]) });
@@ -1678,12 +1782,12 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       });
     });
 
-    test.each(both)("%s: an entry of this installation with a value that a person added keeps every byte, and the answer has the step by hand", async (id) => {
+    test.each(vendors)("%s: an entry of this installation with a value that a person added keeps every byte, and the answer has the step by hand", async (id) => {
       const { where, file } = placed("vendor-undo-extended", id);
       const undone: Array<unknown> = [];
       const kept: Array<boolean> = [];
       for (const connected of [true, false]) {
-        const own = entryText(id, where.command, profiled("default", installationOf(where)), 'enabled_tools = ["ownmcp_status_show"]\n').replace('"env":{}', '"env":{"DEBUG":"1"}');
+        const own = entryText(id, where.command, profiled("default", installationOf(where)), 'enabled_tools = ["ownmcp_status_show"]\n').replace('"env":{}', '"env":{"DEBUG":"1"}').replace('"disabled":false', '"env":{"DEBUG":"1"}');
         write(file, own);
         if (connected) await connectIn(where, id);
         undone.push(described(await undoIn(where, id)));
@@ -1699,7 +1803,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       expect({ connected, undone: described(await undoIn(where, "codex-cli")), bytes: bytesOf(file) }).toEqual({ connected: "applied", undone: ["client_managed", "shared_file", undefined], bytes: written });
     });
 
-    test.each(both)("%s: an entry that OwnMCP registered from another folder is removed", async (id) => {
+    test.each(vendors)("%s: an entry that OwnMCP registered from another folder is removed", async (id) => {
       const { where, file } = placed("vendor-undo-moved", id);
       await connectIn({ ...where, command: path.join(where.root, "older", "ownmcp-stdio") }, id);
       expect({ undone: described(await undoIn(where, id)), left: ownIn(id, file) }).toEqual({ undone: ["removed", undefined, undefined], left: undefined });

@@ -8,7 +8,7 @@ export type Invalid = "malformed" | "duplicate_key" | "unsupported_syntax";
 
 export type Fingerprints = { readonly [name: string]: string };
 
-export type Form = "plain" | "inline" | "extended";
+export type Form = "plain" | "inline" | "extended" | "commented";
 
 export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form } | { readonly _tag: "Invalid"; readonly reason: Invalid };
 
@@ -116,6 +116,14 @@ const decodeJson = (text: string): { readonly _tag: "Value"; readonly value: unk
   return duplicateIn(text) ? { _tag: "Invalid", reason: "duplicate_key" } : { _tag: "Value", value: strict.value };
 };
 
+const decodeJsonc = (text: string): ReturnType<typeof decodeJson> => {
+  if (parsedJson(text).ok) return decodeJson(text);
+  const loose = relaxed(text);
+  return decodeJson(loose.trim() === "" ? "{}" : loose);
+};
+
+const decoders = { json: decodeJson, jsonc: decodeJsonc, toml: (text: string) => decodeToml(text) };
+
 const storable = (_: string, value: unknown) => (typeof value === "number" && !Number.isFinite(value) ? String(value) : value);
 
 const decodeToml = (text: string): { readonly _tag: "Value"; readonly value: unknown } | { readonly _tag: "Invalid"; readonly reason: Invalid } => {
@@ -126,7 +134,7 @@ const decodeToml = (text: string): { readonly _tag: "Value"; readonly value: unk
   }
 };
 
-const isDefault = (name: string, value: Json) => (name === "env" && isObject(value) && Object.keys(value).length === 0) || (name === "enabled" && value === true);
+const isDefault = (name: string, value: Json) => (name === "env" && isObject(value) && Object.keys(value).length === 0) || (name === "enabled" && value === true) || (name === "disabled" && value === false);
 
 const withoutDefaults = (entry: Json | undefined) => (isObject(entry) ? Object.fromEntries(Object.entries(entry).filter(([name, value]) => !isDefault(name, value))) : entry);
 
@@ -159,7 +167,7 @@ export const entryIn = ({ key: [table] }: Format, settings: Json): Json | undefi
 };
 
 export const decodeDocument = (format: Format, text: string): Decoded => {
-  const decoded = format.format === "json" ? decodeJson(text) : decodeToml(text);
+  const decoded = decoders[format.format](text);
   if (decoded._tag === "Invalid") return decoded;
   if (!isObject(decoded.value)) return { _tag: "Invalid", reason: "malformed" };
   const [table] = format.key;
@@ -169,9 +177,9 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
   return {
     _tag: "Decoded",
     entry: entryIn(format, decoded.value),
-    others: { ...fingerprintsOf(entries, `${table}.`), ...(format.format === "toml" ? fingerprintsOf(settings) : {}) },
+    others: { ...fingerprintsOf(entries, `${table}.`), ...(format.format === "json" ? {} : fingerprintsOf(settings)) },
     noted: format.format === "toml" && noteAbove.test(text),
-    form: format.format === "json" ? "plain" : formOf(text, servers),
+    form: format.format === "toml" ? formOf(text, servers) : text.trim() === "" || parsedJson(text).ok ? "plain" : "commented",
   };
 };
 
@@ -182,7 +190,7 @@ export const decodeLoosely = (format: Format, text: string): Decoded => {
   return decodeDocument(format, loose.trim() === "" ? "{}" : loose);
 };
 
-export const isSwitchedOff = (entry: Json | undefined) => isObject(entry) && entry["enabled"] === false;
+export const isSwitchedOff = (entry: Json | undefined) => isObject(entry) && (entry["enabled"] === false || entry["disabled"] === true);
 
 export const commandOf = (entry: Json | undefined) => (isObject(entry) ? entry["command"] : undefined);
 
@@ -217,7 +225,7 @@ export const argumentsText = (args: ReadonlyArray<string>) => `[${args.map((argu
 
 export const entryText = (format: Format, entry: { readonly [name: string]: Json }) => {
   const [table, alias] = format.key;
-  if (format.format === "json") return `${JSON.stringify({ [table]: { [alias]: entry } }, null, 2)}\n`;
+  if (format.format !== "toml") return `${JSON.stringify({ [table]: { [alias]: entry } }, null, 2)}\n`;
   return `[${table}.${alias}]\n${Object.entries(entry)
     .map(([name, value]) => `${name} = ${tomlValue(value)}`)
     .join("\n")}\n`;

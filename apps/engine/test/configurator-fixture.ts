@@ -78,9 +78,11 @@ export const installExtension = (where: Root, manifest: string, index = 0, on = 
 
 export const prepareDirectory = (where: Root, client: LocalClient, on = system) => made(path.dirname(destinationIn(where, client, on)));
 
-const programsIn = (where: Root, id: VendorClient) => (system === "win32" && id === "codex-cli" ? path.join(where.root, "local", "Programs", "OpenAI", "Codex", "bin") : path.join(where.root, "home", ".local", "bin"));
+const programsOnWindows: { readonly [id in VendorClient]?: ReadonlyArray<string> } = { "codex-cli": ["local", "Programs", "OpenAI", "Codex", "bin"], "antigravity-cli": ["local", "agy", "bin"] };
 
-const vendorPrograms = { "claude-code": { program: "claude", build: "2.1.358" }, "codex-cli": { program: "codex", build: "0.180.0" } } as const;
+const programsIn = (where: Root, id: VendorClient) => path.join(where.root, ...((system === "win32" ? programsOnWindows[id] : undefined) ?? ["home", ".local", "bin"]));
+
+const vendorPrograms = { "claude-code": { program: "claude", build: "2.1.358" }, "codex-cli": { program: "codex", build: "0.180.0" }, "antigravity-cli": { program: "agy", build: "1.6.7" } } as const;
 
 export type VendorClient = keyof typeof vendorPrograms;
 

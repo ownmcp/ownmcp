@@ -8,6 +8,7 @@ Each file holds the paths of one icon from an Iconify package. The files set one
 | `claude-code.svg` | `claudecode` | `@iconify-json/simple-icons` 1.2.106 (Simple Icons 16.40.0) | CC0-1.0 |
 | `grok.svg` | `grok` | `@iconify-json/bxl` 1.2.4 (Boxicons Brands 1.0.5) | MIT |
 | `openai.svg` | `openai-fill` | `@iconify-json/ri` 1.2.10 (Remix Icon 4.8.0) | Apache-2.0 |
+| `antigravity.svg` | `google-antigravity` | `@iconify-json/bxl` 1.2.4 (Boxicons Brands 1.0.5) | MIT |
 | `assistant.svg` | `bot` | `@iconify-json/lucide` 1.2.165 | ISC |
 
 The names and marks belong to their owners. A logo comes out when its owner asks.

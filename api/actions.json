@@ -1849,6 +1849,8 @@
                             "grok-build",
                             "codex-cli",
                             "codex-desktop",
+                            "antigravity-cli",
+                            "antigravity-desktop",
                             "grok-terminal"
                           ]
                         },
@@ -1894,6 +1896,8 @@
                             "grok-build",
                             "codex-cli",
                             "codex-desktop",
+                            "antigravity-cli",
+                            "antigravity-desktop",
                             "grok-terminal"
                           ]
                         },
@@ -1954,6 +1958,8 @@
                         "grok-build",
                         "codex-cli",
                         "codex-desktop",
+                        "antigravity-cli",
+                        "antigravity-desktop",
                         "grok-terminal"
                       ]
                     },
@@ -2160,6 +2166,8 @@
               "grok-build",
               "codex-cli",
               "codex-desktop",
+              "antigravity-cli",
+              "antigravity-desktop",
               "grok-terminal"
             ]
           },
@@ -2814,6 +2822,8 @@
               "grok-build",
               "codex-cli",
               "codex-desktop",
+              "antigravity-cli",
+              "antigravity-desktop",
               "grok-terminal"
             ]
           },

@@ -17,6 +17,7 @@ export const tooOld = "Its terminal version is too old for OwnMCP";
 const programs: ReadonlyArray<Program> = [
   { clients: ["claude-code"], about: coding, refusal: null },
   { clients: ["codex-cli", "codex-desktop"], about: coding, refusal: null },
+  { clients: ["antigravity-cli", "antigravity-desktop"], about: coding, refusal: null },
   { clients: ["claude-desktop"], about: "Desktop app", refusal: "OwnMCP does not work with the Claude app yet" },
   { clients: ["grok-build"], about: coding, refusal: editorRefusal },
   { clients: ["grok-terminal"], about: coding, refusal: tooOld },

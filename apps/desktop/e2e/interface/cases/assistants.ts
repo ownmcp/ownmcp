@@ -65,7 +65,7 @@ test("a device without an assistant shows that none was found and what to instal
   test.skip(process.env["CI"] === undefined && clients.some(({ status }) => status === "found"), "This device has an assistant outside of the home folder of the test.");
   const { dialog } = await open(page);
   await expect(dialog.getByRole("status")).toHaveText("OwnMCP did not find an assistant in the usual places.");
-  await expect(dialog).toContainText("Install Claude Code or Codex, then return to this window.");
+  await expect(dialog).toContainText("Install Claude Code, Codex or Antigravity, then return to this window.");
 });
 
 test.describe("with Claude Code and Codex on the device", () => {

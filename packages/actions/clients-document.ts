@@ -44,7 +44,7 @@ const tomlValue = (value: unknown): string => (Array.isArray(value) ? `[${value.
 
 const entryBlock = (client: LocalClient, entry: { readonly [name: string]: unknown }) => {
   const [table, alias] = client.format.key;
-  if (client.format.format === "json") return ["```json", JSON.stringify({ [table]: { [alias]: entry } }, null, 2), "```"];
+  if (client.format.format !== "toml") return ["```json", JSON.stringify({ [table]: { [alias]: entry } }, null, 2), "```"];
   return ["```toml", `[${table}.${alias}]`, ...Object.entries(entry).map(([name, value]) => `${name} = ${tomlValue(value)}`), "```"];
 };
 
@@ -60,6 +60,7 @@ const commandLines = (client: LocalClient) => {
   if (writer === "appServer") return ["OwnMCP writes and removes this entry through the program's app server. `codex mcp add` overwrites an entry of the same name, so OwnMCP shows the entry for the file instead. It shows `codex mcp add` and `codex mcp remove` where the file has its servers in an inline table or in dotted keys, because an entry for the file could stop Codex from starting there."];
   if (commands === undefined) return ["The vendor documents no command that adds or removes the entry."];
   return [
+    ...(commands.overwrites ? [`OwnMCP runs these commands itself. \`${commands.add.stdio(example).slice(0, 3).join(" ")}\` overwrites an entry of the same name, so OwnMCP looks at the file first, and shows the entry for the file where it cannot write.`, ""] : []),
     `- Add for local stdio: \`${commands.add.stdio(example).join(" ")}\``,
     ...(commands.add.http === undefined ? [] : [`- Add for HTTP: \`${commands.add.http(exampleUrl).join(" ")}\``]),
     `- Remove: \`${commands.remove.join(" ")}\``,
@@ -143,12 +144,14 @@ export const renderClientsDocument = (evidence: Evidence) =>
     "",
     "OwnMCP reads `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GROK_HOME` from the environment of its app, not from the terminal that runs `client connect`. An app that starts when the user signs in to the computer has no variable that is set only in a terminal, so OwnMCP uses the default folder. On Windows the same is true for an app that a command starts.",
     "",
-    "`client connect` creates a missing personal file only where every copy of the program that it finds reports a build with an observed row of a passing `creation` on that system and filesystem, and `client undo` removes its own file only where every copy has one of a passing `removal`. In every other case both let the program change its own settings: Claude Code through `claude mcp add` and `claude mcp remove`, Codex through `codex app-server`. That needs an observed row of a passing `vendorWrite` on that system. A pass counts for its build and every later one. OwnMCP first tests its own command, reads the file again after each change, and names every other entry that is missing or different. Without such a row, and where the write changes nothing, both return the documented step for the user. They also return it for a settings file that this user may not write, for a Codex file that has its servers in an inline table or in dotted keys at the top, and for an own entry in Codex that is an inline table or holds a table or a comment. `client undo` returns it too when the own entry holds more than OwnMCP writes. A copy is an executable at a place that this page lists, or the first one in an absolute folder on the login path. A copy at any other place, such as an nvm folder, stays unseen.",
+    "`client connect` creates a missing personal file only where every copy of the program that it finds reports a build with an observed row of a passing `creation` on that system and filesystem, and `client undo` removes its own file only where every copy has one of a passing `removal`. In every other case both let the program change its own settings: Claude Code through `claude mcp add` and `claude mcp remove`, Codex through `codex app-server`, Antigravity through `agy mcp add` and `agy mcp remove`. That needs an observed row of a passing `vendorWrite` on that system. A pass counts for its build and every later one. OwnMCP first tests its own command, reads the file again after each change, and names every other entry that is missing or different. Without such a row, and where the write changes nothing, both return the documented step for the user. They also return it for a settings file that this user may not write, for a Codex file that has its servers in an inline table or in dotted keys at the top, for an Antigravity file with a comment or a comma before a closing bracket and for one that is a link, and for an own entry in Codex that is an inline table or holds a table or a comment. `client undo` returns it too when the own entry holds more than OwnMCP writes. A copy is an executable at a place that this page lists, or the first one in an absolute folder on the login path. A copy at any other place, such as an nvm folder, stays unseen.",
     "",
     "Known behaviour of the programs, measured on 24 December 2026:",
     "",
     "- `claude mcp remove` removes the entry that has the name when the command runs, whatever it holds. It took 50 to 600 ms. OwnMCP looks at the entry right before it, so an entry that takes the name in between is removed.",
     "- Claude Code keeps copies of its own settings file in the folder `~/.claude/backups`, the 5 newest. OwnMCP keeps none.",
+    "- `agy mcp add` replaces an entry of the same name without a question, and writes the file again without its comments, and puts a file in the place of a link. Measured on 1 January 2027 with 1.6.7. OwnMCP looks at the entry right before it, so an entry that takes the name in between is replaced.",
+    "- Antigravity in the terminal and the Antigravity desktop app read the same file. The app 2.43.1 reads it when it starts, and started its server before anyone signed in to Google. A call of a tool in the app is not tried yet. Antigravity IDE 2.10.0 started no server of that file without that sign-in, so this page does not name it.",
     "- Codex writes `config.toml` with LF line ends and without a byte order mark, also when the file had CRLF or one before.",
     "- The Claude app 20.3155.1 on Windows shows the file of `client connect` with a warning about access to everything on the computer, and asks twice before it installs it. It has the extension under Settings, Desktop app, Extensions. This was measured on 26 December 2026. The installation on macOS and a read of an account in the Claude app are not tried yet.",
     "",
