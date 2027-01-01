@@ -10,7 +10,7 @@ import { selfSigned } from "./certificate.ts";
 import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
 import type { Ports } from "./ports.ts";
-import { reading } from "./reading.ts";
+import { reading, refusedByNode } from "./reading.ts";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import { isHandshake, openSocket, refuse } from "./socket.ts";
 import {
@@ -31,6 +31,7 @@ import {
   type Outcome,
   pageSizes,
   type Reply,
+  sessionCookie,
   writeRetryAfter,
   type OriginName,
   type Side,
@@ -43,10 +44,12 @@ import { openStream } from "./stream.ts";
 export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
 export { botTokens, gatewayEvent } from "./gateway.ts";
 export { streamEvent } from "./stream.ts";
+export { type Card, entries, type Entry, type Link } from "./entries.ts";
+export { type WayToLeave, waysToLeave } from "./reading.ts";
 export type { AccountId, Arrival, Counts, HeldOperation, Hold, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
+export { sessionCookie } from "./state.ts";
 
-export const sessionCookie = "sid";
 export const csrfCookie = "csrf";
 export const csrfHeader = "x-csrf-token";
 export const accountHeader = "x-account";
@@ -738,6 +741,7 @@ const pathOf = (request: IncomingMessage) => new URL(request.url ?? "/", `http:/
 
 const liveRequest = (state: State, live: Live, request: IncomingMessage, response: ServerResponse) => {
   const path = pathOf(request);
+  if (path.startsWith("/reading/")) return refusedByNode(state, request, response);
   if (request.method !== "GET") return undefined;
   if (path === "/api/events") return liveAccount(state, live, "events", request, (account, entry) => openStream(live.feed, account, entry, request, response));
   return path === "/api/socket" || path === "/gateway" ? Effect.succeed(kept(failure(426, "upgrade").pipe(HttpServerResponse.setHeader("upgrade", "websocket")))) : undefined;
