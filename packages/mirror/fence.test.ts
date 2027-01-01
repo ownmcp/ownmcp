@@ -144,3 +144,37 @@ test("a start keeps its first result, and its row leaves once both its attempt a
   );
   expect(observed).toEqual({ first: { _tag: "Expired", source: "engine" }, kept: 20, left: [false, true, true] });
 });
+
+test("old starts are looked for in a time that does not grow with the kept ones", async () => {
+  const row = (at: number) => ({ attempt: `a${at}`, caller: "owner", arguments: "same", integration: "site", account: null, number: null, issued: at });
+  const took = (count: number) =>
+    within((fence) =>
+      Effect.gen(function* () {
+        for (let at = 100; at < 100 + count; at += 1) yield* fence.startEnded(row(at), { _tag: "Cancelled", by: "caller" }, at);
+        const rounds: Array<number> = [];
+        for (let round = 0; round < 5; round += 1) {
+          const began = performance.now();
+          for (let call = 0; call < 50; call += 1) yield* fence.startsLeft(50);
+          rounds.push(performance.now() - began);
+        }
+        return Math.min(...rounds);
+      }),
+    );
+  const [few, many] = [await took(10), await took(10_000)];
+  expect(many / few).toBeLessThan(4);
+}, 60_000);
+
+test("the newest start that has left is known, and an earlier one that leaves later does not replace it", async () => {
+  const row = (attempt: string, issued: number) => ({ attempt, caller: "owner", arguments: "same", integration: "site", account: null, number: null, issued });
+  const seen = await within((fence) =>
+    Effect.gen(function* () {
+      const none = yield* fence.newestStartLeft;
+      yield* fence.startEnded(row("late", 50), { _tag: "Cancelled", by: "caller" }, 60);
+      yield* fence.startsLeft(100);
+      yield* fence.startEnded(row("early", 10), { _tag: "Cancelled", by: "caller" }, 60);
+      yield* fence.startsLeft(100);
+      return { none, newest: yield* fence.newestStartLeft, early: yield* fence.start("early") };
+    }),
+  );
+  expect(seen).toEqual({ none: undefined, newest: 50, early: undefined });
+});
