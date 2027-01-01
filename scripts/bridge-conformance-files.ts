@@ -8,6 +8,7 @@ import { MessageId } from "../packages/bridge-sdk/identity.ts";
 import { BridgeAttachment, FileStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { turnsOf, withinTurns } from "../fixtures/chat/time.ts";
+import type { WatchedStage } from "./bridge-conformance-writes.ts";
 
 export interface Judged {
   readonly problems: ReadonlyArray<string>;
@@ -16,7 +17,7 @@ export interface Judged {
 
 export interface Asked {
   readonly engine: Engine;
-  readonly stage: Stage;
+  readonly stage: WatchedStage;
   readonly sample: Sample;
   readonly longest: Duration.Duration;
   readonly resendWatch: Duration.Duration;

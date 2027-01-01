@@ -54,7 +54,8 @@ const withFiles = (candidate: Candidate, names: ReadonlyArray<string> = ["upload
 
 const probed = (candidate: Candidate) => alone(operationProblems(candidate, "linked", { longest: briefly, sample }));
 
-const messageOf = ({ posted: { id, thread, timestamp, authorId } }: Link, { content: { text } }: PostRequest, isSelf: boolean | null = true): BridgeEvent => live({ _tag: "MessageCreated", message: { id, thread, timestamp, contentState: "normal", author: { id: authorId, isSelf }, text, mentions: [], attachments: [] } });
+const messageOf = ({ posted: { id, thread, timestamp, authorId } }: Link, { content: { text, files = [] } }: PostRequest, isSelf: boolean | null = true): BridgeEvent =>
+  live({ _tag: "MessageCreated", message: { id, thread, timestamp, contentState: "normal", author: { id: authorId, isSelf }, text, mentions: [], attachments: files.map(({ name, size }, index) => ({ id: `file-${index}`, name, size })) } });
 
 const linkedByTheClock = (request: PostRequest, id: string, self: string, timestamp = DateTime.nowUnsafe()): Link => ({ _tag: "PostLinked", request: request.id, posted: { id: MessageId.make(id), thread: request.thread, timestamp, authorId: PersonId.make(self), contentState: "normal" } });
 
@@ -95,10 +96,10 @@ describe.concurrent("an own post with files", () => {
 
   test.each([
     ["goes away once seen", instead((link, { thread }) => [link, live({ _tag: "MessageCreated", message: { id: link.posted.id, thread, timestamp: link.posted.timestamp, contentState: "view_once" } })]), "the bridge told the state view_once, and only normal is right"],
-    ["is withheld", instead(({ posted: { id, thread, timestamp } }) => [live({ _tag: "MessageCreated", message: { id, thread, timestamp, contentState: "withheld" } })]), "the service accepted it, and no PostLinked and no MessageCreated arrived"],
+    ["is withheld", instead(({ posted: { id, thread, timestamp } }) => [live({ _tag: "MessageCreated", message: { id, thread, timestamp, contentState: "withheld" } })]), "the service accepted it, and no PostLinked and no MessageCreated arrived", "the bridge told the state withheld, and only normal is right"],
     ["somebody else wrote", instead((link, request) => [messageOf(link, request, false)]), "the bridge told the isSelf false, and only true is right"],
-  ] as const)("fails as a message that %s", async (_, candidate, problem) => {
-    expect(await withFiles(candidate, ["upload-in-three-chunks"])).toEqual(inThreeChunks(`post write-1: ${problem}`));
+  ] as const)("fails as a message that %s", async (_, candidate, ...problems) => {
+    expect(await withFiles(candidate, ["upload-in-three-chunks"])).toEqual(problems.flatMap((problem) => inThreeChunks(`post write-1: ${problem}`)));
   });
 
   test("fails with a link if the service names no time", async () => {

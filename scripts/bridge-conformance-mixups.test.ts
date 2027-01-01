@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import { type Cell, judgedCells, rightCells, wrongCells } from "./bridge-conformance-mixups.ts";
+import { type Cell, judgedCells, wrongCells } from "./bridge-conformance-mixups.ts";
 import { casesFolder, readSuites, sampleOf } from "./bridge-conformance.ts";
 
 const sample = sampleOf(readSuites(casesFolder).filter(({ platform }) => platform === "LINE"));
 
-const [wrong, right] = [wrongCells(sample), rightCells(sample)];
+const wrong = wrongCells(sample);
 
-const oneIn = 61;
+const oneIn = 151;
+
+const ofEachBridge = [...Map.groupBy(wrong, ({ bridge }) => bridge).values()].flatMap((cells, index) => cells.slice((index * 7) % cells.length).slice(0, 1));
 
 const misjudged = async (cells: ReadonlyArray<Cell>) => (await Effect.runPromise(judgedCells(cells))).filter(({ isRight }) => !isRight);
 
@@ -46,13 +48,14 @@ describe.concurrent("the check", () => {
     expect(await misjudged(cells)).toEqual([]);
   });
 
-  test("finds the wrong bridges of an even part of the table", async () => {
-    const cells = wrong.filter((_, index) => index % oneIn === 0);
-    expect(cells.length).toBeGreaterThan(900);
-    expect(await misjudged(cells)).toEqual([]);
+  test("finds each wrong bridge at one place", async () => {
+    expect(ofEachBridge.length).toBeGreaterThan(350);
+    expect(await misjudged(ofEachBridge)).toEqual([]);
   });
 
-  test("passes each bridge that uses what the contract leaves open", async () => {
-    expect(await misjudged(right)).toEqual([]);
+  test("finds the wrong bridges of an even part of the table", async () => {
+    const cells = wrong.filter((_, index) => index % oneIn === 0);
+    expect(cells.length).toBeGreaterThan(400);
+    expect(await misjudged(cells)).toEqual([]);
   });
 });

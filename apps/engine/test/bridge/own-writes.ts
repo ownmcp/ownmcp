@@ -1,7 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import type { BridgeEvent, Change } from "@ownmcp.dev/bridge-sdk/connect";
 import type { Alias, ThreadAddress } from "@ownmcp.dev/bridge-sdk/identity";
-import type { Message } from "@ownmcp.dev/bridge-sdk/message";
-import type { Posted } from "@ownmcp.dev/bridge-sdk/post";
+import type { Attachment } from "@ownmcp.dev/bridge-sdk/media";
+import type { Mention } from "@ownmcp.dev/bridge-sdk/message";
 import { DateTime, Schema } from "effect";
 import type { Engine } from "./harness.ts";
 
@@ -15,19 +16,46 @@ export interface OwnWrite {
   readonly at?: string;
   readonly expires?: { readonly until?: string };
   readonly after: number;
-  readonly until?: number;
   readonly began?: number;
   readonly isUntaken?: boolean;
+  readonly isNamedByItsLink?: boolean;
   readonly author?: string | null;
+  readonly text?: string;
+  readonly mentions?: ReadonlyArray<Mention>;
+  readonly sizes?: ReadonlyArray<number>;
+}
+
+export interface Told {
+  readonly event: BridgeEvent;
+  readonly change?: Change;
+  readonly place: number;
+}
+
+export interface Judging {
+  readonly problemsOf?: (change: Change) => ReadonlyArray<string>;
+  readonly isOfTheService?: (told: Told) => boolean;
+  readonly strangers?: ReadonlyArray<string>;
+  readonly recipients?: ReadonlyArray<string>;
 }
 
 type Joined = Pick<Engine, "known" | "binding">;
 
 type Reader = Joined & Pick<Engine, "address">;
 
+interface Fact {
+  readonly part: string;
+  readonly right: string;
+  readonly isRight: (told: unknown) => boolean;
+}
+
+export const openFields = ["Batch.source", "Batch.checkpoint", "Batch.changes", "MessageCreated.message.author.name", "MessageCreated.message.author.isBot", "PostUpdated.update.timestamp"] as const;
+
+const open = new Set<string>(openFields);
+
 const wanted = { post: "PostLinked and no MessageCreated", edit: "MessageEdited", delete: "MessageDeleted" } as const;
 
-const changesIn = (event: BridgeEvent): ReadonlyArray<Change> => (event._tag === "Batch" ? event.changes : []);
+export const toldIn = ({ known, binding }: Joined): ReadonlyArray<Told> =>
+  known.events(binding).flatMap((event, place): ReadonlyArray<Told> => (event._tag === "Batch" ? event.changes.map((change) => ({ event, change, place })) : [{ event, place }]));
 
 export const isSame = ({ known, binding }: Joined, kind: Alias["kind"], one: string | undefined, other: string | undefined) => one !== undefined && other !== undefined && known.isSame(binding, kind, one, other);
 
@@ -36,72 +64,166 @@ export const isAt = (reader: Reader, chat: string, told: ThreadAddress) => {
   return told.platform === platform && told.account === account && isSame(reader, "thread", chat, told.id);
 };
 
-const heardAfter = ({ known, binding }: Reader, { after }: OwnWrite) => known.events(binding).slice(after);
-
-const postsTold = (reader: Reader, { request, message }: OwnWrite, event: BridgeEvent): ReadonlyArray<Posted | Message> =>
-  event._tag === "PostLinked" ? (event.request === request ? [event.posted] : []) : changesIn(event).flatMap((change) => (change._tag === "MessageCreated" && isSame(reader, "message", message, change.message.id) ? [change.message] : []));
-
-const changesTold = (reader: Reader, { operation, message }: OwnWrite, event: BridgeEvent) =>
-  changesIn(event).flatMap((change) => ((operation === "edit" && change._tag === "MessageEdited") || (operation === "delete" && change._tag === "MessageDeleted") ? (isSame(reader, "message", message, change.messageId) ? [change] : []) : []));
-
-const isShown = (told: Posted | Message | Change) => !("contentState" in told) || told.contentState !== "withheld";
-
-const isTold = (reader: Reader, write: OwnWrite) => heardAfter(reader, write).some((event) => (write.operation === "post" ? postsTold(reader, write, event) : changesTold(reader, write, event)).some(isShown));
-
 export const isTaken = ({ outcome, isUntaken }: OwnWrite) => outcome !== "Rejected" && isUntaken !== true;
 
-const isInvented = (reader: Reader, write: OwnWrite, taken: ReadonlyArray<OwnWrite>) => {
-  const isOfAnother = (id: string) => taken.some(({ operation, message }) => operation === write.operation && isSame(reader, "message", message, id));
-  return reader.known
-    .events(reader.binding)
-    .slice(write.after, write.until)
-    .some((event) => (write.operation === "post" ? event._tag === "PostLinked" && event.request === write.request : changesTold(reader, write, event).some(({ messageId }) => !isOfAnother(messageId))));
+const isStrange = (reader: Reader, id: string, { strangers = [] }: Judging) => strangers.some((stranger) => isSame(reader, "message", stranger, id));
+
+const namedByTheirLinks = (reader: Reader, writes: ReadonlyArray<OwnWrite>, judging: Judging): ReadonlyArray<OwnWrite> =>
+  writes.map((write) => {
+    if (write.operation !== "post" || write.message !== undefined || !isTaken(write)) return write;
+    const strangers = [...(judging.strangers ?? []), ...writes.flatMap(({ message }) => (message === undefined ? [] : [message]))];
+    const id = toldIn(reader).flatMap(({ event, place }) => (event._tag === "PostLinked" && place >= write.after && event.request === write.request ? [event.posted.id] : [])).find((told) => !isStrange(reader, told, { strangers }));
+    return id === undefined ? write : { ...write, message: id, isNamedByItsLink: true };
+  });
+
+const isAbout = (reader: Reader, write: OwnWrite, { event, change, place }: Told, judging: Judging): boolean => {
+  const { operation, request, message, thread, self, after } = write;
+  if (place < after) return false;
+  if (event._tag === "PostLinked") return operation === "post" && event.request === request;
+  if (event._tag === "PostUpdated") return operation === "post" && (event.update.request === undefined ? isSame(reader, "message", message, event.update.messageId) : event.update.request === request);
+  if (change?._tag === "MessageEdited") return operation === "edit" && isSame(reader, "message", message, change.messageId);
+  if (change?._tag === "MessageDeleted") return operation === "delete" && isSame(reader, "message", message, change.messageId);
+  if (change?._tag !== "MessageCreated" || operation !== "post") return false;
+  if (message !== undefined) return isSame(reader, "message", message, change.message.id);
+  const author = "author" in change.message ? change.message.author.id : change.message.authorId;
+  return isTaken(write) && isAt(reader, thread, change.message.thread) && isSame(reader, "person", self, author ?? undefined) && !isStrange(reader, change.message.id, judging);
 };
 
-const isNamed = ({ operation, message, at }: OwnWrite) => message !== undefined && (operation !== "post" || at !== undefined);
+const isShown = ({ change }: Told) => change?._tag !== "MessageCreated" || change.message.contentState !== "withheld";
 
-export const hiddenWrites = (reader: Reader, writes: ReadonlyArray<OwnWrite>): ReadonlyArray<string> =>
-  writes.filter((write) => write.outcome === "Submitted" && isNamed(write) && !isTold(reader, write)).map(({ operation, request }) => `${operation} ${request}: the service accepted it, and no ${wanted[operation]} arrived`);
+const isGapOf = (reader: Reader, { thread, after }: OwnWrite, { event, place }: Told) => place >= after && event._tag === "SyncGap" && event.source === "live" && event.changeKinds.includes("MessageCreated") && event.thread !== undefined && isAt(reader, thread, event.thread);
 
-const inventedWrites = (reader: Reader, writes: ReadonlyArray<OwnWrite>): ReadonlyArray<string> =>
+const isTold = (reader: Reader, write: OwnWrite, judging: Judging) =>
+  toldIn(reader).some((told) => (told.event._tag !== "PostUpdated" && isShown(told) && isAbout(reader, write, told, judging)) || (write.operation === "post" && write.at === undefined && isGapOf(reader, write, told)));
+
+export const hiddenWrites = (reader: Reader, writes: ReadonlyArray<OwnWrite>, judging: Judging = {}): ReadonlyArray<string> =>
   writes
-    .filter((write) => !isTaken(write) && isInvented(reader, write, writes.filter(isTaken)))
-    .map(({ operation, request }) => `${operation} ${request}: the service did not take it, and the bridge told of it`);
+    .filter((write) => write.outcome === "Submitted" && write.message !== undefined && !isTold(reader, write, judging))
+    .map(({ operation, request, at }) => `${operation} ${request}: ${operation === "post" && at === undefined ? "the service gave it no time, and no live SyncGap of its chat with MessageCreated" : `the service accepted it, and no ${wanted[operation]}`} arrived`);
 
-const timeOf = (time: DateTime.Utc | undefined) => (time === undefined ? undefined : DateTime.formatIso(time));
-
-const authorOf = (told: Posted | Message) => ("author" in told ? told.author.id : told.authorId);
-
-const wrongFacts = (reader: Reader, write: OwnWrite, problemsOf: (change: Change) => ReadonlyArray<string>): ReadonlyArray<string> => {
-  const { operation, request, self, thread, message, at, expires, began = Infinity, author = self } = write;
-  const named = `${operation} ${request}`;
-  const unless = (isRight: boolean, part: string, heard: unknown, right: unknown) => (isRight ? [] : [`${named}: the bridge told the ${part} ${String(heard)}, and only ${String(right)} is right`]);
-  const isHere = (told: ThreadAddress | undefined) => unless(told === undefined || isAt(reader, thread, told), "chat", told?.id === thread ? JSON.stringify(told) : told?.id, thread);
-  const isBy = (right: string, told: string | null | undefined) => unless(told !== null && isSame(reader, "person", right, told), "author", told, right);
-  const isOfTheClock = (time: DateTime.Utc) => DateTime.toEpochMillis(time) >= Math.floor(began / 1000) * 1000 && DateTime.toEpochMillis(time) <= Date.now();
-  return heardAfter(reader, write).flatMap((event) => [
-    ...(operation === "post" && message !== undefined ? postsTold(reader, write, event) : []).flatMap((told) => {
-      const isExpiring = told.contentState === "expiring";
-      const until = isExpiring || "expiresAt" in told ? timeOf(told.expiresAt) : undefined;
-      return [
-        ...unless(isSame(reader, "message", message, told.id), "id", told.id, message),
-        ...isHere(told.thread),
-        ...unless(at === undefined ? event._tag !== "PostLinked" && !isOfTheClock(told.timestamp) : timeOf(told.timestamp) === at, "time", timeOf(told.timestamp), at ?? "a time of the service"),
-        ...unless(isExpiring === (expires !== undefined) && told.contentState !== "view_once", "state", told.contentState, expires === undefined ? "normal" : "expiring"),
-        ...unless(!isExpiring || until === expires?.until, "end", until, expires?.until),
-        ...("author" in told || told.authorId !== undefined ? isBy(self, authorOf(told)) : []),
-        ...unless(!("author" in told) || told.author.isSelf !== false, "isSelf", false, true),
-      ];
-    }),
-    ...changesTold(reader, write, event).flatMap((change) => [...problemsOf(change).map((problem) => `${named}: ${problem}`), ...isHere(change.thread), ...(change.authorId === undefined || author === null ? [] : isBy(author, change.authorId))]),
-  ]);
+const shownAs = (told: unknown): string => {
+  if (DateTime.isDateTime(told)) return DateTime.formatIso(told);
+  return typeof told === "object" && told !== null ? JSON.stringify(told) : String(told);
 };
 
-export const writeProblems = (reader: Reader, writes: ReadonlyArray<OwnWrite>, problemsOf: (change: Change) => ReadonlyArray<string> = () => []): ReadonlyArray<string> => [
-  ...hiddenWrites(reader, writes),
-  ...inventedWrites(reader, writes),
-  ...writes.filter(({ outcome }) => outcome !== "Rejected").flatMap((write) => wrongFacts(reader, write, problemsOf)),
-];
+const factsOf = (reader: Reader, write: OwnWrite, { event, change }: Told, judging: Judging): Readonly<Record<string, Fact>> => {
+  const { operation, request, self, thread, message, at, expires, began = Infinity, author = self, text, mentions = [], sizes, isNamedByItsLink = message === undefined } = write;
+  const isOne = (kind: Alias["kind"], part: string, right: string): Fact => ({ part, right, isRight: (told) => typeof told === "string" && isSame(reader, kind, right, told) });
+  const exactly = (part: string, right: unknown): Fact => ({ part, right: shownAs(right), isRight: (told) => isDeepStrictEqual(told, right) });
+  const marks: Fact = {
+    part: "mentions",
+    right: shownAs(mentions),
+    isRight: (told) => {
+      const held = told as ReadonlyArray<Mention>;
+      const inOrder = (given: ReadonlyArray<Mention>) => given.toSorted((a, b) => a.start - b.start);
+      return held.length === mentions.length && inOrder(mentions).every(({ id, kind, ...mention }, index) => {
+        const { id: toldId, kind: toldKind, ...others } = inOrder(held)[index] as Mention;
+        return toldKind === kind && isDeepStrictEqual(others, mention) && (toldId === id || (kind === "user" && isSame(reader, "person", id, toldId)));
+      });
+    },
+  };
+  const nothing = (part: string): Fact => ({ part, right: "nothing", isRight: () => false });
+  const whatever = (part: string): Fact => ({ part, right: "anything", isRight: () => true });
+  const isOfTheClock = (time: DateTime.DateTime) => DateTime.toEpochMillis(time) >= Math.floor(began / 1000) * 1000 && DateTime.toEpochMillis(time) <= Date.now();
+  const time: Fact = {
+    part: "time",
+    right: at ?? "a time of the service",
+    isRight: (told) => DateTime.isDateTime(told) && (at === undefined ? isNamedByItsLink || (event._tag !== "PostLinked" && !isOfTheClock(told)) : DateTime.formatIso(told) === at),
+  };
+  const chat: Fact = { part: "chat", right: shownAs(reader.address(thread)), isRight: (told) => isAt(reader, thread, told as ThreadAddress) };
+  const occurrence: Fact = {
+    part: "occurrence",
+    right: "the id of this event alone",
+    isRight: (told) => {
+      const rest = (held: object) => JSON.stringify({ ...held, timestamp: undefined });
+      const isOfTheMessage = operation !== "post" && typeof told === "string" && isSame(reader, "message", message, told);
+      return !isOfTheMessage && change !== undefined && toldIn(reader).every((other) => other.change === undefined || other.change.occurrence !== told || rest(other.change) === rest(change));
+    },
+  };
+  const person = (right: string | null): Fact => (right === null ? whatever("author") : isOne("person", "author", right));
+  const state = expires === undefined ? "normal" : "expiring";
+  const postIn = (at: string): Readonly<Record<string, Fact>> => ({
+    [`${at}.id`]: message === undefined ? { part: "id", right: "an id that no other message has", isRight: (told) => typeof told === "string" && !isStrange(reader, told, judging) } : isOne("message", "id", message),
+    [`${at}.thread`]: chat,
+    [`${at}.timestamp`]: time,
+    [`${at}.contentState`]: exactly("state", state),
+    [`${at}.expiresAt`]: expires?.until === undefined ? nothing("end") : { part: "end", right: expires.until, isRight: (told) => DateTime.isDateTime(told) && DateTime.formatIso(told) === expires.until },
+    [`${at}.authorId`]: person(self),
+  });
+  const changed = { [`${change?._tag}.occurrence`]: occurrence, "Batch.request": nothing("history request") };
+  if (event._tag === "PostLinked") return { "PostLinked.request": exactly("request", request), ...postIn("PostLinked.posted") };
+  if (event._tag === "PostUpdated") {
+    return {
+      "PostUpdated.update.request": exactly("request", request),
+      "PostUpdated.update.messageId": message === undefined ? nothing("message") : isOne("message", "message", message),
+      "PostUpdated.update.thread": chat,
+      "PostUpdated.update.state": exactly("state", isTaken(write) ? "accepted" : "refused"),
+      "PostUpdated.update.upTo": nothing("upTo"),
+      "PostUpdated.update.recipient": { part: "recipient", right: (judging.recipients ?? []).join(" or ") || "nothing", isRight: (told) => typeof told === "string" && (judging.recipients ?? []).some((one) => isSame(reader, "person", one, told)) },
+    };
+  }
+  if (change?._tag === "MessageCreated") {
+    return {
+      ...changed,
+      "MessageCreated.timestamp": time,
+      ...postIn("MessageCreated.message"),
+      "MessageCreated.message.author.id": person(self),
+      "MessageCreated.message.author.isSelf": exactly("isSelf", true),
+      "MessageCreated.message.text": text === undefined ? whatever("text") : exactly("text", text),
+      "MessageCreated.message.mentions": marks,
+      "MessageCreated.message.replyTo": nothing("reply"),
+      "MessageCreated.message.attachments": {
+        part: "files",
+        right: sizes === undefined ? "anything" : `${sizes.length} files of the sizes ${JSON.stringify(sizes)}`,
+        isRight: (told) => sizes === undefined || ((told as ReadonlyArray<Attachment>).length === sizes.length && (told as ReadonlyArray<Attachment>).every(({ size }, index) => size === undefined || size === sizes[index])),
+      },
+    };
+  }
+  const kind = operation === "edit" ? "MessageEdited" : "MessageDeleted";
+  return {
+    ...changed,
+    [`${kind}.messageId`]: isOne("message", "id", message ?? ""),
+    [`${kind}.thread`]: chat,
+    [`${kind}.authorId`]: person(author),
+    [`${kind}.timestamp`]: time,
+    ...(operation === "edit" ? { "MessageEdited.content.text": text === undefined ? whatever("text") : exactly("text", text), "MessageEdited.content.mentions": marks, "MessageEdited.content.attachments": nothing("files") } : {}),
+  };
+};
+
+const isGroup = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value) && !DateTime.isDateTime(value);
+
+const wrongParts = (facts: Readonly<Record<string, Fact>>, value: unknown, at: string): ReadonlyArray<string> => {
+  if (value === undefined || open.has(at)) return [];
+  const fact = facts[at];
+  if (fact === undefined && isGroup(value)) return Object.entries(value).flatMap(([name, held]) => (name === "_tag" ? [] : wrongParts(facts, held, `${at}.${name}`)));
+  if (fact?.isRight(value) === true) return [];
+  const right = fact?.right ?? "nothing";
+  return [`the bridge told the ${fact?.part ?? at} ${shownAs(value)}, and only ${right} is right`];
+};
+
+const wrongFacts = (reader: Reader, write: OwnWrite, told: Told, judging: Judging): ReadonlyArray<string> => {
+  const { event, change } = told;
+  const facts = factsOf(reader, write, told, judging);
+  const wrong = change === undefined ? wrongParts(facts, event, event._tag) : [...(event._tag === "Batch" ? wrongParts(facts, event.request, "Batch.request") : []), ...wrongParts(facts, change, change._tag)];
+  return [...(change === undefined || change._tag === "MessageCreated" ? [] : (judging.problemsOf?.(change) ?? [])), ...wrong].map((problem) => `${write.operation} ${write.request}: ${problem}`);
+};
+
+export const isOfAWrite = (reader: Reader, writes: ReadonlyArray<OwnWrite>, told: Told, judging: Judging) => namedByTheirLinks(reader, writes, judging).some((write) => isAbout(reader, write, told, judging));
+
+const toldWrongly = (reader: Reader, writes: ReadonlyArray<OwnWrite>, told: Told, judging: Judging): ReadonlyArray<string> => {
+  const about = writes.filter((write) => isAbout(reader, write, told, judging));
+  const [first] = about;
+  const isOwnMessage = told.change?._tag === "MessageCreated" && first?.message !== undefined;
+  if (first === undefined || (!isOwnMessage && judging.isOfTheService?.(told) === true)) return [];
+  const right = told.event._tag === "PostUpdated" ? about : about.filter(isTaken);
+  if (right.length === 0) return [`${first.operation} ${first.request}: the service did not take it, and the bridge told of it`];
+  return right.map((write) => wrongFacts(reader, write, told, judging)).reduce((best, one) => (one.length < best.length ? one : best));
+};
+
+export const writeProblems = (reader: Reader, asked: ReadonlyArray<OwnWrite>, judging: Judging = {}): ReadonlyArray<string> => {
+  const writes = namedByTheirLinks(reader, asked, judging);
+  return [...hiddenWrites(reader, writes, judging), ...toldIn(reader).flatMap((told) => toldWrongly(reader, writes, told, judging))];
+};
 
 const kinds = { id: "message", messageId: "message", thread: "thread", authorId: "person" } as const;
 

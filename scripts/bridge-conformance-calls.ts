@@ -24,6 +24,8 @@ const played = (happening: (asked: Asked) => Happening) => (asked: Asked) => ask
 
 const named = ({ stage, sample }: Asked, id: string) => stage.play({ _tag: "NextWrite", ends: "accepted", ...(id === "write-1" ? sample.mine : sample.later) });
 
+const changed = ({ sample }: Asked, id: string) => MessageId.make(id === "write-1" ? sample.mine.id : sample.later.id);
+
 const first = ({ sample: { chat, person, one } }: Asked) => ({ chat, id: one.id, at: one.at, from: person, mine: false, text });
 
 export const calls: ReadonlyArray<Call> = [
@@ -39,8 +41,8 @@ export const calls: ReadonlyArray<Call> = [
   { name: "lookup", needs: "findPost", ask: ({ engine }, id) => engine.findPost(WriteRequestId.make(id)) },
   { name: "post", needs: "post", ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text } }) },
   { name: "upload", needs: "post", files: 1, ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text: besideAFile(asked, text), files: [outgoing()] } }) },
-  { name: "edit", needs: "edit", ask: (asked, id) => asked.engine.edit({ ...written(asked, id), messageId: MessageId.make(asked.sample.mine.id), content: { text } }) },
-  { name: "deletion", needs: "delete", ask: (asked, id) => asked.engine.delete({ ...written(asked, id), messageId: MessageId.make(asked.sample.mine.id), authorId: PersonId.make(asked.sample.self), isSelf: true, scope: "everyone" }) },
+  { name: "edit", needs: "edit", ask: (asked, id) => asked.engine.edit({ ...written(asked, id), messageId: changed(asked, id), content: { text: `${text} ${id}` } }) },
+  { name: "deletion", needs: "delete", ask: (asked, id) => asked.engine.delete({ ...written(asked, id), messageId: changed(asked, id), authorId: PersonId.make(asked.sample.self), isSelf: true, scope: "everyone" }) },
 ];
 
 export const namedCalls: ReadonlyArray<Call> = calls.map((call) => (call.needs === "post" ? { ...call, ask: (asked, id) => Effect.andThen(named(asked, id), call.ask(asked, id)) } : call));

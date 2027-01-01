@@ -1,11 +1,9 @@
 import type { Engine } from "../apps/engine/test/bridge/harness.ts";
-import { isAt, isSame, isTaken, type OwnWrite } from "../apps/engine/test/bridge/own-writes.ts";
+import { isAt, isSame, type Told } from "../apps/engine/test/bridge/own-writes.ts";
 import { messagesOf } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import type { BridgeEvent, Change } from "../packages/bridge-sdk/connect.ts";
-import type { ThreadAddress } from "../packages/bridge-sdk/identity.ts";
 import type { Message } from "../packages/bridge-sdk/message.ts";
-import type { PostUpdate } from "../packages/bridge-sdk/post.ts";
 
 export interface Played {
   readonly happening: Happening;
@@ -15,16 +13,12 @@ export interface Played {
 interface Causes {
   readonly engine: Engine;
   readonly self: string;
-  readonly writes: ReadonlyArray<OwnWrite>;
   readonly played: ReadonlyArray<Happening>;
-  readonly strangers: ReadonlyArray<string>;
 }
 
 type Judges = { readonly [Kind in Change["_tag"]]: (change: Extract<Change, { readonly _tag: Kind }>, causes: Causes) => boolean };
 
 const playedAs = <Kind extends Happening["_tag"]>({ played }: Causes, kind: Kind) => played.filter((happening): happening is Extract<Happening, { readonly _tag: Kind }> => happening._tag === kind);
-
-const isWritten = ({ engine, writes }: Causes, operation: OwnWrite["operation"], id: string) => writes.some((write) => write.operation === operation && (operation !== "post" || isTaken(write)) && isSame(engine, "message", write.message, id));
 
 const isBy = ({ engine }: Causes, who: string | undefined, told: string | null | undefined) => who === undefined || told === undefined || told === null || isSame(engine, "person", who, told);
 
@@ -34,19 +28,13 @@ const isSent = (causes: Causes, message: Message) =>
     return !("author" in message) || (isBy(causes, from, message.author.id) && (mine === undefined || message.author.isSelf === null || message.author.isSelf === mine));
   });
 
-const isOfAnUnnamedPost = (causes: Causes, id: string, thread: ThreadAddress, author: string | null | undefined, request?: string) =>
-  causes.writes.some((write) => write.operation === "post" && isTaken(write) && write.message === undefined && (request === undefined || write.request === request) && isAt(causes.engine, write.thread, thread)) &&
-  isBy(causes, causes.self, author) &&
-  ![...causes.strangers, ...causes.played.flatMap(messagesOf).map((sent) => sent.id)].some((known) => isSame(causes.engine, "message", known, id));
-
 const isReacted = (causes: Causes, { messageId, thread, userId }: Extract<Change, { readonly _tag: "ReactionAdded" | "ReactionRemoved" }>) =>
   playedAs(causes, "Reacted").some(({ id, chat, who }) => isSame(causes.engine, "message", id, messageId) && isAt(causes.engine, chat, thread) && isBy(causes, who, userId));
 
 const judges: Judges = {
-  MessageCreated: ({ message }, causes) => isWritten(causes, "post", message.id) || isSent(causes, message) || (!("author" in message && message.author.isSelf === false) && isOfAnUnnamedPost(causes, message.id, message.thread, "author" in message ? message.author.id : undefined)),
-  MessageEdited: ({ messageId, thread }, causes) => isWritten(causes, "edit", messageId) || playedAs(causes, "MessageChanged").some(({ id, chat }) => isSame(causes.engine, "message", id, messageId) && isAt(causes.engine, chat, thread)),
-  MessageDeleted: ({ messageId, thread }, causes) =>
-    isWritten(causes, "delete", messageId) || playedAs(causes, "MessageGone").some(({ id, chat }) => isSame(causes.engine, "message", id, messageId) && (chat === undefined || thread === undefined || isAt(causes.engine, chat, thread))),
+  MessageCreated: ({ message }, causes) => isSent(causes, message),
+  MessageEdited: ({ messageId, thread }, causes) => playedAs(causes, "MessageChanged").some(({ id, chat }) => isSame(causes.engine, "message", id, messageId) && isAt(causes.engine, chat, thread)),
+  MessageDeleted: ({ messageId, thread }, causes) => playedAs(causes, "MessageGone").some(({ id, chat }) => isSame(causes.engine, "message", id, messageId) && (chat === undefined || thread === undefined || isAt(causes.engine, chat, thread))),
   ReactionAdded: (change, causes) => isReacted(causes, change),
   ReactionRemoved: (change, causes) => isReacted(causes, change),
   ThreadUpdated: ({ info: { thread } }, { engine }) => isAt(engine, thread.id, thread),
@@ -59,14 +47,18 @@ const judges: Judges = {
 
 const isCaused = <Kind extends Change["_tag"]>(change: Extract<Change, { readonly _tag: Kind }>, causes: Causes) => (judges[change._tag] as (change: Change, causes: Causes) => boolean)(change, causes);
 
-const isStateOfAPost = (causes: Causes, { request, messageId, thread, state, upTo, recipient }: PostUpdate) => {
-  const { engine, writes } = causes;
-  const isOfAWrite = writes.some((write) => {
-    if (write.operation !== "post" || upTo === true || !isAt(engine, write.thread, thread)) return false;
-    if ((request !== undefined && request !== write.request) || (messageId !== undefined && !isSame(engine, "message", write.message, messageId))) return false;
-    return (state === "accepted" && isTaken(write)) || (state === "refused" && request !== undefined && !isTaken(write));
-  });
-  return isOfAWrite || playedAs(causes, "Receipt").some((receipt) => receipt.state === state && isSame(engine, "message", receipt.id, messageId) && isAt(engine, receipt.chat, thread) && isBy(causes, receipt.who, recipient) && (upTo !== true || receipt.andBefore === true));
+const isReceipt = (causes: Causes, { messageId, thread, state, upTo, recipient }: Extract<BridgeEvent, { readonly _tag: "PostUpdated" }>["update"]) =>
+  playedAs(causes, "Receipt").some((receipt) => receipt.state === state && isSame(causes.engine, "message", receipt.id, messageId) && isAt(causes.engine, receipt.chat, thread) && isBy(causes, receipt.who, recipient) && (upTo !== true || receipt.andBefore === true));
+
+const isEndOfTheSession = (causes: Causes, state: string) => playedAs(causes, "SessionEnded").some(({ why }) => state === "signed_out" || why === state) || (state === "signed_out" && playedAs(causes, "TokenEnds").length > 0);
+
+const sessionStates: ReadonlyArray<string> = ["signed_out", "locked", "replaced", "outdated"];
+
+const isOfTheService = ({ event, change }: Told, causes: Causes): boolean => {
+  if (change !== undefined) return isCaused(change, causes);
+  if (event._tag === "PostLinked") return false;
+  if (event._tag === "PostUpdated") return isReceipt(causes, event.update);
+  return event._tag !== "Health" || !sessionStates.includes(event.state) || isEndOfTheSession(causes, event.state);
 };
 
 const subjectOf = (change: Change) => {
@@ -77,25 +69,13 @@ const subjectOf = (change: Change) => {
   return change._tag === "PersonUpdated" ? change.person.id : change.key;
 };
 
-const uncaused = (event: BridgeEvent, causes: Causes): ReadonlyArray<string> => {
-  switch (event._tag) {
-    case "Batch":
-      return event.changes.filter((change) => !isCaused(change, causes)).map((change) => `${change._tag} of ${subjectOf(change)}`);
-    case "PostLinked":
-      return causes.writes.some(({ operation, request, message }) => operation === "post" && request === event.request && message !== undefined) || isOfAnUnnamedPost(causes, event.posted.id, event.posted.thread, event.posted.authorId, event.request) ? [] : [`PostLinked of ${event.request}`];
-    case "PostUpdated":
-      return isStateOfAPost(causes, event.update) ? [] : [`PostUpdated ${event.update.state} of ${event.update.messageId ?? event.update.request}`];
-    case "HistoryDone":
-    case "SyncGap":
-    case "Health":
-    case "AliasFound":
-      return [];
-  }
+const nameOf = ({ event, change }: Told) => {
+  if (change !== undefined) return `${change._tag} of ${subjectOf(change)}`;
+  if (event._tag === "PostLinked") return `PostLinked of ${event.request}`;
+  if (event._tag === "PostUpdated") return `PostUpdated ${event.update.state} of ${event.update.messageId ?? event.update.request}`;
+  return event._tag === "Health" ? `Health ${event.state}` : event._tag;
 };
 
-export const uncausedEvents = (engine: Engine, self: string, writes: ReadonlyArray<OwnWrite>, played: ReadonlyArray<Played>, strangers: ReadonlyArray<string>): ReadonlyArray<string> =>
-  engine.known.events(engine.binding).flatMap((event, place) => {
-    const hasBegun = ({ after }: { readonly after: number }) => after <= place;
-    const causes = { engine, self, writes: writes.filter(hasBegun), played: played.filter(hasBegun).map(({ happening }) => happening), strangers };
-    return uncaused(event, causes).map((told) => `the bridge told ${told}, and neither a write nor the service did that`);
-  });
+export const causedBy = (engine: Engine, self: string, played: ReadonlyArray<Played>) => (told: Told) => isOfTheService(told, { engine, self, played: played.filter(({ after }) => after <= told.place).map(({ happening }) => happening) });
+
+export const uncaused = (told: Told) => `the bridge told ${nameOf(told)}, and neither a write nor the service did that`;

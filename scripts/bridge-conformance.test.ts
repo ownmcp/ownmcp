@@ -16,6 +16,7 @@ import { ceilings } from "../packages/core/dispatcher.ts";
 import { fileProbes } from "./bridge-conformance-files.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
 import { lookupProbes } from "./bridge-conformance-lookup.ts";
+import { writeProbes } from "./bridge-conformance-posts.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
 import { withinTurns } from "../fixtures/chat/time.ts";
 import { casesFolder, conformance, contractFile, coverageProblems, generalCases, operationProblems, readContract, readSuites, resendWatch, runCase, sampleOf, type Suite, suiteReport } from "./bridge-conformance.ts";
@@ -224,22 +225,27 @@ describe.concurrent("a wrong bridge fails", () => {
   const elsewhere = <A extends { readonly thread: { readonly id: string } }>(request: A): A => ({ ...request, thread: { ...request.thread, id: "chat-other" } });
   const reworded = <A extends { readonly content: { readonly text: string } }>(request: A): A => ({ ...request, content: { ...request.content, text: "Another text" } });
   const other = MessageId.make("message-other");
+  const shownChat = (id: string) => JSON.stringify({ platform: "invented", account: "account-1", id });
   const ends = ["an accepted answer", "a refusal", "an answer that nobody can read", "the status 502", "a cut connection"];
 
   type Writes = Required<Pick<Connection, "post" | "edit" | "delete">>;
   const writing = (change: (writes: Writes) => Partial<Writes>) => connectedAs(({ post, edit, delete: remove }) => (post === undefined || edit === undefined || remove === undefined ? {} : change({ post, edit, delete: remove })));
 
   test.each([
-    ["posts into another chat", writing(({ post }) => ({ post: (request) => post(elsewhere(request)) })), "post", 'sent.chat: expected "2002", got "chat-other"', ["post write-1: the bridge told the chat chat-other, and only 2002 is right"], []],
+    ["posts into another chat", writing(({ post }) => ({ post: (request) => post(elsewhere(request)) })), "post", 'sent.chat: expected "2002", got "chat-other"', [`post write-1: the bridge told the chat ${shownChat("chat-other")}, and only ${shownChat("2002")} is right`], []],
     ["posts another text", writing(({ post }) => ({ post: (request) => post(reworded(request)) })), "post", 'sent.text: expected "An invented text", got "Another text"', [], []],
-    ["edits in another chat", writing(({ edit }) => ({ edit: (request) => edit(elsewhere(request)) })), "edit", 'sent.chat: expected "2002", got "chat-other"', ["edit write-1: the bridge told the chat chat-other, and only 2002 is right"], []],
+    ["edits in another chat", writing(({ edit }) => ({ edit: (request) => edit(elsewhere(request)) })), "edit", 'sent.chat: expected "2002", got "chat-other"', [`edit write-1: the bridge told the chat ${shownChat("chat-other")}, and only ${shownChat("2002")} is right`], []],
     ["edits another message", writing(({ edit }) => ({ edit: (request) => edit({ ...request, messageId: other }) })), "edit", 'sent.message: expected "116", got "message-other"', ["edit write-1: the service accepted it, and no MessageEdited arrived", "the bridge told MessageEdited of message-other, and neither a write nor the service did that"], []],
-    ["edits to another text", writing(({ edit }) => ({ edit: (request) => edit(reworded(request)) })), "edit", 'sent.text: expected "An invented text", got "Another text"', [], []],
+    ["edits to another text", writing(({ edit }) => ({ edit: (request) => edit(reworded(request)) })), "edit", 'sent.text: expected "An invented text", got "Another text"', ["edit write-1: the bridge told the text Another text, and only An invented text is right"], []],
     ["deletes another message", writing((writes) => ({ delete: (request) => writes.delete({ ...request, messageId: other }) })), "delete", 'sent.message: expected "116", got "message-other"', ["delete write-1: the service accepted it, and no MessageDeleted arrived", "the bridge told MessageDeleted of message-other, and neither a write nor the service did that"], ['on the own side, delete after an accepted answer: sent.message: expected "116", got "message-other"', "delete write-1: the service accepted it, and no MessageDeleted arrived", "the bridge told MessageDeleted of message-other, and neither a write nor the service did that"]],
     ["deletes on the own side alone", writing((writes) => ({ delete: (request) => writes.delete({ ...request, scope: "self" }) })), "delete", 'sent.scope: expected "everyone", got "self"', [], []],
-    ["answers with another id", writing(({ edit }) => ({ edit: (request) => edit({ ...request, id: WriteRequestId.make("write-other") }) })), "edit", 'request: expected "write-1", got "write-other"', [], []],
   ])("if it %s", async (_, candidate, operation, problem, told, ofTheOwnSide) => {
     expect(await probed(candidate, "Telegram")).toEqual(ends.map((after) => `${operation} after ${after}: ${problem}`).toSpliced(1, 0, ...told).concat(ofTheOwnSide));
+  });
+
+  test("if it answers with the id of another write", async () => {
+    const renamed = writing(({ edit }) => ({ edit: (request) => edit({ ...request, id: WriteRequestId.make("write-other") }) }));
+    expect(await probed(renamed, "Telegram")).toEqual(ends.map(() => "edit write-1: the answer names the write write-other, and only write-1 is right"));
   });
 
   test("if it posts into another chat in the case of a platform", async () => {
@@ -496,7 +502,7 @@ describe.concurrent("a wrong bridge fails", () => {
 
   test("if it reports the end of the session while the provider gives no answer", async () => {
     const hasty = reporting((event) => (event._tag === "Health" && event.state === "disconnected" ? { ...event, state: "signed_out" } : event));
-    expect(await probed(hasty, "Signal")).toEqual(["the bridge reported signed_out with a server error for the saved session", "the bridge reported signed_out with no answer for the saved session"]);
+    expect(await probed(hasty, "Signal")).toEqual(["the bridge told Health signed_out, and neither a write nor the service did that"]);
   });
 
   test("if it reports a refused session as a lost connection", async () => {
@@ -527,7 +533,9 @@ describe.concurrent("a wrong bridge fails", () => {
     const stale = changing((change) => (change._tag === "MessageEdited" ? { ...change, content: { ...change.content, text: "The first invented text" } } : change));
     const shifted = changing((change) => (change._tag === "MessageCreated" && change.message.contentState === "normal" ? { ...change, message: { ...change.message, mentions: change.message.mentions.map((mention) => ({ ...mention, start: mention.start - 1, end: mention.end - 1 })) } } : change));
     const { lines } = await alone(conformance(stale, contract, suites, { only: ["E-mail"], now, longest: briefly }));
-    expect(lines.filter((line) => line.startsWith("FAIL"))).toEqual(["own-edit", "own-edit-without-a-time", "message-edited"].map((id) => `FAIL Every platform, route linked, case ${id}`));
+    const wrong = lines.filter((line) => line.startsWith("FAIL"));
+    expect(wrong.filter((line) => line.includes("the bridge told the text The first invented text")).length).toBeGreaterThan(0);
+    expect(wrong.filter((line) => line.includes(", case "))).toEqual(["own-edit", "own-edit-without-a-time", "message-edited"].map((id) => `FAIL Every platform, route linked, case ${id}`));
     expect(await problemsWith(once, generalOf("Signal", "reaction-taken-back-and-repeated"))).toEqual(["step 6: no event arrived within 10 s"]);
     expect(await problemsWith(shifted, generalOf("Threema", "mentions-in-utf16-units"))).toContain("step 2: arrived.change.message.mentions[0].start: expected 3, got 2");
   });
@@ -643,7 +651,7 @@ describe.concurrent("a right bridge passes", () => {
         "not declared: Every platform, route web, case own-post-without-a-time: capabilities.json leaves out post",
         "not declared: Every platform, route web, case own-edit: capabilities.json leaves out edit",
         "not declared: Every platform, route web, case own-edit-without-a-time: capabilities.json leaves out edit",
-        ...[...fileProbes.filter(({ applies }) => applies === undefined), ...lookupProbes, ...endProbes, ...sessionProbes].flatMap(({ name, needs }) => {
+        ...[...fileProbes.filter(({ applies }) => applies === undefined), ...writeProbes, ...lookupProbes, ...endProbes, ...sessionProbes].flatMap(({ name, needs }) => {
           const missing = needs === "findPost" ? "post" : needs;
           return missing === "post" || missing === "edit" || missing === "delete" ? [`not declared: Every platform, route web, probe ${name}: capabilities.json leaves out ${missing}`] : [];
         }),
@@ -726,6 +734,8 @@ describe.concurrent("a right bridge passes", () => {
         ["case older-messages-as-later-events", "pushed history"],
         ["case mentions-in-utf16-units", "mentions"],
         ["case broken-mentions-left-out", "mentions"],
+        ["probe post-with-a-mention", "mentions"],
+        ["probe edit-with-a-mention", "mentions"],
         ["probe stopped-renewal-and-a-server-error", "renewal"],
         ["probe stopped-renewal-and-no-answer", "renewal"],
         ["probe stopped-renewal-and-a-refused-session", "renewal"],

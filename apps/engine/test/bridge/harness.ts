@@ -311,6 +311,7 @@ export const isOffered = ({ descriptor, messaging }: Bridge["capabilities"], rou
 export interface Engine {
   readonly binding: Binding;
   readonly known: Known;
+  readonly broken: () => ReadonlyArray<string>;
   readonly traffic: Traffic;
   readonly session: Session;
   readonly steps: Queue.Dequeue<Observed>;
@@ -353,6 +354,7 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
     let checkpoints: ReadonlyArray<Checkpoint> = [];
     const stepIds: Array<string> = [];
     const epochs = new Set<string>();
+    const broken: Array<string> = [];
     let open: { readonly connection: Connection; readonly scope: Scope.Closeable } | undefined;
     let latest: Connection | undefined;
 
@@ -405,8 +407,10 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
       Effect.sync(() => {
         const checkpoint = event._tag === "Batch" ? event.checkpoint : undefined;
         const seen = observed(BridgeEvent, event._tag, event);
-        const broken = checkpoint === undefined ? undefined : continued(checkpoint);
-        Queue.offerUnsafe(events, broken === undefined ? seen : { malformed: broken, of: event._tag });
+        const unfollowed = checkpoint === undefined ? undefined : continued(checkpoint);
+        const told = unfollowed === undefined ? seen : { malformed: unfollowed, of: event._tag };
+        Queue.offerUnsafe(events, told);
+        if ("malformed" in told) broken.push(`${told.of} breaks the contract: ${told.malformed.replaceAll(/\s+/gu, " ")}`);
         if ("malformed" in seen) return;
         if (checkpoint !== undefined) {
           checkpoints = [...checkpoints.filter(({ scope }) => scope !== checkpoint.scope), checkpoint];
@@ -484,6 +488,7 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
         return binding;
       },
       known,
+      broken: () => broken,
       traffic,
       session,
       steps,
