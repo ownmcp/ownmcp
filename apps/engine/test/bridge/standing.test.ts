@@ -263,7 +263,6 @@ describe("a start that nobody asks for", () => {
 
   test("comes by itself for an account that is resumed while an earlier start still sees the pause", async () => {
     const open = Latch.makeUnsafe();
-    const account: BridgeAccount = { bridge, route: RouteId.make("linked"), folders: { directory: scratch("private"), assets: scratch("assets") }, keeper: memoryKeeper().keeper, intake: intakeWith(), isStanding: true };
     let reads = 0;
     const accountOf = () =>
       Effect.suspend(() => {
@@ -271,6 +270,7 @@ describe("a start that nobody asks for", () => {
         return reads === 1 ? Effect.as(open.await, { ...account, isPaused: true }) : Effect.succeed(account);
       });
     const { pool, starts } = await pooled({ accountOf }, undefined, { bridge: "signing" });
+    const account: BridgeAccount = { bridge, route: RouteId.make("linked"), folders: { directory: scratch("private"), assets: scratch("assets") }, keeper: memoryKeeper().keeper, intake: intakeWith(), isStanding: true };
     const earlier = Effect.runPromise(Effect.scoped(Effect.exit(pool.connection("a"))));
     await settled(() => reads === 1);
     await Effect.runPromise(pool.stand("a"));
