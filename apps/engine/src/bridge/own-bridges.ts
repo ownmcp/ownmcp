@@ -4,7 +4,7 @@ import { build } from "../version.ts";
 import type { BridgeOptions } from "./loader.ts";
 import type { PoolOptions } from "./pool.ts";
 
-export type Declared = Pick<Capabilities, "accounts" | "signIn" | "state">;
+export type Declared = Pick<Capabilities, "accounts" | "deliveries" | "descriptor" | "messageIds" | "operations" | "signIn" | "state">;
 
 export type OwnBridges = Pick<BridgeOptions, "lock" | "target"> & Pick<PoolOptions, "admits" | "program"> & { readonly declared: Readonly<Record<string, Declared>> };
 

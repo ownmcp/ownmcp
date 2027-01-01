@@ -3,6 +3,7 @@ import path from "node:path";
 import { RegistryShown } from "@ownmcp.dev/contracts/grant";
 import { SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { Effect, Layer, Option, Schema } from "effect";
+import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import capabilities from "../../../../fixtures/chat/capabilities.json";
 import { freshSelector } from "../../src/account-registry.ts";
 import { BridgeConnections } from "../../src/bridge/host.ts";
@@ -32,7 +33,7 @@ export type BridgedOptions = {
   readonly home?: string;
 };
 
-export const probeDeclared: Declared = { accounts: "several", signIn: { pages: [], schemes: [] }, state: twoFormats };
+export const probeDeclared: Declared = { ...chatBridge.capabilities, accounts: "several", signIn: { pages: [], schemes: [] }, state: twoFormats, deliveries: [] };
 
 type Inside = { readonly connects: Connects; readonly person: PersonSteps; readonly connections: BridgeConnections; readonly lease: AccountLease["Service"]; readonly candidates: Candidates["Service"] };
 

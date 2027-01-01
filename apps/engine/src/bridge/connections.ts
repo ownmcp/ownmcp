@@ -7,14 +7,17 @@ import { Context, Effect, Layer, Option, Redacted, Scope, Stream } from "effect"
 import { AccountSource, type Recipes } from "../accounts.ts";
 import { Mirror } from "../daemon.ts";
 import { AccountLease } from "../dispatch.ts";
+import { DeviceJournal } from "../platform.ts";
 import { type SignInSource, SignInSources } from "../sign-in-steps.ts";
 import { isAdmitted } from "./admitted.ts";
 import { folderBridgesIn, folderCapabilities } from "./folder-bridge.ts";
 import { makeGenerations } from "./generation.ts";
 import { BridgeConnections } from "./host.ts";
+import type { IntakeOptions } from "./intake-commit.ts";
 import { type Declared, Development, OwnBridges } from "./own-bridges.ts";
 import { type BridgeAccount, type BridgePool, makePool } from "./pool.ts";
 import { privateFolder } from "./private-folder.ts";
+import { savedIntake } from "./saved-intake.ts";
 import { copyingKeeper, memoryKeeper, SessionClosed, type SessionKeeper } from "./session.ts";
 import { type SavedSession, savedKeeper } from "./session-store.ts";
 import { Bridges, bridgeStops } from "./stops.ts";
@@ -43,6 +46,8 @@ const borrowFrom =
       return Effect.fail(state._tag === "Unavailable" ? state.cause : new StoreRetired({ account, reason: "Disconnected" }));
     });
 
+const undeclared = { deliveries: [], operations: [] };
+
 const withoutFormat: SessionKeeper = { ...memoryKeeper().keeper, opened: Effect.fail(new SessionClosed({ health: { state: "incompatible", symptom: "undeclared_session_format" } })) };
 
 export const layerBridgeList = (installation: string) =>
@@ -60,6 +65,8 @@ export const withBridges = <R>(installation: string, enrolment: Layer.Layer<Acco
       const isDevelopment = yield* Development;
       const given = yield* SignInSources;
       const borrow = borrowFrom(yield* Mirror);
+      const device = yield* DeviceJournal;
+      const journal: IntakeOptions["journal"] = { fenceOf: (account, entity) => device.use(({ fenceOf }) => fenceOf(account, entity)) };
       const stops = yield* Bridges;
       const folderBridges = yield* folderBridgesIn(installation);
       const locked = new Set(lock.mappings.map(({ id }) => id));
@@ -90,7 +97,8 @@ export const withBridges = <R>(installation: string, enrolment: Layer.Layer<Acco
           const { integration: bridge, folder } = known;
           if (!locked.has(bridge) && !folderBridges.has(bridge)) return undefined;
           const found = yield* declaredOf(bridge);
-          return { ...placeOf(bridge, folder), keeper: found === undefined ? withoutFormat : savedKeeper({ borrow, account, folder, formats: found.state }) };
+          const intake = savedIntake({ borrow, journal, account: { platform: found?.descriptor.platform ?? bridge, id: account, capabilities: found ?? undeclared } });
+          return { ...placeOf(bridge, folder), intake, keeper: found === undefined ? withoutFormat : savedKeeper({ borrow, account, folder, formats: found.state }) };
         });
 
       const pool = yield* Scope.provide(

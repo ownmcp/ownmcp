@@ -10,7 +10,7 @@ const start: FromEngine = {
   id: "chat",
   root: "/tree",
   placements: ["node_modules/app"],
-  purpose: { _tag: "Connect", binding: { account: "a", route: RouteId.make("r"), generation: 1 }, folders: { directory: "/private", assets: "/assets" }, steps: [], lockMillis: 10 },
+  purpose: { _tag: "Connect", binding: { account: "a", route: RouteId.make("r"), generation: 1 }, folders: { directory: "/private", assets: "/assets" }, steps: [], lockMillis: 10, checkpoints: [{ scope: "account", epoch: "first", after: null, value: "17" }] },
   wasm: [{ placement: "node_modules/app", member: "a.wasm", size: 3 }],
 };
 const piece: FromEngine = { _tag: "Piece", bytes: Uint8Array.of(0, 255, 123) };
