@@ -55,6 +55,8 @@ const keptOf = (account: string) =>
 
 const deletions = Effect.runSync(SubscriptionRef.make<ReadonlyMap<string, Deletion>>(new Map()));
 
+export const allDeletions = SubscriptionRef.changes(deletions);
+
 const current = (account: string) => Effect.map(SubscriptionRef.get(deletions), (all) => all.get(account) ?? null);
 
 const record = (account: string, deletion: Deletion) => SubscriptionRef.update(deletions, (all) => new Map(all).set(account, deletion));

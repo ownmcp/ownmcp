@@ -43,7 +43,7 @@ test.describe("what the page shows", () => {
     ["checkpoint", "Check needed", null],
     ["signedOut", "Signed out", null],
     ["disconnected", "Disconnected", null],
-    ["deleting", "Deleting", null],
+    ["deleting", "Not deleted yet", null],
     ["unsupported", "Not supported", null],
   ] as const) {
     test(`an account that is ${word} has its word and ${use === null ? "a sentence in place of the switch" : `a switch that is ${use ? "on" : "off"}`}`, async ({ page }) => {

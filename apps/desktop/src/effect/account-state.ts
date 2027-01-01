@@ -7,7 +7,7 @@ import { cn } from "./ui/utils.ts";
 
 export type AccountChange = "resume" | "pause" | "disconnect";
 
-export type ShownState = AccountState | "removing" | "signingIn" | "notConnected";
+export type ShownState = AccountState | "removing" | "notDeleted" | "signingIn" | "notConnected";
 
 const states: Readonly<Record<ShownState, { readonly word: string; readonly dot: string; readonly inUse: boolean | null; readonly turn: number }>> = {
   active: { word: "Connected", dot: "bg-success", inUse: true, turn: 0 },
@@ -18,8 +18,9 @@ const states: Readonly<Record<ShownState, { readonly word: string; readonly dot:
   signingIn: { word: "Signing in", dot: "bg-muted-foreground", inUse: null, turn: 5 },
   notConnected: { word: "Not connected", dot: "bg-muted-foreground", inUse: null, turn: 6 },
   removing: { word: accountCopy.removingState, dot: "bg-muted-foreground", inUse: null, turn: 7 },
-  deleting: { word: "Deleting", dot: "bg-muted-foreground", inUse: null, turn: 8 },
-  unsupported: { word: "Not supported", dot: "bg-muted-foreground", inUse: null, turn: 9 },
+  notDeleted: { word: "Not deleted yet", dot: "bg-destructive", inUse: null, turn: 8 },
+  deleting: { word: "Deleting", dot: "bg-muted-foreground", inUse: null, turn: 9 },
+  unsupported: { word: "Not supported", dot: "bg-muted-foreground", inUse: null, turn: 10 },
 };
 
 type Halt = string | null | undefined;
@@ -41,6 +42,7 @@ export const nextSteps: Readonly<Record<ShownState, NextStep | null>> = {
   signingIn: null,
   notConnected: null,
   removing: null,
+  notDeleted: null,
   deleting: null,
   unsupported: null,
 };
