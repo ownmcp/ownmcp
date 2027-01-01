@@ -6,7 +6,6 @@ import { LackBadge, StateBadge } from "./account-state.ts";
 import { cancel, catchUp, change, check, coolDown, follow, known as knowns, present, reading, rest, start, untilLoaded } from "./accounts.ts";
 import { connectCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
 import { adding, asked, canTryAgain, checkBegun, coolsUntil, dismissed, hidden, holderOf, isRunning, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, Target, targetOf } from "./connecting.ts";
-import { CopyText } from "./copy.ts";
 import { failures, integrationCopy, lackSentence, lackWords, missingSites, newestLink, noteOf } from "./integration-copy.ts";
 import { isLoading, type Lack, lackOf, listedSites, listState, onlySite, siteIn } from "./integration-state.ts";
 import { Notice } from "./locked.ts";
@@ -17,6 +16,7 @@ import { Icon } from "./ui/icon.ts";
 import { CheckIcon, ChevronRightIcon, CircleAlertIcon, InfoIcon, PlusIcon } from "./ui/icons.ts";
 import { Skeleton } from "./ui/skeleton.ts";
 import { cn } from "./ui/utils.ts";
+import { Reached, ReachPlace } from "./places.ts";
 import { type Offer, WayButtons, waysOf } from "./ways.ts";
 
 const aimed = { target: Target };
@@ -37,7 +37,7 @@ export const AddAccount = Command.make("ownmcp/AddAccount", { args: { opener: Sc
 
 export const CheckIntegrations = Command.make("ownmcp/CheckIntegrations", {}, () => change(checkBegun));
 
-export const CopyNewestLink = CopyText.make({ text: newestLink });
+export const reachNewest = (reached: Reached) => ReachPlace.make({ place: "newestVersion", address: newestLink, reached });
 
 const CancelSignIn = Command.make("ownmcp/CancelSignIn", { args: aimed }, ({ target }) => cancel(target));
 
@@ -110,8 +110,8 @@ const Message = UiSchema.TaggedEnum({
   ClickedCancel: aimed,
   ClickedShow: { attempt: Schema.String },
   ClickedCheck: {},
-  ClickedCopy: {},
-  Copied: { done: Schema.Boolean },
+  ClickedNewest: {},
+  ReachedNewest: { reached: Reached },
 });
 
 type Named = { readonly site: string; readonly logo: string | null; readonly label: string | null; readonly holder: string | null; readonly lack: string | null };
@@ -175,15 +175,15 @@ const skeletonNames = ["w-18", "w-14", "w-22"] as const;
 export const SignInNoDeps = Html.component({
   name: "SignIn",
   props: Schema.Struct({ waiting: Schema.Boolean }),
-  model: Schema.Struct({ known: Known, drawn: Known, copied: Schema.NullOr(Schema.Boolean) }),
+  model: Schema.Struct({ known: Known, drawn: Known, reached: Reached }),
   message: Message,
 }).make({
-  init: () => ({ known: nothingKnown, drawn: nothingKnown, copied: null }),
+  init: () => ({ known: nothingKnown, drawn: nothingKnown, reached: null }),
   update: ($, message) =>
     Message.match(message, {
       Changed: ({ known }) => {
         const before = $.model.known;
-        const next = $.evolve({ known, drawn: known.screen === null ? $.model.drawn : known, copied: known.screen === before.screen ? $.model.copied : null });
+        const next = $.evolve({ known, drawn: known.screen === null ? $.model.drawn : known, reached: known.screen === before.screen ? $.model.reached : null });
         if (before.screen !== null && known.screen === null) return next.run(FocusAfterSignIn.make(known.left).pipe(Command.asNoop));
         return offersWay(before) && !offersWay(known) && (known.screen?.of === "sites" || shownSignIn(known) === null) ? next.run(FocusFirstButton.make({}).pipe(Command.asNoop)) : next;
       },
@@ -192,9 +192,9 @@ export const SignInNoDeps = Html.component({
       ClickedStart: ({ target }) => $.evolve({}).run(StartSignIn.make({ target, opener: null }).pipe(Command.asNoop)),
       ClickedCancel: ({ target }) => $.evolve({}).run(CancelSignIn.make({ target }).pipe(Command.asNoop)),
       ClickedShow: ({ attempt }) => $.evolve({}).run(ShowWindow.make({ attempt }).pipe(Command.asNoop)),
-      ClickedCheck: () => $.evolve({ copied: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
-      ClickedCopy: () => $.evolve({ copied: null }).run(CopyNewestLink.pipe(Command.map((done) => Message.Copied({ done })))),
-      Copied: ({ done }) => $.evolve({ copied: done }),
+      ClickedCheck: () => $.evolve({ reached: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
+      ClickedNewest: () => $.run(reachNewest($.model.reached).pipe(Command.map((reached) => Message.ReachedNewest({ reached })))),
+      ReachedNewest: ({ reached }) => $.evolve({ reached }),
     }),
   subscriptions: ({ model: { known } }) => [
     Subscription.make("known", Stream.map(knowns, (known) => Message.Changed({ known }))),
@@ -206,7 +206,7 @@ export const SignInNoDeps = Html.component({
     ...[...new Set(known.signIns.flatMap((held) => pausesUntil(held) ?? []))].map((until) => Subscription.make("pausing", until, (until) => Stream.drain(Stream.fromEffect(rest(until))))),
     ...known.signIns.flatMap((held) => (coolsUntil(held) === null ? [] : [Subscription.make("cooling", [held.integration, held.account ?? ""], ([integration, account]) => Stream.drain(Stream.fromEffect(coolDown({ integration, account: account === "" ? null : account }))))])),
   ],
-  view: (h, { known, drawn, copied }) => {
+  view: (h, { known, drawn, reached }) => {
     const { waiting } = h.props;
     const { screen } = drawn;
     const quiet = { variant: "outline", size: "sm" } as const;
@@ -214,7 +214,7 @@ export const SignInNoDeps = Html.component({
 
     const footer = (...buttons: ReadonlyArray<View.Content<typeof Message.Type> | null>) => DialogFooter(h).key("footer").children(...buttons);
 
-    const ways = (offers: ReadonlyArray<Offer>, onCheck: typeof Message.Type = Message.ClickedCheck()) => WayButtons(h, offers, { trying: waiting || drawn.checking, copied, onCheck, onCopy: Message.ClickedCopy() });
+    const ways = (offers: ReadonlyArray<Offer>, onCheck: typeof Message.Type = Message.ClickedCheck()) => WayButtons(h, offers, { trying: waiting || drawn.checking, reached, onCheck, onNewest: Message.ClickedNewest() });
 
     const steady = (leaving: View.Content<typeof Message.Type>, coming: View.Content<typeof Message.Type> | null = null) => DialogFooter(h, { apart: true }).key("footer").children(leaving, coming);
 
@@ -248,13 +248,13 @@ export const SignInNoDeps = Html.component({
       if (state === "loading") return listing(integrationCopy.getting, skeleton());
       if (state === "failed" && failure !== undefined) {
         const { title, text } = failures[failure];
-        return listing(null, Notice(h, { role: "alert", icon: CircleAlertIcon, title, text, describes: dialog }), noted(noteOf(drawn, copied, "failure"), ...ways(waysOf({ _tag: "Failed", failure }))));
+        return listing(null, Notice(h, { role: "alert", icon: CircleAlertIcon, title, text, describes: dialog }), noted(noteOf(drawn, reached, "failure"), ...ways(waysOf({ _tag: "Failed", failure }))));
       }
       if (state === "empty")
         return listing(
           null,
           Notice(h, { role: "status", icon: InfoIcon, title: integrationCopy.emptyTitle, text: integrationCopy.emptyText, describes: dialog }),
-          registry === null ? null : noted(noteOf(drawn, copied, "empty"), ...ways([{ way: "check", variant: "outline" }])),
+          registry === null ? null : noted(noteOf(drawn, reached, "empty"), ...ways([{ way: "check", variant: "outline" }])),
         );
       const only = onlySite(drawn);
       return listing(
@@ -276,7 +276,7 @@ export const SignInNoDeps = Html.component({
             );
           }),
         ),
-        failure === undefined ? null : noted(drawn.checking ? noteOf(drawn, copied, "failure") : [missingSites(failure), noteOf(drawn, copied, "failure")].filter((part) => part !== null).join(" "), ...ways([{ way: failures[failure].updates ? "copy" : "again", variant: "outline" }])),
+        failure === undefined ? null : noted(drawn.checking ? noteOf(drawn, reached, "failure") : [missingSites(failure), noteOf(drawn, reached, "failure")].filter((part) => part !== null).join(" "), ...ways([{ way: failures[failure].updates ? "newest" : "again", variant: "outline" }])),
       );
     };
 
@@ -301,7 +301,7 @@ export const SignInNoDeps = Html.component({
           dialog,
           named,
           { title: connectCopy.notStartedTitle(site), text: lackSentence(lack, site, drawn.version) },
-          noted(noteOf(drawn, copied, "failure"), leave(dialog, connectCopy.close), ...ways(waysOf(lack), Message.ClickedStart({ target }))),
+          noted(noteOf(drawn, reached, "failure"), leave(dialog, connectCopy.close), ...ways(waysOf(lack), Message.ClickedStart({ target }))),
         );
       if (lack?._tag === "NeedsUpdate" || lack?._tag === "SwitchedOff") {
         const { title, text } = lackWords(lack, site, drawn.version);
@@ -309,7 +309,7 @@ export const SignInNoDeps = Html.component({
           dialog,
           named,
           words,
-          noted(noteOf(drawn, copied, lack._tag === "SwitchedOff" ? "switchedOff" : "failure"), ...ways(waysOf(lack))),
+          noted(noteOf(drawn, reached, lack._tag === "SwitchedOff" ? "switchedOff" : "failure"), ...ways(waysOf(lack))),
           Notice(h, { role: "status", icon: InfoIcon, title, text: text ?? "" }).key("lack"),
         );
       }
@@ -358,7 +358,7 @@ export const SignInNoDeps = Html.component({
   },
 });
 
-export const SignIn = SignInNoDeps.pipe(Component.provide([CopyText.layer]));
+export const SignIn = SignInNoDeps;
 
 const AddMessage = UiSchema.TaggedEnum({ Changed: { shown: Schema.Boolean }, Clicked: {} });
 

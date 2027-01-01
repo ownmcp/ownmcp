@@ -10,7 +10,7 @@ export const LostStore = Schema.Struct({ store: StoreName, state: StoreState });
 
 export type LostStore = typeof LostStore.Type;
 
-export type Notice = { readonly text: string; readonly again: boolean; readonly way: "without" | "fresh" | "remove" | null; readonly lost: ReadonlyArray<LostStore>; readonly about: ReadonlyArray<CheckedStore["store"]> };
+export type Notice = { readonly text: string; readonly again: boolean; readonly way: "without" | "fresh" | "remove" | "newest" | null; readonly lost: ReadonlyArray<LostStore>; readonly about: ReadonlyArray<CheckedStore["store"]> };
 
 type Subject = "journal" | "settings" | "both" | "register" | "registrations";
 
@@ -139,10 +139,12 @@ const namesOf = (stores: Stores) => stores.map(({ store }) => store);
 
 const reasonOf = (stores: Stores | null) => (["newer_version", "storage_full"] as const).find((reason) => stores?.some((held) => held.reason === reason)) ?? null;
 
+const goingOn = (reason: ReturnType<typeof reasonOf>) => ({ again: reason === "storage_full", way: reason === "newer_version" ? ("newest" as const) : null });
+
 const unlistedNotice = (closed: Stores): Notice | null => {
   if (closed.length === 0) return null;
   const reason = reasonOf(closed);
-  return { text: reason === null ? copy.changed : reasons[reason], again: reason !== null, way: null, lost: [], about: namesOf(closed) };
+  return { text: reason === null ? copy.changed : reasons[reason], ...goingOn(reason), lost: [], about: namesOf(closed) };
 };
 
 export const noticeOf = (stores: Stores | null): Notice | null => {
@@ -152,7 +154,7 @@ export const noticeOf = (stores: Stores | null): Notice | null => {
   const ofAccounts = all.filter(isOfAccounts);
   const closed = ofAccounts.length > 0 ? ofAccounts : all;
   const reason = reasonOf(closed);
-  if (reason !== null) return { text: reasons[reason], again: true, way: null, lost: [], about: namesOf(closed.filter((held) => held.reason === reason)) };
+  if (reason !== null) return { text: reasons[reason], ...goingOn(reason), lost: [], about: namesOf(closed.filter((held) => held.reason === reason)) };
   const restarting = closed.filter(({ restartFirst }) => restartFirst);
   if (restarting.length > 0) return { text: stateOf(restarting) === "missing" ? whileRunning[subjectOf(restarting)] : copy.changed, again: false, way: null, lost: [], about: namesOf(restarting) };
   const locked = closed.filter(({ state }) => state === "locked");

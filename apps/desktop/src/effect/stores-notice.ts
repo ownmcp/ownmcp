@@ -5,17 +5,19 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import { mac, windows, YourKeyStore } from "$lib/platform.ts";
 import { engine } from "$lib/shell.ts";
 import { places } from "./catalog.ts";
-import { CopyText } from "./copy.ts";
+import { newestLink, reachedNote } from "./integration-copy.ts";
 import { readLimits } from "./limits.ts";
 import { LockedNotice, Notice as PlainNotice, TryAgain } from "./locked.ts";
 import { failureLine } from "./pages/lines.ts";
 import { rereading } from "./pages/reads.ts";
+import { PlaceName, Reached, ReachPlace } from "./places.ts";
 import { assistantsUnloaded } from "./registration-words.ts";
 import { dailySpentUntil, dataOf, journalIsNew, LostStore, type Notice, noticeOf, ownLimitsGone, sameLost, signInAgain, startedOf, stateOf, type Stores, subjectOf, usedText } from "./stores.ts";
 import { followStores, RenewStores, Shared, sharedStores, tryStores } from "./stores-run.ts";
 import { Button } from "./ui/button.ts";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle, LeaveButton } from "./ui/dialog.ts";
 import { InfoIcon } from "./ui/icons.ts";
+import { NewestButton } from "./ways.ts";
 
 const copy = {
   close: "Close",
@@ -79,12 +81,14 @@ const steps = {
       ? "Press Windows and R together, and paste this path:"
       : "In your file manager, press Ctrl and L together, and paste this path. Then open the file.",
   quit: `Quit OwnMCP from its ${mac ? "menu bar" : "tray"} icon.`,
+  guide: "Open the guide",
+  unopened: "The guide did not open.",
   copy: "Copy path",
   copied: "Copied",
   uncopied: "Copying did not work. Select the path and copy it yourself.",
 };
 
-const openGuide: Step = { text: `Open the guide. ${steps.open}`, after: 'Go to the part "If an entry is not a key".' };
+const openGuide: Step = { text: "Open the guide.", after: 'Go to the part "If an entry is not a key".' };
 
 const damaged = {
   button: "Show how",
@@ -116,7 +120,7 @@ const fresh = {
   lost: "Your accounts in OwnMCP, saved messages, your limits and active times, the rights of your assistants, and the record of sent messages and used limits.",
   stays: (sites: ReadonlyArray<string>) => `Everything on ${sites.length === 1 ? sites[0] : "the sites"}. Your old data stays on your device.`,
   steps: (guided: boolean): ReadonlyArray<Step> => [
-    ...(guided ? [{ text: `Open the guide first. ${steps.open}` }] : []),
+    ...(guided ? [{ text: "Open the guide first." }] : []),
     { text: steps.quit },
     { text: guided ? "Move its data folder away, as the guide shows." : "Move its data folder away. The folder is named dev.ownmcp.desktop." },
     { text: "Open OwnMCP. Add your accounts and connect your assistants again.", after: "Each assistant can then read and write until you change it under Assistants." },
@@ -137,8 +141,8 @@ const StoresMessage = UiSchema.TaggedEnum({
   ClickedWay: { asking: Asking },
   Dismissed: {},
   Confirmed: { lost: Schema.Array(LostStore) },
-  ClickedCopy: { path: Schema.String },
-  Copied: { done: Schema.Boolean },
+  ClickedPlace: { place: PlaceName, address: Schema.String },
+  ReachedPlace: { reached: Reached },
   Focused: {},
 });
 
@@ -211,10 +215,11 @@ const foldersOf = (path: string) => path.match(/[^\\/]*[\\/]|[^\\/]+$/gu) ?? [];
 const GuidedContent = <Msg>(
   h: Html.H<Msg>,
   dialog: DialogParts,
-  { asking: { way, lost }, sites, guide, copied, onCopy }: { readonly asking: Asking; readonly sites: ReadonlyArray<string>; readonly guide: string | null; readonly copied: boolean | null; readonly onCopy: (path: string) => NoInfer<Msg> },
+  { asking: { way, lost }, sites, guide, reached, onGuide }: { readonly asking: Asking; readonly sites: ReadonlyArray<string>; readonly guide: string | null; readonly reached: Reached; readonly onGuide: (path: string) => NoInfer<Msg> },
 ) => {
   const removes = way === "remove";
   const title = removes ? damaged.title(lost.length) : fresh.title;
+  const byHand = (at: number) => guide !== null && at === 0 && reached !== null;
   const listed = removes ? damaged.steps(lost.length, dataOf(lost)) : fresh.steps(guide !== null);
   return DialogContent(
     h,
@@ -224,7 +229,7 @@ const GuidedContent = <Msg>(
       label: title,
       footer: DialogFooter(h, { apart: true }).children(
         LeaveButton(h, dialog, copy.close),
-        guide === null ? null : Button(h, { size: "sm", onPress: onCopy(guide) }).children(copied === true ? steps.copied : steps.copy),
+        guide === null ? null : Button(h, { size: "sm", onPress: onGuide(guide) }).children(reached === null ? steps.guide : reached === "copied" ? steps.copied : steps.copy),
       ),
     },
     DialogHeader(h).class("pr-6").children(DialogTitle(h, dialog).class("leading-5").children(title), DialogDescription(h, dialog).class("leading-5 text-pretty").children(removes ? damaged.about : fresh.about)),
@@ -240,9 +245,9 @@ const GuidedContent = <Msg>(
         h.li.key(text).class("grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-2").children(
           h.span.class("font-medium tabular-nums").children(`${at + 1}.`),
           h.div.class("text-muted-foreground flex min-w-0 flex-col gap-2").children(
-            h.p.class("text-pretty").children(text),
-            guide === null || at > 0 ? null : h.p.attr("data-slot", "guide-path").class("selectable bg-muted text-foreground rounded-md px-2.5 py-2 text-xs leading-4 wrap-anywhere").children(...foldersOf(guide).flatMap((folder) => [folder, h.wbr])),
-            guide === null || at > 0 ? null : h.p.attr("role", "status").class(copied === false ? "text-xs leading-4" : "sr-only").children(copied === null ? null : copied ? steps.copied : steps.uncopied),
+            h.p.class("text-pretty").children(byHand(at) ? `${text} ${steps.open}` : text),
+            guide === null || !byHand(at) ? null : h.p.attr("data-slot", "guide-path").class("selectable bg-muted text-foreground rounded-md px-2.5 py-2 text-xs leading-4 wrap-anywhere").children(...foldersOf(guide).flatMap((folder) => [folder, h.wbr])),
+            guide === null || at > 0 ? null : h.p.attr("role", "status").class(reached === "unopened" || reached === "uncopied" ? "text-xs leading-4" : "sr-only").children(reached === null ? null : steps[reached]),
             after === undefined ? null : h.p.class("text-foreground text-pretty").children(after),
           ),
         ),
@@ -262,12 +267,12 @@ export const StoresNoticeNoDeps = Html.component({
     open: Schema.Boolean,
     used: Schema.Array(UsedLimit),
     guide: Schema.NullOr(Schema.String),
-    copied: Schema.NullOr(Schema.Boolean),
+    reached: Reached,
     spent: Schema.NullOr(Schema.Number),
   }),
   message: StoresMessage,
 }).make({
-  init: () => ({ stores: null, renewing: false, failure: null, now: Date.now(), trying: false, asking: null, open: false, used: [], guide: null, copied: null, spent: null }),
+  init: () => ({ stores: null, renewing: false, failure: null, now: Date.now(), trying: false, asking: null, open: false, used: [], guide: null, reached: null, spent: null }),
   update: ($, message) => {
     const { stores: before, renewing, trying, asking, open } = $.model;
     const busy = renewing || trying || $.props.waits;
@@ -281,11 +286,11 @@ export const StoresNoticeNoDeps = Html.component({
       ReadGuide: ({ path }) => $.evolve({ guide: path }),
       ClickedAgain: () => (busy ? $ : $.evolve({ trying: true }).run(CheckStores.make({}))),
       Checked: () => $.evolve({ trying: false }),
-      ClickedWay: ({ asking }) => (busy || !isOffered(asking, before) ? $ : $.evolve({ asking, open: true, used: [], copied: null })),
+      ClickedWay: ({ asking }) => (busy || !isOffered(asking, before) ? $ : $.evolve({ asking, open: true, used: [], reached: null })),
       Dismissed: () => $.evolve({ open: false }),
       Confirmed: ({ lost }) => (busy || !open || asking?.way !== "without" || !sameLost(asking.lost, lost) ? $ : $.evolve({ open: false }).run(RenewStores.make({ lost }).pipe(Command.asNoop))),
-      ClickedCopy: ({ path }) => $.evolve({ copied: null }).run(CopyText.make({ text: path }).pipe(Command.map((done) => StoresMessage.Copied({ done })))),
-      Copied: ({ done }) => $.evolve({ copied: done }),
+      ClickedPlace: ({ place, address }) => $.run(ReachPlace.make({ place, address, reached: $.model.reached }).pipe(Command.map((reached) => StoresMessage.ReachedPlace({ reached })))),
+      ReachedPlace: ({ reached }) => $.evolve({ reached }),
       Focused: () => $,
     });
   },
@@ -303,7 +308,7 @@ export const StoresNoticeNoDeps = Html.component({
         ]
       : []),
   ],
-  view: (h, { stores, renewing, failure, now, trying, asking, open, used, guide, copied, spent }) => {
+  view: (h, { stores, renewing, failure, now, trying, asking, open, used, guide, reached, spent }) => {
     const { waits, sites, onAccount, hidesAssistants = false } = h.props;
     const notice = noticeOf(stores);
     const started = notice === null ? startedOf(stores, { now, spent, onAccount }) : null;
@@ -317,9 +322,11 @@ export const StoresNoticeNoDeps = Html.component({
         const told = (notice?.way === asking?.way ? place : dialog.finalFocus(place)).children(
           notice === null
             ? null
-            : LockedNotice(h, { text: notice.way === "remove" && guide !== null ? `${notice.text} ${damaged.exactly(notice.lost.length)}` : notice.text })(
+            : LockedNotice(h, { text: notice.way === "remove" && guide !== null ? `${notice.text} ${damaged.exactly(notice.lost.length)}` : notice.way === "newest" && reached !== null ? `${notice.text} ${reachedNote(reached)}` : notice.text })(
                 notice.way === null || (notice.way === "remove" && guide === null)
                   ? null
+                  : notice.way === "newest"
+                  ? NewestButton(h, { reached, onPress: StoresMessage.ClickedPlace({ place: "newestVersion", address: newestLink }) }).key("newest")
                   : Button(h, {
                       variant: "outline",
                       size: "sm",
@@ -340,11 +347,11 @@ export const StoresNoticeNoDeps = Html.component({
             ? null
             : asking.way === "without"
               ? WithoutContent(h, dialog, { lost: asking.lost, used: usedText(used, now), waits: disabled, onStart: StoresMessage.Confirmed({ lost: asking.lost }) })
-              : GuidedContent(h, dialog, { asking, sites, guide, copied, onCopy: (path) => StoresMessage.ClickedCopy({ path }) }),
+              : GuidedContent(h, dialog, { asking, sites, guide, reached, onGuide: (path) => StoresMessage.ClickedPlace({ place: "freshStartGuide", address: path }) }),
         );
       },
     });
   },
 });
 
-export const StoresNotice = StoresNoticeNoDeps.pipe(Component.provide([CheckStores.layer, CopyText.layer, RenewStores.layer]));
+export const StoresNotice = StoresNoticeNoDeps.pipe(Component.provide([CheckStores.layer, RenewStores.layer]));
