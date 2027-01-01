@@ -263,6 +263,25 @@ describe.concurrent("an own post whose id comes without a time", () => {
   });
 });
 
+describe.concurrent("the accepted state of an own post", () => {
+  const receipts = () => {
+    const found = readSuites(casesFolder).flatMap(({ platform, cases }) => (platform === "WhatsApp" ? cases.cases : [])).find(({ id }) => id === "receipts-per-recipient");
+    if (found === undefined) throw new Error("WhatsApp has no case receipts-per-recipient");
+    return found;
+  };
+
+  const accepted = ({ request, posted: { id, thread } }: Link): BridgeEvent => ({ _tag: "PostUpdated", update: { thread, request, messageId: id, state: "accepted" } });
+
+  test("passes before the state that a case expects", async () => {
+    expect(await problemsWith(reporting((event) => (event._tag === "PostLinked" ? [event, accepted(event)] : [event])), receipts())).toEqual([]);
+  });
+
+  test("fails in place of the state that a case expects", async () => {
+    const problems = await problemsWith(reporting((event) => (event._tag === "PostLinked" ? [event, accepted(event)] : event._tag === "PostUpdated" ? [] : [event])), receipts());
+    expect(problems).toEqual(["step 6: no event arrived within 10 s"]);
+  });
+});
+
 describe.concurrent("own posts in two chats", () => {
   const inTwoChats = (candidate: Candidate, held = sample) => alone(Effect.map(probeReport(candidate, "linked", { longest: briefly, sample: held }, writeProbes.filter(({ name }) => name === "events-in-two-chats")), ({ lines }) => lines));
 

@@ -155,7 +155,7 @@ describe.concurrent("the conformance cases", () => {
 
   test("end for a bridge that never closes its connection", async () => {
     const lasting = candidateWith({ connect: (host, checkpoints) => Effect.andThen(Effect.addFinalizer(() => Effect.never), chatBridge.connect(host, checkpoints)) });
-    expect(await endOf(lasting, Duration.seconds(3))).toEqual([["after the last step: the bridge did not end its connection, and the case did not end within 19 s"], ["the bridge did not end its connection, and the probe connect did not end within 19 s"]]);
+    expect(await endOf(lasting, Duration.seconds(2))).toEqual([["after the last step: the bridge did not end its connection, and the case did not end within 16 s"], ["the bridge did not end its connection, and the probe connect did not end within 16 s"]]);
   });
 
   test("name the thread that a withheld message lacks", async () => {

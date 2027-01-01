@@ -640,7 +640,7 @@ const playedCase = ({ stage: staged, without: features }: Candidate, bridge: Bri
       if (isListed(arrived, bridgeCase, isOwnPerson, step) || joinsAnOwnId(arrived, bridgeCase, step)) return true;
       if ("change" in arrived) return isOwn(arrived) && !(step !== undefined && "change" in step && isObject(arrived.change["message"]) && isMessageOf(step.change, arrived.change["message"]["id"]));
       if (owed.some((link) => differences(link, withOwnIds(link, arrived.event), "link").length === 0)) return true;
-      if (isAcceptedPost(arrived.event) && !(step !== undefined && "event" in step && isObject(step.event) && step.event["_tag"] === "PostUpdated")) return true;
+      if (isAcceptedPost(arrived.event) && (step === undefined || !isAwaitedBy(step, arrived))) return true;
       const { _tag: kind, state } = arrived.event;
       const isAwaited = step !== undefined && "event" in step && isObject(step.event) && step.event["state"] === state;
       return kind === "Health" && !isAwaited && bridgeCase.allows?.some((allowed) => allowed === state) === true;
