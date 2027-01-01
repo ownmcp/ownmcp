@@ -866,6 +866,18 @@ describe.concurrent("a bridge that no case can judge", () => {
     expect({ ...(await reportOf(refused, [suiteOf(platform)])), opened }).toEqual({ lines: [...refusals, "No case ran."], failures: refusals.length, opened: 0 });
   });
 
+  test("keeps the whole report if its service throws", async () => {
+    const throwing: Candidate = {
+      ...defaultCandidate,
+      stage: () => {
+        throw new Error("no port is free");
+      },
+    };
+    const { lines } = await reportOf(throwing, [suiteOf("LINE")]);
+    const reported = lines.join("\n");
+    expect([/^FAIL route linked: .*no port is free/mu, /^FAIL Every platform, route linked, probe .*no port is free/mu, /^FAIL LINE, route linked, case .*\n.* rule: .*\n.*no port is free/mu].filter((place) => !place.test(reported))).toEqual([]);
+  });
+
   test("fails the case in which a kind arrives that its file does not name", async () => {
     const seen = invented([{ service: { _tag: "PersonSeen", who: "person-2", name: "Bo Example" } }, { change: { _tag: "PersonUpdated", person: { id: "person-2", name: "Bo Example", isSelf: false } }, source: "live" }]);
     expect(await problemsWith(defaultCandidate, seen)).toEqual([]);
