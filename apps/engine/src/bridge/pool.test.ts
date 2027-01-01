@@ -5,7 +5,7 @@ import { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { RouteId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { DateTime, Duration, Effect, Exit, Fiber, References, Schema, Scope } from "effect";
+import { Clock, DateTime, Duration, Effect, Exit, Fiber, References, Schema, Scope } from "effect";
 import { pooled } from "../../test/bridge/pooled.ts";
 import { bridge, registryOf } from "../../test/bridge/library.ts";
 import { isAlive, settled } from "../../test/bridge/worker.ts";
@@ -799,6 +799,27 @@ describe("the sign-in of an account that has a worker", () => {
       return { call, alive: alive(), isStarted: starting.pollUnsafe() !== undefined };
     })));
     expect(seen).toEqual({ call: "SessionUnavailable", alive: 1, isStarted: false });
+  }, 60_000);
+
+  test("is alone when it starts after a call has found the account free", async () => {
+    const { use, start, pids, alive } = await signing();
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const scope = yield* Effect.scope;
+      const clock = yield* Clock.Clock;
+      const signedIn = yield* Effect.cached(Scope.provide(Effect.flatMap(start("shows"), ({ next }) => next()), scope));
+      const overtaken: Clock.Clock = {
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+        currentTimeMillis: Effect.andThen(Effect.orDie(signedIn), clock.currentTimeMillis),
+        currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+        currentTimeNanos: clock.currentTimeNanos,
+        monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: clock.monotonicTimeNanos,
+        sleep: (duration) => clock.sleep(duration),
+      };
+      const call = yield* Effect.promise(() => failureOf(Effect.provideService(use("a", read("echo")), Clock.Clock, overtaken)));
+      return { call, signIn: (yield* signedIn)._tag, started: pids().length, alive: alive() };
+    })));
+    expect(seen).toEqual({ call: "SessionUnavailable", signIn: "Offer", started: 1, alive: 1 });
   }, 60_000);
 
   test("that hangs keeps no other worker alive at the end of the pool", async () => {
