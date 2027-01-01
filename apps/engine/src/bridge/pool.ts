@@ -16,7 +16,7 @@ import type { SessionKeeper } from "./session.ts";
 import { type RunningSiteCheck, type RunningWorker, startSignIn, startSiteCheck, startWorker, type WorkerEnd, WorkerFailed, type WorkerOptions } from "./supervisor.ts";
 import type { Folders } from "./wire.ts";
 
-export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; readonly folders: Folders; readonly keeper: SessionKeeper; readonly intake: Intake; readonly isStanding?: boolean; readonly site?: SiteAddress; readonly development?: string };
+export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; readonly folders: Folders; readonly keeper: SessionKeeper; readonly intake: Intake; readonly isStanding?: boolean; readonly isPaused?: boolean; readonly site?: SiteAddress; readonly development?: string };
 
 export type PoolOptions = Pick<WorkerOptions, "library" | "workingFolders" | "program" | "limits"> & {
   readonly accountOf: (account: string) => Effect.Effect<BridgeAccount | undefined>;
@@ -38,6 +38,7 @@ type Slot = {
   worker: RunningWorker | undefined;
   life: Fiber.Fiber<void> | undefined;
   isReplaced: boolean;
+  restsLater: boolean;
 };
 
 type Leaving = { readonly over: Latch.Latch; readonly slot: Slot | undefined; isFinal: boolean };
@@ -135,7 +136,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     const running = (account: string, held: Held, slot: Slot): Effect.Effect<Verdict> =>
       Effect.gen(function* () {
         const plan = yield* accountOf(account);
-        if (plan === undefined) return "disconnected";
+        if (plan === undefined || plan.isPaused === true) return "disconnected";
         const { bridge: id, folders, keeper, intake, site, development } = plan;
         slot.bridge = id;
         if (!isOffered(id, development)) return "incompatible";
@@ -169,7 +170,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         if (isStopping || held.signIn !== undefined || (held.slot !== undefined && Deferred.isDoneUnsafe(held.slot.over))) return yield* unavailable(account);
         if (held.slot !== undefined) return held.slot;
         if (recent(held, now).length >= standard.startsAtOnce) return yield* unavailable(account);
-        const slot: Slot = { scope: Scope.forkUnsafe(lifetime), ready: Deferred.makeUnsafe(), quiet: Latch.makeUnsafe(true), over: Deferred.makeUnsafe(), closed: Deferred.makeUnsafe(), bridge: undefined, waiting: 0, calls: 0, worker: undefined, life: undefined, isReplaced: false };
+        const slot: Slot = { scope: Scope.forkUnsafe(lifetime), ready: Deferred.makeUnsafe(), quiet: Latch.makeUnsafe(true), over: Deferred.makeUnsafe(), closed: Deferred.makeUnsafe(), bridge: undefined, waiting: 0, calls: 0, worker: undefined, life: undefined, isReplaced: false, restsLater: false };
         held.slot = slot;
         yield* Scope.addFinalizer(slot.scope, Deferred.succeed(slot.closed, undefined));
         const life = running(account, held, slot).pipe(
@@ -188,7 +189,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       Effect.gen(function* () {
         const plan = yield* accountOf(account);
         const held = heldOf(account);
-        if (plan?.isStanding !== true || held.slot !== undefined || held.restart !== undefined || held.leaving !== undefined) return;
+        if (plan?.isStanding !== true || plan.isPaused === true || held.slot !== undefined || held.restart !== undefined || held.leaving !== undefined) return;
         const { ready } = yield* begun(account, held);
         yield* Deferred.await(ready);
       }).pipe(Effect.scoped, Effect.ignore);
@@ -209,11 +210,12 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     const entered = (account: string): Effect.Effect<BridgeCalls, SessionUnavailable, Scope.Scope> =>
       Effect.gen(function* () {
         const slot = yield* slotOf(account);
-        const connection = yield* Effect.scoped(Effect.andThen(counted(() => (slot.waiting += 1), () => (slot.waiting -= 1)), Effect.exit(Deferred.await(slot.ready))));
+        const inUse = (enter: () => void, leave: () => void) => Effect.acquireRelease(Effect.sync(enter), () => Effect.andThen(Effect.sync(leave), restsOnceFree(account, slot)));
+        const connection = yield* Effect.scoped(Effect.andThen(inUse(() => (slot.waiting += 1), () => (slot.waiting -= 1)), Effect.exit(Deferred.await(slot.ready))));
         if (slot.isReplaced && !isStopping) return yield* entered(account);
         const calls = yield* connection;
         if (slot.bridge !== undefined && isStopped(slot.bridge)) return yield* unavailable(account);
-        yield* counted(
+        yield* inUse(
           () => {
             slot.calls += 1;
             slot.quiet.closeUnsafe();
@@ -253,6 +255,24 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           leaving.over.openUnsafe();
         }).pipe(Effect.andThen(Effect.suspend(() => (leaving.isFinal ? Effect.void : standsAgain(account)))));
         return finished(Effect.ensuring(steps, done));
+      });
+
+    const isInUse = ({ waiting, calls }: Slot) => waiting + calls > 0;
+
+    const rest = (account: string): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        const { slot, leaving, restart, starts } = heldOf(account);
+        if (leaving !== undefined) return leaving.over.await;
+        if (slot === undefined) return restart === undefined && starts.length === 0 ? Effect.void : left(account, false);
+        slot.restsLater = isInUse(slot);
+        return slot.restsLater ? Effect.void : left(account, false);
+      });
+
+    const restsOnceFree = (account: string, slot: Slot): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        if (!slot.restsLater || isInUse(slot)) return Effect.void;
+        slot.restsLater = false;
+        return Effect.asVoid(Effect.forkIn(Effect.flatMap(accountOf(account), (plan) => (plan?.isPaused === true ? rest(account) : Effect.void)), lifetime));
       });
 
     const retired = (slot: Slot | undefined) => (slot === undefined ? Effect.void : Effect.andThen(slot.worker?.retire ?? Effect.void, Deferred.succeed(slot.over, undefined)));
@@ -361,13 +381,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       away,
       stand,
       retire,
-      rest: (account: string) =>
-        Effect.suspend(() => {
-          const { slot, leaving, restart, starts } = heldOf(account);
-          if (leaving !== undefined) return leaving.over.await;
-          const staysAsItIs = slot === undefined ? restart === undefined && starts.length === 0 : slot.waiting + slot.calls > 0;
-          return staysAsItIs ? Effect.void : left(account, false);
-        }),
+      rest,
       renew: (accountsToRenew: ReadonlyArray<string>, change: () => void = () => {}, within: Duration.Duration = leaveWithin) =>
         Effect.uninterruptible(
           Effect.suspend(() => {

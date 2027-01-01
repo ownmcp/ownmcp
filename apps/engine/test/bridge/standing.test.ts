@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { type Credentials, ready, unavailable } from "@ownmcp.dev/mirror/credential";
-import { Duration, Effect } from "effect";
+import { Duration, Effect, Latch } from "effect";
 import { scratch } from "../harness.ts";
 import { fileCredentials } from "../mirror-start.ts";
 import { callAction } from "../platform-engine.ts";
@@ -13,8 +14,9 @@ import { type BridgedOptions, bridgedEngine, forgettingDeclared, reportingDeclar
 import { bridge } from "./library.ts";
 import { type PersonEngine, personEngine } from "./person-engine.ts";
 import { pooled } from "./pooled.ts";
+import { goOnFile } from "./reporting-bridge.ts";
 import { inFile } from "./saved.ts";
-import { settled } from "./worker.ts";
+import { isAlive, settled } from "./worker.ts";
 
 const reporting: BridgedOptions = { entry: { bridge: "reporting" }, declared: { [bridge]: reportingDeclared } };
 
@@ -28,6 +30,17 @@ const gapsIn = ({ root }: Engine, account: string) => inFile(root, account, (sql
 
 const isSaved = async (engine: Engine, account: string, count: number) => {
   for (const deadline = performance.now() + 30_000; performance.now() < deadline; await Bun.sleep(50)) if ((await savedIn(engine, account)).length === count) return true;
+  return false;
+};
+
+const startsAnew = async (engine: Awaited<ReturnType<typeof bridgedEngine>>, account: string) => {
+  const before = startsOf(engine, account);
+  await Effect.runPromise(engine.lease.renew([account]));
+  if (!(await isSaved(engine, account, before + 1))) throw new Error("The worker of the other account did not start anew.");
+};
+
+const isDue = async ({ connections }: Pick<PersonEngine, "connections">, account: string, due = true) => {
+  for (const deadline = performance.now() + 30_000; performance.now() < deadline; await Bun.sleep(20)) if (((await Effect.runPromise(connections.health(account)))?.until !== undefined) === due) return true;
   return false;
 };
 
@@ -57,6 +70,65 @@ describe("an account that nobody calls", () => {
     engine.registry.publish([]);
     await engine.refresh();
     expect({ before, stopped, after: await isSaved(engine, account, 2) }).toEqual({ before: true, stopped: [], after: true });
+  }, 120_000);
+});
+
+describe("an account that is paused during a read", () => {
+  const duringRead = async (options: BridgedOptions = {}) => {
+    const engine = await bridgedEngine({ ...reporting, ...options, integrations: [bridge, bridge] });
+    const [account = "", other = ""] = engine.accounts;
+    await isSaved(engine, account, 1);
+    const [worker = 0] = engine.pids();
+    await isSaved(engine, other, 1);
+    const leaves = Latch.makeUnsafe();
+    const read = Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const wait = (yield* engine.connections.connection(account)).operations?.["wait"];
+          const answer = wait?.effect === "read" ? yield* Effect.match(wait.run("an answer"), { onSuccess: (given) => given, onFailure: ({ _tag }) => _tag }) : undefined;
+          yield* leaves.await;
+          return answer;
+        }),
+      ),
+    );
+    if (!(await settled(() => engine.notes().includes(`waits ${account}`), 30_000))) throw new Error("The read did not reach the worker.");
+    await engine.act("account pause", account);
+    const goesOn = () => {
+      writeFileSync(path.join(engine.privateFolderOf(account), goOnFile), "");
+      leaves.openUnsafe();
+      return read;
+    };
+    return { engine, account, other, worker, goesOn };
+  };
+
+  test("answers the read, and then has no worker and no new message", async () => {
+    const { engine, account, other, worker, goesOn } = await duringRead();
+    await startsAnew(engine, other);
+    const during = isAlive(worker);
+    const answer = await goesOn();
+    const isGone = await settled(() => !isAlive(worker), 30_000);
+    await startsAnew(engine, other);
+    expect({ during, answer, isGone, starts: startsOf(engine, account), saved: (await savedIn(engine, account)).length }).toEqual({ during: true, answer: "an answer", isGone: true, starts: 1, saved: 1 });
+  }, 120_000);
+
+  test("keeps its worker when it is resumed before the read ends", async () => {
+    const { engine, account, other, worker, goesOn } = await duringRead();
+    await engine.act("account resume", account);
+    const answer = await goesOn();
+    await startsAnew(engine, other);
+    expect({ answer, isRunning: isAlive(worker), starts: startsOf(engine, account) }).toEqual({ answer: "an answer", isRunning: true, starts: 1 });
+  }, 120_000);
+
+  test("gets no worker and no new message after a crash, and both once it is resumed", async () => {
+    const { engine, account, worker, goesOn } = await duringRead({ restartMillis: 1_000 });
+    process.kill(worker, "SIGKILL");
+    const waits = await isDue(engine, account);
+    const isOver = await isDue(engine, account, false);
+    const called = await Effect.runPromise(Effect.scoped(engine.connections.connection(account)).pipe(Effect.match({ onSuccess: () => "answered", onFailure: ({ _tag }) => _tag })));
+    const inPause = { starts: startsOf(engine, account), saved: (await savedIn(engine, account)).length };
+    const answer = await goesOn();
+    await engine.act("account resume", account);
+    expect({ waits, isOver, called, answer, inPause, isSaved: await isSaved(engine, account, 2), starts: startsOf(engine, account) }).toEqual({ waits: true, isOver: true, called: "SessionUnavailable", answer: "ChatError", inPause: { starts: 1, saved: 1 }, isSaved: true, starts: 2 });
   }, 120_000);
 });
 
@@ -113,11 +185,6 @@ describe("an account whose key store is locked at the start of the engine", () =
     expect({ hasTried, isSaved: await isSaved(engine, account, 1), starts: [paused, disconnected, account].map((each) => startsOf(engine, each)) }).toEqual({ hasTried: true, isSaved: true, starts: [0, 0, 1] });
   }, 120_000);
 });
-
-const isDue = async ({ connections }: PersonEngine, account: string) => {
-  for (const deadline = performance.now() + 10_000; performance.now() < deadline; await Bun.sleep(20)) if ((await Effect.runPromise(connections.health(account)))?.until !== undefined) return true;
-  return false;
-};
 
 const startAfter = async (engine: PersonEngine, name: string, published: () => Promise<string>, starts = 1) => {
   const account = await published();
