@@ -7,7 +7,8 @@ import { type ConnectEngine, connectEngineAt, scriptedBrowser } from "../test/co
 import { scratch } from "../test/harness.ts";
 import { callAction, grantOver } from "../test/platform-engine.ts";
 import { assistantAt, closeAll, until as reached } from "../test/registered-accounts.ts";
-import { codeStep, guestWith, pageStep, pinStep, scriptedBridge, settled, stepOf, until, withBridges, wordOf } from "../test/scripted-steps.ts";
+import { began, codeStep, guestWith, pageStep, pinStep, scriptedBridge, settled, stepOf, type StepsWorld, until, withBridges, wordOf } from "../test/scripted-steps.ts";
+import type { Guest } from "./connect.ts";
 
 const engines: Array<ConnectEngine> = [];
 
@@ -230,6 +231,37 @@ describe("an assistant", () => {
         expect({ other: other._tag, shown: shown._tag, moved: stepOf(moved)?.kind, asks: stepOf(asks)?.kind }).toEqual({ other: "ReceiptUnavailable", shown: "InputInvalid", moved: "input", asks: "input" });
       }),
     );
+  });
+});
+
+describe("a call that names a step of an ended sign-in", () => {
+  const gone = { _tag: "ReceiptUnavailable" } as const;
+  const reads = ({ follow, followsFor, answer }: StepsWorld, guest: Guest, attempt: string, step: string) => Effect.all([follow(attempt, undefined, step), followsFor(guest, attempt, undefined, step), answer(attempt, step, { pin: "1" })]);
+
+  test.each([
+    ["connected", proven()],
+    ["refused", { _tag: "Unproven", reason: "Unauthenticated" }],
+    ["cancelled", undefined],
+  ] as const)("reads its end, takes no value and tells another assistant nothing, also after a restart: %s", async (word, end) => {
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const guest = guestWith("default", []);
+    const attempt = Bun.randomUUIDv7("hex", began);
+    const first = await withBridges("accounts-ended", { relay: before }, (world) =>
+      Effect.gen(function* () {
+        const { run } = yield* world.beginsFor(before, guest, { integration: "relay" }, attempt);
+        run.offers(pinStep());
+        const step = yield* world.step(attempt);
+        if (end === undefined) yield* world.cancels(attempt);
+        else run.ends(end);
+        yield* world.word(attempt, word);
+        const seen = yield* reads(world, guest, attempt, step);
+        const other = yield* world.followsFor(guestWith("work", []), attempt, undefined, step);
+        yield* world.close;
+        return { root: world.root, step, seen, other };
+      }),
+    );
+    const [again, late] = await withBridges("accounts-ended", { relay: after }, (world) => Effect.all([world.followsFor(guest, attempt, undefined, first.step), Effect.andThen(TestClock.adjust(600_001), reads(world, guest, attempt, first.step))]), { root: first.root, at: began + 5_000 });
+    expect({ seen: first.seen.map(wordOf), other: first.other, again: wordOf(again), late, taken: before.last().answers }).toEqual({ seen: [word, word, word], other: gone, again: word, late: [gone, gone, gone], taken: [] });
   });
 });
 

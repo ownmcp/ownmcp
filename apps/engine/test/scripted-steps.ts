@@ -184,7 +184,7 @@ const worldIn = (label: string, bridges: Readonly<Record<string, ScriptedBridge>
       start,
       asks: (target: ConnectTarget, attempt?: string) => seenOf(connects.start(target, attempt)),
       asksFor: (guest: Guest, target: ConnectTarget, attempt?: string) => seenOf(connects.startFor(guest, target, attempt)),
-      followsFor: (guest: Guest, attempt: string) => seenOf(connects.followFor(guest, attempt)),
+      followsFor: (guest: Guest, attempt: string, known?: ConnectPhase, step?: string) => seenOf(connects.followFor(guest, attempt, known, step)),
       cancels: (attempt: string) => seenOf(connects.cancel(attempt)),
       begins: (bridge: ScriptedBridge, target: ConnectTarget, attempt?: string) => begins(bridge, connects.start(target, attempt)),
       beginsFor: (bridge: ScriptedBridge, guest: Guest, target: ConnectTarget, attempt?: string) => begins(bridge, connects.startFor(guest, target, attempt)),

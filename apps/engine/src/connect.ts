@@ -964,7 +964,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const held = yield* heldOf(attempt);
       if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(another(held, known, step), followWithin));
-      else if (step !== undefined) yield* asking(held, step);
+      else if (step !== undefined && !isOver(held)) yield* asking(held, step);
       return yield* seen(held);
     });
 
@@ -979,7 +979,7 @@ const make = Effect.gen(function* () {
     return Effect.gen(function* () {
       const { held: before } = yield* allowed;
       if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(Effect.raceFirst(another(before, known, step), guest.leaves), followWithin));
-      else if (step !== undefined) yield* asking(before, step);
+      else if (step !== undefined && !isOver(before)) yield* asking(before, step);
       const { rows, view, held } = yield* allowed;
       return yield* told(held, (now) => answerTo(view, rows, held, now));
     });
@@ -999,18 +999,19 @@ const make = Effect.gen(function* () {
     Effect.uninterruptible(
       Effect.gen(function* () {
         const kept = yield* heldOf(attempt);
+        if (isOver(kept)) return { held: kept, step: undefined };
         const { open, fields } = yield* asking(kept, step);
         const held = attempts.get(kept.attempt);
         if (held === undefined) return yield* Effect.fail(wrongStep);
         if (!isSameSet(Object.keys(values), fields.map(({ name }) => name))) return yield* Effect.fail(wrongValues);
-        if (!(yield* moved(held, { _tag: "Taken" }))) return yield* Effect.fail(wrongStep);
+        if (!(yield* moved(held, { _tag: "Taken" }))) return isOver(held) ? { held, step: undefined } : yield* Effect.fail(wrongStep);
         open.answer.put({ _tag: "Values", values });
         return { held, step };
       }),
     );
 
-  const checked = ({ held, step }: { readonly held: Held; readonly step: string }) =>
-    Effect.andThen(Effect.interruptible(Effect.timeoutOption(Effect.andThen(another(held, "checking", step), another(held, "checking", undefined)), followWithin)), seen(held));
+  const checked = ({ held, step }: { readonly held: Kept; readonly step: string | undefined }) =>
+    step === undefined ? seen(held) : Effect.andThen(Effect.interruptible(Effect.timeoutOption(Effect.andThen(another(held, "checking", step), another(held, "checking", undefined)), followWithin)), seen(held));
 
   const answer: PersonSteps["answer"] = (attempt, step, values) => Effect.flatMap(handedOver(attempt, step, values), checked);
 
