@@ -95,7 +95,7 @@ The engine refuses a deletion without a thread from any other bridge. If it find
 
 ### Health
 
-The bridge reports a lost connection, because only it knows whether the phone or the provider is away. It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back. The engine reports one thing itself: that the worker has ended.
+The bridge reports a lost connection, because only it knows whether the phone or the provider is away. It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back. After each refused attempt the bridge waits longer, up to a limit that it chooses, and it starts over once the provider has accepted the connection. The engine reports one thing itself: that the worker has ended.
 
 | State | Meaning |
 | --- | --- |
