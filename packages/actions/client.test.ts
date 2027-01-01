@@ -25,8 +25,8 @@ export type ADeclarationWithoutADescriptionIsRefused = Holds<[Fields & { readonl
 export type ADeclarationWithoutAnMcpExposureIsRefused = Holds<[Fields & { readonly description: string; readonly effect: "read" }] extends [ActionOptions<typeof Schema.Void, typeof Schema.Void, typeof CatalogError>] ? false : true>;
 
 type SettingsSet = RpcGroup.HandlerFrom<RpcGroup.Rpcs<typeof actions>, "settings set">;
-export type AHandlerWithAWrongReturnTypeIsRefused = Holds<[() => Effect.Effect<{ readonly autostart: "yes" }>] extends [SettingsSet] ? false : true>;
-export type AHandlerWithTheDeclaredReturnTypeIsAccepted = Holds<[() => Effect.Effect<{ readonly autostart: boolean }>] extends [SettingsSet] ? true : false>;
+export type AHandlerWithAWrongReturnTypeIsRefused = Holds<[() => Effect.Effect<{ readonly autostart: "yes"; readonly updates: boolean }>] extends [SettingsSet] ? false : true>;
+export type AHandlerWithTheDeclaredReturnTypeIsAccepted = Holds<[() => Effect.Effect<{ readonly autostart: boolean; readonly updates: boolean }>] extends [SettingsSet] ? true : false>;
 
 type Sent = { readonly id: string | number; readonly action: string; readonly input: unknown };
 
@@ -96,11 +96,11 @@ describe("the interface client", () => {
   test("sends the action with its input and returns the decoded output", async () => {
     const { output, sent } = await run(
       Effect.gen(function* () {
-        const engine = yield* answering(() => success({ autostart: true }));
+        const engine = yield* answering(() => success({ autostart: true, updates: true }));
         return { output: yield* engine.client["settings set"]({ autostart: true }), sent: engine.sent };
       }),
     );
-    expect(output).toEqual({ autostart: true });
+    expect(output).toEqual({ autostart: true, updates: true });
     expect(sent.map(({ action, input }) => ({ action, input }))).toEqual([{ action: "settings set", input: { autostart: true } }]);
   });
 
@@ -108,7 +108,7 @@ describe("the interface client", () => {
     const input = { autostart: true, theme: "dark" };
     const { error, sent } = await run(
       Effect.gen(function* () {
-        const engine = yield* answering(() => success({ autostart: true }));
+        const engine = yield* answering(() => success({ autostart: true, updates: true }));
         return { error: yield* Effect.flip(engine.client["settings set"](input)), sent: engine.sent };
       }),
     );
@@ -139,11 +139,11 @@ describe("a client with two calls in flight", () => {
         yield* engine.arrived;
         yield* failures[name](engine);
         const ended = [yield* Fiber.join(write), yield* Fiber.join(read)];
-        const fresh = yield* answering(() => success({ autostart: false }));
+        const fresh = yield* answering(() => success({ autostart: false, updates: true }));
         return { ended, sent: engine.sent.map(({ action }) => action), fresh: yield* fresh.client["settings show"]({}) };
       }),
     );
-    expect(seen).toEqual({ ended: [{ _tag: "OutcomeUnknown" }, { _tag: "EngineStopped" }], sent: ["settings set", "settings show"], fresh: { autostart: false } });
+    expect(seen).toEqual({ ended: [{ _tag: "OutcomeUnknown" }, { _tag: "EngineStopped" }], sent: ["settings set", "settings show"], fresh: { autostart: false, updates: true } });
   });
 
   test("answers a later call on the lost connection with OutcomeUnknown and sends it nowhere", async () => {
@@ -194,11 +194,11 @@ describe("a call right after the client connected", () => {
         const left = yield* Effect.forkChild(engine.client["settings set"]({ autostart: false }), { startImmediately: true });
         yield* Fiber.interrupt(left);
         const next = yield* Effect.forkChild(engine.client["settings show"]({}));
-        yield* engine.answer(yield* engine.arrived, success({ autostart: true }));
+        yield* engine.answer(yield* engine.arrived, success({ autostart: true, updates: true }));
         return { next: yield* Fiber.join(next), sent: engine.sent.map(({ action }) => action) };
       }),
     );
-    expect(seen).toEqual({ next: { autostart: true }, sent: ["settings show"] });
+    expect(seen).toEqual({ next: { autostart: true, updates: true }, sent: ["settings show"] });
   });
 });
 
@@ -223,11 +223,11 @@ describe("a client whose engine stands still", () => {
         const { engine, write, read, requests } = yield* twoCalls;
         yield* pass(12);
         yield* engine.goOn;
-        yield* Effect.forEach(requests, (request) => engine.answer(request, success({ autostart: true })));
+        yield* Effect.forEach(requests, (request) => engine.answer(request, success({ autostart: true, updates: true })));
         return { ended: [yield* Fiber.join(write), yield* Fiber.join(read)], sent: engine.sent.map(({ action }) => action) };
       }),
     );
-    expect(seen).toEqual({ ended: [Result.succeed({ autostart: true }), Result.succeed({ autostart: true })], sent: ["settings set", "settings show"] });
+    expect(seen).toEqual({ ended: [Result.succeed({ autostart: true, updates: true }), Result.succeed({ autostart: true, updates: true })], sent: ["settings set", "settings show"] });
   });
 
   test("and stays silent keeps both open calls for 30 s and ends them within 5 s after that", async () => {

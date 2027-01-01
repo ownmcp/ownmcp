@@ -1,8 +1,9 @@
 use crate::generated::{
     AccountInNeed, AccountsNeedParams, AccountsNeedResult, AssistantArrivedParams, AssistantArrivedResult, AutostartSetCause, AutostartSetCauseItem,
     AutostartSetCauseItemError, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowCauseItem, AutostartShowCauseItemError,
-    AutostartShowParams, AutostartShowResult, FolderOpenParams, FolderOpenResult, FolderOpenResultResult, RegistryRefreshParams, RegistryRefreshResult,
-    RegistryShowParams, RegistryShowResult, RegistryState,
+    AutostartShowParams, AutostartShowResult, EngineBusyParams, EngineBusyResult, FolderOpenParams, FolderOpenResult, FolderOpenResultResult,
+    RegistryRefreshParams, RegistryRefreshResult, RegistryShowParams, RegistryShowResult, RegistryState, UpdatesSetCause, UpdatesSetCauseItem,
+    UpdatesSetCauseItemError, UpdatesSetParams, UpdatesSetResult, UpdatesShowParams, UpdatesShowResult,
 };
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -13,6 +14,11 @@ use std::fmt;
 pub trait Autostart {
     fn enabled(&self) -> Result<bool, String>;
     fn set(&self, enabled: bool) -> Result<(), String>;
+}
+
+pub trait UpdateSetting {
+    fn updates(&self) -> bool;
+    fn set_updates(&self, enabled: bool) -> Result<(), String>;
 }
 
 pub trait Registry {
@@ -32,9 +38,13 @@ pub trait Folders {
     fn open_folder(&self, folder: String, answer: Box<dyn FnOnce(FolderOpenResultResult) + Send>);
 }
 
-pub trait Shell: Autostart + Registry + Needs + Arrivals + Folders {}
+pub trait Work {
+    fn busy(&self, busy: bool);
+}
 
-impl<T: Autostart + Registry + Needs + Arrivals + Folders> Shell for T {}
+pub trait Shell: Autostart + UpdateSetting + Registry + Needs + Arrivals + Folders + Work {}
+
+impl<T: Autostart + UpdateSetting + Registry + Needs + Arrivals + Folders + Work> Shell for T {}
 
 struct Members<'a>(Vec<(String, &'a RawValue)>);
 
@@ -165,6 +175,12 @@ fn set_refused(reason: String) -> Failure {
     }])))
 }
 
+fn updates_refused(reason: String) -> Failure {
+    Failure::Cause(encoded(UpdatesSetCause(vec![UpdatesSetCauseItem::Fail {
+        error: UpdatesSetCauseItemError::SettingRefused(reason),
+    }])))
+}
+
 fn set_unverified(reason: String) -> Failure {
     Failure::Cause(encoded(AutostartSetCause(vec![AutostartSetCauseItem::Die { defect: Value::String(reason) }])))
 }
@@ -182,6 +198,15 @@ fn call(method: &str, params: Option<&RawValue>, shell: &dyn Shell) -> Result<Va
             let enabled = shell.enabled().map_err(set_unverified)?;
             Ok(encoded(AutostartSetResult { enabled }))
         }
+        "updates.show" => {
+            let UpdatesShowParams {} = parse(params)?;
+            Ok(encoded(UpdatesShowResult { enabled: shell.updates() }))
+        }
+        "updates.set" => {
+            let UpdatesSetParams { enabled } = parse(params)?;
+            shell.set_updates(enabled).map_err(updates_refused)?;
+            Ok(encoded(UpdatesSetResult { enabled: shell.updates() }))
+        }
         "registry.show" => {
             let RegistryShowParams {} = parse(params)?;
             Ok(encoded(RegistryShowResult(shell.state())))
@@ -196,6 +221,11 @@ fn call(method: &str, params: Option<&RawValue>, shell: &dyn Shell) -> Result<Va
             let held = i64::try_from(accounts.len()).unwrap_or(i64::MAX);
             shell.need(accounts, connected);
             Ok(encoded(AccountsNeedResult { held }))
+        }
+        "engine.busy" => {
+            let EngineBusyParams { busy } = parse(params)?;
+            shell.busy(busy);
+            Ok(encoded(EngineBusyResult { held: busy }))
         }
         "assistant.arrived" => {
             let assistant: AssistantArrivedParams = parse(params)?;

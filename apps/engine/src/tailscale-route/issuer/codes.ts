@@ -16,7 +16,7 @@ export type Code = { readonly registration: Registration; readonly generation: n
 
 export type Codes = { readonly issue: (code: Omit<Code, "until">, random: Random) => Effect.Effect<string>; readonly find: (code: string) => Option.Option<Code> };
 
-export const makeCodes = (): Codes => {
+export const makeCodes = (issued: Effect.Effect<unknown>): Codes => {
   const held = new Map<string, Code>();
   return {
     issue: (code, random) =>
@@ -24,6 +24,7 @@ export const makeCodes = (): Codes => {
         const [secret, now] = [yield* secretFrom(random), yield* Clock.currentTimeMillis];
         for (const [digest, { until }] of held) if (until <= now) held.delete(digest);
         held.set(digestOf(secret), { ...code, until: now + codeLifetime });
+        yield* issued;
         return secret;
       }),
     find: (code) => Option.fromUndefinedOr(held.get(digestOf(code))),

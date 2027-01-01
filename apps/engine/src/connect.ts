@@ -11,6 +11,7 @@ import type { Person } from "@ownmcp.dev/mirror/fence";
 import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Layer, Option, Result, Schedule, Schema, Scope } from "effect";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, type Registered, Recipes } from "./accounts.ts";
+import { Occupied } from "./busy.ts";
 import { Candidates } from "./candidates.ts";
 import { unknownIntegration } from "./catalog-actions.ts";
 import { described, storeLockedBy } from "./daemon.ts";
@@ -223,6 +224,7 @@ const make = Effect.gen(function* () {
   const saved = yield* SavedAccounts;
   const registered = yield* RecipeRegistry;
   const chromes = yield* InstalledChromes;
+  const { during } = yield* Occupied;
   const attempts = new Map<string, Held>();
   const changing = new Map<string, Latch.Latch>();
   let stopping = false;
@@ -468,7 +470,7 @@ const make = Effect.gen(function* () {
     const former = formerOf(target);
     attempts.set(held.attempt, held);
     const way = target.kind === "add" ? adding(held.attempt, target, former) : repairing(target, former);
-    return Effect.as(Effect.map(leases.fork(way.key, run(held, way)), (fiber) => fiber.addObserver(() => held.finished.openUnsafe())), held);
+    return Effect.as(Effect.map(leases.fork(way.key, during(run(held, way))), (fiber) => fiber.addObserver(() => held.finished.openUnsafe())), held);
   };
 
   const begun = (target: Add | Repair, cooldown: Cooldown | undefined, again: Effect.Effect<AccountConnectState, CatalogError>) =>

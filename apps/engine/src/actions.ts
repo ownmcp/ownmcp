@@ -1,7 +1,7 @@
 import { splitControls } from "@ownmcp.dev/contracts/controls";
 import type { DataDeletion } from "@ownmcp.dev/contracts/account-data";
 import type { AccountConnectRequest, AccountConnectState } from "@ownmcp.dev/contracts/connect";
-import type { AttemptedBy } from "@ownmcp.dev/contracts/device-activity";
+import type { AttemptedBy, SettingAttempt } from "@ownmcp.dev/contracts/device-activity";
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import type { RouteShown } from "@ownmcp.dev/contracts/tailscale";
@@ -239,6 +239,8 @@ const registeredAs = (clientId: string) =>
     return entry === undefined ? yield* Effect.fail(pointedAt("/registration")(unknownAssistant)) : entry;
   });
 
+const noSetting: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "Give autostart, updates or both." }] };
+
 const oneTarget: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "Give either id for a client profile or registration for an assistant on the private network." }], paths: ["/registration"] };
 
 const profileTurned = (id: string, desktopControl: boolean) =>
@@ -279,16 +281,20 @@ const handlers = {
   "settings show": ({ effectiveFor }) =>
     Effect.gen(function* () {
       const shell = yield* ShellControl;
-      const autostart = yield* shell.autostart;
-      if (effectiveFor === undefined) return { autostart };
-      return { autostart, effective: yield* effectiveFor._tag === "group" ? groupEffective(effectiveFor.profile) : accountEffective(effectiveFor.account) };
+      const settings = yield* Effect.all({ autostart: shell.autostart, updates: shell.updates });
+      if (effectiveFor === undefined) return settings;
+      return { ...settings, effective: yield* effectiveFor._tag === "group" ? groupEffective(effectiveFor.profile) : accountEffective(effectiveFor.account) };
     }),
-  "settings set": ({ autostart }) =>
+  "settings set": (wanted) =>
     Effect.gen(function* () {
+      if (wanted.autostart === undefined && wanted.updates === undefined) return yield* Effect.fail(noSetting);
       const shell = yield* ShellControl;
-      const change = shell.setAutostart(autostart);
-      if (!shell.present) return { autostart: yield* change };
-      return { autostart: yield* recorded(change, observedOrRefused, (outcome) => ({ action: "settings set", target: "autostart", wanted: autostart, outcome })) };
+      const changed = (target: SettingAttempt["target"], enabled: boolean, set: ShellControl["setAutostart"]) =>
+        shell.present ? recorded(set(enabled), observedOrRefused, (outcome) => ({ action: "settings set", target, wanted: enabled, outcome })) : set(enabled);
+      const settings = { autostart: wanted.autostart ?? (yield* shell.autostart), updates: wanted.updates ?? (yield* shell.updates) };
+      if (wanted.autostart !== undefined) settings.autostart = yield* changed("autostart", wanted.autostart, shell.setAutostart);
+      if (wanted.updates !== undefined) settings.updates = yield* changed("updates", wanted.updates, shell.setUpdates);
+      return settings;
     }),
   "client list": ({ profilesOnly = false }) =>
     Effect.gen(function* () {

@@ -169,7 +169,9 @@ const holderOf = (principal: Principal, names: Names): Holder => {
 const deedOf = (attempt: ListedAttempt, names: Names): Deed => {
   switch (attempt.action) {
     case "settings set":
-      return attempt.target === "autostart" ? switched(attempt.wanted, quoted("Open at login")) : deed("Changed", "change", "a setting");
+      if (attempt.target === "autostart") return switched(attempt.wanted, quoted("Open at login"));
+      if (attempt.target === "updates") return switched(attempt.wanted, quoted("Update automatically"));
+      return deed("Changed", "change", "a setting");
     case "client group": {
       const { words, named } = attempt.registration === true ? foreign(names.registration(attempt.target)) : own(names.assistant(attempt.target));
       return switched(attempt.wanted, `${quoted("Change OwnMCP settings")} for ${words}`, named);

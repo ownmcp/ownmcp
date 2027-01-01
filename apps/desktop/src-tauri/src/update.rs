@@ -1,4 +1,7 @@
+use crate::automatic::Automatic;
 use crate::comeback::Comeback;
+use crate::idle::Idle;
+use crate::links::Links;
 use crate::now_millis;
 use crate::releases::Releases;
 use crate::updating::{Tell, Updating};
@@ -54,6 +57,7 @@ pub enum Applied {
     Changed,
     Deferred,
     Untrusted,
+    Busy,
     StopRefused,
     HandedOff,
     ApplyFailed,
@@ -62,6 +66,7 @@ pub enum Applied {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
     Person,
+    Idle,
     Start { deadline: Instant },
 }
 
@@ -100,11 +105,12 @@ struct Prepared {
 
 pub trait Stop: Send + Sync {
     type Held: Send;
+    fn may_restart(&self) -> bool;
     fn stop(&self) -> Option<Self::Held>;
 }
 
 pub trait Apply: Send + Sync {
-    fn apply(&self, update: &Update, bytes: &[u8]) -> tauri_plugin_updater::Result<()>;
+    fn apply(&self, update: &Update, bytes: &[u8], cause: Cause) -> tauri_plugin_updater::Result<()>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,6 +329,17 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         is_due && attempts.iter().filter(|attempt| attempt.automatic).count() < AUTOMATIC_ATTEMPTS
     }
 
+    pub fn may_restart(&self) -> bool {
+        self.stop.may_restart()
+    }
+
+    pub async fn install_at_start(&self, deadline: Instant) -> Option<Applied> {
+        if !self.may_restart() || !self.starts_by_itself() {
+            return None;
+        }
+        Some(self.apply(Cause::Start { deadline }).await)
+    }
+
     pub fn installed(&self) -> &Version {
         &self.installed
     }
@@ -337,11 +354,12 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
             self.prepare().await.map(|prepared| (slot, prepared))
         };
         let prepared = match cause {
-            Cause::Person => prepared.await,
+            Cause::Person | Cause::Idle => prepared.await,
             Cause::Start { deadline } => timeout_at(deadline, prepared).await.unwrap_or(Err(Applied::Deferred)),
         };
         match prepared {
-            Ok((_slot, prepared)) => self.replace(&prepared, matches!(cause, Cause::Start { .. })),
+            Ok(_) if cause == Cause::Idle && !self.may_restart() => Applied::Busy,
+            Ok((_slot, prepared)) => self.replace(&prepared, cause),
             Err(applied) => applied,
         }
     }
@@ -396,13 +414,13 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         Ok(Prepared { update: cached, bytes, digest })
     }
 
-    fn replace(&self, prepared: &Prepared, automatic: bool) -> Applied {
+    fn replace(&self, prepared: &Prepared, cause: Cause) -> Applied {
         let Prepared { update, bytes, digest } = prepared;
         let mut list = self.attempts(digest);
         let last = list.len();
         list.push(Attempt {
             at: (self.clock)(),
-            automatic,
+            automatic: cause != Cause::Person,
             stage: Stage::Accepted,
         });
         if self.record(digest, &list).is_err() {
@@ -418,7 +436,7 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
             drop(held);
             return Applied::Deferred;
         }
-        if self.apply.apply(update, bytes).is_ok() {
+        if self.apply.apply(update, bytes, cause).is_ok() {
             return Applied::HandedOff;
         }
         list[last].stage = Stage::ApplyFailed;
@@ -482,13 +500,22 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
     }
 }
 
-pub struct Supervised(pub Supervisor);
+pub struct Supervised {
+    supervisor: Supervisor,
+    automatic: Arc<Automatic>,
+    idle: Arc<Idle>,
+    app: AppHandle,
+}
 
 impl Stop for Supervised {
     type Held = Paused;
 
+    fn may_restart(&self) -> bool {
+        self.automatic.is_on() && self.idle.is_idle(std::time::Instant::now()) && !crate::is_open(&self.app)
+    }
+
     fn stop(&self) -> Option<Paused> {
-        self.0.pause().ok()
+        self.supervisor.pause().ok()
     }
 }
 
@@ -507,22 +534,29 @@ impl Installer {
 }
 
 impl Apply for Installer {
-    fn apply(&self, update: &Update, bytes: &[u8]) -> tauri_plugin_updater::Result<()> {
-        let comeback = Comeback {
-            from: self.app.package_info().version.to_string(),
-            at: now_millis(),
-            settings: true,
-            ..Comeback::default()
-        };
+    fn apply(&self, update: &Update, bytes: &[u8], cause: Cause) -> tauri_plugin_updater::Result<()> {
+        let comeback = Comeback::after(
+            cause,
+            crate::is_open(&self.app),
+            self.app.package_info().version.to_string(),
+            self.app.state::<Links>().kept(),
+            now_millis(),
+        );
         self.install(update, bytes, &comeback)?;
         self.app.restart()
     }
 }
 
-struct NoEngine;
+struct NoEngine {
+    automatic: Automatic,
+}
 
 impl Stop for NoEngine {
     type Held = ();
+
+    fn may_restart(&self) -> bool {
+        self.automatic.is_on()
+    }
 
     fn stop(&self) -> Option<()> {
         Some(())
@@ -536,7 +570,7 @@ struct AtStart {
 }
 
 impl Apply for AtStart {
-    fn apply(&self, update: &Update, bytes: &[u8]) -> tauri_plugin_updater::Result<()> {
+    fn apply(&self, update: &Update, bytes: &[u8], _: Cause) -> tauri_plugin_updater::Result<()> {
         let comeback = Comeback {
             from: self.installer.app.package_info().version.to_string(),
             at: now_millis(),
@@ -576,16 +610,22 @@ pub fn folder(app: &impl Manager<Wry>) -> tauri::Result<PathBuf> {
     Ok(app.path().app_data_dir()?.join(FOLDER))
 }
 
-pub fn shell(app: &AppHandle, supervisor: Supervisor, tell: Tell) -> SetUp<Shell> {
-    let updates = built(app, Supervised(supervisor), |installer| installer)?;
+pub fn shell(app: &AppHandle, supervisor: Supervisor, automatic: Arc<Automatic>, idle: Arc<Idle>, tell: Tell) -> SetUp<Shell> {
+    let supervised = Supervised {
+        supervisor,
+        automatic,
+        idle,
+        app: app.clone(),
+    };
+    let updates = built(app, supervised, |installer| installer)?;
     Ok(Updating::new(updates, folder(app)?.join("diary.json"), Arc::new(now_millis), tell))
 }
 
 pub fn install_at_start(app: &AppHandle, hidden: bool, links: Vec<String>) -> SetUp<()> {
     let deadline = Instant::now() + AT_START;
-    let updates = built(app, NoEngine, |installer| AtStart { installer, hidden, links })?;
-    if updates.starts_by_itself() {
-        let applied = tauri::async_runtime::block_on(updates.apply(Cause::Start { deadline }));
+    let automatic = Automatic::open(&folder(app)?);
+    let updates = built(app, NoEngine { automatic }, |installer| AtStart { installer, hidden, links })?;
+    if let Some(applied) = tauri::async_runtime::block_on(updates.install_at_start(deadline)) {
         eprintln!("update at the start {applied:?}");
     }
     Ok(())
@@ -672,7 +712,7 @@ pub fn durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 pub mod tests {
     use super::{ATTEMPTS, Attempts, BYTES, Build, Cause, Checked, Host, Parts, Phase, RELEASE, STALL, Stage, TARGET, Updates, Waiting};
-    use super::{Applied, Apply, Authorized, Comeback, Refusal, Stop, Trust, configured, digest};
+    use super::{Applied, Apply, Authorized, Automatic, Comeback, NoEngine, Refusal, Stop, Trust, configured, digest};
     use ownmcp_trust::{Download, Selected, StagedTarget, UpdaterKey};
     use semver::Version;
     use std::path::{Path, PathBuf};
@@ -889,21 +929,32 @@ pub mod tests {
     pub struct Engine {
         dir: PathBuf,
         refuse: bool,
+        idle: Arc<AtomicBool>,
         stops: AtomicU32,
         resumes: Arc<AtomicU32>,
         receipted: Mutex<Vec<bool>>,
         gate: Option<(Sender<()>, Mutex<Receiver<()>>)>,
     }
 
+    impl Engine {
+        pub fn idling(idle: Arc<AtomicBool>) -> Self {
+            Self { idle, ..Self::default() }
+        }
+    }
+
     impl Stop for Engine {
         type Held = Resumed;
+
+        fn may_restart(&self) -> bool {
+            self.idle.load(Ordering::SeqCst)
+        }
 
         fn stop(&self) -> Option<Resumed> {
             let first = self.stops.fetch_add(1, Ordering::SeqCst) == 0;
             self.receipted.lock().unwrap().push(accepted(&self.dir) && self.dir.join(BYTES).exists());
             if let (true, Some((entered, release))) = (first, &self.gate) {
                 entered.send(()).unwrap();
-                release.lock().unwrap().recv().unwrap();
+                release.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
             }
             (!self.refuse).then(|| Resumed(self.resumes.clone()))
         }
@@ -916,7 +967,7 @@ pub mod tests {
     }
 
     impl Apply for Native {
-        fn apply(&self, _: &Update, _: &[u8]) -> tauri_plugin_updater::Result<()> {
+        fn apply(&self, _: &Update, _: &[u8], _: Cause) -> tauri_plugin_updater::Result<()> {
             self.applies.fetch_add(1, Ordering::SeqCst);
             if self.fail {
                 Err(tauri_plugin_updater::Error::PackageInstallFailed)
@@ -932,6 +983,10 @@ pub mod tests {
             .and_then(|bytes| serde_json::from_slice::<Attempts>(&bytes).ok())
             .map(|attempts| attempts.values().flatten().map(|attempt| attempt.stage).collect())
             .unwrap_or_default()
+    }
+
+    pub fn attempted(dir: &Path) -> usize {
+        stages(dir).len()
     }
 
     fn accepted(dir: &Path) -> bool {
@@ -1029,10 +1084,12 @@ pub mod tests {
         }
     }
 
+    fn soon() -> tokio::time::Instant {
+        tokio::time::Instant::now() + Duration::from_secs(5)
+    }
+
     fn at_start() -> Cause {
-        Cause::Start {
-            deadline: tokio::time::Instant::now() + Duration::from_secs(5),
-        }
+        Cause::Start { deadline: soon() }
     }
 
     pub fn gated() -> (Engine, Receiver<()>, Sender<()>) {
@@ -1320,6 +1377,23 @@ pub mod tests {
     }
 
     #[test]
+    fn work_that_begins_while_an_idle_restart_asks_the_feed_keeps_the_engine_and_leaves_no_receipt() {
+        tauri::async_runtime::block_on(async {
+            let idle = Arc::new(AtomicBool::new(true));
+            let engine = Engine {
+                idle: idle.clone(),
+                ..Engine::default()
+            };
+            let rig = ready(Host::Nsis, engine, Native::default()).await;
+            let calls = idle.clone();
+            *rig.feed.hook.lock().unwrap() = Some(Box::new(move || calls.store(false, Ordering::SeqCst)));
+            let kept = (rig.updates.apply(Cause::Idle).await, rig.kept(), rig.stops(), stages(&rig.dir));
+            let person = rig.apply().await;
+            assert_eq!((kept, person), ((Applied::Busy, true, 0, Vec::new()), Applied::HandedOff));
+        });
+    }
+
+    #[test]
     fn a_check_and_a_second_apply_wait_for_the_running_one() {
         tauri::async_runtime::block_on(async {
             let (engine, waited, release) = gated();
@@ -1409,6 +1483,41 @@ pub mod tests {
             }
             assert_eq!((started, rig.applies()), (vec![true, false, true, false, false], 2));
             assert_eq!((rig.apply().await, rig.applies()), (Applied::ApplyFailed, 3));
+        });
+    }
+
+    #[test]
+    fn a_start_asks_the_switch() {
+        let dir = scratch();
+        let start = || NoEngine {
+            automatic: Automatic::open(dir.path()),
+        };
+        let fresh = start().may_restart();
+        start().automatic.set(false).unwrap();
+        assert_eq!((fresh, start().may_restart()), (true, false));
+    }
+
+    #[test]
+    fn while_the_switch_is_off_a_start_leaves_the_package_to_a_click() {
+        tauri::async_runtime::block_on(async {
+            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            let started = rig.updates.install_at_start(soon()).await;
+            assert_eq!((started, rig.kept(), stages(&rig.dir)), (None, true, Vec::new()));
+            assert_eq!((rig.apply().await, rig.applies()), (Applied::HandedOff, 1));
+        });
+    }
+
+    #[test]
+    fn while_the_switch_is_off_an_interrupted_install_waits_for_a_click() {
+        tauri::async_runtime::block_on(async {
+            let on = Arc::new(AtomicBool::new(true));
+            let rig = ready(Host::Nsis, Engine::idling(on.clone()), Native::default()).await;
+            let begun = rig.updates.install_at_start(soon()).await;
+            on.store(false, Ordering::SeqCst);
+            rig.hours.fetch_add(24, Ordering::SeqCst);
+            let again = rig.updates.install_at_start(soon()).await;
+            assert_eq!((begun, again, rig.kept(), rig.applies()), (Some(Applied::HandedOff), None, true, 1));
+            assert_eq!((rig.apply().await, rig.applies()), (Applied::HandedOff, 2));
         });
     }
 

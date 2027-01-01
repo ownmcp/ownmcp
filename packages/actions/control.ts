@@ -3,7 +3,7 @@ import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
 export const SettingRefused = Schema.TaggedStruct("SettingRefused", { reason: Schema.String });
 
-const Autostart = Schema.Struct({ enabled: Schema.Boolean });
+const Switch = Schema.Struct({ enabled: Schema.Boolean });
 
 const NoParameters = Schema.Record(Schema.String, Schema.Never);
 
@@ -40,10 +40,15 @@ const FolderOpened = Schema.Struct({ result: Schema.Literals(["opened", "unreach
 export type FolderOpened = typeof FolderOpened.Type;
 
 export const control = RpcGroup.make(
-  Rpc.make("autostart.show", { payload: NoParameters, success: Autostart, error: SettingRefused }).annotate(OpenRpc.Description, "Returns whether the desktop app starts at login."),
-  Rpc.make("autostart.set", { payload: Autostart, success: Autostart, error: SettingRefused }).annotate(
+  Rpc.make("autostart.show", { payload: NoParameters, success: Switch, error: SettingRefused }).annotate(OpenRpc.Description, "Returns whether the desktop app starts at login."),
+  Rpc.make("autostart.set", { payload: Switch, success: Switch, error: SettingRefused }).annotate(
     OpenRpc.Description,
     "Makes the desktop app start at login or not, and returns the setting that holds afterwards. A refusal leaves the setting unchanged.",
+  ),
+  Rpc.make("updates.show", { payload: NoParameters, success: Switch }).annotate(OpenRpc.Description, "Returns whether the desktop app installs a new version by itself, while it is idle or at its start."),
+  Rpc.make("updates.set", { payload: Switch, success: Switch, error: SettingRefused }).annotate(
+    OpenRpc.Description,
+    "Lets the desktop app install a new version by itself, while it is idle or at its start, or stops that, and returns the setting that holds afterwards. A refusal leaves the setting unchanged.",
   ),
   Rpc.make("registry.show", { payload: NoParameters, success: RegistryState }).annotate(
     OpenRpc.Description,
@@ -53,6 +58,10 @@ export const control = RpcGroup.make(
   Rpc.make("accounts.need", { payload: AccountNeeds, success: Schema.Struct({ held: Schema.Int }) }).annotate(
     OpenRpc.Description,
     "Replaces the list of accounts that need the person, each with its selector, the link to its page, its name on one line and the words to show, says whether any account is connected, and returns how many the shell holds.",
+  ),
+  Rpc.make("engine.busy", { payload: Schema.Struct({ busy: Schema.Boolean }), success: Schema.Struct({ held: Schema.Boolean }) }).annotate(
+    OpenRpc.Description,
+    "Says whether a call, a sign-in or a deletion runs or an assistant on this device is connected, once after the start of the engine and at each change, and returns the value that the shell holds.",
   ),
   Rpc.make("assistant.arrived", { payload: AssistantArrival, success: Schema.Struct({ taken: Schema.Boolean }) }).annotate(
     OpenRpc.Description,

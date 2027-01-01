@@ -15,6 +15,10 @@ const PAGE: &str = include_str!("drill.js");
 struct Request {
     from: String,
     press: Option<String>,
+    #[serde(default)]
+    minimize: bool,
+    #[serde(default)]
+    hide: bool,
 }
 
 fn noted(log: &Path, text: &str) {
@@ -83,7 +87,7 @@ fn read(app: &AppHandle, log: &Path, script: String) {
 }
 
 pub fn start(app: &AppHandle) {
-    let Some((log, Request { from, press })) = request(app) else {
+    let Some((log, Request { from, press, minimize, hide })) = request(app) else {
         return;
     };
     if log::set_logger(Box::leak(Box::new(Updater(log.clone())))).is_ok() {
@@ -99,5 +103,21 @@ pub fn start(app: &AppHandle) {
     }
     let script = PAGE.replace("WANTED", &serde_json::to_string(&press).unwrap_or_default());
     let app = app.clone();
-    std::thread::spawn(move || read(&app, &log, script));
+    std::thread::spawn(move || {
+        if (minimize || hide)
+            && let Some(window) = app.get_webview_window(WINDOW)
+        {
+            while !window.is_visible().unwrap_or(false) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if minimize {
+                let _ = window.minimize();
+            }
+            #[cfg(target_os = "macos")]
+            if hide {
+                let _ = app.hide();
+            }
+        }
+        read(&app, &log, script);
+    });
 }
