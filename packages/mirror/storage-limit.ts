@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { constants } from "node:os";
 import path from "node:path";
+import { classOf } from "@ownmcp.dev/core/log";
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql";
 import { availableAt, type Bytes, type Host, isKnown, nodeHost } from "./storage.ts";
@@ -55,6 +56,11 @@ const nativeOf = (cause: unknown, depth = 0): Native | undefined => {
     if (found !== undefined) return found;
   }
   return "cause" in cause ? nativeOf(cause.cause, depth + 1) : undefined;
+};
+
+export const failureOf = (error: unknown) => {
+  const code = nativeOf(error)?.code;
+  return `${classOf(error)}${code === undefined ? "" : `, SQLite code ${code}`}`;
 };
 
 const belowOnePage = ({ ceiling, available }: Evidence) => isKnown(available) && available < (ceiling?.pageSize ?? 4096);

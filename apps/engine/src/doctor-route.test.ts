@@ -39,6 +39,11 @@ const statusAlone = (): Peer => {
   return (duplex, id) => void ((asked += 1) === 1 ? duplex.write(exitFrame(id, { version })).catch(() => undefined) : undefined);
 };
 
+const inTurn = (...values: ReadonlyArray<unknown>): Peer => {
+  let asked = 0;
+  return (duplex, id) => void duplex.write(exitFrame(id, values[asked++])).catch(() => undefined);
+};
+
 const peers: { readonly [name: string]: Peer | "end" } = {
   "a valid reply": answer((id) => exitFrame(id, { version })),
   "a valid reply and silence to the setup": statusAlone(),
@@ -93,6 +98,30 @@ test.skipIf(process.platform === "win32")("doctor prints the name of an integrat
   const { stdout } = await run([process.execPath, ...testEngine, "doctor"], { env });
   expect(stdout.split("\n").slice(1, 3)).toEqual([`engine: answering, ${version}`, "integration: Site\\u001b[2J\\u000aengine: refused, 1.0.0"]);
 });
+
+test.skipIf(process.platform === "win32")("doctor says in plain words that text of deleted messages is left and that there is nothing to do, and the JSON report stays the same to the byte", async () => {
+  const home = fs.mkdtempSync(path.join("/tmp", "ownmcp-left-"));
+  cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
+  const env = { PATH: process.env.PATH ?? "", HOME: home };
+  const setup = { clients: [], accounts: [{ account: "secret-account", session: "unknown", store: "ready" }], relay: "not_configured" };
+  const told = async (left: object, ...args: ReadonlyArray<string>) => {
+    const server = await serve(childTarget(home).path, inTurn({ version }, { ...setup, ...left }));
+    const { stdout } = await run([process.execPath, ...testEngine, "doctor", ...args], { env });
+    server.stop();
+    return stdout;
+  };
+  const lines = [`version: ${version}`, `engine: answering, ${version}`];
+  const next = expect.stringMatching(/^next: /);
+  const plain = async (left: object) => (await told(left)).trimEnd().split("\n");
+  expect({ without: await plain({}), one: await plain({ deletedTextLeft: 1 }), two: await plain({ deletedTextLeft: 2 }) }).toEqual({
+    without: [...lines, next],
+    one: [...lines, "deleted messages: some of their text is still in the search index of one account, and searches do not show it. OwnMCP tries again by itself to remove it, you have nothing to do.", next],
+    two: [...lines, "deleted messages: some of their text is still in the search index of 2 accounts, and searches do not show it. OwnMCP tries again by itself to remove it, you have nothing to do.", next],
+  });
+  const [without, left] = [await told({}, "--json"), await told({ deletedTextLeft: 1 }, "--json")];
+  expect(JSON.parse(without)).toMatchObject({ engine: "answering", store: "ready" });
+  expect(left).toBe(without);
+}, 60_000);
 
 describe.skipIf(process.platform === "win32")("doctor --json against a private endpoint", () => {
   test("connects and reports answering only for a valid reply, also when nothing answers the setup, and not answering for silence, an end of input, a corrupt reply, a wrong correlation and an invalid release", async () => {
