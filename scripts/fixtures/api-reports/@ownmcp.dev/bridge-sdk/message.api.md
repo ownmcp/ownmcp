@@ -32,6 +32,7 @@ export const EditedContent: Schema.Struct<{
         readonly isSelf: Schema.Boolean;
     }>>;
     readonly attachments: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly locator: Schema.optionalKey<Schema.RedactedFromValue<Schema.NonEmptyString>>;
         readonly id: Schema.String;
         readonly name: Schema.optionalKey<Schema.String>;
         readonly contentType: Schema.optionalKey<Schema.String>;
@@ -77,6 +78,7 @@ export const Message: Schema.Union<readonly [Schema.Struct<{
         readonly isSelf: Schema.optionalKey<Schema.Boolean>;
     }>>;
     readonly attachments: Schema.$Array<Schema.Struct<{
+        readonly locator: Schema.optionalKey<Schema.RedactedFromValue<Schema.NonEmptyString>>;
         readonly id: Schema.String;
         readonly name: Schema.optionalKey<Schema.String>;
         readonly contentType: Schema.optionalKey<Schema.String>;
