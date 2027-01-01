@@ -45,7 +45,7 @@ export default ({ binding, wasm, found }) => ({
     const { wasm, folder, variables, ...rest } = Schema.decodeUnknownSync(Told)(told());
     const needed = new Set(["systemdrive", "systemroot", "windir", "__cf_user_text_encoding"]);
     expect({ ...rest, wasm: new Map(wasm).get("large.wasm"), variables: variables.filter((name) => !needed.has(name.toLowerCase())) }).toEqual({
-      binding: { account: "a", route: "r", generation: 1 },
+      binding: { account: "a", route: "linked", generation: 1 },
       found: [],
       args: ["bridge-worker"],
       wasm: hash(module),
@@ -110,7 +110,7 @@ export default ({ binding, wasm, found }) => ({
 
 describe("a broken frame from the engine", () => {
   const start = (size: number) =>
-    engineFrame({ _tag: "Start", id: bridge, root: "/", placements: [], purpose: { _tag: "Connect", binding: { account: "a", route: RouteId.make("r"), generation: 1 }, folders: { directory: "/", assets: "/" }, lockMillis: 0 }, wasm: [{ placement: "node_modules/app", member: "a.wasm", size }] });
+    engineFrame({ _tag: "Start", id: bridge, root: "/", placements: [], purpose: { _tag: "Connect", binding: { account: "a", route: RouteId.make("r"), generation: 1 }, folders: { directory: "/", assets: "/" }, steps: [], lockMillis: 0 }, wasm: [{ placement: "node_modules/app", member: "a.wasm", size }] });
   const cases: readonly (readonly [string, readonly Uint8Array[]])[] = [
     ["a text", [Buffer.from(canary)]],
     ["an end before the start", [engineFrame({ _tag: "End" })]],

@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Bridge } from "@ownmcp.dev/bridge-sdk";
-import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
-import type { ProvenIdentity } from "@ownmcp.dev/bridge-sdk/identity";
+import type { Capabilities, SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
+import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
+import type { Binding, ProvenIdentity } from "@ownmcp.dev/bridge-sdk/identity";
 import { Cause, Data, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, Result, Scope } from "effect";
 import { ChatError } from "effect/chat";
 import { fileFence } from "../fence-file.ts";
@@ -135,11 +136,18 @@ const sessionFailed = (): never => {
 
 const faultOf = (cause: Cause.Cause<unknown>): Fault => {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (error instanceof Fault) return error;
   if (!ChatError.isChatError(error)) return new Fault({ reason: "library" });
   return new Fault({ reason: error.reason._tag === "Unauthenticated" ? "signed out" : "not connected" });
 };
 
 const asFault = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.catchCause(effect, (cause) => Effect.fail(faultOf(cause)));
+
+const writableOn = (route: Binding["route"], { messaging }: Capabilities, connection: Connection): Connection => {
+  if (messaging.some((held) => held.route === route && held.capability === "messaging.send")) return connection;
+  const { post: _, edit: __, delete: ___, ...readable } = connection;
+  return readable;
+};
 
 const send = (frame: FromWorker) => write(workerFrame(frame));
 
@@ -191,7 +199,7 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
       return endWith({ _tag: "Ended" });
     }
 
-    const { binding, folders, site, lockMillis } = purpose;
+    const { binding, folders, site, steps, lockMillis } = purpose;
     const serving = yield* makeServing(id, { write, sessionFailed });
     const signing = purpose._tag === "SignIn" ? makeSigning(id, purpose.attempt, send) : undefined;
     const receive = (frame: Talk): Effect.Effect<void, BrokenFrame> => {
@@ -201,9 +209,13 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
     };
     yield* Effect.forkScoped(received(input, receive, ending));
     const working = Effect.gen(function* () {
-      const { capabilities, connect, signIn } = yield* opened(folders);
+      const { capabilities, connect, signIn, state } = yield* opened(folders);
+      if (steps.length > 0) {
+        const isConverted = yield* Effect.mapError(serving.convert(state, steps), () => new Fault({ reason: "session" }));
+        if (!isConverted) return yield* new Fault({ reason: "session format" });
+      }
       const host = { binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) };
-      if (signing === undefined) yield* serving.serve(yield* connect(host, []));
+      if (signing === undefined) yield* serving.serve(writableOn(binding.route, capabilities, yield* connect(host, [])));
       else yield* proven(signIn(host, signing.signIn));
       return yield* Effect.never;
     });

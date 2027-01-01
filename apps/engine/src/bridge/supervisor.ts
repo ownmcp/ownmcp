@@ -5,6 +5,7 @@ import type { SiteAnswer } from "@ownmcp.dev/bridge-sdk";
 import type { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Binding } from "@ownmcp.dev/bridge-sdk/identity";
+import type { StateMigration } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Data, Deferred, Duration, Effect, Exit, Queue, Result, Scope, Semaphore } from "effect";
 import type { RunningSignIn, SourceEnd } from "../sign-in-steps.ts";
 import { limits as standard, type WorkerLimits } from "./limits.ts";
@@ -29,7 +30,7 @@ export type ProcessOptions = {
   readonly limits?: Partial<WorkerLimits>;
 };
 
-type AccountOptions = ProcessOptions & { readonly binding: Binding; readonly folders: Folders; readonly site?: SiteAddress; readonly keeper: SessionKeeper };
+type AccountOptions = ProcessOptions & { readonly binding: Binding; readonly folders: Folders; readonly site?: SiteAddress; readonly keeper: SessionKeeper; readonly steps?: ReadonlyArray<StateMigration> };
 
 export type WorkerOptions = AccountOptions & { readonly hears?: (health: Health) => void; readonly takes?: (news: BridgeNews) => Effect.Effect<void> };
 
@@ -109,9 +110,9 @@ const exitOf = ({ exited, kill }: WorkerProcess): Effect.Effect<WorkerEnd> => ex
 
 type Line = { readonly post: (parcel: Parcel) => void; readonly remote: Remote; readonly told: (fact: string) => Effect.Effect<void> };
 
-type Work = Pick<WorkerOptions, "keeper" | "hears" | "takes"> & { readonly name: string; readonly purpose: Purpose; readonly settlesWithin: number };
+type Work = Pick<WorkerOptions, "keeper" | "steps" | "hears" | "takes"> & { readonly name: string; readonly purpose: Purpose; readonly settlesWithin: number };
 
-const started = <T extends Talk>(options: ProcessOptions, limits: WorkerLimits, { name, purpose, settlesWithin, keeper, hears = () => undefined, takes = () => Effect.void }: Work, talkOver: (line: Line) => T) =>
+const started = <T extends Talk>(options: ProcessOptions, limits: WorkerLimits, { name, purpose, settlesWithin, keeper, steps = [], hears = () => undefined, takes = () => Effect.void }: Work, talkOver: (line: Line) => T) =>
   Effect.gen(function* () {
     const told = (fact: string) => Effect.logInfo(`${name} ${fact}`);
     let hasStarted = false;
@@ -133,7 +134,7 @@ const started = <T extends Talk>(options: ProcessOptions, limits: WorkerLimits, 
     const post = (parcel: Parcel) => void Queue.offerUnsafe(outbox, parcel);
     let isEnding = false;
     const broken = yield* Deferred.make<WorkerEnd>();
-    const remote = yield* makeRemote({ platform: options.id, keeper, hears, takes }, post, Effect.asVoid(Deferred.succeed(broken, "session")));
+    const remote = yield* makeRemote({ platform: options.id, keeper, steps, hears, takes }, post, Effect.asVoid(Deferred.succeed(broken, "session")));
     const talk = talkOver({ post, remote, told });
     const receiving = endOf(worker, () => isEnding, talk, remote.receive);
     const tooLate = Effect.sleep(Duration.millis(settlesWithin)).pipe(Effect.andThen(Effect.suspend(() => (isEnding || talk.isSettled() ? Effect.never : Effect.succeed<WorkerEnd>("too late")))));
@@ -170,7 +171,7 @@ const inOwnScope = <A, E, R>(starting: Effect.Effect<A, E, R>) =>
 
 const limitsOf = (options: ProcessOptions): WorkerLimits => ({ ...standard, ...options.limits });
 
-const serves = ({ binding, folders, site }: AccountOptions, { lockMillis }: WorkerLimits) => ({ binding, folders, ...(site === undefined ? {} : { site }), lockMillis });
+const serves = ({ binding, folders, site, steps = [] }: AccountOptions, { lockMillis }: WorkerLimits) => ({ binding, folders, ...(site === undefined ? {} : { site }), steps, lockMillis });
 
 export const startWorker = (options: WorkerOptions): Effect.Effect<RunningWorker, Incompatible | WorkerFailed, Scope.Scope> =>
   Effect.gen(function* () {
@@ -196,7 +197,7 @@ export const startSignIn = (options: SignInOptions): Effect.Effect<RunningSignIn
     const limits = limitsOf(options);
     const offers = makeOffers();
     let proof: SourceEnd | undefined;
-    const work = { keeper: options.keeper, name: `sign-in worker of account ${options.binding.account}`, purpose: { _tag: "SignIn" as const, ...serves(options, limits), attempt: options.attempt }, settlesWithin: limits.readyMillis + standard.cleanEndMillis };
+    const work = { keeper: options.keeper, steps: options.steps ?? [], name: `sign-in worker of account ${options.binding.account}`, purpose: { _tag: "SignIn" as const, ...serves(options, limits), attempt: options.attempt }, settlesWithin: limits.readyMillis + standard.cleanEndMillis };
     const { end, isOver, remote, talk } = yield* inOwnScope(
       started(options, limits, work, ({ post }) => ({
         post,

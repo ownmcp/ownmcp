@@ -3,6 +3,7 @@ import type { HistoryAnswer } from "@ownmcp.dev/bridge-sdk/history";
 import { FileStopped, type OutgoingFile } from "@ownmcp.dev/bridge-sdk/media";
 import type { WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { KeyUnread, type SessionStore, type SessionStoreError } from "@ownmcp.dev/bridge-sdk/session-store";
+import type { StateChanges, StateMigration } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Cause, Deferred, Duration, Effect, Fiber, FiberSet, Latch, Option, Schema, Semaphore, Stream } from "effect";
 import { ChatError } from "effect/chat";
 import { type CallFailure, type Offers, type Operation, operations } from "./calls.ts";
@@ -10,6 +11,7 @@ import { eventFrames, unwritable } from "./event-frames.ts";
 import { decoded, failed, notSent } from "./failures.ts";
 import { makeFlow } from "./flow.ts";
 import { limits } from "./limits.ts";
+import { migrated } from "./migrate.ts";
 import { type FromEngine, type FromWorker, packed, unpacked, workerFrame } from "./wire.ts";
 
 type Reply = Extract<FromEngine, { readonly _tag: "Values" | "Names" | "Saved" }>;
@@ -63,6 +65,8 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
 
     const read = (keys: ReadonlyArray<string>) => Effect.map(ask((number) => ({ _tag: "Read", ask: number, keys })), (reply) => (reply._tag === "Values" ? unpacked(reply) : new Map<string, Uint8Array>()));
 
+    const names = (prefix: string) => Effect.map(ask((number) => ({ _tag: "List", ask: number, prefix })), (reply) => (reply._tag === "Names" ? reply.names : []));
+
     const oneAtATime = yield* Semaphore.make(1);
 
     const save = (set: ReadonlyMap<string, Uint8Array>, remove: ReadonlyArray<string>) =>
@@ -72,14 +76,15 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
 
     const store: SessionStore = {
       get: (key) => Effect.map(read([key]), (held) => Option.fromUndefinedOr(held.get(key))),
-      keys: (prefix) => Effect.map(ask((number) => ({ _tag: "List", ask: number, prefix })), (reply) => (reply._tag === "Names" ? reply.names : [])),
+      keys: names,
       transact: (reads, merge) =>
         oneAtATime.withPermit(
           Effect.gen(function* () {
             const { set = new Map<string, Uint8Array>(), remove = [], result } = merge(yield* read(reads));
-            const unread = [...set.keys(), ...remove].find((key) => !reads.includes(key));
+            const known = new Set(reads);
+            const unread = [...set.keys(), ...remove].find((key) => !known.has(key));
             if (unread !== undefined) return yield* new KeyUnread({ key: unread });
-            yield* save(set, remove);
+            if (set.size + remove.length > 0) yield* save(set, remove);
             return result;
           }),
         ),
@@ -223,8 +228,17 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
         if (waiting !== undefined) Deferred.doneUnsafe(waiting, reply);
       });
 
+    const convert = (state: StateChanges | undefined, steps: ReadonlyArray<StateMigration>) =>
+      Effect.gen(function* () {
+        const next = migrated(state, steps, yield* read(yield* names("")));
+        if (next === undefined) return false;
+        yield* ask((number) => ({ _tag: "Convert", ask: number, ...packed(next) }));
+        return true;
+      });
+
     return {
       store,
+      convert,
       serve: (connection: Connection): Effect.Effect<void, CallFailure> =>
         Effect.gen(function* () {
           open = connection;

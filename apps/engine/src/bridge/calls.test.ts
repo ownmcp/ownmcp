@@ -296,7 +296,7 @@ describe("the saved session of a worker", () => {
   test("ends the worker for a change above the limit, and keeps the old value", async () => {
     const { worker: { connection, end }, session } = await probe();
     await Effect.runPromise(ownRead(connection, "add", { key: "k", add: "old" }));
-    const lost = await Effect.runPromise(reasonOf(ownRead(connection, "add", { key: "k", add: "new", size: 65 * 1024 * 1024 })));
+    const lost = await Effect.runPromise(reasonOf(ownRead(connection, "add", { key: "k", add: "new", size: 69 * 1024 * 1024 })));
     expect({ lost, end: await Effect.runPromise(end), kept: new TextDecoder().decode(session().get("k")) }).toEqual({ lost: "Transport", end: "session", kept: "old" });
   });
 
@@ -310,6 +310,19 @@ describe("the saved session of a worker", () => {
     const { keeper } = memoryKeeper();
     const { worker: { connection, end } } = await probe({ keeper: { ...keeper, save: () => Effect.die(new Error("disk full")) } });
     expect({ lost: await Effect.runPromise(reasonOf(ownRead(connection, "add", { key: "k", add: "a" }))), end: await Effect.runPromise(end) }).toEqual({ lost: "Transport", end: "session" });
+  });
+
+  test("takes a change that only removes", async () => {
+    const { keeper, held } = memoryKeeper(new Map([["k", new Uint8Array(3)]]));
+    const { worker: { connection } } = await probe({ keeper });
+    await Effect.runPromise(ownRead(connection, "empty"));
+    expect([...held().keys()]).toEqual([]);
+  });
+
+  test("saves nothing for a change that changes nothing", async () => {
+    const { keeper } = memoryKeeper(new Map([["k", new Uint8Array(3)]]));
+    const { worker: { connection } } = await probe({ keeper: { ...keeper, save: () => Effect.die(new Error("disk full")) } });
+    expect(await Effect.runPromise(ownRead(connection, "sizes"))).toEqual([3]);
   });
 
   test("takes a change during a clean end, and none of a retired worker", async () => {

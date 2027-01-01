@@ -35,7 +35,7 @@ export const placeAt = (installation: string, { lock }: Pick<Release, "lock">, o
   const worker: WorkerOptions = {
     library: optionsOf(installation, { lock }),
     id: bridge,
-    binding: { account: "a", route: RouteId.make("r"), generation: 1 },
+    binding: { account: "a", route: RouteId.make("linked"), generation: 1 },
     keeper: memoryKeeper().keeper,
     folders: { directory, assets: path.join(installation, "assets") },
     workingFolders: path.join(installation, "working"),

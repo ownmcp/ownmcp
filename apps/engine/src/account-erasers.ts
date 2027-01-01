@@ -1,11 +1,12 @@
 import { lstatSync } from "node:fs";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { ProfileHeld } from "@ownmcp.dev/browser/errors";
 import { processTable } from "@ownmcp.dev/browser/processes";
 import { accountLayout, type ProcessTable } from "@ownmcp.dev/browser/profile";
 import type { AccountFiles, ClassResult, FilesChoice, FilesHeld } from "@ownmcp.dev/contracts/account-data";
 import type { Captures } from "@ownmcp.dev/mirror/capture";
-import { type CredentialRef, type Credentials, removedWith } from "@ownmcp.dev/mirror/credential";
+import { type CredentialRef, Credentials, removedWith } from "@ownmcp.dev/mirror/credential";
 import { type ClassEraser, ClassErasers, ClassHeld, type ClassOutcome, heldBy, makeEraser, mirrorClass } from "@ownmcp.dev/mirror/erase";
 import type { Fence } from "@ownmcp.dev/mirror/fence";
 import { StoreLocked } from "@ownmcp.dev/mirror/gate";
@@ -14,7 +15,11 @@ import { nodeHost } from "@ownmcp.dev/mirror/storage";
 import { setAsideIn } from "@ownmcp.dev/mirror/store";
 import { Context, Effect, Option, Result } from "effect";
 import type { AccountRegistry } from "./accounts.ts";
+import { privateFolder } from "./bridge/private-folder.ts";
+import { sessionEraser } from "./bridge/session-store.ts";
+import { Bridges } from "./bridge/stops.ts";
 import { removed } from "./browser-folder.ts";
+import type { JournalServices } from "./daemon.ts";
 import type { Files, FilesHeld as HeldInStore, Survey } from "./files/store.ts";
 import { journalFile, mirrorLayout, settingsFile } from "./mirror-layout.ts";
 import { isDisconnected } from "./publication-rule.ts";
@@ -27,6 +32,22 @@ export const fileClass = "file";
 
 export const keptClass = "file-kept";
 
+const sessionClass = "session";
+
+const isThere = (folder: string) => lstatSync(folder, { throwIfNoEntry: false }) !== undefined;
+
+const foldersOf = (fence: Pick<Fence, "identities" | "removals">, account: string) =>
+  Effect.map(Effect.orDie(Effect.all([fence.identities, fence.removals])), (rows) => [...new Set(rows.flat().flatMap((row) => (row.account === account ? [row.folder] : [])))]);
+
+const privateFolders = (installation: string, fence: Pick<Fence, "identities" | "removals">, account: string) =>
+  Effect.flatMap(foldersOf(fence, account), (folders) => Effect.try({ try: () => folders.map((folder) => privateFolder(installation, folder)).filter(isThere), catch: heldBy }));
+
+export const bridgeAccounts = (installation: string, { known }: Pick<AccountRegistry, "known">, ids: ReadonlySet<string>) => (fence: Pick<Fence, "identities" | "removals"> | undefined, account: string) =>
+  Effect.gen(function* () {
+    if (ids.size > 0 && (yield* known).some((row) => row.account === account && ids.has(row.integration))) return true;
+    return fence !== undefined && (yield* privateFolders(installation, fence, account)).length > 0;
+  });
+
 export const EraserTable = Context.Reference<ProcessTable>("ownmcp/engine/EraserTable", { defaultValue: () => processTable() });
 
 const heldFolder = (error: unknown) => (error instanceof ProfileHeld ? new ClassHeld({ cause: "inUse" }) : heldBy(error instanceof Error && error.cause !== undefined ? error.cause : error));
@@ -34,10 +55,8 @@ const heldFolder = (error: unknown) => (error instanceof ProfileHeld ? new Class
 const browserEraser = (installation: string, fence: Fence, table: ProcessTable): ClassEraser => {
   const present = (account: string) =>
     Effect.gen(function* () {
-      const rows = [...(yield* Effect.orDie(fence.identities)), ...(yield* Effect.orDie(fence.removals))];
-      const folders = new Set(rows.flatMap((row) => (row.account === account ? [row.folder] : [])));
-      const layouts = [...folders].map((folder) => accountLayout(installation, folder));
-      return yield* Effect.try({ try: () => layouts.filter(({ root }) => lstatSync(root, { throwIfNoEntry: false }) !== undefined), catch: heldBy });
+      const layouts = (yield* foldersOf(fence, account)).map((folder) => accountLayout(installation, folder));
+      return yield* Effect.try({ try: () => layouts.filter(({ root }) => isThere(root)), catch: heldBy });
     });
   const erased = (layout: ReturnType<typeof accountLayout>) =>
     Effect.andThen(Effect.mapError(removed(layout, table), heldFolder), process.platform === "win32" ? Effect.void : Effect.try({ try: () => nodeHost.syncDirectory(path.dirname(layout.root)), catch: heldBy }));
@@ -53,6 +72,27 @@ const browserEraser = (installation: string, fence: Fence, table: ProcessTable):
     present: ({ account }) => Effect.map(present(account), ({ length }) => length > 0),
   };
 };
+
+const bridgeEraser = (installation: string, fence: Fence, session: ReturnType<typeof sessionEraser>): Pick<ClassEraser, "erase" | "present"> => ({
+  erase: (scope) =>
+    Effect.gen(function* () {
+      const count = yield* session.erase(scope);
+      const folders = yield* privateFolders(installation, fence, scope.account);
+      yield* Effect.forEach(folders, (folder) => Effect.tryPromise({ try: () => fs.rm(folder, { recursive: true, force: true, maxRetries: 10 }), catch: heldBy }));
+      return count + folders.length;
+    }),
+  present: (scope) => Effect.flatMap(privateFolders(installation, fence, scope.account), ({ length }) => (length > 0 ? Effect.succeed(true) : session.present(scope))),
+});
+
+const signInEraser = (browser: ClassEraser, bridge: Pick<ClassEraser, "erase" | "present">, isOfBridge: (account: string) => Effect.Effect<boolean>): ClassEraser => ({
+  name: browser.name,
+  erase: (scope) =>
+    Effect.gen(function* () {
+      const results = [yield* Effect.result(browser.erase(scope)), ...((yield* isOfBridge(scope.account)) ? [yield* Effect.result(bridge.erase(scope))] : [])];
+      return (yield* Effect.fromResult(Result.all(results))).reduce((sum, count) => sum + count, 0);
+    }),
+  present: (scope) => Effect.flatMap(browser.present(scope), (isPresent) => (isPresent ? Effect.succeed(true) : Effect.flatMap(isOfBridge(scope.account), (isBridge) => (isBridge ? bridge.present(scope) : Effect.succeed(false))))),
+});
 
 const captureEraser = (fence: Fence, captures: Captures): ClassEraser => {
   const ownerOf = (account: string) => ({ _tag: "Account", account }) as const;
@@ -122,15 +162,23 @@ export const deletionsAt = (installation: string) =>
     const setAside = () => [...new Set([journalFile(installation), settingsFile(installation)].map((file) => path.dirname(file)))].flatMap(setAsideIn);
     const table = yield* EraserTable;
     const added = yield* ClassErasers;
-    return (handles: Handles, fence: Fence, credentials: Credentials["Service"], registry: Pick<AccountRegistry, "apply" | "known">, captures: Captures, files: FilesOfAccounts) => {
+    const { ids } = yield* Bridges;
+    return (handles: Handles, fence: Fence, services: Context.Context<JournalServices>, registry: Pick<AccountRegistry, "apply" | "known">, captures: Captures, files: FilesOfAccounts) => {
+      const credentials = Context.get(services, Credentials);
+      const ofBridge = (account: string) => bridgeAccounts(installation, registry, ids)(fence, account);
+      const isOfBridge = (account: string) => Effect.orElseSucceed(ofBridge(account), () => true);
+      const session = sessionEraser({ directoryOf, fileOf }, fence, services);
+      const signIns = signInEraser(browserEraser(installation, fence, table), bridgeEraser(installation, fence, session), isOfBridge);
+      const sessions: ClassEraser = { name: sessionClass, erase: session.erase, present: () => Effect.succeed(false) };
       const removeCredential = (ref: CredentialRef) =>
         Effect.flatMap(credentials.keyring, (keyring) => (keyring._tag === "Ready" ? removedWith(credentials)(ref) : Effect.fail(new StoreLocked({ cause: keyring.cause }))));
       const besides = (account: string) =>
         Effect.match(registry.known, { onFailure: () => () => [], onSuccess: (rows) => (rows.every((row) => row.account === account || row.held?._tag === "Erased") ? setAside : () => []) });
       const eraserOver = (pending: Fence["pending"]) =>
-        makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, besides, classes: [browserEraser(installation, fence, table), captureEraser(fence, captures), ...files.classes, ...added] });
+        makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, besides, classes: [signIns, captureEraser(fence, captures), ...files.classes, sessions, ...added] });
       const pendingOf = (account: string) => Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
-      const { erase, left, names } = eraserOver(fence.pending);
+      const { erase, left, names: known } = eraserOver(fence.pending);
+      const names = known.filter((name) => name !== sessionClass);
       const everyClass = (requested: ReadonlyArray<string>) => names.filter((name) => name !== keptClass || !requested.includes(fileClass));
       const placedIn = (account: string, outcome: ClassOutcome) => {
         if (outcome._tag === "Held" || shownAs(outcome.name) !== fileClass) return Effect.succeed(resultOf(outcome));
@@ -147,7 +195,7 @@ export const deletionsAt = (installation: string) =>
           const outcomes = yield* erase(account, takesAll ? [...new Set([...classes, ...everyClass(asked)])] : classes, overruled);
           const wanted = classes.map(shownAs);
           const results = yield* Effect.forEach(outcomes, (outcome) => placedIn(account, outcome));
-          return results.filter((entry) => wanted.includes(entry.name) || entry.result === "held" || (entry.result === "erased" && entry.emptied !== undefined));
+          return results.filter((entry) => entry.name !== sessionClass && (wanted.includes(entry.name) || entry.result === "held" || (entry.result === "erased" && entry.emptied !== undefined)));
         });
       const retainedOf = (account: string, name: string) =>
         name === fileClass ? Effect.map(files.survey(account), ({ folder, files: count, others }): ClassResult => ({ name, result: "retained", folder, files: count, others })) : Effect.succeed<ClassResult>({ name, result: "retained" });
@@ -166,7 +214,25 @@ export const deletionsAt = (installation: string) =>
           return { state: stored ? state : ("deleting" as const), classes, stored };
         });
 
+      const endSession = (account: string) =>
+        Effect.gen(function* () {
+          const outcomes = yield* erase(account, [sessionClass]);
+          if (!outcomes.some(({ name, _tag }) => name === sessionClass && _tag === "Held")) return;
+          const keyring = yield* credentials.keyring;
+          return yield* keyring._tag === "Ready" ? new ClassHeld({ cause: "fileError" }) : new StoreLocked({ cause: keyring.cause });
+        });
+
+      const sessionsLeft = Effect.flatMap(registry.known, (rows) =>
+        Effect.map(
+          Effect.forEach(rows.filter(isDisconnected), ({ account }) => Effect.map(Effect.orElseSucceed(Effect.flatMap(ofBridge(account), (isBridge) => (isBridge ? session.present({ account }) : Effect.succeed(false))), () => true), (isLeft) => (isLeft ? [account] : []))),
+          (accounts) => accounts.flat(),
+        ),
+      );
+
       return {
+        endSession,
+        sessionsLeft,
+        endSessions: Effect.flatMap(sessionsLeft, Effect.forEach((account) => Effect.exit(endSession(account)))),
         erase: (account: string, named: ReadonlyArray<string>, choice?: FilesChoice) => {
           const classes = [...named, ...(choice === undefined ? [] : [choice === "keep" ? keptClass : fileClass])];
           return Effect.matchEffect(erasedFor(account, classes), {
