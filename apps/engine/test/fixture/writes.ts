@@ -35,7 +35,7 @@ describe("writes of a signed-in account through its Chrome", () => {
       return {
         charged,
         listed: attempts.map((attempt) => field(attempt, "state")),
-        shown: field(shown.result, "state"),
+        shown: [field(shown.result, "state"), field(shown.result, "executor")],
         again: again.value.map((answer) => [answer.error, nextOf(answer)]),
         requests: again.requests,
         applied: applied.filter(withText("hello")).length,
@@ -43,7 +43,7 @@ describe("writes of a signed-in account through its Chrome", () => {
       };
     });
     const open = ["OutcomeUnknown", "check_outcome"];
-    expect(seen).toEqual({ charged: 2, listed: ["maybe_committed"], shown: "maybe_committed", again: [open, open, ["RateLimited", "wait_until"]], requests: {}, applied: effects, outcomes: ["maybe_committed"] });
+    expect(seen).toEqual({ charged: 2, listed: ["maybe_committed"], shown: ["maybe_committed", "desktop"], again: [open, open, ["RateLimited", "wait_until"]], requests: {}, applied: effects, outcomes: ["maybe_committed"] });
   }, 120_000);
 
   test.each([

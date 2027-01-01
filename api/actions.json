@@ -4486,6 +4486,13 @@
                     "additionalProperties": false
                   }
                 ]
+              },
+              "executor": {
+                "type": "string",
+                "enum": [
+                  "companion",
+                  "desktop"
+                ]
               }
             },
             "required": [
@@ -4709,6 +4716,13 @@
               },
               "settledAt": {
                 "type": "string"
+              },
+              "executor": {
+                "type": "string",
+                "enum": [
+                  "companion",
+                  "desktop"
+                ]
               }
             },
             "required": [
@@ -4820,6 +4834,13 @@
               },
               "settledAt": {
                 "type": "string"
+              },
+              "executor": {
+                "type": "string",
+                "enum": [
+                  "companion",
+                  "desktop"
+                ]
               },
               "valueTooLarge": {
                 "type": "boolean",
@@ -4941,6 +4962,13 @@
               },
               "settledAt": {
                 "type": "string"
+              },
+              "executor": {
+                "type": "string",
+                "enum": [
+                  "companion",
+                  "desktop"
+                ]
               }
             },
             "required": [

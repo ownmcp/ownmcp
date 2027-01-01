@@ -276,6 +276,22 @@ describe("answers", () => {
     expect(seen).toEqual({ inside: { row: 0, epoch: 1, returned: true, stored: 0 }, epoch: 2, after: [JSON.stringify("Z")] });
   });
 
+  test.each([
+    ["that withdraws answers", ["k"]],
+    ["that withdraws none", []],
+  ])("a handoff %s records its browser, its tool and its occurrence", async (_, keys) => {
+    const root = await installation();
+    const seen = await opened(root, ({ journal, writes, claimed }) =>
+      Effect.gen(function* () {
+        const claim = yield* claimed(keys);
+        yield* Effect.orDie(writes.handoff(claim, Effect.void, { executor: "companion", tool: "send_message", occurrence: { source: "timer", place: "1" } }));
+        const found = Option.getOrUndefined(yield* Effect.orDie(journal.attemptInScope(writeOf().scope, claim)));
+        return { executor: found?.executor, tool: found?.tool, occurrences: (yield* Effect.orDie(journal.occurrences)).length };
+      }),
+    );
+    expect(seen).toEqual({ executor: "companion", tool: "send_message", occurrences: 1 });
+  });
+
   test("N5 a fill that read the epoch before a committed marker stores nothing", async () => {
     const root = await installation();
     const base = Date.now();

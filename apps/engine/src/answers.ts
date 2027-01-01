@@ -193,7 +193,7 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
 
   const journalOf = (journal: Journal): Journal => ({
     ...journal,
-    handoff: (claim, send, occurrence, tool) =>
+    handoff: (claim, send, mark) =>
       permitted(
         claim,
         journal,
@@ -207,8 +207,7 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
               }),
               Effect.andThen(release, send),
             ),
-            occurrence,
-            tool,
+            mark,
           );
           return Effect.catchIf(
             marked,
@@ -216,7 +215,7 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
             () => Effect.flatMap(Effect.orDie(journal.stateOf(claim)), (state) => Effect.fail(new NotDispatchable({ claim, state }))),
           );
         },
-        journal.handoff(claim, send, occurrence, tool),
+        journal.handoff(claim, send, mark),
       ),
     settle: (claim, settlement, result) => permitted(claim, journal, () => journal.settle(claim, settlement, result), journal.settle(claim, settlement, result)),
   });

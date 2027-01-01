@@ -3182,13 +3182,13 @@ const switchedJournal = <A, E>(file: string, use: (journal: Journal, arm: (failu
       let failure: CommitFailure | undefined;
       const marking: Journal = {
         ...journal,
-        handoff: (claim, send, occurrence, tool) =>
+        handoff: (claim, send, mark) =>
           Effect.andThen(
             Effect.sync(() => {
               armed = failure;
               failure = undefined;
             }),
-            journal.handoff(claim, send, occurrence, tool),
+            journal.handoff(claim, send, mark),
           ),
       };
       return yield* use(marking, (next) => {
@@ -3209,6 +3209,64 @@ const attemptsIn = (journal: Journal): AttemptJournal => ({
         onSome: ({ attempt, ...rest }) => Effect.map(recordOf(Option.some(attempt)), Option.map((record) => ({ ...rest, record }))),
       }),
     ),
+});
+
+describe("the browser that an attempt names", () => {
+  const operation = "message.send";
+  const shownIn = (journal: Journal) =>
+    Effect.gen(function* () {
+      const [claim] = yield* Effect.orDie(journal.claims);
+      const state = yield* readAttempt(session.authorities, { attemptId: claim?.id ?? "" }, attemptsIn(journal));
+      return [state.state, "executor" in state ? state.executor : undefined];
+    });
+  const sendingThrough = (executor: Executor) => (journal: Journal) => Effect.flatMap(dispatcherOf(journal, executor), (made) => callOf(made)("message_send", { text: "hello", intentId: "k" }));
+
+  test.each([
+    ["committed", undefined],
+    ["rejected", new OriginDenied({ operation })],
+  ] as const)("is the one that sent it, while it is open and once it is %s", async (state, failure) => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const { executor, reached, open } = yield* pausing(makeOrigin(site(({ effect }) => (effect === "write" ? failure : undefined))).executor, operation);
+        const running = yield* Effect.forkChild(sendingThrough({ ...executor, name: "companion" })(journal));
+        yield* reached;
+        const during = yield* shownIn(journal);
+        yield* open;
+        yield* Fiber.join(running);
+        return [during, yield* shownIn(journal)];
+      }),
+    );
+    expect(observed).toEqual([["pending", "companion"], [state, "companion"]]);
+  });
+
+  test("survives a restart after a lost reply and after a cut before the settlement", async () => {
+    const restarted = (first: (journal: Journal) => Effect.Effect<unknown, unknown, Scope.Scope>) =>
+      scratch((file) =>
+        runAt(
+          Effect.gen(function* () {
+            yield* withJournal(file, first, { generation: "fresh" });
+            return yield* withJournal(file, (journal) => Effect.andThen(Effect.orDie(journal.recover), shownIn(journal)));
+          }),
+        ),
+      );
+    const lost = sendingThrough({ ...makeOrigin(site(({ effect }) => (effect === "write" ? new ReplyLost({ operation }) : undefined))).executor, name: "companion" });
+    const cut = (journal: Journal) =>
+      Effect.gen(function* () {
+        const { executor, reached } = yield* pausing(makeOrigin(site()).executor, operation, true);
+        yield* Effect.forkDetach(sendingThrough({ ...executor, name: "desktop" })(journal));
+        yield* reached;
+      });
+    expect({ lost: await restarted(lost), cut: await restarted(cut) }).toEqual({ lost: ["maybe_committed", "companion"], cut: ["maybe_committed", "desktop"] });
+  });
+
+  test("is missing on an attempt that was never sent, and when the executor has no name", async () => {
+    const { executor } = makeOrigin(site());
+    const shown = (through: Executor) => fresh((journal) => Effect.andThen(sendingThrough(through)(journal), shownIn(journal)));
+    expect({
+      unsent: await shown({ ...executor, name: "companion", prepare: () => Effect.fail(new OriginDenied({ operation })) }),
+      unnamed: await shown(executor),
+    }).toEqual({ unsent: ["not_sent", undefined], unnamed: ["committed", undefined] });
+  });
 });
 
 describe("a marker commit that fails and a committed value outside the output", () => {
