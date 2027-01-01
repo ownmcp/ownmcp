@@ -2,9 +2,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { RegistryShown } from "@ownmcp.dev/contracts/grant";
 import { SessionUnavailable } from "@ownmcp.dev/core/executor";
-import { Effect, Layer, Option, Schema } from "effect";
+import { Duration, Effect, Layer, Option, Schema } from "effect";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import capabilities from "../../../../fixtures/chat/capabilities.json";
+import { HeldRetry } from "../../src/account-data.ts";
 import { freshSelector } from "../../src/account-registry.ts";
 import { BridgeConnections } from "../../src/bridge/host.ts";
 import { type Declared, Development, OwnBridges } from "../../src/bridge/own-bridges.ts";
@@ -13,7 +14,7 @@ import { Connects, PersonSteps } from "../../src/connect.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import { productToolbox } from "../../src/product.ts";
 import { followRegistry, layerRegistryRecipes } from "../../src/registry.ts";
-import { callAction, childTarget, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../platform-engine.ts";
+import { callAction, childTarget, type FixtureOptions, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../platform-engine.ts";
 import { enrolmentWith, inRegistry } from "../registered-accounts.ts";
 import { standInRegistry } from "../stand-in-registry.ts";
 import { endsBefore, scratch } from "./folder.ts";
@@ -35,15 +36,19 @@ export type BridgedOptions = {
   readonly restartMillis?: number;
   readonly plans?: ReadonlyArray<Partial<Plan>>;
   readonly paused?: ReadonlyArray<number>;
+  readonly fixtureAt?: (root: string) => FixtureOptions;
+  readonly heldRetry?: Duration.Duration;
 };
 
 export const probeDeclared: Declared = { ...chatBridge.capabilities, accounts: "several", signIn: { pages: [], schemes: [] }, state: twoFormats, deliveries: [] };
 
 export const reportingDeclared: Declared = { ...probeDeclared, deliveries: [{ scope: "account", changeKinds: ["MessageCreated"], delivery: "checkpointed" }] };
 
+export const forgettingDeclared: Declared = { ...probeDeclared, deliveries: [{ scope: "account", changeKinds: ["MessageCreated"], delivery: "acknowledged_early" }] };
+
 type Inside = { readonly connects: Connects; readonly person: PersonSteps; readonly connections: BridgeConnections; readonly lease: AccountLease["Service"]; readonly candidates: Candidates["Service"] };
 
-export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved, declared = { [bridge]: probeDeclared }, development = false, folders = {}, browser = {}, browserEnds = Effect.void, home, restartMillis, plans = [], paused = [] }: BridgedOptions = {}) => {
+export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved, declared = { [bridge]: probeDeclared }, development = false, folders = {}, browser = {}, browserEnds = Effect.void, home, restartMillis, plans = [], paused = [], fixtureAt = () => ({}), heldRetry = Duration.seconds(30) }: BridgedOptions = {}) => {
   const root = scratch("bridged");
   const { release } = await placeOf([appOf("export default () => null;")], {}, root);
   const notes = scratch("bridged-notes");
@@ -77,7 +82,7 @@ export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved
   const browserLease = { ...scriptedLease((account) => Effect.fail(new SessionUnavailable({ account }))).lease, ...browser };
   const enrolment = Layer.mergeAll(enrolmentWith(browserLease), layerRegistryRecipes(root), Layer.effectDiscard(Effect.addFinalizer(() => browserEnds)));
   const endpoint = home === undefined ? testEndpoint(scratch("bridged-endpoint")) : childTarget(home);
-  const engine = runDaemon(platformAt(root).place, endpoint, undefined, enrolment, undefined, followRegistry, registry.shell, undefined, toolbox, Layer.merge(Layer.succeed(OwnBridges)(own), Layer.succeed(Development)(development)));
+  const engine = runDaemon(platformAt(root, fixtureAt(root)).place, endpoint, undefined, enrolment, undefined, followRegistry, registry.shell, undefined, toolbox, Layer.mergeAll(Layer.succeed(OwnBridges)(own), Layer.succeed(Development)(development), Layer.succeed(HeldRetry)(heldRetry)));
 
   let stopping: Promise<unknown> | undefined;
   const stop = () => (stopping ??= engine.stop());
