@@ -17,7 +17,7 @@ export interface ToolSchemas {
 }
 
 // @public (undocumented)
-export const toolSchemasOf: (recipe: CompiledRecipe, name: string, tool: Tool) => Result.Result<ToolSchemas, Refusals>;
+export const toolSchemasOf: (recipe: CompiledRecipe, name: string, input: Tool) => Result.Result<ToolSchemas, Refusals>;
 
 // (No @packageDocumentation comment for this package)
 

@@ -10,11 +10,13 @@ type Node = { [name: string]: unknown };
 const recipeSource = readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url));
 const recipe = Result.getOrThrow(validateRecipe(recipeSource));
 const at = (node: Node, ...path: ReadonlyArray<string>) => path.reduce<Node>((current, key) => current[key] as Node, node);
-const compiled = (edit: (document: Node) => void) => {
+const validated = (edit: (document: Node) => void) => {
   const document = JSON.parse(recipeSource.toString()) as Node;
   edit(document);
-  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
+  return validateRecipe(new TextEncoder().encode(JSON.stringify(document)));
 };
+const compiled = (edit: (document: Node) => void) => Result.getOrThrow(validated(edit));
+const refusedWith = (edit: (document: Node) => void) => Result.match(validated(edit), { onFailure: (refusals) => refusals, onSuccess: () => [] });
 const refusalsOf = (compiledRecipe: CompiledRecipe, name: string) => {
   const tool = compiledRecipe.document.tools[name];
   if (tool === undefined) throw new Error(`no tool ${name}`);
@@ -70,27 +72,27 @@ describe("toolSchemasOf", () => {
   });
 
   test("C14: refuses a published input field account, at the operation field or at the alias that declares it", () => {
-    const field = compiled((document) => {
+    const field = refusedWith((document) => {
       const operation = at(document, "operations", "getConversation");
       at(operation, "input").properties = { id: { type: "string" }, account: { type: "string" } };
       at(operation, "input").required = ["id", "account"];
     });
-    const alias = compiled((document) => {
+    const alias = refusedWith((document) => {
       at(document, "tools", "post_message").aliases = { account: "conversation", body: "text" };
     });
-    expect({ field: refusalsOf(field, "get_conversation"), alias: refusalsOf(alias, "post_message") }).toEqual({
+    expect({ field, alias }).toEqual({
       field: [{ declaration: "operations.getConversation.input", field: "account", pointer: "/operations/getConversation/input/properties/account", reason: "the input field account names the account of a call" }],
       alias: [{ declaration: "tools.post_message.aliases", field: "account", pointer: "/tools/post_message/aliases/account", reason: "the input field account names the account of a call" }],
     });
   });
 
   test("refuses a single tool whose operation returns an array, at the tool's task", () => {
-    const listing = compiled((document) => {
+    const after = refusedWith((document) => {
       at(document, "tools", "whoami", "task").operation = "listConversations";
       delete at(document, "operations", "listConversations", "output").entity;
       delete at(document, "operations", "listConversations").evidence;
     });
-    expect({ before: refusalsOf(recipe, "whoami"), after: refusalsOf(listing, "whoami") }).toEqual({
+    expect({ before: refusalsOf(recipe, "whoami"), after }).toEqual({
       before: [],
       after: [{ declaration: "tools.whoami", field: "task", pointer: "/tools/whoami/task", reason: "the result of a tool is an object" }],
     });

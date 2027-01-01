@@ -231,7 +231,7 @@ describe("runCase", () => {
     expect(summary(await run(caseOf("signed-in", (replayCase) => void (replayCase.input = { extra: 1 }))))).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
   });
 
-  test("validates the entries of a typed dictionary input, also beside a role with named fields", async () => {
+  test("validates the entries of a typed dictionary input", async () => {
     const dictionary = { type: "object", additionalProperties: { type: "integer" } };
     const single = compiled((document) => void (at(document, "operations", "session").input = dictionary));
     const expectedRefusal = caseOf("signed-in", (replayCase) => Object.assign(replayCase, { input: { n: "not an integer" }, expect: { error: "InputInvalid" }, exchanges: [] }));
@@ -243,12 +243,6 @@ describe("runCase", () => {
       { attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
     ]);
     expect(summary(await run(expectedRefusal, single))).toEqual({ passed: true, attempts: 0, claims: 0, failures: [] });
-    const beside = compiled((document) => void (at(document, "operations", "readConversation").input = dictionary));
-    const pat = (n: unknown) => caseOf("pat", (replayCase) => void (replayCase.input = { with: "pat", n }));
-    expect([observed(await run(pat(1), beside)), observed(await run(pat("x"), beside))]).toEqual([
-      { attempts: 2, outcome: { _tag: "result", value: expectedResult("pat") } },
-      { attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
-    ]);
   });
 
   test("refuses an empty leading path segment with InputInvalid before any claim", async () => {

@@ -15,7 +15,9 @@ export type BuildFailure = {
 } | RouteRefused;
 
 // @public (undocumented)
-export const buildRequest: (operation: Operation, origin: string, valueOf: (slot: string) => Json | undefined) => Result.Result<ConcreteRequest, BuildFailure>;
+export const buildRequest: (operation: Pick<Operation, "method" | "path"> & {
+    readonly request?: Omit<NonNullable<Operation["request"]>, "slots">;
+}, origin: string, valueOf: (slot: string) => Json | undefined) => Result.Result<ConcreteRequest, BuildFailure>;
 
 // @public (undocumented)
 export const caseRepeats: (headers?: Readonly<Record<string, string>>) => {
@@ -40,6 +42,9 @@ export const matches: (expected: RecordedRequest, observed: ConcreteRequest) => 
 
 // @public (undocumented)
 export const sameJson: (left: Json, right: Json) => boolean;
+
+// @public (undocumented)
+export const sameUrl: (expected: string, observed: string) => boolean;
 
 // @public (undocumented)
 export const withValues: (url: string, values: ReadonlyArray<{

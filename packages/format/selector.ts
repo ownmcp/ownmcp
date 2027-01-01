@@ -11,6 +11,7 @@ export interface Field {
   readonly selector: Selector;
   readonly required: boolean;
   readonly each?: ReadonlyArray<Field>;
+  readonly join?: ReadonlyArray<Selector>;
 }
 
 export type Projection =
@@ -171,11 +172,24 @@ const valueFrom = (body: Body, path: ReadonlyArray<string>, each: Field["each"])
   return Result.isFailure(selected) ? failed(path, selected.failure) : Result.succeed(selected.success);
 };
 
+const joinedFrom = (body: Body, base: ReadonlyArray<string>, join: ReadonlyArray<Selector>): Result.Result<string | undefined, SelectionFailure> => {
+  const parts: string[] = [];
+  for (const { path } of join) {
+    const at = [...base, ...path];
+    const part = select(body, { path: at });
+    if (Result.isFailure(part)) return failed(at, part.failure);
+    if (part.success === undefined || part.success === null) continue;
+    if (typeof part.success !== "string") return failed(at, "illTyped");
+    parts.push(part.success.trim());
+  }
+  return Result.succeed(parts.filter((part) => part !== "").join(" ") || undefined);
+};
+
 const recordFrom = (body: Body, base: ReadonlyArray<string>, fields: ReadonlyArray<Field>): Result.Result<{ readonly [name: string]: Json }, SelectionFailure> => {
   const values: Array<readonly [string, Json]> = [];
-  for (const { name, selector, required, each } of fields) {
+  for (const { name, selector, required, each, join } of fields) {
     const path = [...base, ...selector.path];
-    const value = valueFrom(body, path, each);
+    const value = join === undefined ? valueFrom(body, path, each) : joinedFrom(body, base, join);
     if (Result.isFailure(value)) return Result.fail(value.failure);
     if (value.success !== undefined) values.push([name, value.success]);
     else if (required) return failed(path, "missing");
