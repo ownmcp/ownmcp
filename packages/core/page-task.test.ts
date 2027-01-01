@@ -116,10 +116,11 @@ describe("a tool that reads a page", () => {
   });
 
   test.each([
-    [429, 60_000],
-    [999, 3_600_000],
-  ])("rests the account after %d", async (status, wait) => {
-    const { cooled } = await calledOn(replying({ status }), [{ tool: "search_people", input: { words: "ai" } }]);
+    [{ status: 429 }, 60_000],
+    [{ status: 429, headers: { "retry-after": "300" } }, 300_000],
+    [{ status: 999 }, 3_600_000],
+  ])("rests the account after %j", async (reply, wait) => {
+    const { cooled } = await calledOn(replying(reply), [{ tool: "search_people", input: { words: "ai" } }]);
     expect(JSON.stringify(cooled)).toContain(String(start + wait));
   });
 
