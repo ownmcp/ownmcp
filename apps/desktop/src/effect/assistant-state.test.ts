@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Registration } from "@ownmcp.dev/actions/clients";
 import { Unlisted } from "@ownmcp.dev/contracts/unlisted";
 import { DateTime } from "effect";
-import { clientOf, isListed, type ListedProfile, type Standing, standingOf, useLine } from "./assistant-state.ts";
+import { clientOf, isListed, type ListedProfile, type Standing, standingOf, useLine, wayBack } from "./assistant-state.ts";
 
 const now = Date.UTC(2026, 11, 26, 12);
 
@@ -63,5 +63,19 @@ describe("what the list says about an assistant", () => {
     const byHand: ListedProfile = { id: "default", desktopControl: true };
     const lineOf = (profile: ListedProfile) => useLine(profile, standingOf(profile, [{ client: "claude-code", registration: valid }]), now, null);
     expect([isListed(byHand, "unused"), isListed({ ...byHand, ...called }, "unused"), lineOf({ ...byHand, ...read })]).toEqual([false, true, "Set up by hand, used 5 minutes ago"]);
+  });
+});
+
+describe("the way back after OwnMCP ended the connection", () => {
+  const ended = { connectionEndedAt: ago(1) };
+
+  test.each([
+    ["Codex in the terminal", { id: "codex-cli", desktopControl: true }, "codex-cli", "To use OwnMCP in Codex again, start a new chat there."],
+    ["Codex in ChatGPT", { id: "codex-cli", desktopControl: true }, "codex-desktop", "To use OwnMCP in Codex again, start a new chat there."],
+    ["Claude Code", claude(), "claude-code", "If OwnMCP is missing in Claude Code, quit Claude Code and open it again."],
+    ["one with a name of its own", { id: "work", label: "Work", desktopControl: true }, null, "If OwnMCP is missing in Work, quit Work and open it again."],
+    ["one without a name", { id: "default", desktopControl: true }, "codex-cli", "If OwnMCP is missing in this assistant, quit the assistant and open it again."],
+  ] as const)("names the step of %s, and nothing while the connection stands", (_, profile, client, line) => {
+    expect([wayBack({ ...profile, ...ended }, client), wayBack(profile, client)]).toEqual([line, null]);
   });
 });
