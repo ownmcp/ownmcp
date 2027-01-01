@@ -3,7 +3,7 @@ import { SqlClient, SqlError } from "effect/sql";
 import { type Batch, type Committed, type Hidden, makeCommit, makeNumbers, type Shown } from "./changelog.ts";
 import { type Migrations, openWithThread, proverOf, type StoreOptions } from "./store.ts";
 import type { Answer } from "./store-worker.ts";
-import { type AtCommitPoint, type Generation, makeGenerations, type RebuildGrowth, slotSchema, type Texts } from "./generation.ts";
+import { type AtCommitPoint, type Generation, makeGenerations, type RebuildGrowth, restingAfter, slotSchema, type Texts } from "./generation.ts";
 import { leavingSchema, stays } from "./leaving.ts";
 import type { StorageFull } from "./storage-authority.ts";
 import { failureOf } from "./storage-limit.ts";
@@ -258,6 +258,7 @@ const latestRetry = Duration.hours(1);
 
 export interface MirrorOptions {
   readonly proven: (slot: Slot) => Effect.Effect<Answer>;
+  readonly copied?: Effect.Effect<void>;
   readonly epoch?: number;
   readonly wake?: Effect.Effect<void>;
   readonly fence?: Fenced;
@@ -319,7 +320,7 @@ export const makeMirror = (options: MirrorOptions) =>
       work.openUnsafe();
     });
 
-    const generations = makeGenerations(sql, unicode, transacted, { proven: options.proven, growth: options.growth, onMarked });
+    const generations = makeGenerations(sql, unicode, transacted, { proven: options.proven, ...(options.copied === undefined ? {} : { copied: options.copied }), growth: options.growth, onMarked });
     const { active, indexed, opened, checked, reindexed } = generations;
 
     yield* sql.withTransaction(generations.configuredAtFirst);
@@ -363,9 +364,11 @@ export const makeMirror = (options: MirrorOptions) =>
         outdated = outdated.slice(most);
       });
 
+    const stepped = <A, E>(change: Effect.Effect<A, E>) => Effect.andThen(options.copied ?? Effect.void, restingAfter(sql.withTransaction(change)));
+
     const tidied = Effect.gen(function* () {
-      while (outdated.length > 0) yield* Effect.andThen(sql.withTransaction(withoutOutdated(pair)), Effect.yieldNow);
-      while ((yield* expired(1)).length > 0) yield* Effect.andThen(sql.withTransaction(Effect.flatMap(expired(pair), dropped)), Effect.yieldNow);
+      while (outdated.length > 0) yield* stepped(withoutOutdated(pair));
+      while ((yield* expired(1)).length > 0) yield* stepped(Effect.flatMap(expired(pair), dropped));
     });
 
     const reconciled = Effect.gen(function* () {
@@ -651,7 +654,7 @@ export type Mirror = Effect.Success<ReturnType<typeof makeMirror>>;
 
 export const openMirror = (store: StoreOptions, options: Partial<MirrorOptions> = {}) =>
   Effect.gen(function* () {
-    const { sql, thread } = yield* openWithThread(store);
-    const mirror = yield* makeMirror({ proven: proverOf(thread), ...options }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    const { sql, thread, whole } = yield* openWithThread(store);
+    const mirror = yield* makeMirror({ proven: proverOf(thread), copied: whole, ...options }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
     return { sql, mirror };
   });
