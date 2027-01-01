@@ -4,7 +4,7 @@ import { Result, Schema } from "effect";
 
 const isPosted = Schema.is(Posted);
 
-export const FoundPost = Schema.Struct({ request: Schema.String, ...Posted.fields });
+export const FoundPost = Schema.Struct({ request: Schema.String, id: Posted.fields.id, thread: Posted.fields.thread, timestamp: Posted.fields.timestamp });
 
 const encoded = Schema.encodeSync(Schema.toCodecJson(FoundPost));
 
