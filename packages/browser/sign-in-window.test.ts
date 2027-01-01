@@ -6,6 +6,7 @@ import { Cause, Deferred, Effect, Exit, Fiber, Logger, Option, PubSub, Redacted 
 import { Refused } from "./errors.ts";
 import { Paused, type SignInPage } from "./paused.ts";
 import { signInLayout } from "./profile.ts";
+import { ownSettings } from "./settings.ts";
 import { type SignInOptions, signInWindows } from "./sign-in-window.ts";
 import type { Event, Generation } from "./supervisor.ts";
 import { alive, hearsAll, holders, run, standInExecutable, undeletable, withData } from "./test/support.ts";
@@ -232,7 +233,7 @@ describe("the folder of the window", () => {
         return speaking(told, [taken])(chrome);
       };
       const { outcome } = await attempted(data, [], { instrument });
-      expect({ outcome, preferences, localStates }).toEqual({ outcome: key, preferences: [{ net: { network_prediction_options: 2 } }], localStates: [process.platform === "win32" ? { blank: false, checkedNow: true } : "none"] });
+      expect({ outcome, preferences, localStates }).toEqual({ outcome: key, preferences: [ownSettings], localStates: [process.platform === "win32" ? { blank: false, checkedNow: true } : "none"] });
     });
   }, 40_000);
 
