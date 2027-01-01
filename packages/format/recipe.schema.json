@@ -1363,7 +1363,8 @@
                               "items": {
                                 "type": "string",
                                 "minLength": 1
-                              }
+                              },
+                              "description": "Text that changes inside an omitted element still keeps the page from becoming quiet."
                             },
                             "characters": {
                               "type": "integer",
@@ -1840,15 +1841,18 @@
                       "properties": {
                         "select": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "description": "A first entry that changes its text sets unsettled."
                         },
                         "within": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "description": "The element that scrolls and holds the list and the button, or the window if it does not scroll. It stands on every version of the page, an empty one too: if missing, unsettled is set."
                         },
                         "button": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "description": "A list with a button that was never there counts as unfinished."
                         },
                         "perLoad": {
                           "type": "integer",
@@ -1909,7 +1913,7 @@
                     "scroll": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "The element that scrolls to load more, or the window if it does not scroll by itself. Scrolled once, at most 20 screens."
+                      "description": "The element that scrolls to load more, or the window if it does not scroll. It stands on every version of the page, an empty one too: if missing, unsettled is set. Scrolled once, at most 20 screens. Only for pages that keep what they have shown: rows that are reused or emptied need entries, or are lost without a sign."
                     },
                     "needed": {
                       "type": "array",
@@ -1922,14 +1926,14 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "The paths of the requests that bring the content, * for one segment. Only these hold the page, besides scripts until loaded, and only their failure sets unsettled. Without them, all fetches of the page's own origin count."
+                      "description": "The paths of the requests to the page's own origin that bring the content, * for one whole segment. A redirected request counts by its first address. Only these hold the page, besides scripts until loaded, and only their failure sets unsettled. Without them, all fetches of the page's own origin count."
                     }
                   },
                   "required": [
                     "regions"
                   ],
                   "additionalProperties": false,
-                  "description": "The reader does exactly what is declared here. Declare needed, scroll, and entries for a list that grows, with its button for more and within if a part of the page scrolls. An answer without unsettled may still miss text: undeclared loading on scroll, frames and shadow roots, text below a list whose limit is reached, columns that grow, entries with display: contents, a worker, a request the page itself gives up or one that starts after the quiet time without any sign. A dialog that opens while scrolling ends the read, and a Next disabled only by a class counts as a further page."
+                  "description": "The reader does exactly what is declared here. Declare needed, scroll, and entries for a list that grows, with its button for more and within if a part of the page scrolls. An answer without unsettled may still miss text: undeclared loading on scroll, a part that loads only after scrolling rests for over about 150 ms, frames and shadow roots, text below a list whose limit is reached, columns that grow, entries with display: contents, a worker, a request the page itself gives up or one that starts after the quiet time without any sign. A dialog that opens while scrolling ends the read, and a Next disabled only by a class counts as a further page."
                 },
                 "paging": {
                   "anyOf": [
