@@ -66,6 +66,8 @@ use tauri_plugin_deep_link::DeepLinkExt;
 
 const ENGINE: &str = if cfg!(windows) { "ownmcp-engine.exe" } else { "ownmcp-engine" };
 const WINDOW: &str = "main";
+#[cfg(target_os = "macos")]
+const TRAY: Image<'static> = tauri::include_image!("icons/tray/trayTemplate@2x.png");
 const BACKGROUND: &str = "--background";
 const BY_ASSISTANT: &str = "--by-assistant";
 const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
@@ -787,9 +789,20 @@ fn mark(app: &AppHandle, stopped: bool) {
     thread_local! {
         static MARK: std::cell::OnceCell<Retained<CALayer>> = const { std::cell::OnceCell::new() };
     }
+    static MARKED: AtomicBool = AtomicBool::new(false);
     let Some(tray) = app.tray_by_id("main") else {
         return;
     };
+    if MARKED.load(Ordering::SeqCst) != stopped {
+        let icon = if stopped {
+            tauri::include_image!("icons/tray/trayTemplate-marked@2x.png")
+        } else {
+            TRAY
+        };
+        if tray.set_icon_templated(Some(icon)).is_ok() {
+            MARKED.store(stopped, Ordering::SeqCst);
+        }
+    }
     let _ = tray.with_inner_tray_icon(move |inner| {
         let (Some(main), Some(item)) = (MainThreadMarker::new(), inner.ns_status_item()) else {
             return;
@@ -843,9 +856,12 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
             "quit" => app.exit(0),
             _ => {}
         });
-    if cfg!(target_os = "macos") {
-        builder = builder.icon_templated(tauri::include_image!("icons/tray/trayTemplate@2x.png"));
-    } else if let Some(icon) = app.default_window_icon() {
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.icon_templated(TRAY);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;

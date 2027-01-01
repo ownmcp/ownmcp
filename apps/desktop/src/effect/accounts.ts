@@ -87,7 +87,7 @@ const longestPause = 15_000;
 
 const longer = (pause: number) => Math.min(pause * 2, longestPause);
 
-const runs = Effect.map(Stream.runHead(enginePhases), (phase) => Option.contains(phase, "running"));
+export const runs = Effect.map(Stream.runHead(enginePhases), (phase) => Option.contains(phase, "running"));
 
 const leaves = Stream.runHead(Stream.filter(enginePhases, (phase) => phase !== "running"));
 

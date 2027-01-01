@@ -11,10 +11,12 @@ import { Holder, integrationHref } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, allowsEverything, Changed, changedLine, DraftModel, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
-import { StateBadge } from "../account-state.ts";
+import { runs, StateBadge } from "../account-state.ts";
 import { nameOf } from "../assistant-programs.ts";
 import { clientOf, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine } from "../assistant-state.ts";
 import { failureText, type Place, places } from "../catalog.ts";
+import { Halted, halted } from "../halts.ts";
+import { followHalts } from "../halts-run.ts";
 import { KeepFocus } from "../keep-focus.ts";
 import { Logo, ProgramLogo } from "../logo.ts";
 import { openRegistration, RegistrationRead } from "../registration-reads.ts";
@@ -53,6 +55,7 @@ const AssistantMessage = UiSchema.TaggedEnum({
   SaveRefused: { error: CatalogError, snapshot: Schema.NullOr(Snapshot) },
   ClickedConnect: { client: ConnectRequest.fields.client },
   ClosedQuestion: {},
+  SawHalts: { halted: Halted },
   Removed: {},
 });
 
@@ -150,11 +153,12 @@ export const AssistantNoDeps = Html.component({
     accessUnread: Schema.NullOr(Schema.String),
     saving: Schema.Boolean,
     menuOpen: Schema.Boolean,
+    halted: Halted,
   }),
   message: AssistantMessage,
   events: AssistantEvents,
 }).make({
-  init: () => ({ shown: null, registration: null, isNew: false, listUnread: null, failure: null, unread: null, pending: false, now: 0, access: null, accessFailure: null, accessUnread: null, saving: false, menuOpen: false }),
+  init: () => ({ shown: null, registration: null, isNew: false, listUnread: null, failure: null, unread: null, pending: false, now: 0, access: null, accessFailure: null, accessUnread: null, saving: false, menuOpen: false, halted: {} }),
   update: ($, message) => {
     const { access, shown: held, registration } = $.model;
     return AssistantMessage.match(message, {
@@ -196,6 +200,7 @@ export const AssistantNoDeps = Html.component({
           access: snapshot === null ? access : { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered },
         }),
       ClickedConnect: ({ client }) => (held === null ? $ : $.emit(AssistantEvents.AskedConnect({ client, profile: held.profile.id }))),
+      SawHalts: ({ halted }) => $.evolve({ halted }),
       ClosedQuestion: () => $.emit(AssistantEvents.DismissedRemove()),
       Removed: () => $.emit(AssistantEvents.Removed()),
     });
@@ -205,6 +210,8 @@ export const AssistantNoDeps = Html.component({
     const { id, place } = held;
     const principal = held.kind === "registration" ? registration && principalOf(registration) : held.principal;
     return [
+      Subscription.make("follow halts", followHalts),
+      Subscription.make("halts", Stream.map(halted, (halted) => AssistantMessage.SawHalts({ halted }))),
       ...(held.kind === "profile"
         ? [
             Subscription.make(
@@ -309,7 +316,7 @@ export const AssistantNoDeps = Html.component({
                           h.p.class("truncate text-sm leading-5 font-medium").children(row.integration),
                           h.p.class("text-muted-foreground truncate text-sm leading-5").children(row.label),
                         ),
-                        row.state === "active" ? null : StateBadge(h, row.state),
+                        runs(row.state, model.halted[row.selector]) ? null : StateBadge(h, row.state, { halt: model.halted[row.selector] }),
                         h.div.class("flex w-36 shrink-0 flex-col px-2.5").children(
                           h.p.class("text-sm leading-5").children(levelWord[row.level]),
                           row.off === 0 ? null : h.p.class("text-muted-foreground text-xs leading-4").children(actionsOff(row.off)),

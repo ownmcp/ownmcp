@@ -24,6 +24,7 @@ export const expectedFiles = [
   "usr/lib/ownmcp/guides/signed-out.txt",
   "usr/share/applications/ownmcp.desktop",
   "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png",
+  "usr/share/icons/hicolor/48x48/apps/ownmcp-desktop.png",
   "usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png",
   "usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png",
   gstPlugin.file,
