@@ -1,5 +1,5 @@
-import { heapStats } from "bun:jsc";
 import { describe, expect, test } from "bun:test";
+import path from "node:path";
 import { Effect, Stream } from "effect";
 import { frameBudget, nulFrames } from "./framing.ts";
 
@@ -75,26 +75,9 @@ describe("NUL framing", () => {
   });
 
   test("keeps no bytes of the frames it skips", async () => {
-    const mebibyte = 1024 * 1024;
-    const [start = bytes(""), end = bytes("")] = `${event("Network.requestWillBeSent", "|")}\0`.split("|").map(bytes);
-    const held: Array<number> = [];
-    const measured = () => {
-      Bun.gc(true);
-      held.push(heapStats().extraMemorySize);
-    };
-    const frames = function* () {
-      for (let frame = 0; frame < 12; frame += 1) {
-        yield start;
-        for (let part = 0; part < 40; part += 1) yield new Uint8Array(mebibyte).fill(120);
-        measured();
-        yield end;
-      }
-    };
-    let marks = 0;
-    measured();
-    await Effect.runPromise(Stream.fromIterable(frames(), { chunkSize: 1 }).pipe(nulFrames(frameBudget), Stream.runForEach((frame) => Effect.sync(() => void (marks += "skipped" in frame ? 1 : 0)))));
-    const [before = 0, ...during] = held;
-    expect(marks).toBe(12);
-    expect(Math.max(...during) - before).toBeLessThan(8 * mebibyte);
+    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "test", "skipped-frames.ts")], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+    const { skipped, held } = JSON.parse(await child.stdout.text());
+    expect(skipped).toBe(12);
+    expect(held).toBeLessThan(8 * 1024 * 1024);
   }, 120_000);
 });
