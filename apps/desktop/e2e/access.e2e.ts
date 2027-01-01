@@ -40,6 +40,8 @@ const start = async (page: Page, path: string, { accounts = 8, newTools = "level
   await running(page);
 };
 
+const note = (page: Page) => page.locator("[data-slot=save-note]").filter({ visible: true });
+
 const open = async (page: Page, path: string, setup: Setup = {}) => {
   await start(page, path, setup);
   await expect(page.getByRole("heading", { level: 2, name: "LinkedIn" })).toBeVisible();
@@ -264,7 +266,7 @@ for (const width of [1120, 390]) {
       await added.getByRole("checkbox").click();
       await expect(added.getByRole("checkbox")).toBeChecked();
       await expect(added.getByText("New", { exact: true })).toBeVisible();
-      await expect(page.locator("[data-slot=save-note]")).toHaveText("1 change on alex-morgan-consulting");
+      await expect(note(page)).toHaveText("1 change on alex-morgan-consulting");
       await page.getByRole("button", { name: "Cancel" }).click();
       await expect(added.getByRole("checkbox")).not.toBeChecked();
       await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
@@ -317,7 +319,7 @@ for (const width of [1120, 390]) {
       await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan", { newTools: "off", known: unknownOne });
       await chip(page, "All").click();
       await row(page, "search_messages").getByRole("checkbox").click();
-      await expect(page.locator("[data-slot=save-note]")).toHaveText("8 changes on 8 accounts");
+      await expect(note(page)).toHaveText("8 changes on 8 accounts");
       await page.getByRole("button", { name: "Save" }).click();
       await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
       const sent = await saves(page);
@@ -325,6 +327,29 @@ for (const width of [1120, 390]) {
       expect(await page.evaluate(() => window.ownmcpShell.attempts())).toBe(1);
       expect(sent[0]).toMatchObject({ expectedRevision: "r1", grant: { known: [...unknownOne, "search_messages"] }, edit: { removed: [] } });
       expect(sent[0].edit.accepted).toEqual(selectors.map((account) => ({ resource: { kind: "account", account, integration: "linkedin" }, names: ["search_messages"] })));
+    });
+
+    test("Cancel and Save stay in reach at the last action, and a second change can be saved", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan");
+      for (const name of ["read_inbox", "view_profile"]) {
+        await row(page, name).getByRole("checkbox").click();
+        await page.locator("[data-action]").last().scrollIntoViewIfNeeded();
+        for (const button of ["Cancel", "Save"]) await expect(page.getByRole("button", { name: button })).toBeInViewport({ ratio: 1 });
+        await expect(page.getByRole("heading", { level: 1 })).toBeInViewport({ ratio: 1 });
+        await page.getByRole("button", { name: "Save" }).click();
+        await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+      }
+      expect(await saves(page)).toHaveLength(2);
+    });
+
+    test("the page before has no Save when the user goes back during an edit", async ({ page }) => {
+      await start(page, "/assistant/claude-desktop");
+      await page.getByRole("main").getByRole("link", { name: /LinkedIn/ }).first().click();
+      await row(page, "read_inbox").getByRole("checkbox").click();
+      await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
+      await page.goBack();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude");
+      await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
     });
 
     for (const name of ["Save", "Cancel"]) {
@@ -381,7 +406,7 @@ for (const width of [1120, 390]) {
     test("messages name accounts by their label", async ({ page }) => {
       await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan", { labelled: true, inboxOff: true });
       await row(page, "view_profile").getByRole("checkbox").click();
-      await expect(page.locator("[data-slot=save-note]")).toHaveText("1 change on Alex Morgan");
+      await expect(note(page)).toHaveText("1 change on Alex Morgan");
       await chip(page, "Alex Morgan Consulting").click();
       await expect(row(page, "read_inbox")).toContainText("On for Alex Morgan only");
       await expect(section(page, "write").locator("[data-slot=level-line]")).toHaveText("Alex Morgan has Read and write, Alex Morgan Consulting has Read only.");
@@ -417,7 +442,7 @@ for (const width of [1120, 390]) {
     test("an edit on an account that is then disconnected leaves nothing to save", async ({ page }) => {
       await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan-consulting", { accounts: 2 });
       await row(page, "view_profile").getByRole("checkbox").click();
-      await expect(page.locator("[data-slot=save-note]")).toHaveText("1 change on alex-morgan-consulting");
+      await expect(note(page)).toHaveText("1 change on alex-morgan-consulting");
       await page.evaluate(() => {
         const access = window.ownmcpShell.access;
         window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan-consulting" ? { ...held, state: "disconnected" as const } : held)) };
