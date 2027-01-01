@@ -296,14 +296,18 @@ describe("a page that is read", () => {
     }
   }, 30_000);
 
-  test("says that text may be missing when a script of another site is missing there", async () => {
+  test.each<[string, string, true | undefined]>([
+    ["when another script came from there", `<script src="/works"></script>`, true],
+    ["unless none came from there", "", undefined],
+  ])("says that text may be missing when a script of another site fails, %s", async (_, works, unsettled) => {
     const visit = Effect.gen(function* () {
-      const other = yield* servedBy({});
-      const site = yield* servedBy({ "/": `<main>Ada</main><script src="${other.origin}/missing"></script>` });
+      const other = yield* servedBy({ "/works": () => ({ headers: { "content-type": "text/javascript" }, body: "" }) });
+      const site = yield* servedBy({ "/": `<main>Ada</main><script src="${other.origin}/missing"></script>${works.replace("/works", `${other.origin}/works`)}` });
       const reader = yield* readerAt(browser, site.origin);
       return yield* reader.visit(visitTo(`${site.origin}/`));
     });
-    expect(await Effect.runPromise(Effect.scoped(visit))).toMatchObject({ kind: "read", page: { unsettled: true } });
+    const found = await Effect.runPromise(Effect.scoped(visit));
+    expect([textIn(found), pageOf({ found })?.unsettled]).toEqual(["Ada", unsettled]);
   }, 30_000);
 
   const words = (times: number, every: number) => () => ({

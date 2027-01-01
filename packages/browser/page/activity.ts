@@ -40,6 +40,8 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
   const counted = new Map<string, Request>();
   const errors = new Set<string>();
   const failures = new Map<string, Set<string>>();
+  const delivered = new Set<string>();
+  const sourceOf = ({ loaderId, address }: Request) => `${loaderId} ${URL.parse(address)?.origin}`;
   const finished = new Set<string>();
   const failuresOf = (loaderId: string) => failures.get(loaderId) ?? failures.set(loaderId, new Set()).get(loaderId);
   const counts = (requests: Iterable<Request>, loaderId: string, unneeded: ReadonlyArray<string>) => [...requests].some((request) => request.loaderId === loaderId && !unneeded.includes(URL.parse(request.address)?.pathname ?? ""));
@@ -78,13 +80,18 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
         waiting.delete(requestId);
         if (method === "Network.loadingFinished") finished.add(requestId);
         if (request === undefined || errors.has(requestId)) return;
-        if (method === "Network.loadingFinished") failuresOf(request.loaderId)?.delete(request.address);
-        else if (canceled !== true) failuresOf(request.loaderId)?.add(request.address);
+        if (method === "Network.loadingFinished") {
+          failuresOf(request.loaderId)?.delete(request.address);
+          delivered.add(sourceOf(request));
+        } else if (canceled !== true) failuresOf(request.loaderId)?.add(request.address);
       }
     },
     answered: (loaderId) => documents.has(loaderId),
     busy: (loaderId, unneeded = []) => counts(waiting.values(), loaderId, unneeded),
-    failed: (loaderId, unneeded = []) => counts([...(failures.get(loaderId) ?? [])].map((address) => ({ loaderId, address })), loaderId, unneeded),
+    failed: (loaderId, unneeded = []) => {
+      const failed = [...(failures.get(loaderId) ?? [])].map((address) => ({ loaderId, address }));
+      return counts(failed.filter((request) => sameOrigin(request.address, origin) || delivered.has(sourceOf(request))), loaderId, unneeded);
+    },
     refusal: (loaderId) => {
       const answer = refusals.get(loaderId);
       return answer === undefined ? undefined : { ...answer, landing: documents.get(loaderId) ?? "" };
