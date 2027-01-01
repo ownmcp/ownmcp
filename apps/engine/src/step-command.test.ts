@@ -4,6 +4,7 @@ import { Option } from "effect";
 import { openSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type ConnectEngine, connectEngineAt, heldClock, type Reply, scriptedBrowser } from "../test/connect-engine.ts";
+import { compiledCommand } from "../test/compiled-command.ts";
 import { scratch } from "../test/harness.ts";
 import { type ChildEnvironment, childEnvironment, testEngine } from "../test/platform-engine.ts";
 import { codeStep, pinStep, type ScriptedBridge, scriptedBridge } from "../test/scripted-steps.ts";
@@ -73,7 +74,9 @@ const settingOf = async (label: string, clock?: ReturnType<typeof heldClock>) =>
 
 type Setting = Awaited<ReturnType<typeof settingOf>>;
 
-const command = (...args: ReadonlyArray<string>) => [process.execPath, ...testEngine, "cli", "account", "connect", ...args];
+const program = await compiledCommand();
+
+const command = (...args: ReadonlyArray<string>) => [program, "cli", "account", "connect", ...args];
 
 const countsTheRest = 'cat "$0" | { "$@"; printf "\\n<%s:%s>" "$?" "$(wc -c | tr -d " ")"; }';
 

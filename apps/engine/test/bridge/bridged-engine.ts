@@ -12,7 +12,7 @@ import { Connects, PersonSteps } from "../../src/connect.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import { productToolbox } from "../../src/product.ts";
 import { followRegistry, layerRegistryRecipes } from "../../src/registry.ts";
-import { callAction, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../platform-engine.ts";
+import { callAction, childTarget, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../platform-engine.ts";
 import { enrolmentWith, inRegistry } from "../registered-accounts.ts";
 import { standInRegistry } from "../stand-in-registry.ts";
 import { endsBefore, scratch } from "./folder.ts";
@@ -29,13 +29,14 @@ export type BridgedOptions = {
   readonly folders?: Readonly<Record<string, string>>;
   readonly browser?: Partial<AccountLease["Service"]>;
   readonly browserEnds?: Effect.Effect<void>;
+  readonly home?: string;
 };
 
 export const probeDeclared: Declared = { accounts: "several", signIn: { pages: [], schemes: [] }, state: twoFormats };
 
 type Inside = { readonly connects: Connects; readonly person: PersonSteps; readonly connections: BridgeConnections; readonly lease: AccountLease["Service"]; readonly candidates: Candidates["Service"] };
 
-export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved, declared = { [bridge]: probeDeclared }, development = false, folders = {}, browser = {}, browserEnds = Effect.void }: BridgedOptions = {}) => {
+export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved, declared = { [bridge]: probeDeclared }, development = false, folders = {}, browser = {}, browserEnds = Effect.void, home }: BridgedOptions = {}) => {
   const root = scratch("bridged");
   const { release } = await placeOf([appOf("export default () => null;")], {}, root);
   const notes = scratch("bridged-notes");
@@ -65,7 +66,7 @@ export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved
   const own: OwnBridges = { lock: release.lock, target, admits: (id) => id === bridge, program: programWith({ mark, starts, bridge: "probe", ...entry }), declared };
   const browserLease = { ...scriptedLease((account) => Effect.fail(new SessionUnavailable({ account }))).lease, ...browser };
   const enrolment = Layer.mergeAll(enrolmentWith(browserLease), layerRegistryRecipes(root), Layer.effectDiscard(Effect.addFinalizer(() => browserEnds)));
-  const endpoint = testEndpoint(scratch("bridged-endpoint"));
+  const endpoint = home === undefined ? testEndpoint(scratch("bridged-endpoint")) : childTarget(home);
   const engine = runDaemon(platformAt(root).place, endpoint, undefined, enrolment, undefined, followRegistry, registry.shell, undefined, toolbox, Layer.merge(Layer.succeed(OwnBridges)(own), Layer.succeed(Development)(development)));
 
   let stopping: Promise<unknown> | undefined;
