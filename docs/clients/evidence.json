@@ -1542,6 +1542,25 @@
       "features": {}
     },
     {
+      "client": "claude-code",
+      "class": "observed",
+      "observedOn": "2027-01-01",
+      "build": "2.1.358",
+      "system": "linux",
+      "route": "deviceHttp",
+      "settings": "--strict-mcp-config with an --mcp-config file that has OwnMCP alone",
+      "observations": {
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "server/discover"
+        },
+        "markedWrite": {
+          "detail": "With notifications/progress every 15 s: in 3 of 3 writes without an answer from the site, Claude Code waited longer than 60 s, and the model got OutcomeUnknown with the advice to send nothing twice. Each message went to the site once"
+        }
+      },
+      "features": {}
+    },
+    {
       "client": "codex-cli",
       "class": "observed",
       "observedOn": "2026-12-30",
