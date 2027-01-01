@@ -91,7 +91,7 @@ Var SetupLock
   ${Loop}
 !macroend
 
-!macro FLUSH path
+!macro TRY_FLUSH path
   StrCpy $R9 50
   ${DoWhile} $R9 > 0
     StrCpy $R7 0
@@ -108,6 +108,16 @@ Var SetupLock
       ${Break}
     ${EndIf}
   ${Loop}
+!macroend
+
+!macro TRY_FLUSH_SHORTCUT path
+  ${If} ${FileExists} "${path}"
+    !insertmacro TRY_FLUSH "${path}"
+  ${EndIf}
+!macroend
+
+!macro FLUSH path
+  !insertmacro TRY_FLUSH "${path}"
   ${If} $R9 != "flushed"
     Abort "OwnMCP could not write to the disk: ${path}"
   ${EndIf}
@@ -134,6 +144,16 @@ Var SetupLock
     FindNext $R8 $R9
   ${Loop}
   FindClose $R8
+!macroend
+
+!macro NAME_PROGRAM file
+  !define "PROGRAM_${file}"
+!macroend
+
+!macro FLUSH_COPIED file
+  !ifndef "PROGRAM_${file}"
+    !insertmacro FLUSH "$INSTDIR\${file}"
+  !endif
 !macroend
 
 !macro FLUSH_NEW file
@@ -407,6 +427,8 @@ FunctionEnd
   !insertmacro EACH_PROGRAM_FILE_APP_LAST FLUSH_NEW
   !insertmacro EACH_PROGRAM_FILE_APP_LAST WHOLE_NEW
   !insertmacro COPY_NEW_TEXTS
+  !insertmacro EACH_PROGRAM_FILE_APP_LAST NAME_PROGRAM
+  !insertmacro EACH_RESOURCE FLUSH_COPIED
   ${If} ${FileExists} "$INSTDIR\ownmcp-desktop.exe"
     !insertmacro PUT_BACK_AT_LOGON
   ${EndIf}
