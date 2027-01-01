@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { compareVersions } from "./deb.ts";
 
-type Read = { readonly exitCode: number; readonly text: string };
+type Read = { readonly exitCode: number | null; readonly text: string };
 
 export type Seal = {
   readonly app: string;

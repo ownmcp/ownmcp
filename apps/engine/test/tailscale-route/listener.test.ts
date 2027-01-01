@@ -4,7 +4,7 @@ import { networkInterfaces } from "node:os";
 import { Effect, Option } from "effect";
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { checkedAt } from "../../src/tailscale-route/checks.ts";
-import { call, closeRoutes, host, issuer, onEnd, openRoute, post, prefix, raw, registrations, rpc, tokenOf } from "./harness.ts";
+import { call, closeRoutes, dialled, headersOf, host, issuer, message, onEnd, openRoute, post, prefix, raw, registrations, rpc, tokenOf } from "./harness.ts";
 import { openStandIn } from "../../src/probe-stand-in.ts";
 
 afterEach(closeRoutes);
@@ -94,6 +94,41 @@ test("the Host and the Origin of a request each have to be the configured name",
     nullOrigin: await status({ origin: "null" }),
   }).toEqual({ right: 200, otherHost: 403, longerHost: 403, forwardedHost: 403, sameForwarded: 403, address: 403, ownOrigin: 200, otherOrigin: 403, originOfOtherHost: 403, plainOrigin: 403, nullOrigin: 403 });
   expect(route.sides.A.calls).toEqual(["quick", "quick"]);
+});
+
+describe("a request that two readers could split differently", () => {
+  const quick = { name: "quick", arguments: {} };
+  const requestOf = (lines: readonly string[], body: string) => {
+    const fields = Object.entries(headersOf("tools/call", quick)).map(([name, value]) => `${name}: ${value}`);
+    return `POST /${prefix}/mcp HTTP/1.1\r\n${[...fields, ...lines].join("\r\n")}\r\n\r\n${body}`;
+  };
+  const body = JSON.stringify(message(1, "tools/call", quick));
+  const whole = requestOf([`content-length: ${body.length}`, "connection: close"], body);
+  const chunked = "transfer-encoding: chunked";
+
+  const answered = async (text: string) => {
+    const route = await openRoute();
+    const { socket, state, until } = await dialled(route);
+    socket.write(text);
+    await until(({ closed }) => closed);
+    return { statuses: Array.from(state.text.matchAll(/HTTP\/1\.1 (\d{3})/gu), ([, status]) => Number(status)), calls: route.sides.A.calls };
+  };
+
+  test("is refused, while the request hidden in it reaches its tool alone", async () => {
+    expect(await answered(whole)).toEqual({ statuses: [200], calls: ["quick"] });
+  });
+
+  test.each([
+    ["a second Host line", requestOf([`content-length: ${body.length}`, "host: wrong.example"], body)],
+    ["a second Host line with the same name", requestOf([`content-length: ${body.length}`, `host: ${host}`], body)],
+    ["a length and chunks", requestOf(["content-length: 5", chunked], `0\r\n\r\n${whole}`)],
+    ["two lengths", requestOf(["content-length: 0", `content-length: ${whole.length}`], whole)],
+    ["a length behind a bare line feed", requestOf([`x: a\ncontent-length: ${whole.length}`], whole)],
+    ["a chunk size over 64 bits", requestOf([chunked], `10000000000000000\r\n\r\n${whole}`)],
+    ["a chunk size with a bare line feed", requestOf([chunked], `0\n\n${whole}`)],
+  ])("gets 400 for %s, and no tool runs", async (_, text) => {
+    expect(await answered(text)).toEqual({ statuses: [400], calls: [] });
+  });
 });
 
 test("a GET with a verified bearer gets 405", async () => {

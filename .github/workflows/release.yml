@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 env:
-  BUN_PIN: 1.4.5
+  BUN_PIN: 1.5.0
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
   GIT_HTTP_LOW_SPEED_LIMIT: 1000
@@ -90,7 +90,7 @@ jobs:
       BUNDLES: app dmg
       TRIPLE: aarch64-apple-darwin
       BUN_ZIP: bun-darwin-aarch64
-      BUN_SHA256: b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10
+      BUN_SHA256: f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67
     steps: &package
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
@@ -499,7 +499,7 @@ jobs:
       BUNDLES: nsis
       TRIPLE: x86_64-pc-windows-msvc
       BUN_ZIP: bun-windows-x64
-      BUN_SHA256: 815ab45ec7f549abf87e6869584b506eab088e24225683957b7e150b47d6de30
+      BUN_SHA256: a0d14cdac6a3b97cb232fa0786fd371f2634241067e3e6b7f0ed73dcb3054511
     steps: *package
 
   package_linux:
@@ -511,7 +511,7 @@ jobs:
       BUNDLES: deb
       TRIPLE: x86_64-unknown-linux-gnu
       BUN_ZIP: bun-linux-x64
-      BUN_SHA256: 94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
+      BUN_SHA256: a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
     steps: *package
 
   negative_windows:

@@ -105,7 +105,7 @@ describe("the settings inventory", () => {
   });
 
   test("refuses an answer it cannot classify", async () => {
-    expect(inventory({ "/actions/permissions": { status: 500, body: null } })).rejects.toThrow("GitHub answered 500 for /actions/permissions.");
+    await expect(inventory({ "/actions/permissions": { status: 500, body: null } })).rejects.toThrow("GitHub answered 500 for /actions/permissions.");
   });
 });
 
@@ -152,12 +152,12 @@ describe("the comparison with the expected settings", () => {
     const first = { status: 200, body: rulesets(40, 1), next: true };
     const read = await inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": first, "/rulesets?includes_parents=true&per_page=100&page=2": { status: 200, body: rulesets(30, 41) }, ...details });
     expect(read.rulesets?.state === "value" && Array.isArray(read.rulesets.value) && read.rulesets.value.length).toBe(70);
-    expect(inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": first, "/rulesets?includes_parents=true&per_page=100&page=2": { status: 502, body: null }, ...details })).rejects.toThrow("GitHub answered 502 for page 2");
+    await expect(inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": first, "/rulesets?includes_parents=true&per_page=100&page=2": { status: 502, body: null }, ...details })).rejects.toThrow("GitHub answered 502 for page 2");
   });
 
   test("refuses a policy list shorter than its total count", async () => {
     const short = { status: 200, body: { total_count: 120, policies: Array.from({ length: 60 }, (_, index) => ({ ...policy("active"), id: index })) } };
-    expect(inventory({ "/actions/policies?per_page=100&page=1": short })).rejects.toThrow("GitHub listed 60 of 120 entries of /repos/ownmcp/ownmcp/actions/policies.");
+    await expect(inventory({ "/actions/policies?per_page=100&page=1": short })).rejects.toThrow("GitHub listed 60 of 120 entries of /repos/ownmcp/ownmcp/actions/policies.");
   });
 
   test("names an Actions policy whose enforcement changed", async () => {
@@ -186,7 +186,7 @@ describe("the comparison with the expected settings", () => {
   });
 
   test("refuses Actions policy details that answer for another id", async () => {
-    expect(inventory({ "/actions/policies/42": { status: 200, body: { ...policy("active"), id: 43 } } })).rejects.toThrow("GitHub answered the details of Actions policy 42 with the id 43.");
+    await expect(inventory({ "/actions/policies/42": { status: 200, body: { ...policy("active"), id: 43 } } })).rejects.toThrow("GitHub answered the details of Actions policy 42 with the id 43.");
   });
 
   test("names each setting that differs, is missing or is new", async () => {
@@ -259,7 +259,7 @@ describe("the approval rule of a single maintainer", () => {
   });
 
   test("refuses ruleset details that answer for another id or without one", async () => {
-    expect(inventory({ "/rulesets/7?includes_parents=true": { status: 200, body: { ...tagRuleset, id: 8 } } })).rejects.toThrow("GitHub answered the details of ruleset 7 with the id 8.");
-    expect(inventory({ "/rulesets/7?includes_parents=true": { status: 200, body: { rules: [] } } })).rejects.toThrow("GitHub answered the details of ruleset 7 with the id null.");
+    await expect(inventory({ "/rulesets/7?includes_parents=true": { status: 200, body: { ...tagRuleset, id: 8 } } })).rejects.toThrow("GitHub answered the details of ruleset 7 with the id 8.");
+    await expect(inventory({ "/rulesets/7?includes_parents=true": { status: 200, body: { rules: [] } } })).rejects.toThrow("GitHub answered the details of ruleset 7 with the id null.");
   });
 });
