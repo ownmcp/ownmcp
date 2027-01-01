@@ -11,7 +11,7 @@ test("Assistants lists each client profile as a link to its page", async ({ page
   await row.click();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/assistant/claude-desktop");
   await expect(page.getByRole("heading", { level: 1, name: "Claude" })).toBeFocused();
-  await expect(page.getByRole("link", { name: "Assistants" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Assistants" })).toHaveAttribute("aria-current", "page");
 });
 
 test("an assistant's switch turns desktop control on through the engine", async ({ page }) => {
@@ -60,7 +60,7 @@ test("a switch change the engine never answers leaves the Assistants list readab
   });
   await control.click();
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
-  await page.getByRole("link", { name: "Assistants" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Assistants" }).click();
   await expect(page.getByRole("link", { name: /Claude/ })).toContainText("Not used yet");
 });
 
@@ -74,7 +74,7 @@ test("a read the engine never answers leaves the Assistants list readable", asyn
   await page.evaluate(() => {
     window.ownmcpShell.holding = [];
   });
-  await page.getByRole("link", { name: "Assistants" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Assistants" }).click();
   await expect(page.getByRole("link", { name: /Claude/ })).toContainText("Not used yet");
 });
 
@@ -545,7 +545,7 @@ for (const [name, whyAbsent, text] of [
     await openWithLost(page, "active");
     await page.evaluate((reason) => void (window.ownmcpShell.whyAbsent = reason), whyAbsent);
     await lostRow(page).getByRole("link").click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / old-site");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("old-site");
     await expect(page.getByRole("alert")).toHaveText(`This assistant or what it can use did not load. ${text}`);
   });
 
@@ -599,7 +599,8 @@ test("Settings opens the access page of the desktop, and its saves write the des
   await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
   await accountRow(page, "alex-morgan").getByRole("link").click();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings/access/linkedin?account=alex-morgan");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${desktopCopy.title} / LinkedIn`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("LinkedIn");
+  await expect(page.locator("header").getByRole("link")).toHaveText(["Settings", desktopCopy.title]);
   await expect(page.getByText(`${desktopCopy.lead} can look things up. Nothing changes on LinkedIn.`, { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Writes" }).click();
   await page.getByRole("option", { name: "Allowed", exact: true }).click();
