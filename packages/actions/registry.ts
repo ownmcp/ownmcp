@@ -1,7 +1,7 @@
 import { AccountDeletion, AccountDeletionRequest, AccountFiles, AccountFilesRequest, DataDeletion, DataDeletionRequest, FolderOpened } from "@ownmcp.dev/contracts/account-data";
 import { AttemptId, AttemptRequest, AttemptState, IntentId, JournalStart, WriteList, WritePage, WriteState } from "@ownmcp.dev/contracts/attempt";
 import { CaptureDelete, CaptureDeletion } from "@ownmcp.dev/contracts/capture";
-import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp.dev/contracts/connect";
+import { AccountConnectRequest, AccountConnectState, AccountSelector, type SignInStepKind } from "@ownmcp.dev/contracts/connect";
 import { DeviceAttemptsShown } from "@ownmcp.dev/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp.dev/contracts/errors";
 import { FeedRead, FeedSnapshot, Position } from "@ownmcp.dev/contracts/feed";
@@ -415,18 +415,20 @@ export const accountDisconnect = action("account disconnect", {
   error: CatalogError,
 });
 
-const connectExits: { readonly [S in AccountConnectState["state"]]: number } = { connected: 0, cancelled: 5, waiting: 6, opening: 7, checking: 7 };
+const connectExits: { readonly [S in Exclude<AccountConnectState["state"], "step">]: number } = { connected: 0, expired: 3, refused: 4, cancelled: 5, waiting: 6, opening: 7, checking: 7 };
+
+const stepExits: { readonly [K in SignInStepKind]: number } = { browser: 6, input: 7, unlock: 7, display: 7 };
 
 export const accountConnect = action("account connect", {
   description:
-    "Connects an account of one site, or repairs the sign-in of one account, through a sign-in window at the device. The form start, or no form, takes integration and an optional label of 1 to 60 characters for a new account, or account for a repair, and returns the attempt. While an attempt for the same site or account runs, start returns that attempt. The forms follow, present and cancel take attempt. follow returns the state: opening, waiting until the window closes, checking, connected or cancelled. finish automatic means the window closes by itself after the sign-in, close_window that the person has to close it. With the state that the caller knows, opening, waiting or checking, it waits up to 25 seconds until state, finish or cooldown is another one. cooldown is a wait that the site asked for: if the window closes before until, the attempt fails with Cooldown. During a wait, start fails with Cooldown. connected names the account that signed in: after a start that returned a running attempt, this can be another account than the one asked for. A failed attempt answers with its error. present brings the window to the front. cancel ends the attempt. A result can be read for 10 minutes after the end. An assistant has the forms start and follow, and the person signs in in the window on this device. After a closed window, a cancel or a failed sign-in, start opens no new window for an assistant for 10 minutes and returns that result again. connected leaves out an account that the user has not allowed for the assistant. If a site already has a connected account that the user has not allowed for the assistant, start is refused.",
+    "Connects an account of one site, or repairs the sign-in of one account, through a sign-in window at the device. The form start, or no form, takes integration and an optional label of 1 to 60 characters for a new account, or account for a repair, and returns the attempt. While an attempt for the same site or account runs, start returns that attempt. The forms follow, present and cancel take attempt. follow returns the state: opening, waiting until the window closes, step, checking, connected, cancelled, expired or refused. Some sites sign in step by step: step names what the person does next and where, and cutoff the time at which that ends. It never has the code, the address of the page or a value, which the person alone sees. While the site checks a value or a code, checking names its step. expired means that the time was over, refused that the site did not accept the sign-in. finish automatic means the window closes by itself after the sign-in, close_window that the person has to close it. With the state that the caller knows, opening, waiting, step or checking, it waits up to 25 seconds until state, step, finish or cooldown is another one. With step or checking, the caller names the id of the known step in step. With a step and no state, follow is refused unless that step asks for a value now. cooldown is a wait that the site asked for: if the window closes before until, the attempt fails with Cooldown. During a wait, start fails with Cooldown. connected names the account that signed in: after a start that returned a running attempt, this can be another account than the one asked for. A failed attempt answers with its error. present brings the window to the front. cancel ends the attempt. A result can be read for 10 minutes after the end. An assistant has the forms start and follow, and the person signs in in the window on this device. After a closed window, a cancel or a failed sign-in, start opens no new window for an assistant for 10 minutes and returns that result again. connected leaves out an account that the user has not allowed for the assistant. If a site already has a connected account that the user has not allowed for the assistant, start is refused.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
   payload: AccountConnectRequest,
   success: AccountConnectState,
   error: CatalogError,
-  exits: { reply: ({ state }) => connectExits[state], failure: 1 },
+  exits: { reply: (reply) => (reply.state === "step" ? stepExits[reply.step.kind] : connectExits[reply.state]), failure: 1 },
 });
 
 export const accountDeleteData = action("account delete-data", {

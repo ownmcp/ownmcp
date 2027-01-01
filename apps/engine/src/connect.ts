@@ -1,5 +1,5 @@
 import { InstalledChromes, locate } from "@ownmcp.dev/browser/locator";
-import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp.dev/contracts/connect";
+import { type AccountConnectState, ConnectPhase, type RunningConnect } from "@ownmcp.dev/contracts/connect";
 import { CatalogError, type InputInvalidReason } from "@ownmcp.dev/contracts/errors";
 import { markOf } from "@ownmcp.dev/core/account";
 import { type Attempt, type AttemptEvent, next } from "@ownmcp.dev/core/connect";
@@ -158,6 +158,8 @@ const isFailing = (event: Event) => event._tag === "Refused" || (event._tag === 
 const isNamed = (event: Event) => event._tag === "Refused" && event.error._tag === "InputInvalid";
 
 const isOver = ({ state }: Held) => state._tag === "Ended";
+
+const isRunning = Schema.is(ConnectPhase);
 
 const holdsNothing: ReadonlySet<CatalogError["_tag"]> = new Set(["BrowserMissing", "Cooldown", "RecipeRemoved", "IntegrationUnavailable"]);
 
@@ -715,7 +717,7 @@ const make = Effect.gen(function* () {
     [...attempts.values()].flatMap((held): ReadonlyArray<RunningConnect> => {
       const { attempt, target } = held;
       const phase = seenIn(held);
-      if (Result.isFailure(phase) || phase.success.state === "connected" || phase.success.state === "cancelled") return [];
+      if (Result.isFailure(phase) || !isRunning(phase.success.state)) return [];
       return [{ attempt, integration: target.integration, ...(target.kind === "repair" ? { account: target.account } : {}), state: phase.success.state }];
     }),
   );
