@@ -165,6 +165,36 @@ describe("the action schema snapshot", () => {
     });
   });
 
+  test("a field that takes no value may take one later, and a field that loses every value breaks", () => {
+    const nothing = { not: {} };
+    const field = (side: "input" | "output", schema: Json) => changed("status show", side, ["properties", "build"], set(schema));
+    const between = (side: "input" | "output", before: Json, after: Json) => verdict(field(side, before), field(side, after)).map((line) => line.replace('"status show" breaks: ', ""));
+    expect({
+      inputOpens: between("input", nothing, patterned),
+      inputOpensToAny: between("input", nothing, {}),
+      inputCloses: between("input", { type: "string" }, nothing),
+      inputClosesFromAny: between("input", {}, nothing),
+      outputCloses: between("output", patterned, nothing),
+      outputOpens: between("output", nothing, { type: "string" }),
+      outputNeverHeld: verdict(field("output", nothing), base),
+      anotherNot: between("input", { not: { type: "string" } }, patterned),
+      besideAnotherKeyword: between("input", { ...nothing, type: "string" }, { type: "string" }),
+    }).toEqual({
+      inputOpens: [],
+      inputOpensToAny: [],
+      inputCloses: ["the candidate refuses an input the base accepts at /input/properties/build: the other side admits no value here."],
+      inputClosesFromAny: ["the candidate refuses an input the base accepts at /input/properties/build: one side admits any value."],
+      outputCloses: ["the candidate drops the output field /output/properties/build."],
+      outputOpens: ["the candidate returns an output the base does not at /output/properties/build: the other side admits no value here."],
+      outputNeverHeld: [],
+      anotherNot: [
+        ...["null", "boolean", "integer", "number", "array", "object"].map((type) => `the candidate refuses an input the base accepts at /input/properties/build/type: the other side refuses every ${type}.`),
+        "the comparison is inconclusive at /input/properties/build: the comparator does not read not, pattern.",
+      ],
+      besideAnotherKeyword: ["the comparison is inconclusive at /input/properties/build: the comparator does not read not."],
+    });
+  });
+
   test("a list with an open kind takes new kinds and new names, and a changed, lost or hidden known kind breaks", () => {
     const list = ["properties", "attempts", "items", "anyOf"];
     const kinds = itemsOf(list.reduce((schema: Json | undefined, name) => at(schema, name), base["activity device"]?.output));
