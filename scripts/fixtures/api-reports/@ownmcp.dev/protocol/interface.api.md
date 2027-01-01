@@ -5,6 +5,7 @@
 ```ts
 
 import { Effect } from 'effect';
+import { Redacted } from 'effect';
 import { Schema } from 'effect';
 import { YieldableError } from 'effect/Cause';
 

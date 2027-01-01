@@ -15,16 +15,19 @@ const labelLength = 200;
 
 const retriedAfter = 20;
 
+const sequenceWithin = 100;
+
 const [endOfText, endOfInput, backspace, clearLine, escape, deletion] = ["\u0003", "\u0004", "\b", "\u0015", "\u001b", "\u007f"];
 
 const isBreak = (character: string) => character === "\r" || character === "\n";
 
-type Typing = { text: string[]; sequence: "none" | "started" | "open" };
+type Typing = { text: string[]; sequence: "none" | "started" | "open"; startedAt: number };
 
 const typed = (typing: Typing, character: string): "more" | "line" | "interrupted" | "ended" => {
   if (typing.sequence === "started") {
-    typing.sequence = character === "[" || character === "O" ? "open" : "none";
-    return "more";
+    const belongs = !/\p{Cc}/u.test(character) && performance.now() - typing.startedAt < sequenceWithin;
+    typing.sequence = belongs && (character === "[" || character === "O") ? "open" : "none";
+    if (belongs) return "more";
   }
   if (typing.sequence === "open") {
     if (/[@-~]/u.test(character)) typing.sequence = "none";
@@ -33,7 +36,10 @@ const typed = (typing: Typing, character: string): "more" | "line" | "interrupte
   if (isBreak(character)) return "line";
   if (character === endOfText) return "interrupted";
   if (character === endOfInput) return typing.text.length === 0 ? "ended" : "more";
-  if (character === escape) typing.sequence = "started";
+  if (character === escape) {
+    typing.sequence = "started";
+    typing.startedAt = performance.now();
+  }
   else if (character === backspace || character === deletion) typing.text.pop();
   else if (character === clearLine) typing.text.length = 0;
   else if (!/\p{Cc}/u.test(character)) typing.text.push(character);
@@ -41,7 +47,7 @@ const typed = (typing: Typing, character: string): "more" | "line" | "interrupte
 };
 
 const keyboard = Effect.acquireRelease(
-  Effect.sync(() => new tty.ReadStream(stdin)),
+  Effect.sync(() => new tty.ReadStream(stdin).setRawMode(true)),
   (input) =>
     Effect.sync(() => {
       input.setRawMode(false);
@@ -49,7 +55,13 @@ const keyboard = Effect.acquireRelease(
     }),
 );
 
-const sayTo = (text: string) => Effect.sync(() => void process.stderr.write(text));
+const say = (text: string) => void process.stderr.write(text);
+
+const redrawn = (before: ReadonlyArray<string>, after: ReadonlyArray<string>) => {
+  const changed = before.findIndex((character, at) => character !== after[at]);
+  const kept = changed === -1 ? before.length : changed;
+  return "\b \b".repeat(Bun.stringWidth(before.slice(kept).join(""))) + after.slice(kept).join("");
+};
 
 export const typedValues = (fields: ReadonlyArray<AskedField>): Effect.Effect<Values | undefined> =>
   Effect.scoped(
@@ -71,25 +83,30 @@ export const typedValues = (fields: ReadonlyArray<AskedField>): Effect.Effect<Va
         input.on("data", onData).on("end", onEnd).on("error", onEnd).resume();
         return Effect.sync(() => void input.off("data", onData).off("end", onEnd).off("error", onEnd).pause());
       });
-      const lineOf = (typing: Typing): Effect.Effect<string | undefined> =>
+      const typedAhead = (typing: Typing) => {
+        for (let character = waiting.shift(); character !== undefined; character = waiting.shift()) {
+          const second = afterReturn && character === "\n";
+          afterReturn = character === "\r";
+          const now = second ? "more" : typed(typing, character);
+          if (now !== "more") return now;
+        }
+        return "more";
+      };
+      const lineOf = (typing: Typing, secret: boolean): Effect.Effect<string | undefined> =>
         Effect.suspend(() => {
-          for (let character = waiting.shift(); character !== undefined; character = waiting.shift()) {
-            const second = afterReturn && character === "\n";
-            afterReturn = character === "\r";
-            if (second) continue;
-            const now = typed(typing, character);
-            if (now === "line") return Effect.succeed(typing.text.join(""));
-            if (now === "interrupted") return Effect.interrupt;
-            if (now === "ended") return Effect.undefined;
-          }
-          return Effect.flatMap(more, (arrived) => (arrived ? lineOf(typing) : Effect.undefined));
+          const before = [...typing.text];
+          const now = typedAhead(typing);
+          if (!secret) say(redrawn(before, typing.text));
+          if (now === "line") return Effect.succeed(typing.text.join(""));
+          if (now === "interrupted") return Effect.interrupt;
+          if (now === "ended") return Effect.undefined;
+          return Effect.flatMap(more, (arrived) => (arrived ? lineOf(typing, secret) : Effect.undefined));
         });
       const values: Array<Redacted.Redacted<string>> = [];
       for (const { label, secret } of fields) {
-        yield* Effect.sync(() => input.setRawMode(secret));
-        yield* sayTo(`${oneLine(label, labelLength)}: `);
-        const line = yield* lineOf({ text: [], sequence: "none" });
-        if (secret || line === undefined) yield* sayTo("\n");
+        say(`${oneLine(label, labelLength)}: `);
+        const line = yield* lineOf({ text: [], sequence: "none", startedAt: 0 }, secret);
+        say("\n");
         if (line === undefined || line === "") return undefined;
         values.push(Redacted.make(line));
       }

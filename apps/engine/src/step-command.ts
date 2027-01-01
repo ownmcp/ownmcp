@@ -31,7 +31,7 @@ export const withStepValues = <E, R>(engine: Engine<E, R>): Call<E, R> => {
   return (name, input, _, { secretStdin }) =>
     Effect.gen(function* () {
       const reply = yield* call(name, input);
-      if (name !== "account connect" || !isRequest(input) || input.form !== "follow" || input.step === undefined || input.state !== undefined) return reply;
+      if (name !== "account connect" || !isRequest(input) || input.form !== "follow" || input.state !== undefined) return reply;
       if (!isState(reply) || reply.state !== "step" || reply.step.id !== input.step || !("fields" in reply.step)) return reply;
       const { attempt, step } = reply;
       const values = yield* valuesFor(step.fields, secretStdin);
