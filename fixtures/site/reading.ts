@@ -225,7 +225,8 @@ const turning = `<script>${counting}
 const numbers = [...document.querySelectorAll("nav button")];
 for (const [index, button] of numbers.entries()) button.addEventListener("click", async () => {
   counted(button.dataset.name);
-  for (const number of numbers) number.toggleAttribute("aria-current", number === button);
+  for (const number of numbers) number.removeAttribute("aria-current");
+  button.setAttribute("aria-current", "true");
   const next = await cards(index * Number(list.dataset.size));
   if (button.hasAttribute("aria-current")) list.querySelector(".cards").innerHTML = next;
 });
@@ -242,7 +243,7 @@ const buttonList = (query: URLSearchParams) =>
 const numberedList = (query: URLSearchParams) => {
   const size = Math.min(Math.max(numberIn(query, "size", 10), 1), 100);
   const pages = Math.min(Math.ceil(numberIn(query, "end", 30) / size), 50);
-  const numbers = Array.from({ length: pages }, (_, index) => `<button type="button" data-name="page-${index + 1}"${index === 0 ? " aria-current" : ""}>${index + 1}</button>`);
+  const numbers = Array.from({ length: pages }, (_, index) => `<button type="button" data-name="page-${index + 1}"${index === 0 ? ` aria-current="true"` : ""}>${index + 1}</button>`);
   const ending = new URLSearchParams(query);
   ending.set("end", String(numberIn(query, "end", 30)));
   return `<div id="list" data-size="${size}" data-rest="${restOf(ending)}"><div class="cards">${listed(ending)}</div></div><nav aria-label="Pages">${numbers.join("")}</nav>${turning}`;
@@ -316,7 +317,7 @@ const answer = (state: State, at: ArrivedAt, secondOrigin: string, request: Http
     return isKind(kind) || kind === "search" ? yield* entryOr(state, request, names, searchParams, secondOrigin) : answered(at, names, searchParams, secondOrigin);
   });
 
-const arrived = (state: State, at: ArrivedAt, method: string, url: URL, headers: Readonly<Record<string, string | readonly string[] | undefined>>) =>
+export const arrived = (state: State, at: ArrivedAt, method: string, url: URL, headers: Readonly<Record<string, string | readonly string[] | undefined>>) =>
   state.arrive({ at, method, path: url.pathname, query: url.search, destination: headers["sec-fetch-dest"]?.toString(), mode: headers["sec-fetch-mode"]?.toString(), time: Date.now() });
 
 export const reading = (state: State, at: ArrivedAt, secondOrigin: string) => (request: HttpServerRequest.HttpServerRequest) => {

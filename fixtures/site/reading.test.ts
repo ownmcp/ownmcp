@@ -178,8 +178,8 @@ test("a list that grows through a button has as many of them, seen, unseen and b
 });
 
 test("a list with page numbers has one number for each page up to its end", async () => {
-  const numbers = async (query: string) => [...(await (await fetch(`${fixture.site.origin}/reading/list?by=numbers&${query}`)).text()).matchAll(/data-name="(page-\d+)"( aria-current)?/gu)].map(([, name, current]) => `${name}${current ?? ""}`);
-  expect(await Promise.all([numbers(""), numbers("size=2&end=3")])).toEqual([["page-1 aria-current", "page-2", "page-3"], ["page-1 aria-current", "page-2"]]);
+  const numbers = async (query: string) => [...(await (await fetch(`${fixture.site.origin}/reading/list?by=numbers&${query}`)).text()).matchAll(/data-name="(page-\d+)"( aria-current="true")?/gu)].map(([, name, current]) => `${name}${current ?? ""}`);
+  expect(await Promise.all([numbers(""), numbers("size=2&end=3")])).toEqual([['page-1 aria-current="true"', "page-2", "page-3"], ['page-1 aria-current="true"', "page-2"]]);
 });
 
 const appliesAt = async (path: string) => {
