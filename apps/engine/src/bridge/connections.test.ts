@@ -35,7 +35,7 @@ const startsIn = (lines: ReadonlyArray<string>) => lines.filter((line) => line.s
 const stateOf = async ({ connections }: Pick<Engine, "connections">, account: string) => (await Effect.runPromise(connections.health(account)))?.state;
 
 const hosted = <A, E>(connections: BridgeConnections, account: string, use: (host: NonNullable<HostedExecutor["host"]>) => Effect.Effect<A, E>) =>
-  Effect.scoped(Effect.flatMap(Effect.orDie(bridgeLease(chatBridge, connections, account).acquire(`bridge:${bridge}`)), ({ host }) => (host === undefined ? Effect.die(new Error("no host")) : use(host))));
+  Effect.scoped(Effect.flatMap(Effect.orDie(bridgeLease(chatBridge, connections, account).acquire(`bridge:${bridge}`, { unpaused: Effect.void })), ({ host }) => (host === undefined ? Effect.die(new Error("no host")) : use(host))));
 
 describe("an account of a bridge in a running engine", () => {
   test("reads and writes in one worker, which outlives each call", async () => {
