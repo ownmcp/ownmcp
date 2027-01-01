@@ -111,7 +111,7 @@ export const line: Line = {
         "clockworktz/tzdb": "1.0.2",
       },
       builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:module", "node:net", "node:os", "node:path"],
-      fileBuiltins: { "bun:sqlite": ["apps/engine/src/account-registry.ts", "apps/engine/src/clients/journal.ts"], "node:zlib": ["apps/engine/src/bridge/fingerprint.ts"] },
+      fileBuiltins: { "bun:sqlite": ["apps/engine/src/account-registry.ts", "apps/engine/src/clients/journal.ts"], "node:tty": ["apps/engine/src/typed-value.ts"], "node:zlib": ["apps/engine/src/bridge/fingerprint.ts"] },
       transitive: { "@effect/platform-node-shared": "4.2.0", ws: "8.23.1" },
       types: { "@types/ws": "8.18.2", "@types/node": "26.6.11", "undici-types": "8.9.0" },
       build: {},
