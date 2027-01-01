@@ -12,6 +12,7 @@
     "./candidate": "./candidate.ts",
     "./case": "./case.ts",
     "./happening": "./happening.ts",
+    "./recording": "./recording.ts",
     "./service": "./service.ts"
   },
   "dependencies": {

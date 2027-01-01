@@ -25,6 +25,7 @@ import { stopped } from "./bridge-conformance-calls.ts";
 import { connectProbes } from "./bridge-conformance-connect.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
 import { lookupProbes } from "./bridge-conformance-lookup.ts";
+import { type HeldRecordings, isObservation, type Listed, observationProblems, readListing, readRecordings, uncounted } from "./bridge-conformance-recordings.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
 import { turnsOf, withinTurns } from "../fixtures/chat/time.ts";
 
@@ -54,6 +55,7 @@ export interface Suite {
   readonly cases: BridgeCases;
   readonly claims: Claims;
   readonly recipes: ReadonlyMap<string, HeldRecipe>;
+  readonly recordings: ReadonlyArray<Listed>;
 }
 
 export interface Contract {
@@ -93,7 +95,7 @@ export const readSuites = (folder: string): ReadonlyArray<Suite> =>
       if (folderOf(cases.platform) !== name) throw new Error(`${name}/cases.json names the platform ${cases.platform}.`);
       const claims = orRefusals(`${name}/evidence.json`, validateClaims(readFileSync(path.join(folder, name, "evidence.json"))));
       const recipes = new Map((cases.existing ?? []).map(({ recipe }) => [recipe, readRecipe(recipe)] as const));
-      return { platform: cases.platform, cases, claims, recipes };
+      return { platform: cases.platform, cases, claims, recipes, recordings: readListing(path.join(folder, name)) };
     });
 
 const isObject = (value: Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1104,9 +1106,9 @@ const recipeCases = (existing: ReadonlyArray<ExistingCase>, recipes: Suite["reci
     return new Map<string, HeldCase>(held.flatMap((cases) => [...cases]));
   });
 
-export const suiteReport = (candidate: Candidate, suite: Suite, now: number, longest: Duration.Duration) =>
+export const suiteReport = (candidate: Candidate, suite: Suite, now: number, longest: Duration.Duration, recordings?: HeldRecordings) =>
   Effect.gen(function* () {
-    const { platform, cases: { cases, sources, existing: listed }, claims, recipes } = suite;
+    const { platform, cases: { cases, sources, existing: listed }, claims, recipes, recordings: listing } = suite;
     const existing: ReadonlyArray<ExistingCase> = listed ?? [];
     const replayed = yield* recipeCases(existing, recipes);
     const routes = routesOf(candidate.bridge.capabilities);
@@ -1123,16 +1125,20 @@ export const suiteReport = (candidate: Candidate, suite: Suite, now: number, lon
     const broken = existing.filter((named) => replayed.get(named.case)?.passed === false);
     const unproven = entries.filter(({ state, case: id }) => state === "failed" && !failedIds.has(id) && ![...absent, ...broken].some((named) => named.case === id));
     const declined = verdicts.filter(({ verdict }) => verdict.undeclared.length > 0);
-    const observed = new Set(claims.entries.filter(({ source }) => source.class === "observation").map(({ id }) => id));
+    const observations = claims.entries.filter(isObservation).map((entry) => ({ entry, problems: observationProblems(entry, { listing, cases, held: recordings, now }), reasons: uncounted(entry, listing, candidate) }));
+    const unrecorded = observations.filter(({ problems }) => problems.length > 0);
+    const observed = new Set(observations.filter(({ problems, reasons }) => problems.length + reasons.length === 0).map(({ entry }) => entry.id));
     const recorded = new Set(entries.filter(({ id, state }) => state === "current" && observed.has(id)).map((entry) => entry.case));
     const lines = [
       ...absent.map((named) => `FAIL ${platform}: ${named.recipe} has no case ${named.case}, which stands for "${named.differs}"`),
       ...broken.map((named) => `FAIL ${platform}, recipe ${named.recipe}, case ${named.case}, ${levelOf(named.case)}: the case fails`),
       ...failed.flatMap(({ route, bridgeCase: { id, rule }, verdict }) => [`FAIL ${platform}, route ${route}, case ${id}, ${levelOf(id)}`, `     rule: ${rule}`, ...verdict.problems.map((problem) => `     ${problem}`)]),
       ...unproven.map(({ id, case: name, reasons }) => `FAIL ${platform}, case ${name}, evidence ${id}: ${reasons.join(", ")}`),
+      ...unrecorded.map(({ entry, problems }) => `FAIL ${platform}, case ${entry.case}, evidence ${entry.id}: ${problems.join(", ")}`),
       ...uncovered.map((name) => `FAIL ${platform}, case ${name}: no evidence entry names it`),
       ...declined.map(({ route, bridgeCase: { id }, verdict }) => `not declared: ${platform}, route ${route}, case ${id}: ${verdict.undeclared.join(", and ")}`),
       ...entries.filter(({ state }) => state === "expired").map(({ id, case: name, reviewBy = "", reasons }) => `expired: ${platform}, case ${name}, evidence ${id}: ${reasons.join(", ") || `the review was due by ${reviewBy}`}`),
+      ...observations.flatMap(({ entry, reasons }) => reasons.map((reason) => `not recorded: ${platform}, case ${entry.case}, evidence ${entry.id}: ${reason}`)),
       ...controlLines(platform, verdicts),
     ];
     const currentOf = (names: ReadonlyArray<string>) => names.filter((id) => stateOf(id).some(({ state }) => state === "current")).length;
@@ -1142,7 +1148,7 @@ export const suiteReport = (candidate: Candidate, suite: Suite, now: number, lon
       ...routes.flatMap((route) => countOf(`${platform}, route ${route}`, cases.length - [...failed, ...declined].filter((held) => held.route === route).length, ids)),
       ...countOf(platform, existing.length - absent.length - broken.length, existing.map((named) => named.case)),
     ];
-    return { tally: tallyOf(verdicts, recorded), lines: [...lines, ...counts.map(({ line }) => line)], passed: counts.reduce((sum, { passed }) => sum + passed, 0), failures: absent.length + broken.length + failed.length + unproven.length + uncovered.length };
+    return { tally: tallyOf(verdicts, recorded), lines: [...lines, ...counts.map(({ line }) => line)], passed: counts.reduce((sum, { passed }) => sum + passed, 0), failures: absent.length + broken.length + failed.length + unproven.length + unrecorded.length + uncovered.length };
   });
 
 const generalReport = (candidate: Candidate, route: string, cases: ReadonlyArray<BridgeCase>, longest: Duration.Duration, isOneReaction: boolean) =>
@@ -1188,7 +1194,8 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const uncovered = [...coverageProblems(contract, suites, wanted), ...cases.flatMap((bridgeCase) => unruled(contract, general, bridgeCase)), ...hiddenProblems(candidate, cases)];
     const routes = routesOf(candidate.bridge.capabilities);
     const asking = Effect.forEach(routes, (route) => Effect.map(operationProblems(candidate, route, { longest, sample }), (problems) => problems.map((problem) => `route ${route}: ${problem}`)), { concurrency: "unbounded" });
-    const running = Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now, longest), { concurrency: "unbounded" });
+    const recordings = candidate.platforms === "all" || candidate.recordings === undefined ? undefined : yield* readRecordings(candidate.recordings, suites);
+    const running = Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now, longest, recordings), { concurrency: "unbounded" });
     const everywhere = Effect.forEach(routes, (route) => generalReport(candidate, route, cases, longest, hasOneReaction(suites)), { concurrency: "unbounded" });
     const moving = Effect.forEach(routes, (route) => probeReport(candidate, route, { longest, sample }), { concurrency: "unbounded" });
     const [operations, reports, shared, files] = yield* Effect.all([asking, running, everywhere, moving], { concurrency: "unbounded" });
@@ -1196,7 +1203,7 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const unasked = [...(isWithoutConnection(candidate) ? leaving("connection", connectProbes) : []), ...(isWithoutRenewal(candidate) ? leaving("renewal", [...renewalProbes, ...sessionProbes]) : [])];
     const hasPassed = reports.some(({ passed }) => passed > 0);
     const failures = [...reports, ...shared, ...files].reduce((sum, report) => sum + report.failures, 0);
-    const problems = [...borrowedProblems(candidate), ...libraryProblems(candidate, folder), ...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
+    const problems = [...borrowedProblems(candidate), ...libraryProblems(candidate, folder), ...(recordings?.problems ?? []), ...uncovered, ...operations.flat(), ...(hasPassed || failures > 0 ? [] : ["no case ran, because capabilities.json leaves out what each of them needs"])];
     return {
       lines: [...reports.flatMap(({ lines }) => lines), ...shared.flatMap(({ lines }) => lines), ...files.flatMap(({ lines }) => lines), ...unasked, ...problems.map((problem) => `FAIL ${problem}`), `${withoutCases} has no case here. Its cases come with its own bridge.`, resultLine(candidate, [...reports, ...shared].map(({ tally }) => tally))],
       failures: failures + problems.length,

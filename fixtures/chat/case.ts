@@ -3,6 +3,7 @@ import { ChangeKind, Target } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { BatchSource } from "@ownmcp.dev/bridge-sdk/connect";
 import { type Effect, Schema, type Scope } from "effect";
 import { Happening, type Sent } from "./happening.ts";
+import type { Rules } from "./recording.ts";
 
 export const casesFormat = "ownmcp.bridge-cases";
 
@@ -125,6 +126,7 @@ export interface Candidate {
   readonly behind: Behind;
   readonly platforms: "all" | ReadonlyArray<string>;
   readonly without?: ReadonlyArray<Feature>;
+  readonly recordings?: { readonly folder: string; readonly rules: Rules };
   readonly stage: (start: Pick<BridgeCase, "self" | "starts"> & { readonly route: string }) => Effect.Effect<Stage, never, Scope.Scope>;
 }
 

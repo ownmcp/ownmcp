@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Duration, Effect, Option, Stream } from "effect";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Duration, Effect, Option, Schema, Stream } from "effect";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate, { stageAt } from "../fixtures/chat/candidate.ts";
 import type { Behind, Candidate, Stage } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
+import { openRecording, type Rules } from "../fixtures/chat/recording.ts";
 import { inventedDomain } from "../fixtures/chat/service.ts";
-import type { BridgeEvent } from "../packages/bridge-sdk/connect.ts";
+import { BridgeEvent } from "../packages/bridge-sdk/connect.ts";
 import type { Host } from "../packages/bridge-sdk/index.ts";
 import { casesFolder, conformance, contractFile, readContract, readSuites, runCase, type Suite } from "./bridge-conformance.ts";
 
@@ -164,9 +168,48 @@ describe.concurrent("a candidate for a platform", () => {
   });
 });
 
-test("the last line counts the cases with a current observation and those that are not declared", async () => {
+describe.concurrent("an observation of the real service", () => {
   const line = suiteOf("LINE");
-  const entries = line.claims.entries.map((entry) => (entry.case === "token-renewed" ? { ...entry, source: { ...entry.source, class: "observation" as const } } : entry));
-  const { lines } = await reportOf({ ...defaultCandidate, without: ["pushed history"] }, [{ ...line, claims: { ...line.claims, entries } }]);
-  expect(lines.at(-1)).toBe("Behind the bridge: invented service. 19 of 20 cases pass, 1 recorded, 1 not declared.");
+  const entries = line.claims.entries.map((entry) => (entry.case === "token-renewed" ? { ...entry, source: { class: "observation" as const, reference: "line-1" } } : entry));
+  const library = { name: "@invented/library", version: "1.2.3" };
+  const observed: Suite = { ...line, claims: { ...line.claims, entries }, recordings: [{ name: "line-1", sha256: "0".repeat(64), day: "2026-12-30", library }] };
+
+  test("is counted in the last line, beside the cases that are not declared", async () => {
+    const { lines } = await reportOf({ ...defaultCandidate, without: ["pushed history"] }, [observed]);
+    expect(lines.at(-1)).toBe("Behind the bridge: invented service. 19 of 20 cases pass, 1 recorded, 1 not declared.");
+  });
+
+  test("fails the run of a bridge whose repository lacks the recording", async () => {
+    const { lines, failures } = await reportOf({ ...ofItsOwn, without: ["pushed history"], recordings: { folder: path.join(tmpdir(), "ownmcp-conformance-nowhere"), rules: {} } }, [observed]);
+    expect({ failed: lines.filter((text) => text.startsWith("FAIL")), failures }).toEqual({ failed: ["FAIL LINE, case token-renewed, evidence line-token-renewed: the repository of the bridge has no recording line-1"], failures: 1 });
+    expect(lines.at(-1)).toContain("19 of 20 cases pass, 0 recorded, ");
+  });
+
+  const rules: Rules = { MessageSent: { fields: {} } };
+
+  const withFile = async (text: string, suite?: Suite) => {
+    const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-conformance-control-"));
+    await Bun.write(path.join(folder, "line-1.json"), text);
+    const report = await reportOf({ ...ofItsOwn, without: ["pushed history"], recordings: { folder, rules } }, suite === undefined ? undefined : [suite]);
+    await rm(folder, { recursive: true });
+    return report;
+  };
+
+  test("is counted for a bridge whose repository has the recording", async () => {
+    const recorder = openRecording({ platform: "LINE", library, rules, now: () => now });
+    const held = recorder.begin("token-renewed");
+    held.service("TokenEnds", { answer: "given" });
+    held.service("MessageSent", {});
+    const message = { id: "m1", thread: { platform: "line", account: "a", id: "c1" }, timestamp: "2026-12-30T00:00:00.000Z", contentState: "normal", author: { id: "u1", name: "Ada Example", isSelf: false }, text: "A text of the recording", mentions: [], attachments: [] };
+    held.event(Schema.decodeUnknownSync(BridgeEvent)({ _tag: "Batch", source: "live", changes: [{ _tag: "MessageCreated", message }] }));
+    const text = recorder.text();
+    const { lines, failures } = await withFile(text, { ...observed, recordings: [{ name: "line-1", sha256: new Bun.CryptoHasher("sha256").update(text).digest("hex"), day: "2026-12-30", library }] });
+    expect({ failed: lines.filter((held) => held.startsWith("FAIL")), failures }).toEqual({ failed: [], failures: 0 });
+    expect(lines.at(-1)).toContain("19 of 20 cases pass, 1 recorded, ");
+  });
+
+  test("fails the run of a bridge whose folder holds a file that nobody listed", async () => {
+    const { lines, failures } = await withFile("{}");
+    expect({ failed: lines.filter((text) => text.startsWith("FAIL")), failures }).toEqual({ failed: ["FAIL entries in the folder of the recordings that recordings.json does not name: 1"], failures: 1 });
+  });
 });
