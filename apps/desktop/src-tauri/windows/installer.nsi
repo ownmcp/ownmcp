@@ -280,7 +280,7 @@ FunctionEnd
 ; Use show readme button in the finish page as a button create a desktop shortcut
 !define MUI_FINISHPAGE_SHOWREADME
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
-!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateOrUpdateDesktopShortcut
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION WriteDesktopShortcut
 ; Show run app after installation.
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
@@ -290,6 +290,11 @@ FunctionEnd
   !insertmacro NSIS_HOOK_PREFINISHPAGE
 !endif
 !insertmacro MUI_PAGE_FINISH
+
+Function WriteDesktopShortcut
+  Call CreateOrUpdateDesktopShortcut
+  !insertmacro TRY_FLUSH_SHORTCUT "$DESKTOP\${PRODUCTNAME}.lnk"
+FunctionEnd
 
 Function RunMainBinary
   nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
@@ -453,6 +458,12 @@ Section Install
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
 
+  !macro EACH_RESOURCE action
+    {{#each resources}}
+      !insertmacro ${action} "{{this.[1]}}"
+    {{/each}}
+  !macroend
+
   !ifmacrodef NSIS_HOOK_FILESWRITTEN
     !insertmacro NSIS_HOOK_FILESWRITTEN
   !endif
@@ -474,6 +485,7 @@ Section Install
 
   ; Create uninstaller
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  !insertmacro TRY_FLUSH "$INSTDIR\uninstall.exe"
 
   ; Save $INSTDIR in registry for future installations
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -519,13 +531,19 @@ Section Install
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
     Call CreateOrUpdateStartMenuShortcut
   !insertmacro MUI_STARTMENU_WRITE_END
+  !insertmacro TRY_FLUSH_SHORTCUT "$SMPROGRAMS\${PRODUCTNAME}.lnk"
 
   ; Create desktop shortcut for silent and passive installers
   ; because finish page will be skipped
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
-    Call CreateOrUpdateDesktopShortcut
+    Call WriteDesktopShortcut
   ${EndIf}
+
+  System::Call "advapi32::RegFlushKey(p 0x80000001)"
+  System::Call "advapi32::RegOpenKeyExW(p 0x80000001, w 'Software\Classes', i 0, i 0x20019, *p .R8)"
+  System::Call "advapi32::RegFlushKey(p R8)"
+  System::Call "advapi32::RegCloseKey(p R8)"
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
