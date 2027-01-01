@@ -342,7 +342,7 @@ describe("a page that is read", () => {
 
   test.each<[string, string, true | undefined]>([
     ["a frame with text", `<iframe src="/inner"></iframe>`, true],
-    ["a frame with text that nobody can see", `<iframe src="/inner" style="display:none"></iframe>`, undefined],
+    ["a frame with text that nobody can see", `<iframe src="/inner" style="visibility:hidden"></iframe>`, undefined],
     ["a frame without text", `<iframe src="/empty"></iframe>`, undefined],
     ["a frame with text outside of its region", `</main><aside><iframe src="/inner"></iframe></aside><main hidden>`, undefined],
     ["a part with a tree of its own", `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = "<p>Inner</p>";</script>`, true],
@@ -367,10 +367,16 @@ describe("a page that is read", () => {
     expect([(mainOf(seen)?.match(/Text \d+/gu) ?? []).length >= least, pageOf(seen)?.unsettled]).toEqual([true, unsettled]);
   }, 40_000);
 
-  test("gives no entry that has not been in view", async () => {
-    const seen = await read({ "/": `<main>${tall("article", 12, 500)}</main><script>${inView("article")}</script>`, ...lateCard }, { ...whole, entries: { select: "article", perLoad: 12, most: 12 } }, { limit: 10 });
+  const moreBelow = `const add = () => { const from = document.querySelectorAll("article").length; for (let at = from + 1; at <= from + 12; at += 1) { document.querySelector("main").insertAdjacentHTML("beforeend", '<article id="' + at + '" style="height:500px">Title ' + at + "</article>"); observer.observe(document.querySelector("main").lastElementChild); } };
+    addEventListener("scroll", () => { if (document.querySelectorAll("article").length < 36 && scrollY + innerHeight > document.documentElement.scrollHeight - 300) add(); });`;
+
+  test.each([
+    ["on a page that has them all", "", 10, 12],
+    ["on a page that loads more below", moreBelow, 14, 24],
+  ])("gives no entry that has not been in view %s", async (_, script, limit, entries) => {
+    const seen = await read({ "/": `<main>${tall("article", 12, 500)}</main><script>${inView("article")} ${script}</script>`, ...lateCard }, { ...whole, entries: { select: "article", perLoad: 12, most: 36 } }, { limit });
     const [titles, texts] = [/Title \d+/gu, /Text \d+/gu].map((part) => mainOf(seen)?.match(part)?.length ?? 0);
-    expect([titles, (titles ?? 0) >= 10, entriesOf(seen), pageOf(seen)?.unsettled]).toEqual([texts, true, 12, undefined]);
+    expect([titles, (titles ?? 0) >= limit, entriesOf(seen), pageOf(seen)?.unsettled]).toEqual([texts, true, entries, undefined]);
   }, 40_000);
 
   test("scrolls down to the button for more, and presses it there", async () => {
@@ -606,6 +612,11 @@ describe("a page that is read", () => {
   test("a list that grows by one button is read to its end, past a hidden button and one outside of it", async () => {
     const seen = await onSite("list?by=button&size=5&end=12&hidden=1&outside=1", { ...posts, entries: { select: "article", within: "#list", button: ".more", perLoad: 5, most: 50 } });
     expect([seen.label, entriesOf(seen), [...new Set(seen.presses)], pageOf(seen)?.unsettled]).toEqual(["read", 12, ["shown-1"], undefined]);
+  }, 40_000);
+
+  test("a list with a button presses nothing when the entries in view are enough", async () => {
+    const seen = await onSite("list?by=button&size=10&end=40&height=500", { ...posts, entries: { select: "article", within: "#list", button: ".more", perLoad: 10, most: 50 } }, { limit: 10 });
+    expect([entriesOf(seen), seen.presses, pageOf(seen)?.unsettled]).toEqual([10, [], undefined]);
   }, 40_000);
 
   test.each([
