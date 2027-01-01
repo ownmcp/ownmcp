@@ -73,10 +73,11 @@ export const reportingBridge = (mark: string): Bridge => ({
       return {
         events: Stream.tap(Stream.fromEffectRepeat(Queue.take(events)), ({ _tag }) => Effect.sync(() => (_tag === "Batch" ? noted("handed over") : undefined))),
         history: () =>
-          Effect.sync(() => {
-            if (prepared === undefined) throw new Error("no answer was prepared");
+          Effect.suspend(() => {
+            noted("asked for a page");
+            if (prepared === undefined) return Effect.never;
             reports(...prepared.events);
-            return prepared.answer;
+            return Effect.succeed(prepared.answer);
           }),
         fetchMessage: (_, messageId) =>
           Effect.sync(() => {
