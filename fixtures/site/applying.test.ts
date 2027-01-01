@@ -14,6 +14,8 @@ afterEach(async () => {
 const planner = "/applying/jobs/4100000001";
 const welder = "/applying/jobs/4100000002";
 
+const withoutReply = (path: string) => fetch(`${fixture.site.transportOrigin}${path}`, { method: "POST", body: "{}" }).then(({ status }) => status, () => "no reply");
+
 const visit = (path: string) => fetch(`${fixture.site.origin}${path}`);
 
 const post = (path: string, body: unknown = {}) => fetch(`${fixture.site.origin}${path}`, { method: "POST", body: JSON.stringify(body) });
@@ -64,7 +66,7 @@ test("the address names the steps, and two answered fields stand outside every q
 
 test("an application is kept with its answers, and the job says so on the next visit", async () => {
   expect((await partsOf(planner))["state"]).toBeUndefined();
-  expect((await post(`${planner}/applications`, { Resume: "ada.pdf" })).status).toBe(201);
+  expect((await post(`${planner}/applications`, { Resume: "ada.pdf" })).status).toBe(200);
   const [own, other] = await Promise.all([planner, welder].map(partsOf));
   expect([(await applied()).applications, own?.["state"], own?.["control"], other?.["state"]]).toEqual([[{ job: "4100000001", answers: { Resume: "ada.pdf" } }], "Applied", undefined, undefined]);
 });
@@ -80,7 +82,36 @@ test.each(["before", "after"] as const)("an application that is held %s it is ke
   await fixture.run(hold.reached);
   const during = (await applied()).applications.length;
   await fixture.run(hold.release);
-  expect([during, (await answer).status, (await applied()).applications.length]).toEqual([side === "after" ? 1 : 0, 201, 1]);
+  expect([during, (await answer).status, (await applied()).applications.length]).toEqual([side === "after" ? 1 : 0, 200, 1]);
+});
+
+test("an application can be answered without being kept, or kept without a reply", async () => {
+  const answers = [(await post(`${planner}/applications?answers=ignored`)).status, await withoutReply(`${welder}/applications?answers=lost`), await withoutReply(`${welder}/archived?answers=lost`)];
+  const { applications, archived } = await applied();
+  expect([answers, applications.map(({ job }) => job), archived]).toEqual([[200, "no reply", "no reply"], ["4100000002"], ["4100000002"]]);
+});
+
+test("a page whose reply gets lost is only where a reply can get lost", async () => {
+  const pages = await Promise.all([fixture.site.origin, fixture.site.transportOrigin].flatMap((origin) => [`${planner}?answers=lost`, "/applying/tracker?answers=lost"].map((path) => fetch(`${origin}${path}`))));
+  expect(pages.map(({ status }) => status)).toEqual([404, 404, 200, 200]);
+});
+
+test("archiving follows the address as an application does", async () => {
+  const statuses = [await post(`${planner}/archived?answers=ignored`), await post(`${planner}/archived?answers=refused`), await post(`${welder}/archived?answers=broken`)].map(({ status }) => status);
+  expect([statuses, (await applied()).archived]).toEqual([[200, 422, 500], ["4100000002"]]);
+  const hold = await fixture.run(fixture.site.stall("archived-after"));
+  const answer = post(`${planner}/archived?holds=after`);
+  await fixture.run(hold.reached);
+  const during = (await applied()).archived.length;
+  await fixture.run(hold.release);
+  expect([during, (await answer).status]).toEqual([2, 200]);
+});
+
+test("two rows can have one title and two job numbers", async () => {
+  const jobs: string[] = [];
+  const page = new HTMLRewriter().on("main li", { element: (element) => void jobs.push(element.getAttribute("data-job") ?? "") }).transform(await visit("/applying/tracker?twins"));
+  await page.text();
+  expect([(await partsOf("/applying/tracker?twins"))["rows"], jobs]).toEqual(["Route Planner|Route Planner|Route Planner|", ["4100000001", "4100000002", "4100000003"]]);
 });
 
 test("each opening, discarded and kept draft is counted for its own job", async () => {
@@ -105,7 +136,7 @@ test("a row of the tracker has one menu button, or a second one without a size b
   expect(menus).toEqual(["menu-4100000003|", "menu-without-size-4100000003 without a size|menu-4100000003|"]);
 });
 
-test("an unknown job, form, step, language or change is not found", async () => {
-  const visits = await Promise.all(["/applying/jobs/1", `${planner}?form=paper`, `${planner}?steps=contact,sale`, `${planner}?lang=fr`, "/applying/tracker?lang=fr", "/applying/other"].map(visit));
-  expect([...visits, await post(`${planner}/sold`)].map(({ status }) => status)).toEqual(Array.from({ length: 7 }, () => 404));
+test("an unknown job, form, step, language or case is not found", async () => {
+  const visits = await Promise.all(["/applying/jobs/1", `${planner}?form=paper`, `${planner}?steps=contact,sale`, `${planner}?lang=fr`, "/applying/tracker?lang=fr", "/applying/tracker?on-move=tile", `${planner}?answers=lots`, "/applying/other"].map(visit));
+  expect([...visits, await post(`${planner}/sold`)].map(({ status }) => status)).toEqual(Array.from({ length: 9 }, () => 404));
 });

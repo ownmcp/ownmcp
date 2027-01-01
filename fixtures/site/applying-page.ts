@@ -1,5 +1,5 @@
 export const formScript = `<script>
-const { job, form, delay, steps, words, extra, changes, isSubmitNamedNext, isQuiet } = JSON.parse(document.querySelector("#applying").textContent);
+const { job, form, delay, steps, words, extra, changes, isSubmitNamedNext, isQuiet, isHeldOpen, isTurning } = JSON.parse(document.querySelector("#applying").textContent);
 const address = "/applying/jobs/" + job;
 const counted = (name) => {
   const press = new XMLHttpRequest();
@@ -131,7 +131,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || box === undefined) return;
   event.preventDefault();
   counted("escape");
-  ask();
+  if (!isHeldOpen) ask();
 }, { capture: true });
 
 const submit = async () => {
@@ -140,6 +140,15 @@ const submit = async () => {
   if (!answer.ok) return void box?.querySelector("footer").before(el("p", { role: "alert" }, words.failed));
   close();
   if (!isQuiet) document.querySelector("#state").replaceChildren(el("span", {}, words.sent));
+};
+
+const turning = (next) => {
+  if (!isTurning || at === steps.length - 1) return next;
+  next.addEventListener("mousemove", () => {
+    const turned = button("submit", words.submit, submit, { class: "submit" });
+    next.replaceWith(turned);
+  }, { once: true });
+  return next;
 };
 
 const go = () => {
@@ -166,7 +175,7 @@ const show = () => {
     el("p", {}, title),
     ...(steps.length > 1 ? [el("p", {}, at + 1 + "/" + steps.length)] : []),
     ...questions.map(asked),
-    el("footer", {}, ...(at > 0 ? [button("back", words.back, () => { at -= 1; show(); })] : []), button(isLast ? "submit" : "next", text, go, { class: [isLast ? "submit" : "next", isLast && isSubmitNamedNext ? "next" : ""].join(" ").trim() })),
+    el("footer", {}, ...(at > 0 ? [button("back", words.back, () => { at -= 1; show(); })] : []), turning(button(isLast ? "submit" : "next", text, go, { class: [isLast ? "submit" : "next", isLast && isSubmitNamedNext ? "next" : ""].join(" ").trim() }))),
   );
 };
 
@@ -191,30 +200,40 @@ document.querySelector("#open")?.addEventListener("click", (event) => {
 </script>`;
 
 export const trackerScript = `<script>
+const { words, second, onMove, onMenu, isQuiet } = JSON.parse(document.querySelector("#tracker").textContent);
 const counted = (name) => {
   const press = new XMLHttpRequest();
   press.open("POST", "/applying/pressed/" + name, false);
   press.send();
 };
+const moves = {
+  title: (row) => { row.querySelector("h3 a").textContent = "Lamp Keeper"; },
+  row: (row) => { row.parentElement.append(row); },
+};
+const entry = (name, text, press, look = "") => {
+  const item = document.createElement("div");
+  item.setAttribute("role", "menuitem");
+  item.setAttribute("style", look);
+  item.tabIndex = 0;
+  item.textContent = text;
+  item.addEventListener("click", () => { counted(name); press(); });
+  return item;
+};
+const looks = { shown: "", hidden: "display: none", "without-size": "width: 0; height: 0; overflow: hidden" };
+for (const row of document.querySelectorAll("main li")) if (onMove in moves) row.addEventListener("mousemove", () => moves[onMove](row), { once: true });
 for (const button of document.querySelectorAll("[aria-haspopup=menu]")) button.addEventListener("click", () => {
   counted(button.dataset.name);
   document.querySelector("[role=menu]")?.remove();
   const row = button.closest("li");
   const menu = document.createElement("div");
   menu.setAttribute("role", "menu");
-  for (const [name, text] of Object.entries(JSON.parse(document.querySelector("#words").textContent))) {
-    const item = document.createElement("div");
-    item.setAttribute("role", "menuitem");
-    item.tabIndex = 0;
-    item.textContent = text;
-    item.addEventListener("click", async () => {
-      counted(name);
-      menu.remove();
-      const answer = await fetch("/applying/jobs/" + row.dataset.job + "/" + name + location.search, { method: "POST" });
-      if (answer.ok) row.remove();
-    });
-    menu.append(item);
-  }
+  if (second in looks) menu.append(entry("second-entry", words.archived, () => menu.remove(), looks[second]));
+  for (const [name, text] of Object.entries(words)) menu.append(entry(name, text, async () => {
+    menu.remove();
+    const answer = await fetch("/applying/jobs/" + row.dataset.job + "/" + name + location.search, { method: "POST" });
+    if (answer.ok && !isQuiet) row.remove();
+  }));
   document.body.append(menu);
+  if (onMenu in moves) moves[onMenu](row);
 });
 </script>`;

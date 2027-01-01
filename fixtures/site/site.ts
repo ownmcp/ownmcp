@@ -451,7 +451,10 @@ const routes = (state: State, csrf: CsrfOptions, applying: Applying, secondOrigi
     HttpRouter.route("GET", "/", counted(state, "page", (request) =>
       signedOutLeaves() ? Effect.map(state.session(request.cookies[sessionCookie]), (session) => (Option.isSome(session) ? startPage : HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 }))) : Effect.succeed(startPage),
     )),
-    HttpRouter.route("*", "/applying/*", applying.route(secondOrigin)),
+    HttpRouter.route("*", "/applying/*", (request) => {
+      const url = located(request);
+      return Effect.andThen(arrived(state, "origin", request.method, url, request.headers), Effect.map(applying.answer({ at: "origin", method: request.method, url, body: Effect.orDie(request.text) }, secondOrigin), ({ response }) => response));
+    }),
     HttpRouter.route("*", "/reading/*", reading(state, "origin", secondOrigin)),
     HttpRouter.route("GET", "/en/docs", guidePage("OwnMCP docs", "local", "local.md")),
     HttpRouter.route("GET", "/en/docs/leave", guidePage("Leave OwnMCP", "client", "leave-client.md")),
@@ -723,6 +726,7 @@ interface Live {
   readonly gateway: Gateway;
   readonly secondOrigin: string;
   readonly changing: Changing;
+  readonly applying: Applying;
 }
 
 const liveAccount = (state: State, { feed, secondOrigin }: Live, route: "events" | "socket", request: IncomingMessage, open: (account: AccountId, entry: Extract<Entry, { readonly _tag: "Open" }>) => void) =>
@@ -750,6 +754,13 @@ const pathOf = (request: IncomingMessage) => new URL(request.url ?? "/", `http:/
 const liveRequest = (state: State, live: Live, request: IncomingMessage, response: ServerResponse) => {
   const path = pathOf(request);
   if (path.startsWith("/reading/")) return refusedByNode(state, request, response);
+  if (path.startsWith("/applying/")) {
+    const [url, method] = [new URL(request.url ?? "/", `http://${hostname}`), request.method ?? ""];
+    return Effect.andThen(
+      arrived(state, "transport", method, url, request.headers),
+      Effect.map(live.applying.answer({ at: "transport", method, url, body: requestText(request) }, live.secondOrigin), ({ response, isLost }): TransportReply => ({ ...kept(response), drop: isLost ? "after-a-byte" : false })),
+    );
+  }
   if (path.startsWith("/changing/")) return Effect.andThen(arrived(state, "transport", request.method ?? "", new URL(request.url ?? "/", `http://${hostname}`), request.headers), live.changing.answer(request, csrfHeader));
   if (request.method !== "GET") return undefined;
   if (path === "/api/events") return liveAccount(state, live, "events", request, (account, entry) => openStream(live.feed, account, entry, request, response));
@@ -860,7 +871,7 @@ export const make = (options: SiteOptions = {}) =>
     const servedAt = (at: Ports) =>
       Effect.gen(function* () {
         const open = yield* Scope.fork(scope);
-        const origins = yield* Effect.all({ origin: serveOn(routes(state, csrf, applying, secondOrigin, () => signedOutLeaves), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, { feed, gateway, secondOrigin, changing }, at.transport) }).pipe(Scope.provide(open));
+        const origins = yield* Effect.all({ origin: serveOn(routes(state, csrf, applying, secondOrigin, () => signedOutLeaves), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, { feed, gateway, secondOrigin, changing, applying }, at.transport) }).pipe(Scope.provide(open));
         return { ...origins, stop: Scope.close(open, Exit.void) };
       });
     const serveSecure = Effect.gen(function* () {

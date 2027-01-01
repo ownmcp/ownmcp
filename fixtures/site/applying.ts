@@ -1,9 +1,9 @@
 import { Effect, Option, Schema } from "effect";
-import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpServerResponse } from "effect/http";
 import { formScript, trackerScript } from "./applying-page.ts";
 import { entries } from "./entries.ts";
-import { arrived, escaped } from "./reading.ts";
-import type { State } from "./state.ts";
+import { escaped } from "./reading.ts";
+import type { OriginName, State } from "./state.ts";
 
 interface Question {
   readonly id: string;
@@ -79,14 +79,26 @@ const shown = (lang: string, title: string, text: string) =>
 
 const languageIn = (query: URLSearchParams) => {
   const lang = query.get("lang") ?? "en";
-  return ["de", "en", "en-US"].includes(lang) ? { lang, words: wordsOf[lang === "de" ? "de" : "en"] } : undefined;
+  return { lang, words: wordsOf[lang === "de" ? "de" : "en"] };
 };
 
 const numberIn = (query: URLSearchParams, name: string) => Math.min(Number(/^\d{1,5}$/u.exec(query.get(name) ?? "")?.[0] ?? 0), 10_000);
 
 const Answers = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 
-const forms = ["away", "dialog", "shadow"];
+const known: Readonly<Record<string, readonly string[]>> = {
+  answers: ["broken", "ignored", "lost", "refused"],
+  changes: ["next", "opening"],
+  form: ["away", "dialog", "shadow"],
+  holds: ["after", "before"],
+  lang: ["de", "en", "en-GB", "en-US"],
+  "on-menu": ["row", "title"],
+  "on-move": ["row", "title"],
+  "second-entry": ["hidden", "shown", "without-size"],
+  stage: ["archived", "saved"],
+};
+
+const isKnown = (query: URLSearchParams) => Object.entries(known).every(([name, values]) => values.includes(query.get(name) ?? values[0] ?? ""));
 
 const jobAt = (id: string) => (Object.hasOwn(entries.jobs, id) ? entries.jobs[id] : undefined);
 
@@ -97,11 +109,10 @@ const opener = (form: string, job: string, text: string, secondOrigin: string) =
 
 const jobPage = (job: string, query: URLSearchParams, isApplied: boolean, secondOrigin: string) => {
   const entry = jobAt(job);
-  const language = languageIn(query);
   const form = query.get("form") ?? "dialog";
   const steps = (query.get("steps") ?? "contact,questions,review").split(",").map((name) => stepsOf.get(name));
-  if (entry === undefined || language === undefined || !forms.includes(form) || steps.includes(undefined)) return notFound;
-  const { lang, words } = language;
+  if (entry === undefined || steps.includes(undefined)) return notFound;
+  const { lang, words } = languageIn(query);
   const given = {
     job,
     form,
@@ -112,6 +123,8 @@ const jobPage = (job: string, query: URLSearchParams, isApplied: boolean, second
     changes: query.get("changes"),
     isSubmitNamedNext: query.has("submit-is-next"),
     isQuiet: query.has("quiet"),
+    isHeldOpen: query.has("stays-open"),
+    isTurning: query.has("next-turns"),
   };
   return shown(
     lang,
@@ -122,67 +135,79 @@ const jobPage = (job: string, query: URLSearchParams, isApplied: boolean, second
 };
 
 const trackerPage = (query: URLSearchParams, jobs: readonly string[]) => {
-  const language = languageIn(query);
-  if (language === undefined) return notFound;
-  const { lang, words } = language;
+  const { lang, words } = languageIn(query);
   const menus = (job: string) => {
     const menu = (name: string, look = "") => `<button type="button" aria-haspopup="menu" aria-label="More" data-name="${name}-${job}"${look}>…</button>`;
     return `${query.has("two-menus") ? menu("menu-without-size", ` style="width: 0; height: 0; padding: 0; border: 0; overflow: hidden"`) : ""}${menu("menu")}`;
   };
-  const rows = jobs.map((job) => `<li data-job="${job}"><h3><a href="/applying/jobs/${job}/">${escaped(jobAt(job)?.name ?? "")}</a></h3><p>${escaped(jobAt(job)?.headline ?? "")}</p>${menus(job)}</li>`);
-  return shown(lang, "Job tracker", `<main><h1>Job tracker</h1><ul>${rows.join("")}</ul></main><script type="application/json" id="words">${inScript({ archived: words.archive, removed: words.remove })}</script>${trackerScript}`);
+  const title = (job: string) => jobAt(query.has("twins") ? "4100000001" : job)?.name ?? "";
+  const rows = jobs.map((job) => `<li data-job="${job}"><h3><a href="/applying/jobs/${job}/">${escaped(title(job))}</a></h3><p>${escaped(jobAt(job)?.headline ?? "")}</p>${menus(job)}</li>`);
+  return shown(lang, "Job tracker", `<main><h1>Job tracker</h1><ul>${rows.join("")}</ul></main><script type="application/json" id="tracker">${inScript({ words: { archived: words.archive, removed: words.remove }, second: query.get("second-entry"), onMove: query.get("on-move"), onMenu: query.get("on-menu"), isQuiet: query.has("quiet") })}</script>${trackerScript}`);
 };
+
+export interface Visit {
+  readonly at: OriginName;
+  readonly method: string;
+  readonly url: URL;
+  readonly body: Effect.Effect<string>;
+}
+
+export interface VisitReply {
+  readonly response: HttpServerResponse.HttpServerResponse;
+  readonly isLost: boolean;
+}
+
+const kept = (response: HttpServerResponse.HttpServerResponse): VisitReply => ({ response, isLost: false });
 
 export const makeApplying = (state: State) => {
   const applications: Application[] = [];
   const drafts: Record<"discarded" | "kept" | "openings", readonly string[]> = { openings: [], discarded: [], kept: [] };
   const moved = { archived: new Set<string>(), removed: new Set<string>() };
 
-  const held = (query: URLSearchParams, side: "after" | "before") => (query.get("holds") === side ? state.stalls(`application-${side}`) : Effect.void);
-
-  const apply = (job: string, query: URLSearchParams, body: string) =>
+  const settled = (name: string, job: string, query: URLSearchParams, apply: () => void) =>
     Effect.gen(function* () {
-      const answers = Schema.decodeUnknownOption(Answers)(body);
-      if (Option.isNone(answers)) return json({ error: "invalid-body" }, 400);
-      yield* held(query, "before");
-      if (query.get("answers") === "refused") return json({ error: "refused" }, 422);
-      applications.push({ job, answers: answers.value });
-      yield* held(query, "after");
-      return query.get("answers") === "broken" ? json({ error: "internal" }, 500) : json({ job }, 201);
+      const [holds, answers] = [query.get("holds"), query.get("answers")];
+      if (holds === "before") yield* state.stalls(`${name}-before`);
+      if (answers === "refused") return kept(json({ error: "refused" }, 422));
+      if (answers !== "ignored") apply();
+      if (holds === "after") yield* state.stalls(`${name}-after`);
+      return answers === "broken" ? kept(json({ error: "internal" }, 500)) : { response: json({ job }), isLost: answers === "lost" };
     });
 
-  const change = (job: string, part: string, query: URLSearchParams, request: HttpServerRequest.HttpServerRequest) => {
-    if (part === "applications") return Effect.flatMap(Effect.orDie(request.text), (body) => apply(job, query, body));
+  const change = (job: string, part: string, { url: { searchParams: query }, body }: Visit) => {
+    if (part === "applications") {
+      return Effect.flatMap(body, (text) =>
+        Option.match(Schema.decodeUnknownOption(Answers)(text), {
+          onNone: () => Effect.succeed(kept(json({ error: "invalid-body" }, 400))),
+          onSome: (answers) => settled("application", job, query, () => void applications.push({ job, answers })),
+        }),
+      );
+    }
     if (part === "openings" || part === "discarded" || part === "kept") {
       drafts[part] = [...drafts[part], job];
-      return Effect.succeed(json({ openings: drafts.openings.filter((one) => one === job).length }));
+      return Effect.succeed(kept(json({ openings: drafts.openings.filter((one) => one === job).length })));
     }
-    if (part !== "archived" && part !== "removed") return Effect.succeed(notFound);
-    moved[part].add(job);
-    return Effect.succeed(json({ job }));
+    return part === "archived" || part === "removed" ? settled(part, job, query, () => void moved[part].add(job)) : Effect.succeed(kept(notFound));
   };
 
-  const answer = (method: string, [kind = "", job = "", part = ""]: readonly string[], query: URLSearchParams, secondOrigin: string, request: HttpServerRequest.HttpServerRequest) => {
-    if (kind === "pressed") return Effect.succeed(HttpServerResponse.empty({ status: 204 }));
+  const shownAt = ([kind = "", job = "", part = ""]: readonly string[], { at, url: { searchParams: query } }: Visit, secondOrigin: string) => {
+    if (!isKnown(query) || (at === "origin" && query.get("answers") === "lost")) return notFound;
     if (kind === "tracker") {
-      const { archived, removed } = moved;
       const isArchive = query.get("stage") === "archived";
-      return Effect.succeed(trackerPage(query, Object.keys(entries.jobs).filter((one) => !removed.has(one) && archived.has(one) === isArchive)));
+      return trackerPage(query, Object.keys(entries.jobs).filter((one) => !moved.removed.has(one) && moved.archived.has(one) === isArchive));
     }
-    if (kind !== "jobs" || jobAt(job) === undefined) return Effect.succeed(notFound);
-    if (method === "POST") return change(job, part, query, request);
-    return Effect.succeed(part === "" ? jobPage(job, query, applications.some((one) => one.job === job), secondOrigin) : notFound);
+    return kind === "jobs" && part === "" ? jobPage(job, query, applications.some((one) => one.job === job), secondOrigin) : notFound;
   };
 
   return {
-    route: (secondOrigin: string) => (request: HttpServerRequest.HttpServerRequest) => {
-      const url = new URL(request.url, "http://site.invalid");
-      const path = url.pathname.split("/").slice(2);
-      return Effect.andThen(
-        arrived(state, "origin", request.method, url, request.headers),
-        Effect.suspend(() => answer(request.method, path, url.searchParams, secondOrigin, request)),
-      );
-    },
+    answer: (visit: Visit, secondOrigin: string) =>
+      Effect.suspend(() => {
+        const names = visit.url.pathname.split("/").slice(2);
+        const [kind, job = "", part = ""] = names;
+        if (visit.method === "GET") return Effect.succeed(kept(shownAt(names, visit, secondOrigin)));
+        if (kind === "pressed") return Effect.succeed(kept(HttpServerResponse.empty({ status: 204 })));
+        return kind === "jobs" && jobAt(job) !== undefined ? change(job, part, visit) : Effect.succeed(kept(notFound));
+      }),
     applied: Effect.sync((): Applied => ({ applications: [...applications], ...drafts, archived: [...moved.archived], removed: [...moved.removed] })),
   };
 };
