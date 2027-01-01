@@ -235,6 +235,15 @@ const comparableArrival = (step: Extract<CaseStep, { readonly event: Json } | { 
   return [{ ...step }, "event" in arrived ? { event: comparableEvent(step.event, arrived.event) } : { ...arrived }];
 };
 
+const withNamedOccurrence = (step: CaseStep, arrived: Arrived | undefined, names: Map<Json, Json>): Arrived | undefined => {
+  if (!("change" in step) || !isObject(step.change) || arrived === undefined || !("change" in arrived)) return arrived;
+  const { occurrence: name } = step.change;
+  const { occurrence } = arrived.change;
+  if (name === undefined || occurrence === undefined) return arrived;
+  if (!names.has(occurrence) && ![...names.values()].includes(name)) names.set(occurrence, name);
+  return { ...arrived, change: { ...arrived.change, occurrence: names.get(occurrence) ?? occurrence } };
+};
+
 const comparableRefusal = (expected: CaseStep, { refused, detail }: Extract<Answered, { readonly refused: string }>): Json =>
   "refused" in expected ? { refused: expected.refused === true ? true : refused, ...(expected.detail === undefined || detail === undefined ? {} : { detail }) } : { refused };
 
@@ -506,6 +515,7 @@ const playedCase = ({ stage: staged, without: features }: Candidate, bridge: Bri
     const waiting: Array<Arrived> = [];
     const attachments = new Map<string, Schema.JsonObject>();
     const replaced = new Set<string>();
+    const names = new Map<Json, Json>();
     const posted: Array<Schema.JsonObject> = [];
     const told: Array<Arrived> = [];
     const accepted = new Map<Json | undefined, Schema.JsonObject>();
@@ -753,7 +763,7 @@ const playedCase = ({ stage: staged, without: features }: Candidate, bridge: Bri
         case "People":
           return known(engine.known.people(engine.binding).map((ids) => [...ids]));
         case "Reactions":
-          return known(engine.known.reactions(engine.binding).filter((occurrence) => !replaced.has(occurrence)));
+          return known(engine.known.reactions(engine.binding).filter((occurrence) => !replaced.has(occurrence)).map((occurrence) => names.get(occurrence) ?? occurrence).toSorted());
         case "OwnChat":
           return known([...(engine.known.ownChat(engine.binding, bridgeCase.self) ?? [])]);
         case "Messages":
@@ -794,7 +804,7 @@ const playedCase = ({ stage: staged, without: features }: Candidate, bridge: Bri
         }
         const old = isOneReaction && first !== undefined ? removalOfTheOld(step, first, waiting[0]) : undefined;
         if (typeof old === "string") replaced.add(old);
-        const arrived = old === undefined ? first : waiting.shift();
+        const arrived = withNamedOccurrence(step, old === undefined ? first : waiting.shift(), names);
         if (arrived === undefined) return;
         yield* compare(...comparableArrival(step, withOneId(step, arrived), capabilities), "arrived");
         if (isOfAnOwnWrite(step)) told.push(arrived);

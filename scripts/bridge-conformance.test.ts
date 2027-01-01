@@ -598,6 +598,32 @@ describe.concurrent("the removal of an old reaction", () => {
   });
 });
 
+describe.concurrent("the occurrence of an event", () => {
+  const naming = (occurrenceOf: (event: string, index: number) => string | undefined) => {
+    let count = 0;
+    const named = (change: Change): Change => {
+      const { occurrence: event, ...rest } = change;
+      const occurrence = event === undefined ? undefined : occurrenceOf(event, (count += 1));
+      return { ...rest, ...(occurrence === undefined ? {} : { occurrence: OccurrenceId.make(occurrence) }) } as Change;
+    };
+    return reporting((event) => (event._tag === "Batch" ? { ...event, changes: event.changes.map(named) } : event));
+  };
+
+  const played = async (occurrenceOf: Parameters<typeof naming>[0], id: string) => (await Effect.runPromise(runCase(naming(occurrenceOf), caseOf("WhatsApp", id), "linked", briefly))).problems;
+
+  test("may have any form that holds one event apart from another", async () => {
+    expect(await Promise.all(["reaction-taken-back-and-repeated", "reaction-delivered-twice"].map((id) => played((event) => `in a chat ${event}`, id)))).toEqual([[], []]);
+  });
+
+  test.each([
+    ["one for two events", () => "always the same", "reaction-taken-back-and-repeated"],
+    ["a new one for each arrival", (_: string, index: number) => `arrival ${index}`, "reaction-delivered-twice"],
+    ["none", () => undefined, "reaction-delivered-twice"],
+  ] as const)("fails as %s", async (_, occurrenceOf, id) => {
+    expect((await played(occurrenceOf, id)).join("\n")).toMatch(/^step \d+: arrived\.change\.occurrence: expected/u);
+  });
+});
+
 describe.concurrent("an alias before the first ready", () => {
   const aliasOf = (from: string): BridgeEvent => ({ _tag: "AliasFound", alias: { kind: "person", from: PersonId.make(from), to: PersonId.make("person-1"), evidence: "session" } });
   const starting = (...first: ReadonlyArray<BridgeEvent>) => connectedAs(({ events }) => ({ events: Stream.concat(Stream.fromIterable(first), events) }));
