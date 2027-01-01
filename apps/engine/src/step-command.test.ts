@@ -254,9 +254,8 @@ describe("a follow that names its step", () => {
   test.skipIf(process.platform === "win32")("gives the terminal back before the bridge answers, so Ctrl-C ends the wait", async () => {
     const { env, begins } = await settingOf("steps-release");
     const { attempt, run, step } = await begins(pinStep());
-    const began = performance.now();
     const seen = await inTerminal(command("--form", "follow", "--attempt", attempt, "--step", step), [["PIN:", `${canary}\r`], [() => run.answers.length > 0, "\u0003"]], env);
-    expect({ answered: seen.exitCode === 7, soon: performance.now() - began < 20_000 }).toEqual({ answered: false, soon: true });
+    expect(seen.exitCode).toBe(130);
   }, 60_000);
 
   test("takes no value in its request", async () => {

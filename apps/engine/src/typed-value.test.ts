@@ -38,20 +38,22 @@ describe("a value typed at a terminal", () => {
   });
 
   test.skipIf(process.platform === "win32")("a visible one is drawn as it is corrected", async () => {
-    const { screen } = await typedIn(["now", "Name"], [["Name:", "x"], ["x", "\u0015Ad\u8a9e"], ["\u8a9e", "\u007fa\r"]]);
+    const { screen } = await typedIn(["now", "Name"], [["Name:", "x"], ["x", "\u0015Ad\u8a9e"], ["\u8a9e", "\u007fe\u0301"], ["e\u0301", "\u007f\r"]]);
     const cells: string[] = [];
     let at = 0;
     for (const character of screen.split("\n")[0] ?? "") {
       if (character === "\b") at -= 1;
+      else if (Bun.stringWidth(character) === 0) cells[at - 1] += character;
       else for (const cell of [character, ""].slice(0, Bun.stringWidth(character))) cells[at++] = cell;
     }
-    expect(cells.join("").trim()).toBe("Name: Ada");
+    expect(cells.join("").trim()).toBe("Name: Ade");
   });
 
   test.each([
     ["Escape before it", [["PIN:", "\u001b"], ["", "1234\r"]], "1234"],
     ["Escape after it", [["PIN:", "1234\u001b\r"]], "1234"],
     ["an arrow key", [["PIN:", "12\u001b[D34\u001bOC\r"]], "1234"],
+    ["F1 on the console of Linux", [["PIN:", "12\u001b[[A34\r"]], "1234"],
     ["a letter with Alt", [["PIN:", "12\u001bx34\r"]], "1234"],
     ["Enter inside a sequence", [["PIN:", "1234\u001b[1\r"]], "1234"],
     ["Ctrl-U", [["PIN:", "99\u00151234\r"]], "1234"],
