@@ -30,6 +30,7 @@ mod need;
 mod notice;
 #[cfg(windows)]
 mod pipe;
+mod places;
 #[cfg(feature = "webview-probe")]
 mod probe;
 mod registry;
@@ -756,6 +757,14 @@ async fn claude_open(app: AppHandle) -> bool {
 #[tauri::command]
 async fn claude_show(app: AppHandle) -> bool {
     handed(app, claude::show).await
+}
+
+#[tauri::command]
+async fn place_open(app: AppHandle, place: places::Place) -> bool {
+    let resources = app.path().resource_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || places::open(place, resources.as_deref()))
+        .await
+        .unwrap_or(false)
 }
 
 #[cfg(target_os = "linux")]
