@@ -45,6 +45,15 @@ describe.concurrent("the end of a connection", () => {
     expect(await reportOf(defaultCandidate)).toEqual({ lines: [], failures: 0 });
   });
 
+  test("asks nothing of a service that nobody is connected to", async () => {
+    let isOver = false;
+    const silent: Candidate = {
+      ...ending(() => Effect.sync(() => void (isOver = true))),
+      stage: (given) => Effect.map(defaultCandidate.stage(given), (stage) => ({ ...stage, play: (happening) => (isOver ? Effect.never : stage.play(happening)) })),
+    };
+    expect(await Effect.runPromise(probeReport(silent, "linked", { longest: Duration.seconds(8) }, endProbes.filter(({ name }) => name === later)))).toEqual({ lines: [], failures: 0 });
+  });
+
   test("fails for a bridge that goes on after it", async () => {
     const scopes: Array<Scope.Closeable> = [];
     const outliving = connecting((host, checkpoints) =>

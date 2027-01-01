@@ -475,7 +475,6 @@ const secondCells = (sample: Sample, time: string, candidates: Readonly<Record<s
 export const wrongCells = (sample: Sample): ReadonlyArray<Cell> => [
   ...secondCells(sample, "in place of the right event", {
     "under a foreign message": secondInTurn(sample, underThe("message", sample.one.id)),
-    "under the message of the first": secondInTurn(sample, underThe("message", sample.mine.id)),
     "under a foreign chat": secondInTurn(sample, underThe("thread", sample.other)),
     "under a foreign person": secondInTurn(sample, underThe("person", sample.other)),
   }),
@@ -491,7 +490,7 @@ export const wrongCells = (sample: Sample): ReadonlyArray<Cell> => [
 const open = { allowed: "The contract leaves this to the bridge." };
 
 export const rightCells = (sample: Sample): ReadonlyArray<Cell> => [
-  ...secondCells(sample, "always", { "under an id of its own": secondInTurn(sample, (link) => link) }, open),
+  ...secondCells(sample, "always", { "under an id of its own": secondInTurn(sample, (link) => link), "under the name that the service gives twice": secondInTurn(sample, underThe("message", sample.mine.id)) }, open),
   ...freedomsOf(sample).flatMap(({ name, candidate }) => placesOf(sample).map((place): Cell => ({ place: place.name, time: "always", bridge: name, ...open, problems: Effect.suspend(() => place.play(candidate)) }))),
 ];
 

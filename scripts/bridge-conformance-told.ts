@@ -37,7 +37,7 @@ const isSent = (causes: Causes, message: Message) =>
 const isOfAnUnnamedPost = (causes: Causes, id: string, thread: ThreadAddress, author: string | null | undefined, request?: string) =>
   causes.writes.some((write) => write.operation === "post" && isTaken(write) && write.message === undefined && (request === undefined || write.request === request) && isAt(causes.engine, write.thread, thread)) &&
   isBy(causes, causes.self, author) &&
-  ![...causes.strangers, ...causes.writes.flatMap(({ message }) => message ?? []), ...causes.played.flatMap(messagesOf).map((sent) => sent.id)].some((known) => isSame(causes.engine, "message", known, id));
+  ![...causes.strangers, ...causes.played.flatMap(messagesOf).map((sent) => sent.id)].some((known) => isSame(causes.engine, "message", known, id));
 
 const isReacted = (causes: Causes, { messageId, thread, userId }: Extract<Change, { readonly _tag: "ReactionAdded" | "ReactionRemoved" }>) =>
   playedAs(causes, "Reacted").some(({ id, chat, who }) => isSame(causes.engine, "message", id, messageId) && isAt(causes.engine, chat, thread) && isBy(causes, who, userId));

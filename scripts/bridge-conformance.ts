@@ -941,7 +941,7 @@ const probing = ({ bridge, stage: staged }: Candidate, route: string, { longest 
     const connected = yield* within(engine.connect, () => "connect did not end");
     if (connected !== undefined) return [`connect ended with ${JSON.stringify(connected)}`];
     yield* Effect.option(within(firstOf(engine), () => "no event arrived after connect"));
-    const watched = watchedWrites(engine, stage, sample.self, ownChangeProblems(bridge.capabilities), [sample.one, sample.two, sample.three, sample.mine].map(({ id }) => id));
+    const watched = watchedWrites(engine, stage, sample.self, ownChangeProblems(bridge.capabilities), [sample.one, sample.two, sample.three].map(({ id }) => id));
     const problems = yield* trial(watched.engine, watched.stage, within);
     const own = yield* watched.problems(resendWatch);
     yield* within(engine.stop, theEnd);

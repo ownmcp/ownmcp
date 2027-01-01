@@ -1,7 +1,7 @@
 import { Duration, Effect, Fiber, Option, Queue } from "effect";
 import type { Observed } from "../apps/engine/test/bridge/harness.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
-import { type Call, calls, hasAnswered, stopped, withPatience } from "./bridge-conformance-calls.ts";
+import { type Call, hasAnswered, namedCalls, stopped, withPatience } from "./bridge-conformance-calls.ts";
 import { apart, type Asked, isObject, isSoon, judged, type Judged, lateAfter, type NamedProbe } from "./bridge-conformance-files.ts";
 import { turnsOf, withinTurns } from "../fixtures/chat/time.ts";
 
@@ -74,7 +74,7 @@ const wrongRenewals = ({ stage }: Asked, when: string) => (stage.count("renewals
 
 const duringARenewal = (probe: (asked: Asked, call: Call) => Effect.Effect<Judged>) => (asked: Asked) =>
   Effect.gen(function* () {
-    const call = calls.find(asked.offers);
+    const call = namedCalls.find(asked.offers);
     if (call === undefined) return judged([], ["capabilities.json names no call of a chat"]);
     const { prepare = () => Effect.void } = call;
     yield* prepare(asked);
@@ -121,5 +121,5 @@ export const sessionProbes: ReadonlyArray<NamedProbe> = [
   { name: "end-during-a-renewal", probe: savesAtItsEnd },
   { name: "two-calls-during-a-renewal", probe: duringARenewal(answersBoth) },
   { name: "interrupted-call-during-a-renewal", probe: duringARenewal(goesOnWithoutItsCall) },
-  ...calls.map((call) => ({ name: `refused-session-and-${call.name}`, needs: call.needs, ...(call.files === undefined ? {} : { files: call.files }), probe: seesTheRefusal(call) })),
+  ...namedCalls.map((call) => ({ name: `refused-session-and-${call.name}`, needs: call.needs, ...(call.files === undefined ? {} : { files: call.files }), probe: seesTheRefusal(call) })),
 ];

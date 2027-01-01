@@ -37,11 +37,13 @@ export const calls: ReadonlyArray<Call> = [
   { name: "thread", needs: "getThread", prepare: played(({ sample }) => ({ _tag: "ChatSeen", chat: sample.chat, kind: "direct" })), ask: ({ engine, sample }) => engine.getThread(sample.chat) },
   { name: "download", needs: "download", prepare: (asked) => Effect.andThen(held(asked, known), shared(asked)), ask: (asked) => fetched(asked) },
   { name: "lookup", needs: "findPost", ask: ({ engine }, id) => engine.findPost(WriteRequestId.make(id)) },
-  { name: "post", needs: "post", ask: (asked, id) => Effect.andThen(named(asked, id), asked.engine.post({ ...written(asked, id), content: { text } })) },
-  { name: "upload", needs: "post", files: 1, ask: (asked, id) => Effect.andThen(named(asked, id), asked.engine.post({ ...written(asked, id), content: { text: besideAFile(asked, text), files: [outgoing()] } })) },
+  { name: "post", needs: "post", ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text } }) },
+  { name: "upload", needs: "post", files: 1, ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text: besideAFile(asked, text), files: [outgoing()] } }) },
   { name: "edit", needs: "edit", ask: (asked, id) => asked.engine.edit({ ...written(asked, id), messageId: MessageId.make(asked.sample.mine.id), content: { text } }) },
   { name: "deletion", needs: "delete", ask: (asked, id) => asked.engine.delete({ ...written(asked, id), messageId: MessageId.make(asked.sample.mine.id), authorId: PersonId.make(asked.sample.self), isSelf: true, scope: "everyone" }) },
 ];
+
+export const namedCalls: ReadonlyArray<Call> = calls.map((call) => (call.needs === "post" ? { ...call, ask: (asked, id) => Effect.andThen(named(asked, id), call.ask(asked, id)) } : call));
 
 export const hasAnswered = (answer: Answered | Downloaded) => {
   if ("arrival" in answer) return answer.arrival.stopped === undefined;

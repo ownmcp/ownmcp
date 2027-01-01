@@ -37,7 +37,7 @@ describe.concurrent("the check", () => {
     ["probe upload-in-three-chunks", "tells a reaction for the message of the write, by the own person, in its chat"],
     ["case message-linked-by-its-id", "tells that the write alone is accepted, in its chat"],
     ["probe post-refused", "tells that the write alone is refused, in its chat"],
-    ...["a foreign message", "the message of the first", "a foreign chat", "a foreign person"].map((name) => ["probe upload-during-another-one", `sends one post after another, and tells the second under ${name}`] as const),
+    ...["a foreign message", "a foreign chat", "a foreign person"].map((name) => ["probe upload-during-another-one", `sends one post after another, and tells the second under ${name}`] as const),
     ["probe edit-accepted", "tells an edit for the message of the write, by the own person, in its chat"],
     ["probe edit-refused", "tells an edit for the message of the write, by the own person, in its chat"],
   ])("judges rightly in the %s a bridge that %s", async (place, bridge) => {
