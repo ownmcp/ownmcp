@@ -1,5 +1,7 @@
 import { Deferred, Effect, Option } from "effect";
 
+export const sessionCookie = "sid";
+
 export const accounts = { a: "Ada", b: "Ben", c: "Cy" } as const;
 
 export type AccountId = keyof typeof accounts;
@@ -32,7 +34,7 @@ export type Side = "before" | "after";
 
 export type OriginName = "origin" | "transport";
 
-export type ArrivedAt = "origin" | "second";
+export type ArrivedAt = OriginName | "second";
 
 export interface Arrival {
   readonly at: ArrivedAt;
