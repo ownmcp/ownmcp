@@ -1,8 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { Effect, Fiber, Scope } from "effect";
+import { Effect, Exit, Logger, Scope } from "effect";
 import { scratch } from "../../test/harness.ts";
 import { bridge } from "../../test/bridge/library.ts";
 import { appOf, engineWith, isAlive, linesOf, opened, outcomeOf, placeOf, settled, workerProgram } from "../../test/bridge/worker.ts";
@@ -68,15 +68,15 @@ export default ({ directory }) => new Promise((_, reject) => {
     expect({ outcomes, wasFree: existsSync(free) }).toEqual({ outcomes: ["library", "library", "library"], wasFree: false });
   }, 60_000);
 
-  test("comes with the interruption of a start, before the scope around it ends", async () => {
+  test("comes with the end of its owner while the library starts", async () => {
     const starts = path.join(scratch("marks"), "starts");
-    const { worker } = await placeOf([appOf("export default () => new Promise(() => {});")], { program: { ...workerProgram, args: [...workerProgram.args, starts] } });
+    const { worker } = await placeOf([appOf("export default () => new Promise(() => {});")], { program: { ...workerProgram, args: [...workerProgram.args, JSON.stringify({ starts })] } });
     const scope = Scope.makeUnsafe();
-    const starting = Effect.runFork(Scope.provide(startWorker(worker), scope));
+    await Effect.runPromise(Scope.provide(startWorker(worker), scope));
     await settled(() => linesOf(starts).length === 1);
     const pid = Number(linesOf(starts)[0]);
     const during = isAlive(pid);
-    await Effect.runPromise(Fiber.interrupt(starting));
+    await Effect.runPromise(Scope.close(scope, Exit.void));
     expect({ during, after: isAlive(pid) }).toEqual({ during: true, after: false });
   }, 60_000);
 
@@ -136,6 +136,51 @@ ${busy("after its start").replace("folder = directory;", 'folder = directory; wr
       await stop();
       for (const each of [pid, helper]) if (isAlive(each)) process.kill(each, "SIGKILL");
     }
+  }, 60_000);
+});
+
+describe("the working folder of a worker", () => {
+  const foldersOf = ({ workingFolders }: { readonly workingFolders: string }) => readdirSync(workingFolders);
+
+  const holding = async (folder: string) => {
+    const child = Bun.spawn([process.execPath, "-e", "console.log('here'); setInterval(() => {}, 1000)"], { cwd: folder, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    await child.stdout.getReader().read();
+    return async () => {
+      child.kill("SIGKILL");
+      await child.exited;
+    };
+  };
+
+  test("is removed by the next start when it was left behind under the process id of this engine, and the one of a living worker stays", async () => {
+    const { worker } = await placeOf([appOf("export default () => null;")]);
+    const { close } = await opened(worker);
+    const living = foldersOf(worker);
+    mkdirSync(path.join(worker.workingFolders, `${process.pid}-left`));
+    const second = await outcomeOf({ ...worker, limits: { lockMillis: 200 } });
+    const during = foldersOf(worker);
+    await close();
+    expect({ count: living.length, second, during, after: foldersOf(worker) }).toEqual({ count: 1, second: "lock held", during: living, after: [] });
+  }, 60_000);
+
+  test.skipIf(process.platform !== "win32")("goes once a process that holds it ends, and a longer hold leaves it to the next start", async () => {
+    const { worker } = await placeOf([appOf("export default () => null;")]);
+    const logs: string[] = [];
+    const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
+    const endedWhile = async (holdMillis: number) => {
+      const scope = Scope.makeUnsafe();
+      const { pid } = await Effect.runPromise(Effect.provide(Scope.provide(startWorker(worker), scope), logger));
+      const [name = ""] = foldersOf(worker);
+      const release = await holding(path.join(worker.workingFolders, name));
+      const released = settled(() => !isAlive(pid)).then(() => Bun.sleep(holdMillis)).then(release);
+      await Effect.runPromise(Effect.provide(Scope.close(scope, Exit.void), logger));
+      const left = foldersOf(worker).length;
+      await released;
+      return left;
+    };
+    const short = await endedWhile(300);
+    const long = await endedWhile(3_000);
+    const next = await outcomeOf(worker);
+    expect({ short, long, next, after: foldersOf(worker), told: logs.filter((line) => line.includes("folder")) }).toEqual({ short: 0, long: 1, next: "ready", after: [], told: ["the working folder of an ended bridge worker stays: EBUSY"] });
   }, 60_000);
 });
 
