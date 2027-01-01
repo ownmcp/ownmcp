@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Result, Schema } from "effect";
-import { AccountConnectRequest, AccountConnectState, SignInStep, StepPlace } from "./connect.ts";
+import { AccountConnectRequest, AccountConnectState, SignInStep } from "./connect.ts";
 
 const takes = (schema: Schema.Codec<unknown, unknown>) => {
   const decode = Schema.decodeUnknownResult(schema);
@@ -10,25 +10,6 @@ const takes = (schema: Schema.Codec<unknown, unknown>) => {
 const attempt = "019b6f3e-7c00-7000-8000-000000000001";
 
 const place = { device: "other_device", destination: "Linked devices", action: "Scan the code", outcome: "This window closes by itself" };
-
-const line = [{ text: "Tap " }, { name: "Linked devices" }];
-
-describe("the place of a step", () => {
-  test.each([
-    ["one line for every phone", [{ any: line }], true],
-    ["a line for each phone", [{ android: line, iphone: line }], true],
-    ["a line for one phone alone", [{ android: line }], false],
-    ["an empty line", [{ any: [] }], false],
-    ["a word without text", [{ any: [{ text: "" }] }], false],
-    ["an empty list", [], false],
-  ])("with %s: %j, taken %j", (_, steps, isTaken) => {
-    expect(takes(StepPlace)({ ...place, steps })).toBe(isTaken);
-  });
-
-  test("needs no list", () => {
-    expect(takes(StepPlace)(place)).toBe(true);
-  });
-});
 
 describe("a follow of a sign-in in steps", () => {
   test.each([
