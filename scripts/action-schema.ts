@@ -1,3 +1,5 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { $ } from "bun";
 import { type JsonSchema, JsonPointer, Schema, SchemaAST } from "effect";
 import type { Rpc } from "effect/rpc";
@@ -321,7 +323,38 @@ export const verdict = (base: Actions, candidate: Actions): ReadonlyArray<string
     return (after === undefined ? ["the action is gone"] : changesOf(before, after)).map((reason) => `"${action}" breaks: ${reason}.`);
   });
 
-const newestRelease = async () => /\trefs\/tags\/(v\S+)/u.exec(await $`git -c versionsort.suffix=- ls-remote --tags --refs --sort=-version:refname origin ${"refs/tags/v*"}`.text())?.[1];
+export const breaksRoot = "api/breaks";
+
+const acceptancePath = new RegExp(`^${breaksRoot}/(v[^/]+)/[1-9][0-9]*\\.txt$`, "u");
+
+const linesOf = (text: string) => text.split(/\r?\n/u).filter((line) => line !== "");
+
+type Wrong = { readonly file: string; readonly reason: string };
+
+export const review = (breaks: ReadonlyArray<string>, files: ReadonlyMap<string, string>, releases: ReadonlyArray<string>) => {
+  const [newest] = releases;
+  const accepted = new Set<string>();
+  const wrong = [...files].flatMap(([file, text]): ReadonlyArray<Wrong> => {
+    const release = acceptancePath.exec(file)?.[1];
+    if (release === undefined) return [{ file, reason: `The name has another form than ${breaksRoot}/${newest}/<number of the pull request>.txt.` }];
+    if (!releases.includes(release)) return [{ file, reason: `${release} is no release. The newest one is ${newest}.` }];
+    if (release !== newest) return [];
+    const lines = linesOf(text);
+    for (const line of lines) accepted.add(line);
+    const unused = lines.filter((line) => !breaks.includes(line)).map((line) => ({ file, reason: `No action has this break since ${release}: ${line}` }));
+    return lines.length === 0 ? [{ file, reason: "The file accepts no break. Delete it." }] : unused;
+  });
+  return { missing: breaks.filter((line) => !accepted.has(line)), wrong };
+};
+
+const releaseTags = async () => [...(await $`git -c versionsort.suffix=- ls-remote --tags --refs --sort=-version:refname origin ${"refs/tags/v*"}`.text()).matchAll(/\trefs\/tags\/(v\S+)/gu)].flatMap(([, tag]) => tag ?? []);
+
+const repositoryRoot = async () => (await $`git rev-parse --show-toplevel`.text()).trim();
+
+const acceptances = async (root: string) => {
+  const files = (await Array.fromAsync(new Bun.Glob(`${breaksRoot}/**/*`).scan({ cwd: root, dot: true }))).map((file) => file.replaceAll("\\", "/")).sort();
+  return new Map(await Promise.all(files.map(async (file) => [file, await Bun.file(join(root, file)).text()] as const)));
+};
 
 const firstParent = async () => {
   const parent = /^parent ([0-9a-f]{40})$/mu.exec(await $`git cat-file -p HEAD`.text())?.[1];
@@ -336,18 +369,54 @@ const snapshotAt = async (ref: string) => {
   return listed.trim() === "" ? undefined : decodeSnapshot(await $`git show ${`FETCH_HEAD:${snapshotPath}`}`.text());
 };
 
-const compare = async () => {
-  const release = await newestRelease();
-  const ref = release === undefined ? await firstParent() : `refs/tags/${release}`;
+const breaksSince = async (ref: string) => {
   const base = await snapshotAt(ref);
-  if (base === undefined) {
+  return base === undefined ? undefined : verdict(base.actions, decodeSnapshot(await Bun.file(snapshotFile).text()).actions);
+};
+
+const compare = async () => {
+  const releases = await releaseTags();
+  const [release] = releases;
+  const ref = release === undefined ? await firstParent() : `refs/tags/${release}`;
+  const breaks = await breaksSince(ref);
+  if (breaks === undefined) {
     console.log(`${ref} holds no ${snapshotPath}, so no base to compare with.`);
     return 0;
   }
-  const breaks = verdict(base.actions, decodeSnapshot(await Bun.file(snapshotFile).text()).actions);
-  for (const line of breaks) console.log(`::${release === undefined ? "notice" : "error"} file=${snapshotPath}::${line}`);
-  console.log(release === undefined ? `No release holds these actions yet, so a breaking change against ${ref} passes.` : `Compared with the release ${release}.`);
-  return release !== undefined && breaks.length > 0 ? 1 : 0;
+  if (release === undefined) {
+    for (const line of breaks) console.log(`::notice file=${snapshotPath}::${line}`);
+    console.log(`No release holds these actions yet, so a breaking change against ${ref} passes.`);
+    return 0;
+  }
+  const { missing, wrong } = review(breaks, await acceptances(await repositoryRoot()), releases);
+  for (const line of missing) console.log(`::error file=${snapshotPath}::${line} No file accepts this break. ${breaksRoot}/${release}/<number of the pull request>.txt is missing, and bun scripts/action-schema.ts --accept <number> writes it.`);
+  for (const { file, reason } of wrong) console.log(`::error file=${file}::${reason}`);
+  console.log(`Compared with the release ${release}: ${breaks.length - missing.length} of ${breaks.length} breaks accepted.`);
+  return missing.length + wrong.length > 0 ? 1 : 0;
+};
+
+const keep = (file: string, lines: ReadonlyArray<string>) => (lines.length > 0 ? Bun.write(file, `${lines.join("\n")}\n`) : rm(file, { force: true }));
+
+const accept = async (number: string | undefined) => {
+  if (number === undefined || !/^[1-9][0-9]*$/u.test(number)) throw new Error("usage: bun scripts/action-schema.ts --accept <number of the pull request>");
+  const releases = await releaseTags();
+  const [release] = releases;
+  const breaks = release === undefined ? undefined : await breaksSince(`refs/tags/${release}`);
+  if (breaks === undefined) throw new Error("No release holds these actions yet, so a break needs no file.");
+  const root = await repositoryRoot();
+  const folder = `${breaksRoot}/${release}/`;
+  const own = `${folder}${number}.txt`;
+  const others = [...(await acceptances(root))].filter(([file]) => file.startsWith(folder) && file !== own);
+  const { missing } = review(breaks, new Map(others), releases);
+  for (const [file, text] of others) {
+    const stale = linesOf(text).filter((line) => !breaks.includes(line));
+    if (stale.length === 0) continue;
+    await keep(join(root, file), linesOf(text).filter((line) => breaks.includes(line)));
+    console.log(`Removed from ${file}, because no action has these breaks now:\n${stale.join("\n")}`);
+  }
+  await keep(join(root, own), missing);
+  console.log(missing.length > 0 ? `${own} accepts:\n${missing.join("\n")}` : `No break is left to accept, so ${own} is not needed.`);
+  return 0;
 };
 
 const write = async () => {
@@ -355,4 +424,7 @@ const write = async () => {
   return 0;
 };
 
-if (import.meta.main) process.exitCode = process.argv.includes("--compare") ? await compare() : await write();
+if (import.meta.main) {
+  const [command, number] = process.argv.slice(2);
+  process.exitCode = command === "--compare" ? await compare() : command === "--accept" ? await accept(number) : await write();
+}

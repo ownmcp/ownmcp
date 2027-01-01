@@ -10,6 +10,16 @@ Run the unit tests with `bun run test` from the repository root. The command run
 
 GitHub may skip `pull_request_target` for a branch whose name looks like a commit SHA, so `attribution` and `changelog` never appear and the pull request cannot merge. Push the branch under another name and open a new pull request from it.
 
+## Breaks of an action
+
+`api/actions.json` holds the input and the output of each action. CI is red when an action breaks against the newest release, such as an output field that is gone or a new value in an answer. Scripts and assistants of a user can depend on both.
+
+The author of a pull request with such a break runs `bun scripts/action-schema.ts --accept <PR number>` and commits `api/breaks/<newest release>/<PR number>.txt`. The file has one line for each break, with the name of the action. It accepts these lines only, so a later break of the same action needs its own file. A line without a break is red too. A later pull request can shift the numbers in the lines of another file. The same command then removes the stale lines from the other files of this release, deletes a file that is empty after that, and prints both. Commit these changes with your own file.
+
+After a release the comparison starts from the new tag. Files of older releases accept nothing from then on, and anyone may delete them. A pull request that is still open then needs a file for the new release.
+
+Use a breaking title (`type!:`) and its changelog fragment only when a user can notice the break.
+
 ## Changelog fragments
 
 The author of a pull request with a `feat` or `fix` title, or a breaking one (`type!:`), adds one fragment for each published package that the pull request changes. A pull request with the scope `deps` needs none.

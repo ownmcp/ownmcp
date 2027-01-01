@@ -1,4 +1,5 @@
 api/actions.json text eol=lf
+api/breaks/** text eol=lf
 changelog.d/** text eol=lf
 **/CHANGELOG.md text eol=lf
 apps/desktop/src-tauri/tests/update/** binary
