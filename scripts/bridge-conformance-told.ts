@@ -1,4 +1,4 @@
-import { Redacted } from "effect";
+import { Option, Redacted, Schema } from "effect";
 import type { Engine } from "../apps/engine/test/bridge/harness.ts";
 import { isAt, isOneEvent, isSame, partsOf, type Told, toldIn } from "../apps/engine/test/bridge/own-writes.ts";
 import { messagesOf } from "../fixtures/chat/case.ts";
@@ -101,11 +101,36 @@ const filesOf = (change: Change): ReadonlyArray<BridgeAttachment> => {
   return change._tag === "RowObserved" ? (change.attachments ?? []) : [];
 };
 
+const shortestKey = 4;
+
+const shortestPart = 16;
+
+const KeyedText = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
+
+const ofAKey = /key|secret|token|signature|^sig$|password|credential|authori[sz]ation/iu;
+
+interface Hidden {
+  readonly value: string;
+  readonly isKey: boolean;
+}
+
+const hiddenIn = (text: string, isKey = false): ReadonlyArray<Hidden> => {
+  const held = Option.getOrUndefined(Schema.decodeUnknownOption(KeyedText)(text));
+  if (held !== undefined) return Object.entries(held).flatMap(([name, value]) => (value === null || typeof value === "number" || typeof value === "boolean" ? [] : hiddenIn(typeof value === "string" ? value : JSON.stringify(value), ofAKey.test(name))));
+  const [, query] = text.split("?", 2);
+  const named = [...new URLSearchParams(query ?? "")].map(([name, value]) => ({ value, isKey: ofAKey.test(name) }));
+  return [{ value: text, isKey }, ...named];
+};
+
+const isShownIn = (shown: string, known: ReadonlyArray<string>) => ({ value, isKey }: Hidden) => shown.includes(value) && (isKey ? value.length >= shortestKey : value.length >= shortestPart && !known.some((id) => id.includes(value)));
+
 export const shownLocators = (engine: Engine): ReadonlyArray<string> =>
   toldIn(engine).flatMap(({ change }) =>
     (change === undefined ? [] : filesOf(change)).flatMap(({ id, name, locator }) => {
       const hidden = locator === undefined ? undefined : Redacted.value(locator);
-      const shown = Object.entries({ occurrence: change?.occurrence, id, name }).filter(([, value]) => hidden !== undefined && value?.includes(hidden) === true);
-      return shown.map(([field]) => `the bridge told the locator of a file in its ${field}, and only ${field === "occurrence" ? "the id of the event" : `the ${field} of the file`} is right`);
+      const ids = change === undefined ? [] : partsOf(change).flatMap(([, value]) => (value == null ? [] : [value]));
+      const isShown = (value: string) => value === hidden || hiddenIn(value).some(({ isKey }) => isKey) || (hidden !== undefined && (value.includes(hidden) || hiddenIn(hidden).some(isShownIn(value, [...ids, value]))));
+      const shown = Object.entries({ occurrence: change?.occurrence, id, name }).filter(([, value]) => value !== undefined && isShown(value));
+      return shown.map(([field]) => `the bridge told a key or the locator of a file in its ${field}, and only ${field === "occurrence" ? "the id of the event" : `the ${field} of the file`} is right`);
     }),
   );

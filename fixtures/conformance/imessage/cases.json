@@ -7,7 +7,7 @@
     "self": "mailto:ada@example.com",
     "person": "mailto:bo@example.com",
     "other": "mailto:cy@example.com",
-    "chat": "iMessage;-;bo@example.com",
+    "chat": "iMessage;-;bo@example.com", "secondChat": "iMessage;-;cy@example.com",
     "one": { "id": "00000000-0000-4000-8000-000000000101", "at": "2026-12-01T10:00:00.000Z" },
     "two": { "id": "00000000-0000-4000-8000-000000000106", "at": "2026-12-01T10:05:00.000Z" },
     "three": { "id": "00000000-0000-4000-8000-000000000111", "at": "2026-12-01T10:10:00.000Z" },

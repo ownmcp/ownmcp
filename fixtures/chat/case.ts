@@ -74,7 +74,7 @@ export type ExistingCase = typeof ExistingCase.Type;
 
 const Named = Schema.Struct({ id: Id, at: Id });
 
-export const Sample = Schema.Struct({ self: Id, person: Id, other: Id, chat: Id, one: Named, two: Named, three: Named, mine: Named, later: Named, isGroup: Schema.optionalKey(Schema.Literal(true)) }).annotate({ identifier: "Sample" });
+export const Sample = Schema.Struct({ self: Id, person: Id, other: Id, chat: Id, secondChat: Schema.optionalKey(Id), one: Named, two: Named, three: Named, mine: Named, later: Named, isGroup: Schema.optionalKey(Schema.Literal(true)) }).annotate({ identifier: "Sample" });
 
 export type Sample = typeof Sample.Type;
 

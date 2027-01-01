@@ -31,6 +31,7 @@ describe.concurrent("the check", () => {
     ["probe upload-with-the-status-502", "tells that the write alone is accepted, in its chat"],
     ["probe delete-accepted", "tells a deletion for the message of the write, by the own person, under another account"],
     ["probe refused-session-and-post", "tells a link of this write for a foreign message, by the own person, in its chat"],
+    ["probe refused-session-and-post", "gives PostLinked.posted.id the wrong value 2"],
     ["probe edit-accepted", "joins the chats of two people"],
     ["case own-edit", "joins the group of the write with the chat of a person and tells the write there"],
     ["probe lookup-after-a-lost-answer", "tells a link of this write for a foreign message, by the own person, in its chat"],

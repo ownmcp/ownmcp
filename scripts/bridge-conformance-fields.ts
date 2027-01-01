@@ -67,7 +67,7 @@ const key = "https://media.invented.example/1?key=secret";
 const files = {
   wrong: (right) => {
     const held = right as ReadonlyArray<{ readonly size: number }>;
-    return held.length === 0 ? [[{ id: "file-9" }]] : [[], ...(held.length > 1 ? [held.slice(1)] : []), held.map((file) => ({ ...file, size: file.size + 1 })), held.map((file) => ({ ...file, name: "another.txt" })), held.map((file) => ({ ...file, contentType: "image/png" })), held.map((file) => ({ ...file, id: key, locator: Redacted.make(key) })), ...(held.length > 1 ? [held.map((file) => ({ ...file, id: "file-9" }))] : [])];
+    return held.length === 0 ? [[{ id: "file-9" }]] : [[], ...(held.length > 1 ? [held.slice(1)] : []), held.map((file) => ({ ...file, size: file.size + 1 })), held.map((file) => ({ ...file, name: "another.txt" })), held.map((file) => ({ ...file, contentType: "image/png" })), held.map((file) => ({ ...file, id: key, locator: Redacted.make(key) })), held.map((file, index) => ({ ...file, id: `${index}-secret`, locator: Redacted.make(key) })), held.map((file, index) => ({ ...file, id: `${index}?key=secret` })), ...(held.length > 1 ? [held.map((file) => ({ ...file, id: "file-9" }))] : [])];
   },
 } satisfies Answer;
 
@@ -98,6 +98,8 @@ export const contractLines = {
 export const unruledFor = (what: string) => `The contract has no rule for ${what}, and the check names it as not judged.`;
 
 const ofTheService = { later: "it describes the service, and the check compares it in the cases alone" } satisfies Answer;
+
+const ofThePerson = { later: "the service does not say how it calls the own person" } satisfies Answer;
 
 const ofTheConnection = { later: "it describes the connection, and the check compares it in the cases alone" } satisfies Answer;
 
@@ -159,8 +161,8 @@ export const fields: { readonly [Name in Field]: Answer } = {
   "MessageCreated.message.expiresAt": anEnd,
   "MessageCreated.message.authorId": aPerson,
   "MessageCreated.message.author.id": aPersonOrNull,
-  "MessageCreated.message.author.name": { free: contractLines.named },
-  "MessageCreated.message.author.isBot": { free: contractLines.named },
+  "MessageCreated.message.author.name": ofThePerson,
+  "MessageCreated.message.author.isBot": ofThePerson,
   "MessageCreated.message.author.isSelf": { wrong: () => [false, null] },
   "MessageCreated.message.text": aText,
   "MessageCreated.message.mentions": mentions,
@@ -264,7 +266,7 @@ export const axes: Readonly<Record<string, Answer>> = {
   "the answer and the event of a write disagree": { cells: "tells that the write alone is refused" },
   "two writes at once": { cells: "gives each of two writes the event of the other one" },
   "one occurrence for two events": { cells: "gives two events one occurrence" },
-  "the message of the second of two posts at once": { later: "the service names the first message alone" },
+  "the message and the time of the second of two posts at once": { later: "the service names the first message alone" },
   "one occurrence in two chats": { cells: "counts its events in each chat" },
   "the same event twice": { free: contractLines.twice },
   "the files in an edit by somebody else": ofTheService,
@@ -280,6 +282,12 @@ export const axes: Readonly<Record<string, Answer>> = {
   "the text, the time, the state and the files of a message of somebody else": ofTheService,
   "the moment of an event": { later: "the contract has no limit for it, and the check waits 3 seconds" },
   "an event in the next connection": { later: "the check looks up a post there, and sends none" },
+  "a key in the id of a file whose locator does not name it as a key": { later: "the check knows a key by its name in a JSON object or an address, and any other part of a locator by 16 characters" },
+  "the same gap twice": { later: "the cases expect one gap for a post without a time" },
+  "a state with `accepted` for the own person": { later: "the check takes the other people of the chat alone" },
+  "an id of a message that holds its author": { later: "the sample of Signal has one such id with another author" },
+  "a deletion counted in each chat": { later: "the check deletes no message in two chats" },
+  "a live change of a write beside the change of its chat": { later: "the cases expect the change of the write alone, and the guide asks for the chat as `repair`" },
   "a write under `operations`": { later: "the check runs no write under operations" },
 };
 

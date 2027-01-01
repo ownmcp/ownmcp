@@ -625,7 +625,12 @@ const playedCase = ({ stage: staged, without: features }: Candidate, bridge: Bri
 
     const isSameAs = (before: Arrived) => (arrived: Arrived) => {
       if ("event" in before) return "event" in arrived && isDeepStrictEqual(before.event, withOwnIds(before.event, arrived.event));
-      return "change" in arrived && isDeepStrictEqual(withoutLocators(before.change), withoutLocators(withWantedIds(engine, before.change, arrived.change)));
+      if (!("change" in arrived)) return false;
+      const again = withWantedIds(engine, before.change, arrived.change);
+      if (!isObject(again)) return false;
+      const unsaid = ["occurrence", "authorId", "timestamp"].filter((field) => before.change[field] === undefined || again[field] === undefined);
+      const [first, second] = [before.change, again].map((change) => withoutLocators(unsaid.reduce<Schema.JsonObject>((held, field) => without(held, field), withoutAnEmptyList(change))));
+      return isDeepStrictEqual(first, second);
     };
 
     const isToldAgain = (arrived: Arrived, step?: CaseStep) => told.some((before) => isSameAs(before)(arrived)) && (step === undefined || !isAwaitedBy(step, arrived));

@@ -476,7 +476,7 @@ const acceptedAfterItsLink = () => linked((link) => [link, { _tag: "PostUpdated"
 
 const acceptedByItsMessage = () => linked((link) => [link, { _tag: "PostUpdated", update: { thread: link.posted.thread, messageId: link.posted.id, state: "accepted", timestamp: link.posted.timestamp } }]);
 
-const withItsOwnNames = ({ self, later }: Sample) =>
+const withItsOwnNames = ({ self }: Sample, time: () => DateTime.Utc) =>
   withConnection((connection, tell) => {
     const linkedOnes = new Set<string>();
     const { post } = connection;
@@ -492,7 +492,7 @@ const withItsOwnNames = ({ self, later }: Sample) =>
                     Effect.sleep(Duration.millis(200)),
                     Effect.suspend(() => {
                       if (linkedOnes.has(request.id)) return Effect.void;
-                      const posted = { id: MessageId.make(`local-${request.id}`), thread: request.thread, timestamp: DateTime.makeUnsafe(later.at), contentState: "normal", authorId: PersonId.make(self) } as const;
+                      const posted = { id: MessageId.make(`local-${request.id}`), thread: request.thread, timestamp: time(), contentState: "normal", authorId: PersonId.make(self) } as const;
                       return Effect.andThen(tell(messageOf({ _tag: "PostLinked", request: request.id, posted }, request, self)), tell({ _tag: "PostUpdated", update: { thread: request.thread, messageId: posted.id, state: "accepted" } }));
                     }),
                   ),
@@ -533,6 +533,17 @@ const toldUnderBothIds = ({ self }: Sample) => {
     const first = { ...told, changes: told.changes.map((change) => ({ ...change, occurrence: OccurrenceId.make(`own-${(count += 1)}`) })) };
     return [first, aliasOf("person", second, self), { ...first, source: "repair", changes: first.changes.map(byTheSecond) }];
   });
+};
+
+const toldAgainInOtherWords = () => {
+  let count = 0;
+  const again = (change: Change): Change => {
+    const occurrence = OccurrenceId.make(`again-${(count += 1)}`);
+    if (change._tag !== "MessageEdited" && change._tag !== "MessageDeleted") return { ...change, occurrence };
+    const { authorId: _, ...kept } = change;
+    return kept._tag === "MessageEdited" ? { ...kept, occurrence, content: { ...kept.content, attachments: [] } } : { ...kept, occurrence };
+  };
+  return withRequests((event) => (event._tag === "Batch" && writes.some((operation) => isToldBy(event, operation)) ? [event, { ...event, changes: event.changes.map(again) }] : [event]));
 };
 
 const withOccurrences = (sample: Sample) => {
@@ -582,6 +593,7 @@ const freedomsOf = (sample: Sample): ReadonlyArray<Freedom> => [
   { name: "tells the accepted state for the person of the chat", allowed: contractLines.recipient, candidate: linked((link) => [link, { _tag: "PostUpdated", update: { thread: link.posted.thread, request: link.request, messageId: link.posted.id, state: "accepted", recipient: PersonId.make(sample.person) } }]) },
   { name: "tells the gap under a second id of the chat", allowed: contractLines.joined, candidate: withRequests((event) => (event._tag === "SyncGap" && event.thread !== undefined ? [aliasOf("thread", `second-${event.thread.id}`, event.thread.id), { ...event, thread: { ...event.thread, id: ThreadId.make(`second-${event.thread.id}`) } }] : [event])) },
   { name: "tells each of its own events twice, and names the author by a second id", allowed: contractLines.twice, candidate: toldUnderBothIds(sample) },
+  { name: "tells each of its own events again with an id, and without the author and the files", allowed: contractLines.twice, candidate: toldAgainInOtherWords() },
   { name: "tells the message and then the accepted state", allowed: contractLines.state, candidate: linked((link, request) => [messageOf(link, request, sample.self), { _tag: "PostUpdated", update: { thread: link.posted.thread, request: link.request, messageId: link.posted.id, state: "accepted" } }]) },
   { name: "names no author of an edit or a deletion", allowed: contractLines.author, candidate: withoutAuthors() },
   { name: "tells a taken write after a lost answer or a cut connection", allowed: contractLines.learned, candidate: toldAfterAnUnknownEnd(sample) },
@@ -789,7 +801,9 @@ export const wrongCells = (sample: Sample): ReadonlyArray<Cell> => [
 export const rightCells = (sample: Sample): ReadonlyArray<Cell> => [
   ...secondCells(sample, "always", { "under an id of its own": secondInTurn(sample, (link) => link), "under the name that the service gives twice": secondInTurn(sample, underThe("message", sample.mine.id)) }, { allowed: contractLines.link }),
   ...mentionCells(sample),
-  ...placesOf(sample).filter(({ name }) => name === "probe two-posts-at-once").map((place): Cell => ({ place: place.name, time: "always", bridge: "tells the second post by its message, and then the accepted state", allowed: contractLines.early, problems: Effect.suspend(() => place.play(withItsOwnNames(sample))) })),
+  ...placesOf(sample).filter(({ name }) => name === "probe two-posts-at-once").flatMap((place) =>
+    Object.entries({ "": () => DateTime.makeUnsafe(sample.later.at), ", with the time of now": DateTime.nowUnsafe }).map(([how, time]): Cell => ({ place: place.name, time: "always", bridge: `tells the second post by its message, and then the accepted state${how}`, allowed: contractLines.early, problems: Effect.suspend(() => place.play(withItsOwnNames(sample, time))) })),
+  ),
   ...freedomsOf(sample).flatMap(({ name, allowed, candidate, fits = () => true }) => placesOf(sample).filter(fits).map((place): Cell => ({ place: place.name, time: "always", bridge: name, allowed, problems: Effect.suspend(() => place.play(candidate)) }))),
 ];
 

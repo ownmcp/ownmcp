@@ -178,7 +178,7 @@ const factsOf = (reader: Reader, write: OwnWrite, told: Told, judging: Judging):
   const isOfTheClock = (time: DateTime.DateTime) => {
     const away = Math.round((DateTime.toEpochMillis(time) - Date.now()) / aQuarter) * aQuarter;
     const shown = DateTime.toEpochMillis(time) - (Math.abs(away) <= mostAway ? away : 0);
-    return shown >= Math.floor(began / 1000) * 1000 - aSecond && shown <= Date.now() + aSecond;
+    return shown >= began - aSecond && shown <= Date.now() + aSecond;
   };
   const isUntimed = operation !== "post" && at === undefined && judging.isWithout?.("edits without a time") === true;
   const time: Fact = {
@@ -187,7 +187,7 @@ const factsOf = (reader: Reader, write: OwnWrite, told: Told, judging: Judging):
     isRight: (held) => {
       if (!DateTime.isDateTime(held)) return false;
       if (at !== undefined) return DateTime.formatIso(held) === at;
-      if (operation === "post") return event._tag === "PostLinked" ? isNamedByItsLink : !isOfTheClock(held);
+      if (operation === "post") return isNamedByItsLink || (event._tag !== "PostLinked" && !isOfTheClock(held));
       return isUntimed || (isOfTheService && !isOfTheClock(held));
     },
   };

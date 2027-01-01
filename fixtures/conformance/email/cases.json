@@ -7,7 +7,7 @@
     "self": "ada@example.com",
     "person": "bo@example.com",
     "other": "cy@example.com",
-    "chat": "<plan@garden.example>",
+    "chat": "<plan@garden.example>", "secondChat": "<order@garden.example>",
     "isGroup": true,
     "one": { "id": "<general-one@garden.example>", "at": "2026-12-01T10:00:00.000Z" },
     "two": { "id": "<general-two@garden.example>", "at": "2026-12-01T10:05:00.000Z" },

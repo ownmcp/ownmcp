@@ -168,7 +168,7 @@ The files of one message or row have different ids. A bridge leaves out a file's
 
 - `locator` is a text of the bridge at an attachment, with 1 to 2,048 bytes in UTF-8. It holds what the bridge needs to fetch the file later, such as an address and the key that opens the file. A bridge leaves it out if the ids are enough.
 - OwnMCP saves the `locator` with the file and gives it back in the `attachment` of a `DownloadRequest`. It shows the text in no tool, search, log, error or recording, and `Attachment` has no field for it.
-- No `occurrence`, `id` or `name` holds the `locator` or a part of it.
+- No `occurrence`, `id` or `name` holds the `locator` or a part of it. A provider id may stand in both `id` and `locator`, a key never.
 - A `MessageEdited` with `attachments` keeps the saved `locator` of each file whose id stays and that brings none. A file that is no longer in the list loses it.
 - A `Download` with a `locator` replaces the saved one.
 

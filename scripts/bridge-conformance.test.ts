@@ -19,7 +19,7 @@ import { lookupProbes } from "./bridge-conformance-lookup.ts";
 import { writeProbes } from "./bridge-conformance-posts.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
 import { withinTurns } from "../fixtures/chat/time.ts";
-import { casesFolder, conformance, contractFile, coverageProblems, generalCases, operationProblems, readContract, readSuites, resendWatch, runCase, sampleOf, type Suite, suiteReport } from "./bridge-conformance.ts";
+import { casesFolder, conformance, contractFile, coverageProblems, generalCases, operationProblems, probeReport, readContract, readSuites, resendWatch, runCase, sampleOf, type Suite, suiteReport } from "./bridge-conformance.ts";
 
 const contract = readContract(readFileSync(contractFile, "utf8"));
 
@@ -1179,6 +1179,19 @@ describe.concurrent("a peculiarity of one platform", () => {
     const cut: BridgeCase = { ...bridgeCase, steps: [held, ...rest.filter((step) => "service" in step)] };
     const problems = [await problemsWith(located(), renamed), await problemsWith(located(), cut), await problemsWith(located(Redacted.make(key.repeat(200))), bridgeCase)];
     expect(problems.map((lines) => ({ failed: lines.length > 0, shows: lines.some((line) => line.includes(key)) }))).toEqual([{ failed: true, shows: false }, { failed: true, shows: false }, { failed: true, shows: false }]);
+  });
+
+  test("is a key, which stands in no id and no name of a file", async () => {
+    const address = "https://media.invented.example/files/1?key=invented-key";
+    const named = (id: string, name: string, locator: string) =>
+      changing((change) => (change._tag === "MessageCreated" && change.message.contentState === "normal" && change.message.attachments.length > 0 ? { ...change, message: { ...change.message, attachments: [{ id, name, locator: Redacted.make(locator) }] } } : change));
+    const place = (field: string) => [`the bridge told a key or the locator of a file in its ${field}, and only the ${field} of the file is right`];
+    const sealed = JSON.stringify({ id: "file-of-a-long-message-1", place: { secret: "invented-key" } });
+    const shown = async (id: string, name: string, locator: string) => {
+      const { lines } = await alone(probeReport(named(id, name, locator), "linked", { longest: briefly }, fileProbes.filter((probe) => probe.name === "download-from-the-middle")));
+      return lines.flatMap((line) => line.split(": ").slice(-1)).filter((line) => line.includes("a key or the locator"));
+    };
+    expect(await Promise.all([shown("1?key=invented-key", "drawing.txt", address), shown("file-1", "drawing-invented-key", sealed), shown("file-of-a-long-message-1", "drawing.txt", sealed)])).toEqual([place("id"), place("name"), []]);
   });
 
   test("is a gap, which may name more kinds than the case and not fewer", async () => {

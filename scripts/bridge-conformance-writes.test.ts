@@ -9,6 +9,7 @@ import { MessageId, PersonId, ThreadId } from "../packages/bridge-sdk/identity.t
 import type { Bridge } from "../packages/bridge-sdk/index.ts";
 import type { DeleteRequest, EditRequest, Posted, PostRequest } from "../packages/bridge-sdk/post.ts";
 import { fileProbes } from "./bridge-conformance-files.ts";
+import { writeProbes } from "./bridge-conformance-posts.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
 import { casesFolder, generalCases, operationProblems, probeReport, readSuites, runCase, sampleOf } from "./bridge-conformance.ts";
 
@@ -259,6 +260,36 @@ describe.concurrent("an own post whose id comes without a time", () => {
     const timed: Candidate = { ...defaultCandidate, without: ["posts without a time", "edit times", "edits without a time"] };
     const undeclared = await Promise.all(["own-post-without-a-time", "own-edit", "own-edit-without-a-time"].map((id) => alone(Effect.map(runCase(timed, general(id), "linked", briefly), (verdict) => verdict.undeclared))));
     expect(undeclared.map((missing) => missing.length)).toEqual([1, 1, 1]);
+  });
+});
+
+describe.concurrent("own posts in two chats", () => {
+  const inTwoChats = (candidate: Candidate, held = sample) => alone(Effect.map(probeReport(candidate, "linked", { longest: briefly, sample: held }, writeProbes.filter(({ name }) => name === "events-in-two-chats")), ({ lines }) => lines));
+
+  const posting = (change: (post: NonNullable<Connection["post"]>, first: PostRequest["thread"]) => NonNullable<Connection["post"]>) =>
+    connectedAs(({ events, post }) => {
+      const asked = new Map<string, PostRequest["thread"]>();
+      if (post === undefined) return {};
+      return {
+        events: Stream.map(events, (event) => (event._tag === "PostLinked" ? { ...event, posted: { ...event.posted, thread: asked.get(event.request) ?? event.posted.thread } } : event)),
+        post: (request) => Effect.suspend(() => { asked.set(request.id, request.thread); return change(post, [...asked.values()][0] ?? request.thread)(request); }),
+      };
+    });
+
+  test("fail if the second one reaches the first chat", async () => {
+    const lines = await inTwoChats(posting((post, first) => (request) => post({ ...request, thread: first })));
+    expect(lines).toEqual([`FAIL Every platform, route linked, probe events-in-two-chats: the post in the chat ${sample.other}: the service holds {"chat":"${sample.chat}","text":"The invented text 2"}, and only {"chat":"${sample.other}","text":"The invented text 2"} is right`]);
+  });
+
+  test("fail if the second one is sent twice", async () => {
+    const lines = await inTwoChats(posting((post, first) => (request) => (request.thread.id === first.id ? post(request) : Effect.andThen(post(request), post(request)))));
+    expect(lines.filter((line) => line.includes("the service has 5 messages, and only 4 is right"))).toHaveLength(1);
+  });
+
+  test("pass for a platform whose chats are messages", async () => {
+    const ofMail = sampleOf(readSuites(casesFolder).filter(({ platform }) => platform === "E-mail"));
+    const threaded = reporting((event) => [event._tag !== "Batch" ? event : { ...event, changes: event.changes.map((change) => (change._tag === "MessageCreated" && !change.message.thread.id.startsWith("<") ? { ...change, message: { ...change.message, thread: { ...change.message.thread, id: ThreadId.make(change.message.id) } } } : change)) }]);
+    expect(await inTwoChats(threaded, ofMail)).toEqual([]);
   });
 });
 

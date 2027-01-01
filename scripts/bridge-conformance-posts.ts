@@ -43,22 +43,28 @@ const editsAtOnce = (asked: Asked) =>
 
 const inTwoChats = (asked: Asked) =>
   Effect.gen(function* () {
-    const { engine, stage, sample, longest, offers } = asked;
-    const { chat, person, other, one, two, mine, later } = sample;
-    const sent = [{ chat, from: person, ...one }, { chat: other, from: other, ...two }];
+    const { engine, stage, sample, longest, resendWatch, offers } = asked;
+    const { chat, person, other, secondChat = other, one, two, mine, later } = sample;
+    const sent = [{ chat, from: person, ...one }, { chat: secondChat, from: other, ...two }];
     yield* Effect.forEach(sent, (message) => stage.play({ _tag: "MessageSent", message: { ...message, mine: false, text: "An invented text in its chat" } }));
     const isTold = (id: string) => toldIn(engine).some(({ change }) => change?._tag === "MessageCreated" && isSame(engine, "message", id, change.message.id));
     yield* isSoon(() => sent.every(({ id }) => isTold(id)), longest);
-    const own = (["post", "edit"] as const).filter((operation) => offers({ needs: operation }) && !engine.lacking().includes(operation)).flatMap((operation) => [{ operation, to: chat, message: mine }, { operation, to: other, message: later }]);
+    const own = (["post", "edit"] as const).filter((operation) => offers({ needs: operation }) && !engine.lacking().includes(operation)).flatMap((operation) => [{ operation, to: chat, message: mine }, { operation, to: secondChat, message: later }]);
     const answers = yield* Effect.forEach(own, ({ operation, to, message }, index) =>
       Effect.gen(function* () {
         const request = { id: WriteRequestId.make(`write-${index + 1}`), thread: engine.address(to), content: { text: `The invented text ${index + 1}` } };
         yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...(operation === "post" ? message : {}) });
         const answer = yield* withinTurns(operation === "post" ? engine.post(request) : engine.edit({ ...request, messageId: MessageId.make(message.id) }), longest);
-        return wrongOutcome(Option.getOrElse(answer, (): Answered => ({ refused: lateAfter(longest) })), `the ${operation} in the chat ${to}`, "Submitted");
+        const held = stage.lastWrite();
+        const [reached, right] = [held, { ...request, chat: to, text: request.content.text }].map((write) => JSON.stringify({ chat: write?.chat, text: write?.text }));
+        return [
+          ...wrongOutcome(Option.getOrElse(answer, (): Answered => ({ refused: lateAfter(longest) })), `the ${operation} in the chat ${to}`, "Submitted"),
+          ...(reached === right ? [] : [`the ${operation} in the chat ${to}: the service holds ${reached}, and only ${right} is right`]),
+        ];
       }),
     );
-    return judged([...sent.filter(({ id }) => !isTold(id)).map(({ id }) => `two chats at once: no MessageCreated of ${id} arrived`), ...answers.flat()]);
+    yield* turnsOf(resendWatch);
+    return judged([...wrongCount(asked, own.length, "two chats at once"), ...sent.filter(({ id }) => !isTold(id)).map(({ id }) => `two chats at once: no MessageCreated of ${id} arrived`), ...answers.flat()]);
   });
 
 const mentioning = (operation: "post" | "edit") => (asked: Asked) =>
