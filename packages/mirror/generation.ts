@@ -5,6 +5,7 @@ import type { BoundReached, Growth } from "./storage-authority.ts";
 import { segmentsIn, structureRow, withoutUnfinishedMerges } from "./segments.ts";
 import { dirty, index, type Slot, slots, text } from "./slot.ts";
 import { pragmaNumber } from "./store.ts";
+import { joinedPages } from "./store-settings.ts";
 import type { Answer } from "./store-worker.ts";
 import type { UnicodeService } from "./unicode.ts";
 
@@ -14,7 +15,6 @@ export const largeDeletion = 10;
 const blockRows = 100;
 const mostSegments = 16;
 const passedRows = 2_000;
-const joinedPages = 32;
 const batchBytes = 65_536;
 const removedBytes = 262_144;
 
@@ -66,6 +66,8 @@ type Reached = (point: CommitPoint) => Effect.Effect<void, BoundReached | SqlErr
 export type Settled = "current" | "rebuilt" | "failed" | "unproven";
 
 type Written = <A, E>(change: Effect.Effect<A, E>) => Effect.Effect<A, E | SqlError.SqlError>;
+
+export const restingAfter = <A, E, R>(step: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.timed(step), ([took, value]) => Effect.as(Effect.sleep(took), value));
 
 export interface RebuildGrowth {
   readonly reserve: Growth["reserve"];
@@ -141,11 +143,12 @@ const unchanged: AtCommitPoint = () => Effect.void;
 
 export interface GenerationOptions {
   readonly proven: (slot: Slot) => Effect.Effect<Answer>;
+  readonly copied?: Effect.Effect<void>;
   readonly growth?: RebuildGrowth | undefined;
   readonly onMarked?: Effect.Effect<void>;
 }
 
-export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeService, written: Written, { proven, growth, onMarked = Effect.void }: GenerationOptions) => {
+export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeService, written: Written, { proven, copied = Effect.void, growth, onMarked = Effect.void }: GenerationOptions) => {
   const loaded = versionsOf(unicode);
   const now = Clock.currentTimeMillis;
   const rows = generationRows(sql);
@@ -153,6 +156,9 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
   const oneAtATime = Semaphore.makeUnsafe(1).withPermit;
 
   let catchingUp: Slot | undefined;
+
+  const patient: Written = (change) => Effect.andThen(copied, written(change));
+  const resting: Written = (change) => Effect.andThen(copied, restingAfter(written(change)));
 
   const isCurrent = (row: GenerationRow) => row.state === "validated" && same(row, loaded);
 
@@ -220,11 +226,11 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       return batch.length;
     });
 
-  const drained = <E = never>(slot: Slot, after: Effect.Effect<void, E> = Effect.void) =>
+  const drained = <E = never>(slot: Slot, write: Written, after: Effect.Effect<void, E> = Effect.void) =>
     Effect.gen(function* () {
       const [waiting] = yield* sql<{ readonly texts: number }>`SELECT count(*) AS texts FROM ${sql(dirty(slot))}`;
       for (let left = waiting?.texts ?? 0; left > 0; ) {
-        const taken = yield* written(refreshed(slot));
+        const taken = yield* write(refreshed(slot));
         if (taken === 0) return;
         left -= taken;
         yield* after;
@@ -241,10 +247,10 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
 
   const forgotten = (slot: Slot) => sql`DELETE FROM search_generation WHERE slot = ${slot}`;
 
-  const emptied = (slot: Slot, last: Effect.Effect<unknown, SqlError.SqlError>, reached: (point: CommitPoint) => Effect.Effect<void, SqlError.SqlError>) =>
+  const emptied = (slot: Slot, last: Effect.Effect<unknown, SqlError.SqlError>, reached: (point: CommitPoint) => Effect.Effect<void, SqlError.SqlError>, write: Written) =>
     Effect.gen(function* () {
       let steps = 0;
-      const step = <A>(part: Effect.Effect<A, SqlError.SqlError>) => Effect.tap(written(part), () => Effect.andThen(reached(`emptied ${++steps}`), Effect.yieldNow));
+      const step = <A>(part: Effect.Effect<A, SqlError.SqlError>) => Effect.tap(write(part), () => Effect.andThen(reached(`emptied ${++steps}`), Effect.yieldNow));
       yield* step(
         Effect.gen(function* () {
           yield* sql`UPDATE search_generation SET state = 'building', cursor = NULL WHERE slot = ${slot}`;
@@ -279,8 +285,8 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
 
   const lastEntry = Effect.map(sql<{ readonly last: number | null }>`SELECT max(entry) AS last FROM entity`, ([row]) => row?.last ?? 0);
 
-  const advanced = (slot: Slot, end: number) =>
-    written(
+  const advanced = (slot: Slot, end: number, write: Written) =>
+    write(
       Effect.gen(function* () {
         const [generation] = yield* sql<{ readonly cursor: number | null }>`SELECT cursor FROM search_generation WHERE slot = ${slot} AND state = 'building'`;
         if (generation === undefined || generation.cursor === null) return false;
@@ -298,8 +304,8 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
 
   const changesMade = Effect.map(sql<{ readonly made: number }>`SELECT total_changes() AS made`, ([row]) => row?.made ?? 0);
 
-  const joined = (slot: Slot, pages: number) =>
-    written(
+  const joined = (slot: Slot, pages: number, write: Written) =>
+    write(
       Effect.gen(function* () {
         if (yield* isMarked(sql, slot)) return false;
         const before = yield* changesMade;
@@ -310,22 +316,22 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
 
   const failed = (slot: Slot) => written(sql`UPDATE search_generation SET state = 'failed', cursor = NULL WHERE slot = ${slot}`);
 
-  const caughtUp = (slot: Slot, at: Reached) =>
+  const caughtUp = (slot: Slot, at: Reached, write: Written) =>
     Effect.gen(function* () {
       let steps = 0;
       const after = Effect.suspend(() => at(`caught up ${++steps}`));
-      yield* written(
+      yield* write(
         Effect.gen(function* () {
           if (!(yield* isMarked(sql, slot))) yield* configured(sql, slot, careful);
           catchingUp = slot;
         }),
       );
       yield* after;
-      yield* drained(slot, after);
+      yield* drained(slot, write, after);
     });
 
-  const committed = (slot: Slot, grown: Effect.Effect<void, BoundReached | SqlError.SqlError>) =>
-    written(
+  const committed = (slot: Slot, grown: Effect.Effect<void, BoundReached | SqlError.SqlError>, write: Written) =>
+    write(
       Effect.gen(function* () {
         yield* grown;
         yield* sql`UPDATE search_generation SET state = 'building', cursor = NULL WHERE state = 'validated' AND slot <> ${slot}`;
@@ -348,19 +354,19 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
     });
   });
 
-  const rebuilt = (slot: Slot, fresh: boolean, atCommitPoint: AtCommitPoint) =>
+  const rebuilt = (slot: Slot, fresh: boolean, atCommitPoint: AtCommitPoint, write: Written) =>
     Effect.scoped(Effect.gen(function* () {
       const grown = yield* growing;
       const reached = (point: CommitPoint) => Effect.provideService(atCommitPoint(point, slot), SqlClient.SqlClient, sql);
       const at = (point: CommitPoint) => Effect.andThen(grown, reached(point));
       if (fresh) {
-        yield* emptied(slot, begun(slot), reached);
+        yield* emptied(slot, begun(slot), reached, write);
         yield* at("C0");
       }
       let joins = 0;
       const allJoined = (pages: number) =>
         Effect.gen(function* () {
-          while (yield* joined(slot, pages)) {
+          while (yield* joined(slot, pages, write)) {
             yield* at(`joined ${++joins}`);
             yield* Effect.yieldNow;
           }
@@ -370,15 +376,15 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       });
       let batches = 0;
       const end = yield* lastEntry;
-      while (yield* advanced(slot, end)) {
+      while (yield* advanced(slot, end, write)) {
         batches += 1;
         yield* at(`C${batches}`);
         yield* fewSegments;
         yield* Effect.yieldNow;
       }
-      yield* drained(slot, fewSegments);
+      yield* drained(slot, write, fewSegments);
       yield* allJoined(-joinedPages);
-      yield* drained(slot, fewSegments);
+      yield* drained(slot, write, fewSegments);
       yield* allJoined(joinedPages);
       yield* at("before C*");
       const proof = yield* proven(slot);
@@ -392,7 +398,7 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
         return "failed" as const;
       }
       yield* Effect.ensuring(
-        Effect.andThen(caughtUp(slot, at), committed(slot, grown)),
+        Effect.andThen(caughtUp(slot, at, write), committed(slot, grown, write)),
         Effect.sync(() => {
           catchingUp = undefined;
         }),
@@ -407,7 +413,7 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       const own = all.find((row) => row.state !== "validated" && same(row, loaded));
       if (own?.state === "failed") return "failed" as const;
       const free = slots.find((slot) => all.find((row) => row.slot === slot)?.state !== "validated") ?? "a";
-      return yield* rebuilt(own?.slot ?? free, own === undefined || (yield* isEmptying(sql, own.slot)), at);
+      return yield* rebuilt(own?.slot ?? free, own === undefined || (yield* isEmptying(sql, own.slot)), at, patient);
     });
 
   const cleaned = (at: AtCommitPoint = unchanged) =>
@@ -422,12 +428,12 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
           const beside = all.find(({ slot }) => slot === other);
           const isHalfEmpty = yield* isEmptying(sql, other);
           if (!isHalfEmpty && beside?.state === "building" && beside.cursor !== null && same(beside, loaded)) {
-            const outcome = yield* rebuilt(other, false, at);
+            const outcome = yield* rebuilt(other, false, at, resting);
             if (outcome !== "rebuilt") return outcome;
           } else if (isHalfEmpty || (yield* isMarked(sql, other))) {
-            yield* emptied(other, forgotten(other), (point) => Effect.provideService(at(point, other), SqlClient.SqlClient, sql));
+            yield* emptied(other, forgotten(other), (point) => Effect.provideService(at(point, other), SqlClient.SqlClient, sql), resting);
           } else if (yield* isMarked(sql, current.slot)) {
-            const outcome = yield* rebuilt(other, true, at);
+            const outcome = yield* rebuilt(other, true, at, resting);
             if (outcome !== "rebuilt") return outcome;
           } else return "clean" as const;
         }
@@ -450,7 +456,7 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       yield* created;
       const current = (yield* rows).find(isCurrent);
       if (current !== undefined) {
-        yield* drained(current.slot);
+        yield* drained(current.slot, written);
         return Effect.succeed<Settled>("current");
       }
       return Fiber.join(yield* Effect.forkScoped(oneAtATime(prepared(at))));
@@ -464,7 +470,7 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
     return false;
   });
 
-  const reindexed = (slot: Slot) => Effect.map(oneAtATime(rebuilt(slot, true, unchanged)), (outcome) => outcome === "rebuilt");
+  const reindexed = (slot: Slot) => Effect.map(oneAtATime(rebuilt(slot, true, unchanged, patient)), (outcome) => outcome === "rebuilt");
 
   return { active, indexed, opened, checked, reindexed, cleaned, hasRest, configuredAtFirst };
 };
