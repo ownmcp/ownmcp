@@ -85,9 +85,9 @@ const behindAll = (passed: number, cases = passed, undeclared = 0) => `Behind th
 
 describe.concurrent("the conformance cases", () => {
   test("pass with the invented bridge for each platform", async () => {
-    const counts = { Discord: 6, "E-mail": 3, iMessage: 3, LINE: 7, Signal: 5, Telegram: 5, Threema: 3, WhatsApp: 17, X: 2 };
+    const counts = { Discord: 6, "E-mail": 3, iMessage: 3, LINE: 7, Signal: 5, Telegram: 5, Threema: 3, WhatsApp: 19, X: 2 };
     const { lines, failures } = await reportOf(defaultCandidate, suites);
-    expect({ lines: lines.toSorted(), failures }).toEqual({ lines: [...Object.entries(counts).map(([platform, count]) => `${platform}, route linked: ${count} of ${count} cases pass, ${count} with current evidence`), "LinkedIn: 2 of 2 cases pass, 2 with current evidence", shared, moodle, behindAll(64)].toSorted(), failures: 0 });
+    expect({ lines: lines.toSorted(), failures }).toEqual({ lines: [...Object.entries(counts).map(([platform, count]) => `${platform}, route linked: ${count} of ${count} cases pass, ${count} with current evidence`), "LinkedIn: 2 of 2 cases pass, 2 with current evidence", shared, moodle, behindAll(66)].toSorted(), failures: 0 });
   });
 
   test("name platform, route, case, evidence, rule and difference of a code that a bridge does not renew", async () => {
@@ -104,7 +104,7 @@ describe.concurrent("the conformance cases", () => {
         "     rule: A new offer replaces the one before it, and that one ends with `replaced`.",
         '     step 5: step.code.qr: expected "2@invented-code-2", got "2@invented-code-1"',
         '     step 5: step.expiresAt: expected "2026-12-01T10:01:20.000Z", got "2026-12-01T10:01:00.000Z"',
-        "WhatsApp, route linked: 16 of 17 cases pass, 16 with current evidence",
+        "WhatsApp, route linked: 18 of 19 cases pass, 18 with current evidence",
       ],
       failures: 1,
     });
@@ -163,9 +163,9 @@ describe.concurrent("the conformance cases", () => {
       const { thread: _, ...message } = change.message;
       return { ...change, message } as Change;
     });
-    const [problem, ...more] = await problemsWith(lost, caseOf("WhatsApp", "hidden-content-keeps-its-thread"));
+    const [problem, ...more] = await problemsWith(lost, caseOf("WhatsApp", "message-without-its-key"));
     expect(more).toEqual([]);
-    expect(problem).toStartWith("step 8: Batch breaks the contract: ");
+    expect(problem).toStartWith("step 2: Batch breaks the contract: ");
     expect(problem).toContain('["message"]["thread"]');
   });
 
@@ -173,7 +173,7 @@ describe.concurrent("the conformance cases", () => {
     const { capabilities } = chatBridge;
     const without = candidateWith({ capabilities: { ...capabilities, messaging: capabilities.messaging.map((held) => ({ ...held, self: null })) } });
     const { lines, failures } = await suiteOnly(without, suiteOf("WhatsApp"));
-    expect({ lines, failures }).toEqual({ lines: ["not declared: WhatsApp, route linked, case own-chat-under-both-ids: capabilities.json leaves out the chat with oneself", "WhatsApp, route linked: 16 of 17 cases pass, 17 with current evidence"], failures: 0 });
+    expect({ lines, failures }).toEqual({ lines: ["not declared: WhatsApp, route linked, case own-chat-under-both-ids: capabilities.json leaves out the chat with oneself", "WhatsApp, route linked: 18 of 19 cases pass, 19 with current evidence"], failures: 0 });
   });
 
   test("name each mention that is cut, overlaps another one, counts in other units or has another id", async () => {
@@ -826,7 +826,7 @@ describe.concurrent("an operation that the file leaves out", () => {
       lines: [
         "not declared: WhatsApp, route linked, case file-from-a-named-host: capabilities.json leaves out download",
         "not declared: WhatsApp, route linked, case file-host-outside-the-family: capabilities.json leaves out download",
-        "WhatsApp, route linked: 15 of 17 cases pass, 17 with current evidence",
+        "WhatsApp, route linked: 17 of 19 cases pass, 19 with current evidence",
       ],
       failures: 0,
     });
@@ -1134,7 +1134,7 @@ describe.concurrent("a peculiarity of one platform", () => {
       const { authorId: _, ...message } = change.message;
       return { ...change, message };
     });
-    expect(await problemsWith(unnamed, caseOf("WhatsApp", "hidden-content-keeps-its-thread"))).toEqual([]);
+    expect(await Promise.all(["hidden-content-keeps-its-thread", "message-without-its-key"].map((id) => problemsWith(unnamed, caseOf("WhatsApp", id))))).toEqual([[], []]);
     const sent = { chat: "chat-1", id: "message-1", at: "2026-12-29T10:00:00.000Z", from: "person-2", mine: false, hides: "key" } as const;
     const message = { id: "message-1", thread: "chat-1", timestamp: sent.at, contentState: "withheld" };
     const naming = (named: object) => invented([{ service: { _tag: "MessageSent", message: sent } }, { change: { _tag: "MessageCreated", message: { ...message, ...named } }, source: "live" }, { engine: { _tag: "FetchMessage", chat: "chat-1", message: "message-1" } }, { answer: message }], { changeKinds: ["MessageCreated"] });
