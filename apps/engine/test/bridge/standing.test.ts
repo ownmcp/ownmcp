@@ -48,16 +48,19 @@ const folderIn = ({ root }: Engine, account: string) => inFenceFile(root, "SELEC
 
 describe("an account that nobody calls", () => {
   test("gets its messages after the start of the engine, a pause and a renewal, and a paused one runs no worker", async () => {
-    const engine = await bridgedEngine({ ...reporting, integrations: [bridge, bridge], paused: [1] });
-    const [account = "", paused = ""] = engine.accounts;
+    const engine = await bridgedEngine({ ...reporting, integrations: [bridge, bridge, bridge], paused: [1] });
+    const [account = "", paused = "", other = ""] = engine.accounts;
     const afterStart = await isSaved(engine, account, 1);
+    await isSaved(engine, other, 1);
     await engine.act("account pause", account);
-    const restsInPause = await settled(() => engine.running().length === 0, 30_000);
+    const restsInPause = await settled(() => engine.running().length === 1, 30_000);
+    await startsAnew(engine, other);
+    const inPause = { starts: startsOf(engine, account), saved: (await savedIn(engine, account)).length };
     await engine.act("account resume", account);
     const afterResume = await isSaved(engine, account, 2);
     await Effect.runPromise(engine.lease.renew([account, paused]));
     const afterRenewal = await isSaved(engine, account, 3);
-    expect({ afterStart, restsInPause, afterResume, afterRenewal, starts: [startsOf(engine, account), startsOf(engine, paused)] }).toEqual({ afterStart: true, restsInPause: true, afterResume: true, afterRenewal: true, starts: [3, 0] });
+    expect({ afterStart, restsInPause, inPause, afterResume, afterRenewal, starts: [startsOf(engine, account), startsOf(engine, paused)] }).toEqual({ afterStart: true, restsInPause: true, inPause: { starts: 1, saved: 1 }, afterResume: true, afterRenewal: true, starts: [3, 0] });
   }, 120_000);
 
   test("gets them again once the stop of its bridge is lifted", async () => {
