@@ -2,7 +2,7 @@ import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { RowAttribution } from "@ownmcp.dev/contracts/result";
 import { spentClasses, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Effect, Result, type Schema } from "effect";
-import { listPaged, listThenDetail, lookupThenRead, type Role, type SessionExecutor, single, tokenThenWrite, type WriteRole } from "./executor.ts";
+import { listPaged, listThenDetail, lookupThenRead, type PageRole, readPage, type Role, type SessionExecutor, single, tokenThenWrite, type WriteRole } from "./executor.ts";
 import type { Admission, RoleReservation, SpentClasses } from "./journal.ts";
 import type { Operation, ReadFailure } from "./kernel.ts";
 import type { EntityRef, MirrorRule } from "./mirror-answers.ts";
@@ -17,7 +17,8 @@ export type ReadTask =
   | { readonly kind: "single"; readonly read: Role<Json, Json> }
   | { readonly kind: "listPaged"; readonly list: Role<Json, Paged>; readonly pages?: PageRule }
   | { readonly kind: "lookupThenRead"; readonly lookup: Role<Json, unknown>; readonly read: Role<unknown, Json> }
-  | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<unknown>>; readonly detail: Role<unknown, Json>; readonly cap: number };
+  | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<unknown>>; readonly detail: Role<unknown, Json>; readonly cap: number }
+  | { readonly kind: "page"; readonly page: PageRole<Json, Json> };
 
 export type WriteTask = {
   readonly kind: "tokenThenWrite";
@@ -83,6 +84,8 @@ const readTask = (task: ReadTask, input: Json): Effect.Effect<Paged, ReadFailure
       return Effect.map(lookupThenRead(task.lookup, task.read, input), (value) => ({ value }));
     case "listThenDetail":
       return Effect.map(listThenDetail(task.list, task.detail, task.cap, input), (items) => ({ value: { items } }));
+    case "page":
+      return Effect.map(readPage(task.page, input), (value) => ({ value }));
   }
 };
 

@@ -3,8 +3,11 @@ import { Origin, SessionUnavailableReason } from "@ownmcp.dev/contracts/errors";
 import { Context, Effect, Schema, type Scope } from "effect";
 import type { Mark } from "./account.ts";
 import type { Admitted, CoolingDown } from "./journal.ts";
+import type { PageVisit, PageVisited } from "./page-visit.ts";
 
-export const TaskKind = Schema.Literals(["single", "listPaged", "lookupThenRead", "listThenDetail", "tokenThenWrite"]);
+export type { PageVisit, PageVisited };
+
+export const TaskKind = Schema.Literals(["single", "listPaged", "lookupThenRead", "listThenDetail", "tokenThenWrite", "page"]);
 export type TaskKind = typeof TaskKind.Type;
 
 export type CookieTransform = "raw" | "unquote";
@@ -53,7 +56,7 @@ export class CeilingReached extends Schema.TaggedError<CeilingReached>()("Ceilin
 export const Sign = Schema.Literals(["signedIn", "signedOut", "unauthorized", "checkpoint"]);
 export type Sign = typeof Sign.Type;
 
-export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied", "AccountCheckpoint"]), cooldown: Schema.optionalKey(Cooldown), sign: Schema.optionalKey(Sign) }) {}
+export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied", "AccountCheckpoint", "NotFound"]), cooldown: Schema.optionalKey(Cooldown), sign: Schema.optionalKey(Sign) }) {}
 
 export class ProofFailed extends Schema.TaggedError<ProofFailed>()("ProofFailed", { failure: Schema.Union([Throttled, Rejected, Redirected, UpstreamChanged, ReplyLost]) }) {}
 
@@ -75,6 +78,7 @@ export interface Executor<Refused = never> {
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure | Refused>;
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused, Admitted>;
+  readonly visit?: (visit: PageVisit) => Effect.Effect<PageVisited, ExecutorFailure | Refused>;
 }
 
 export interface HostCall {
@@ -155,6 +159,21 @@ export const listThenDetail = <I, K, O>(list: Role<I, ReadonlyArray<K>>, detail:
     const keys = yield* readRequest(list, request, input);
     if (keys.length > cap) return yield* new UpstreamChanged({ operation: request.operation });
     return yield* Effect.forEach(keys, (key) => readWith(detail, key));
+  });
+
+export interface PageRole<I, O> {
+  readonly lookup: (input: I) => Role<I, PageVisit> | undefined;
+  readonly visit: (input: I) => PageVisit;
+  readonly decode: (seen: PageVisited, visit: PageVisit, input: I) => Effect.Effect<O, DecodeFailure>;
+}
+
+export const readPage = <I, O>(role: PageRole<I, O>, input: I) =>
+  Effect.gen(function* () {
+    const lookup = role.lookup(input);
+    const visit = lookup === undefined ? role.visit(input) : yield* readWith(lookup, input);
+    const executor = yield* SessionExecutor;
+    if (executor.visit === undefined) return yield* new SessionUnavailable({ account: visit.account });
+    return yield* role.decode(yield* executor.visit(visit), visit, input);
   });
 
 export interface TokenThenWrite<I, T, O> {
