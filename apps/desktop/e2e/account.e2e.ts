@@ -102,6 +102,7 @@ test.describe("the switch", () => {
     const { use, badge, failure } = await open(page, "active");
     await set(page, { pause: { refused: { _tag: "StorageFull", store: "accounts", limit: "volume" } } });
     await use.click();
+    await expect(page.locator("[data-part=use]").getByRole("alert")).toBeInViewport({ ratio: 1 });
     await expect(failure).toHaveText('Pausing alex-morgan did not finish. Your device has no room to save this, so make space first. Use the "Assistants and apps can use this account" switch again.');
     await expect(use).toBeChecked();
     await expect(badge).toHaveText("Connected");
