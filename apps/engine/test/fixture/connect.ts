@@ -582,6 +582,8 @@ describe("a sign-in that the engine notices", () => {
     watches = true;
     await goes(at, "/home");
     await time.waits(8_000);
+    const measureBy = Date.now() + 2_000;
+    while ((await open()) > 1 && Date.now() < measureBy) await Bun.sleep(20);
     const during = await open();
     await time.passSeconds(12);
     await settles(async () => (await probesAt(site)) > probes, "The next check");
