@@ -294,3 +294,26 @@ test.describe("the keyboard", () => {
     await expect(more("alex-morgan")).toBeFocused();
   });
 });
+
+for (const width of [1120, 600])
+  test(`a row keeps its width while its menu opens and closes at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const { row, more } = await open(page, everyState);
+    const widths = await row("alex-morgan").evaluateHandle((element) => {
+      const seen = [element.getBoundingClientRect().width];
+      const look = () => {
+        const now = element.getBoundingClientRect().width;
+        if (now !== seen.at(-1)) seen.push(now);
+        requestAnimationFrame(look);
+      };
+      look();
+      return seen;
+    });
+    await more("alex-morgan").click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await settle(page);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await settle(page);
+    expect(await widths.jsonValue()).toHaveLength(1);
+  });
