@@ -123,11 +123,17 @@ const registryLines = ({ checkedAt, failure, integrations }: RegistryShown) => [
   `integrations checked: ${checkedAt === undefined ? "never" : DateTime.formatIso(checkedAt)}${failure === undefined ? "" : `, the last check failed: ${failure}`}`,
 ];
 
-const plain = (observation: Observation) =>
+const restLines = ({ deletedTextLeft: accounts }: Setup) =>
+  accounts === undefined
+    ? []
+    : [`deleted messages: some of their text is still in the search index of ${accounts === 1 ? "one account" : `${accounts} accounts`}, and searches do not show it. OwnMCP tries again by itself to remove it, you have nothing to do.`];
+
+const plain = (observation: Observation, setup: Option.Option<Setup>) =>
   Effect.gen(function* () {
     yield* Console.log(`version: ${version}`);
     yield* Console.log(`engine: ${plainState(observation)}`);
     if (observation.engine === "answering" && observation.registry !== undefined) for (const line of registryLines(observation.registry)) yield* Console.log(line);
+    if (Option.isSome(setup)) for (const line of restLines(setup.value)) yield* Console.log(line);
     yield* Console.log(`next: ${repair[observation.engine]}`);
     if (observation.engine !== "answering") yield* Console.error("Run ownmcp-engine doctor --help for the first repair of each state.");
   });
@@ -194,7 +200,8 @@ export const doctor = Command.make(
     if (flags.storage) return yield* storage(flags.json);
     const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(deadline);
     const observation = yield* observe(endpoint, statusOf);
-    const report = flags.json ? json(observation, observation.engine === "answering" ? yield* setupUntil(end, setupRead) : Option.none()) : plain(observation);
+    const setup = observation.engine === "answering" ? yield* setupUntil(end, setupRead) : Option.none();
+    const report = flags.json ? json(observation, setup) : plain(observation, setup);
     yield* Effect.orDie(report);
     if (observation.engine !== "answering") return yield* new EngineNotAnswering();
   }),
