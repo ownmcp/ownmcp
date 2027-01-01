@@ -2,7 +2,6 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { Bridge } from "@ownmcp.dev/bridge-sdk";
 import { Capabilities } from "@ownmcp.dev/bridge-sdk/capabilities";
-import type { StateFormats } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Effect, Schema } from "effect";
 
 const entryIn = (root: string) => path.join(root, "bridge.ts");
@@ -22,8 +21,8 @@ export const folderBridgesIn = (installation: string): Effect.Effect<ReadonlyMap
 
 const decodeFile = Schema.decodeUnknownEffect(Schema.fromJsonString(Capabilities));
 
-export const folderFormats = (root: string): Effect.Effect<StateFormats | undefined> =>
+export const folderCapabilities = (root: string): Effect.Effect<Capabilities | undefined> =>
   Effect.tryPromise(() => Bun.file(path.join(root, "capabilities.json")).text()).pipe(
     Effect.flatMap(decodeFile),
-    Effect.match({ onFailure: () => undefined, onSuccess: ({ state }) => state }),
+    Effect.orElseSucceed(() => undefined),
   );

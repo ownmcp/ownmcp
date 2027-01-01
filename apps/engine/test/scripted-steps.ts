@@ -7,7 +7,7 @@ import { AccountRegistry } from "../src/accounts.ts";
 import { installationIn } from "../src/clients/installation.ts";
 import { Connects, type ConnectTarget, type Guest, PersonSteps, type View } from "../src/connect.ts";
 import { platformOf } from "../src/engine.ts";
-import { type RunningSignIn, type SignInPlace, type SignInSource, SignInSources, type SourceEnd, type StepNews, type StepOffer } from "../src/sign-in-steps.ts";
+import { type RunningSignIn, type SignInPerson, type SignInPlace, type SignInSource, SignInSources, type SourceEnd, type StepNews, type StepOffer } from "../src/sign-in-steps.ts";
 import { enrolmentWith, scriptedBrowser } from "./connect-engine.ts";
 import { scratch } from "./harness.ts";
 import { platformAt } from "./platform-engine.ts";
@@ -34,8 +34,7 @@ const silentWindow: SignInSource["handlers"]["Browser"] = () => Effect.succeed({
 
 type Told = { readonly offer: number; readonly cause: string; readonly seen: string };
 
-type Run = SignInPlace & {
-  readonly account: string | undefined;
+type Run = SignInPlace & SignInPerson & {
   readonly offers: (step: OfferedStep) => void;
   readonly withdraws: () => void;
   readonly ends: (end: SourceEnd) => void;
@@ -53,7 +52,8 @@ export const scriptedBridge = ({ accounts = "one", places = openPlaces, handlers
     accounts,
     places,
     handlers: { Browser: silentWindow, ...handlers },
-    begin: ({ attempt, site, account }) =>
+    away: (_, work) => work,
+    begin: ({ attempt, site, account, folder }) =>
       Effect.gen(function* () {
         if (instead.begin !== undefined) return yield* instead.begin;
         let offer = -1;
@@ -76,6 +76,7 @@ export const scriptedBridge = ({ accounts = "one", places = openPlaces, handlers
           attempt,
           site,
           account,
+          folder,
           offers: (step) => tells(() => (news = { _tag: "Offer", offer: (offer += 1), step: Redacted.make(step) } satisfies StepOffer)),
           withdraws: () => tells(() => (news = { _tag: "Withdrawn", offer })),
           ends,
@@ -97,6 +98,7 @@ export const scriptedBridge = ({ accounts = "one", places = openPlaces, handlers
                 ends({ _tag: "WaitEnded", cause });
               }),
             ),
+          session: () => Redacted.make({ format: 1, site, folder, held: new Map() }),
           ...instead,
         };
       }),

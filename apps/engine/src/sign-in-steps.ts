@@ -5,6 +5,7 @@ import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Context, type Duration, type Effect, Option, type Redacted, type Scope } from "effect";
 import type { ChatError } from "effect/chat";
 import type { AccountLimit } from "./accounts.ts";
+import type { SignedSession } from "./bridge/session.ts";
 
 export type StepOffer = { readonly _tag: "Offer"; readonly offer: number; readonly step: Redacted.Redacted<OfferedStep> };
 
@@ -40,11 +41,16 @@ export type SignInPlace = { readonly attempt: string; readonly site: SiteAddress
 
 export type StepHandler = (given: SignInPlace & { readonly offer: StepOffer }) => Effect.Effect<HandledStep, CatalogError, Scope.Scope>;
 
+export type SignInPerson = { readonly account: string | undefined; readonly folder: string };
+
+export type BegunSignIn = RunningSignIn & { readonly session: () => Redacted.Redacted<SignedSession> };
+
 export type SignInSource = {
   readonly accounts: AccountLimit;
   readonly places: SignInPlaces;
   readonly handlers: { readonly Browser: StepHandler };
-  readonly begin: (given: SignInPlace & { readonly account: string | undefined }) => Effect.Effect<RunningSignIn, CatalogError, Scope.Scope>;
+  readonly begin: (given: SignInPlace & SignInPerson) => Effect.Effect<BegunSignIn, CatalogError, Scope.Scope>;
+  readonly away: <A, E>(account: string, work: Effect.Effect<A, E>) => Effect.Effect<A, E>;
 };
 
 export type SignInSources = { readonly of: (integration: string) => Option.Option<SignInSource> };

@@ -237,7 +237,7 @@ describe("the deletion of the sign-in of an account of a bridge", () => {
     endsBefore(root, next.close);
     const { finish } = await next.deletions();
     await next.run(finish("a"));
-    expect({ output, errors, between, rows: await rowsIn(root, "a"), message: await messageIn(root, "a") }).toEqual({ output: "", errors: "", between: 3, rows: 0, message: markerBody("a") });
+    expect({ output, errors, between, rows: await rowsIn(root, "a"), message: await messageIn(root, "a") }).toEqual({ output: "", errors: "", between: 4, rows: 0, message: markerBody("a") });
   }, 60_000);
 });
 
@@ -263,7 +263,7 @@ describe("a disconnect of an account of a bridge", () => {
     const engine = await started(root, { retire: (account) => retire(account) });
     const [a, b] = [await connect(root, engine, "alice"), await connect(root, engine, "bob")];
     const { borrow } = await handlesOf(engine);
-    const keeper = savedKeeper({ borrow, account: a, formats: twoFormats });
+    const keeper = savedKeeper({ borrow, account: a, folder: a, formats: twoFormats });
     await engine.run(keeper.save({ set: savedSession({ token: "token-1", person: "person-1" }), remove: [] }, () => true));
     await signedIn(root, b);
     const seen = await Effect.runPromise(
@@ -284,7 +284,7 @@ describe("a disconnect of an account of a bridge", () => {
         }),
       ),
     );
-    expect(seen).toEqual({ before: { rows: 3, open: 1 }, left: 0, starts: 1, isClosed: true, requests: 0, rows: [0, 3], states: ["Disconnected", "Active"], message: markerBody(a) });
+    expect(seen).toEqual({ before: { rows: 4, open: 1 }, left: 0, starts: 1, isClosed: true, requests: 0, rows: [0, 3], states: ["Disconnected", "Active"], message: markerBody(a) });
   }, 60_000);
 
   test("whose deletion cannot be written down fails, and deletes the session within the same run", async () => {
