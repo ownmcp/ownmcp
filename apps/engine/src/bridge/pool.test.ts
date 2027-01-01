@@ -728,6 +728,32 @@ describe("the sign-in of an account that has a worker", () => {
     expect(seen).toEqual({ arrived: "Failure", alive: 0, folder: false });
   }, 60_000);
 
+  test("is refused until the last of two deletions is done", async () => {
+    const { pool, start, pids } = await signing();
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const [first, second] = [yield* Effect.forkScoped(pool.forget("a")), yield* Effect.forkScoped(pool.forget("a"))];
+      yield* Fiber.join(first);
+      const isOver = second.pollUnsafe() !== undefined;
+      const between = yield* Effect.exit(start("shows"));
+      yield* Fiber.join(second);
+      return { isOver, between: between._tag, started: pids().length };
+    })));
+    expect(seen).toEqual({ isOver: false, between: "Failure", started: 0 });
+  }, 60_000);
+
+  test("that the person wants right after a disconnect starts, also while the disconnect runs", async () => {
+    const { pool, use, start, plant, alive } = await signing();
+    plant("a", "slow-end");
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      yield* use("a", read("echo"));
+      const disconnect = yield* Effect.forkScoped(pool.retire("a"), { startImmediately: true });
+      const { next } = yield* start("shows");
+      const { _tag } = yield* next();
+      return { _tag, isDisconnected: disconnect.pollUnsafe() !== undefined, alive: alive() };
+    })));
+    expect(seen).toEqual({ _tag: "Offer", isDisconnected: true, alive: 1 });
+  }, 60_000);
+
   test.each([["waits", "stop"], ["waits", "close"], ["runs", "stop"], ["runs", "close"]] as const)("that %s ends with a %s of its bridge or of the pool", async (when, how) => {
     let isStopped = false;
     const { pool, use, start, plant, alive, close } = await signing({ isStopped: () => isStopped });
