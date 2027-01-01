@@ -150,7 +150,7 @@ describe("account list", () => {
   });
 });
 
-const shell: ShellControl = { present: true, autostart: Effect.succeed(false), setAutostart: Effect.succeed, registry: Effect.never, refreshRegistry: Effect.never, need: () => Effect.void, arrived: () => Effect.void, openFolder: () => Effect.never };
+const shell: ShellControl = { present: true, autostart: Effect.succeed(false), setAutostart: Effect.succeed, updates: Effect.succeed(true), setUpdates: Effect.succeed, registry: Effect.never, refreshRegistry: Effect.never, need: () => Effect.void, busy: () => Effect.void, arrived: () => Effect.void, openFolder: () => Effect.never };
 
 const effective = (caller: ActionCaller, grants: ReadonlyArray<Grant>, selected: ReadonlyArray<string>) =>
   served(caller, grants, Layer.merge(installed([...accounts, { account: "s-d", integration: "site", number: 11, placement: "device", state: "signedOut" }, { account: "s-e", integration: "site", number: 12, placement: "device", state: "deleting" }, { account: "s-f", integration: "site", number: 13, placement: "device", state: "checkpoint" }, { account: "s-g", integration: "site", number: 14, placement: "device", state: "active" }, { account: "o-2", integration: "other", number: 2, placement: "device", state: "paused" }], { site: plain }), Layer.succeed(ShellControl)(shell)), (client) =>

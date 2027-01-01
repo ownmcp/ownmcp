@@ -68,6 +68,7 @@ const daemon = async (env: Environment) => {
       if (!line.startsWith("{")) continue;
       const request = JSON.parse(line) as { readonly method: string; readonly id?: unknown; readonly params?: unknown };
       if (request.method === "@effect/rpc/Ping") await reply({ jsonrpc: "2.0", method: "@effect/rpc/Pong" });
+      if (request.method === "updates.show") await reply({ jsonrpc: "2.0", id: request.id, result: { enabled: true } });
       if (request.method === "autostart.show") await reply({ jsonrpc: "2.0", id: request.id, result: { enabled: false } });
       if (request.method === "autostart.set") {
         writes.push(request.params);
@@ -213,10 +214,10 @@ describe("client profiles", () => {
     const before = await effective();
     await cli(env, ["client", "group", "--id", "default", "--desktopControl", "false"]);
     expect({ viaMcp, other: other.isError, before, after: await effective() }).toEqual({
-      viaMcp: { autostart: false, effective: { state: "available" } },
+      viaMcp: { autostart: false, updates: true, effective: { state: "available" } },
       other: true,
-      before: { autostart: false, effective: { state: "available" } },
-      after: { autostart: false, effective: { state: "blocked", source: "group_off" } },
+      before: { autostart: false, updates: true, effective: { state: "available" } },
+      after: { autostart: false, updates: true, effective: { state: "blocked", source: "group_off" } },
     });
   });
 
@@ -228,7 +229,7 @@ describe("client profiles", () => {
     const viaCli = (await cli(env, ["settings", "show", "--input", "-"], JSON.stringify(work))).output;
     const viaMcp = await within(client.callTool({ name: "ownmcp_settings_show", arguments: work }));
     expect({ viaCli, viaMcp: { isError: viaMcp.isError, ownProfileOnly: JSON.stringify(viaMcp.content).includes("An MCP client reads the group of its own profile only.") } }).toEqual({
-      viaCli: { autostart: false, effective: { state: "blocked", source: "group_off" } },
+      viaCli: { autostart: false, updates: true, effective: { state: "blocked", source: "group_off" } },
       viaMcp: { isError: true, ownProfileOnly: true },
     });
   });

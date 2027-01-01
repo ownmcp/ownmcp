@@ -22,6 +22,7 @@ export const standInRegistry = (folder: string, line = 1) => {
   mkdirSync(folder, { recursive: true });
   let asked = 0;
   const needs: Array<AccountNeeds> = [];
+  const busy: Array<boolean> = [];
   const arrivals: Array<AssistantArrival> = [];
   let state: RegistryState = { line, running: false, failure: "offline" };
   const bytesOf = (recipes: ReadonlyArray<PublishedEntry>, withdrawn: ReadonlyArray<PublishedWithdrawal>, more: object = {}) => new TextEncoder().encode(JSON.stringify({ format: 1, recipes, withdrawn, ...more }));
@@ -34,12 +35,15 @@ export const standInRegistry = (folder: string, line = 1) => {
     present: true,
     autostart: refused,
     setAutostart: () => refused,
+    updates: refused,
+    setUpdates: () => refused,
     registry: Effect.sync(() => state),
     refreshRegistry: Effect.sync(() => {
       asked += 1;
       return state;
     }),
     need: (next) => Effect.sync(() => void needs.push(next)),
+    busy: (next) => Effect.sync(() => void busy.push(next)),
     arrived: (arrival) => Effect.sync(() => void arrivals.push(arrival)),
     openFolder: () => refused,
   };
@@ -47,10 +51,11 @@ export const standInRegistry = (folder: string, line = 1) => {
     shell,
     asked: () => asked,
     needs,
+    busy,
     arrivals,
     publish: (recipes: ReadonlyArray<PublishedEntry>, withdrawn: ReadonlyArray<PublishedWithdrawal> = [], more?: object) => names(bytesOf(recipes, withdrawn, more)),
     damage: (recipes: ReadonlyArray<PublishedEntry>) => names(bytesOf(recipes, []), "0".repeat(64)),
   };
 };
 
-export const absentShell: ShellControl = { present: false, autostart: refused, setAutostart: () => refused, registry: refused, refreshRegistry: refused, need: () => refused, arrived: () => refused, openFolder: () => refused };
+export const absentShell: ShellControl = { present: false, autostart: refused, setAutostart: () => refused, updates: refused, setUpdates: () => refused, registry: refused, refreshRegistry: refused, need: () => refused, busy: () => refused, arrived: () => refused, openFolder: () => refused };

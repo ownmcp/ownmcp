@@ -54,6 +54,20 @@ impl ownmcp_control::Needs for Off {
     fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>, _: bool) {}
 }
 
+impl ownmcp_control::UpdateSetting for Off {
+    fn updates(&self) -> bool {
+        true
+    }
+
+    fn set_updates(&self, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+impl ownmcp_control::Work for Off {
+    fn busy(&self, _: bool) {}
+}
+
 impl ownmcp_control::Arrivals for Off {
     fn arrived(&self, _: ownmcp_control::generated::AssistantArrivedParams) -> bool {
         false
@@ -301,6 +315,20 @@ impl ownmcp_control::Registry for SlowEntry {
 
 impl ownmcp_control::Needs for SlowEntry {
     fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>, _: bool) {}
+}
+
+impl ownmcp_control::UpdateSetting for SlowEntry {
+    fn updates(&self) -> bool {
+        true
+    }
+
+    fn set_updates(&self, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+impl ownmcp_control::Work for SlowEntry {
+    fn busy(&self, _: bool) {}
 }
 
 impl ownmcp_control::Arrivals for SlowEntry {
