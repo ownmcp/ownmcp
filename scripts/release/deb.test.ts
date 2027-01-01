@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import linux from "../../apps/desktop/src-tauri/tauri.linux.conf.json";
+import release from "../../apps/desktop/src-tauri/tauri.release.json";
+import { required } from "../../release/targets.ts";
 import { expectedControl, expectedDepends, expectedFiles, floor, gstPlugin, highestGlibc, imageProblems, type Inventory, inventoryProblems, parseOsRelease } from "./deb.ts";
 
 const versionReferences = `
@@ -28,6 +30,15 @@ describe("the DEB inventory", () => {
 
   test("has the desktop file under the product name, which a notification names", () => {
     expect(expectedFiles.filter((file) => file.endsWith(".desktop")).map(String)).toEqual([`usr/share/applications/${linux.productName}.desktop`]);
+  });
+
+  test("has each icon the app is built with, 48 px for a notification on Xfce among them", () => {
+    const sizes: Readonly<Record<string, string>> = { "32x32": "32x32", "48x48": "48x48", "128x128": "128x128", "128x128@2x": "256x256@2" };
+    const built = release.bundle.icon.filter((icon) => icon.endsWith(".png")).map((icon) => `usr/share/icons/hicolor/${sizes[icon.slice("icons/".length, -".png".length)]}/apps/ownmcp-desktop.png`);
+    const isIcon = (file: string) => file.startsWith("usr/share/icons/");
+    expect(built).toContain("usr/share/icons/hicolor/48x48/apps/ownmcp-desktop.png");
+    expect(expectedFiles.map(String).filter(isIcon)).toEqual(built);
+    expect(required["linux-x86_64"].map(({ member }) => member).filter(isIcon)).toEqual(built);
   });
 
   test("names a missing repair.txt, a plugin with other bytes, an extra dependency and a binary above the glibc floor", () => {
