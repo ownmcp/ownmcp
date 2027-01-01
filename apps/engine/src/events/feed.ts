@@ -7,6 +7,7 @@ import { Context, Data, Effect, Layer, Result } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
 import { AccountSource, Recipes } from "../accounts.ts";
 import { PlatformTools } from "../admission.ts";
+import { Bridges } from "../bridge/stops.ts";
 import { Mirror, type OwnInstallation, storeLockedBy } from "../daemon.ts";
 import { AuthorityGate, type Side } from "../gate.ts";
 import { GrantAuthority } from "../grant-generation.ts";
@@ -210,6 +211,7 @@ export const makeFeeds = Effect.fnUntraced(function* (ownInstallation: OwnInstal
   const source = yield* AccountSource;
   const offered = yield* Offered;
   const recipes = yield* Recipes;
+  const bridges = yield* Bridges;
   const platform = yield* PlatformTools;
   const mirror = yield* Mirror;
   const { resume } = yield* DeviceStores;
@@ -235,7 +237,7 @@ export const makeFeeds = Effect.fnUntraced(function* (ownInstallation: OwnInstal
       if (row.paused) return yield* refuse(paused);
       const { integration } = row;
       const offer = offers.find(({ provider, tools: offeredTools }) => provider.id === integration && Result.isSuccess(offeredTools));
-      if (offer === undefined) return yield* refuse(recipes.missing(integration));
+      if (offer === undefined || bridges.isStopped(integration)) return yield* refuse(recipes.missing(integration));
       const installation = yield* Effect.mapError(ownInstallation, (error) => new Refused({ error }));
       const kinds = offer.provider.openKinds(current, account);
       const opens = (next: Grant) => {
