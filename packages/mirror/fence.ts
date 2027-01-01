@@ -370,18 +370,18 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
       );
     });
 
-  const startConnected = (attempt: string, account: string) =>
+  const startFinished = (attempt: string, result: StartResult) =>
     Effect.gen(function* () {
       const row = yield* start(attempt);
-      if (row !== undefined) yield* startEnded(row, { _tag: "Connected", account }, yield* Clock.currentTimeMillis);
+      if (row !== undefined) yield* startEnded(row, result, yield* Clock.currentTimeMillis);
     });
 
-  const finished = (attempt: string) =>
+  const finished = (attempt: string, end?: StartResult) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const row = yield* candidate(attempt);
         if (row === undefined) return undefined;
-        if (row.account !== null) yield* startConnected(attempt, row.account);
+        if (row.account !== null) yield* startFinished(attempt, end ?? { _tag: "Connected", account: row.account });
         if (row.former !== null) return yield* handedOver(row, { ...ownFiles(row), folder: row.former, account: row.account });
         yield* sql`DELETE FROM candidate WHERE attempt = ${attempt}`;
         return undefined;

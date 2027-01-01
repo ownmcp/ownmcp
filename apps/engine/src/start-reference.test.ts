@@ -4,10 +4,12 @@ import { cpSync, existsSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DateTime, Duration, Effect, Fiber, Latch } from "effect";
 import { TestClock } from "effect/testing";
+import { connectedAs, connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
-import { type Cut, cutting, engineAt, fenceHeld, inFenceFile, personOf, signIn } from "../test/saved-accounts.ts";
+import { type Cut, cutting, engineAt, fenceHeld, inFenceFile, personOf, sessionOf, signIn } from "../test/saved-accounts.ts";
 import { began, codeStep, guestWith, pageStep, pinStep, type ScriptedBridge, scriptedBridge, type Seen, type StepsWorld, until, withBridges, wordOf } from "../test/scripted-steps.ts";
 import { mirrorLayout, registryFile } from "./mirror-layout.ts";
+import type { SignedIn } from "./saved-accounts.ts";
 
 const referenceAt = (time: number, number = 1) => {
   const hex = time.toString(16).padStart(12, "0");
@@ -41,6 +43,8 @@ const writesFail = (isFailing: (statement: string) => boolean) => ({
     if (path.basename(file) === path.basename(mirrorLayout("").fence) && /^\s*(?:INSERT|UPDATE|DELETE)\b/iu.test(statement) && isFailing(statement)) throw new Error("The write of the fence failed.");
   },
 });
+
+const publishes = (statement: string) => /^UPDATE candidate SET .*former/u.test(statement);
 
 const repairing = (world: StepsWorld, bridge: ScriptedBridge) =>
   Effect.gen(function* () {
@@ -297,7 +301,7 @@ describe("an end that cannot be stored", () => {
     let isPublishing = false;
     const [before, after] = [scriptedBridge(), scriptedBridge()];
     const fixture = writesFail((statement) => {
-      isPublishing ||= /^UPDATE sign_in_start SET publishing/u.test(statement);
+      isPublishing ||= publishes(statement);
       return isPublishing && /^INSERT INTO sign_in_start /u.test(statement);
     });
     const first = await withBridges(
@@ -402,7 +406,7 @@ describe("an end that cannot be stored", () => {
     let isPublishing = false;
     const [before, after] = [scriptedBridge(), scriptedBridge()];
     const fixture = writesFail((statement) => {
-      isPublishing ||= /^UPDATE sign_in_start SET publishing/u.test(statement);
+      isPublishing ||= publishes(statement);
       return isFull && isPublishing && /^INSERT INTO sign_in_start /u.test(statement);
     });
     const first = await withBridges(
@@ -841,13 +845,17 @@ describe("a cut at any write of the publication", () => {
   const row = { attempt: mine, caller: "owner", arguments: "same", integration, issued: began };
   const cuts: ReadonlyArray<Cut> = ["killBefore", "killAfter"];
 
-  const walked = async (repairs: boolean) => {
+  const signedIn = (folder: string, repairs?: SignedIn["repairs"]): SignedIn => ({ session: sessionOf(folder, "new"), isFree: () => true, freed: () => Effect.void, away: (_, work) => work, ...(repairs === undefined ? {} : { repairs }) });
+
+  const walked = async (way: "add" | "add again" | "window" | "bridge") => {
+    const repairs = way === "window" || way === "bridge";
     const base = path.join(scratch("start-publication"), "base");
     const made = await engineAt(base);
-    const prepared = repairs ? await made.run(made.saved.prepare(integration)) : undefined;
+    const prepared = way === "add" ? undefined : await made.run(made.saved.prepare(integration));
     if (prepared !== undefined) await made.publish(prepared, "ann");
     await made.close();
     const account = prepared?.account ?? null;
+    const number = account === null ? 0 : 1;
     const run = async (plan: ReadonlyMap<number, Cut>) => {
       const root = path.join(scratch("start-publication"), "root");
       cpSync(base, root, { recursive: true });
@@ -855,25 +863,50 @@ describe("a cut at any write of the publication", () => {
       const engine = await engineAt(root, seams);
       const work = Effect.gen(function* () {
         yield* engine.stores.ensure;
-        yield* Effect.promise(() => engine.inFence((held) => held.startAccepted({ ...row, account, number: account === null ? null : 1 })));
-        if (account !== null) return yield* Effect.asVoid(engine.saved.confirm(account, 1, "several", personOf("ann"), mine));
+        yield* Effect.promise(() => engine.inFence((held) => held.startAccepted({ ...row, account: repairs ? account : null, number: repairs ? number : null })));
+        if (way === "window" && account !== null) return yield* Effect.asVoid(engine.saved.confirm(account, 1, "several", personOf("ann"), mine));
         const fresh = yield* engine.saved.prepare(integration, undefined, mine);
         signIn(root, fresh.folder, "ann");
-        yield* Effect.asVoid(engine.saved.publish(fresh, personOf("ann"), "several"));
+        yield* Effect.asVoid(engine.saved.publish(fresh, personOf("ann"), "several", undefined, signedIn(fresh.folder, way === "bridge" && account !== null ? { account, connection: number } : undefined)));
       });
       await engine.run(Effect.exit(work));
       await engine.close();
       const last = await engineAt(root);
       const connection = (await last.known()).find((held) => account === null || held.account === account)?.held?.connection ?? 0;
+      const moves = connection - number;
       const result = (await last.inFence((held) => held.start(mine)))?.result?._tag;
       await last.close();
-      return { points, agrees: result === undefined || (result === "Connected") === (connection === (account === null ? 1 : 2)), result };
+      return { points, agrees: result === undefined || (result === "Connected" ? moves === 1 : moves === 0), moves, result };
     };
     const whole = await run(new Map());
     const plans = whole.points.flatMap((_, at) => cuts.map((cut) => new Map([[at, cut]])));
     const results = [];
     for (const plan of plans) results.push(await run(plan));
-    return { agrees: [whole, ...results].every(({ agrees }) => agrees), whole: whole.result, results: new Set(results.map(({ result }) => result)) };
+    return { agrees: [whole, ...results].every(({ agrees }) => agrees), whole: [whole.result, whole.moves], results: new Set(results.map(({ result }) => result)) };
+  };
+
+  type Step = "begins" | "connects" | "connects beside" | "disconnects";
+
+  const ruled = async (way: "window" | "bridge", steps: ReadonlyArray<Step>) => {
+    const root = path.join(scratch("start-ruled"), "root");
+    const engine = await engineAt(root);
+    const prepared = await engine.run(engine.saved.prepare(integration));
+    await engine.publish(prepared, "ann");
+    const { account } = prepared;
+    const numberNow = async () => (await engine.known())[0]?.held?.connection ?? 0;
+    await engine.inFence((held) => held.startAccepted({ ...row, account, number: 1 }));
+    if (way === "bridge") await engine.run(engine.saved.prepare(integration, undefined, mine));
+    for (const step of steps) {
+      if (step === "begins") await engine.inFence((held) => (way === "window" ? held.startPublishing(mine, true) : Effect.asVoid(held.rejoined(mine, account, 1, personOf("ann").scope))));
+      if (step === "disconnects") await engine.disconnect(account);
+      if (step === "connects") await engine.run(Effect.flatMap(engine.registry.connect(account, await numberNow(), "several"), () => Effect.void));
+      if (step === "connects beside") await engine.run(engine.saved.confirm(account, await numberNow(), "several", personOf("ann"), other));
+    }
+    await engine.close();
+    const last = await engineAt(root);
+    const result = (await last.inFence((held) => held.start(mine)))?.result;
+    await last.close();
+    return result;
   };
 
   test.each([
@@ -886,29 +919,109 @@ describe("a cut at any write of the publication", () => {
     ["connected", ["begins", "connects"], "Connected"],
     ["connected, and the account was disconnected later", ["begins", "connects", "disconnects"], "Failed"],
     ["connected, and a later repair did too", ["begins", "connects", "connects beside"], "Connected"],
-  ] as const)("knows of a repair that %s", async (_, steps, expected) => {
-    const root = path.join(scratch("start-ruled"), "root");
-    const engine = await engineAt(root);
-    const prepared = await engine.run(engine.saved.prepare(integration));
-    await engine.publish(prepared, "ann");
-    const { account } = prepared;
-    const numberNow = async () => (await engine.known())[0]?.held?.connection ?? 0;
-    await engine.inFence((held) => held.startAccepted({ ...row, account, number: 1 }));
-    for (const step of steps) {
-      if (step === "begins") await engine.inFence((held) => held.startPublishing(mine, true));
-      if (step === "disconnects") await engine.disconnect(account);
-      if (step === "connects") await engine.run(Effect.flatMap(engine.registry.connect(account, await numberNow(), "several"), () => Effect.void));
-      if (step === "connects beside") await engine.run(engine.saved.confirm(account, await numberNow(), "several", personOf("ann"), other));
-    }
-    await engine.close();
-    const last = await engineAt(root);
-    const result = (await last.inFence((held) => held.start(mine)))?.result;
-    await last.close();
-    expect(result).toMatchObject({ _tag: expected, ...(expected === "Failed" ? { error: { _tag: "OutcomeUnknown" } } : {}) });
+  ] as const)("knows of a repair that %s, in a window and at a bridge", async (_, steps, expected) => {
+    expect([await ruled("window", steps), await ruled("bridge", steps)]).toMatchObject(["window", "bridge"].map(() => ({ _tag: expected, ...(expected === "Failed" ? { error: { _tag: "OutcomeUnknown" } } : {}) })));
+  });
+  test.each([
+    ["a new account", "add"],
+    ["an add for a connected account", "add again"],
+    ["a repair in a window", "window"],
+    ["a repair at a bridge", "bridge"],
+  ] as const)("answers connected if the number of the account moved by one and cancelled if it did not move: %s", async (_, way) => {
+    const { agrees, whole, results } = await walked(way);
+    expect({ agrees, whole, both: results.has("Connected") && results.has("Cancelled") }).toEqual({ agrees: true, whole: ["Connected", 1], both: true });
+  });
+});
+
+describe("a repair in a window that is connected, but whose end cannot be stored", () => {
+  test("is connected after a restart, and opens no window", async () => {
+    const root = scratch("start-window");
+    const browser = scriptedBrowser(root);
+    const attempt = Bun.randomUUIDv7();
+    let isPublishing = false;
+    const fixture = writesFail((statement) => {
+      isPublishing ||= /^UPDATE sign_in_start SET publishing/u.test(statement);
+      return isPublishing && /^INSERT INTO sign_in_start /u.test(statement);
+    });
+    const first = await connectEngineAt(root, browser, { fixture });
+    const account = await connectedAs(first, browser, "ann");
+    await first.send({ account, attempt });
+    await first.waits(attempt);
+    browser.signsIn("ann");
+    browser.closes();
+    const told = await first.ends(attempt);
+    await first.stop();
+    const windows = browser.windows.length;
+    const second = await connectEngineAt(root, browser);
+    const again = await second.send({ account, attempt });
+    await second.stop();
+    expect({ told, again, opened: browser.windows.length - windows }).toEqual({ told: { error: "StoreLocked" }, again: { state: "connected", attempt, account }, opened: 0 });
+  }, 60_000);
+});
+
+describe("a repair that an add of the same person ends", () => {
+  test.each(["connected", "disconnected"] as const)("is ended by the engine, also after a restart: the account is %s", async (state) => {
+    const [before, after] = [scriptedBridge({ accounts: "several" }), scriptedBridge({ accounts: "several" })];
+    const first = await withBridges("start-beside", { relay: before }, (world) =>
+      Effect.gen(function* () {
+        const account = yield* world.connected(before, relay, "ann");
+        if (state === "disconnected") yield* world.disconnect(account);
+        yield* world.begins(before, { account }, mine);
+        const added = yield* world.connected(before, relay, "ann");
+        const seen = yield* world.follow(mine);
+        yield* world.close;
+        return { account, added, seen, root: world.root };
+      }),
+    );
+    const again = await withBridges("start-beside", { relay: after }, (world) => world.asks({ account: first.account }, mine), { root: first.root, at: began + 5_000 });
+    expect({ added: first.added, seen: first.seen, again, runs: after.runs.length }).toEqual({ added: first.account, seen: byEngine, again: byEngine, runs: 0 });
+  });
+});
+
+describe("an attempt of an assistant for a connected account that it does not manage", () => {
+  const denied = { _tag: "GrantDenied" } as const;
+  const guest = guestWith("work", []);
+
+  test("is denied, and so is the next attempt, which opens nothing", () => {
+    const bridge = scriptedBridge({ accounts: "several" });
+    return withBridges("start-denied", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        yield* world.connected(bridge, relay, "ann");
+        yield* world.beginsFor(bridge, guest, relay, mine);
+        bridge.last().ends(ann);
+        yield* world.word(mine, "GrantDenied");
+        const runs = bridge.runs.length;
+        const seen = yield* Effect.all([world.asksFor(guest, relay, mine), world.asksFor(guest, relay, other)]);
+        expect({ seen, opened: bridge.runs.length - runs, rows: startsIn(world.root).map(([attempt]) => attempt) }).toEqual({ seen: [denied, denied], opened: 0, rows: [mine] });
+      }),
+    );
   });
 
-  test.each([["a new account", false], ["a repair", true]] as const)("answers connected if the account is connected and cancelled if not: %s", async (_, repairs) => {
-    const { agrees, whole, results } = await walked(repairs);
-    expect({ agrees, whole, both: results.has("Connected") && results.has("Cancelled") }).toEqual({ agrees: true, whole: "Connected", both: true });
+  test("is denied after a restart without the account or its state, and the next attempt opens a sign-in", async () => {
+    const [before, after] = [scriptedBridge({ accounts: "several" }), scriptedBridge({ accounts: "several" })];
+    const first = await withBridges("start-denied-cut", { relay: before }, (world) =>
+      Effect.gen(function* () {
+        const account = yield* world.connected(before, relay, "ann");
+        yield* world.beginsFor(before, guest, relay, mine);
+        before.last().ends(ann);
+        yield* world.word(mine, "GrantDenied");
+        yield* world.close;
+        return { account, root: world.root };
+      }),
+    );
+    const row = JSON.stringify(inFenceFile(first.root, "SELECT * FROM sign_in_start"));
+    const seen = await withBridges(
+      "start-denied-cut",
+      { relay: after },
+      (world) =>
+        Effect.gen(function* () {
+          const told = yield* Effect.all([world.asksFor(guest, relay, mine), world.followsFor(guest, mine)]);
+          const opened = after.runs.length;
+          yield* world.beginsFor(after, guest, relay, other);
+          return { told, opened, next: after.runs.length };
+        }),
+      { root: first.root, at: began + 5_000 },
+    );
+    expect({ seen, named: row.includes(first.account), isKept: row.includes(mine) }).toEqual({ seen: { told: [denied, denied], opened: 0, next: 1 }, named: false, isKept: true });
   });
 });
