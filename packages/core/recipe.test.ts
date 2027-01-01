@@ -4,9 +4,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp.dev/contracts/errors";
-import { type Coverage, type ReplayCase, validateCases } from "@ownmcp.dev/format/cases";
+import { type Coverage, type Exchange, type ReplayCase, validateCases } from "@ownmcp.dev/format/cases";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
 import { advance, type Sequence } from "@ownmcp.dev/format/evidence";
+import { partNames } from "@ownmcp.dev/format/parts";
 import { type CallVerdict, pageCodec, runCase } from "@ownmcp.dev/format/replay";
 import { summarizeTool } from "@ownmcp.dev/format/summary";
 import { Deferred, Effect, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
@@ -17,6 +18,7 @@ import { type Journal } from "./journal.ts";
 import { answerOf, fenceOf, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { MirrorPages } from "./mirror-pages.ts";
 import { type CompileFailure, type CompiledTools, compileRecipe, compileTools, type RecipeContext } from "./recipe.ts";
+import { people } from "../format/test/people.ts";
 import { layerZones } from "./schedule.ts";
 import { always, fencedBy, grantedFor, principal, session } from "./test/dispatch.ts";
 import { advance as elapse, budgetOf, runAt, start, withJournal } from "./test/journal-store.ts";
@@ -139,9 +141,9 @@ const replayed = async (replayCase: ReplayCase, input: Json = replayCase.input ?
   return { outcome, sent, claims };
 };
 
-const withReply = (replayCase: ReplayCase, index: number, reply: ReplayCase["exchanges"][number]["reply"]): ReplayCase => ({
+const withReply = (replayCase: ReplayCase, index: number, reply: Exchange["reply"]): ReplayCase => ({
   ...replayCase,
-  exchanges: replayCase.exchanges.map((exchange, at) => (at === index ? (reply === undefined ? { request: exchange.request } : { ...exchange, reply }) : exchange)),
+  exchanges: replayCase.exchanges.map((exchange, at) => (at === index && "request" in exchange ? (reply === undefined ? { request: exchange.request } : { ...exchange, reply }) : exchange)),
 });
 
 const fits = (codec: Schema.Codec<unknown, unknown>, value: Json) => Result.isSuccess(Schema.decodeUnknownResult(Schema.toCodecJson(codec), { onExcessProperty: "error" })(value));
@@ -432,7 +434,8 @@ describe("a write that answers 409", () => {
   test("is rejected for a token that the site never issued for it, and stays unknown for a token that is already used", async () => {
     const committed = caseOf("send_message", "committed");
     const unused = withReply(committed, 2, { status: 409, json: { error: "token", applied: false, token: "t-1" } });
-    const used = withReply(committed, 2, committed.exchanges[2]?.repeat);
+    const sent = committed.exchanges[2];
+    const used = withReply(committed, 2, sent !== undefined && "request" in sent ? sent.repeat : undefined);
     expect([await replayed(unused), await replayed(used)]).toEqual([
       { outcome: { error: "UpstreamChanged" }, sent: 3, claims: ["settled rejected"] },
       { outcome: { error: "OutcomeUnknown" }, sent: 3, claims: ["dispatched maybe_committed"] },
@@ -511,6 +514,35 @@ describe("the write condition", () => {
     const tools = Result.getOrThrow(compileTools(unconditioned, context));
     const committed = caseOf("send_message", "committed");
     expect(await sentWith(committed, committed.input, tools)).toEqual({ outcome: { error: "UpstreamChanged" }, sent: 0, claims: [], subjects: [] });
+  });
+});
+
+describe("an integration with parts that this engine lacks", () => {
+  test("is refused with the name and the place of each part", () => {
+    const failure = Result.getOrThrow(Result.flip(compileRecipe(people(), context)));
+    if (failure._tag !== "PartMissing") throw new Error(`The integration is refused as ${failure._tag}.`);
+    expect([...new Set(failure.parts.map(({ name }) => name))].toSorted()).toEqual([...partNames].toSorted());
+    const places = [
+      { name: "press", pointer: "/tools/apply/task" },
+      { name: "exclusive_session", pointer: "/operations/send/condition" },
+      { name: "apartSeconds", pointer: "/limits/classes/changes/apartSeconds" },
+    ] as const;
+    for (const place of places) expect(failure.parts).toContainEqual(place);
+  });
+});
+
+describe("a tool with two tasks", () => {
+  const sessionFor = withOperation("session", ({ subject: _, ...operation }) => ({ ...operation, path: "/session/{device}", input: { type: "object", properties: { device: { type: "string" } }, required: ["device"] }, request: { slots: { device: { from: "input", field: "device" } } } })).operations["session"] ?? {};
+  const two = validated({ ...source, operations: { ...source.operations, sessionFor }, tools: { ...source.tools, whoami: { description: "Reads the account.", task: { kind: "single", operation: "session" }, given: { field: "device", task: { kind: "single", operation: "sessionFor" } } } } });
+  const tools = Result.getOrThrow(compileRecipe(two, context));
+  const origin = "http://127.0.0.1:8787";
+  const reads = (input: Json, route: string) => replayed({ id: "either", tool: "whoami", input: {}, expect: { result: null }, exchanges: [{ request: { method: "GET", url: `${origin}${route}` }, reply: { status: 200, json: { account: { id: "a" } } } }] }, input, tools);
+
+  test("sends the second request only if the call sets its field", async () => {
+    expect([await reads({}, "/session"), await reads({ device: "d-1" }, "/session/d-1")]).toEqual([
+      { outcome: { result: { id: "a" } }, sent: 1, claims: ["settled committed"] },
+      { outcome: { result: { id: "a" } }, sent: 1, claims: ["settled committed"] },
+    ]);
   });
 });
 
@@ -947,7 +979,7 @@ describe("an account that the site answered with 999 or 429", () => {
   const committed = caseOf("send_message", "committed");
   const refused = { applied: false, token: "t-1" };
 
-  const thenServed = (replayCase: ReplayCase, index: number, reply: ReplayCase["exchanges"][number]["reply"]): ReplayCase => ({
+  const thenServed = (replayCase: ReplayCase, index: number, reply: Exchange["reply"]): ReplayCase => ({
     ...replayCase,
     exchanges: [...withReply(replayCase, index, reply).exchanges.slice(0, index + 1), ...replayCase.exchanges],
   });

@@ -288,12 +288,12 @@ describe("nameCheck", () => {
   });
 
   test("names each class and route that a tool did not use before its task got another kind, and passes another kind alone", () => {
-    const single: Edit = (document) => void (tool(document, "list_messages").task = { kind: "single", operation: "listMessages" });
-    const counted: Edit = (document) => void Object.assign(operation(document, "listMessages"), { class: "message", route: "send" });
+    const single: Edit = (document) => void (tool(document, "read_conversation").task = { kind: "single", operation: "findConversation" });
+    const counted: Edit = (document) => void Object.assign(operation(document, "findConversation"), { class: "message", route: "send" });
     expect({ counted: changesOf(single, counted), alone: changesOf(single) }).toEqual({
       counted: [
-        { _tag: "ToolClassAdded", tool: "list_messages", class: "message" },
-        { _tag: "ToolRouteAdded", tool: "list_messages", route: "send" },
+        { _tag: "ToolClassAdded", tool: "read_conversation", class: "message" },
+        { _tag: "ToolRouteAdded", tool: "read_conversation", route: "send" },
       ],
       alone: [],
     });
