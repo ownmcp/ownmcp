@@ -7,7 +7,7 @@ import { Html } from "effect/ui/html";
 import { actionOf, commonOrigin, matches, ownOrigins, siteOf, touches } from "../access/actions.ts";
 import { AccountChips, revealChip } from "../access/chips.ts";
 import { Holder } from "../access/contract.ts";
-import { type Account, type Action, cycle, type Draft, dirty, keyOf, levelLine, mixedReason, payload, saveNote, start, stateOf } from "../access/draft.ts";
+import { type Account, type Action, cycle, type Draft, dirty, isNew, keyOf, levelLine, mixedReason, payload, saveNote, start, stateOf } from "../access/draft.ts";
 import { accessReads, accountsOf, Changed, changedLine, DraftModel, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
 import { collectiveState, type Group, type SectionLevel, sectionLevel, sectionsOf, setSection } from "../access/sections.ts";
 import { nameOf } from "../assistant-programs.ts";
@@ -52,7 +52,7 @@ const IntegrationMessage = UiSchema.TaggedEnum({
 });
 
 const IntegrationEvents = UiSchema.TaggedEnum({
-  Named: { label: Schema.NullOr(Schema.String) },
+  Named: { holder: Schema.NullOr(Schema.String), label: Schema.NullOr(Schema.String) },
 });
 
 class SaveIntegration extends Command.Service<SaveIntegration>()("ownmcp/SaveIntegration", {
@@ -136,7 +136,7 @@ export const AssistantIntegrationNoDeps = Html.component({
     const holder = $.model.profile ?? $.model.registration;
     const named = (held: ClientProfile | ClientRegistration | null, next: AccessView | null) => {
       const title = titleOf(held);
-      return IntegrationEvents.Named({ label: title === null ? null : `${title} / ${label(next) ?? integration}` });
+      return IntegrationEvents.Named({ holder: title, label: title === null ? null : (label(next) ?? integration) });
     };
     const edit = (change: (draft: Draft, accounts: ReadonlyArray<Account>) => Draft) =>
       access === null ? $ : $.evolve({ access: { ...access, draft: change(access.draft, ownAccounts(access.accounts, integration)) } });
@@ -256,13 +256,11 @@ export const AssistantIntegrationNoDeps = Html.component({
           class: "mt-0.5",
         }),
         h.div.class("flex min-w-0 grow flex-col @2xl:flex-row @2xl:flex-wrap @2xl:gap-x-4").children(
-          h.label.attr("for", box).class(cn("flex min-w-0 flex-wrap items-center gap-x-2 text-sm leading-5 @2xl:w-2/5 @2xl:shrink-0", locked && "text-muted-foreground")).children(
-            h.span.class("min-w-0 wrap-break-word").children(action.label),
-            draft.grant.newTools === "off" && !draft.saved.known.includes(action.name) ? Badge(h, {}).children("New") : null,
-          ),
+          h.label.attr("for", box).class(cn("min-w-0 text-sm leading-5 wrap-break-word @2xl:w-2/5 @2xl:shrink-0", locked && "text-muted-foreground")).children(action.label),
           h.p.class("text-muted-foreground min-w-0 grow text-sm leading-5 wrap-break-word @2xl:min-w-1/4 @2xl:basis-0").children(where),
           reason === null ? null : h.p.class(cn("min-w-0 text-sm leading-5 wrap-break-word", locked ? "text-foreground/70" : "text-muted-foreground")).children(reason),
         ),
+        h.div.class("flex w-11 shrink-0 justify-end").children(isNew(draft, accounts, action) ? h.label.attr("for", box).class("flex").children(Badge(h, {}).children("New")) : null),
         Badge(h, { variant: "outline", class: cn("shrink-0", locked && "text-muted-foreground") }).children(action.effect === "write" ? "Writes" : "Reads"),
       );
     };

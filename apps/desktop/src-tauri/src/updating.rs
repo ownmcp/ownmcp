@@ -167,7 +167,7 @@ impl Keeper {
             Row::NotInstalled { version } if waited(version) => (
                 version,
                 format!("OwnMCP {version} did not install"),
-                format!("This device keeps OwnMCP {installed}."),
+                format!("This {} keeps OwnMCP {installed}.", if cfg!(target_os = "macos") { "Mac" } else { "device" }),
             ),
             _ => return None,
         };

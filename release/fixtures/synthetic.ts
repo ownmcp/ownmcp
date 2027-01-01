@@ -320,6 +320,7 @@ export const linuxTree = (options: Payloads = {}): Tree =>
     ["usr/lib/ownmcp/guides/signed-out.txt", file(synthetic("linux signed-out guide"))],
     ["usr/share/applications/ownmcp.desktop", file(synthetic("linux desktop entry"))],
     ["usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png", file(synthetic("linux icon 32"))],
+    ["usr/share/icons/hicolor/48x48/apps/ownmcp-desktop.png", file(synthetic("linux icon 48"))],
     ["usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png", file(synthetic("linux icon 128"))],
     ["usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png", file(synthetic("linux icon 256"))],
     ["usr/lib/ownmcp/bridge.lock.json", file(options.lock ?? lockFixture)],

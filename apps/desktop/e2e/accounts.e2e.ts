@@ -110,6 +110,41 @@ test.describe("the list", () => {
     await expect(resume("alex-morgan-consulting")).toBeInViewport({ ratio: 1 });
     expect(await page.locator("[data-location]").evaluate((panel) => [panel.scrollWidth - panel.clientWidth, document.documentElement.scrollWidth - innerWidth])).toEqual([0, 0]);
   });
+
+  test.describe("a row with a long label", () => {
+    const label = "alexandra-catherine-morgan-consulting-and-advisory-services";
+
+    const placed = async (part: Locator) => {
+      const box = await part.boundingBox();
+      if (box === null) throw new Error("This part of the row is not on the screen.");
+      return { left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height };
+    };
+
+    const rowAt = async (page: Page, window: number, list: number) => {
+      await page.setViewportSize({ width: window, height: 720 });
+      const { row, rows, resume, more } = await open(page, [account("linkedin-1", label, "linkedin", "paused")]);
+      await expect(rows).toHaveCount(1);
+      expect(await page.locator("[data-location]").getByRole("list").evaluate((element: HTMLElement) => element.offsetWidth)).toBe(list);
+      const text = row(label).getByText(label, { exact: true });
+      const [name, badge, button, menu] = await Promise.all([placed(text), placed(row(label).locator("[data-slot=badge]")), placed(resume(label)), placed(more(label))]);
+      return { text, place: row(label).getByText("This device", { exact: true }), name, badge, button, menu, height: (await placed(rows)).bottom - (await placed(rows)).top };
+    };
+
+    test("keeps name, state, button and menu side by side in a list of 632 px, and the label ends in an ellipsis", async ({ page }) => {
+      const { text, place, name, badge, button, menu, height } = await rowAt(page, 680, 632);
+      for (const [before, after] of [[name, badge], [badge, button], [button, menu]] as const) expect(after.left).toBeGreaterThanOrEqual(before.right);
+      for (const part of [badge, button, menu]) expect(Math.abs((part.top + part.bottom) / 2 - (button.top + button.bottom) / 2)).toBeLessThanOrEqual(1);
+      expect(height).toBeLessThan(70);
+      expect(await text.evaluate((element) => [element.scrollWidth > element.clientWidth, getComputedStyle(element).textOverflow])).toEqual([true, "ellipsis"]);
+      await expect(place).toBeHidden();
+    });
+
+    test("puts the state below the name and the button below the menu in a list of 560 px", async ({ page }) => {
+      const { name, badge, button, menu } = await rowAt(page, 608, 560);
+      expect(badge.top).toBeGreaterThanOrEqual(name.bottom);
+      expect(button.top).toBeGreaterThanOrEqual(menu.bottom);
+    });
+  });
 });
 
 test.describe("Resume", () => {

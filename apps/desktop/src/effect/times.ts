@@ -7,6 +7,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
 import { failureText, missingAccount, type Place, places } from "./catalog.ts";
+import { noteTimes } from "./halts.ts";
 import { readLimits } from "./limits.ts";
 import { failureLine, stoppedText } from "./pages/lines.ts";
 import { inTurnResult, rereading } from "./pages/reads.ts";
@@ -149,8 +150,10 @@ const timesOf = ({ on, revision, rules, closedDates, from }: ScheduleShown, limi
   };
 };
 
+export const readSchedule = (account: string) => Effect.tap(Effect.scoped(Effect.flatMap(engine, (client) => client["schedule show"]({ account }))), (shown) => noteTimes(account, shown));
+
 const readTimes = (account: string): Effect.Effect<Known | null, CatalogError> =>
-  Effect.scoped(Effect.flatMap(engine, (client) => client["schedule show"]({ account }))).pipe(
+  readSchedule(account).pipe(
     Effect.flatMap((shown) =>
       Effect.map(shown.rules.some(({ rule }) => rule.classes !== undefined) ? Effect.orElseSucceed(readLimits(account), () => []) : Effect.succeed([]), (limits) => timesOf(shown, limits)),
     ),

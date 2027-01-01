@@ -118,6 +118,11 @@ export const stateOf = (draft: Draft, accounts: ReadonlyArray<Account>, action: 
   return isUnknown(grant, action.name) ? { _tag: "new" } : { _tag: "off" };
 };
 
+export const isNew = (draft: Draft, accounts: ReadonlyArray<Account>, action: Action) => {
+  const grant = shown(draft, accounts);
+  return isUnknown(draft.saved, action.name) || draft.checked.some((account) => isOn(grant, accounts, action, account) && !isOn(draft.saved, accounts, action, account));
+};
+
 export const rows = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>) => actions.map((action) => ({ action, state: stateOf(draft, accounts, action) }));
 
 const setOn = (draft: Draft, account: Account, action: Action, on: boolean): Draft => {

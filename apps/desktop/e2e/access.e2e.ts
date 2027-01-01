@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { IntegrationAction } from "@ownmcp.dev/contracts/grant";
 import { expect, running, settle, test } from "./fixture.ts";
 
 const site = "https://www.linkedin.com";
@@ -12,13 +13,15 @@ const actions = [
   { name: "follow_company", effect: "write", origins: [site], entities: [{ id: "company" }] },
 ] as const;
 
+const longest = { name: "send_or_accept_a_connection_request", effect: "write", origins: [site], group: "People", entities: [{ id: "invitation", label: "Invitations" }] } as const;
+
 const selectors = ["alex-morgan", "alex-morgan-consulting", "alex-recruiting", "morgan-sales", "alex-ventures", "morgan-talent", "alex-research", "morgan-media"];
 
-type Setup = { readonly accounts?: number; readonly newTools?: "level" | "off"; readonly known?: ReadonlyArray<string>; readonly labelled?: boolean; readonly inboxOff?: boolean };
+type Setup = { readonly accounts?: number; readonly newTools?: "level" | "off"; readonly known?: ReadonlyArray<string>; readonly labelled?: boolean; readonly inboxOff?: boolean; readonly more?: ReadonlyArray<IntegrationAction> };
 
 const labelled = (selector: string) => selector.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 
-const open = async (page: Page, path: string, { accounts = 8, newTools = "level", known = [], labelled: named = false, inboxOff = false }: Setup = {}) => {
+const open = async (page: Page, path: string, { accounts = 8, newTools = "level", known = [], labelled: named = false, inboxOff = false, more = [] }: Setup = {}) => {
   await page.goto(path);
   await page.evaluate(
     ({ held, actions, newTools, known, inboxOff }) => {
@@ -31,11 +34,11 @@ const open = async (page: Page, path: string, { accounts = 8, newTools = "level"
         integrations: { linkedin: { label: "LinkedIn", logo: "<svg/>", actions } },
       };
     },
-    { held: selectors.slice(0, accounts).map((selector) => [selector, named ? labelled(selector) : selector] as const), actions, newTools, known, inboxOff },
+    { held: selectors.slice(0, accounts).map((selector) => [selector, named ? labelled(selector) : selector] as const), actions: [...actions, ...more], newTools, known, inboxOff },
   );
   await running(page);
   await expect(page.getByRole("heading", { level: 2, name: "LinkedIn" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / LinkedIn");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("LinkedIn");
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 };
 
@@ -190,10 +193,10 @@ for (const width of [1120, 390]) {
       await page.goto("/assistant/claude-desktop");
       await running(page);
       await page.locator('[data-account="linkedin/alex-morgan-consulting"] a').click();
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / LinkedIn");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("LinkedIn");
       await expect(chip(page, "alex-morgan-consulting")).toHaveAttribute("aria-checked", "true");
       await expect(chip(page, "alex-morgan")).toHaveAttribute("aria-checked", "false");
-      await expect(page.locator('a[href="/assistants"]')).toHaveAttribute("aria-current", "page");
+      await expect(page.getByLabel("Sections").locator('a[href="/assistants"]')).toHaveAttribute("aria-current", "page");
     });
 
     test("Writes Not allowed keeps every write listed and disabled under the lock line, with no All writes box", async ({ page }) => {
@@ -260,6 +263,49 @@ for (const width of [1120, 390]) {
       await page.getByRole("button", { name: "Cancel" }).click();
       await expect(added.getByRole("checkbox")).not.toBeChecked();
       await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+    });
+
+    test("allowing writes marks the actions it adds New until the change is saved", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan-consulting");
+      const fresh = page.locator("[data-action]").filter({ has: page.getByText("New", { exact: true }) });
+      const named = () => fresh.evaluateAll((rows) => rows.map((each) => each.getAttribute("data-action")).sort());
+      await expect(row(page, "save_job")).toBeVisible();
+      await expect(fresh).toHaveCount(0);
+      await section(page, "write").locator("[data-slot=select-trigger]").press("Enter");
+      await page.getByRole("option", { name: "Allowed", exact: true }).click();
+      await expect.poll(named).toEqual(["follow_company", "save_job"]);
+      await page.getByRole("button", { name: "Save" }).click();
+      await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+      await expect(row(page, "save_job").getByRole("checkbox")).toBeChecked();
+      await expect(fresh).toHaveCount(0);
+    });
+
+    test("New stands before Writes and leaves every row as it is", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan-consulting", { more: [longest] });
+      const list = section(page, "write").locator("[data-action]");
+      const fresh = list.filter({ has: page.getByText("New", { exact: true }) });
+      const columns = () =>
+        list.evaluateAll((rows) =>
+          rows.map((each) => {
+            const { left, height } = each.getBoundingClientRect();
+            return [each.getAttribute("data-action"), height, ...Array.from(each.querySelectorAll("label, p, [data-variant=outline]")).filter((part) => part.textContent !== "New").map((part) => part.getBoundingClientRect().left - left)];
+          }),
+        );
+      await section(page, "write").locator("[data-slot=select-trigger]").press("Enter");
+      await page.getByRole("option", { name: "Allowed", exact: true }).click();
+      await expect(fresh).toHaveCount(3);
+      await expect(row(page, longest.name).getByRole("checkbox", { name: "Send or accept a connection request New", exact: true })).toBeChecked();
+      const gaps = await fresh.evaluateAll((rows) =>
+        rows.map((each) => {
+          const [mark, effect] = Array.from(each.querySelectorAll("[data-slot=badge]"), (badge) => badge.getBoundingClientRect());
+          return mark === undefined || effect === undefined ? null : { down: mark.top - effect.top, apart: Math.sign(effect.left - mark.right) };
+        }),
+      );
+      expect(gaps).toEqual(Array.from({ length: 3 }, () => ({ down: 0, apart: 1 })));
+      const marked = await columns();
+      await page.getByRole("button", { name: "Save" }).click();
+      await expect(fresh).toHaveCount(0);
+      expect(await columns()).toEqual(marked);
     });
 
     test("Save sends one client grant with the read revision and the accepted action per checked account", async ({ page }) => {
@@ -418,7 +464,7 @@ for (const width of [1120, 390]) {
       await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBeGreaterThan(0);
       await expect(page.getByRole("heading", { level: 1 })).toHaveAttribute("aria-busy", "true");
       await page.evaluate(() => window.ownmcpShell.release());
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / LinkedIn");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("LinkedIn");
       await expect(page.getByRole("heading", { level: 1 })).not.toHaveAttribute("aria-busy", "true");
     });
 

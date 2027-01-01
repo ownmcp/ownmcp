@@ -8,7 +8,7 @@ import { connectCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
 import { adding, asked, canTryAgain, checkBegun, coolsUntil, dismissed, hidden, holderOf, isRunning, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, startsAfterCheck, Target, targetOf } from "./connecting.ts";
 import { CopyText } from "./copy.ts";
 import { failures, integrationCopy, lackSentence, lackWords, missingSites, newestLink, noteOf } from "./integration-copy.ts";
-import { isLoading, type Lack, lackOf, listedSites, listState, siteIn } from "./integration-state.ts";
+import { isLoading, type Lack, lackOf, listedSites, listState, onlySite, siteIn } from "./integration-state.ts";
 import { Notice } from "./locked.ts";
 import { Logo } from "./logo.ts";
 import { Button } from "./ui/button.ts";
@@ -258,8 +258,9 @@ export const SignInNoDeps = Html.component({
           Notice(h, { role: "status", icon: InfoIcon, title: integrationCopy.emptyTitle, text: integrationCopy.emptyText, describes: dialog }),
           registry === null ? null : noted(noteOf(drawn, copied, "empty"), ...ways([{ way: "check", variant: "outline" }], null)),
         );
+      const only = onlySite(drawn);
       return framed(
-        connectCopy.addText,
+        only !== null && holderOf(drawn, only.integration) !== null ? connectCopy.onlyText(only.label) : connectCopy.addText,
         list().children(
           listedSites(drawn).map(({ integration, label, logo }) => {
             const holder = holderOf(drawn, integration);
