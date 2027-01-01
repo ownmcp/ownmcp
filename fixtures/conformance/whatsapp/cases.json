@@ -365,10 +365,23 @@
         { "change": { "_tag": "ReactionRemoved", "occurrence": "3A0000000000000082", "timestamp": "2026-12-01T10:01:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3EB0000000000000000001", "userId": "12025550102@s.whatsapp.net" }, "source": "live" },
         { "service": { "_tag": "Reacted", "event": "3A0000000000000083", "chat": "12025550102@s.whatsapp.net", "id": "3EB0000000000000000001", "who": "12025550102@s.whatsapp.net", "sign": "👍", "at": "2026-12-01T10:02:00.000Z" } },
         { "change": { "_tag": "ReactionAdded", "occurrence": "3A0000000000000083", "timestamp": "2026-12-01T10:02:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3EB0000000000000000001", "userId": "12025550102@s.whatsapp.net", "emoji": "👍" }, "source": "live" },
+        { "engine": { "_tag": "Reactions" } },
+        { "answer": ["3A0000000000000081", "3A0000000000000082", "3A0000000000000083"] }
+      ]
+    },
+    {
+      "id": "reaction-delivered-twice",
+      "rule": "`occurrence` is the provider's id of one event.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["ReactionAdded"],
+      "steps": [
+        { "service": { "_tag": "Reacted", "event": "3A0000000000000083", "chat": "12025550102@s.whatsapp.net", "id": "3EB0000000000000000001", "who": "12025550102@s.whatsapp.net", "sign": "👍", "at": "2026-12-01T10:02:00.000Z" } },
+        { "change": { "_tag": "ReactionAdded", "occurrence": "3A0000000000000083", "timestamp": "2026-12-01T10:02:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3EB0000000000000000001", "userId": "12025550102@s.whatsapp.net", "emoji": "👍" }, "source": "live" },
         { "service": { "_tag": "Reacted", "event": "3A0000000000000083", "chat": "12025550102@s.whatsapp.net", "id": "3EB0000000000000000001", "who": "12025550102@s.whatsapp.net", "sign": "👍", "at": "2026-12-01T10:02:00.000Z" } },
         { "change": { "_tag": "ReactionAdded", "occurrence": "3A0000000000000083", "timestamp": "2026-12-01T10:02:00.000Z", "thread": "12025550102@s.whatsapp.net", "messageId": "3EB0000000000000000001", "userId": "12025550102@s.whatsapp.net", "emoji": "👍" }, "source": "live" },
         { "engine": { "_tag": "Reactions" } },
-        { "answer": ["3A0000000000000081", "3A0000000000000082", "3A0000000000000083"] }
+        { "answer": ["3A0000000000000083"] }
       ]
     },
     {

@@ -530,16 +530,14 @@ describe("the steps of a case in a recording", () => {
     held.service("Reacted", {});
     if (isTakenBack) held.event(batch("live", reacted("ReactionRemoved", "o2")));
     added("o3");
-    added("o3");
   };
 
   test("find the end of a reaction that reaches the program together with the next one", () => {
     const [removal, addition] = [reacted("ReactionRemoved", "o2"), reacted("ReactionAdded", "o3", "x")];
     expect(given("WhatsApp", "reaction-taken-back-and-repeated", (held) => {
-      for (let count = 0; count < 4; count += 1) held.service("Reacted", {});
+      for (let count = 0; count < 3; count += 1) held.service("Reacted", {});
       held.event(batch("live", reacted("ReactionRemoved", "r1"), reacted("ReactionAdded", "o1", "x")));
       held.event(batch("live", removal, reacted("ReactionRemoved", "r3"), addition));
-      held.event(batch("live", reacted("ReactionRemoved", "r4"), addition));
     })).toEqual([]);
   });
 

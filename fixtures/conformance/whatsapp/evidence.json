@@ -384,10 +384,37 @@
       "id": "whatsapp-reaction-taken-back-and-repeated",
       "suite": "cases.json",
       "case": "reaction-taken-back-and-repeated",
-      "caseSha256": "a6b60951a1e9b1a19ebf1ed60ff61bde6fb04f5fa6533792859bc6b183e0ca11",
+      "caseSha256": "348dffe4bdaa853ffc213aef68045a9742f50dffb6e8c0e8ddc8be1ccee18066",
       "expectation": {
         "basis": "Two equal reactions with a removal between them are three events.",
-        "sha256": "5e1fbd5ab28b1fdfd6259e4e2a71887a6b7e325bd8e5fb014c204436455c1767"
+        "sha256": "42218711b23747abd56783903615add1adb5d3dacada03390a536ef69b8a1c4f"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "@oxidezap/whatsapp-rust-bridge@0.26.9/dist/proto-types.d.ts"
+      },
+      "assertions": [
+        {
+          "provider": "@oxidezap/whatsapp-rust-bridge",
+          "surface": "dist/proto-types.d.ts",
+          "sourceRevision": "0.26.9",
+          "field": "IReactionMessage: key, text, senderTimestampMs",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "whatsapp-reaction-delivered-twice",
+      "suite": "cases.json",
+      "case": "reaction-delivered-twice",
+      "caseSha256": "1f72e1c19872582f1dadaba870a1c8c09cce6d3230fc783a99bf59e7a40819e7",
+      "expectation": {
+        "basis": "`occurrence` is the provider's id of one event.",
+        "sha256": "c69de1e6b4d7e2fe3cc486638528b2c55cc4be760d98c9bae92bde3ad8c11c3d"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",
