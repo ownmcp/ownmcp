@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { acquisitionFailure, retry, retryAll, runOf, type Verdict } from "./acquisition.ts";
-import { field, type Get } from "./github.ts";
+import { acquisitionFailure, type Result, retry, retryAll, runOf, summaryOf, type Verdict } from "./acquisition.ts";
+import { field, type Get, GitHubError } from "./github.ts";
 
 const annotation = (sha: string, annotation_level: string, message: string) => ({ path: ".github", blob_href: `https://github.com/ownmcp/ownmcp/blob/${sha}/.github`, start_line: 1, start_column: null, end_line: 1, end_column: null, annotation_level, title: "", message, raw_details: "" });
 
@@ -53,7 +53,7 @@ const github = (id: number, jobs: readonly Job[], { attempt = 1, now = attempt, 
     posted.push(url);
     return {};
   };
-  return { posted, run: () => retry({ get, post, repo: "ownmcp/ownmcp", run: { id, attempt } }) };
+  return { posted, run: async () => (await retry({ get, post, repo: "ownmcp/ownmcp", run: { id, attempt } })).verdict };
 };
 
 const rerun = (id: number) => [`repos/ownmcp/ownmcp/actions/runs/${id}/rerun-failed-jobs`];
@@ -161,7 +161,8 @@ describe("the look at the nightly run after another run", () => {
       if (url.includes("/pulls?")) return { body: [], next: undefined };
       return { body: annotations[Number(/check-runs\/(\d+)\/annotations/u.exec(url)?.[1])] ?? [], next: undefined };
     };
-    const results = await retryAll({ get, repo: "ownmcp/ownmcp", post: async (url) => posted.push(url) }, { id, attempt: 1 });
+    const results: Result[] = [];
+    await retryAll({ get, repo: "ownmcp/ownmcp", post: async (url) => posted.push(url) }, { id, attempt: 1 }, async (result) => void results.push(result));
     return { posted, verdicts: results.map(({ run, verdict }) => [run.id, verdict]) };
   };
 
@@ -215,7 +216,7 @@ describe("the retry of run 52249355556, whose Mac test was red and then lost its
       if (messages === undefined) throw new Error(`unexpected request ${url}`);
       return { body: messages.map((message) => ({ message })), next: undefined };
     };
-    const verdict = await retry({ get, post: async (url) => posted.push(url), repo: "ownmcp/ownmcp", run: { id, attempt } });
+    const { verdict } = await retry({ get, post: async (url) => posted.push(url), repo: "ownmcp/ownmcp", run: { id, attempt } });
     return { posted, verdict };
   };
 
@@ -252,7 +253,7 @@ describe("the retry of run 52344266491, whose workflow lint hung in git fetch un
       const check = Number(/\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1]);
       return { body: (notes[check] ?? timedOut).map((message) => ({ message })), next: undefined };
     };
-    const verdict = await retry({ get, post: async (url) => posted.push(url), repo: "ownmcp/ownmcp", run: { id, attempt } });
+    const { verdict } = await retry({ get, post: async (url) => posted.push(url), repo: "ownmcp/ownmcp", run: { id, attempt } });
     return { posted, verdict };
   };
 
@@ -321,6 +322,116 @@ describe("the retry of run 52344266491, whose workflow lint hung in git fetch un
     const jobs = (await recorded()).map((job) => (job.id === desktop ? { ...job, conclusion: "failure" } : job));
     expect(await retried([jobs], { [desktop]: ["Process completed with exit code 1."] })).toEqual(left);
   });
+});
+
+describe("the retry of run 53027612820, whose Windows update drill lost its machine", () => {
+  type Step = { readonly name: string; readonly status: string; readonly conclusion: string | null };
+  type Job = { readonly id: number; readonly name: string; readonly status: string; readonly conclusion: string; readonly steps: readonly Step[] };
+  const drill = 164195913926;
+  const negative = 164210155459;
+  const lostMachine = "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.";
+  const recorded = async (name: string): Promise<readonly Job[]> => (await Bun.file(new URL(`fixtures/lost-machine/${name}.json`, import.meta.url)).json()).jobs;
+  const changed = (jobs: readonly Job[], id: number, change: Partial<Job>): readonly Job[] => jobs.map((job) => (job.id === id ? { ...job, ...change } : job));
+
+  const retried = async (attempts: readonly (readonly Job[])[], notes: Readonly<Record<number, readonly string[]>> = {}, id = 53027612820) => {
+    const attempt = attempts.length;
+    const posted: string[] = [];
+    const get: Get = async (url) => {
+      const listed = /\/attempts\/(\d+)\/jobs\?per_page=100$/u.exec(url)?.[1];
+      if (listed !== undefined) return { body: { jobs: attempts[Number(listed) - 1] }, next: undefined };
+      if (url === `repos/ownmcp/ownmcp/actions/runs/${id}`) return { body: { id, status: "completed", run_attempt: attempt, event: "pull_request", head_sha: head, head_repository: { full_name: "ownmcp/ownmcp" }, pull_requests: [{ head: { sha: head } }] }, next: undefined };
+      const messages = { [drill]: [lostMachine], ...notes }[Number(/\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1])];
+      if (messages === undefined) throw new Error(`unexpected request ${url}`);
+      return { body: messages.map((message) => ({ message })), next: undefined };
+    };
+    const result = await retry({ get, post: async (url) => posted.push(url), repo: "ownmcp/ownmcp", run: { id, attempt } });
+    return { posted, verdict: result.verdict, summary: summaryOf("ownmcp/ownmcp", result) };
+  };
+
+  const left: { posted: string[]; verdict: Verdict; summary: string } = { posted: [], verdict: "kept", summary: "" };
+
+  test("starts the job again, and the summary names it with its first attempt", async () => {
+    expect(await retried([await recorded("update-drill")])).toEqual({
+      posted: rerun(53027612820),
+      verdict: "rerun",
+      summary: `- [update drill windows-latest](https://github.com/ownmcp/ownmcp/actions/runs/53027612820/job/${drill}) lost its machine in attempt 1 and [runs again](https://github.com/ownmcp/ownmcp/actions/runs/53027612820).\n`,
+    });
+  });
+
+  test.each([
+    ["x](https://example.com) ![i](https://example.com/i.png) [y", String.raw`x\](https://example.com) \!\[i\](https://example.com/i.png) \[y`],
+    ["<img src=i.png> &lt; `a` *b* _c_ ~d~", String.raw`\<img src=i.png\> \&lt; \`a\` \*b\* \_c\_ \~d\~`],
+    ["end\\", String.raw`end\\`],
+    ["a\r\n\n# Head\n| b |", String.raw`a # Head \| b \|`],
+  ])("keeps the job name %j, which a fork can choose, inside its link", async (name, text) => {
+    const { summary } = await retried([changed(await recorded("update-drill"), drill, { name })]);
+    expect(summary).toBe(`- [${text}](https://github.com/ownmcp/ownmcp/actions/runs/53027612820/job/${drill}) lost its machine in attempt 1 and [runs again](https://github.com/ownmcp/ownmcp/actions/runs/53027612820).\n`);
+  });
+
+  test("starts a job once, also when another attempt lies between", async () => {
+    const jobs = await recorded("update-drill");
+    const unacquired = changed(jobs, drill, { id: 1, conclusion: "cancelled", steps: [] });
+    expect(await retried([jobs, jobs])).toEqual(left);
+    expect(await retried([jobs, unacquired, jobs], { 1: [acquisitionFailure] })).toEqual(left);
+  });
+
+  test("gives up at the tenth attempt, and the summary names no restart", async () => {
+    const jobs = await recorded("update-drill");
+    const unacquired = changed(jobs, drill, { id: 1, conclusion: "cancelled", steps: [] });
+    expect(await retried([...Array.from({ length: 9 }, () => unacquired), jobs], { 1: [acquisitionFailure] })).toEqual({ ...left, verdict: "given up" });
+  });
+
+  test.each<[string, Partial<Job>, readonly string[]]>([
+    ["whose test is red", { steps: [{ name: "Update the installed version in the app", status: "completed", conclusion: "failure" }] }, ["Process completed with exit code 1."]],
+    ["whose open step GitHub does not explain", {}, []],
+    ["that a person cancelled", { conclusion: "cancelled" }, ["The run was canceled by @stickerdaniel.", lostMachine]],
+  ])("leaves a job alone %s", async (_, change, messages) => {
+    expect(await retried([changed(await recorded("update-drill"), drill, change)], { [drill]: messages })).toEqual(left);
+  });
+
+  test.each(["failure", "cancelled", "timed_out"])("leaves the job alone when a step before the lost machine ended with %s", async (conclusion) => {
+    const jobs = await recorded("update-drill");
+    const steps = (jobs.find((job) => job.id === drill)?.steps ?? []).map((step, index, all) => (all[index + 1]?.status === "in_progress" ? { ...step, conclusion } : step));
+    expect(steps.filter((step) => step.conclusion === conclusion)).toHaveLength(1);
+    expect(await retried([changed(jobs, drill, { steps })], { [drill]: ["Process completed with exit code 1.", lostMachine] })).toEqual(left);
+  });
+
+  test.each([
+    ["platform.yml", "release.yml"],
+    ["release.yml", "platform.yml"],
+  ])("reports the restart of the nightly run of %s when GitHub refuses the answer about %s", async (restarted, refused) => {
+    const jobs = await recorded("update-drill");
+    const posted: string[] = [];
+    const reported: (readonly [number, Verdict])[] = [];
+    const refusal = new GitHubError(`GitHub answered 403 for ${refused}.`);
+    const get: Get = async (url) => {
+      if (url.includes(`/workflows/${refused}/`)) throw refusal;
+      if (url.includes(`/workflows/${restarted}/`)) return { body: { workflow_runs: [{ id: 100, run_attempt: 1, status: "completed" }] }, next: undefined };
+      if (url.includes("/runs/7/attempts/1/jobs?")) return { body: { jobs: [] }, next: undefined };
+      if (url.includes("/runs/100/attempts/1/jobs?")) return { body: { jobs }, next: undefined };
+      if (url.includes("/annotations?")) return { body: [{ message: lostMachine }], next: undefined };
+      if (url.includes("/pulls?")) return { body: [], next: undefined };
+      return { body: { id: 100, run_attempt: 1, event: "schedule", path: `.github/workflows/${restarted}` }, next: undefined };
+    };
+    const asked = retryAll({ get, post: async (url) => posted.push(url), repo: "ownmcp/ownmcp" }, { id: 7, attempt: 1 }, async ({ run, verdict }) => void reported.push([run.id, verdict]));
+    expect(await asked.catch((error: unknown) => error)).toBe(refusal);
+    expect({ posted, reported }).toEqual({ posted: rerun(100), reported: [[7, "kept"], [100, "rerun"]] });
+  });
+
+  test("leaves the job alone beside a red test", async () => {
+    const red = changed(await recorded("update-drill"), negative, { conclusion: "failure" });
+    expect(await retried([red], { [negative]: ["Process completed with exit code 1."] })).toEqual(left);
+  });
+
+  test("leaves run 51171918488 alone, whose Linux test reached our time limit", async () => {
+    expect(await retried([await recorded("job-limit")], { 158043724263: [acquisitionFailure, capacity], 158043724295: ["The job has exceeded the maximum execution time of 45m0s"] }, 51171918488)).toEqual(left);
+  });
+});
+
+test("the retry hears no workflow that starts to sign, publish or deploy by itself", async () => {
+  const workflow = async (name: string): Promise<unknown> => Bun.YAML.parse(await Bun.file(new URL(`../.github/workflows/${name}.yml`, import.meta.url)).text());
+  const heard = field(field(field(await workflow("retry"), "on"), "workflow_run"), "workflows") as readonly string[];
+  for (const name of heard) expect([name, JSON.stringify(await workflow(name)).match(/"environment":|"(?:id-token|contents|packages|pages|attestations|deployments)":"write"/gu)]).toEqual([name, null]);
 });
 
 test.each<[string, string, boolean]>([
