@@ -64,13 +64,18 @@ describe("a tool that searches a page", () => {
     expect(await failuresOf(caseOf("search_people", { words: "ai", network: [], remote: false }, result(), [found("keywords=ai&start=0")]))).toEqual([]);
   });
 
-  test("names the filters that the site dropped", async () => {
+  test("names the filters that the site dropped as the tool calls them", async () => {
     const member = { request: { method: "GET" as const, url: `${site}/api/people/pat` }, reply: { status: 200, json: { urn: "urn:person:p-7" } } };
     const query = "keywords=ai&geo=%5B%2212%22%5D&knows=%5B%22p-7%22%5D&start=0";
+    const renamed: ReadonlyArray<Edit> = [
+      [["pages", "search", "request", "query", 6, "name"], "connectionOf"],
+      [["pages", "search", "page", "kept"], ["geo", "connectionOf"]],
+    ];
     expect([
       await failuresOf(caseOf("search_people", { words: "ai", place: 12, knows: "pat" }, result({ ignoredFilters: ["place", "knows"] }), [member, found(query)])),
       await failuresOf(caseOf("search_people", { words: "ai", place: 12, knows: "pat" }, result(), [member, found(query, 3, ["geo", "knows"])])),
-    ]).toEqual([[], []]);
+      await failuresOf(caseOf("search_people", { words: "ai", place: 12, knows: "pat" }, result({ ignoredFilters: ["place", "knows"] }), [member, found(query.replace("knows=", "connectionOf="))]), ...renamed),
+    ]).toEqual([[], [], []]);
   });
 
   test("stops before the page when the lookup gives another kind of id", async () => {
