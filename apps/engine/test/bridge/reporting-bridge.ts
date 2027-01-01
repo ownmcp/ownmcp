@@ -78,6 +78,12 @@ export const reportingBridge = (mark: string): Bridge => ({
             reports(...prepared.events);
             return prepared.answer;
           }),
+        fetchMessage: (_, messageId) =>
+          Effect.sync(() => {
+            const message = prepared?.answer._tag === "Page" ? prepared.answer.rows.find(({ id }) => id === messageId) : undefined;
+            if (message === undefined) throw new Error("no such message was prepared");
+            return message;
+          }),
         operations: {
           echo: { effect: "read", run: Effect.succeed },
           wait: {
