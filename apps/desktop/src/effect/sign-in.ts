@@ -12,7 +12,7 @@ import { isLoading, type Lack, lackOf, listedSites, listState, onlySite, siteIn 
 import { Notice } from "./locked.ts";
 import { Logo } from "./logo.ts";
 import { Button } from "./ui/button.ts";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, dialogHeaderClass, type DialogParts, DialogTitle } from "./ui/dialog.ts";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, dialogHeaderClass, type DialogParts, DialogTitle } from "./ui/dialog.ts";
 import { Icon } from "./ui/icon.ts";
 import { CheckIcon, ChevronRightIcon, CircleAlertIcon, InfoIcon, PlusIcon } from "./ui/icons.ts";
 import { Skeleton } from "./ui/skeleton.ts";
@@ -238,28 +238,28 @@ export const SignInNoDeps = Html.component({
     const sites = (dialog: DialogParts) => {
       const { registry } = drawn;
       const failure = registry?.failure;
-      const framed = (text: string | null, ...rest: ReadonlyArray<View.Content<typeof Message.Type> | null>) =>
+      const listing = (text: string | null, shown: View.Content<typeof Message.Type>, footer: View.Content<typeof Message.Type> | null = null) =>
         DialogContent(
           h,
           dialog,
-          { closeLabel: connectCopy.close, class: "max-w-[min(28rem,calc(100%-2rem))]" },
+          { closeLabel: connectCopy.close, label: connectCopy.addTitle, below: "12rem", class: "max-w-[min(28rem,calc(100%-2rem))]", footer },
           DialogHeader(h).children(DialogTitle(h, dialog).class("pr-8").children(connectCopy.addTitle), text === null ? null : DialogDescription(h, dialog).attr("role", "status").children(text)),
-          ...rest,
+          shown,
         );
       const state = listState(drawn);
-      if (state === "loading") return framed(integrationCopy.getting, skeleton());
+      if (state === "loading") return listing(integrationCopy.getting, skeleton());
       if (state === "failed" && failure !== undefined) {
         const { title, text } = failures[failure];
-        return framed(null, Notice(h, { role: "alert", icon: CircleAlertIcon, title, text, describes: dialog }), noted(noteOf(drawn, copied, "failure"), ...ways(waysOf({ _tag: "Failed", failure }), null)));
+        return listing(null, Notice(h, { role: "alert", icon: CircleAlertIcon, title, text, describes: dialog }), noted(noteOf(drawn, copied, "failure"), ...ways(waysOf({ _tag: "Failed", failure }), null)));
       }
       if (state === "empty")
-        return framed(
+        return listing(
           null,
           Notice(h, { role: "status", icon: InfoIcon, title: integrationCopy.emptyTitle, text: integrationCopy.emptyText, describes: dialog }),
           registry === null ? null : noted(noteOf(drawn, copied, "empty"), ...ways([{ way: "check", variant: "outline" }], null)),
         );
       const only = onlySite(drawn);
-      return framed(
+      return listing(
         only !== null && holderOf(drawn, only.integration) !== null ? connectCopy.onlyText(only.label) : connectCopy.addText,
         list().children(
           listedSites(drawn).map(({ integration, label, logo }) => {
@@ -286,19 +286,11 @@ export const SignInNoDeps = Html.component({
       DialogContent(
         h,
         dialog,
-        { closeLabel: connectCopy.close, class: "[--dialog-below:9.25rem]", standing: "grows" },
-        tile(h, logo).attr("data-slot", "dialog-logo"),
-        DialogBody(
-          h,
-          { key: "body", label: title },
-          h.div.class("flex flex-col gap-(--dialog-gap)").children(
-            DialogHeader(h).attr("aria-live", "polite").children(
-              h.div.key([title, text, unsent].join(" ")).class(cn(dialogHeaderClass, arriving)).children(DialogTitle(h, dialog).children(title), DialogDescription(h, dialog).class("text-pretty").children(...wholeWords(h, text)), unsent === undefined ? null : h.p.key("unsent").attr("data-slot", "sign-in-unsent").class("text-destructive text-sm text-pretty").children(unsent)),
-            ),
-            about,
-          ),
+        { closeLabel: connectCopy.close, label: title, below: "9.25rem", logo: tile(h, logo), footer: buttons },
+        DialogHeader(h).attr("aria-live", "polite").children(
+          h.div.key([title, text, unsent].join(" ")).class(cn(dialogHeaderClass, arriving)).children(DialogTitle(h, dialog).children(title), DialogDescription(h, dialog).class("text-pretty").children(...wholeWords(h, text)), unsent === undefined ? null : h.p.key("unsent").attr("data-slot", "sign-in-unsent").class("text-destructive text-sm text-pretty").children(unsent)),
         ),
-        buttons,
+        about,
       );
 
     const leave = (dialog: DialogParts, label: string) => Button(h, { ...quiet, class: "min-w-18", element: dialog.close(h.button) }).key("leave").children(label);
