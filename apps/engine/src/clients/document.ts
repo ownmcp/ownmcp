@@ -10,7 +10,7 @@ export type Fingerprints = { readonly [name: string]: string };
 
 export type Form = "plain" | "inline" | "extended" | "commented";
 
-export type Room = "file" | "settings" | "servers";
+export type Room = "file" | "notes" | "braces" | "settings" | "servers";
 
 export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form; readonly room: Room } | { readonly _tag: "Invalid"; readonly reason: Invalid };
 
@@ -168,6 +168,14 @@ export const entryIn = ({ key: [table] }: Format, settings: Json): Json | undefi
   return isObject(servers) ? withoutDefaults(servers[alias]) : undefined;
 };
 
+const roomIn = (text: string, value: { readonly [key: string]: Json }, table: string): Room => {
+  if (table in value) return "servers";
+  if (Object.keys(value).length > 0) return "settings";
+  const live = relaxed(text).trim();
+  if (live === text.trim()) return "file";
+  return live === "" ? "notes" : "braces";
+};
+
 export const decodeDocument = (format: Format, text: string): Decoded => {
   const decoded = decoders[format.format](text);
   if (decoded._tag === "Invalid") return decoded;
@@ -181,7 +189,7 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
     entry: entryIn(format, decoded.value),
     others: { ...fingerprintsOf(entries, `${table}.`), ...(format.format === "json" ? {} : fingerprintsOf(settings)) },
     noted: format.format === "toml" && noteAbove.test(text),
-    room: Object.keys(decoded.value).length === 0 ? "file" : table in decoded.value ? "servers" : "settings",
+    room: roomIn(text, decoded.value, table),
     form: format.format === "toml" ? formOf(text, servers) : text.trim() === "" || parsedJson(text).ok ? "plain" : "commented",
   };
 };
@@ -230,7 +238,7 @@ const memberText = (name: string, value: Json, more: boolean) => `${JSON.stringi
 
 export const serverText = ({ key: [, alias] }: Format, entry: { readonly [name: string]: Json }, more: boolean) => memberText(alias, entry, more);
 
-export const serversText = ({ key: [table, alias] }: Format, entry: { readonly [name: string]: Json }) => memberText(table, { [alias]: entry }, true);
+export const serversText = ({ key: [table, alias] }: Format, entry: { readonly [name: string]: Json }, more: boolean) => memberText(table, { [alias]: entry }, more);
 
 export const entryText = (format: Format, entry: { readonly [name: string]: Json }) => {
   const [table, alias] = format.key;

@@ -158,7 +158,8 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const textFor = ({ format }: LocalClient, { entry }: Intended, seen?: Seen): Pick<Step, "entry" | "place"> => {
     if (format.format === "toml") return { entry: entryText(format, entry) };
     if (seen?._tag === "Absent" || seen?.room === "file") return { entry: entryText(format, entry), place: "whole_file" };
-    if (seen?.room === "settings") return { entry: serversText(format, entry), place: "start_of_file" };
+    if (seen?.room === "notes") return { entry: entryText(format, entry) };
+    if (seen?.room === "braces" || seen?.room === "settings") return { entry: serversText(format, entry, seen.room === "settings"), place: "start_of_file" };
     if (seen?.entry !== undefined) return { entry: serverText(format, entry, false) };
     return { entry: serverText(format, entry, Object.keys(seen?.others ?? {}).some((name) => name.startsWith(`${format.key[0]}.`))), place: "start_of_servers" };
   };

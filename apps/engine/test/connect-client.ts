@@ -1347,32 +1347,41 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       ]);
     });
 
+    const commentsIn = (text: string) => text.match(/\/\/.*|\/\*.*?\*\//gu) ?? [];
+
     const followed = (text: string | undefined, { entry, place }: { readonly entry: string; readonly place?: string }) => {
       if (place === "whole_file") return entry;
       const before = text ?? "";
+      if (place === undefined) return `${before}${entry}`;
       const start = before.indexOf("{", place === "start_of_file" ? 0 : before.indexOf('"mcpServers"')) + 1;
-      return place !== undefined ? `${before.slice(0, start)}\n${entry}${before.slice(start)}` : before;
+      return `${before.slice(0, start)}\n${entry}${before.slice(start)}`;
     };
 
     test.each([
-      ["no file", undefined, [], JSON.parse],
-      ["an empty file", "", [], JSON.parse],
-      ["a file without a setting", "{}\n", [], JSON.parse],
-      ["a file with settings alone", '{ "theme": "dark" }\n', [], JSON.parse],
-      ["a file without a server", '{ "mcpServers": {} }\n', [], JSON.parse],
-      ["a file with another server", '{ "mcpServers": { "other": { "command": "x" } } }\n', ["other"], JSON.parse],
-      ...noted.map(([name, text]) => [name, text(""), ["other"], Bun.JSONC.parse] as const),
-    ] as const)("with %s gets the entry of OwnMCP by hand, and every other server stays", async (_, before, others, parse) => {
+      ["no file", undefined, "whole_file", [], JSON.parse],
+      ["an empty file", "", "whole_file", [], JSON.parse],
+      ["a file without a setting", "{}\n", "whole_file", [], JSON.parse],
+      ["a file with settings alone", '{ "theme": "dark" }\n', "start_of_file", [], JSON.parse],
+      ["a file whose servers are switched off by a comment", '{\n  // "mcpServers": { "other": { "command": "x" } }\n}\n', "start_of_file", [], Bun.JSONC.parse],
+      ["a file with a note alone", "// my notes\n", undefined, [], Bun.JSONC.parse],
+      ["a file without a server", '{ "mcpServers": {} }\n', "start_of_servers", [], JSON.parse],
+      ["a file with another server", '{ "mcpServers": { "other": { "command": "x" } } }\n', "start_of_servers", ["other"], JSON.parse],
+      ...noted.map(([name, text]) => [name, text(""), "start_of_servers", ["other"], Bun.JSONC.parse] as const),
+    ] as const)("with %s gets the entry of OwnMCP by hand, and every other server, setting and comment stays", async (_, before, place, others, parse) => {
       const { where, file } = placed("vendor-by-hand", "antigravity-cli", { text: () => before });
       const outcome = await connectIn(where, "antigravity-desktop", { qualifies: () => Effect.succeed(false) });
-      write(file, followed(bytesOf(file), Object(field(outcome, "step"))));
-      const { mcpServers, ...settings } = Object(parse(bytesOf(file) ?? ""));
+      const step = Object(field(outcome, "step"));
+      write(file, followed(bytesOf(file), step));
+      const after = bytesOf(file) ?? "";
+      const { mcpServers, ...settings } = Object(parse(after));
       const servers = Object(mcpServers);
-      expect({ state: stateOf(outcome), servers: Object.keys(servers).sort(), own: servers.ownmcp, settings }).toEqual({
+      expect({ state: stateOf(outcome), place: step.place, servers: Object.keys(servers).sort(), own: servers.ownmcp, settings, comments: commentsIn(after) }).toEqual({
         state: "client_managed",
+        place,
         servers: [...others, "ownmcp"].sort(),
         own: expectedEntry(where, definition("antigravity-desktop")),
         settings: before?.includes('"theme"') === true ? { theme: "dark" } : {},
+        comments: commentsIn(before ?? ""),
       });
     });
 
