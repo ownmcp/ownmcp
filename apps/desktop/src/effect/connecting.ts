@@ -1,4 +1,4 @@
-import { type AccountConnectState, ConnectAttemptId, ConnectPhase, type RunningConnect } from "@ownmcp.dev/contracts/connect";
+import { type AccountConnectRequest, type AccountConnectState, ConnectAttemptId, type ConnectPhase, type RunningConnect, StepId } from "@ownmcp.dev/contracts/connect";
 import { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { AccountList, AccountState, IntegrationList, RegistryShown } from "@ownmcp.dev/contracts/grant";
 import { needsPerson } from "@ownmcp.dev/contracts/need";
@@ -14,7 +14,8 @@ const Step = Schema.TaggedUnion({
   NotStarted: {},
   Opening: { busy: Schema.Boolean },
   Waiting: { closesItself: Schema.Boolean, pause: Schema.NullOr(Schema.Struct({ until: Schema.Number, fromSite: Schema.Boolean, over: Schema.Boolean })) },
-  Checking: {},
+  Stepping: { id: StepId },
+  Checking: { id: Schema.optionalKey(StepId) },
   Closed: { by: Schema.Literals(["window", "engine"]) },
   Failed: { error: CatalogError, again: Schema.Boolean },
   Other: { account: Schema.String },
@@ -71,9 +72,18 @@ const same = (one: Target, other: Target) => one.integration === other.integrati
 
 export const targetOf = ({ integration, account }: Target): Target => ({ integration, account });
 
-export const isRunning = ({ step }: SignIn) => step._tag === "Starting" || step._tag === "Opening" || step._tag === "Waiting" || step._tag === "Checking";
+export const isRunning = ({ step }: SignIn) => step._tag === "Starting" || step._tag === "Opening" || step._tag === "Waiting" || step._tag === "Stepping" || step._tag === "Checking";
 
-export const phaseOf = ({ step }: SignIn): ConnectPhase | undefined => (step._tag === "Opening" ? "opening" : step._tag === "Waiting" ? "waiting" : step._tag === "Checking" ? "checking" : undefined);
+export const phaseOf = ({ step }: SignIn): ConnectPhase | undefined => (step._tag === "Opening" ? "opening" : step._tag === "Waiting" || step._tag === "Stepping" ? "waiting" : step._tag === "Checking" ? "checking" : undefined);
+
+type KnownState = Pick<Extract<AccountConnectRequest, { readonly form: "follow" }>, "state" | "step">;
+
+export const knownState = (held: SignIn): KnownState => {
+  const { step } = held;
+  if (step._tag === "Stepping") return { state: "step", step: step.id };
+  const state = phaseOf(held);
+  return { ...(state === undefined ? {} : { state }), ...(step._tag === "Checking" && step.id !== undefined ? { step: step.id } : {}) };
+};
 
 export const signInOf = ({ signIns }: Known, wanted: Target) => signIns.find((held) => same(held, wanted)) ?? null;
 
@@ -166,11 +176,11 @@ const gone = (known: Known, held: SignIn, account: string | null) => without(ove
 
 const ended = (known: Known, held: SignIn, step: Step) => settled(changed(over(known, held), held, { step, cancelling: false, unsent: null }));
 
-const stepAt = (phase: ConnectPhase): Step => (phase === "opening" ? { _tag: "Opening", busy: false } : phase === "waiting" ? { _tag: "Waiting", closesItself: false, pause: null } : { _tag: "Checking" });
+const stepAt = (phase: ConnectPhase): Step => (phase === "opening" || phase === "step" ? { _tag: "Opening", busy: false } : phase === "waiting" ? { _tag: "Waiting", closesItself: false, pause: null } : { _tag: "Checking" });
 
 const order: { readonly [S in Step["_tag"]]?: number } = { Starting: 0, Opening: 1, Waiting: 2, Checking: 3 };
 
-const isEarlier = (step: Step, than: Step) => (order[step._tag] ?? 4) < (order[than._tag] ?? 4);
+const isEarlier = (step: Step, than: Step) => step._tag !== "Stepping" && than._tag !== "Stepping" && (order[step._tag] ?? 4) < (order[than._tag] ?? 4);
 
 const pointed = (known: Known, from: Target, to: Target): Known =>
   known.screen === null || known.screen.of === "sites" || !same(known.screen.of, from) ? known : { ...known, screen: { ...known.screen, of: { ...targetOf(to), asks: known.screen.of.asks } } };
@@ -305,8 +315,10 @@ export const followed = (known: Known, attempt: string, end: FollowEnd): Known =
       return moved(known, held, { _tag: "Opening", busy: answer.wait === "running_action" });
     case "waiting":
       return moved(known, held, { _tag: "Waiting", closesItself: answer.finish === "automatic", pause: pauseOf(answer, held.step) });
+    case "step":
+      return moved(known, held, { _tag: "Stepping", id: answer.step.id });
     case "checking":
-      return moved(known, held, { _tag: "Checking" });
+      return moved(known, held, { _tag: "Checking", ...(answer.step === undefined ? {} : { id: answer.step.id }) });
     case "connected": {
       if (answer.account === undefined) return gone({ ...known, behind: true }, held, held.account);
       const listed = connectedIn(known, answer.account);
@@ -314,7 +326,10 @@ export const followed = (known: Known, attempt: string, end: FollowEnd): Known =
       return gone(listed, held, answer.account);
     }
     case "cancelled":
-      return answer.by === "caller" ? gone(known, held, held.account) : ended(known, held, { _tag: "Closed", by: answer.by });
+      return answer.by === "caller" ? gone(known, held, held.account) : ended(known, held, { _tag: "Closed", by: answer.by === "window" ? "window" : "engine" });
+    case "expired":
+    case "refused":
+      return ended(known, held, { _tag: "Closed", by: "engine" });
   }
 };
 
