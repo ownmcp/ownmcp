@@ -40,6 +40,7 @@ impl From<AssistantArrivedParams> for Notice {
 pub struct Change {
     pub told: Vec<Notice>,
     pub fine: Vec<String>,
+    pub moved: bool,
     #[cfg(target_os = "macos")]
     pub asks: bool,
     #[cfg(target_os = "linux")]
@@ -74,6 +75,8 @@ impl Held {
             return Change::default();
         };
         let lacks = |list: &[AccountInNeed], account: &str| list.iter().all(|need| need.account != account);
+        let states = |list: &[AccountInNeed]| list.iter().map(|need| (need.account.clone(), need.title.clone())).collect::<Vec<_>>();
+        let moved = states(&before) != states(&accounts);
         let fine = before
             .iter()
             .filter(|known| lacks(&accounts, &known.account))
@@ -87,6 +90,7 @@ impl Held {
         Change {
             told,
             fine,
+            moved,
             #[cfg(target_os = "macos")]
             asks: false,
             #[cfg(target_os = "linux")]
@@ -213,6 +217,24 @@ mod tests {
         let change = held.replace(vec![needing("a", "LinkedIn wants to confirm that it is you")], false);
         assert!(change.told.is_empty() && change.fine.is_empty(), "other words count as another need");
         assert_eq!(held.menu_text().as_deref(), Some("LinkedIn wants to confirm that it is you (R&&D a)"));
+    }
+
+    #[test]
+    fn the_window_reads_again_after_each_change_of_the_list_and_after_no_repeated_one() {
+        let held = Held::default();
+        let steps = [
+            vec![],
+            vec![],
+            vec![needing("a", "You are signed out of LinkedIn")],
+            vec![needing("a", "You are signed out of LinkedIn")],
+            vec![needing("a", "LinkedIn wants to confirm that it is you")],
+            vec![],
+            vec![],
+        ];
+        assert_eq!(
+            steps.map(|accounts| held.replace(accounts, true).moved),
+            [false, false, true, false, true, true, false]
+        );
     }
 
     #[test]

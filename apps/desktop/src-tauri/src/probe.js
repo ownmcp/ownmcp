@@ -142,6 +142,10 @@
         lines: [...(button?.parentElement?.querySelectorAll("p") ?? [])].map((line) => line.textContent),
       };
     },
+    accounts: () => ({
+      states: [...document.querySelectorAll("[data-location] li [data-slot=badge]")].map((badge) => badge.textContent),
+      count: document.querySelector("[data-slot=sidebar-menu-badge] .bg-destructive + span")?.textContent ?? null,
+    }),
     restart: async () => {
       let opened;
       const snapshot = new Promise((resolve) => {
