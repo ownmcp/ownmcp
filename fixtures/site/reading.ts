@@ -121,7 +121,7 @@ const firstSection = (entry: Entry) => Object.keys(entry.sections)[0] ?? "";
 
 const beating = `<script>setInterval(() => fetch("/reading/beat"), 300);</script>`;
 
-const streaming = `<script>fetch("/reading/stream").then((answer) => answer.text());</script>`;
+const streaming = (as: string) => `<script>fetch("/reading/stream${as === "events" ? "?as=events" : ""}").then((answer) => answer.text());</script>`;
 
 const dialogs = new Map([
   ["alert", `<script>addEventListener("load", () => setTimeout(() => alert("Are you still there?")));</script>`],
@@ -129,12 +129,18 @@ const dialogs = new Map([
 ]);
 
 const extrasIn = (query: URLSearchParams, secondOrigin: string) =>
-  [query.has("beats") ? beating : "", query.has("streams") ? streaming : "", query.has("measured") ? `<img src="${secondOrigin}/reading/pixel" alt="">` : "", dialogs.get(query.get("dialog") ?? "") ?? ""].join("");
+  [query.has("beats") ? beating : "", query.has("streams") ? streaming(query.get("streams") ?? "") : "", query.has("measured") ? `<img src="${secondOrigin}/reading/pixel" alt="">` : "", dialogs.get(query.get("dialog") ?? "") ?? ""].join("");
+
+const unseen = `<div id="unseen" style="display: none"><h2>Words that nobody sees</h2><p>${anchor({ kind: "people", id: "rhea-lundqvale", name: "A link that nobody sees" })}</p></div>`;
 
 const filling = `<script>
 addEventListener("load", () => {
   const { start, inTurn } = document.querySelector("#cards").dataset;
-  const fill = async (place) => { place.innerHTML = await (await fetch(place.dataset.card)).text(); };
+  const fill = async (place) => {
+    const answer = await fetch(place.dataset.card);
+    const text = await answer.text();
+    if (answer.ok) place.innerHTML = text;
+  };
   setTimeout(async () => {
     const places = [...document.querySelectorAll("[data-card]")];
     if (inTurn === undefined) await Promise.all(places.map(fill));
@@ -169,7 +175,7 @@ const entryPage = (entry: Entry, names: Names, query: URLSearchParams, viewer: s
   const beside = entry.beside === undefined ? "" : `<aside><h2>Similar people</h2>${entry.beside.map((link) => `<p>${anchor(link)}</p>`).join("")}</aside>`;
   return page(
     entry.name,
-    `<p>${escaped(entry.headline)}</p>${names[0] === "jobs" ? applyLink(query) : ""}<p>Seen by ${viewer}</p><p hidden>Hidden by an attribute</p><p style="visibility: hidden">Hidden by a style</p>
+    `<p>${escaped(entry.headline)}</p>${names[0] === "jobs" ? applyLink(query) : ""}<p>Seen by ${viewer}</p><p hidden>Hidden by an attribute</p><p style="visibility: hidden">Hidden by a style</p>${query.has("unseen") ? unseen : ""}
 <div id="cards" data-start="${numberIn(query, "start", 0)}"${query.has("in-turn") ? " data-in-turn" : ""}>${places.join("")}</div>${cards.length === 0 ? "<p>Nothing to see for now</p>" : filling}`,
     `${beside}${extrasIn(query, secondOrigin)}`,
   );
@@ -179,12 +185,12 @@ const listed = (query: URLSearchParams) => {
   const from = numberIn(query, "from", 0);
   const size = Math.min(numberIn(query, "size", 10), 100);
   const end = Math.min(from + size, query.has("end") ? numberIn(query, "end", 0) : Number.MAX_SAFE_INTEGER);
-  return Array.from({ length: Math.max(end - from, 0) }, (_, index) => `<article>${cardText(postAt(from + index, query.has("foreign")))}</article>`).join("");
+  return Array.from({ length: Math.max(end - from, 0) }, (_, index) => `<article${query.has("height") ? ` style="height: ${numberIn(query, "height", 0)}px"` : ""}>${cardText(postAt(from + index, query.has("foreign")))}</article>`).join("");
 };
 
 const growing = `<script>
 const list = document.querySelector("#list");
-const { by, rest } = list.dataset;
+const { by, rest, ahead } = list.dataset;
 const box = by === "box" ? list : document.scrollingElement;
 let isLoading = false;
 const grow = async () => {
@@ -194,8 +200,8 @@ const grow = async () => {
   document.querySelector("#more").insertAdjacentHTML("beforebegin", more);
   isLoading = more === "";
 };
-const isNear = () => box.scrollTop + box.clientHeight > box.scrollHeight - 200;
-if (by === "view") new IntersectionObserver(([entry]) => entry.isIntersecting && grow(), { rootMargin: "200px" }).observe(document.querySelector("#more"));
+const isNear = () => box.scrollTop + box.clientHeight > box.scrollHeight - Number(ahead);
+if (by === "view") new IntersectionObserver(([entry]) => entry.isIntersecting && grow(), { rootMargin: ahead + "px" }).observe(document.querySelector("#more"));
 else (by === "box" ? list : window).addEventListener("scroll", () => isNear() && grow());
 </script>`;
 
@@ -221,13 +227,26 @@ for (const button of document.querySelectorAll(".more")) button.addEventListener
 });
 </script>`;
 
+const numbersOf = (current: number, pages: number, bar: string) => {
+  const near = Array.from({ length: pages }, (_, index) => index + 1).filter((number) => bar === "" || Math.abs(number - current) < 3 || number === 1 || (bar === "short" && number === pages));
+  const gap = `<span>\u2026</span>`;
+  const numbers = near.map((number, index) => `${number - (near[index - 1] ?? 0) > 1 ? gap : ""}<button type="button" data-name="page-${number}"${number === current ? " aria-current" : ""}>${number}</button>`);
+  return `${numbers.join("")}${near.at(-1) === pages ? "" : gap}`;
+};
+
 const turning = `<script>${counting}
-const numbers = [...document.querySelectorAll("nav button")];
-for (const [index, button] of numbers.entries()) button.addEventListener("click", async () => {
+const numbersOf = ${numbersOf.toString()};
+const bar = document.querySelector("nav");
+const { size, pages, bar: kind } = list.dataset;
+let current = 1;
+bar?.addEventListener("click", async ({ target }) => {
+  const button = target.closest("button");
+  if (button === null) return;
   counted(button.dataset.name);
-  for (const number of numbers) number.toggleAttribute("aria-current", number === button);
-  const next = await cards(index * Number(list.dataset.size));
-  if (button.hasAttribute("aria-current")) list.querySelector(".cards").innerHTML = next;
+  const wanted = current = Number(button.textContent);
+  bar.innerHTML = numbersOf(wanted, Number(pages), kind);
+  const next = await cards((wanted - 1) * Number(size));
+  if (wanted === current) list.querySelector(".cards").innerHTML = next;
 });
 </script>`;
 
@@ -242,14 +261,14 @@ const buttonList = (query: URLSearchParams) =>
 const numberedList = (query: URLSearchParams) => {
   const size = Math.min(Math.max(numberIn(query, "size", 10), 1), 100);
   const pages = Math.min(Math.ceil(numberIn(query, "end", 30) / size), 50);
-  const numbers = Array.from({ length: pages }, (_, index) => `<button type="button" data-name="page-${index + 1}"${index === 0 ? " aria-current" : ""}>${index + 1}</button>`);
+  const bar = query.get("bar") ?? "";
   const ending = new URLSearchParams(query);
   ending.set("end", String(numberIn(query, "end", 30)));
-  return `<div id="list" data-size="${size}" data-rest="${restOf(ending)}"><div class="cards">${listed(ending)}</div></div><nav aria-label="Pages">${numbers.join("")}</nav>${turning}`;
+  return `<div id="list" data-size="${size}" data-pages="${pages}" data-bar="${escaped(bar)}" data-rest="${restOf(ending)}"><div class="cards">${listed(ending)}</div></div>${bar === "none" ? "" : `<nav aria-label="Pages">${numbersOf(1, pages, bar)}</nav>`}${turning}`;
 };
 
 const scrolledList = (query: URLSearchParams, by: string) =>
-  `<div id="list" data-by="${by}" data-rest="${restOf(query)}"${by === "box" ? ` style="height: 400px; overflow-y: scroll"` : ""}>${listed(query)}<div id="more" style="height: 1px"></div></div>${growing}`;
+  `<div id="list" data-by="${by}" data-ahead="${numberIn(query, "ahead", 200)}" data-rest="${restOf(query)}"${by === "box" ? ` style="height: 400px; overflow-y: scroll"` : ""}>${listed(query)}<div id="more" style="height: 1px"></div></div>${growing}`;
 
 const listIn = (query: URLSearchParams) => {
   const by = query.get("by") ?? "window";
@@ -265,11 +284,16 @@ const listPage = (query: URLSearchParams, secondOrigin: string) => {
 
 const late = (query: URLSearchParams) => Effect.sleep(Duration.millis(numberIn(query, "delay", 0)));
 
+const lateBody = (text: string, delay: number) =>
+  HttpServerResponse.stream(Stream.encodeText(Stream.concat(Stream.make(" "), Stream.fromEffect(Effect.delay(Effect.succeed(text), Duration.millis(delay))))), { contentType: "text/html; charset=utf-8", headers: uncached });
+
 const card = ([kind = "", id = "", section]: Names, query: URLSearchParams) => {
   const entry = entryAt(kind, id, query);
-  const own = entry === undefined ? undefined : cardsOf(entry, section ?? firstSection(entry), query)?.[numberIn(query, "card", 0)];
-  const answer = own === undefined ? notFound : HttpServerResponse.html(cardText(own)).pipe(HttpServerResponse.setHeaders(uncached));
-  return answer;
+  const place = numberIn(query, "card", 0);
+  const own = entry === undefined ? undefined : cardsOf(entry, section ?? firstSection(entry), query)?.[place];
+  if (own === undefined) return notFound;
+  if (query.get("fails") === String(place)) return page("Something went wrong", "").pipe(HttpServerResponse.setStatus(500));
+  return query.has("body") ? lateBody(cardText(own), numberIn(query, "body", 0)) : HttpServerResponse.html(cardText(own)).pipe(HttpServerResponse.setHeaders(uncached));
 };
 
 const cardAt = (names: Names, query: URLSearchParams) => (names[0] === "list" ? HttpServerResponse.html(listed(query)).pipe(HttpServerResponse.setHeaders(uncached)) : card(names, query));
@@ -295,15 +319,15 @@ const answered = (at: ArrivedAt, [kind = "", name = ""]: Names, query: URLSearch
   return notFound;
 };
 
-const begun = (state: State, hold: string, first: string) =>
-  HttpServerResponse.stream(Stream.encodeText(Stream.concat(Stream.make(first), Stream.fromEffect(Effect.as(state.stalls(hold), "")))), { contentType: "text/html; charset=utf-8", headers: uncached });
+const begun = (state: State, hold: string, first: string, contentType = "text/html; charset=utf-8") =>
+  HttpServerResponse.stream(Stream.encodeText(Stream.concat(Stream.make(first), Stream.fromEffect(Effect.as(state.stalls(hold), "")))), { contentType, headers: uncached });
 
 const answer = (state: State, at: ArrivedAt, secondOrigin: string, request: HttpServerRequest.HttpServerRequest, { pathname, searchParams }: URL) =>
   Effect.gen(function* () {
     const names = pathname.split("/").slice(2).filter((name) => name !== "");
     const [kind = ""] = names;
     if (at === "second") return answered(at, names, searchParams, secondOrigin);
-    if (kind === "stream") return begun(state, "stream", "begun");
+    if (kind === "stream") return begun(state, "stream", "begun", searchParams.get("as") === "events" ? "text/event-stream" : undefined);
     const holds = searchParams.get("holds");
     if (kind === "cards") {
       yield* holds === "card" ? state.stalls("card") : late(searchParams);

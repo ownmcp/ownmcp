@@ -182,6 +182,24 @@ test("a list with page numbers has one number for each page up to its end", asyn
   expect(await Promise.all([numbers(""), numbers("size=2&end=3")])).toEqual([["page-1 aria-current", "page-2", "page-3"], ["page-1 aria-current", "page-2"]]);
 });
 
+test("a bar of page numbers leaves out the ones far from the first page, and its last one too if the address says so", async () => {
+  const bar = async (query: string) => /<nav aria-label="Pages">(.*?)<\/nav>/u.exec(await (await fetch(`${fixture.site.origin}/reading/list?by=numbers&size=3&end=27${query}`)).text())?.[1]?.replace(/<[^>]*>/gu, " ").trim().split(/\s+/u);
+  expect(await Promise.all([bar("&bar=short"), bar("&bar=open"), bar("&bar=none")])).toEqual([["1", "2", "3", "\u2026", "9"], ["1", "2", "3", "\u2026"], undefined]);
+});
+
+test("one card fails where the address says so, and a late body comes after its headers", async () => {
+  const at = `${fixture.site.origin}/reading/cards/people/tamsin-vale/experience?fails=1`;
+  expect((await Promise.all([0, 1, 2].map((card) => fetch(`${at}&card=${card}`)))).map(({ status }) => status)).toEqual([200, 500, 200]);
+  const late = await fetch(`${at}&card=0&body=300`);
+  const since = performance.now();
+  expect(await late.text()).toContain("Head of Timetables");
+  expect(performance.now() - since).toBeGreaterThanOrEqual(250);
+});
+
+test("entries are as tall as the address says", async () => {
+  expect(await (await fetch(`${fixture.site.origin}/reading/list?height=900&size=1`)).text()).toContain(`<article style="height: 900px">`);
+});
+
 const appliesAt = async (path: string) => {
   const links: string[] = [];
   await new HTMLRewriter()
