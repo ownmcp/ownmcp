@@ -225,14 +225,23 @@ describe("a page that is read", () => {
     expect(pageOf(seen)).not.toHaveProperty("unsettled");
   }, 30_000);
 
-  test.each<[string, string, Page["unneeded"], true | undefined]>([
+  const cards = ["/reading/cards/*/*/*"] as const;
+
+  test.each<[string, string, Page["needed"], true | undefined]>([
     ["sends events", "events", undefined, true],
-    ["sends events to an address that the recipe names", "events", ["/reading/stream"], undefined],
-    ["has an address that the recipe names", "text", ["/reading/stream"], undefined],
-    ["has any other address", "text", undefined, true],
-  ])("with a reply that stays open for ever and %s is done, or says that it is not", async (_, as, unneeded, unsettled) => {
-    const seen = await onSite(`people/tamsin-vale/experience?cards=4&streams=${as}`, { ...whole, quiet: { forMs: 400, withinMs: 3_000 }, ...(unneeded === undefined ? {} : { unneeded }) });
+    ["sends events, which the recipe does not need", "events", cards, undefined],
+    ["brings no content by its recipe", "text", cards, undefined],
+    ["brings content by its recipe", "text", ["/reading/stream"], true],
+    ["has any address", "text", undefined, true],
+  ])("with a reply that stays open for ever and %s is done, or says that it is not", async (_, as, needed, unsettled) => {
+    const seen = await onSite(`people/tamsin-vale/experience?cards=4&streams=${as}`, { ...whole, quiet: { forMs: 400, withinMs: 3_000 }, ...(needed === undefined ? {} : { needed }) });
     expect([mainOf(seen)?.includes("Text of note 4"), pageOf(seen)?.unsettled]).toEqual([true, unsettled]);
+  }, 30_000);
+
+  test("that never stops to ask its site is done once the needed replies are there, also inside a part that scrolls", async () => {
+    const started = Date.now();
+    const seen = await onSite("people/tamsin-vale/experience?cards=6&start=1000&beats&streams=text&inner", { ...whole, quiet: { forMs: 1_000, withinMs: 15_000 }, scroll: "main", needed: cards });
+    expect([mainOf(seen)?.includes("Text of note 6"), pageOf(seen)?.unsettled, Date.now() - started < 10_000]).toEqual([true, undefined, true]);
   }, 30_000);
 
   test.each([
@@ -248,9 +257,18 @@ describe("a page that is read", () => {
     return () => json({}, (asked += 1) === 1 ? 500 : 200);
   };
 
-  test("with a part that the site answers with an error gives the others, and says so", async () => {
-    const seen = await onSite("people/tamsin-vale/experience?cards=6&fails=4", whole);
+  test.each<[string, Partial<Page>]>([
+    ["", {}],
+    [" that the recipe needs", { needed: cards }],
+  ])("with a part%s that the site answers with an error gives the others, and says so", async (_, more) => {
+    const seen = await onSite("people/tamsin-vale/experience?cards=6&fails=4", { ...whole, ...more });
     expect([mainOf(seen)?.includes("Text of note 4"), mainOf(seen)?.includes("Text of note 5"), mainOf(seen)?.includes("Text of note 6"), pageOf(seen)?.unsettled]).toEqual([true, false, true, true]);
+  }, 30_000);
+
+  test("waits for a script also when the recipe names its requests, and says when the document breaks off", async () => {
+    const late = { "/": `<main>Ada</main><script async src="/late"></script>`, "/late": after(1_500, () => ({ headers: { "content-type": "text/javascript" }, body: `document.querySelector("main").append(" Late")` })) };
+    const [filled, cut] = [await read(late, { ...whole, needed: ["/card"] }), await read({ "/": () => ({ headers: { "content-type": "text/html" }, body: broken }) }, { ...whole, needed: ["/card"] })];
+    expect([mainOf(filled), pageOf(filled)?.unsettled, mainOf(cut), pageOf(cut)?.unsettled]).toEqual(["Ada Late", undefined, "Ada", true]);
   }, 30_000);
 
   test.each<[string, Readonly<Record<string, Handler | string>>, true | undefined]>([
@@ -265,16 +283,16 @@ describe("a page that is read", () => {
   }, 30_000);
 
   const requests: ReadonlyArray<readonly [string, string, Handler]> = [
-    ["an event that the site refuses", `fetch("/unneeded", { method: "POST" }).catch(() => {})`, () => json({}, 403)],
-    ["a script that is missing", `document.head.append(Object.assign(document.createElement("script"), { src: "/unneeded" }))`, () => json({}, 404)],
-    ["a request that the site never answers", `fetch("/unneeded").catch(() => {})`, () => new Promise<Answer>(() => {})],
-    ["a stream that breaks off", `fetch("/unneeded").then((reply) => reply.text()).catch(() => {})`, () => ({ body: broken })],
+    ["an event that the site refuses", `fetch("/other", { method: "POST" }).catch(() => {})`, () => json({}, 403)],
+    ["a script that is missing", `document.head.append(Object.assign(document.createElement("script"), { src: "/other" }))`, () => json({}, 404)],
+    ["a request that the site never answers", `fetch("/other").catch(() => {})`, () => new Promise<Answer>(() => {})],
+    ["a stream that breaks off", `fetch("/other").then((reply) => reply.text()).catch(() => {})`, () => ({ body: broken })],
   ];
 
-  test.each(requests)("with %s is whole if the recipe names the address, else it says that text may be missing", async (_, script, answer) => {
-    const routes = { "/": `<main>Ada</main><script>${script}</script>`, "/unneeded": answer };
+  test.each(requests)("with %s is whole if the recipe names other requests, else it says that text may be missing", async (_, script, answer) => {
+    const routes = { "/": `<main>Ada</main><script>${script}</script>`, "/other": answer };
     const at = async (more: Partial<Page>) => read(routes, { ...whole, quiet: { forMs: 400, withinMs: 2_000 }, ...more });
-    const [without, as] = [await at({}), await at({ unneeded: ["/unneeded"] })];
+    const [without, as] = [await at({}), await at({ needed: ["/card"] })];
     expect([mainOf(without), pageOf(without)?.unsettled, mainOf(as), pageOf(as)?.unsettled]).toEqual(["Ada", true, "Ada", undefined]);
   }, 30_000);
 
@@ -343,14 +361,7 @@ describe("a page that is read", () => {
     expect([mainOf(seen), pageOf(seen)?.unsettled]).toEqual(["Ada Card Card", true]);
   }, 30_000);
 
-  test("waits for the placeholder that its recipe names, and says so if one stays", async () => {
-    const at = (script: string, place = "") => read({ "/": `<main>Ada<p class="wait" style="${place}"></p></main><script>${script}</script>`, "/card": () => json("Late") }, { ...whole, quiet: { forMs: 400, withinMs: 4_000 }, loading: ".wait" });
-    const late = `setTimeout(() => fetch("/card").then((reply) => reply.json()).then((text) => { document.querySelector("p").outerHTML = text; }), 1500)`;
-    const [filled, stays, unseen] = [await at(late), await at(""), await at("", "visibility:hidden")];
-    expect([mainOf(filled), pageOf(filled)?.unsettled, mainOf(stays), pageOf(stays)?.unsettled, pageOf(unseen)?.unsettled]).toEqual(["AdaLate", undefined, "Ada", true, undefined]);
-  }, 30_000);
-
-  const inView = (selector: string) => `const observer = new IntersectionObserver((seen) => { for (const { isIntersecting, target } of seen) if (isIntersecting) { observer.unobserve(target); fetch("/card").then((reply) => reply.json()).then((text) => { target.querySelector(".wait")?.remove(); target.append(" " + text + target.id); }); } }); for (const part of document.querySelectorAll("${selector}")) observer.observe(part);`;
+  const inView = (selector: string) => `const observer = new IntersectionObserver((seen) => { for (const { isIntersecting, target } of seen) if (isIntersecting) { observer.unobserve(target); fetch("/card").then((reply) => reply.json()).then((text) => { target.append(" " + text + target.id); }); } }); for (const part of document.querySelectorAll("${selector}")) observer.observe(part);`;
 
   const lateCard = { "/card": after(300, () => json("Text ")) };
 
@@ -358,14 +369,12 @@ describe("a page that is read", () => {
 
   const textsOf = (seen: { readonly found: PageFound | undefined }) => mainOf(seen)?.match(/Text \d+/gu)?.length ?? 0;
 
-  const waiting = (parts: string) => parts.replaceAll(/(Title \d+)/gu, `$1<i class="wait"> … </i>`);
-
   test.each<[string, string, Partial<Page>, number, true | undefined]>([
-    ["three parts", tall("section", 3, 900), { scroll: true }, 3, undefined],
-    ["three parts that each have a placeholder", waiting(tall("section", 3, 900)), { scroll: true, loading: ".wait" }, 3, undefined],
-    ["three parts of a page that opens at its end", `${tall("section", 3, 900)}<script>scrollTo(0, 9_000)</script>`, { scroll: true }, 3, undefined],
-    ["three parts of a page that takes the wheel for itself", `${tall("section", 3, 900)}<script>addEventListener("wheel", (event) => event.preventDefault(), { passive: false })</script>`, { scroll: true }, 3, undefined],
-    ["three parts below a box that scrolls by itself", `<div style="height:600px;overflow:auto"><div style="height:3000px"></div></div>${tall("section", 3, 900)}`, { scroll: true }, 3, undefined],
+    ["three parts", tall("section", 3, 900), { scroll: "main" }, 3, undefined],
+    ["three parts inside a main that scrolls", `<style>main { height: 90vh; overflow: auto }</style>${tall("section", 3, 900)}`, { scroll: "main" }, 3, undefined],
+    ["three parts of a page that opens at its end", `${tall("section", 3, 900)}<script>scrollTo(0, 9_000)</script>`, { scroll: "main" }, 3, undefined],
+    ["three parts of a page that takes the wheel for itself", `${tall("section", 3, 900)}<script>addEventListener("wheel", (event) => event.preventDefault(), { passive: false })</script>`, { scroll: "main" }, 3, undefined],
+    ["three parts below a box that scrolls by itself", `<div style="height:600px;overflow:auto"><div style="height:3000px"></div></div>${tall("section", 3, 900)}`, { scroll: "main" }, 3, undefined],
     ["the first of three parts, without scroll in the recipe", tall("section", 3, 3_000), {}, 1, undefined],
   ])("gives the text of %s", async (_, parts, more, texts, unsettled) => {
     const seen = await read({ "/": `<main>${parts}</main><script>${inView("section")}</script>`, ...lateCard }, { ...whole, ...more });
@@ -376,38 +385,21 @@ describe("a page that is read", () => {
     ["has more than 20 screens", tall("section", 40, 900)],
     ["goes back to its top by itself", `${tall("section", 3, 900)}<script>addEventListener("scroll", () => scrollTo(0, 0))</script>`],
   ])("says that text may be missing when a page to scroll %s", async (_, parts) => {
-    const seen = await read({ "/": `<main>${parts}</main><script>${inView("section")}</script>`, ...lateCard }, { ...whole, scroll: true });
+    const seen = await read({ "/": `<main>${parts}</main><script>${inView("section")}</script>`, ...lateCard }, { ...whole, scroll: "main" });
     expect([seen.label, pageOf(seen)?.unsettled]).toEqual(["read", true]);
   }, 40_000);
 
   test("is read at its top, where a header is that hides on scroll", async () => {
     const hiding = `<main><h1 style="position:sticky;top:0">Ada</h1>${tall("section", 3, 900)}</main><script>addEventListener("scroll", () => { document.querySelector("h1").style.display = scrollY > 100 ? "none" : "block"; });</script>`;
-    const seen = await read({ "/": hiding }, { ...whole, scroll: true, fields: { name: "h1" } });
+    const seen = await read({ "/": hiding }, { ...whole, scroll: "main", fields: { name: "h1" } });
     expect([pageOf(seen)?.fields, pageOf(seen)?.unsettled]).toEqual([{ name: "Ada" }, undefined]);
   }, 30_000);
 
-  test.each([
-    ["up to the limit, although its sign for more stays", 10, [10, undefined]],
-    ["to its end", 40, [30, undefined]],
-  ])("a list that loads more at a sign for more is read %s", async (_, limit, expected) => {
-    const list = `<style>html, body { height: 100% } body { overflow-x: hidden }</style><main><p class="wait">Loading</p></main><script>
-      const sign = document.querySelector("p");
-      const grow = async () => {
-        const from = document.querySelectorAll("article").length;
-        for (const text of await (await fetch("/more?from=" + from)).json()) sign.insertAdjacentHTML("beforebegin", '<article style="height:200px">' + text + "</article>");
-        if (document.querySelectorAll("article").length === 30) sign.remove();
-      };
-      let loading = grow();
-      new IntersectionObserver(([{ isIntersecting }]) => { if (isIntersecting) loading = loading.then(() => sign.isConnected && grow()); }, { rootMargin: "50px" }).observe(sign);
-    </script>`;
-    const seen = await read({ "/": list, "/more": ten }, { ...whole, loading: ".wait", entries: { select: "article", perLoad: 10, most: 40 } }, { limit });
-    expect([entriesOf(seen), pageOf(seen)?.unsettled]).toEqual(expected);
+  test("a list that loads more at its end is read to its end, where the window scrolls below a body with a style of its own", async () => {
+    const styled = `<style>html, body { height: 100% } body { overflow-x: hidden }</style>${more("")}`;
+    const seen = await read({ "/": styled, "/more": ten }, { ...whole, entries: { select: "li", perLoad: 10, most: 40 } });
+    expect([entriesOf(seen), pageOf(seen)?.unsettled]).toEqual([35, undefined]);
   }, 60_000);
-
-  test("says that text may be missing when an entry that it gives still has its placeholder", async () => {
-    const seen = await read({ "/": `<main><article>One<i class="wait"> … </i></article><article>Two</article></main>` }, { ...whole, quiet: { forMs: 400, withinMs: 2_000 }, loading: ".wait", entries: { select: "article", perLoad: 1, most: 2 } }, { limit: 1 });
-    expect([mainOf(seen), pageOf(seen)?.unsettled]).toEqual(["One …", true]);
-  }, 30_000);
 
   test("gives every entry of a list with pages, also one above the number that the recipe names", async () => {
     const list = `<main></main><nav><button>1</button><button>2</button></nav><script>

@@ -61,7 +61,6 @@ export type Way = { readonly x: number; readonly y: number; readonly height: num
 
 export type Look = {
   readonly loaded: boolean;
-  readonly waits: boolean;
   readonly text: number;
   readonly entries: number;
   readonly passed: number;
@@ -71,7 +70,7 @@ export type Look = {
   readonly way: Way;
 };
 
-export const look = ({ page, kept, to }: { readonly page: Page; readonly kept: number | undefined; readonly to?: number }): Look => {
+export const look = ({ page, to }: { readonly page: Page; readonly to?: number }): Look => {
   const digestOf = (parts: ReadonlyArray<string>) => {
     let digest = 0;
     for (const part of parts) for (let index = 0; index <= part.length; index += 1) digest = (Math.imul(digest, 31) + (index === part.length ? 0 : part.charCodeAt(index)) + 1) | 0;
@@ -81,7 +80,8 @@ export const look = ({ page, kept, to }: { readonly page: Page; readonly kept: n
   const isFilled = (element: Found) => (element.textContent ?? "").trim() !== "";
   const text = digestOf(Object.values(page.regions).map(({ select }) => document.querySelector(select)?.innerText ?? ""));
 
-  const within = page.entries?.within === undefined ? null : document.querySelector(page.entries.within);
+  const scrolling = page.entries?.within ?? page.scroll;
+  const within = scrolling === undefined ? null : document.querySelector(scrolling);
   const area = within !== null && within.scrollHeight > within.clientHeight + 1 && /auto|scroll/u.test(getComputedStyle(within).overflowY) ? within : undefined;
   area?.scrollIntoView({ block: "nearest", behavior: "instant" });
   const scroller = area ?? document.scrollingElement ?? document.documentElement;
@@ -92,10 +92,8 @@ export const look = ({ page, kept, to }: { readonly page: Page; readonly kept: n
   const entries = page.entries === undefined ? [] : [...document.querySelectorAll(page.entries.select)].filter(isShown);
   const filled = entries.filter(isFilled);
   const texts = filled.map(({ textContent }) => textContent ?? "");
-  const signs = page.loading === undefined ? [] : [...document.querySelectorAll(page.loading)].filter((sign) => sign.checkVisibility({ visibilityProperty: true }));
   return {
     loaded: document.readyState !== "loading",
-    waits: signs.some((sign) => kept === undefined || filled.slice(0, kept).some((entry) => entry.contains(sign))),
     text,
     entries: filled.length,
     passed: filled.filter((entry) => entry.getBoundingClientRect().top < below).length,

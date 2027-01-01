@@ -129,7 +129,7 @@ const dialogs = new Map([
 ]);
 
 const extrasIn = (query: URLSearchParams, secondOrigin: string) =>
-  [query.has("beats") ? beating : "", query.has("streams") ? streaming(query.get("streams") ?? "") : "", query.has("measured") ? `<img src="${secondOrigin}/reading/pixel" alt="">` : "", dialogs.get(query.get("dialog") ?? "") ?? ""].join("");
+  [query.has("inner") ? `<style>main { height: 90vh; overflow: auto }</style>` : "", query.has("beats") ? beating : "", query.has("streams") ? streaming(query.get("streams") ?? "") : "", query.has("measured") ? `<img src="${secondOrigin}/reading/pixel" alt="">` : "", dialogs.get(query.get("dialog") ?? "") ?? ""].join("");
 
 const unseen = `<div id="unseen" style="display: none"><h2>Words that nobody sees</h2><p>${anchor({ kind: "people", id: "rhea-lundqvale", name: "A link that nobody sees" })}</p></div>`;
 

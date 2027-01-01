@@ -44,12 +44,11 @@ export const Page = Schema.Struct({
   entries: Schema.optionalKey(Entries),
   kept: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: "Query names that the site keeps in its address if it applies them. The answer names the input of one that is gone." })),
   quiet: Schema.optionalKey(Quiet),
-  scroll: Schema.optionalKey(Schema.Literal(true).annotate({ description: "The page loads parts as they come into view. Scrolled once, at most 20 screens." })),
-  loading: Schema.optionalKey(Css.annotate({ description: "The site's own placeholder. One left at the end means text may be missing." })),
-  unneeded: Schema.optionalKey(Schema.NonEmptyArray(PathTemplate).annotate({ description: "The paths of requests the page is complete without, whether they stay open, fail or never answer." })),
+  scroll: Schema.optionalKey(Css.annotate({ description: "The element that scrolls to load more, or the window if it does not scroll by itself. Scrolled once, at most 20 screens." })),
+  needed: Schema.optionalKey(Schema.NonEmptyArray(PathTemplate).annotate({ description: "The paths of the requests that bring the content, * for one segment. Only these hold the page, besides scripts until loaded, and only their failure sets unsettled. Without them, all fetches of the page's own origin count." })),
 }).annotate({
   description:
-    "The reader does exactly what is declared here. Declare scroll, loading, and entries for a list that grows, with its button for more and within if a part of the page scrolls. An answer without unsettled may still miss text: undeclared loading on scroll or placeholders, frames and shadow roots, text below a list whose limit is reached, columns that grow, entries with display: contents, a worker, a request the page itself gives up or one that starts after the quiet time without any sign. A dialog that opens while scrolling ends the read, and a Next disabled only by a class counts as a further page.",
+    "The reader does exactly what is declared here. Declare needed, scroll, and entries for a list that grows, with its button for more and within if a part of the page scrolls. An answer without unsettled may still miss text: undeclared loading on scroll, frames and shadow roots, text below a list whose limit is reached, columns that grow, entries with display: contents, a worker, a request the page itself gives up or one that starts after the quiet time without any sign. A dialog that opens while scrolling ends the read, and a Next disabled only by a class counts as a further page.",
 });
 export type Page = typeof Page.Type;
 

@@ -1,3 +1,4 @@
+import { landsOn, type Page } from "@ownmcp.dev/format/page";
 import { Schema } from "effect";
 import type { Event } from "../supervisor.ts";
 
@@ -22,13 +23,13 @@ const sameOrigin = (url: string, origin: string) => URL.parse(url)?.origin === o
 export type Activity = {
   readonly hears: (event: Event) => void;
   readonly answered: (loaderId: string) => boolean;
-  readonly busy: (loaderId: string, unneeded?: ReadonlyArray<string>) => boolean;
-  readonly failed: (loaderId: string, unneeded?: ReadonlyArray<string>) => boolean;
+  readonly busy: (loaderId: string, needed: Page["needed"]) => boolean;
+  readonly failed: (loaderId: string, needed: Page["needed"]) => boolean;
   readonly refusal: (loaderId: string) => Refusal | undefined;
   readonly replies: (loaderId: string) => ReadonlyArray<string>;
 };
 
-type Request = { readonly loaderId: string; readonly address: string; readonly isGet: boolean };
+type Request = { readonly loaderId: string; readonly address: string; readonly isGet: boolean; readonly type: string };
 
 const addressOf = (url: string) => url.replace(/#.*$/su, "");
 
@@ -42,7 +43,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
   const delivered = new Set<string>();
   const sourceOf = ({ loaderId, address }: Request) => `${loaderId} ${URL.parse(address)?.origin}`;
   const finished = new Set<string>();
-  const counts = (requests: Iterable<Request>, loaderId: string, unneeded: ReadonlyArray<string>) => [...requests].some((request) => request.loaderId === loaderId && !unneeded.includes(URL.parse(request.address)?.pathname ?? ""));
+  const brings = ({ address }: Request, needed: NonNullable<Page["needed"]>) => landsOn({ landing: needed }, address, URL.parse(address)?.pathname ?? "");
   return {
     hears: ({ method, params, sessionId: from }) => {
       if (from !== sessionId) return;
@@ -50,7 +51,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
         const { requestId, loaderId, type, request } = params;
         const card = cards.has(type) && sameOrigin(request.url, origin);
         if (card || type === "Script") {
-          const sent = { loaderId, address: addressOf(request.url), isGet: request.method === "GET" };
+          const sent = { loaderId, address: addressOf(request.url), isGet: request.method === "GET", type };
           waiting.set(requestId, sent);
           counted.set(requestId, sent);
         }
@@ -62,7 +63,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
         if (type === "Document" && params.frameId === frameId) {
           documents.set(loaderId, response.url);
           own.set(requestId, loaderId);
-          counted.set(requestId, { loaderId, address: addressOf(response.url), isGet: true });
+          counted.set(requestId, { loaderId, address: addressOf(response.url), isGet: true, type });
           if (answer.status < 200 || answer.status >= 300) refusals.set(loaderId, answer);
         }
         if (own.has(requestId) && throttling.has(response.status) && !refusals.has(loaderId)) refusals.set(loaderId, answer);
@@ -84,8 +85,12 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
       }
     },
     answered: (loaderId) => documents.has(loaderId),
-    busy: (loaderId, unneeded = []) => counts(waiting.values(), loaderId, unneeded),
-    failed: (loaderId, unneeded = []) => counts([...failures.values()].filter((request) => sameOrigin(request.address, origin) || delivered.has(sourceOf(request))), loaderId, unneeded),
+    busy: (loaderId, needed) => [...waiting.values()].some((request) => request.loaderId === loaderId && (needed === undefined || request.type === "Script" || brings(request, needed))),
+    failed: (loaderId, needed) =>
+      [...failures.values()].some((request) => {
+        if (request.loaderId !== loaderId || request.type === "Document") return request.loaderId === loaderId;
+        return needed === undefined ? sameOrigin(request.address, origin) || delivered.has(sourceOf(request)) : request.type !== "Script" && brings(request, needed);
+      }),
     refusal: (loaderId) => {
       const answer = refusals.get(loaderId);
       return answer === undefined ? undefined : { ...answer, landing: documents.get(loaderId) ?? "" };
