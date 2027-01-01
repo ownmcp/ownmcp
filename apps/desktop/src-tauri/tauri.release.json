@@ -12,7 +12,8 @@
       "../../../docs/guides/local.md": "guides/local.txt",
       "../../../docs/guides/leave-client.md": "guides/leave-client.txt",
       "../../../docs/guides/start-fresh.md": "guides/start-fresh.txt",
-      "../../../docs/guides/signed-out.md": "guides/signed-out.txt"
+      "../../../docs/guides/signed-out.md": "guides/signed-out.txt",
+      "../../../docs/guides/events.md": "guides/events.txt"
     },
     "macOS": { "minimumSystemVersion": "15.2", "signingIdentity": "-", "hardenedRuntime": false },
     "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "postRemoveScript": "linux/postrm", "depends": ["libc6 (>= 2.41)", "libayatana-appindicator3-1", "xvfb", "xauth", "openbox"] } },
