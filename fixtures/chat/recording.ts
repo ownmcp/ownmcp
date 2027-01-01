@@ -6,6 +6,7 @@ import { ThreadKind } from "@ownmcp.dev/bridge-sdk/identity";
 import { Mention } from "@ownmcp.dev/bridge-sdk/message";
 import { PostUpdate, WriteOutcome } from "@ownmcp.dev/bridge-sdk/post";
 import { Option, Schema } from "effect";
+import type { ChatError } from "effect/chat";
 import type { CaseStep } from "./case.ts";
 import { Happening } from "./happening.ts";
 
@@ -118,7 +119,11 @@ export const stepRule = fields({
   expiresAt: "kind",
 });
 
-export const answerRule = fields({ _tag: codes("Page", "Pending", "Submitted", "Rejected", "Unknown"), request: "id", rows: { ...message, most: mostMessages }, reached: "kind", more: codes(...More.literals), coverage, reason: "kind", reference: "kind" });
+const reasons = ["RateLimited", "Unsupported", "Transport", "PlatformUnavailable", "NoAdapter", "Unauthenticated", "Forbidden", "NotFound", "TooLarge", "InvalidRequest", "InvalidResponse", "Unknown"] as const satisfies ReadonlyArray<ChatError.ChatErrorReason["_tag"]>;
+
+const reason = fields({ _tag: codes(...reasons), retry: codes("retry", "uncertain", "denied"), retryAfter: "kind", detail: "kind", subject: "kind", capability: "kind" });
+
+export const answerRule = fields({ _tag: codes("Page", "Pending", "Submitted", "Rejected", "Unknown"), request: "id", rows: { ...message, most: mostMessages }, reached: "kind", more: codes(...More.literals), coverage, reason, reference: "kind" });
 
 const told = { TokenEnds: { answer: codes(...Happening.cases.TokenEnds.fields.answer.literals) } } as const;
 
@@ -366,7 +371,9 @@ const numbers: ReadonlySet<unknown> = new Set(["zero", "number"]);
 
 const given: ReadonlySet<unknown> = new Set(["text", "object"]);
 
-const open: ReadonlySet<string> = new Set([".at", ".repeatable", "change.occurrence", "change.authorId", "change.timestamp", "change.emoji", "event.symptom", "event.coverage", "message.authorId", "rows.authorId", "author.name", "author.isBot", "info.createdAt", "attachments.id", "attachments.locator", "info.capabilities", "step.place", "fields.label", "answer.more", "answer.coverage", "answer.reference"]);
+const open: ReadonlySet<string> = new Set([".at", ".repeatable", "change.occurrence", "change.authorId", "change.timestamp", "change.emoji", "event.symptom", "event.coverage", "message.authorId", "rows.authorId", "author.name", "author.isBot", "info.createdAt", "attachments.id", "attachments.locator", "info.capabilities", "step.place", "fields.label", "answer.more", "answer.coverage", "answer.reference", "reason.retryAfter", "reason.detail"]);
+
+const mayHoldMore: ReadonlySet<string> = new Set(["rows", "changeKinds", "capabilities"]);
 
 const listMatched = (expected: ReadonlyArray<Schema.Json>, seen: ReadonlyArray<Schema.Json>, known: Renaming, within: string): Renaming | undefined => {
   const [first, ...others] = expected;
@@ -385,7 +392,7 @@ const recordMatched = (expected: Readonly<Record<string, unknown>>, seen: Readon
 };
 
 const matched = (expected: Schema.Json, seen: Schema.Json | undefined, known: Renaming, within = ""): Renaming | undefined => {
-  if (Array.isArray(expected)) return Array.isArray(seen) && (expected.length > 0 || seen.length === 0) ? listMatched(expected, seen, known, within) : undefined;
+  if (Array.isArray(expected)) return Array.isArray(seen) && (expected.length === seen.length || (expected.length > 0 && mayHoldMore.has(within))) ? listMatched(expected, seen, known, within) : undefined;
   if (isRecord(expected)) return isRecord(seen) ? recordMatched(expected, seen, known, within) : undefined;
   if (placeOf(expected) > 0) return placeOf(seen) > 0 ? renamed(String(expected), String(seen), known) : undefined;
   const isHeld = expected === seen || (numbers.has(expected) && numbers.has(seen)) || (expected === true && given.has(seen));

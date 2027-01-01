@@ -533,6 +533,35 @@ describe("the steps of a case in a recording", () => {
     added("o3");
   };
 
+  test("find the end of a reaction that reaches the program together with the next one", () => {
+    const [removal, addition] = [reacted("ReactionRemoved", "o2"), reacted("ReactionAdded", "o3", "x")];
+    expect(given("WhatsApp", "reaction-taken-back-and-repeated", (held) => {
+      for (let count = 0; count < 4; count += 1) held.service("Reacted", {});
+      held.event(batch("live", reacted("ReactionRemoved", "r1"), reacted("ReactionAdded", "o1", "x")));
+      held.event(batch("live", removal, reacted("ReactionRemoved", "r3"), addition));
+      held.event(batch("live", reacted("ReactionRemoved", "r4"), addition));
+    })).toEqual([]);
+  });
+
+  test.each([
+    ["one file and no mention", 1, 0, []],
+    ["two files", 2, 0, ["the recording has no row for step 3"]],
+    ["one file and a mention", 1, 1, ["the recording has no row for step 3"]],
+  ])("hold the files and the mentions of the case alone: a message with %s", (_, files, mentions, lacks) => {
+    const parts = { attachments: Array.from({ length: files }, (_each, at) => ({ id: `m${at}`, name: marks.file, contentType: "text/plain", size: 19 })), mentions: Array.from({ length: mentions }, () => ({ kind: "user", id: "bo", start: 0, end: 2, isSelf: false })) };
+    expect(given("WhatsApp", "file-from-a-named-host", (held) => {
+      held.service("FileHeld", {});
+      held.service("MessageSent", {});
+      held.event(batch("live", sent("m1", "bo", false, parts)));
+    })).toEqual([...lacks]);
+  });
+
+  test("hold the same reason for a write that was refused", () => {
+    const refusedFor = (tag: string, detail?: string) => ({ _tag: "Rejected", request: "w1", reason: { _tag: tag, ...(detail === undefined ? {} : { detail }) } });
+    const lacks = (tag: string) => lackingIn([{ at: 0, answer: cleaned(answerRule, refusedFor(tag, marks.text)) }], { steps: [{ answer: refusedFor("NotFound") }] });
+    expect([lacks("NotFound"), lacks("RateLimited")]).toEqual([[], ["the recording has no row for step 1"]]);
+  });
+
   test("leave out the end of a reaction that a new one replaces", () => {
     expect(given("WhatsApp", "reaction-taken-back-and-repeated", reactions(true))).toEqual([]);
     expect(given("WhatsApp", "reaction-taken-back-and-repeated", reactions(false))).toEqual(["the recording has no row for step 4"]);
