@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
+import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { keyFor, ready } from "./credential.ts";
 import { changes, entities, head } from "./changelog.ts";
 import { type ClassEraser, ClassHeld, type ClassOutcome, makeEraser, mirrorClass, ownedParts } from "./erase.ts";
 import type { Fence } from "./fence.ts";
 import { StoreLocked } from "./gate.ts";
-import { type Handles, type HandlesOptions, mirrorAcquire, StoreRetired } from "./lifetime.ts";
+import { type HandleKey, type Handles, type HandlesOptions, mirrorAcquire, StoreRetired } from "./lifetime.ts";
 import { search } from "./search.ts";
 import {
   first,
@@ -30,10 +31,11 @@ import {
   vaultOf,
 } from "./test/lifetime-support.ts";
 import { copyFiles } from "./migrate.ts";
-import { mirrorMigrations } from "./mirror.ts";
+import { makeMirror, mirrorMigrations } from "./mirror.ts";
 import { makeRotator, published, selectorName, stagedSelectorName } from "./rotation.ts";
-import { open } from "./store.ts";
+import { open, openWithThread, proverOf, readOpened } from "./store.ts";
 import { cache, logOf } from "./test/mirror-support.ts";
+import { openFilesOf, outlasting } from "./test/outlasting.ts";
 import { fixedGrowth, hashes, scratch } from "./test/support.ts";
 
 type Refs = ReadonlyArray<readonly [string, string]>;
@@ -1144,6 +1146,38 @@ describe("the erasure seam", () => {
         }
         return names.length;
       }),
+  });
+
+  test("an erase during a proof that outlasts the end of its store leaves no file, at once or with the next try once the proof is over", async () => {
+    const { worker, proving, release, gone } = outlasting();
+    const { result } = await scenario(
+      ab,
+      (handles, { fence, root, vault }) =>
+        bounded(
+          Effect.gen(function* () {
+            const eraser = eraserAt(handles, fence, root, vault);
+            yield* read(handles, "a");
+            yield* Effect.promise(() => proving);
+            const first = yield* eraser.erase("a", [mirrorClass]);
+            const held = openFilesOf(path.join(root, "a"));
+            release();
+            yield* Effect.promise(() => gone);
+            yield* eraser.recovered;
+            return { first: first.map((outcome) => (outcome._tag === "Held" ? outcome.cause : outcome._tag)), isHeld: held > 0, open: openFilesOf(path.join(root, "a")), file: existsSync(storeFile(root, "a", "g1")), pending: (yield* fence.pending).length, other: yield* read(handles, "b") };
+          }),
+        ),
+      ({ root }) => ({
+        acquire: (key: HandleKey) =>
+          Effect.gen(function* () {
+            const store = { path: storeFile(root, key.account, key.generation), key: yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained"), identity: key.account, generation: "retained", migrations: mirrorMigrations } as const;
+            const { sql, thread } = yield* openWithThread(key.account === "a" ? { ...store, worker, within: { closedWithin: 20 } } : store);
+            if (key.account === "a") void thread.proven("a");
+            return { sql, read: yield* readOpened(store), mirror: yield* makeMirror({ proven: proverOf(thread) }).pipe(Effect.provideService(SqlClient.SqlClient, sql)) };
+          }),
+      }),
+    );
+    const isWindows = process.platform === "win32";
+    expect(result).toEqual({ first: [isWindows ? "inUse" : "Erased"], isHeld: process.platform === "linux", open: 0, file: false, pending: 0, other: "success" });
   });
 
   test("an erase cut after its first capture is finished by the recovery with the stored selection, A then connects to its old store, and B keeps its captures", async () => {
