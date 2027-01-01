@@ -91,7 +91,7 @@ export const checkPages = (document: RecipeDocument, { refuse, authorSchema }: C
     const landings = [...(page.landing ?? []).map((path, index) => [at("landing", index), path] as const), ...(page.absent ?? []).flatMap((sign, index) => ("landing" in sign ? [[at("absent", index, "landing"), sign.landing] as const] : []))];
     for (const [place, path] of landings) if (!isPath(path) || placeholders(path).length > 0) refuse(place, "a landing path starts with exactly one /, holds no backslash, ? or #, and writes * for a segment of any text");
     (page.absent ?? []).forEach((sign, index) => void ("select" in sign && css(at("absent", index, "select"), sign.select)));
-    (page.streams ?? []).forEach((path, index) => void ((isPath(path) && placeholders(path).length === 0) || refuse(at("streams", index), "the path of a stream starts with exactly one / and holds no placeholder, backslash, ? or #")));
+    (page.unneeded ?? []).forEach((path, index) => void ((isPath(path) && placeholders(path).length === 0) || refuse(at("unneeded", index), "the path of a request starts with exactly one / and holds no placeholder, backslash, ? or #")));
     const { entries, quiet } = page;
     if (entries !== undefined) {
       const preset = entries.limit === undefined ? undefined : fieldOf(input, entries.limit)?.["default"];

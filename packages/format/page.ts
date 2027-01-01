@@ -44,7 +44,10 @@ export const Page = Schema.Struct({
   entries: Schema.optionalKey(Entries),
   kept: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: "Query names that the site keeps in its address if it applies them. The answer names the input of one that is gone." })),
   quiet: Schema.optionalKey(Quiet),
-  streams: Schema.optionalKey(Schema.NonEmptyArray(PathTemplate).annotate({ description: "The paths of replies that stay open for as long as the page does. The page is done without their end." })),
+  unneeded: Schema.optionalKey(Schema.NonEmptyArray(PathTemplate).annotate({ description: "The paths of requests the page is complete without, whether they stay open, fail or never answer." })),
+}).annotate({
+  description:
+    "A page without entries is scrolled once, for at most 20 screens. An answer without unsettled may still miss text. These give no sign: a request the page itself gives up, a worker, a request that starts after the quiet time without any sign, a button for more the recipe does not name, and a small part that scrolls by itself.",
 });
 export type Page = typeof Page.Type;
 
