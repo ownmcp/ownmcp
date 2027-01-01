@@ -7,11 +7,12 @@ import { fullOf } from "@ownmcp.dev/mirror/storage-authority";
 import { StoreRefused } from "@ownmcp.dev/mirror/store";
 import { Cause, Clock, Context, Data, Effect, Equal, Exit, Layer, Option, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import { type SqlClient, SqlError } from "effect/sql";
+import { Occupied } from "../../busy.ts";
 import { type BuiltServices, described, type MirrorPlace, storeLockedBy } from "../../daemon.ts";
 import { registrationsFile } from "../../mirror-layout.ts";
 import { deviceAt, KeptRegistrations, noRegistrations, notRenewed, opensLater } from "../../platform.ts";
 import type { Bearer, Standing } from "../registries.ts";
-import { type Codes, makeCodes } from "./codes.ts";
+import { codeLifetime, type Codes, makeCodes } from "./codes.ts";
 import { type KeptAnswers, keptAnswers } from "./kept.ts";
 import * as rows from "./rows.ts";
 import { isExpected, type IssuerPlace, registrationsOpener } from "./store.ts";
@@ -96,6 +97,7 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
   Effect.gen(function* () {
     const lifetime = yield* Effect.scope;
     const clock = yield* Clock.Clock;
+    const { during } = yield* Occupied;
     const lock = Semaphore.makeUnsafe(1);
     const listeners = new Set<OnEnd>();
     const arrivals = new Set<OnArrival>();
@@ -265,7 +267,7 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
     });
 
     const issuer: Issuer = {
-      codes: makeCodes(),
+      codes: makeCodes(Effect.forkIn(during(Effect.sleep(codeLifetime)), lifetime, { startImmediately: true })),
       answers: yield* keptAnswers({ onEnd }),
       provisioned: alone(Effect.asVoid(Effect.andThen(provisionedOnce, open))),
       onEnd,

@@ -149,7 +149,7 @@ test.each([["a profile", work], ["a registration", registered]] as const)("each 
 
 test("client list and client access answer after there and back as they did before", async () => {
   const { seen, regrantedOn } = await engineAt();
-  const shell = Layer.succeed(ShellControl)({ ...absentShell, autostart: Effect.succeed(false) });
+  const shell = Layer.succeed(ShellControl)({ ...absentShell, autostart: Effect.succeed(false), updates: Effect.succeed(true) });
   const answers = Effect.gen(function* () {
     const { all } = yield* Registrations;
     return yield* Effect.scoped(

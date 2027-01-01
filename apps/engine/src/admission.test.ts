@@ -20,7 +20,7 @@ const run = <A, E>(program: Effect.Effect<A, E>) => Effect.runPromise(Effect.pro
 
 describe("platform admission", () => {
   test("local management actions keep running for a profile whose grant covers no account", async () => {
-    const shell = { present: true, autostart: Effect.succeed(false), setAutostart: (enabled: boolean) => Effect.succeed(enabled), registry: Effect.never, refreshRegistry: Effect.never, need: () => Effect.void, arrived: () => Effect.void, openFolder: () => Effect.never };
+    const shell = { present: true, autostart: Effect.succeed(false), setAutostart: (enabled: boolean) => Effect.succeed(enabled), updates: Effect.succeed(true), setUpdates: Effect.succeed, registry: Effect.never, refreshRegistry: Effect.never, need: () => Effect.void, busy: () => Effect.void, arrived: () => Effect.void, openFolder: () => Effect.never };
     const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
     const local = (name: string) => {
       const tool = tools.find((held) => held.definition.name === name);
@@ -35,6 +35,6 @@ describe("platform admission", () => {
         return { closed: grant.selection.kind === "namedAccounts" && grant.entries.length === 0, set: yield* answer("ownmcp_settings_set", { autostart: true }), show: yield* answer("ownmcp_settings_show", {}) };
       }),
     );
-    expect(seen).toEqual({ closed: true, set: { autostart: true }, show: { autostart: false } });
+    expect(seen).toEqual({ closed: true, set: { autostart: true, updates: true }, show: { autostart: false, updates: true } });
   });
 });

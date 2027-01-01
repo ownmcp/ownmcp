@@ -194,7 +194,7 @@ const episodeOf = (payload: unknown) => {
 };
 
 const answers: Readonly<Record<string, unknown>> = {
-  "settings show": { autostart: true },
+  "settings show": { autostart: true, updates: true },
   "client group": { id: "claude-desktop", label: "Claude Desktop", desktopControl: true },
 };
 

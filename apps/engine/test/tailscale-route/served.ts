@@ -10,6 +10,7 @@ import { productToolbox } from "../../src/product.ts";
 import { freshGrant, tailscale } from "../../src/profiles.ts";
 import { bindingOf, type Owner } from "../../src/tailscale-route/issuer/binding.ts";
 import { type Issuer, IssuerStore } from "../../src/tailscale-route/issuer/issuer.ts";
+import type { ShellControl } from "../../src/supervised.ts";
 import type { Listener } from "../../src/tailscale-route/listener.ts";
 import { scratch } from "../harness.ts";
 import { callAction, enrolled, enrolmentOf, errorClassOf, type FixtureOptions, fixtureSite, type McpReply, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../platform-engine.ts";
@@ -62,11 +63,12 @@ export type ServedOptions = {
   readonly accounts?: ReadonlyArray<string>;
   readonly executor?: (site: Executor) => Executor;
   readonly toolbox?: Parameters<typeof runDaemon>[8];
+  readonly shell?: ShellControl;
 };
 
 export type Served = Awaited<ReturnType<typeof servedAt>>;
 
-export const servedAt = async ({ root, fixture = {}, time = moving(), accounts = ["a"], executor = (site) => site, toolbox }: ServedOptions = {}) => {
+export const servedAt = async ({ root, fixture = {}, time = moving(), accounts = ["a"], executor = (site) => site, toolbox, shell }: ServedOptions = {}) => {
   const data = root ?? scratch("served");
   if (root === undefined) await seedAccounts(data);
   const site = fixtureSite();
@@ -78,7 +80,7 @@ export const servedAt = async ({ root, fixture = {}, time = moving(), accounts =
   };
   const target = testEndpoint(scratch("served-endpoint"));
   const { driver, ready } = drivenRoute();
-  const daemon = runDaemon(platformAt(data, fixture).place, target, undefined, enrolmentOf(sourceWith(accounts.map((account) => enrolled(account))), lease), time.clock, undefined, undefined, driver, toolbox);
+  const daemon = runDaemon(platformAt(data, fixture).place, target, undefined, enrolmentOf(sourceWith(accounts.map((account) => enrolled(account))), lease), time.clock, undefined, shell, driver, toolbox);
   let stopping: ReturnType<typeof daemon.stop> | undefined;
   const stop = () => (stopping ??= daemon.stop());
   onEnd(async () => void (await stop()));

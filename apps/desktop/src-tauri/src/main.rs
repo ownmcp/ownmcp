@@ -8,6 +8,7 @@ mod commands;
 #[cfg(target_os = "linux")]
 mod accessibility;
 mod activity;
+mod automatic;
 mod bridge;
 #[cfg(windows)]
 mod browsers;
@@ -20,6 +21,7 @@ mod drill;
 #[cfg(windows)]
 mod explorer;
 mod folder;
+mod idle;
 #[cfg(windows)]
 mod instance;
 mod links;
@@ -37,13 +39,15 @@ mod toast;
 mod update;
 mod updating;
 
+use automatic::Automatic;
 use bridge::Bridge;
 #[cfg(target_os = "macos")]
 use center::ask;
 use comeback::Comeback;
+use idle::Idle;
 use links::{Delivery, Links, Place};
 use ownmcp_control::generated::{AccountInNeed, AssistantArrivedParams, FolderOpenResultResult, RegistryState};
-use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry};
+use ownmcp_control::{Arrivals, Autostart, Folders, Needs, Registry, UpdateSetting, Work};
 use ownmcp_supervisor::{Engine, Phase, RestartRefused, Retirement, Status, Supervisor, Timing};
 use std::collections::HashMap;
 use std::io::Write;
@@ -83,6 +87,8 @@ const WINDOW_WITHIN: Duration = Duration::from_secs(60);
 struct Shell {
     app: AppHandle,
     recipes: registry::Recipes,
+    automatic: Arc<Automatic>,
+    idle: Arc<Idle>,
 }
 
 impl Autostart for Shell {
@@ -108,6 +114,22 @@ impl Registry for Shell {
 impl Needs for Shell {
     fn need(&self, accounts: Vec<AccountInNeed>, connected: bool) {
         take_needs(&self.app, accounts, connected);
+    }
+}
+
+impl UpdateSetting for Shell {
+    fn updates(&self) -> bool {
+        self.automatic.is_on()
+    }
+
+    fn set_updates(&self, enabled: bool) -> Result<(), String> {
+        self.automatic.set(enabled).map_err(|error| error.to_string())
+    }
+}
+
+impl Work for Shell {
+    fn busy(&self, busy: bool) {
+        self.idle.hear(busy, Instant::now());
     }
 }
 
@@ -430,6 +452,10 @@ fn focus(app: &AppHandle, generation: u64) {
             }
         }
     });
+}
+
+fn is_open(app: &AppHandle) -> bool {
+    !app.state::<Background>().0.load(Ordering::SeqCst)
 }
 
 fn attempt_focus(app: &AppHandle, started: u64) -> Check {
@@ -1157,7 +1183,7 @@ fn claim(directory: &std::path::Path) -> Result<std::fs::File, Claim> {
     }
 }
 
-fn supervise(app: &AppHandle) -> std::io::Result<Supervisor> {
+fn supervise(app: &AppHandle, automatic: Arc<Automatic>, idle: Arc<Idle>) -> std::io::Result<Supervisor> {
     let log = app
         .path()
         .app_log_dir()
@@ -1171,7 +1197,9 @@ fn supervise(app: &AppHandle) -> std::io::Result<Supervisor> {
         log,
     };
     let handle = app.clone();
+    let observed = idle.clone();
     let listener = Arc::new(move |status: &Status| {
+        observed.observe(status.phase);
         let main = handle.clone();
         let _ = handle.run_on_main_thread(move || apply(&main));
         if let Some(phases) = handle.try_state::<Phases>() {
@@ -1181,6 +1209,8 @@ fn supervise(app: &AppHandle) -> std::io::Result<Supervisor> {
     let shell = Shell {
         app: app.clone(),
         recipes: registry::Recipes::new(&app.path().app_data_dir().map_err(std::io::Error::other)?, registry::Origin::built_in()),
+        automatic,
+        idle,
     };
     Supervisor::start(engine, Timing::PRODUCT, Arc::new(shell), listener)
 }
@@ -1393,10 +1423,9 @@ fn leave_without_a_window(app: &AppHandle, started_again: bool, reason: &str) ->
 
 #[cfg(windows)]
 fn arguments_again(arguments: impl Iterator<Item = String>, links: Vec<String>, quiet: bool) -> Vec<String> {
-    arguments
-        .filter(|argument| !argument.starts_with(links::SCHEME) && (quiet || argument != BACKGROUND))
-        .chain(links)
-        .collect()
+    let hidden = quiet.then(|| BACKGROUND.to_owned());
+    let kept = arguments.filter(|argument| !argument.starts_with(links::SCHEME) && argument != BACKGROUND);
+    hidden.into_iter().chain(kept).chain(links).collect()
 }
 
 fn tell_apart(reason: &str) -> bool {
@@ -1616,12 +1645,14 @@ fn main() {
                 app.manage(Notices(center::start(move |link| receive(&handle, [link]))));
             }
             app.manage(Phases::new(app.package_info().version.to_string()));
-            let supervisor = supervise(app.handle())?;
+            let idle = Arc::new(Idle::default());
+            let automatic = Arc::new(Automatic::open(&update::folder(app.handle())?));
+            let supervisor = supervise(app.handle(), automatic.clone(), idle.clone())?;
             let notices = app.handle().clone();
             let tell = move |change| {
                 let _ = notices.state::<Notices>().0.send(change);
             };
-            app.manage(update::shell(app.handle(), supervisor.clone(), Box::new(tell))?);
+            app.manage(update::shell(app.handle(), supervisor.clone(), automatic, idle, Box::new(tell))?);
             app.manage(supervisor);
             let looking = app.handle().clone();
             tauri::async_runtime::spawn(async move { looking.state::<update::Shell>().keep_looking().await });
@@ -2138,6 +2169,28 @@ mod tests {
                 "--background --by-assistant"
             ]
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_hidden_app_that_starts_again_for_an_update_stays_hidden_at_a_second_start() {
+        use std::sync::atomic::Ordering;
+        let folder = folder("second-start-idle");
+        let note = crate::Comeback {
+            from: "0.1.0".to_owned(),
+            at: crate::now_millis(),
+            hidden: true,
+            ..crate::Comeback::default()
+        };
+        note.leave(folder.path()).unwrap();
+        let app = mock_builder()
+            .manage(crate::Links::default())
+            .manage(crate::Background(std::sync::atomic::AtomicBool::new(false)))
+            .build(tauri::generate_context!(test = true))
+            .expect("the app builds");
+        crate::come_back(app.handle(), crate::comeback(folder.path(), "0.1.1", false));
+        let quiet = app.state::<crate::Background>().0.load(Ordering::SeqCst);
+        assert_eq!(crate::arguments_again(std::iter::empty(), Vec::new(), quiet), ["--background"]);
     }
 
     #[test]
