@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
+import { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { RouteId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { DateTime, Duration, Effect, Exit, Fiber, type Schema, Scope } from "effect";
+import { DateTime, Duration, Effect, Exit, Fiber, References, Schema, Scope } from "effect";
 import { pooled } from "../../test/bridge/pooled.ts";
 import { bridge, registryOf } from "../../test/bridge/library.ts";
 import { isAlive, settled } from "../../test/bridge/worker.ts";
@@ -765,6 +766,52 @@ describe("the sign-in of an account that has a worker", () => {
     expect(seen).toEqual({ before: 1, started: when === "waits" ? "Failure" : "Success", alive: 0 });
   }, 60_000);
 
+  test("runs alone, wherever the scheduler interrupts it, beside a second one and beside a call", async () => {
+    const { pool, use, start, pids, alive } = await signing();
+    const steps = [2, 3, 4, 5, 6, 7, 9, 12];
+    const beginnings = steps.flatMap((count) => {
+      const often = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.provideService(Effect.exit(Effect.asVoid(work)), References.MaxOpsBeforeYield, count);
+      const [two, mixed] = [`two-${count}`, `mixed-${count}`];
+      return [often(start("shows", two)), often(start("shows", two)), often(start("shows", mixed)), often(use(mixed, read("echo")))];
+    });
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      yield* Effect.forEach(beginnings, (beginning) => Effect.forkScoped(beginning), { discard: true });
+      yield* Effect.promise(() => settled(() => pids().length >= 2 * steps.length));
+      yield* Effect.sleep("500 millis");
+      expect(alive()).toBe(2 * steps.length);
+      yield* Effect.forEach(steps, (count) => pool.retire(`two-${count}`), { concurrency: "unbounded", discard: true });
+      expect(alive()).toBe(steps.length);
+    })));
+  }, 60_000);
+
+  test("is refused at once for a call while the worker before it still ends", async () => {
+    const { use, start, plant, alive } = await signing();
+    plant("a", "slow-end");
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      yield* use("a", read("echo"));
+      const starting = yield* Effect.forkScoped(start("shows"), { startImmediately: true });
+      const call = yield* Effect.promise(() => failureOf(use("a", read("echo"))));
+      return { call, alive: alive(), isStarted: starting.pollUnsafe() !== undefined };
+    })));
+    expect(seen).toEqual({ call: "SessionUnavailable", alive: 1, isStarted: false });
+  }, 60_000);
+
+  test("that hangs keeps no other worker alive at the end of the pool", async () => {
+    const { use, start, pids, alive, notes, close } = await signing({ limits: { cleanEndMillis: 3_000 } });
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      yield* use("b", read("echo"));
+      const other = pids()[0] ?? 0;
+      yield* Effect.flatMap(start("loops"), ({ next }) => next());
+      yield* Effect.promise(() => settled(() => notes().includes("loops")));
+      const closing = yield* Effect.forkScoped(Effect.promise(close));
+      yield* Effect.promise(() => settled(() => !isAlive(other)));
+      const during = alive();
+      yield* Fiber.join(closing);
+      return { during, after: alive() };
+    })));
+    expect(seen).toEqual({ during: 1, after: 0 });
+  }, 60_000);
+
   test("is gone once a disconnect during its start is done", async () => {
     const { pool, start, alive } = await signing();
     const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
@@ -777,6 +824,21 @@ describe("the sign-in of an account that has a worker", () => {
       return { after, later: alive() };
     })));
     expect(seen).toEqual({ after: 0, later: 0 });
+  }, 60_000);
+
+  test.each(["stop", "close"] as const)("and the check of an address end with a %s of their bridge or of the pool", async (how) => {
+    let isStopped = false;
+    const { pool, alive, notes, close } = await signing({ isStopped: () => isStopped });
+    const slow = Schema.decodeUnknownSync(SiteAddress)("https://slow.invented.example");
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const { ask } = yield* pool.checkSites({ bridge, assets: scratch("assets") });
+      const asking = yield* Effect.forkScoped(Effect.flip(ask(slow)));
+      yield* Effect.promise(() => settled(() => notes().some((note) => note.startsWith("asks"))));
+      const before = alive();
+      yield* how === "stop" ? pool.renew([], () => void (isStopped = true)) : Effect.promise(close);
+      return { before, after: alive(), answer: (yield* Fiber.join(asking))._tag };
+    })));
+    expect(seen).toEqual({ before: 1, after: 0, answer: "WorkerFailed" });
   }, 60_000);
 
   test("is refused for a bridge that is not admitted or is stopped, without a process", async () => {
