@@ -1,3 +1,5 @@
+import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
+import type { ProvenIdentity } from "@ownmcp.dev/bridge-sdk/identity";
 import { InstalledChromes, locate } from "@ownmcp.dev/browser/locator";
 import { type AccountConnectState, ConnectPhase, type RunningConnect } from "@ownmcp.dev/contracts/connect";
 import { CatalogError, type InputInvalidReason } from "@ownmcp.dev/contracts/errors";
@@ -8,9 +10,9 @@ import { type Cooldown, isSilent } from "@ownmcp.dev/core/executor";
 import { grantDenied } from "@ownmcp.dev/core/grant";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import type { Person } from "@ownmcp.dev/mirror/fence";
-import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Layer, Option, Result, Schedule, Schema, Scope } from "effect";
+import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Layer, Option, Redacted, Result, Schedule, Schema, Scope } from "effect";
 import { AccountTurns } from "./account-turns.ts";
-import { AccountRegistry, type Registered, Recipes } from "./accounts.ts";
+import { type AccountLimit, AccountRegistry, type Registered, Recipes } from "./accounts.ts";
 import { Occupied } from "./busy.ts";
 import { Candidates } from "./candidates.ts";
 import { unknownIntegration } from "./catalog-actions.ts";
@@ -22,8 +24,12 @@ import { RecipeRegistry } from "./registry.ts";
 import { type Confirmed, forgottenOn, pauseNameOf, type Prepared, type Published, SavedAccounts } from "./saved-accounts.ts";
 import { unknownAccount } from "./settings-actions.ts";
 import { besideSaved, foundIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved } from "./sign-in-finding.ts";
+import { type SignInSource, SignInSources, type StepCode } from "./sign-in-steps.ts";
+import { codeOf, cutoffOf, personOf, type ShownStep, stepping, type Stepping } from "./stepping.ts";
 
-export type ConnectTarget = { readonly integration: string; readonly label?: string | undefined } | { readonly account: string };
+type NewAccount = { readonly integration: string; readonly label?: string | undefined; readonly site?: SiteAddress | undefined };
+
+export type ConnectTarget = NewAccount | { readonly account: string };
 
 export type View = { readonly sees: (account: string) => boolean; readonly manages: (account: string) => boolean };
 
@@ -31,12 +37,12 @@ export type Guest = { readonly profile: string; readonly view: Effect.Effect<Vie
 
 export type Connects = {
   readonly start: (target: ConnectTarget) => Effect.Effect<AccountConnectState, CatalogError>;
-  readonly follow: (attempt: string, known?: ConnectPhase) => Effect.Effect<AccountConnectState, CatalogError>;
-  readonly present: (attempt: string) => Effect.Effect<AccountConnectState, CatalogError>;
+  readonly follow: (attempt: string, known?: ConnectPhase, step?: string) => Effect.Effect<AccountConnectState, CatalogError>;
+  readonly present: (attempt: string, step?: string) => Effect.Effect<AccountConnectState, CatalogError>;
   readonly cancel: (attempt: string) => Effect.Effect<AccountConnectState, CatalogError>;
   readonly running: Effect.Effect<ReadonlyArray<RunningConnect>>;
   readonly startFor: (guest: Guest, target: ConnectTarget) => Effect.Effect<AccountConnectState, CatalogError>;
-  readonly followFor: (guest: Guest, attempt: string, known?: ConnectPhase) => Effect.Effect<AccountConnectState, CatalogError>;
+  readonly followFor: (guest: Guest, attempt: string, known?: ConnectPhase, step?: string) => Effect.Effect<AccountConnectState, CatalogError>;
   readonly givingUp: (account: string) => <A, E, R>(change: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly ended: (account: string) => Effect.Effect<void>;
   readonly repairs: (account: string) => Effect.Effect<boolean>;
@@ -44,11 +50,20 @@ export type Connects = {
   readonly removed: Effect.Effect<void>;
 };
 
+export type PersonSteps = {
+  readonly answer: (attempt: string, step: string, values: Readonly<Record<string, Redacted.Redacted<string>>>) => Effect.Effect<AccountConnectState, CatalogError>;
+  readonly show: (attempt: string, step: string) => Effect.Effect<Redacted.Redacted<StepCode>, CatalogError>;
+};
+
 type Event = AttemptEvent<SignInEvidence>;
 
-type Add = { readonly kind: "add"; readonly integration: string; readonly recipe: CompiledRecipe; readonly label: string | undefined };
+type Provider = { readonly by: "window"; readonly recipe: CompiledRecipe } | { readonly by: "steps"; readonly source: SignInSource };
 
-type Repair = { readonly kind: "repair"; readonly integration: string; readonly recipe: CompiledRecipe; readonly account: string; readonly connection: number; readonly connected: boolean };
+type Place = { readonly integration: string; readonly site?: SiteAddress | undefined };
+
+type Add = Place & { readonly kind: "add"; readonly provider: Provider; readonly label: string | undefined };
+
+type Repair = Place & { readonly kind: "repair"; readonly provider: Provider; readonly account: string; readonly connection: number; readonly connected: boolean };
 
 type Held = {
   readonly attempt: string;
@@ -57,16 +72,21 @@ type Held = {
   readonly finished: Latch.Latch;
   readonly readers: Set<string>;
   prepared: boolean;
+  showedCode: string | undefined;
   givenUp: number;
   state: Attempt<SignInEvidence>;
   changed: Latch.Latch;
   endedAt: number;
 };
 
+type Restore = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+
+type Path = { readonly event: Effect.Effect<Event, CatalogError, Scope.Scope>; readonly judged: (event: Event) => Effect.Effect<Event>; readonly moved: Effect.Effect<void> };
+
 type Way = {
   readonly key: string;
   readonly prepare: Effect.Effect<{ readonly look: boolean }, CatalogError, Scope.Scope>;
-  readonly found: (reports: Reports) => Effect.Effect<SignInFinding, CatalogError>;
+  readonly judged: (finding: SignInFinding) => Effect.Effect<SignInFinding, CatalogError>;
   readonly publish: (person: Person) => Effect.Effect<Event, CatalogError>;
   readonly event: (event: Event) => Effect.Effect<Event>;
 };
@@ -82,6 +102,8 @@ const sessionUnavailable: CatalogError = { _tag: "SessionUnavailable", signIn: t
 const chromeSilent: CatalogError = { _tag: "SessionUnavailable", signIn: true, reason: "chromeSilent" };
 
 const notLoaded: CatalogError = { _tag: "IntegrationUnavailable", reason: "not_loaded" };
+
+const unverified: CatalogError = { _tag: "AccountIdentityUnverified" };
 
 const networkUnavailable: CatalogError = { _tag: "NetworkUnavailable" };
 
@@ -110,11 +132,19 @@ const refused = (error: CatalogError): Event => ({ _tag: "Refused", error });
 
 const endedByEngine: Event = { _tag: "Cancel", by: "engine" };
 
+const wrongStep = refusedAt("/step", "This step is over or asks for something else. Follow the attempt to read its current step.");
+
+const wrongValues = refusedAt("/values", "Give one value for each field of this step.");
+
+const isSameSet = (one: ReadonlyArray<string>, other: ReadonlyArray<string>) => one.length === other.length && one.every((name) => other.includes(name));
+
 const absent = Effect.fail<CatalogError>({ _tag: "StoreLocked" });
 
 export const Connects = Context.Reference<Connects>("ownmcp/engine/Connects", {
   defaultValue: () => ({ start: () => absent, follow: () => Effect.fail(receiptUnavailable), present: () => Effect.fail(receiptUnavailable), cancel: () => Effect.fail(receiptUnavailable), startFor: () => absent, followFor: () => Effect.fail(receiptUnavailable), givingUp: () => (change) => change, running: Effect.succeed([]), ended: () => Effect.void, repairs: () => Effect.succeed(false), between: (_, work) => work, removed: Effect.void }),
 });
+
+export const PersonSteps = Context.Reference<PersonSteps>("ownmcp/engine/PersonSteps", { defaultValue: () => ({ answer: () => Effect.fail(receiptUnavailable), show: () => Effect.fail(receiptUnavailable) }) });
 
 const followWithin = Duration.seconds(25);
 
@@ -159,6 +189,22 @@ const isNamed = (event: Event) => event._tag === "Refused" && event.error._tag =
 
 const isOver = ({ state }: Held) => state._tag === "Ended";
 
+const limitOf = (provider: Provider): AccountLimit => (provider.by === "window" ? "one" : provider.source.accounts);
+
+const isAt = (one: Place, other: Place) => one.integration === other.integration && one.site === other.site;
+
+const shownIn = ({ state }: Held): ShownStep | undefined => (state._tag === "Stepping" ? { step: state.offer, taken: state.taken } : undefined);
+
+const openIn = (held: Held, step: string) => {
+  const shown = shownIn(held);
+  return shown === undefined || shown.taken || shown.step.shown.id !== step ? undefined : shown.step;
+};
+
+const asksIn = (held: Held, step: string) => {
+  const open = openIn(held, step);
+  return open !== undefined && (open.shown.kind === "input" || open.shown.kind === "unlock") ? { open, fields: open.shown.fields } : undefined;
+};
+
 const isRunning = Schema.is(ConnectPhase);
 
 const holdsNothing: ReadonlySet<CatalogError["_tag"]> = new Set(["BrowserMissing", "Cooldown", "RecipeRemoved", "IntegrationUnavailable"]);
@@ -167,7 +213,10 @@ const holdsAt = (now: number, { state, prepared, givenUp, endedAt }: Held) => {
   if (state._tag !== "Ended" || now - endedAt >= keptFor) return false;
   switch (state.result._tag) {
     case "Connected":
+    case "Expired":
       return false;
+    case "Refused":
+      return true;
     case "Cancelled":
       return givenUp > 0 || state.result.by !== "engine";
     case "Failed":
@@ -189,7 +238,7 @@ const withoutNames = (error: CatalogError, hidden: ReadonlyArray<string>): Catal
 
 const lastIn = (held: ReadonlyArray<Held>) => held.reduce<Held | undefined>((last, one) => (last === undefined || one.endedAt >= last.endedAt ? one : last), undefined);
 
-const phaseOf = ({ state, attempt }: Held, busy: boolean): Result.Result<AccountConnectState, CatalogError> => {
+const phaseOf = ({ state, attempt }: Held, busy: boolean, now: number): Result.Result<AccountConnectState, CatalogError> => {
   switch (state._tag) {
     case "Preparing":
     case "Looking":
@@ -199,6 +248,8 @@ const phaseOf = ({ state, attempt }: Held, busy: boolean): Result.Result<Account
       return Result.succeed(state.before === "window" ? { state: "opening", attempt, ...(busy ? { wait: "running_action" } : {}) } : { state: "checking", attempt });
     case "Waiting":
       return Result.succeed({ state: "waiting", attempt, finish: state.finish, ...(state.cooldown === undefined ? {} : { cooldown: { until: DateTime.makeUnsafe(state.cooldown.until), untilOrigin: state.cooldown.untilOrigin } }) });
+    case "Stepping":
+      return Result.succeed(state.taken ? { state: "checking", attempt, step: state.offer.shown } : { state: "step", attempt, step: state.offer.shown, cutoff: cutoffOf(state.offer, now) });
     case "Checking":
     case "Publishing":
       return Result.succeed({ state: "checking", attempt });
@@ -208,6 +259,10 @@ const phaseOf = ({ state, attempt }: Held, busy: boolean): Result.Result<Account
           return Result.succeed({ state: "connected", attempt, account: state.result.account });
         case "Cancelled":
           return Result.succeed({ state: "cancelled", attempt, by: state.result.by });
+        case "Expired":
+          return Result.succeed({ state: "expired", attempt, source: state.result.source });
+        case "Refused":
+          return Result.succeed({ state: "refused", attempt, ...(state.result.reason === undefined ? {} : { reason: state.result.reason }) });
         case "Failed":
           return Result.fail(state.result.error);
       }
@@ -225,6 +280,7 @@ const make = Effect.gen(function* () {
   const recipes = yield* Recipes;
   const saved = yield* SavedAccounts;
   const registered = yield* RecipeRegistry;
+  const sources = yield* SignInSources;
   const chromes = yield* InstalledChromes;
   const { during } = yield* Occupied;
   const attempts = new Map<string, Held>();
@@ -233,9 +289,9 @@ const make = Effect.gen(function* () {
 
   const chromeThere = Effect.mapError(Effect.provideService(locate, InstalledChromes, chromes), ({ reason }): CatalogError => ({ _tag: "BrowserMissing", reason }));
 
-  const seenIn = (held: Held) => phaseOf(held, held.target.kind === "repair" && turns.busy(held.target.account));
+  const seenIn = (held: Held, now: number) => phaseOf(held, held.target.kind === "repair" && turns.busy(held.target.account), now);
 
-  const seen = (held: Held) => Effect.suspend(() => Effect.fromResult(seenIn(held)));
+  const seen = (held: Held) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.fromResult(seenIn(held, now)));
 
   const moved = (held: Held, event: Event) =>
     Effect.map(Clock.currentTimeMillis, (now) => {
@@ -243,6 +299,7 @@ const make = Effect.gen(function* () {
       if (state === held.state) return false;
       held.state = state;
       held.prepared ||= state._tag !== "Ended";
+      if (state._tag === "Stepping" && state.offer.shown.kind === "display") held.showedCode ??= state.offer.shown.place.destination;
       held.endedAt = now;
       const { changed } = held;
       held.changed = Latch.makeUnsafe();
@@ -272,14 +329,18 @@ const make = Effect.gen(function* () {
 
   const repairsOf = (account: string) => among((held) => held.kind === "repair" && held.account === account);
 
-  const addsOf = (integration: string) => among((held) => held.kind === "add" && held.integration === integration);
+  const addsOf = (place: Place) => among((held) => held.kind === "add" && isAt(held, place));
 
   const joinedBy = (target: Add | Repair) => {
-    if (target.kind === "add") return among((held) => held.integration === target.integration && (held.kind === "add" || !held.connected));
-    return [...repairsOf(target.account), ...(target.connected ? [] : addsOf(target.integration))];
+    const several = limitOf(target.provider) === "several";
+    if (target.kind === "add") return several ? addsOf(target) : among((held) => isAt(held, target) && (held.kind === "add" || !held.connected));
+    return [...repairsOf(target.account), ...(several || target.connected ? [] : addsOf(target))];
   };
 
-  const formerOf = (target: Add | Repair) => (target.kind === "repair" ? repairsOf(target.account) : among((held) => held.kind === "repair" && held.integration === target.integration));
+  const formerOf = (target: Add | Repair) => {
+    if (target.kind === "repair") return repairsOf(target.account);
+    return [...(limitOf(target.provider) === "several" ? [] : among((held) => held.kind === "repair" && isAt(held, target))), ...(target.provider.by === "window" ? [] : addsOf(target).filter(isOver))];
+  };
 
   const liveIn = (held: ReadonlyArray<Held>) => held.find((one) => !isOver(one));
 
@@ -287,7 +348,7 @@ const make = Effect.gen(function* () {
 
   const closed = (former: ReadonlyArray<Held>) => Effect.forEach(former, ({ finished }) => finished.await, { discard: true });
 
-  const adding = (key: string, { integration, recipe, label }: Add, former: ReadonlyArray<Held>): Way => {
+  const adding = (key: string, { integration, provider, label }: Add, former: ReadonlyArray<Held>): Way => {
     let prepared: Prepared | undefined;
     return {
       key,
@@ -297,19 +358,20 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const made = yield* saved.prepare(integration);
             prepared = made;
-            yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(untilStopped(leases.retire(key)), chromesEnded), logged("The end of a sign-in could not be stored", saved.abandon(made.attempt))));
-            yield* candidates.hold({ ...made, account: key });
+            const abandoned = logged("The end of a sign-in could not be stored", saved.abandon(made.attempt));
+            yield* Effect.addFinalizer(() => (provider.by === "steps" ? abandoned : Effect.andThen(Effect.andThen(untilStopped(leases.retire(key)), chromesEnded), abandoned)));
+            if (provider.by === "window") yield* candidates.hold({ ...made, account: key });
             return { look: false };
           }),
         ),
       ),
-      found: (reports) => Effect.succeed(foundIn(recipe, recipes.sameIdOf(recipe), reports)),
-      publish: (person) => (prepared === undefined ? Effect.die(new Error("No account is prepared for this sign-in.")) : Effect.map(saved.publish(prepared, person, "one", label), publicationOf)),
+      judged: Effect.succeed,
+      publish: (person) => (prepared === undefined ? Effect.die(new Error("No account is prepared for this sign-in.")) : Effect.map(saved.publish(prepared, person, limitOf(provider), label), publicationOf)),
       event: Effect.succeed,
     };
   };
 
-  const repairing = ({ account, integration, recipe, connection }: Repair, former: ReadonlyArray<Held>): Way => {
+  const repairing = ({ account, integration, provider, connection }: Repair, former: ReadonlyArray<Held>): Way => {
     const rowOf = Effect.map(registry.known, (rows) => rows.find((row) => row.account === account));
     const resting = Effect.flatMap(Effect.orElseSucceed(rowOf, () => undefined), (row) => {
       const held = row?.held;
@@ -327,16 +389,14 @@ const make = Effect.gen(function* () {
         if ((yield* fence.use((held) => held.pending)).some((held) => held.account === account)) return yield* Effect.fail(refusedAt("/account", "OwnMCP still deletes data of this account. Try again once that is done.", "dataDeleting"));
         if (row?.held?.connection !== connection) return yield* Effect.fail(sessionUnavailable);
         const identity = (yield* fence.use((held) => held.identities)).find((held) => held.account === account);
-        if (identity === undefined) return yield* Effect.fail<CatalogError>({ _tag: "AccountIdentityUnverified" });
+        if (identity === undefined) return yield* Effect.fail(unverified);
+        if (provider.by === "steps") return { look: false };
         yield* Effect.addFinalizer(() => resting);
         yield* candidates.hold({ account, integration, bindings: identity.bindings, folder: identity.folder });
         return { look: markOf((yield* rowOf)?.held) !== "AccountCheckpoint" };
       }),
-      found: (reports) => {
-        const finding = foundIn(recipe, recipes.sameIdOf(recipe), reports);
-        return finding._tag === "Expected" ? Effect.map(fence.use((held) => held.compared(account, finding.person)), (comparison) => besideSaved(account, finding, comparison)) : Effect.succeed(finding);
-      },
-      publish: (person) => Effect.map(saved.confirm(account, connection, "one", person), publicationOf),
+      judged: (finding) => (finding._tag === "Expected" ? Effect.map(fence.use((held) => held.compared(account, finding.person)), (comparison) => besideSaved(account, finding, comparison)) : Effect.succeed(finding)),
+      publish: (person) => Effect.map(saved.confirm(account, connection, limitOf(provider), person), publicationOf),
       event: (event) => (isFailing(event) && !isNamed(event) ? Effect.match(rowOf, { onFailure: () => event, onSuccess: (row) => (row?.held?.connection === connection ? event : endedByEngine) }) : Effect.succeed(event)),
     };
   };
@@ -344,7 +404,7 @@ const make = Effect.gen(function* () {
   const pauseNames = (target: ConnectTarget) =>
     "account" in target
       ? Effect.succeed([target.account])
-      : Effect.map(Effect.all([registry.known, fence.use((held) => held.identities)]), ([rows, identities]) => [pauseNameOf(target.integration), ...forgottenOn(target.integration, rows, identities)]);
+      : Effect.map(Effect.all([registry.known, fence.use((held) => held.identities)]), ([rows, identities]) => [pauseNameOf(target.integration, target.site), ...forgottenOn(target.integration, rows, identities)]);
 
   const pauseIn = (target: ConnectTarget) => Effect.flatMap(pauseNames(target), (names) => Effect.mapError(journal.use((held) => held.longestCooldown(names)), storeLockedBy));
 
@@ -352,8 +412,13 @@ const make = Effect.gen(function* () {
 
   const pauseAfter = (target: ConnectTarget, after: number) => Effect.catch(Effect.flatMap(pauseNames(target), (names) => journal.use((held) => held.cooldownAfter(names, after))), () => Effect.never);
 
+  const pausedName = (target: Add | Repair) => (target.kind === "add" ? pauseNameOf(target.integration, target.site) : target.account);
+
+  const pauseStored = (target: Add | Repair, origin: string, cooldown: Cooldown) =>
+    Effect.uninterruptible(logged("The wait that a site asked for in a sign-in could not be stored", Effect.mapError(journal.use((held) => held.coolDown(pausedName(target), origin, cooldown)), storeLockedBy)));
+
   const pauseOf = (target: Add | Repair): SignInPause => {
-    const name = target.kind === "add" ? pauseNameOf(target.integration) : target.account;
+    const name = pausedName(target);
     return {
       over: Effect.mapError(
         Effect.flatMap(pauseIn(target), (cooldown) => (cooldown === undefined ? Effect.void : Effect.fail(cooldownError(cooldown)))),
@@ -364,8 +429,7 @@ const make = Effect.gen(function* () {
         unpaused: Effect.catch(journal.use((held) => held.cooled(name, origin)), (failure) => (failure._tag === "CoolingDown" ? Effect.fail(failure) : Effect.void)),
         heard: (reply) => {
           if (!asksToWait(reply)) return Effect.void;
-          const stored = Effect.flatMap(cooldownUntil(reply), (cooldown) => journal.use((held) => held.coolDown(name, origin, cooldown)));
-          return Effect.uninterruptible(logged("The wait that a site asked for in a sign-in could not be stored", Effect.mapError(stored, storeLockedBy)));
+          return Effect.uninterruptible(Effect.flatMap(cooldownUntil(reply), (cooldown) => pauseStored(target, origin, cooldown)));
         },
       }),
     };
@@ -380,26 +444,26 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const found = (way: Way, pause: SignInPause, asking: Asking) =>
-    Effect.matchEffect(identified(way.key, pause, asking), { onFailure: (error) => Effect.succeed<SignInFinding>({ _tag: "Unknown", error }), onSuccess: way.found }).pipe(Effect.map((finding): Event => ({ _tag: "Found", finding })));
+  const found = (way: Way, recipe: CompiledRecipe, pause: SignInPause, asking: Asking) =>
+    Effect.matchEffect(identified(way.key, pause, asking), { onFailure: (error) => Effect.succeed<SignInFinding>({ _tag: "Unknown", error }), onSuccess: (reports) => way.judged(foundIn(recipe, recipes.sameIdOf(recipe), reports)) }).pipe(Effect.map((finding): Event => ({ _tag: "Found", finding })));
 
   const opened = (key: string, origin: string, pause: SignInPause) =>
     Effect.timeoutOption(Effect.mapError(leases.window(key, origin, pause), windowError), openWithin).pipe(
       Effect.flatMap(Option.match({ onNone: () => Effect.fail(sessionUnavailable), onSome: (window) => Effect.succeed<Event>({ _tag: "Opened", window }) })),
     );
 
-  const eventOf = (held: Held, way: Way, restore: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>): Effect.Effect<Event, CatalogError, Scope.Scope> => {
+  const inWindow = (held: Held, way: Way, recipe: CompiledRecipe, restore: Restore): Effect.Effect<Event, CatalogError, Scope.Scope> => {
     const { state, target } = held;
     const pause = pauseOf(target);
     switch (state._tag) {
       case "Preparing":
         return Effect.map(restore(way.prepare), ({ look }) => ({ _tag: "Prepared", look }));
       case "Looking":
-        return restore(found(way, pause, beforeWindow));
+        return restore(found(way, recipe, pause, beforeWindow));
       case "Clearing":
         return Effect.as(Effect.mapError(strangerRemoved(leases, state.other), () => sessionUnavailable), { _tag: "Cleared" });
       case "Opening":
-        return restore(opened(way.key, signInOrigin(target.recipe), pause));
+        return restore(opened(way.key, signInOrigin(recipe), pause));
       case "Waiting": {
         const { ended, asksNoMore } = state.window;
         const closing = Effect.map(ended, (end) => windowClosed[end]);
@@ -410,22 +474,70 @@ const make = Effect.gen(function* () {
       case "Checking":
         return Effect.flatMap(Clock.currentTimeMillis, (now) => {
           const refusal = state.cooldown !== undefined && state.cooldown.until > now ? cooldownError(state.cooldown) : state.refusal;
-          return refusal === undefined ? restore(found(way, pause, afterWindow)) : Effect.succeed<Event>({ _tag: "Found", finding: { _tag: "Unknown", error: refusal } });
+          return refusal === undefined ? restore(found(way, recipe, pause, afterWindow)) : Effect.succeed<Event>({ _tag: "Found", finding: { _tag: "Unknown", error: refusal } });
         });
       case "Publishing":
-        return recipes.isWithdrawn(target.recipe) ? Effect.fail(recipeRemoved) : way.publish(state.person);
+        return recipes.isWithdrawn(recipe) ? Effect.fail(recipeRemoved) : way.publish(state.person);
+      case "Stepping":
       case "Ended":
         return Effect.never;
     }
   };
 
+  const windowPath = (held: Held, way: Way, recipe: CompiledRecipe, restore: Restore): Path => ({
+    event: Effect.suspend(() => inWindow(held, way, recipe, restore)),
+    judged: (event) => (recipes.isWithdrawn(recipe) ? Effect.succeed(refused(recipeRemoved)) : way.event(event)),
+    moved: Effect.void,
+  });
+
+  const provenBy = (way: Way, integration: string, identity: ProvenIdentity) =>
+    Effect.map(way.judged({ _tag: "Expected", person: personOf(integration, identity) }), (finding): Event => {
+      switch (finding._tag) {
+        case "Expected":
+          return { _tag: "Proven", person: finding.person };
+        case "Other":
+          return refused({ _tag: "AccountIdentityMismatch" });
+        case "Unknown":
+          return refused(finding.error);
+        case "Nobody":
+          return refused(unverified);
+      }
+    });
+
+  const stepPath = (held: Held, way: Way, source: SignInSource, restore: Restore): Path => {
+    const { attempt, target } = held;
+    const { integration, site } = target;
+    let steps: Stepping | undefined;
+    const begun = Effect.gen(function* () {
+      yield* restore(way.prepare);
+      const signIn = yield* restore(source.begin({ attempt, site, account: target.kind === "repair" ? target.account : undefined }));
+      held.prepared = true;
+      steps = yield* stepping(source, signIn, {
+        attempt,
+        site,
+        shown: () => shownIn(held),
+        proven: (identity) => provenBy(way, integration, identity),
+        paused: (cooldown) => Effect.as(pauseStored(target, `bridge:${integration}`, cooldown), refused(cooldownError(cooldown))),
+      });
+      return steps;
+    });
+    return {
+      event: Effect.suspend(() => (held.state._tag === "Publishing" ? way.publish(held.state.person) : Effect.flatMap(steps === undefined ? begun : Effect.succeed(steps), ({ event }) => restore(event)))),
+      judged: way.event,
+      moved: Effect.suspend(() => (steps === undefined ? Effect.void : restore(steps.moved))),
+    };
+  };
+
   const stepsOf = (held: Held, way: Way) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        const { provider } = held.target;
+        const path = provider.by === "window" ? windowPath(held, way, provider.recipe, restore) : stepPath(held, way, provider.source, restore);
         while (!isOver(held)) {
           const publishes = held.state._tag === "Publishing";
-          const event = yield* Effect.catch(eventOf(held, way, restore), (error) => Effect.succeed(refused(error)));
-          yield* moved(held, publishes ? event : recipes.isWithdrawn(held.target.recipe) ? refused(recipeRemoved) : yield* way.event(event));
+          const event = yield* Effect.catch(path.event, (error) => Effect.succeed(refused(error)));
+          yield* moved(held, publishes ? event : yield* path.judged(event));
+          yield* path.moved;
         }
       }),
     );
@@ -454,7 +566,7 @@ const make = Effect.gen(function* () {
       return change === undefined ? Effect.void : Effect.andThen(change.await, unchanging(integration));
     });
 
-  const isCurrent = ({ integration, recipe }: Add | Repair) => !changing.has(integration) && Option.contains(recipes.of(integration), recipe);
+  const isCurrent = ({ integration, provider }: Add | Repair) => !changing.has(integration) && (provider.by === "window" ? Option.contains(recipes.of(integration), provider.recipe) : Option.contains(sources.of(integration), provider.source));
 
   const begin = (target: Add | Repair) => {
     const held: Held = {
@@ -464,6 +576,7 @@ const make = Effect.gen(function* () {
       finished: Latch.makeUnsafe(),
       readers: new Set(),
       prepared: false,
+      showedCode: undefined,
       givenUp: 0,
       state: { _tag: "Preparing" },
       changed: Latch.makeUnsafe(),
@@ -485,21 +598,23 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const signedInWith = (integration: string, path: string, missing: CatalogError): Result.Result<CompiledRecipe, CatalogError> => {
+  const providerOf = (integration: string, path: string, missing: CatalogError): Result.Result<Provider, CatalogError> => {
+    const source = sources.of(integration);
+    if (Option.isSome(source)) return Result.succeed({ by: "steps", source: source.value });
     const recipe = recipes.of(integration);
     if (Option.isNone(recipe)) return Result.fail(Option.isSome(recipes.known(integration)) ? recipes.missing(integration) : missing);
-    return recipe.value.document.auth.kind === "anonymous" ? Result.fail(refusedAt(path, "This site needs no sign-in.")) : Result.succeed(recipe.value);
+    return recipe.value.document.auth.kind === "anonymous" ? Result.fail(refusedAt(path, "This site needs no sign-in.")) : Result.succeed({ by: "window", recipe: recipe.value });
   };
 
   const connectedAt = (rows: ReadonlyArray<Registered>, integration: string) => rows.filter((row) => row.integration === integration && isConnected(row));
 
-  const placeFree = (rows: ReadonlyArray<Registered>, integration: string): Result.Result<void, CatalogError> => (connectedAt(rows, integration).length > 0 ? Result.fail(limitReached) : Result.void);
+  const placeFree = (rows: ReadonlyArray<Registered>, integration: string, provider: Provider): Result.Result<void, CatalogError> => (limitOf(provider) === "one" && connectedAt(rows, integration).length > 0 ? Result.fail(limitReached) : Result.void);
 
-  const addIn = (rows: ReadonlyArray<Registered>, integration: string, label: string | undefined) =>
+  const addIn = (rows: ReadonlyArray<Registered>, { integration, label, site }: NewAccount) =>
     Result.gen(function* () {
-      const recipe = yield* signedInWith(integration, "/integration", unknownIntegration(integration));
-      yield* placeFree(rows, integration);
-      return { kind: "add", integration, recipe, label } satisfies Add;
+      const provider = yield* providerOf(integration, "/integration", unknownIntegration(integration));
+      yield* placeFree(rows, integration, provider);
+      return { kind: "add", integration, site, provider, label } satisfies Add;
     });
 
   const rowIn = (rows: ReadonlyArray<Registered>, account: string) =>
@@ -516,62 +631,66 @@ const make = Effect.gen(function* () {
     Result.gen(function* () {
       const row = yield* rowIn(rows, account);
       const { integration } = row;
-      const recipe = yield* signedInWith(integration, "/account", recipeRemoved);
-      if (!isConnected(row)) yield* placeFree(rows, integration);
-      return { kind: "repair", account, integration, recipe, connection: row.held.connection, connected: isConnected(row) } satisfies Repair;
+      const provider = yield* providerOf(integration, "/account", recipeRemoved);
+      if (!isConnected(row)) yield* placeFree(rows, integration, provider);
+      return { kind: "repair", account, integration, provider, connection: row.held.connection, connected: isConnected(row) } satisfies Repair;
     });
 
-  const targetIn = (rows: ReadonlyArray<Registered>, target: ConnectTarget): Result.Result<Add | Repair, CatalogError> => ("account" in target ? repairIn(rows, target.account) : addIn(rows, target.integration, target.label));
+  const targetIn = (rows: ReadonlyArray<Registered>, target: ConnectTarget): Result.Result<Add | Repair, CatalogError> => ("account" in target ? repairIn(rows, target.account) : addIn(rows, target));
 
   const ready = (integration: string) =>
     Effect.andThen(
       unchanging(integration),
-      Effect.suspend(() => (Option.isNone(recipes.of(integration)) ? registered.loaded(integration, "person") : Effect.void)),
+      Effect.suspend(() => (Option.isNone(sources.of(integration)) && Option.isNone(recipes.of(integration)) ? registered.loaded(integration, "person") : Effect.void)),
     );
 
   const start: Connects["start"] = (target) =>
     Effect.suspend(() => {
-      const live = liveIn("account" in target ? repairsOf(target.account) : addsOf(target.integration));
+      const live = liveIn("account" in target ? repairsOf(target.account) : addsOf(target));
       if (live !== undefined) return seen(live);
       return Effect.gen(function* () {
         if ("integration" in target) {
           yield* ready(target.integration);
-          yield* Effect.fromResult(signedInWith(target.integration, "/integration", unknownIntegration(target.integration)));
+          yield* Effect.fromResult(providerOf(target.integration, "/integration", unknownIntegration(target.integration)));
         }
         const rows = yield* registry.known;
         if ("account" in target) yield* ready((yield* Effect.fromResult(rowIn(rows, target.account))).integration);
         const found = yield* Effect.fromResult(targetIn(rows, target));
         const cooldown = yield* pauseAtStart(found);
-        if (cooldown === undefined) yield* chromeThere;
+        if (cooldown === undefined && found.provider.by === "window") yield* chromeThere;
         return yield* begun(found, cooldown, start(target));
       });
     });
 
   type Choice = Result.Result<{ readonly held: Held } | { readonly integration: string; readonly begins: Result.Result<Add | Repair, CatalogError> }, CatalogError>;
 
+  const severalOf = (integration: string) => Option.exists(sources.of(integration), ({ accounts }) => accounts === "several");
+
   const repairFor = (view: View, rows: ReadonlyArray<Registered>, account: string, now: number): Choice => {
     const row = rows.find((held) => held.account === account);
     if (row === undefined || !view.manages(account)) return Result.fail(grantDenied);
-    const same = [...repairsOf(account), ...(isConnected(row) ? [] : addsOf(row.integration))];
+    const same = [...repairsOf(account), ...(isConnected(row) || severalOf(row.integration) ? [] : addsOf(row))];
     const held = liveIn(same) ?? lastIn(same);
     if (held !== undefined && (!isOver(held) || holdsAt(now, held))) return Result.succeed({ held });
     return Result.map(Result.andThen(repairNeeded(row), rowIn(rows, account)), ({ integration }) => ({ integration, begins: repairIn(rows, account) }));
   };
 
-  const addFor = (view: View, rows: ReadonlyArray<Registered>, { integration, label }: Exclude<ConnectTarget, { readonly account: string }>, now: number): Choice => {
-    const connected = connectedAt(rows, integration);
+  const addFor = (view: View, rows: ReadonlyArray<Registered>, target: NewAccount, now: number): Choice => {
+    const { integration } = target;
+    const several = severalOf(integration);
+    const connected = several ? [] : connectedAt(rows, integration);
     if (connected.some(({ account }) => !view.sees(account))) return Result.fail(grantDenied);
-    const live = liveIn(addsOf(integration));
+    const live = liveIn(addsOf(target));
     if (live !== undefined) return Result.succeed({ held: live });
     if (connected.length > 0) return Result.fail(limitReached);
-    const same = among((target) => target.integration === integration);
+    const same = several ? addsOf(target) : among((other) => isAt(other, target));
     const held = liveIn(same) ?? lastIn(same);
-    if (held === undefined || (isOver(held) && !holdsAt(now, held))) return Result.succeed({ integration, begins: addIn(rows, integration, label) });
+    if (held === undefined || (isOver(held) && !holdsAt(now, held))) return Result.succeed({ integration, begins: addIn(rows, target) });
     return held.target.kind === "repair" && !view.manages(held.target.account) ? Result.fail(grantDenied) : Result.succeed({ held });
   };
 
-  const answerTo = (view: View, rows: ReadonlyArray<Registered>, held: Held) =>
-    Result.mapBoth(seenIn(held), {
+  const answerTo = (view: View, rows: ReadonlyArray<Registered>, held: Held, now: number) =>
+    Result.mapBoth(seenIn(held, now), {
       onSuccess: (phase): AccountConnectState => (phase.state === "connected" && phase.account !== undefined && !view.sees(phase.account) ? { state: "connected", attempt: phase.attempt } : phase),
       onFailure: (error): CatalogError => {
         const hidden = rows.filter(({ account }) => !view.sees(account));
@@ -590,7 +709,7 @@ const make = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const joined = (held: Held) => {
           held.readers.add(guest.profile);
-          return Effect.fromResult(answerTo(view, rows, held));
+          return Effect.flatMap(Clock.currentTimeMillis, (at) => Effect.fromResult(answerTo(view, rows, held, at)));
         };
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.suspend(() => {
@@ -599,14 +718,14 @@ const make = Effect.gen(function* () {
             if ("held" in choice.success) return cooldown !== undefined && isOver(choice.success.held) ? Effect.fail(cooldownError(cooldown)) : joined(choice.success.held);
             const { integration, begins } = choice.success;
             if (changing.has(integration)) return restore(Effect.andThen(unchanging(integration), started(loaded)));
-            if (Option.isNone(recipes.of(integration))) {
+            if (Option.isNone(sources.of(integration)) && Option.isNone(recipes.of(integration))) {
               const leaves = Effect.andThen(guest.leaves, Effect.fail(notLoaded));
               if (loaded === undefined) return restore(Effect.flatMap(Effect.result(Effect.raceFirst(registered.loaded(integration, "assistant"), leaves)), started));
               if (Result.isFailure(loaded)) return Effect.fail(loaded.failure);
             }
             if (Result.isFailure(begins)) return Effect.fail(begins.failure);
             if (cooldown !== undefined) return Effect.fail(cooldownError(cooldown));
-            return Result.isFailure(chrome) ? Effect.fail(chrome.failure) : Effect.flatMap(begin(begins.success), joined);
+            return Result.isFailure(chrome) && begins.success.provider.by === "window" ? Effect.fail(chrome.failure) : Effect.flatMap(begin(begins.success), joined);
           }),
         );
       });
@@ -617,23 +736,26 @@ const make = Effect.gen(function* () {
 
   const cooldownIn = (held: Held) => (held.state._tag === "Waiting" ? held.state.cooldown : undefined);
 
-  const another = (held: Held, known: ConnectPhase) => {
+  const another = (held: Held, known: ConnectPhase, step: string | undefined) => {
     const [finish, cooldown] = [finishIn(held), cooldownIn(held)];
-    const moves: Effect.Effect<void> = Effect.suspend(() => {
-      const phase = seenIn(held);
-      return Result.isSuccess(phase) && phase.success.state === known && finishIn(held) === finish && cooldownIn(held) === cooldown ? Effect.andThen(held.changed.await, moves) : Effect.void;
+    const moves: Effect.Effect<void> = Effect.flatMap(Clock.currentTimeMillis, (now) => {
+      const phase = seenIn(held, now);
+      return Result.isSuccess(phase) && phase.success.state === known && shownIn(held)?.step.shown.id === step && finishIn(held) === finish && cooldownIn(held) === cooldown ? Effect.andThen(held.changed.await, moves) : Effect.void;
     });
     return moves;
   };
 
-  const follow: Connects["follow"] = (attempt, known) =>
+  const asking = (held: Held, step: string) => Effect.suspend(() => Effect.fromNullishOr(asksIn(held, step)).pipe(Effect.mapError(() => wrongStep)));
+
+  const follow: Connects["follow"] = (attempt, known, step) =>
     Effect.gen(function* () {
       const held = yield* heldOf(attempt);
-      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(another(held, known), followWithin));
+      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(another(held, known, step), followWithin));
+      else if (step !== undefined) yield* asking(held, step);
       return yield* seen(held);
     });
 
-  const followFor: Connects["followFor"] = ({ profile, view: viewed, leaves }, attempt, known) => {
+  const followFor: Connects["followFor"] = ({ profile, view: viewed, leaves }, attempt, known, step) => {
     const allowed = Effect.gen(function* () {
       const rows = yield* registry.known;
       const view = yield* viewed;
@@ -643,17 +765,45 @@ const make = Effect.gen(function* () {
     });
     return Effect.gen(function* () {
       const { held: before } = yield* allowed;
-      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(Effect.raceFirst(another(before, known), leaves), followWithin));
+      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(Effect.raceFirst(another(before, known, step), leaves), followWithin));
+      else if (step !== undefined) yield* asking(before, step);
       const { rows, view, held } = yield* allowed;
-      return yield* Effect.suspend(() => Effect.fromResult(answerTo(view, rows, held)));
+      return yield* Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.fromResult(answerTo(view, rows, held, now)));
     });
   };
 
-  const present: Connects["present"] = (attempt) =>
+  const present: Connects["present"] = (attempt, step) =>
     Effect.gen(function* () {
       const held = yield* heldOf(attempt);
+      const shown = shownIn(held);
+      if (step !== undefined && shown?.step.shown.id !== step) return yield* Effect.fail(wrongStep);
       if (held.state._tag === "Waiting") yield* held.state.window.raise;
+      if (shown?.taken === false && shown.step.raise !== undefined) yield* shown.step.raise;
       return yield* seen(held);
+    });
+
+  const handedOver = (attempt: string, step: string, values: Parameters<PersonSteps["answer"]>[2]) =>
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const held = yield* heldOf(attempt);
+        const { open, fields } = yield* asking(held, step);
+        if (!isSameSet(Object.keys(values), fields.map(({ name }) => name))) return yield* Effect.fail(wrongValues);
+        if (!(yield* moved(held, { _tag: "Taken" }))) return yield* Effect.fail(wrongStep);
+        open.answer.put({ _tag: "Values", values });
+        return { held, step };
+      }),
+    );
+
+  const checked = ({ held, step }: { readonly held: Held; readonly step: string }) => Effect.andThen(Effect.interruptible(Effect.timeoutOption(another(held, "checking", step), followWithin)), seen(held));
+
+  const answer: PersonSteps["answer"] = (attempt, step, values) => Effect.flatMap(handedOver(attempt, step, values), checked);
+
+  const show: PersonSteps["show"] = (attempt, step) =>
+    Effect.gen(function* () {
+      const held = yield* heldOf(attempt);
+      const now = yield* Clock.currentTimeMillis;
+      const open = openIn(held, step);
+      return yield* Effect.mapError(Effect.fromNullishOr(open === undefined ? undefined : codeOf(open, now)), () => wrongStep);
     });
 
   const stoppedBy = (held: Held, event: Event) =>
@@ -663,7 +813,7 @@ const make = Effect.gen(function* () {
 
   const removed: Connects["removed"] = Effect.suspend(() =>
     Effect.forEach(
-      [...attempts.values()].filter(({ target, state }) => recipes.isWithdrawn(target.recipe) && state._tag !== "Publishing"),
+      [...attempts.values()].filter(({ target: { provider }, state }) => provider.by === "window" && recipes.isWithdrawn(provider.recipe) && state._tag !== "Publishing"),
       (held) => stoppedBy(held, refused(recipeRemoved)),
       { discard: true },
     ),
@@ -713,16 +863,17 @@ const make = Effect.gen(function* () {
       return yield* seen(held);
     });
 
-  const running: Connects["running"] = Effect.sync(() =>
+  const running: Connects["running"] = Effect.map(Clock.currentTimeMillis, (now) =>
     [...attempts.values()].flatMap((held): ReadonlyArray<RunningConnect> => {
-      const { attempt, target } = held;
-      const phase = seenIn(held);
+      const { attempt, target, showedCode } = held;
+      const phase = seenIn(held, now);
       if (Result.isFailure(phase) || !isRunning(phase.success.state)) return [];
-      return [{ attempt, integration: target.integration, ...(target.kind === "repair" ? { account: target.account } : {}), state: phase.success.state }];
+      return [{ attempt, integration: target.integration, ...(target.site === undefined ? {} : { site: target.site }), ...(target.kind === "repair" ? { account: target.account } : {}), state: phase.success.state, ...(showedCode === undefined ? {} : { showedCode }) }];
     }),
   );
 
-  return { start, follow, present, cancel, startFor, followFor, givingUp, running, ended, repairs, between, removed } satisfies Connects;
+  const connects: Connects = { start, follow, present, cancel, startFor, followFor, givingUp, running, ended, repairs, between, removed };
+  return Context.make(Connects, connects).pipe(Context.add(PersonSteps, { answer, show }));
 });
 
-export const layerConnects = Layer.effect(Connects)(make);
+export const layerConnects = Layer.effectContext(make);

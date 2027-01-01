@@ -5,12 +5,13 @@ import { signInDigest } from "@ownmcp.dev/format/registry";
 import type { Comparison, Person } from "@ownmcp.dev/mirror/fence";
 import { Brand, DateTime } from "effect";
 import type { AccountLease, SignInRefusal, SignInReport, SignInWindow } from "./dispatch.ts";
+import type { OpenStep } from "./stepping.ts";
 
 export type Stranger = { readonly account: string } & Brand.Brand<"Stranger">;
 
 const stranger = Brand.nominal<Stranger>();
 
-export type SignInEvidence = { readonly person: Person; readonly other: Stranger; readonly window: SignInWindow };
+export type SignInEvidence = { readonly person: Person; readonly other: Stranger; readonly window: SignInWindow; readonly offer: OpenStep };
 
 export type SignInFinding = Finding<SignInEvidence>;
 

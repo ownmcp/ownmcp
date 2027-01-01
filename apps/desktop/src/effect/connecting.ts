@@ -74,7 +74,7 @@ export const targetOf = ({ integration, account }: Target): Target => ({ integra
 
 export const isRunning = ({ step }: SignIn) => step._tag === "Starting" || step._tag === "Opening" || step._tag === "Waiting" || step._tag === "Stepping" || step._tag === "Checking";
 
-export const phaseOf = ({ step }: SignIn): ConnectPhase | undefined => (step._tag === "Opening" ? "opening" : step._tag === "Waiting" || step._tag === "Stepping" ? "waiting" : step._tag === "Checking" ? "checking" : undefined);
+export const phaseOf = ({ step }: SignIn): Exclude<ConnectPhase, "step"> | undefined => (step._tag === "Opening" ? "opening" : step._tag === "Waiting" || step._tag === "Stepping" ? "waiting" : step._tag === "Checking" ? "checking" : undefined);
 
 type KnownState = Pick<Extract<AccountConnectRequest, { readonly form: "follow" }>, "state" | "step">;
 
@@ -326,7 +326,7 @@ export const followed = (known: Known, attempt: string, end: FollowEnd): Known =
       return gone(listed, held, answer.account);
     }
     case "cancelled":
-      return answer.by === "caller" ? gone(known, held, held.account) : ended(known, held, { _tag: "Closed", by: answer.by === "window" ? "window" : "engine" });
+      return answer.by === "caller" ? gone(known, held, held.account) : ended(known, held, { _tag: "Closed", by: answer.by === "site" ? "window" : answer.by });
     case "expired":
     case "refused":
       return ended(known, held, { _tag: "Closed", by: "engine" });
