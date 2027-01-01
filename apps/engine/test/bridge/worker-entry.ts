@@ -9,10 +9,11 @@ import { bridge } from "./library.ts";
 import { personBridge } from "./person-bridge.ts";
 import { probeBridge } from "./probe-bridge.ts";
 import { reachingBridge } from "./reaching-bridge.ts";
+import { scriptBridge } from "./script-bridge.ts";
 import { signingBridge } from "./signing-bridge.ts";
 import { isAlive, startedIn, startLine } from "./worker.ts";
 
-const Options = Schema.fromJsonString(Schema.Struct({ starts: Schema.optionalKey(Schema.String), bridge: Schema.optionalKey(Schema.Literals(["chat", "person", "probe", "own", "signing", "reaching"])), service: Schema.optionalKey(Schema.String), reaches: Schema.optionalKey(Schema.String), mark: Schema.optionalKey(Schema.String) }));
+const Options = Schema.fromJsonString(Schema.Struct({ starts: Schema.optionalKey(Schema.String), bridge: Schema.optionalKey(Schema.Literals(["chat", "person", "probe", "own", "script", "signing", "reaching"])), service: Schema.optionalKey(Schema.String), reaches: Schema.optionalKey(Schema.String), mark: Schema.optionalKey(Schema.String) }));
 const { starts, bridge: chosen, service, reaches, mark } = Schema.decodeUnknownSync(Options)(process.argv[3] ?? "{}");
 if (starts !== undefined) {
   for (const pid of startedIn(starts).filter(isAlive)) appendFileSync(`${starts}-beside`, `${pid}\n`);
@@ -59,7 +60,7 @@ const own: WorkerBridge = ({ root, folders }) =>
 const withLibrary = (open: WorkerBridge): WorkerBridge => (start) =>
   Effect.map(open(start), (opened) => ({ ...opened, capabilities: { ...opened.capabilities, library: { name: "app", version: "1.0.0", source: "https://registry.npmjs.org/app" } } }));
 
-const implementations = { chat: withLibrary(() => Effect.succeed(chatBridge)), person: withLibrary(() => Effect.succeed(personBridge(mark ?? ""))), probe: withLibrary(() => Effect.succeed(probeBridge(mark ?? ""))), own, signing: withLibrary(() => Effect.succeed(signingBridge(mark ?? ""))), reaching: withLibrary(() => Effect.succeed(reachingBridge(mark ?? "", reaches ?? ""))) } satisfies Record<string, WorkerBridge>;
+const implementations = { chat: withLibrary(() => Effect.succeed(chatBridge)), person: withLibrary(() => Effect.succeed(personBridge(mark ?? ""))), probe: withLibrary(() => Effect.succeed(probeBridge(mark ?? ""))), own, script: withLibrary(() => Effect.succeed(scriptBridge(mark ?? ""))), signing: withLibrary(() => Effect.succeed(signingBridge(mark ?? ""))), reaching: withLibrary(() => Effect.succeed(reachingBridge(mark ?? "", reaches ?? ""))) } satisfies Record<string, WorkerBridge>;
 
 const toService = service === undefined ? undefined : (({ protocol, pathname, search }: URL) => Promise.resolve({ href: `${protocol === "wss:" ? "ws" : "http"}://${service}${pathname}${search}` }));
 

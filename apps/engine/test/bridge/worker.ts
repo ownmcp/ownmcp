@@ -12,7 +12,7 @@ import { answering, bridge, fetched, optionsOf, type Package, releaseOf } from "
 
 export const workerProgram = { executable: process.execPath, args: ["--no-install", path.join(import.meta.dir, "worker-entry.ts"), workerMode] };
 
-export type EntryOptions = { readonly starts?: string; readonly bridge?: "chat" | "person" | "probe" | "own" | "signing" | "reaching"; readonly service?: string; readonly reaches?: string; readonly mark?: string };
+export type EntryOptions = { readonly starts?: string; readonly bridge?: "chat" | "person" | "probe" | "own" | "script" | "signing" | "reaching"; readonly service?: string; readonly reaches?: string; readonly mark?: string };
 
 export const programWith = (options: EntryOptions) => ({ ...workerProgram, args: [...workerProgram.args, JSON.stringify(options)] });
 
