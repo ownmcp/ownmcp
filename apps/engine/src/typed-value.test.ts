@@ -53,6 +53,7 @@ describe("a value typed at a terminal", () => {
     ["Escape after it", [["PIN:", "1234\u001b\r"]], "1234"],
     ["an arrow key", [["PIN:", "12\u001b[D34\u001bOC\r"]], "1234"],
     ["a letter with Alt", [["PIN:", "12\u001bx34\r"]], "1234"],
+    ["Enter inside a sequence", [["PIN:", "1234\u001b[1\r"]], "1234"],
     ["Ctrl-U", [["PIN:", "99\u00151234\r"]], "1234"],
   ] satisfies ReadonlyArray<readonly [string, Keys, string]>)("keeps its characters with %s", async (_, keys, seen) => {
     expect((await typedIn(["now", "*PIN"], [...keys])).answer).toEqual({ typing: true, seen: [seen] });
@@ -68,8 +69,8 @@ describe("a value typed at a terminal", () => {
     expect({ answer, shown: screen.includes("PIN\\u000d\\u001b]0;gone\\u0007\\u202e:") }).toEqual({ answer: { typing: true, seen: ["c4nary"] }, shown: true });
   });
 
-  test("Ctrl-C ends the wait", async () => {
-    const { answer } = await typedIn(["now", "*PIN"], [["PIN:", "c4n\u0003"]]);
+  test.each(["c4n\u0003", "c4n\u001b[1\u0003"])("Ctrl-C ends the wait after %j", async (keys) => {
+    const { answer } = await typedIn(["now", "*PIN"], [["PIN:", keys]]);
     expect(answer).toEqual({ typing: true, seen: "interrupted" });
   });
 });
