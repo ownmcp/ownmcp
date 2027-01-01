@@ -7,7 +7,6 @@ import { inventory } from "./accounts.ts";
 import { Accounts, PlatformTools, type Written, WrittenTools } from "./admission.ts";
 import { AuthorityGate } from "./gate.ts";
 import { GrantAuthority, makeGrantAuthority } from "./grant-generation.ts";
-export { openKinds } from "./kinds.ts";
 import { type Assistant, type Caller, closedConnection, type Connection, Profiles, stdio, tailscale } from "./profiles.ts";
 import { Registrations } from "./registrations.ts";
 

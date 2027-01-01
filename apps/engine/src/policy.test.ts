@@ -25,7 +25,8 @@ import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { productToolNames } from "./product.ts";
 import { regranted } from "../test/grants.ts";
-import { connectionFor, fencedFor, openKinds, principalFor, sees } from "./policy.ts";
+import { openKinds } from "./kinds.ts";
+import { connectionFor, fencedFor, principalFor, sees } from "./policy.ts";
 import { type ActionCaller, actingAs, actionCaller, type Caller, closedGrant, desktop, freshGrant, owner, Principal, Profiles, stdio } from "./profiles.ts";
 
 type Holds<T extends true> = T;
