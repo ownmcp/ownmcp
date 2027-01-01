@@ -6,7 +6,7 @@ import { accounts, type ArrivedAt, sessionCookie, type State } from "./state.ts"
 
 const uncached = { "cache-control": "no-store" };
 
-const escaped = (text: string) => text.replace(/[&<>"]/gu, (character) => `&#${character.codePointAt(0)};`);
+export const escaped = (text: string) => text.replace(/[&<>"]/gu, (character) => `&#${character.codePointAt(0)};`);
 
 const htmlOf = (title: string, text: string, beside = "") =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escaped(title)}</title></head><body><main><h1>${escaped(title)}</h1>${text}</main>${beside}</body></html>`;
