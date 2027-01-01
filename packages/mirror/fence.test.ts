@@ -126,3 +126,21 @@ test("one source of an account has one unfinished file, and two uploads of a pri
   );
   expect(observed).toEqual({ first: true, again: false, otherAccount: true, upload: true, beside: true, gone: true });
 });
+
+test("a start keeps its first result, and its row leaves once both its attempt and its result are too old", async () => {
+  const row = (attempt: string, issued: number) => ({ attempt, caller: "owner", arguments: "same", integration: "site", account: null, number: null, issued });
+  const observed = await within((fence) =>
+    Effect.gen(function* () {
+      for (const [attempt, issued] of [["old", 10], ["young", 100], ["open", 10]] as const) yield* fence.startAccepted(row(attempt, issued));
+      yield* fence.startEnded(row("old", 10), { _tag: "Expired", source: "engine" }, 20);
+      yield* fence.startEnded(row("old", 10), { _tag: "Cancelled", by: "engine" }, 30);
+      yield* fence.startEnded(row("young", 100), { _tag: "Cancelled", by: "caller" }, 20);
+      const first = (yield* fence.start("old"))?.result;
+      yield* fence.startsLeft(20);
+      const kept = (yield* fence.start("old"))?.ended;
+      yield* fence.startsLeft(21);
+      return { first, kept, left: yield* Effect.forEach(["old", "young", "open"], (attempt) => Effect.map(fence.start(attempt), (held) => held !== undefined)) };
+    }),
+  );
+  expect(observed).toEqual({ first: { _tag: "Expired", source: "engine" }, kept: 20, left: [false, true, true] });
+});
