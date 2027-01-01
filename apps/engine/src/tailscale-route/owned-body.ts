@@ -27,11 +27,9 @@ export type BodyOwner = { readonly admits: () => boolean; readonly isHeld: () =>
 
 const afterThisTurn = () => new Promise<void>((resolve) => void setImmediate(resolve));
 
-const cutBody = (controller: ReadableStreamDirectController) => void controller.close(new Error("The answer ended."));
-
 export const ownBody = (source: Source, { admits, isHeld, over }: BodyOwner): OwnedBody => {
   const reader = source instanceof Uint8Array ? undefined : source.getReader();
-  let controller: ReadableStreamDirectController | undefined;
+  let breakOff: (() => void) | undefined;
   let isOver = false;
   async function* pieces() {
     if (source instanceof Uint8Array) yield* piecesOf(source.length < lastPieceBytes ? Buffer.concat([source, paddingFor(source.length)]) : source);
@@ -47,12 +45,9 @@ export const ownBody = (source: Source, { admits, isHeld, over }: BodyOwner): Ow
     return true;
   };
   const cut = () => {
-    if (finish() && controller !== undefined) cutBody(controller);
+    if (finish()) breakOff?.();
   };
-  const pull = async (direct: ReadableStreamDirectController) => {
-    await afterThisTurn();
-    controller = direct;
-    if (isOver) return cutBody(direct);
+  const give = async (direct: ReadableStreamDirectController) => {
     try {
       for await (const piece of pieces()) {
         if (isOver) return;
@@ -64,6 +59,14 @@ export const ownBody = (source: Source, { admits, isHeld, over }: BodyOwner): Ow
     }
     if (finish()) void direct.end();
   };
+  const pull = (direct: ReadableStreamDirectController) =>
+    new Promise<void>((resolve, reject) => {
+      void afterThisTurn().then(() => {
+        breakOff = () => reject();
+        if (isOver) breakOff();
+        else void give(direct).then(resolve, reject);
+      });
+    });
   return { body: new ReadableStream<Uint8Array>({ type: "direct", pull, cancel: () => void finish() }), cut, left: () => void finish() };
 };
 

@@ -48,8 +48,9 @@ const still = async (count: () => number) => {
 };
 
 describe("a body of Bun whose client does not read", () => {
-  const held = async (finish: (controller: ReadableStreamDirectController) => void) => {
+  const held = async (finish: (controller: ReadableStreamDirectController, breakOff: () => void) => void) => {
     const written = Promise.withResolvers<ReadableStreamDirectController>();
+    const ended = Promise.withResolvers<never>();
     const port = serving(
       () =>
         new ReadableStream<Uint8Array>({
@@ -58,20 +59,20 @@ describe("a body of Bun whose client does not read", () => {
             void controller.write(new Uint8Array(16 * mib).fill(early));
             for (let piece = 0; piece < 30; piece += 1) void controller.write(new Uint8Array(300).fill(late));
             written.resolve(controller);
-            await new Promise<never>(() => undefined);
+            await ended.promise;
           },
         }),
     );
     const client = await silent(port);
-    finish(await written.promise);
+    finish(await written.promise, ended.reject);
     for (let turn = 0; turn < 20; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
     readOn(client.socket);
     await client.over();
     return { late: client.seen.late, whole: client.seen.early === 16 * mib, complete: client.complete() };
   };
 
-  test("loses every byte that Bun still holds once its controller closes with an error", async () => {
-    expect(await held((controller) => void controller.close(new Error("cut")))).toEqual({ late: 0, whole: false, complete: false });
+  test("loses every byte that Bun still holds once it breaks off", async () => {
+    expect(await held((_controller, breakOff) => breakOff())).toEqual({ late: 0, whole: false, complete: false });
   }, 30_000);
 
   test("confirms no further piece of 16 MiB until its client reads, and then all of them", async () => {

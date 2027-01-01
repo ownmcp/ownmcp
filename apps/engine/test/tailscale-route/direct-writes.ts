@@ -12,7 +12,7 @@ export const countingDirectWrites = () => {
     pull: (controller) => {
       const body: Body = { waiting: 0, written: 0, isCut: false };
       bodies.push(body);
-      return source.pull({
+      const pulled = source.pull({
         ...controller,
         write: async (piece) => {
           const length = piece instanceof Uint8Array ? piece.length : 0;
@@ -22,14 +22,13 @@ export const countingDirectWrites = () => {
           body.waiting -= length;
           return taken;
         },
-        close: (error) => {
-          body.isCut = true;
-          controller.close(error);
-        },
+        close: (error) => controller.close(error),
         end: () => controller.end(),
         flush: () => controller.flush(),
         start: () => controller.start(),
       });
+      void Promise.resolve(pulled).catch(() => void (body.isCut = true));
+      return pulled;
     },
   });
   globalThis.ReadableStream = new Proxy(native, { construct: (target, [source, ...rest], newTarget) => Reflect.construct(target, [isDirect(source) ? counted(source) : source, ...rest], newTarget) });
