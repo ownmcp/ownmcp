@@ -509,6 +509,12 @@ describe("a page that is read", () => {
     expect([(entriesOf(seen) ?? 0) < 35, pageOf(seen)?.unsettled]).toEqual([true, true]);
   }, 30_000);
 
+  test("turns the wheel on while the page sends a request for each part that comes into view", async () => {
+    const reporting = more("").replaceAll("150px", "900px").replace("</script>", `addEventListener("scroll", () => fetch("/seen")); </script>`);
+    const seen = await read({ "/": reporting, "/more": ten, "/seen": after(500, () => json({})) }, { ...whole, entries: { select: "li", perLoad: 10, most: 20 } });
+    expect([entriesOf(seen), pageOf(seen)?.unsettled]).toEqual([20, undefined]);
+  }, 40_000);
+
   test("does not take an entry that is empty or that nobody can see for one it has read", async () => {
     const seen = await read({ "/": `<main><ul><li>1</li><li>2</li><li style="display:none">3</li><li style="height:20px"></li></ul></main>` }, { ...whole, entries: { select: "li", perLoad: 4, most: 4 } });
     expect([seen.label, pageOf(seen)?.unsettled]).toEqual(["read", true]);

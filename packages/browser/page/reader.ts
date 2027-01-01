@@ -237,27 +237,23 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
 
       const turned = Effect.gen(function* () {
         let way = yield* asked(wayOf, entries, Way);
-        const { atEnd } = way;
         for (let stuck = 0; stuck < staleRounds; ) {
           const spot = yield* spotAt(around);
-          if (spot.kind !== "at") return undefined;
+          if (spot.kind !== "at") return false;
           yield* Effect.ignore(session.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: spot.x, y: spot.y, deltaX: 0, deltaY: Math.min(wheelDistance, way.height) }, answerWithin));
           yield* Effect.sleep(between);
           const [next, seen] = [yield* asked(wayOf, entries, Way), yield* asked(look, page, Looked)];
-          if (next.atEnd || seen.entries > state.entries || activity.busy(state.loaderId, page.streams) || !(yield* inTime)) return { atEnd };
+          if (next.atEnd || seen.entries > state.entries || !(yield* inTime)) return true;
           stuck = next.top === way.top ? stuck + 1 : 0;
           way = next;
         }
-        return undefined;
+        return false;
       });
 
       for (let [round, stale] = [0, 0]; !isWhole && round < rounds && state.quiet && (yield* inTime); round += 1) {
         if (state.entries >= wanted) break;
-        let isAtEnd = true;
         if (entries.button === undefined) {
-          const turn = yield* turned;
-          if (turn === undefined) break;
-          isAtEnd = turn.atEnd;
+          if (!(yield* turned)) break;
         } else {
           const done = yield* pressed({ ...around, button: entries.button });
           if (done === "changed") return { kind: "changed", landing: state.landing } satisfies PageFound;
@@ -266,7 +262,7 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
         }
         const before = state.entries;
         state = yield* settledAfter();
-        stale = state.entries > before || !isAtEnd ? 0 : stale + 1;
+        stale = state.entries > before ? 0 : stale + 1;
         if (stale >= staleRounds && entries.button === undefined) isWhole = true;
       }
       unsettled ||= !state.quiet || (begun.entries > 0 && state.first !== begun.first) || (state.entries < wanted && (!isWhole || state.empty > 0));
