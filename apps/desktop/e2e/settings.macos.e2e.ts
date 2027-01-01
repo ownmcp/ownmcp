@@ -45,3 +45,11 @@ test("Settings shows its rows in order with their text, running and stopped", as
     { heading: "Connections", rows: [["Private network"], ["Connection details", "The last attempt on your private network"]] },
   ]);
 });
+
+test("an update that did not install names the version this Mac keeps", async ({ page }) => {
+  await page.goto("/settings");
+  await running(page, "running");
+  await expect(page.getByText("OwnMCP 0.1.0", { exact: true })).toBeVisible();
+  await page.evaluate(() => window.ownmcpShell.updates({ installed: "0.1.0", overdue: null, update: { kind: "notInstalled", version: "0.1.1" } }));
+  await expect(page.locator("[data-part=version]")).toContainText("This Mac keeps OwnMCP 0.1.0.");
+});

@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { Schema, String as Text } from "effect";
+import { thisDevice } from "$lib/platform.ts";
 import type { Updates } from "$lib/shell.ts";
 import { dayText, deviceClock } from "./activity.ts";
 import { pasted } from "./integration-copy.ts";
@@ -54,7 +55,7 @@ const wordsOf = ({ installed, overdue, update }: Updates, { now, copied, clock =
     case "installing":
       return { title: `OwnMCP ${update.version} is ready`, text: update.kind === "ready" && update.unreached ? unreached : restarting, button: "install" };
     case "notInstalled":
-      return { title: `OwnMCP ${update.version} did not install`, text: `This device keeps OwnMCP ${installed}.`, button: "again" };
+      return { title: `OwnMCP ${update.version} did not install`, text: `${Text.capitalize(thisDevice)} keeps OwnMCP ${installed}.`, button: "again" };
     case "byHand":
       return { title: `OwnMCP ${update.version} is out`, text: copied === null ? "Get it at ownmcp.dev and install it over this version." : pasted(copied), button: "copy" };
   }
