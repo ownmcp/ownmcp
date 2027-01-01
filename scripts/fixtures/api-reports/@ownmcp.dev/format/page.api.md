@@ -91,6 +91,8 @@ export const Page: Schema.Struct<{
         readonly forMs: Schema.Int;
         readonly withinMs: Schema.Int;
     }>>;
+    readonly scroll: Schema.optionalKey<Schema.NonEmptyString>;
+    readonly needed: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
 }>;
 
 // @public (undocumented)
@@ -198,6 +200,8 @@ export const PageOperation: Schema.Struct<{
             readonly forMs: Schema.Int;
             readonly withinMs: Schema.Int;
         }>>;
+        readonly scroll: Schema.optionalKey<Schema.NonEmptyString>;
+        readonly needed: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
     }>;
     readonly paging: Schema.optionalKey<Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"pageNumber">;
@@ -268,6 +272,7 @@ export const PageRead: Schema.Struct<{
     readonly entries: Schema.Int;
     readonly kept: Schema.optionalKey<Schema.$Array<Schema.String>>;
     readonly unsettled: Schema.optionalKey<Schema.Literal<true>>;
+    readonly further: Schema.optionalKey<Schema.Literal<true>>;
 }>;
 
 // @public (undocumented)

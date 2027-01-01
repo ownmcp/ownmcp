@@ -30,10 +30,11 @@ export const visitAddress = (
 export const proofAddress = ({ request }: Pick<PageOperation, "request">, proof: { readonly path: string; readonly query?: ReadonlyArray<QueryEntry> }, origin: string, input: JsonObject) =>
   visitAddress({ path: proof.path, request: { slots: request?.slots ?? {}, query: proof.query ?? [] } }, origin, input);
 
-export const hasNextPage = ({ page: { entries }, paging }: Pick<PageOperation, "page" | "paging">, read: PageRead) => paging !== undefined && entries !== undefined && read.entries >= entries.perLoad;
+export const hasNextPage = ({ page: { entries }, paging }: Pick<PageOperation, "page" | "paging">, read: PageRead) =>
+  paging?.kind === "pager" ? read.further === true : paging !== undefined && entries !== undefined && read.entries >= entries.perLoad;
 
-export const wantedEntries = ({ page: { entries }, input: schema }: Pick<PageOperation, "page" | "input">, input: JsonObject) => {
-  if (entries === undefined) return 0;
+export const wantedEntries = ({ page: { entries }, input: schema, paging }: Pick<PageOperation, "page" | "input" | "paging">, input: JsonObject) => {
+  if (entries === undefined || paging !== undefined) return 0;
   if (entries.limit === undefined) return entries.most;
   const wanted = own(input, entries.limit) ?? fieldOf(schema, entries.limit)?.["default"];
   return Math.min(typeof wanted === "number" && wanted > 0 ? wanted : entries.perLoad, entries.most);
