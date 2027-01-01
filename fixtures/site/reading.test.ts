@@ -30,8 +30,8 @@ test("a visit that two redirects send to the second origin is in the list at eac
     { at: "origin", method: "GET", path: "/reading/hop", query: "?to=/reading/arrived", ...document },
     { at: "second", method: "GET", path: "/reading/arrived", query: "", ...document },
   ]);
-  const times = (await fixture.run(fixture.site.arrivals)).map(({ time }) => time);
-  expect([before, ...times, Date.now()]).toEqual([before, ...times, Date.now()].toSorted((one, other) => one - other));
+  const times = [before, ...(await fixture.run(fixture.site.arrivals)).map(({ time }) => time), Date.now()];
+  expect(times).toEqual(times.toSorted((one, other) => one - other));
   await fixture.run(fixture.site.clearArrivals);
   expect(await arrivals()).toEqual([]);
 });
