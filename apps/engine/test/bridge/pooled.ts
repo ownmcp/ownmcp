@@ -1,16 +1,20 @@
 import { expect, onTestFinished } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
+import { type Binding, RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { Effect, Exit, Logger, Scope } from "effect";
 import { type BridgeAccount, makePool, type PoolOptions } from "../../src/bridge/pool.ts";
 import type { BridgeCalls } from "../../src/bridge/remote.ts";
+import type { BridgeNews } from "../../src/bridge/intake-commit.ts";
 import { memoryKeeper } from "../../src/bridge/session.ts";
 import { scratch } from "../harness.ts";
+import { intakeWith } from "./intakes.ts";
 import { bridge } from "./library.ts";
 import { appOf, type EntryOptions, isAlive, linesOf, placeOf, programWith } from "./worker.ts";
 
-export const pooled = async (options: Partial<PoolOptions> = {}, change: (account: BridgeAccount) => BridgeAccount = (account) => account, entry: EntryOptions = {}, saved: ReadonlyMap<string, Uint8Array> = new Map()) => {
+export type Takes = (from: Pick<Binding, "account" | "generation">, news: BridgeNews) => Effect.Effect<void>;
+
+export const pooled = async ({ takes = () => Effect.void, ...options }: Partial<PoolOptions> & { readonly takes?: Takes } = {}, change: (account: BridgeAccount) => BridgeAccount = (account) => account, entry: EntryOptions = {}, saved: ReadonlyMap<string, Uint8Array> = new Map()) => {
   let starts = "";
   const pids = () => linesOf(starts).map(Number);
   let close = () => Promise.resolve();
@@ -28,6 +32,16 @@ export const pooled = async (options: Partial<PoolOptions> = {}, change: (accoun
     keepers.set(account, held);
     return held;
   };
+  const generations = new Map<string, number>();
+  const intakeOf = (account: string) => {
+    let generation = 0;
+    const begins = Effect.sync(() => {
+      generation = (generations.get(account) ?? 0) + 1;
+      generations.set(account, generation);
+      return [];
+    });
+    return intakeWith((news) => Effect.suspend(() => takes({ account, generation }, news)), { begins });
+  };
   const directoryOf = (account: string) => path.join(folder, account);
   const plant = (account: string, name: string) => {
     mkdirSync(directoryOf(account), { recursive: true });
@@ -44,7 +58,7 @@ export const pooled = async (options: Partial<PoolOptions> = {}, change: (accoun
         program: programWith({ bridge: "probe", mark, starts, ...entry }),
         admits: (id) => id === bridge,
         restartMillis: 20,
-        accountOf: (account) => Effect.sync(() => change({ bridge, route: RouteId.make("linked"), folders: { directory: directoryOf(account), assets: folder }, keeper: keeperOf(account).keeper })),
+        accountOf: (account) => Effect.sync(() => change({ bridge, route: RouteId.make("linked"), folders: { directory: directoryOf(account), assets: folder }, keeper: keeperOf(account).keeper, intake: intakeOf(account) })),
         ...options,
       }),
       scope,

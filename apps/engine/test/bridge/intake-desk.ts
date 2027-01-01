@@ -84,7 +84,7 @@ const lineOf = ({ kind, id, body }: { readonly kind: string; readonly id: string
 
 const clockOf = (time: number) => new Date(time).toISOString().slice(11, 23).replace(":00.000", "");
 
-const inspected = (sql: SqlClient.SqlClient) => {
+export const inspected = (sql: SqlClient.SqlClient) => {
   const held = Effect.map(sql<{ readonly kind: string; readonly id: string; readonly body: string }>`SELECT kind, id, body FROM entity WHERE removed_at IS NULL`, (rows) => rows.map(lineOf).toSorted());
   const lost = Effect.map(
     sql<{ readonly scope: string | null; readonly epoch: string; readonly start: string | null; readonly end: string | null; readonly kinds: string }>`SELECT scope, epoch, start, end, kinds FROM change_gap ORDER BY seq`,

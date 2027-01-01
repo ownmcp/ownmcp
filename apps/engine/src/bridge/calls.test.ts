@@ -7,8 +7,10 @@ import { FileStopped } from "@ownmcp.dev/bridge-sdk/media";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { Deferred, Effect, Exit, Fiber, Queue, Scope, Stream } from "effect";
 import { scratch } from "../../test/harness.ts";
+import { intakeWith } from "../../test/bridge/intakes.ts";
 import { appOf, linesOf, placeOf, programWith, settled } from "../../test/bridge/worker.ts";
-import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
+import type { BridgeNews } from "./intake-commit.ts";
+import type { BridgeCalls, Health } from "./remote.ts";
 import { memoryKeeper } from "./session.ts";
 import { startWorker, type WorkerOptions } from "./supervisor.ts";
 
@@ -19,7 +21,7 @@ const running = async (options: Partial<WorkerOptions> = {}, news: (event: Bridg
   const mark = path.join(folder, "mark");
   const { keeper, held } = memoryKeeper();
   const heard: Health[] = [];
-  const starting = startWorker({ ...place.worker, folders: { directory: path.join(folder, "account"), assets: folder }, workingFolders: path.join(folder, "working"), program: programWith({ bridge: "probe", mark }), keeper, hears: (health) => void heard.push(health), takes: news, ...options });
+  const starting = startWorker({ ...place.worker, folders: { directory: path.join(folder, "account"), assets: folder }, workingFolders: path.join(folder, "working"), program: programWith({ bridge: "probe", mark }), keeper, hears: (health) => void heard.push(health), intake: intakeWith(news), ...options });
   const worker = await Effect.runPromise(Scope.provide(Effect.flatMap(starting, (started) => Effect.map(started.ready, (connection) => ({ ...started, connection }))), scope));
   return { worker, heard, session: held, notes: () => linesOf(mark).filter((note) => !note.startsWith("start ")), close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
 };

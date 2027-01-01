@@ -217,8 +217,8 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
         if (!isConverted) return yield* new Fault({ reason: "session format" });
       }
       const host = { binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) };
-      if (signing === undefined) yield* serving.serve(writableOn(binding.route, capabilities, yield* connect(host, [])));
-      else yield* proven(signIn(host, signing.signIn));
+      if (purpose._tag === "Connect") yield* serving.serve(writableOn(binding.route, capabilities, yield* connect(host, purpose.checkpoints)));
+      else if (signing !== undefined) yield* proven(signIn(host, signing.signIn));
       return yield* Effect.never;
     });
     const isLocked = yield* untilEnding(lockedFor(folders.directory, Duration.millis(lockMillis)));
