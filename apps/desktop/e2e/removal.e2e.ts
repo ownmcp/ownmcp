@@ -18,8 +18,7 @@ const list = {
   more: "More for alex-morgan",
   part: (page: Page) => page.locator("[data-location]").getByRole("listitem").filter({ hasText: "alex-morgan" }),
   kept: (page: Page) => page.getByRole("link", { name: /alex-morgan/ }),
-  keepsMenu: false,
-  above: 1,
+  above: 2,
 };
 
 const own = {
@@ -28,7 +27,6 @@ const own = {
   more: "More",
   part: (page: Page) => page.locator("[data-location]"),
   kept: (page: Page) => page.locator("[data-part=use]"),
-  keepsMenu: true,
   above: 2,
 };
 
@@ -81,7 +79,7 @@ for (const place of [list, own]) {
       await confirm.click();
       await expect(badge).toHaveText("Disconnected");
       await expect(dialog).toHaveCount(0);
-      await expect(more).toHaveCount(place.keepsMenu ? 1 : 0);
+      await expect(more).toHaveCount(1);
       await expect(page.locator("[data-location]")).toHaveAttribute("data-location", place.path);
       expect(await disconnects(page)).toEqual(["linkedin-1"]);
     });
@@ -229,22 +227,21 @@ for (const place of [list, own]) {
     }
 
     test("an account disconnected elsewhere closes the open dialog, and the focus stays with the account", async ({ page }) => {
-      const { dialog, badge, kept, more } = await ask(page, place);
+      const { dialog, badge, more } = await ask(page, place);
       await enroll(page, [alex("disconnected"), sam("paused")]);
       await reread(page);
       await expect(badge).toHaveText("Disconnected");
       await expect(dialog).toHaveCount(0);
-      await expect(place.keepsMenu ? more : kept).toBeFocused();
+      await expect(more).toBeFocused();
     });
 
-    test(`an account disconnected elsewhere ${place.keepsMenu ? "keeps its menu" : "takes its menu along"}, and the focus stays with the account`, async ({ page }) => {
-      const { more, badge, kept } = await open(page, place);
+    test("an account disconnected elsewhere keeps its menu, and the focus stays with the account", async ({ page }) => {
+      const { more, badge } = await open(page, place);
       await more.focus();
       await enroll(page, [alex("disconnected"), sam("paused")]);
       await reread(page);
       await expect(badge).toHaveText("Disconnected");
-      await expect(more).toHaveCount(place.keepsMenu ? 1 : 0);
-      await expect(place.keepsMenu ? more : kept).toBeFocused();
+      await expect(more).toBeFocused();
     });
 
     test("a read leaves the open menu and its focus alone", async ({ page }) => {
@@ -287,7 +284,7 @@ for (const place of [list, own]) {
       ["paused", true],
       ["checkpoint", true],
       ["signedOut", true],
-      ["disconnected", place.keepsMenu],
+      ["disconnected", true],
       ["deleting", false],
       ["unsupported", false],
     ] as const) {
@@ -358,10 +355,10 @@ test("the end of a removal leaves the focus where a person moved it after anothe
   await page.getByRole("button", { name: "More for sam-lee", exact: true }).focus();
   const row = page.getByRole("link", { name: /sam-lee/ });
   await row.evaluate((link, target) => link.addEventListener("focus", () => (target as HTMLElement).focus(), { once: true }), await kept.elementHandle());
-  await enroll(page, [alex("disconnected"), sam("disconnected")]);
+  await enroll(page, [alex("disconnected"), sam("deleting")]);
   await release(page);
   await expect(badge).toHaveText("Disconnected");
-  await expect(row).toContainText("Disconnected");
+  await expect(row).toContainText("Not deleted yet");
   await settle(page);
   await expect(kept).toBeFocused();
 });

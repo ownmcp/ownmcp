@@ -70,9 +70,13 @@ test.describe("the menu on the page of the account", () => {
     ["signedOut", ["Remove account", "Delete data on this device"]],
     ["disconnected", ["Delete data on this device"]],
   ] as const) {
-    test(`offers an account in the state ${state} ${offered.join(" and ")}`, async ({ page }) => {
-      const { more, entries } = await open(page, state);
+    test(`offers an account in the state ${state} ${offered.join(" and ")}, in the list too`, async ({ page }) => {
+      const { more, entries, rows } = await open(page, state);
       await more.click();
+      await expect(entries).toHaveText(["Show activity", ...offered]);
+      await page.keyboard.press("Escape");
+      await crumb(page).click();
+      await rows.getByRole("button", { name: "More for alex-morgan", exact: true }).click();
       await expect(entries).toHaveText(["Show activity", ...offered]);
     });
   }
@@ -94,6 +98,92 @@ test.describe("the menu on the page of the account", () => {
     await expect(dialog).toBeVisible();
     expect(await sent(page)).toEqual({ disconnects: [], deletions: [] });
   });
+});
+
+test.describe("the menu in the list", () => {
+  const list = async (page: Page, state: AccountState) => {
+    await page.goto("/accounts");
+    await enroll(page, [alex(state), sam("paused")]);
+    await running(page);
+    await view(page).rows.getByRole("button", { name: "More for alex-morgan", exact: true }).click();
+    await settle(page);
+    return view(page);
+  };
+
+  for (const [state, title] of [
+    ["active", "Remove this account and delete its data?"],
+    ["disconnected", "Delete the data of this account?"],
+  ] as const)
+    test(`leads from an account in the state ${state} to its page with the question, also after a double click, and Cancel deletes nothing`, async ({ page }) => {
+      const { entry, dialog } = await list(page, state);
+      await entry.dblclick();
+      await at(page, "/accounts/linkedin-1");
+      await expect(dialog).toHaveAccessibleName(title);
+      await settle(page);
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sent(page)).toEqual({ disconnects: [], deletions: [] });
+    });
+
+  test("gives the focus to the heading after Cancel, and asks nothing on the page of the account at the next visit", async ({ page }) => {
+    const { entry, dialog, rows, badge } = await list(page, "active");
+    await entry.press("Enter");
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(heading(page)).toBeFocused();
+    await crumb(page).click();
+    await rows.getByRole("link", { name: /alex-morgan/ }).click();
+    await expect(badge).toHaveText("Connected");
+    await settle(page);
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("asks nothing again after Cancel when the account is connected and disconnected later", async ({ page }) => {
+    const { entry, dialog, badge } = await list(page, "disconnected");
+    await entry.click();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    for (const [state, word] of [
+      ["active", "Connected"],
+      ["disconnected", "Disconnected"],
+    ] as const) {
+      await enroll(page, [alex(state), sam("paused")]);
+      await reread(page);
+      await expect(badge).toHaveText(word);
+    }
+    await settle(page);
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("offers no way to the data while OwnMCP cannot open the file with the accounts", async ({ page }) => {
+    await page.goto("/accounts");
+    await set(page, { stores: [{ store: "accounts", state: "locked", restartFirst: false, canRenew: false, reason: null, renewedAt: null }] });
+    await enroll(page, [alex("active"), sam("paused")]);
+    await running(page);
+    const { entries, rows } = view(page);
+    await rows.getByRole("button", { name: "More for alex-morgan", exact: true }).click();
+    await expect(entries).toHaveText(["Show activity", "Remove account"]);
+  });
+
+  test("leads to the activity of the account", async ({ page }) => {
+    await list(page, "active");
+    await page.getByRole("menuitem", { name: "Show activity", exact: true }).click();
+    await at(page, "/activity/linkedin-1");
+  });
+});
+
+test("the list says that the data is not deleted yet once the deletion waits for a person", async ({ page }) => {
+  const { confirm, rows } = await ask(page, "active");
+  await holds(page, "locked");
+  await set(page, { holding: ["account delete"] });
+  await confirm.click();
+  await expect.poll(() => heldReplies(page)).toBe(1);
+  await enroll(page, [alex("deleting"), sam("paused")]);
+  await crumb(page).click();
+  const badge = rows.filter({ hasText: "alex-morgan" }).locator("[data-slot=badge]");
+  await expect(badge).toHaveText("Deleting");
+  await release(page);
+  await expect(badge).toHaveText("Not deleted yet");
 });
 
 test.describe("the dialog", () => {
@@ -402,7 +492,7 @@ test.describe("one click", () => {
     await expect(again).toBeVisible();
     await settle(page);
     await expect(use).toBeFocused();
-    await expect(badge).toHaveText("Deleting");
+    await expect(badge).toHaveText("Not deleted yet");
     await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts/linkedin-1");
     expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
   });
@@ -511,7 +601,7 @@ test.describe("data that is still there", () => {
       await holds(page, cause);
       await confirm.click();
       await expect(use).toHaveText(`${title}${help}Try again`);
-      await expect(badge).toHaveText("Deleting");
+      await expect(badge).toHaveText("Not deleted yet");
       await expect(data).toHaveText(`Data on this deviceSaved messages and profilesStill on this deviceSign-in and browserDeleted${retried}`);
       await expect(more).toHaveCount(0);
       await erases(page);
@@ -604,7 +694,7 @@ test.describe("data that is still there", () => {
     await page.getByRole("switch", { name: "Assistants and apps can use this account" }).focus();
     await enroll(page, [alex("deleting"), sam("paused")]);
     await reread(page);
-    await expect(badge).toHaveText("Deleting");
+    await expect(badge).toHaveText("Not deleted yet");
     await expect(page.getByRole("region", { name: "Details" })).toHaveCount(0);
     await expect(use).toBeFocused();
   });
@@ -634,7 +724,7 @@ test.describe("the answer and the list", () => {
     await expect(again).toBeVisible();
     await release(page);
     await settle(page);
-    await expect(badge).toHaveText("Deleting");
+    await expect(badge).toHaveText("Not deleted yet");
     await expect(again).toBeVisible();
 
     await enroll(page, [alex("disconnected"), sam("paused")]);
@@ -738,7 +828,7 @@ test.describe("a deletion that fails after the removal", () => {
       await expect(again).toBeVisible();
       await enroll(page, [alex("deleting"), sam("paused")]);
       await reread(page);
-      await expect(badge).toHaveText("Deleting");
+      await expect(badge).toHaveText("Not deleted yet");
       await expect(use).toHaveText(`Deleting its data did not finish${help}Try again`);
       await expect(more).toHaveCount(0);
       await erases(page);
