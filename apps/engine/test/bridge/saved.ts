@@ -52,26 +52,27 @@ const decoder = new TextDecoder();
 
 export const keysOf = (values: Readonly<Record<string, string>>) => new Map(Object.entries(values).map(([name, value]) => [name, encoder.encode(value)]));
 
-type Row = { readonly kind: "format" | "site" | "key"; readonly name: string; readonly value: number | string | Uint8Array };
+type Row = { readonly kind: "format" | "site" | "folder" | "key"; readonly name: string; readonly value: number | string | Uint8Array };
 
 const longest = 1_000;
 
 const shown = (value: Row["value"]) => (value instanceof Uint8Array ? (value.length > longest ? value.length : decoder.decode(value)) : value);
 
-export type Session = { readonly format?: number; readonly site?: string; readonly keys: Readonly<Record<string, number | string>> };
+export type Session = { readonly format?: number; readonly site?: string; readonly folder?: string; readonly keys: Readonly<Record<string, number | string>> };
 
 const sessionIn = (rows: ReadonlyArray<Row>): Session => ({
-  ...Object.fromEntries(rows.filter(({ kind }) => kind !== "key").map(({ kind, value }) => [kind, value])),
+  ...Object.fromEntries(rows.filter(({ kind }) => kind === "format" || kind === "site").map(({ kind, value }) => [kind, value])),
   keys: Object.fromEntries(rows.filter(({ kind }) => kind === "key").map(({ name, value }) => [name, shown(value)])),
 });
 
-const planted = (sql: SqlClient.SqlClient, { format, site = "", keys }: Session) =>
+const planted = (sql: SqlClient.SqlClient, { format, site = "", folder = "", keys }: Session) =>
   sql.withTransaction(
     Effect.gen(function* () {
       const put = (kind: Row["kind"], name: string, value: Row["value"]) => sql`INSERT OR REPLACE INTO bridge_session (kind, name, value) VALUES (${kind}, ${name}, ${value})`;
       yield* sql`DELETE FROM bridge_session`;
       if (format !== undefined) yield* put("format", "", format);
       yield* put("site", "", site);
+      yield* put("folder", "", folder);
       for (const [name, value] of Object.entries(keys)) yield* put("key", name, typeof value === "number" ? new Uint8Array(value).fill(7) : encoder.encode(value));
     }),
   );
@@ -134,9 +135,9 @@ export const savedAt = async (root: string, { accounts = ["a"], carrier = native
   return {
     run,
     handles,
-    keeperOf: (account: string, options: Partial<Pick<SavedSession, "site" | "formats">> = {}) => savedKeeper({ borrow: handles.borrow, account, formats: twoFormats, ...options }),
+    keeperOf: (account: string, options: Partial<Pick<SavedSession, "site" | "folder" | "formats">> = {}) => savedKeeper({ borrow: handles.borrow, account, folder: account, formats: twoFormats, ...options }),
     sessionOf: (account: string) => inStore(account, sessionRows),
-    plant: (account: string, session: Session) => inStore(account, (sql) => planted(sql, session)),
+    plant: (account: string, session: Session) => inStore(account, (sql) => planted(sql, { folder: account, ...session })),
     say: (account: string) => run(handles.borrow(account, ({ mirror }) => mirror.put(marker(account)))),
     messageOf: (account: string) => run(handles.borrow(account, ({ mirror }) => Effect.map(mirror.get("message", markerId(account)), (row) => row?.body))),
     lock: (next = true) => void (isLocked = next),

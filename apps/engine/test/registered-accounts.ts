@@ -28,7 +28,7 @@ export const closeAll = async () => {
 export const inRegistry = <A, E>(root: string, use: (registry: AccountRegistry) => Effect.Effect<A, E>) => Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(AccountRegistry, use), layerAccountRegistry(root))));
 
 const signedInAs = (personOf: (account: string) => string) => {
-  const bound = (rows: ReadonlyArray<Enrolled>) => rows.map(({ account, integration, paused, connection }) => ({ ...enrolled(account, paused), integration, bindings: enrolled(personOf(account)).bindings, connection }));
+  const bound = (rows: ReadonlyArray<Enrolled>) => rows.map(({ account, integration, paused, connection, folder = account }) => ({ ...enrolled(account, paused), integration, bindings: enrolled(personOf(account)).bindings, connection, folder }));
   return Layer.effect(AccountSource)(
     Effect.map(AccountSource, (source) => AccountSource.of({ ...source, device: "device-1", current: Effect.map(source.current, bound), changes: Stream.map(source.changes, bound) })),
   ).pipe(Layer.provide(layerRegistered));

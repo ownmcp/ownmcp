@@ -109,22 +109,9 @@ describe("an account of a bridge in a running engine", () => {
   }, 60_000);
 
   test("is incompatible with a session of an unknown format, and with a bridge that declares none", async () => {
-    const [unknown, undeclared] = await Promise.all([bridgedEngine({ saved: { format: 3, keys: { token: "one" } } }), bridgedEngine({ formats: {} })]);
+    const [unknown, undeclared] = await Promise.all([bridgedEngine({ saved: { format: 3, keys: { token: "one" } } }), bridgedEngine({ declared: {} })]);
     const seen = await Promise.all([unknown, undeclared].map(async (engine) => ({ next: await echoed(engine, firstOf(engine)), state: await stateOf(engine, firstOf(engine)), pids: engine.pids() })));
     expect(seen).toEqual([unknown, undeclared].map(() => ({ next: "SessionUnavailable", state: "incompatible", pids: [] })));
-  }, 60_000);
-
-  test("runs during its sign-in, and ends with it", async () => {
-    const engine = await bridgedEngine();
-    const account = "invented-sign-in";
-    const during = Effect.scoped(
-      Effect.andThen(
-        engine.candidates.hold({ account, integration: bridge, bindings: [], folder: account }),
-        Effect.promise(async () => ({ answer: await echoed(engine, account), running: engine.running().length })),
-      ),
-    );
-    const held = await Effect.runPromise(Effect.tap(during, () => engine.lease.retire(account)));
-    expect({ held, running: engine.running(), next: await echoed(engine, account), started: engine.pids().length }).toEqual({ held: { answer: 1, running: 1 }, running: [], next: "SessionUnavailable", started: 1 });
   }, 60_000);
 
   test("loses its private folder when it is forgotten, and a site account goes to the browser", async () => {
@@ -135,18 +122,6 @@ describe("an account of a bridge in a running engine", () => {
     const before = existsSync(engine.privateFolderOf(account));
     await Effect.runPromise(Effect.andThen(engine.lease.forget(account), engine.lease.forget(site)));
     expect({ before, running: engine.running(), folder: existsSync(engine.privateFolderOf(account)), forgotten }).toEqual({ before: true, running: [], folder: false, forgotten: [site] });
-  }, 60_000);
-
-  test("keeps the session of a sign-in in memory alone, and the next sign-in begins without it", async () => {
-    const engine = await bridgedEngine();
-    const account = firstOf(engine);
-    await engine.act("account disconnect", account);
-    const inSignIn = <A>(work: Effect.Effect<A>) => Effect.runPromise(Effect.scoped(Effect.andThen(engine.candidates.hold({ account, integration: bridge, bindings: [], folder: account }), Effect.ensuring(work, engine.lease.retire(account)))));
-    const keysOf = Effect.promise(() => echoed(engine, account, "keys"));
-    const first = await inSignIn(Effect.andThen(Effect.promise(() => echoed(engine, account, "add", { key: "token", add: "one" })), Effect.andThen(engine.lease.rest(account), keysOf)));
-    const second = await inSignIn(keysOf);
-    await engine.stop();
-    expect({ first, second, saved: await engine.sessionOf(account) }).toEqual({ first: ["token", "end"], second: [], saved: { keys: {} } });
   }, 60_000);
 
   test("loses its private folder with the class browser", async () => {

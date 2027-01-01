@@ -7,9 +7,10 @@ import { pooled } from "../../test/bridge/pooled.ts";
 import { carrierWith, childProgram, keysOf, type Saved, savedAt, type SavedOptions, threeFormats, twoFormats } from "../../test/bridge/saved.ts";
 import { isAlive, settled } from "../../test/bridge/worker.ts";
 import { fileFence } from "../fence-file.ts";
+import { limits } from "./limits.ts";
 import type { PoolOptions } from "./pool.ts";
 import type { BridgeCalls } from "./remote.ts";
-import type { SessionKeeper } from "./session.ts";
+import { memoryKeeper, type SessionKeeper } from "./session.ts";
 import type { SavedSession } from "./session-store.ts";
 
 const mebi = 1024 * 1024;
@@ -317,4 +318,12 @@ describe("a session of another format", () => {
       { end: killed, session: { format: 2, site: "", keys: { token: "new" } }, steps: [] },
     ]);
   }, 60_000);
+});
+
+describe("the session of a sign-in in the memory of the engine", () => {
+  test("takes as much as a saved one, and no byte more", async () => {
+    const { keeper, held } = memoryKeeper();
+    const taken = (size: number) => Effect.runPromise(Effect.map(Effect.exit(keeper.save({ set: new Map([["k", new Uint8Array(size - 1)]]), remove: [] }, () => true)), Exit.isSuccess));
+    expect([await taken(limits.sessionBytes), await taken(limits.sessionBytes + 1), held().get("k")?.length]).toEqual([true, false, limits.sessionBytes - 1]);
+  });
 });

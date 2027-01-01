@@ -2,7 +2,7 @@ import type { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Binding, RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { type Cooldown, SessionUnavailable } from "@ownmcp.dev/core/executor";
-import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Result, Scope, Semaphore } from "effect";
+import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Option, Result, Scope, Semaphore } from "effect";
 import { FolderKept } from "../dispatch.ts";
 import { leaveWithin } from "../running-calls.ts";
 import type { RunningSignIn } from "../sign-in-steps.ts";
@@ -71,6 +71,7 @@ export const makePool = ({ accountOf, isStopped = () => false, isDevelopment = f
     yield* Effect.addFinalizer(() => allFinished);
     const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
     const siteChecks = new Set<Visit>();
+    const leftWithin = Duration.millis(options.limits?.readyMillis ?? standard.readyMillis);
     let isStopping = false;
 
     const heldOf = (account: string): Held => {
@@ -179,9 +180,9 @@ export const makePool = ({ accountOf, isStopped = () => false, isDevelopment = f
       Effect.suspend(() => {
         const held = heldOf(account);
         const { leaving } = held;
-        if (held.signIn !== undefined) return Effect.fail(unavailable(account));
         if (leaving === undefined) return held.restart === undefined ? begun(account, held) : Effect.fail(unavailable(account));
-        return Effect.flatMap(leaving.over.await, () => (leaving.isFinal ? Effect.fail(unavailable(account)) : slotOf(account)));
+        if (held.signIn !== undefined) return Effect.fail(unavailable(account));
+        return Effect.flatMap(Effect.timeoutOption(leaving.over.await, leftWithin), (over) => (Option.isNone(over) || leaving.isFinal ? Effect.fail(unavailable(account)) : slotOf(account)));
       });
 
     const counted = (enter: () => void, leave: () => void) => Effect.acquireRelease(Effect.sync(enter), () => Effect.sync(leave));
@@ -250,6 +251,12 @@ export const makePool = ({ accountOf, isStopped = () => false, isDevelopment = f
 
     const renewed = (account: string, within: Duration.Duration): Effect.Effect<void> => Effect.suspend(() => heldOf(account).leaving?.over.await ?? left(account, false, within));
 
+    const away = <A, E>(account: string, work: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+      Effect.suspend(() => {
+        const answer = Deferred.makeUnsafe<A, E>();
+        return Effect.andThen(left(account, false, leaveWithin, Effect.asVoid(Deferred.into(work, answer))), Deferred.await(answer));
+      });
+
     const visitEnded = ({ turn, scope }: Visit) => turn.withPermit(Scope.close(scope, Exit.void));
 
     const visitOf = (scope: Scope.Scope, mayRun: () => boolean): Visit => ({ mayRun, over: Latch.makeUnsafe(), turn: Semaphore.makeUnsafe(1), scope: Scope.forkUnsafe(scope) });
@@ -284,9 +291,11 @@ export const makePool = ({ accountOf, isStopped = () => false, isDevelopment = f
         const { turn, scope } = yield* signInOf(account, mayRun);
         const starting = Effect.suspend((): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> => {
           if (!mayRun()) return Effect.fail(unavailable(account));
-          held.generation += 1;
-          const binding: Binding = { account, route, generation: held.generation };
-          return startSignIn({ ...options, id, attempt, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(isNear === undefined ? {} : { isNear }), ...(development === undefined ? {} : { development }) });
+          return Effect.flatMap(Effect.mapError(keeper.opened, () => unavailable(account)), (steps) => {
+            held.generation += 1;
+            const binding: Binding = { account, route, generation: held.generation };
+            return startSignIn({ ...options, id, attempt, binding, folders, keeper, steps, ...(site === undefined ? {} : { site }), ...(isNear === undefined ? {} : { isNear }), ...(development === undefined ? {} : { development }) });
+          });
         });
         return yield* turn.withPermit(Scope.provide(starting, scope));
       });
@@ -330,6 +339,7 @@ export const makePool = ({ accountOf, isStopped = () => false, isDevelopment = f
       },
       signIn,
       checkSites,
+      away,
       retire,
       rest: (account: string) =>
         Effect.suspend(() => {

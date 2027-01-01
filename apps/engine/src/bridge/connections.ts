@@ -1,22 +1,26 @@
 import path from "node:path";
+import { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
+import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { StoreRetired } from "@ownmcp.dev/mirror/lifetime";
-import { Context, Effect, Layer, Scope, Stream } from "effect";
+import { Context, Effect, Layer, Option, Redacted, Scope, Stream } from "effect";
 import { AccountSource, type Recipes } from "../accounts.ts";
-import { Candidates } from "../candidates.ts";
 import { Mirror } from "../daemon.ts";
 import { AccountLease } from "../dispatch.ts";
-import { folderBridgesIn, folderFormats } from "./folder-bridge.ts";
+import { type SignInSource, SignInSources } from "../sign-in-steps.ts";
+import { folderBridgesIn, folderCapabilities } from "./folder-bridge.ts";
 import { makeGenerations } from "./generation.ts";
 import { BridgeConnections } from "./host.ts";
-import { Development, OwnBridges } from "./own-bridges.ts";
+import { type Declared, Development, OwnBridges } from "./own-bridges.ts";
 import { type BridgeAccount, type BridgePool, makePool } from "./pool.ts";
 import { privateFolder } from "./private-folder.ts";
-import { memoryKeeper, SessionClosed, type SessionKeeper } from "./session.ts";
+import { copyingKeeper, memoryKeeper, SessionClosed, type SessionKeeper } from "./session.ts";
 import { type SavedSession, savedKeeper } from "./session-store.ts";
 import { Bridges, bridgeStops } from "./stops.ts";
 
 const routeBeforeSignIn = RouteId.make("linked");
+
+const unavailable: CatalogError = { _tag: "SessionUnavailable", signIn: true };
 
 const sideBySide = <A, B, E, F>(browser: Effect.Effect<A, E>, bridge: Effect.Effect<B, F>) => Effect.all([browser, bridge], { concurrency: "unbounded", discard: true });
 
@@ -51,9 +55,9 @@ export const layerBridgeList = (installation: string) =>
 export const withBridges = <R>(installation: string, enrolment: Layer.Layer<AccountSource | Recipes | AccountLease, never, R>) =>
   Layer.fromBuild((memoMap, scope) =>
     Effect.gen(function* () {
-      const { lock, target, formats, ...options } = yield* OwnBridges;
+      const { lock, target, declared, ...options } = yield* OwnBridges;
       const isDevelopment = yield* Development;
-      const candidates = yield* Candidates;
+      const given = yield* SignInSources;
       const borrow = borrowFrom(yield* Mirror);
       const stops = yield* Bridges;
       const folderBridges = yield* folderBridgesIn(installation);
@@ -61,42 +65,61 @@ export const withBridges = <R>(installation: string, enrolment: Layer.Layer<Acco
       const ends = yield* Scope.fork(scope, "parallel");
       const enrolled = yield* Layer.buildWithMemoMap(enrolment, memoMap, yield* Scope.fork(ends, "sequential"));
       const source = Context.get(enrolled, AccountSource);
-      const signingIn = new WeakMap<object, SessionKeeper>();
+      const developmentOf = (bridge: string) => (locked.has(bridge) ? undefined : folderBridges.get(bridge));
 
-      const keptInMemory = (signIn: object) => {
-        const keeper = signingIn.get(signIn) ?? memoryKeeper().keeper;
-        signingIn.set(signIn, keeper);
-        return keeper;
+      const declaredOf = (bridge: string): Effect.Effect<Declared | undefined> => {
+        const development = developmentOf(bridge);
+        return development === undefined ? Effect.succeed(declared[bridge]) : folderCapabilities(development);
+      };
+
+      const placeOf = (bridge: string, folder: string) => {
+        const development = developmentOf(bridge);
+        return {
+          bridge,
+          route: routeBeforeSignIn,
+          folders: { directory: privateFolder(installation, folder), assets: path.join(development ?? path.join(installation, "bridges", bridge), "assets") },
+          ...(development === undefined ? {} : { development }),
+        };
       };
 
       const accountOf = (account: string): Effect.Effect<BridgeAccount | undefined> =>
         Effect.gen(function* () {
-          const isIt = (held: { readonly account: string }) => held.account === account;
-          const connected = (yield* source.current).find(isIt);
-          const known = connected ?? (yield* candidates.current).find(isIt);
+          const known = (yield* source.current).find((held) => held.account === account);
           if (known?.folder === undefined) return undefined;
           const { integration: bridge, folder } = known;
-          const development = locked.has(bridge) ? undefined : folderBridges.get(bridge);
-          if (development === undefined && !locked.has(bridge)) return undefined;
-          const own = path.join(installation, "bridges", bridge);
-          const readable = development === undefined ? formats[bridge] : yield* folderFormats(development);
-          return {
-            bridge,
-            route: routeBeforeSignIn,
-            folders: { directory: privateFolder(installation, folder), assets: path.join(development ?? own, "assets") },
-            keeper: readable === undefined ? withoutFormat : connected === undefined ? keptInMemory(known) : savedKeeper({ borrow, account, formats: readable }),
-            ...(development === undefined ? {} : { development }),
-          };
+          if (!locked.has(bridge) && !folderBridges.has(bridge)) return undefined;
+          const found = yield* declaredOf(bridge);
+          return { ...placeOf(bridge, folder), keeper: found === undefined ? withoutFormat : savedKeeper({ borrow, account, folder, formats: found.state }) };
         });
 
       const pool = yield* Scope.provide(
         makePool({ ...options, library: { generations: makeGenerations(installation), lock, target }, workingFolders: path.join(installation, "bridge-working"), accountOf, isStopped: stops.isStopped, isDevelopment }),
         yield* Scope.fork(ends, "sequential"),
       );
+      const signInOf = (bridge: string, { accounts, signIn }: Declared): SignInSource => ({
+        accounts,
+        places: signIn,
+        handlers: { Browser: () => Effect.fail(unavailable) },
+        away: pool.away,
+        begin: ({ attempt, site, account, folder }) =>
+          Effect.gen(function* () {
+            const formats = (yield* declaredOf(bridge))?.state;
+            if (formats === undefined) return yield* Effect.fail(unavailable);
+            const at = site === undefined ? {} : { site };
+            const known = (yield* source.current).find((row) => row.account === account)?.folder;
+            const { keeper, held } = account === undefined || known === undefined ? memoryKeeper() : copyingKeeper(savedKeeper({ borrow, account, folder: known, formats, ...at }));
+            const signingIn = pool.signIn(account ?? folder, LoginAttemptId.make(attempt), { ...placeOf(bridge, folder), ...at, keeper });
+            const running = yield* Effect.mapError(signingIn, () => unavailable);
+            return { ...running, session: () => Redacted.make({ format: formats.writes, site, folder, held: held() }) };
+          }),
+      });
+      const offered = new Set([...locked, ...(isDevelopment ? [...folderBridges.keys()].filter((id) => !locked.has(id)) : [])]);
+      const signIns = new Map((yield* Effect.forEach(offered, (id) => Effect.map(declaredOf(id), (found) => (found === undefined ? [] : [[id, signInOf(id, found)] as const])))).flat());
       const isOfBridge = (account: string) => Effect.map(accountOf(account), (found) => found !== undefined);
       return enrolled.pipe(
         Context.add(AccountLease, leaseOver(Context.get(enrolled, AccountLease), pool, isOfBridge)),
         Context.add(BridgeConnections, portOver(pool)),
+        Context.add(SignInSources, { of: (integration) => Option.orElse(given.of(integration), () => Option.fromUndefinedOr(signIns.get(integration))) }),
       );
     }),
   );
