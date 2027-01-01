@@ -100,6 +100,27 @@ export const differences = (expected: Json | undefined, actual: Json | undefined
   return Object.is(expected, actual) ? [] : [`${at}: expected ${shown(expected)}, got ${shown(actual)}`];
 };
 
+const fileAt = (message: Json | undefined, name: Json | undefined) => JSON.stringify([message ?? null, name ?? null]);
+
+const withGivenIds = (expected: Json, actual: Json | undefined, given: Map<string, Schema.JsonObject>): Json => {
+  if (Array.isArray(expected)) return Array.isArray(actual) ? expected.map((held, index) => withGivenIds(held, actual[index], given)) : expected;
+  if (!isObject(expected) || !isObject(actual)) return expected;
+  const { attachments: files } = actual;
+  const idOf = (wanted: Schema.JsonObject, file: Schema.JsonObject, earlier: ReadonlyArray<Json>): Json => {
+    if (earlier.some((held) => isObject(held) && held["id"] === file["id"])) return `another id than ${shown(file["id"])}`;
+    const place = fileAt(expected["id"], wanted["id"]);
+    const known = given.get(place) ?? file;
+    given.set(place, file);
+    return known["id"] ?? null;
+  };
+  return Object.fromEntries(
+    Object.entries(expected).map(([key, held]) => {
+      if (key !== "attachments" || !Array.isArray(held) || !Array.isArray(files)) return [key, withGivenIds(held, actual[key], given)];
+      return [key, held.map((wanted, index) => (isObject(wanted) && isObject(files[index]) ? { ...wanted, id: idOf(wanted, files[index], files.slice(0, index)) } : wanted))];
+    }),
+  );
+};
+
 const withShortThreads = (value: Json, engine: Pick<Engine, "address">): Json => {
   if (Array.isArray(value)) return value.map((held) => withShortThreads(held, engine));
   if (!isObject(value)) return value;
@@ -381,7 +402,21 @@ const stillOpen = ({ open }: Pick<Stage, "open">) =>
     Effect.map(() => (open() === 0 ? [] : [`${open()} connections stay open after the bridge has ended`])),
   );
 
-const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: BridgeCase, route: string, { within }: Waits, at: (place: string) => void) =>
+const removalOfTheOld = (step: CaseStep, first: Arrived, next: Arrived | undefined) => {
+  if (!("change" in step) || !("change" in first) || next === undefined || !("change" in next)) return undefined;
+  const { change: removal, ...around } = first;
+  const { change: added, ...beside } = next;
+  const { _tag: removed, occurrence, ...gone } = removal;
+  const { _tag: kind, occurrence: own, emoji: _, ...held } = added;
+  const isOld = isObject(step.change) && step.change["_tag"] === "ReactionAdded" && removed === "ReactionRemoved" && kind === "ReactionAdded" && occurrence !== own && isDeepStrictEqual([gone, around], [held, beside]);
+  return isOld ? occurrence : undefined;
+};
+
+const isAlias = (arrived: Arrived) => "event" in arrived && isObject(arrived.event) && arrived.event["_tag"] === "AliasFound";
+
+const hasOneReaction = (suites: ReadonlyArray<Suite>) => suites.length > 0 && suites.every(({ cases: { reactionsPerPerson } }) => reactionsPerPerson === "one");
+
+const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: BridgeCase, route: string, { within }: Waits, isOneReaction: boolean, at: (place: string) => void) =>
   Effect.gen(function* () {
     const stage = yield* staged({ ...bridgeCase, route });
     const engine = yield* engineWith({ bridge, account: "account-1", route, reach: stage.reach, session: stage.session });
@@ -392,6 +427,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     const brought = new Set<Json | undefined>();
     const waiting: Array<Arrived> = [];
     const attachments = new Map<string, Schema.JsonObject>();
+    const replaced = new Set<string>();
     let isSigningIn = false;
     let writes = 0;
     let reached: Json | undefined;
@@ -419,7 +455,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     });
 
     const compare = (expected: Json, actual: Json, at: string) => {
-      const found = differences(expected, withoutLocators(actual), at);
+      const found = differences(withGivenIds(expected, actual, attachments), withoutLocators(actual), at);
       return found.length === 0 ? Effect.void : ended(...found);
     };
 
@@ -427,9 +463,14 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
       const failed = yield* within(engine.connect, () => "connect did not end");
       if (failed !== undefined) return yield* ended(`connect ended with ${JSON.stringify(failed)}`);
       const ready = { event: { _tag: "Health", state: "ready" } };
+      const aliases: Array<Arrived> = [];
       let arrived = yield* nextEvent;
-      while (isAway(arrived)) arrived = yield* nextEvent;
+      while (arrived !== undefined && (isAway(arrived) || isAlias(arrived))) {
+        if (isAlias(arrived)) aliases.push(arrived);
+        arrived = yield* nextEvent;
+      }
       if (arrived !== undefined) yield* compare(...comparableArrival(ready, arrived, capabilities), "after connect");
+      waiting.unshift(...aliases);
     });
 
     const measured = (operation: string, asking: Effect.Effect<Answered>) =>
@@ -503,7 +544,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         case "GetThread":
           return measured("getThread", engine.getThread(action.chat));
         case "Download": {
-          const attachment = attachments.get(action.file);
+          const attachment = attachments.get(fileAt(action.message, action.file));
           if (attachment === undefined) return ended(`no message brought the file ${action.file}`);
           const source = { thread: engine.address(action.chat), messageId: MessageId.make(action.message) };
           return measured("download", engine.download({ source, attachment: decodeAttachment({ id: action.file, ...attachment }), maxBytes: action.maxBytes }));
@@ -513,7 +554,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         case "People":
           return known(engine.known.people(engine.binding).map((ids) => [...ids]));
         case "Reactions":
-          return known([...engine.known.reactions(engine.binding)]);
+          return known(engine.known.reactions(engine.binding).filter((occurrence) => !replaced.has(occurrence)));
         case "OwnChat":
           return known([...(engine.known.ownChat(engine.binding, bridgeCase.self) ?? [])]);
         case "Messages":
@@ -532,12 +573,6 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
       return within(engine.signedIn, () => "the sign-in did not end");
     });
 
-    const noteFiles = (arrived: Arrived | undefined) => {
-      const message = arrived !== undefined && "change" in arrived ? arrived.change["message"] : undefined;
-      const files = isObject(message) ? message["attachments"] : undefined;
-      for (const file of Array.isArray(files) ? files.filter(isObject) : []) attachments.set(String(file["id"]), file);
-    };
-
     const expectNext = (step: Exclude<CaseStep, { readonly service: Happening } | { readonly engine: EngineAction }>) =>
       Effect.gen(function* () {
         if ("step" in step) {
@@ -552,8 +587,10 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
           if ("refused" in step) return yield* compare({ ...step }, { answer: value }, "answer");
           return yield* compare({ answer: allowedIn(step.answer, capabilities) }, { answer: allowedIn(comparableAnswer(step.answer, value), capabilities) }, "answer");
         }
-        const arrived = yield* nextEvent;
-        noteFiles(arrived);
+        const first = yield* nextEvent;
+        const old = isOneReaction && first !== undefined ? removalOfTheOld(step, first, waiting[0]) : undefined;
+        if (typeof old === "string") replaced.add(old);
+        const arrived = old === undefined ? first : waiting.shift();
         if (arrived === undefined) return;
         yield* compare(...comparableArrival(step, arrived, capabilities), "arrived");
       });
@@ -573,14 +610,14 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     if (problems.length > 0) return yield* ended(...problems);
   }).pipe(Effect.scoped);
 
-export const runCase = (candidate: Candidate, bridgeCase: BridgeCase, route: string, longest = patience): Effect.Effect<CaseVerdict> => {
+export const runCase = (candidate: Candidate, bridgeCase: BridgeCase, route: string, longest = patience, isOneReaction = false): Effect.Effect<CaseVerdict> => {
   const missing = missingFor(candidate, bridgeCase, route);
   if (missing.length > 0) return Effect.succeed({ problems: [], undeclared: missing });
   const { bridge, problems: unfit } = fitted(candidate, bridgeCase, route);
   if (unfit.length > 0) return Effect.succeed({ problems: unfit, undeclared: [] });
   const waits = waitsOf(longest);
   let place = beforeAll;
-  const playing = playedCase(candidate, bridge, bridgeCase, route, waits, (next) => (place = next)).pipe(
+  const playing = playedCase(candidate, bridge, bridgeCase, route, waits, isOneReaction, (next) => (place = next)).pipe(
     Effect.match({ onSuccess: (): ReadonlyArray<string> => [], onFailure: ({ problems }) => problems }),
     Effect.catchCause((cause) => Effect.succeed([Cause.pretty(cause)])),
   );
@@ -894,13 +931,14 @@ const recipeCases = (existing: ReadonlyArray<ExistingCase>, recipes: Suite["reci
     return new Map<string, HeldCase>(held.flatMap((cases) => [...cases]));
   });
 
-export const suiteReport = (candidate: Candidate, { platform, cases: { cases, sources, existing: listed }, claims, recipes }: Suite, now: number, longest: Duration.Duration) =>
+export const suiteReport = (candidate: Candidate, suite: Suite, now: number, longest: Duration.Duration) =>
   Effect.gen(function* () {
+    const { platform, cases: { cases, sources, existing: listed }, claims, recipes } = suite;
     const existing: ReadonlyArray<ExistingCase> = listed ?? [];
     const replayed = yield* recipeCases(existing, recipes);
     const routes = routesOf(candidate.bridge.capabilities);
     const played = routes.flatMap((route) => cases.map((bridgeCase) => ({ route, bridgeCase })));
-    const verdicts = yield* Effect.forEach(played, ({ route, bridgeCase }) => Effect.map(runCase(candidate, bridgeCase, route, longest), (verdict) => ({ route, bridgeCase, verdict })), { concurrency: 8 });
+    const verdicts = yield* Effect.forEach(played, ({ route, bridgeCase }) => Effect.map(runCase(candidate, bridgeCase, route, longest, hasOneReaction([suite])), (verdict) => ({ route, bridgeCase, verdict })), { concurrency: 8 });
     const failed = verdicts.filter(({ verdict }) => verdict.problems.length > 0);
     const failedIds = new Set(failed.map(({ bridgeCase }) => bridgeCase.id));
     const own = cases.map((bridgeCase) => [bridgeCase.id, { value: jsonOf(bridgeCase), expectation: jsonOf(expectationOf(bridgeCase)), passed: !failedIds.has(bridgeCase.id) }] as const);
@@ -931,9 +969,9 @@ export const suiteReport = (candidate: Candidate, { platform, cases: { cases, so
     return { lines: [...lines, ...counts.map(({ line }) => line)], passed: counts.reduce((sum, { passed }) => sum + passed, 0), failures: absent.length + broken.length + failed.length + unproven.length + uncovered.length };
   });
 
-const generalReport = (candidate: Candidate, route: string, cases: ReadonlyArray<BridgeCase>, longest: Duration.Duration) =>
+const generalReport = (candidate: Candidate, route: string, cases: ReadonlyArray<BridgeCase>, longest: Duration.Duration, isOneReaction: boolean) =>
   Effect.gen(function* () {
-    const verdicts = yield* Effect.forEach(cases, (bridgeCase) => Effect.map(runCase(candidate, bridgeCase, route, longest), (verdict) => ({ bridgeCase, verdict })), { concurrency: 8 });
+    const verdicts = yield* Effect.forEach(cases, (bridgeCase) => Effect.map(runCase(candidate, bridgeCase, route, longest, isOneReaction), (verdict) => ({ bridgeCase, verdict })), { concurrency: 8 });
     const failed = verdicts.filter(({ verdict }) => verdict.problems.length > 0);
     const declined = verdicts.filter(({ verdict }) => verdict.undeclared.length > 0);
     return {
@@ -973,7 +1011,7 @@ export const conformance = (candidate: Candidate, contract: Contract, held: Read
     const routes = routesOf(candidate.bridge.capabilities);
     const asking = Effect.forEach(routes, (route) => Effect.map(operationProblems(candidate, route, { longest, sample }), (problems) => problems.map((problem) => `route ${route}: ${problem}`)), { concurrency: "unbounded" });
     const running = Effect.forEach(suites, (suite) => suiteReport(candidate, suite, now, longest), { concurrency: "unbounded" });
-    const everywhere = Effect.forEach(routes, (route) => generalReport(candidate, route, cases, longest), { concurrency: "unbounded" });
+    const everywhere = Effect.forEach(routes, (route) => generalReport(candidate, route, cases, longest, hasOneReaction(suites)), { concurrency: "unbounded" });
     const moving = Effect.forEach(routes, (route) => probeReport(candidate, route, { longest, sample }), { concurrency: "unbounded" });
     const [operations, reports, shared, files] = yield* Effect.all([asking, running, everywhere, moving], { concurrency: "unbounded" });
     const leaving = (feature: Feature, probes: ReadonlyArray<{ readonly name: string }>) => routes.flatMap((route) => probes.map(({ name }) => `not declared: ${general}, route ${route}, probe ${name}: the candidate is without ${feature}`));

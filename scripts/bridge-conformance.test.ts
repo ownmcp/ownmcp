@@ -10,7 +10,7 @@ import type { BridgeCase, Candidate, CaseStep } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import type { BridgeEvent, Change, Connection } from "../packages/bridge-sdk/connect.ts";
 import { type Bridge, ChatError, defineBridge } from "../packages/bridge-sdk/index.ts";
-import { MessageId, PersonId, Position, RouteId } from "../packages/bridge-sdk/identity.ts";
+import { MessageId, OccurrenceId, PersonId, Position, RouteId } from "../packages/bridge-sdk/identity.ts";
 import { type DeleteRequest, type WriteOutcome, WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { ceilings } from "../packages/core/dispatcher.ts";
 import { fileProbes } from "./bridge-conformance-files.ts";
@@ -539,6 +539,73 @@ describe.concurrent("a wrong bridge fails", () => {
       counts: ["E-mail, route linked: 3 of 3 cases pass, 2 with current evidence", "E-mail, route web: 2 of 3 cases pass, 2 with current evidence", shared, "Every platform, route web: 13 of 13 cases pass"],
       failures: 1,
     });
+  });
+});
+
+describe.concurrent("the removal of an old reaction", () => {
+  type Added = Extract<Change, { readonly _tag: "ReactionAdded" }>;
+
+  const removalOf = ({ emoji: _, occurrence, ...reaction }: Added, more: Partial<Extract<Change, { readonly _tag: "ReactionRemoved" }>> = {}): Change => ({ ...reaction, _tag: "ReactionRemoved", occurrence: OccurrenceId.make(`replaced ${occurrence}`), ...more });
+
+  const withRemovals = (changesOf: (added: Added) => ReadonlyArray<Change>) => reporting((event) => (event._tag === "Batch" ? { ...event, changes: event.changes.flatMap((change) => (change._tag === "ReactionAdded" ? changesOf(change) : [change])) } : event));
+
+  const once = withRemovals((added) => [removalOf(added), added]);
+
+  const played = (candidate: Candidate, isOneReaction: boolean) => Effect.runPromise(Effect.map(runCase(candidate, caseOf("WhatsApp", "reaction-taken-back-and-repeated"), "linked", briefly, isOneReaction), ({ problems }) => problems));
+
+  test("passes for a platform that allows one reaction for each person, and fails for the others", async () => {
+    expect(await played(once, true)).toEqual([]);
+    expect((await played(once, false)).join("\n")).toContain('expected "ReactionAdded", got "ReactionRemoved"');
+  });
+
+  test("reaches the own and the general cases of such a platform alone", async () => {
+    const failedIn = async (platform: string) => (await reportOf(once, [suiteOf(platform)])).lines.filter((line) => line.startsWith("FAIL")).map((line) => line.replace(/, a reading.*/u, ""));
+    expect(await failedIn("WhatsApp")).toEqual([]);
+    expect(await failedIn("Signal")).toEqual(["FAIL Every platform, route linked, case reaction-taken-back-and-repeated"]);
+  });
+
+  test.each([
+    ["twice", (added: Added) => [removalOf(added), removalOf(added), added]],
+    ["of another person", (added: Added) => [removalOf(added, { userId: PersonId.make("person-other") }), added]],
+    ["at another time", (added: Added) => [removalOf(added, { timestamp: DateTime.makeUnsafe(0) }), added]],
+    ["with an emoji", (added: Added) => [removalOf(added, { emoji: added.emoji }), added]],
+    ["with the occurrence of the new one", (added: Added) => [{ ...removalOf(added), ...(added.occurrence === undefined ? {} : { occurrence: added.occurrence }) }, added]],
+    ["behind the new one", (added: Added) => [added, removalOf(added)]],
+  ] as const)("fails if it comes %s", async (_, changesOf) => {
+    expect((await played(withRemovals(changesOf), true)).join("\n")).toMatch(/^step \d+: arrived/u);
+  });
+
+  test("fails without an occurrence, and in a batch of its own", async () => {
+    const unnamed = withRemovals((added) => {
+      const { occurrence: _, ...removal } = removalOf(added);
+      return [removal as Change, added];
+    });
+    const apart = connectedAs(({ events }) => ({
+      events: Stream.flatMap(events, (event) => (event._tag === "Batch" && event.changes[0]?._tag === "ReactionAdded" ? Stream.make<ReadonlyArray<BridgeEvent>>({ _tag: "Batch", source: event.source, changes: [removalOf(event.changes[0])] }, event) : Stream.make(event))),
+    }));
+    expect(await played(unnamed, true)).not.toEqual([]);
+    expect(await played(apart, true)).not.toEqual([]);
+  });
+});
+
+describe.concurrent("an alias before the first ready", () => {
+  const aliasOf = (from: string): BridgeEvent => ({ _tag: "AliasFound", alias: { kind: "person", from: PersonId.make(from), to: PersonId.make("person-1"), evidence: "session" } });
+  const starting = (...first: ReadonlyArray<BridgeEvent>) => connectedAs(({ events }) => ({ events: Stream.concat(Stream.fromIterable(first), events) }));
+  const expected = invented([{ event: { _tag: "AliasFound", alias: { kind: "person", from: "hidden-1", to: "person-1", evidence: "session" } } }]);
+
+  test("is held against the first step of the case", async () => {
+    expect(await problemsWith(starting(aliasOf("hidden-1")), expected)).toEqual([]);
+    expect(await problemsWith(starting(aliasOf("hidden-2")), expected)).toEqual(['step 1: arrived.event.alias.from: expected "hidden-1", got "hidden-2"']);
+  });
+
+  test("counts as an event too many if the case names none", async () => {
+    expect(await problemsWith(starting(aliasOf("hidden-1")), invented([{ engine: { _tag: "People" } }, { answer: [] }]))).not.toEqual([]);
+  });
+
+  test("lets no other event through", async () => {
+    const batch: BridgeEvent = { _tag: "Batch", source: "live", changes: [{ _tag: "PersonUpdated", person: { id: PersonId.make("person-2"), isSelf: false } }] };
+    const early = await problemsWith(starting(aliasOf("hidden-1"), batch), { ...expected, changeKinds: ["PersonUpdated"] });
+    expect(early.join("\n")).toContain("after connect");
   });
 });
 
