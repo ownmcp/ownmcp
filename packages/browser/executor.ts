@@ -1,8 +1,7 @@
-import { ceilings, cooldownUntil } from "@ownmcp.dev/core/dispatcher";
+import { ceilings } from "@ownmcp.dev/core/dispatcher";
 import {
   type AccountPaused,
   CeilingReached,
-  type DecodeFailure,
   type ExecutorFailure,
   type Identity,
   OriginDenied,
@@ -18,13 +17,13 @@ import {
   type SessionRequest,
   SessionUnavailable,
   type Sign,
-  Throttled,
   UpstreamChanged,
 } from "@ownmcp.dev/core/executor";
 import { Duration, Effect, Fiber, Option, PubSub, Schema, Semaphore } from "effect";
 import { attach, browserOf, type Session } from "./cdp.ts";
 import type { BrowserFailure } from "./errors.ts";
 import { expressionOf, markerOf, type PageOutcome, type PageRequest } from "./page.ts";
+import { proofIn, qualified, returned, sameRequest, wrapped } from "./proof.ts";
 import type { Event, Generation } from "./supervisor.ts";
 
 export type Witness = Effect.Effect<(seen: Sign) => Effect.Effect<void>>;
@@ -69,8 +68,6 @@ type World = { readonly contextId: number; readonly binding: string };
 
 const decodeOutcome = Schema.decodeUnknownOption(PageOutcomeSchema);
 
-const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-
 const decodeRedirect = Schema.decodeUnknownOption(Schema.Struct({ request: Schema.Struct({ url: Schema.String }), redirectResponse: Schema.Struct({ url: Schema.String, status: Schema.Number }) }));
 
 const lost = (account: string) => (failure: BrowserFailure) => (failure._tag === "Refused" ? new SessionChanged({ account }) : new SessionUnavailable({ account }));
@@ -82,20 +79,6 @@ const originOf = (url: string) => {
     return undefined;
   }
 };
-
-const subjectAt = (value: unknown, path: ReadonlyArray<string>): string | undefined => {
-  let current = value;
-  for (const key of path) {
-    if (typeof current !== "object" || current === null || !(key in current)) return undefined;
-    current = Reflect.get(current, key);
-  }
-  return typeof current === "string" ? current : undefined;
-};
-
-const subjectOf = (body: string, path: ReadonlyArray<string>) => Option.getOrUndefined(Option.map(decodeJson(body), (value) => subjectAt(value, path)));
-
-const qualified = (identity: Identity, request: SessionRequest, send: boolean, effect: "read" | "write") =>
-  identity._tag === "Anonymous" ? send && effect === "read" && request.subject === undefined : effect === "read" || (request.subject !== undefined && "provider" in request.subject);
 
 const unanswered = (operation: string) => new ReplyLost({ operation });
 
@@ -111,35 +94,6 @@ const pageRequestOf = (request: SessionRequest, origin: string, ceiling: number,
   notAfter: request.notAfter,
   send,
 });
-
-const sameRecord = <A>(left: Readonly<Record<string, A>> | undefined, right: Readonly<Record<string, A>> | undefined, equal: (a: A, b: A) => boolean) => {
-  const [first, second] = [Object.entries(left ?? {}), right ?? {}];
-  return first.length === Object.keys(second).length && first.every(([key, value]) => key in second && equal(value, Reflect.get(second, key)));
-};
-
-const sameRequest = (left: SessionRequest, right: SessionRequest) =>
-  left.operation === right.operation &&
-  left.method === right.method &&
-  left.url === right.url &&
-  left.body === right.body &&
-  sameRecord(left.headers, right.headers, (a, b) => a === b) &&
-  sameRecord(left.cookieHeaders, right.cookieHeaders, (a, b) => a.cookie === b.cookie && a.transform === b.transform);
-
-const wrapped = (failure: DecodeFailure): ExecutorFailure => {
-  switch (failure._tag) {
-    case "Rejected":
-    case "Redirected":
-    case "UpstreamChanged":
-    case "Throttled":
-      return new ProofFailed({ failure });
-    case "CommittedUnreadable":
-      return new ProofFailed({ failure: new UpstreamChanged({ operation: failure.operation }) });
-    case "OriginDenied":
-    case "SessionChanged":
-    case "SessionUnavailable":
-      return failure;
-  }
-};
 
 const signOf = (failure: ExecutorFailure) => (failure._tag === "ProofFailed" && failure.failure._tag === "Rejected" ? failure.failure.sign : undefined);
 
@@ -260,9 +214,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
             return yield* changed;
         }
         const reply: SessionReply = { status: outcome.status, headers: outcome.headers, body: outcome.body };
-        if (reply.status === 429) return yield* new ProofFailed({ failure: new Throttled({ operation: probe.operation, ...(yield* cooldownUntil(reply)), zeroEffect: true }) });
-        const proof = yield* Effect.mapError(binding.proof.decode(reply, undefined), wrapped);
-        return { reply, proof };
+        return { reply, proof: yield* proofIn(reply, binding.proof, probe.operation) };
       }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
     const { witness = Effect.succeed(() => Effect.void) } = binding;
@@ -323,12 +275,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
           case "ready":
             return undefined;
           case "reply":
-            if (effect === "read" && request.subject !== undefined && "provider" in request.subject && outcome.status === request.subject.mismatch) return yield* changed;
-            if (outcome.status >= 200 && outcome.status < 300) {
-              if (request.subject === undefined && identity._tag !== "Anonymous") yield* proved(yield* authority(request.operation, identity), identity, request);
-              if (request.subject !== undefined && "reply" in request.subject && (identity._tag !== "Subject" || subjectOf(outcome.body, request.subject.reply) !== identity.subject)) return yield* changed;
-            }
-            return { status: outcome.status, headers: outcome.headers, body: outcome.body } satisfies SessionReply;
+            return yield* returned({ status: outcome.status, headers: outcome.headers, body: outcome.body }, { identity, request, effect, again: Effect.flatMap(authority(request.operation, identity), (now) => proved(now, identity, request)) });
         }
       });
 
