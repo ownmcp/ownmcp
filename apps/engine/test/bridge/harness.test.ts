@@ -122,19 +122,14 @@ describe("the small engine of the conformance cases", () => {
     expect({ answer, sent }).toEqual({ answer: { json: { _tag: "Rejected", request: "write-1", reason: { _tag: "Transport", retry: "retry" } } }, sent: ["/part"] });
   });
 
-  const asked = (method: string, status: number, redirect: "follow" | "error" | "manual") =>
+  const askedOf = (answer: (request: Request) => Response, init: RequestInit) =>
     Effect.gen(function* () {
-      const requests: Array<string> = [];
       const server = yield* Effect.acquireRelease(
         Effect.sync(() =>
           Bun.serve({
             port: 0,
             hostname: "127.0.0.1",
-            fetch: (request) => {
-              const { pathname } = new URL(request.url);
-              requests.push(`${request.method} ${pathname}`);
-              return pathname === "/from" ? new Response(null, { status, headers: { location: "/to" } }) : new Response(null, { status: 204 });
-            },
+            fetch: answer,
           }),
         ),
         (listening) => Effect.promise(() => listening.stop(true)),
@@ -144,14 +139,30 @@ describe("the small engine of the conformance cases", () => {
       const bridge: typeof chatBridge = { ...chatBridge, connect: (host, checkpoints) => (hosts.push(host), chatBridge.connect(host, checkpoints)) };
       const engine = yield* engineWith({ bridge, account: "account-1", route: "linked", reach: (address) => (["/from", "/to"].includes(address.pathname) ? `http://127.0.0.1:${server.port}${address.pathname}` : stage.reach(address)), session: stage.session });
       yield* engine.connect;
-      const answer = yield* Effect.promise(async () =>
-        hosts[0]?.fetch("https://chat.invented.example/from", { method, redirect }).then(
+      return yield* Effect.promise(async () =>
+        hosts[0]?.fetch("https://chat.invented.example/from", init).then(
           (response) => response.status,
           () => "rejected",
         ),
       );
-      return { answer, requests };
     }).pipe(Effect.scoped);
+
+  const asked = async (method: string, status: number, redirect: "follow" | "error" | "manual") => {
+    const requests: Array<string> = [];
+    const redirecting = (request: Request) => {
+      const { pathname } = new URL(request.url);
+      requests.push(`${request.method} ${pathname}`);
+      return pathname === "/from" ? new Response(null, { status, headers: { location: "/to" } }) : new Response(null, { status: 204 });
+    };
+    return { answer: await Effect.runPromise(askedOf(redirecting, { method, redirect })), requests };
+  };
+
+  test("sends a form with its content type", async () => {
+    const types: Array<string | null> = [];
+    const taking = ({ headers }: Request) => (types.push(headers.get("content-type")), new Response(null, { status: 204 }));
+    expect(await Effect.runPromise(askedOf(taking, { method: "POST", body: new URLSearchParams({ text: "An invented text" }) }))).toBe(204);
+    expect(types).toEqual(["application/x-www-form-urlencoded;charset=UTF-8"]);
+  });
 
   test.each([
     ...[300, 304, 305].map((status) => ["GET", status, "follow", status, ["GET /from"]] as const),
@@ -160,7 +171,7 @@ describe("the small engine of the conformance cases", () => {
     ...[301, 302, 303, 307, 308].map((status) => ["POST", status, "error", "rejected", ["POST /from"]] as const),
     ...[303, 307].map((status) => ["POST", status, "manual", status, ["POST /from"]] as const),
   ])("treats the answer to a %s with a %i as redirect %s says", async (method, status, redirect, answer, requests) => {
-    expect(await Effect.runPromise(asked(method, status, redirect))).toEqual({ answer, requests: [...requests] });
+    expect(await asked(method, status, redirect)).toEqual({ answer, requests: [...requests] });
   });
 
   test.each([
