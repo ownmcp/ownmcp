@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, settle, test } from "./fixture.ts";
+import { expect, resize, settle, test } from "./fixture.ts";
 
 const frames = [17, 40, 63].map((x) => ({ x, y: 17, width: 14, height: 14 }));
 const union = { x: 17, y: 17, width: 60, height: 14 };
@@ -82,6 +82,33 @@ test.describe("the macOS header", () => {
     const { opener, sidebar, slot } = shell(page);
     expect((await box(opener)).x).toBe((await box(sidebar)).width + 18);
     expect((await box(slot)).width).toBe(0);
+  });
+
+  test("a window that crosses 768 px moves the panel and the opener in one frame, both ways", async ({ page }) => {
+    await resize(page, { width: 768, height: 720 });
+    const drawn = await page.evaluateHandle(() => {
+      const places: string[] = [];
+      const beat = document.body.appendChild(document.createElement("div"));
+      beat.style.cssText = "position: fixed; visibility: hidden";
+      new ResizeObserver(() => {
+        const boxes = ['[data-slot="sidebar-panel"]', '[data-sidebar="trigger"]'].map((part) => document.querySelector(part)?.getBoundingClientRect());
+        const place = boxes.map((box) => `${box?.x} ${box?.y}`).join(", ");
+        if (places.at(-1) !== place) places.push(place);
+      }).observe(beat);
+      const next = () => {
+        beat.style.width = beat.style.width === "1px" ? "2px" : "1px";
+        requestAnimationFrame(next);
+      };
+      requestAnimationFrame(next);
+      return places;
+    });
+    for (const [width, mode] of [[767, "floating"], [768, "docked"]] as const) {
+      await settle(page);
+      await page.setViewportSize({ width, height: 720 });
+      await expect(shell(page).sidebar).toHaveAttribute("data-mode", mode);
+    }
+    await settle(page);
+    expect(await drawn.jsonValue()).toEqual(["288 8, 306 16", "0 0, 88 8", "288 8, 306 16"]);
   });
 
   test("the sidebar's top bar is a blank drag region the pointer hits directly, docked and floating", async ({ page }) => {

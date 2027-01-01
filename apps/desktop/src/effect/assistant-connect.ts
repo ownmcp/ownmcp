@@ -9,9 +9,8 @@ import { Html } from "effect/ui/html";
 import { mac, thisDevice } from "$lib/platform.ts";
 import { engine } from "$lib/shell.ts";
 import { stdio } from "./access/contract.ts";
-import { wordOf } from "./account-state.ts";
 import { type LocalClientId, nameOf, offeredPrograms, programOf } from "./assistant-programs.ts";
-import { SiteLogo, Use, useOf } from "./assistant-sites.ts";
+import { SiteLogo, siteName, Use, useOf } from "./assistant-sites.ts";
 import { connecting, failureText, places } from "./catalog.ts";
 import { ConnectAssistant, Connection, connectionChanges, ForgetConnection, HandBundle, isExtension, ShowBundle } from "./assistant-connect-run.ts";
 import { questionIn, type Row, rowsIn, type Screen, screenOf, Seen } from "./assistant-connect-screen.ts";
@@ -19,6 +18,7 @@ import { allOf, anyOf, card, copyLine, CopyTextButton, FoldBox, header, link, li
 import { elsewhereProgram, elsewhereStep, elsewhereText } from "./assistant-elsewhere.ts";
 import { signInsFromNow } from "./assistant-elsewhere-run.ts";
 import { CopyText } from "./copy.ts";
+import { Halted, halted } from "./halts.ts";
 import { ProgramLogo } from "./logo.ts";
 import { failureLine, waitingOrFailure } from "./pages/lines.ts";
 import { rereading } from "./pages/reads.ts";
@@ -122,6 +122,7 @@ const ConnectMessage = UiSchema.TaggedEnum({
   ClickedShowFile: {},
   ClickedCopy: { text: Schema.String },
   Copied: { done: Schema.Boolean },
+  SawHalts: { halted: Halted },
   RequestedClose: {},
   Closed: {},
 });
@@ -173,7 +174,7 @@ const canAsk = (use: Use | null) => use === null || use.sites.length > 0;
 
 const shownSites = 4;
 
-const useBox = <Msg>(h: Html.H<Msg>, name: string, page: string, use: Use | null, unread = false) => {
+const useBox = <Msg>(h: Html.H<Msg>, name: string, page: string, use: Use | null, { halted, unread = false }: { readonly halted: Halted; readonly unread?: boolean }) => {
   const box = linkBox(h).key("use");
   const line = (text: string) => h.p.class("min-w-0 grow text-sm leading-5").children(text);
   if (use === null) return box.children(line(unread ? copy.unread : copy.checking), link(h, page, unread ? copy.chooseAccounts : copy.change));
@@ -184,7 +185,7 @@ const useBox = <Msg>(h: Html.H<Msg>, name: string, page: string, use: Use | null
     h.p.class("shrink-0 text-sm leading-5").children(copy.canUse(name)),
     h.span.class("flex min-w-0 grow items-center gap-2").children(
       ...use.sites.slice(0, shownSites).map((site) =>
-        h.span.key(site.integration).class("flex").attrs({ role: "img", "aria-label": site.state === "active" ? site.label : `${site.label}, ${wordOf(site.state).toLowerCase()}` }).children(SiteLogo(h, site)),
+        h.span.key(site.integration).class("flex").attrs({ role: "img", "aria-label": siteName(site, halted) }).children(SiteLogo(h, site, halted)),
       ),
       more > 0 ? h.span.class("text-muted-foreground text-sm leading-5 tabular-nums").children(`+${more}`) : null,
     ),
@@ -221,11 +222,12 @@ export const ConnectDialogNoDeps = Html.component({
     noticing: Schema.Boolean,
     unnoticed: Schema.NullOr(Schema.String),
     arrived: Schema.NullOr(Arrived),
+    halted: Halted,
   }),
   message: ConnectMessage,
   events: ConnectEvents,
 }).make({
-  init: () => ({ seen: null, use: null, unreadUse: false, failure: null, now: 0, connection: null, armed: false, unfolded: false, copied: null, ...unasked }),
+  init: () => ({ seen: null, use: null, unreadUse: false, failure: null, now: 0, connection: null, armed: false, unfolded: false, copied: null, halted: {}, ...unasked }),
   update: ($, message) => {
     const elsewhere = $.props.elsewhere || $.model.elsewhere;
     return ConnectMessage.match(message, {
@@ -244,6 +246,7 @@ export const ConnectDialogNoDeps = Html.component({
       ClickedShowFile: () => $.evolve({}).run(ShowBundle.make().pipe(Command.asNoop)),
       ClickedCopy: ({ text }) => $.evolve({ copied: null }).run(CopyText.make({ text }).pipe(Command.map((done) => ConnectMessage.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done, unfolded: $.model.unfolded || !done }),
+      SawHalts: ({ halted }) => $.evolve({ halted }),
       RequestedClose: () => $.emit(ConnectEvents.Dismissed()),
       Closed: () => {
         const closed = $.evolve({ ...unasked, ...(elsewhere ? { unfolded: false, copied: null } : {}) }).emit(ConnectEvents.Closed());
@@ -257,6 +260,7 @@ export const ConnectDialogNoDeps = Html.component({
     const asks = open && !armed && connection?.step === "stopped" && questionIn(connection) !== undefined;
     const profile = connection?.step === "answered" ? connection.profile : null;
     return [
+      Subscription.make("halts", Stream.map(halted, (halted) => ConnectMessage.SawHalts({ halted }))),
       Subscription.make("connection", Stream.map(connectionChanges, (connection) => ConnectMessage.Changed({ connection }))),
       ...(asks ? [Subscription.make("arm", Stream.fromEffect(Effect.as(Effect.sleep(untilArmed), ConnectMessage.Armed())))] : []),
       ...(open && arrived === null ? [Subscription.make("route", Stream.map(routeReadsAside, (read) => ("failure" in read ? ConnectMessage.FailedRoute({ failure: read.failure }) : ConnectMessage.ReadRoute({ shown: read.answer }))))] : []),
@@ -340,7 +344,7 @@ export const ConnectDialogNoDeps = Html.component({
       return [
         NeutralLogo(h),
         header(h, dialog, h.span.children(quoted(h, registration.name), copy.signedIn), about, { class: "leading-5 wrap-anywhere" }),
-        reach?.hasAccounts === true ? useBox(h, "It", AppRoute.Registration.href({ params: { registration: registration.clientId } }), reach) : null,
+        reach?.hasAccounts === true ? useBox(h, "It", AppRoute.Registration.href({ params: { registration: registration.clientId } }), reach, { halted: model.halted }) : null,
         DialogFooter(h).children(Button(h, { size: "sm", element: dialog.close(h.button) }).children(copy.done)),
       ];
     };
@@ -434,7 +438,7 @@ export const ConnectDialogNoDeps = Html.component({
       return [
         program(h, client),
         header(h, dialog, copy[kind](name), about[kind]),
-        useBox(h, name, AppRoute.Assistant.href({ params: { id: profile } }), use, model.unreadUse || model.failure !== null),
+        useBox(h, name, AppRoute.Assistant.href({ params: { id: profile } }), use, { halted: model.halted, unread: model.unreadUse || model.failure !== null }),
         ...sideEffects(result).map((line) => statusLine(h, line)),
         silent ? statusLine(h, copy.silent(name, client)) : null,
         DialogFooter(h).children(Button(h, { size: "sm", element: dialog.close(h.button) }).children(copy.done)),

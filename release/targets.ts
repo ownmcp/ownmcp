@@ -64,6 +64,7 @@ export const required: Required = {
     gstPlugin,
     { member: "usr/share/applications/ownmcp.desktop" },
     { member: "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png" },
+    { member: "usr/share/icons/hicolor/48x48/apps/ownmcp-desktop.png" },
     { member: "usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png" },
     { member: "usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png" },
   ],

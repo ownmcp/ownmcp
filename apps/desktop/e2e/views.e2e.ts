@@ -11,7 +11,7 @@ test("Assistants lists each client profile as a link to its page", async ({ page
   await row.click();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/assistant/claude-desktop");
   await expect(page.getByRole("heading", { level: 1, name: "Claude" })).toBeFocused();
-  await expect(page.getByRole("link", { name: "Assistants" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Assistants" })).toHaveAttribute("aria-current", "page");
 });
 
 test("an assistant's switch turns desktop control on through the engine", async ({ page }) => {
@@ -60,7 +60,7 @@ test("a switch change the engine never answers leaves the Assistants list readab
   });
   await control.click();
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
-  await page.getByRole("link", { name: "Assistants" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Assistants" }).click();
   await expect(page.getByRole("link", { name: /Claude/ })).toContainText("Not used yet");
 });
 
@@ -74,7 +74,7 @@ test("a read the engine never answers leaves the Assistants list readable", asyn
   await page.evaluate(() => {
     window.ownmcpShell.holding = [];
   });
-  await page.getByRole("link", { name: "Assistants" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Assistants" }).click();
   await expect(page.getByRole("link", { name: /Claude/ })).toContainText("Not used yet");
 });
 
@@ -545,7 +545,7 @@ for (const [name, whyAbsent, text] of [
     await openWithLost(page, "active");
     await page.evaluate((reason) => void (window.ownmcpShell.whyAbsent = reason), whyAbsent);
     await lostRow(page).getByRole("link").click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / old-site");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("old-site");
     await expect(page.getByRole("alert")).toHaveText(`This assistant or what it can use did not load. ${text}`);
   });
 
@@ -599,7 +599,8 @@ test("Settings opens the access page of the desktop, and its saves write the des
   await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
   await accountRow(page, "alex-morgan").getByRole("link").click();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings/access/linkedin?account=alex-morgan");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${desktopCopy.title} / LinkedIn`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("LinkedIn");
+  await expect(page.locator("header").getByRole("link")).toHaveText(["Settings", desktopCopy.title]);
   await expect(page.getByText(`${desktopCopy.lead} can look things up. Nothing changes on LinkedIn.`, { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Writes" }).click();
   await page.getByRole("option", { name: "Allowed", exact: true }).click();
@@ -615,12 +616,12 @@ test("Settings opens the access page of the desktop, and its saves write the des
 });
 
 const pages = [
-  { name: "Accounts", path: "/accounts", tags: ["account list", "integration list"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
+  { name: "Accounts", path: "/accounts", tags: ["account list", "integration list", "limit show", "schedule show"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
   { name: "an account", path: "/accounts/alex-morgan", tags: ["account list", "integration list", "limit show", "schedule show"], content: (page: Page) => page.getByRole("region", { name: "Limits" }) },
-  { name: "Assistants", path: "/assistants", tags: ["client list", "account list", "integration list", "client access"], content: (page: Page) => page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Claude/ }) }).getByRole("img", { name: "LinkedIn" }) },
-  { name: "an assistant", path: "/assistant/claude-desktop", tags: ["client list", "client access"], content: (page: Page) => accountRow(page, "alex-morgan") },
+  { name: "Assistants", path: "/assistants", tags: ["client list", "account list", "integration list", "client access", "limit show", "schedule show"], content: (page: Page) => page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Claude/ }) }).getByRole("img", { name: "LinkedIn" }) },
+  { name: "an assistant", path: "/assistant/claude-desktop", tags: ["client list", "client access", "limit show", "schedule show"], content: (page: Page) => accountRow(page, "alex-morgan") },
   { name: "an integration of an assistant", path: "/assistant/claude-desktop/linkedin", tags: ["client list", "client access"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "LinkedIn" }) },
-  { name: "App access", path: "/settings/access", tags: ["client access"], content: (page: Page) => page.getByText("New accounts", { exact: true }) },
+  { name: "App access", path: "/settings/access", tags: ["client access", "limit show", "schedule show"], content: (page: Page) => page.getByText("New accounts", { exact: true }) },
   { name: "Storage", path: "/settings/storage", tags: ["storage show", "account list"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "Your accounts" }) },
   { name: "Activity", path: "/activity", tags: ["activity writes", "activity device", "account list"], content: (page: Page) => page.getByText("Nothing yet", { exact: true }) },
   { name: "the activity of an account", path: "/activity/alex-morgan", tags: ["activity writes", "activity device", "account list"], content: (page: Page) => page.getByText("Nothing yet", { exact: true }) },
@@ -651,7 +652,7 @@ const reads = (page: Page, tags: readonly string[]) =>
 
 for (const { name, path, tags, content } of pages) {
   const none = { refused: 0, read: tags.map(() => 0) };
-  const each = tags.map((tag) => (tag === "client list" || ((tag === "account list" || tag === "integration list") && !path.startsWith("/accounts")) ? 2 : 1));
+  const each = tags.map((tag) => (tag === "client list" || ((tag === "account list" || tag === "integration list") && !path.startsWith("/accounts")) || ((tag === "limit show" || tag === "schedule show") && name !== "an account") ? 2 : 1));
   const once = { refused: 0, read: each };
   const twice = { refused: 0, read: each.map((count) => 2 * count) };
 
@@ -772,18 +773,23 @@ for (const { name, path, tags, content } of pages) {
 }
 
 for (const { name, path, tags, content } of pages.filter(({ tags }) => tags.some((tag) => tag === "client list") && tags.length > 1)) {
+  const facts = tags.filter((tag) => tag === "limit show" || tag === "schedule show");
+  const own = tags.filter((tag) => tag !== "limit show" && tag !== "schedule show");
+
   test(`${name} shows no failure when the engine pauses between its two reads`, async ({ page }) => {
     await page.goto(path);
     await running(page);
     await expect(content(page)).toBeVisible();
     await settle(page);
-    const { refused } = await reads(page, tags);
-    await page.evaluate((tags) => (window.ownmcpShell.holding = tags), tags);
+    await expect.poll(async () => (await reads(page, facts)).read).toEqual(facts.map(() => 2));
+    const { refused } = await reads(page, own);
+    await page.evaluate((tags) => (window.ownmcpShell.holding = tags), own);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
+    await expect.poll(async () => (await reads(page, facts)).read).toEqual(facts.map(() => 4));
     await enter(page, "paused");
     await page.evaluate(() => window.ownmcpShell.release());
-    await expect.poll(async () => (await reads(page, tags)).refused).toBeGreaterThan(refused);
+    await expect.poll(async () => (await reads(page, own)).refused).toBeGreaterThan(refused);
     await settle(page);
     await expect(line(page).or(page.getByRole("alert"))).toHaveCount(0);
     await expect(content(page)).toBeVisible();

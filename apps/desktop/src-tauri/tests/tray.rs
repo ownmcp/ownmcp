@@ -774,7 +774,7 @@ fn packaged() -> String {
 fn notice(label: &str) -> Asked {
     Asked::Shown {
         entry: Some(packaged()),
-        icon: "ownmcp".to_owned(),
+        icon: String::new(),
         title: "You are signed out of R&D".to_owned(),
         text: format!("{label}: Sign in to R&amp;D &lt;again&gt;."),
         actions: vec!["default".to_owned(), "Open OwnMCP".to_owned()],
@@ -880,7 +880,7 @@ fn an_account_in_need_marks_the_tray_and_opens_its_page_from_one_notification() 
 fn arrival(label: &str) -> Asked {
     Asked::Shown {
         entry: Some(packaged()),
-        icon: "ownmcp".to_owned(),
+        icon: String::new(),
         title: "A new assistant signed in".to_owned(),
         text: format!("“{label}” can use all your accounts. Not you? Open this to remove it."),
         actions: vec!["default".to_owned(), "Open OwnMCP".to_owned()],

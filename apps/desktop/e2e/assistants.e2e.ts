@@ -290,7 +290,7 @@ test.describe("the profile that a program without its own setup uses", () => {
     await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
     await page.goBack();
     await expect(page.locator("[data-location]").getByRole("link", { name: /LinkedIn/ })).toContainText("No access");
-    await page.getByRole("link", { name: "Assistants", exact: true }).click();
+    await page.locator("header").getByRole("link", { name: "Assistants", exact: true }).click();
     await expect(row(page, "Assistant without a name").getByText("No accounts", { exact: true })).toBeVisible();
   });
 });
@@ -318,9 +318,27 @@ test.describe("the name and the logo", () => {
       await expect(identity).toBeVisible();
       expect(await drawn(page.locator("[data-location]"))).toContain(path);
       await page.locator("[data-location]").getByRole("link", { name: /LinkedIn/ }).click();
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${name} / LinkedIn`);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("LinkedIn");
+      await expect(page).toHaveTitle(`${name} / LinkedIn`);
     });
   }
+
+  test("the header leads from the page of a site back to its assistant and to the list", async ({ page }) => {
+    await open(page, { accounts: [held("LinkedIn")], profiles: [{ id: "claude-code", label: "claude-code", desktopControl: false }], grants: [grantOf("claude-code")] });
+    const back = page.locator("header").getByRole("link");
+    const heading = page.getByRole("heading", { level: 1 });
+    await row(page, "Claude Code").click();
+    await expect(heading).toHaveText("Claude Code");
+    await expect(back).toHaveText(["Assistants"]);
+    await page.locator("[data-location]").getByRole("link", { name: /LinkedIn/ }).click();
+    await expect(heading).toHaveText("LinkedIn");
+    await expect(back).toHaveText(["Assistants", "Claude Code"]);
+    await back.nth(1).click();
+    await expect(heading).toHaveText("Claude Code");
+    await back.click();
+    await expect(heading).toHaveText("Assistants");
+    await expect(back).toHaveCount(0);
+  });
 
   test("an empty page shows the logos of the assistants that OwnMCP can connect", async ({ page }) => {
     await open(page, { accounts: [], profiles: [] });
