@@ -30,6 +30,7 @@ import { type ActionCaller, actionCaller, desktop, type Ended, type Entries, ope
 import { type RegistrationEntry, Registrations } from "./registrations.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { refreshRegistry, showStatus } from "./status.ts";
+import { layerSteps } from "./step-actions.ts";
 import { checkStorage, reclaimStorage, renewStorage, showStorage } from "./storage-actions.ts";
 import { ShellControl } from "./supervised.ts";
 import { RouteSwitch } from "./tailscale-route/serve/switch.ts";
@@ -496,7 +497,7 @@ const handlers = {
     ),
 } satisfies Handlers;
 
-export const layerActionsFor = (caller: ActionCaller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites).pipe(Layer.provide(Layer.succeed(Principal)(caller)));
+export const layerActionsFor = (caller: ActionCaller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerSteps, layerRunningWrites).pipe(Layer.provide(Layer.succeed(Principal)(caller)));
 
 export const layerActions = layerActionsFor(owner);
 

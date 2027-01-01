@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Result } from "effect";
+import { Effect, Redacted, Result } from "effect";
 import { maxPrefaceBytes, preface, readPreface, type Route } from "./interface.ts";
 
 const encoder = new TextEncoder();
@@ -15,8 +15,8 @@ const chunked = (chunks: readonly Uint8Array[]) =>
 const routed = async (chunks: readonly Uint8Array[]) => {
   const outcome = await Effect.runPromise(Effect.result(readPreface(chunked(chunks))));
   if (Result.isFailure(outcome)) return { refused: outcome.failure.reason };
-  const { route, profile, installation } = outcome.success;
-  return { route, profile, ...(installation === undefined ? {} : { installation }), rest: await new Response(outcome.success.readable).text() };
+  const { route, profile, installation, key } = outcome.success;
+  return { route, profile, ...(installation === undefined ? {} : { installation }), ...(key === undefined ? {} : { key: Redacted.value(key) }), rest: await new Response(outcome.success.readable).text() };
 };
 
 const frame = encoder.encode('{"jsonrpc":"2.0","id":1,"method":"server/discover"}\n');
@@ -44,6 +44,12 @@ describe("the route preface", () => {
 
   test("binds an installation without a profile", async () => {
     expect(await routed([preface("mcp", undefined, "a2345a2345a2345a2345a2345a"), frame])).toEqual({ route: "mcp", profile: undefined, installation: "a2345a2345a2345a2345a2345a", rest: new TextDecoder().decode(frame) });
+  });
+
+  test("binds the key of the app, which no print of the preface shows", async () => {
+    const line = encoder.encode(`ownmcp rpc key=${"c4".repeat(32)}\n`);
+    const printed = Bun.inspect(await Effect.runPromise(readPreface(chunked([line]))), { depth: 9 });
+    expect({ routed: await routed([line, frame]), printed: printed.includes("c4c4") }).toEqual({ routed: { route: "rpc", profile: undefined, key: "c4".repeat(32), rest: new TextDecoder().decode(frame) }, printed: false });
   });
 
   const installation = "a".repeat(26);
@@ -80,6 +86,7 @@ describe("the route preface", () => {
     ["an installation of 27 letters", [encoder.encode(`ownmcp mcp work installation=${"a".repeat(27)}\n`)], "the preface names no route"],
     ["an installation of 25 letters before a later word", [encoder.encode(`ownmcp mcp work installation=${"a".repeat(25)} later=1\n`)], "the preface names no route"],
     ["two installations", [encoder.encode(`ownmcp mcp installation=${"a".repeat(26)} installation=${"a".repeat(26)}\n`)], "the preface names no route"],
+    ["two keys", [encoder.encode("ownmcp rpc key=a key=b\n")], "the preface names no route"],
     ["an empty installation", [encoder.encode("ownmcp mcp installation=\n")], "the preface names no route"],
     ["an unknown word without a value", [encoder.encode("ownmcp rpc later=\n")], "the preface names no route"],
     ["an unknown word without a name", [encoder.encode("ownmcp rpc =1\n")], "the preface names no route"],

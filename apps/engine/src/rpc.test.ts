@@ -11,6 +11,7 @@ import { daemon } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
 import { callerOver, connectRpc, RpcSurface, serveGroup } from "./rpc.ts";
 import { type Duplex, endMarker, SessionTransport } from "./session.ts";
+import { layerSteps } from "./step-actions.ts";
 import { makeToolbox } from "./tools.ts";
 import { connect, Transport } from "./transport.ts";
 import { currentUserSid } from "./windows/pipe.ts";
@@ -108,7 +109,7 @@ const engine = Effect.gen(function* () {
     "tailscale show": () => Effect.succeed({ on: false, state: "off", captive: "unchecked" }),
     "tailscale route": ({ on }) => Effect.succeed({ on, state: "off", captive: "unchecked" }),
   });
-  return { handlers: Layer.merge(handlers, layerRunningWrites), asked: () => asked, writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
+  return { handlers: Layer.mergeAll(handlers, layerSteps, layerRunningWrites), asked: () => asked, writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
 });
 
 const listened = async (target: Endpoint) => {
