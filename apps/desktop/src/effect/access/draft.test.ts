@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Grant, Level } from "@ownmcp.dev/contracts/grant";
-import { type Account, type Action, cycle, type Draft, dirty, levelOf, mixedReason, payload, rebase, saveNote, setLevels, setNewAccounts, start, stateOf, toggle } from "./draft.ts";
+import { type Account, type Action, cycle, type Draft, dirty, isNew, levelOf, mixedReason, payload, rebase, saveNote, setLevels, setNewAccounts, start, stateOf, toggle } from "./draft.ts";
 import { accounts, actions, alex, apply, consulting, entry, grantOf, inbox, label, people, sam, send } from "./fixture.ts";
 import { received } from "./reads.ts";
 import { setSection } from "./sections.ts";
@@ -85,6 +85,27 @@ describe("an action outside known while new tools start off", () => {
     expect(payload(accepted).edit.accepted).toEqual([{ resource: alex, names: [send.name] }]);
     expect(stateOf({ ...accepted, checked: [consulting] }, accounts, send)).toEqual({ _tag: "off" });
     expect(stateOf({ ...accepted, checked: [sam] }, accounts, send)).toEqual({ _tag: "off" });
+  });
+});
+
+describe("the actions an unsaved change adds", () => {
+  const grant = grantOf({ entries: [entry(alex, "read"), entry(consulting, "readWrite", [send.name])] });
+  const marked = (draft: Draft) => actions.filter((action) => isNew(draft, accounts, action)).map((action) => action.name);
+
+  test("are marked when the change turns one on or allows writes, and only then", () => {
+    const one = start(grant, "r1", [consulting]);
+    expect(marked(one)).toEqual([]);
+    expect(marked(toggle(one, consulting, send, true))).toEqual([send.name]);
+    expect(marked(toggle(one, consulting, inbox, false))).toEqual([]);
+    const level = start(grant, "r1", [alex]);
+    expect(marked(setLevel(level, alex, "readWrite"))).toEqual(actions.filter((action) => action.effect === "write").map((action) => action.name));
+    expect(marked(setLevel(level, alex, "none"))).toEqual([]);
+  });
+
+  test("count for the checked accounts alone", () => {
+    const draft = toggle(start(grant, "r1", [consulting]), consulting, send, true);
+    expect(marked({ ...draft, checked: [sam] })).toEqual([]);
+    expect(marked({ ...draft, checked: [consulting, sam] })).toEqual([send.name]);
   });
 });
 
