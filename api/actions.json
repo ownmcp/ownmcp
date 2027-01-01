@@ -4152,6 +4152,9 @@
                     "anonymous",
                     "steps"
                   ]
+                },
+                "newerVersion": {
+                  "type": "string"
                 }
               },
               "required": [

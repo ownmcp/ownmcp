@@ -29,7 +29,7 @@ const listed = signInDigest(original);
 
 const moreTools = { "tools.who_else": { ...original.document.tools["whoami"], description: "Reads the account." } };
 
-const none = { line: 1, installed: undefined, offered: undefined, withdrawn: [], accounts: [] };
+const none = { line: 1, installed: undefined, offered: undefined, withdrawn: [], accounts: [], mayReplace: true };
 
 const outcomes: ReadonlyArray<readonly [string, Parameters<typeof decide>[0], ReturnType<typeof decide>]> = [
   ["an empty device and an entry that loads", { ...none, offered: offered("1.0.0") }, { installs: "offered", needsNewerApp: false }],
@@ -54,6 +54,13 @@ const outcomes: ReadonlyArray<readonly [string, Parameters<typeof decide>[0], Re
   ["a recipe of a lower line and a lower version", { ...none, line: 2, installed: installed("999.0.0", moreTools), offered: offered("1.0.4"), accounts: [saved()] }, { installs: "offered", needsNewerApp: false }],
   ["a recipe of a lower line and an entry with another request", { ...none, line: 2, installed: installed("999.0.0"), offered: offered("1.0.4", otherRequest), accounts: [saved()] }, { needsNewerApp: true }],
   ["a recipe of a lower line without an entry", { ...none, line: 2, installed: installed("1.0.0") }, { needsNewerApp: false }],
+  ["updates off and a higher version", { ...none, mayReplace: false, installed: installed("1.0.0"), offered: offered("1.0.1", moreTools), accounts: [saved()] }, { needsNewerApp: false, waits: true }],
+  ["updates off and a higher version that needs a newer app", { ...none, mayReplace: false, installed: installed("1.0.0"), offered: offered("1.0.1", otherRequest), accounts: [saved()] }, { needsNewerApp: true }],
+  ["updates off and an empty device", { ...none, mayReplace: false, offered: offered("1.0.0") }, { installs: "offered", needsNewerApp: false }],
+  ["updates off and a withdrawal", { ...none, mayReplace: false, installed: installed("1.0.0"), offered: offered("1.0.1"), withdrawn: [withdraws("1.0.0")] }, { installs: "offered", needsNewerApp: false }],
+  ["updates off and an installed recipe that this app cannot load", { ...none, mayReplace: false, installed: { ...installed("1.0.0"), recipe: undefined }, offered: offered("1.0.1") }, { installs: "offered", needsNewerApp: false }],
+  ["updates off and a recipe of a lower line", { ...none, mayReplace: false, line: 2, installed: installed("1.0.0"), offered: offered("1.0.1") }, { installs: "offered", needsNewerApp: false }],
+  ["updates off, a stored withdrawal that the file no longer names and a higher version", { ...none, mayReplace: false, installed: installed("1.0.0", {}, { withdrawn: true }), offered: offered("1.0.1") }, { installs: "installed", needsNewerApp: false, waits: true }],
 ];
 
 test.each(outcomes)("%s", (_, question, decision) => {
