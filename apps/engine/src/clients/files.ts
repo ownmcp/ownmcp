@@ -39,6 +39,8 @@ const read = (file: string): Observed => {
   }
 };
 
+export const isLinked = (file: string) => Effect.sync(() => isLink(file));
+
 export const mayWrite = (file: string) =>
   Effect.sync(() => {
     if (!fs.existsSync(file)) return true;

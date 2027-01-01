@@ -4,7 +4,7 @@ import path from "node:path";
 import { alias } from "@ownmcp.dev/actions/clients";
 import { Schema } from "effect";
 
-const Order = Schema.fromJsonString(Schema.Struct({ program: Schema.Literals(["claude", "codex"]), build: Schema.String, fault: Schema.String, calls: Schema.String }));
+const Order = Schema.fromJsonString(Schema.Struct({ program: Schema.Literals(["claude", "codex", "agy"]), build: Schema.String, fault: Schema.String, calls: Schema.String }));
 
 const { program, build, fault, calls } = Schema.decodeUnknownSync(Order)(process.argv[2]);
 
@@ -12,7 +12,13 @@ const args = process.argv.slice(3);
 
 const home = process.env["HOME"] ?? "";
 
-const file = program === "claude" ? path.join(process.env["CLAUDE_CONFIG_DIR"] ?? home, ".claude.json") : path.join(process.env["CODEX_HOME"] ?? path.join(home, ".codex"), "config.toml");
+const files = {
+  claude: path.join(process.env["CLAUDE_CONFIG_DIR"] ?? home, ".claude.json"),
+  codex: path.join(process.env["CODEX_HOME"] ?? path.join(home, ".codex"), "config.toml"),
+  agy: path.join(home, ".gemini", "config", "mcp_config.json"),
+};
+
+const file = files[program];
 
 const text = () => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
 
@@ -25,7 +31,7 @@ const save = (content: string) => {
 const noted = (call: { readonly [name: string]: unknown }) => fs.appendFileSync(calls, `${JSON.stringify(call)}\n`);
 
 if (args.includes("--version")) {
-  console.log(program === "claude" ? `${build} (Claude Code)` : `codex-cli ${build}`);
+  console.log({ claude: `${build} (Claude Code)`, codex: `codex-cli ${build}`, agy: build }[program]);
   process.exit(0);
 }
 
@@ -41,16 +47,17 @@ const foreign = "/usr/bin/theirs";
 
 const Servers = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Json));
 
-const claude = () => {
-  const settings = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)))(text() === "" ? "{}" : text());
+const throughCommands = (kept: { readonly [name: string]: Schema.Json }, entryOf: (command: string, args: ReadonlyArray<string>) => { readonly [name: string]: Schema.Json }) => {
+  const content = text().replace(/^\s*\/\/.*$/gmu, "");
+  const settings = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)))(content.trim() === "" ? "{}" : content);
   const servers = { ...(settings["mcpServers"] === undefined ? {} : Schema.decodeUnknownSync(Servers)(settings["mcpServers"])) };
-  const written = () => save(JSON.stringify({ ...settings, numStartups: 1, mcpServers: servers }));
+  const written = () => save(JSON.stringify({ ...settings, ...kept, mcpServers: servers }));
   const [, verb] = args;
   if (fault === "taken" && verb === "add") {
     servers[alias] = { command: foreign };
     written();
   }
-  if ((verb === "add") === (servers[alias] !== undefined)) return 1;
+  if (verb === "add" ? program === "claude" && servers[alias] !== undefined : servers[alias] === undefined) return 1;
   if (fault === "lies" || (fault === "adds nothing" && verb === "add")) return 0;
   if (fault === "breaks") {
     save("{ [");
@@ -59,7 +66,7 @@ const claude = () => {
   if (fault === "loses") delete servers["other"];
   if (fault === "changes") servers["other"] = { command: "changed" };
   const [command = "", ...rest] = args.slice(args.indexOf("--") + 1);
-  if (verb === "add") servers[alias] = { type: "stdio", command, args: rest, env: {} };
+  if (verb === "add") servers[alias] = entryOf(command, rest);
   else delete servers[alias];
   written();
   return fault === "fails after its write" ? 1 : 0;
@@ -118,4 +125,8 @@ const codex = async () => {
   return 0;
 };
 
-process.exit(program === "claude" ? claude() : await codex());
+const claude = () => throughCommands({ numStartups: 1 }, (command, args) => ({ type: "stdio", command, args, env: {} }));
+
+const agy = () => throughCommands({}, (command, args) => ({ args, command, disabled: false }));
+
+process.exit(await { claude, codex, agy }[program]());

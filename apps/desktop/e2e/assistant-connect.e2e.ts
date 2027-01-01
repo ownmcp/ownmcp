@@ -62,17 +62,17 @@ test.describe("the list of the assistants on this device", () => {
     await page.clock.install();
     const { dialog, connect } = await openDialog(page, { found: [] });
     await expect(dialog.getByRole("status")).toHaveText("OwnMCP did not find an assistant in the usual places.");
-    await expect(dialog).toContainText("Install Claude Code or Codex, then return to this window.");
+    await expect(dialog).toContainText("Install Claude Code, Codex or Antigravity, then return to this window.");
     await page.evaluate((found) => void (window.ownmcpShell.found = found), foundHere("claude-code"));
     await page.clock.runFor("00:06");
     await expect(connect("Claude Code")).toBeVisible();
-    await expect(dialog).not.toContainText("Install Claude Code or Codex");
+    await expect(dialog).not.toContainText("Install Claude Code");
   });
 
   test("says what to install when it can connect none of the ones it found", async ({ page }) => {
     const { dialog, found } = await openDialog(page, { found: foundHere("claude-desktop") });
     await expect(found.getByRole("listitem")).toHaveText(["ClaudeOwnMCP does not work with the Claude app yet"]);
-    await expect(dialog).toContainText("Install Claude Code or Codex, then return to this window.");
+    await expect(dialog).toContainText("Install Claude Code, Codex or Antigravity, then return to this window.");
     await expect(dialog).not.toContainText("did not find");
   });
 
@@ -310,6 +310,14 @@ test.describe("a connect", () => {
     await connect("Codex").click();
     await expect(dialog).toHaveAccessibleDescription("Quit ChatGPT and open it again. Then ask it something about your LinkedIn account.");
     expect(await requests(page)).toEqual([{ client: "codex-desktop", others: false }]);
+  });
+
+  test("of Antigravity found as its app names it once and says to open it again", async ({ page }) => {
+    const { dialog, found, connect } = await openDialog(page, { found: foundHere("antigravity-desktop"), connects: added });
+    await expect(found.getByRole("listitem")).toHaveText(["AntigravityFor codingConnect"]);
+    await connect("Antigravity").click();
+    await expect(dialog).toHaveAccessibleDescription("Quit Antigravity and open it again. Then ask it something about your LinkedIn account.");
+    expect(await requests(page)).toEqual([{ client: "antigravity-desktop", others: false }]);
   });
 
   test("says what else changed in the settings file at the same moment", async ({ page }) => {

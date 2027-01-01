@@ -300,6 +300,8 @@ test.describe("the name and the logo", () => {
     { id: "claude-code", label: "claude-code", name: "Claude Code", logo: "claude-code" },
     { id: "claude-desktop", label: "claude-ai", name: "Claude", logo: "claude" },
     { id: "codex-cli", label: "codex-mcp-client", name: "Codex", logo: "openai" },
+    { id: "antigravity-cli", label: "antigravity-client", name: "Antigravity", logo: "antigravity" },
+    { id: "antigravity-desktop", label: "antigravity-client", name: "Antigravity", logo: "antigravity" },
     { id: "grok-build", label: "grok-build", name: "Grok Build", logo: "grok" },
     { id: "grok-terminal", label: "grok", name: "Grok Build", logo: "grok" },
     { id: "work", label: "Work app", name: "Work app", logo: "assistant" },
@@ -344,6 +346,6 @@ test.describe("the name and the logo", () => {
     await open(page, { accounts: [], profiles: [] });
     await expect(page.getByText("Connect your first assistant", { exact: true })).toBeVisible();
     const logos = await page.locator("[data-location] [data-slot=integration-logo]").evaluateAll((all) => all.map((logo) => decodeURIComponent(getComputedStyle(logo).maskImage)));
-    expect(logos).toEqual([expect.stringContaining(pathIn(await file("claude-code"))), expect.stringContaining(pathIn(await file("openai")))]);
+    expect(logos).toEqual([expect.stringContaining(pathIn(await file("claude-code"))), expect.stringContaining(pathIn(await file("openai"))), expect.stringContaining(pathIn(await file("antigravity")))]);
   });
 });

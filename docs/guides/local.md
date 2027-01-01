@@ -61,6 +61,8 @@ You can connect these assistants:
 - claude-code: Claude Code
 - codex-cli: Codex in the terminal
 - codex-desktop: Codex in the ChatGPT desktop app
+- antigravity-cli: Antigravity in the terminal
+- antigravity-desktop: the Antigravity desktop app
 
 Put the name of your assistant in place of claude-code and run this command:
 
