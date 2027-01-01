@@ -37,6 +37,9 @@ const readerAt = (browser: Generation, origin: string) => pageReader(browser, { 
 
 const openTabs = (browser: Generation) => Effect.map(browserOf(browser)("Target.getTargets", { filter: [{}] }), ({ targetInfos }) => targetInfos.filter(({ type, subtype, targetId }) => subtype === undefined && (type === "page" || made.has(targetId))).length);
 
+const standing = (browser: Generation, sessionId: string, origin: string) =>
+  waitFor("the page", Effect.option(browser.call("Runtime.evaluate", { expression: `location.origin === "${origin}" && document.readyState === "complete"`, returnByValue: true }, sessionId)), Option.exists(isTrue));
+
 const whole: Page = { regions: { main: { select: "main", characters: 10_000 } } };
 
 const quick = { forMs: 400, withinMs: 8_000 };
@@ -645,7 +648,7 @@ describe("a page that is read", () => {
               const reader = yield* readerAt(generation, site.origin);
               const session = yield* attach(browser, reader.targetId);
               const reading = yield* Effect.forkScoped(Effect.exit(reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet: { forMs: 4_000, withinMs: 12_000 } }))));
-              yield* waitFor("the page", Effect.option(browser.call("Runtime.evaluate", { expression: `location.origin === "${site.origin}" && document.readyState === "complete"`, returnByValue: true }, session.id)), Option.exists(isTrue));
+              yield* standing(browser, session.id, site.origin);
               yield* browser.call("Runtime.evaluate", { expression: `open("${other.origin}/next", "_blank", "noopener"); 0`, userGesture: true }, session.id);
               yield* Effect.sleep(Duration.seconds(2));
               const tabs = (yield* openTabs(browser)) - before;
@@ -666,7 +669,7 @@ describe("a page that is read", () => {
     const late: Generation = {
       ...browser,
       call: (method, params, ...rest) => {
-        const targetId = method === "Target.closeTarget" ? Reflect.get(params, "targetId") : undefined;
+        const targetId = method === "Target.closeTarget" ? Reflect.get(params ?? {}, "targetId") : undefined;
         if (targetId === undefined || asked.has(targetId)) return browser.call(method, params, ...rest);
         asked.add(targetId);
         return Effect.succeed({ success: true });
@@ -700,7 +703,7 @@ const killPages = (browser: Generation) =>
     for (const { type, id } of processInfo) if (type === "renderer") process.kill(id, "SIGKILL");
   });
 
-const isCrash = ({ method }: { readonly method: string }) => method === "Target.targetCrashed";
+const isCrash = ({ method, params }: { readonly method: string; readonly params?: unknown }, targetId: string) => method === "Target.targetCrashed" && Option.exists(Schema.decodeUnknownOption(Created)(params), (crashed) => crashed.targetId === targetId);
 
 test("a read whose page processes all die ends within 2 s with SessionUnavailable, and the next read works", async () => {
   const seen = await run(
@@ -709,13 +712,19 @@ test("a read whose page processes all die ends within 2 s with SessionUnavailabl
       const browser = yield* started(yield* data);
       yield* blank(browser);
       const events = yield* browser.events;
-      const readOf = (quiet: Page["quiet"] = quick) => Effect.exit(Effect.scoped(Effect.flatMap(readerAt(browser, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet })))));
-      const reading = yield* Effect.forkScoped(readOf({ forMs: 10_000, withinMs: 20_000 }));
-      yield* waitFor("the request of the page", Effect.sync(() => site.paths.includes("/")), (arrived) => arrived);
-      yield* killPages(browser);
-      while (!isCrash(yield* PubSub.take(events)));
-      const ended = Option.match(yield* Effect.timeoutOption(Fiber.join(reading), Duration.seconds(2)), { onNone: () => "still reading", onSome: labelled });
-      return [ended, labelled(yield* readOf())];
+      const lost = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const reader = yield* readerAt(browser, site.origin);
+          const session = yield* attach(browser, reader.targetId);
+          const reading = yield* Effect.forkScoped(Effect.exit(reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet: { forMs: 10_000, withinMs: 20_000 } }))));
+          yield* standing(browser, session.id, site.origin);
+          yield* killPages(browser);
+          while (!isCrash(yield* PubSub.take(events), reader.targetId));
+          return Option.match(yield* Effect.timeoutOption(Fiber.join(reading), Duration.seconds(2)), { onNone: () => "still reading", onSome: labelled });
+        }),
+      );
+      const next = yield* Effect.exit(Effect.scoped(Effect.flatMap(readerAt(browser, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/`)))));
+      return [lost, labelled(next)];
     }),
   );
   expect(seen).toEqual(["SessionUnavailable", "read"]);
@@ -735,10 +744,10 @@ test.skipIf(process.platform === "darwin")("a tab without an opener whose proces
           const events = yield* browser.events;
           const session = yield* attach(browser, reader.targetId);
           const reading = yield* Effect.forkScoped(Effect.exit(reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet: { forMs: 3_000, withinMs: 10_000 } }))));
-          yield* waitFor("the page", Effect.option(browser.call("Runtime.evaluate", { expression: `location.origin === "${site.origin}" && document.readyState === "complete"`, returnByValue: true }, session.id)), Option.exists(isTrue));
+          yield* standing(browser, session.id, site.origin);
           yield* browser.call("Runtime.evaluate", { expression: `open("${other.origin}/next", "_blank", "noopener"); open("about:blank", "_blank", "noopener"); 0`, userGesture: true }, session.id);
           yield* killPages(browser);
-          while (!isCrash(yield* PubSub.take(events)));
+          while (!isCrash(yield* PubSub.take(events), reader.targetId));
           return labelled(yield* Fiber.join(reading));
         }),
       );
