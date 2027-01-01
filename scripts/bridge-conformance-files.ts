@@ -325,6 +325,14 @@ const arrivesWhole = (files: ReadonlyArray<OutgoingFile>, when: string) => (aske
     return judged([...wrongOutcome(answer, when, "Submitted"), ...wrongCount(asked, 1, when), ...wrongMessage(asked, [messageOf(asked, files)], when)], asked.isWithout("file types") ? [withoutFileType] : []);
   });
 
+const staysWithoutATime = (asked: Asked) =>
+  Effect.gen(function* () {
+    if (asked.isWithout("posts without a time")) return judged([], ["the candidate is without posts without a time"]);
+    yield* asked.stage.play({ _tag: "NextWrite", ends: "accepted", id: asked.sample.later.id });
+    const when = "a file whose message comes without a time";
+    return judged(wrongOutcome(yield* posted(asked, [outgoing()]), when, "Submitted"));
+  });
+
 const staysUnsent = (files: ReadonlyArray<OutgoingFile>, when: string) => (asked: Asked) => Effect.map(posted(asked, files), (answer) => judged([...wrongOutcome(answer, when, "Rejected"), ...wrongReason(answer, when), ...wrongCount(asked, 0, when)]));
 
 const readsAgain = (asked: Asked) =>
@@ -413,6 +421,7 @@ export const fileProbes: ReadonlyArray<NamedProbe> = [
   { name: "download-above-the-limit", needs: "download", probe: stopsAtTheLimit },
   { name: "download-that-is-dropped", needs: "download", probe: letsGo },
   { name: "upload-in-three-chunks", needs: "post", files: 1, probe: arrivesWhole([outgoing()], `a file in ${known.length} chunks`) },
+  { name: "upload-without-a-time", needs: "post", files: 1, probe: staysWithoutATime },
   { name: "upload-of-two-files", needs: "post", files: 2, probe: arrivesWhole([outgoing(), outgoing(streamOf(changed), changed, other)], "two files") },
   { name: "upload-that-stops", needs: "post", files: 1, probe: staysUnsent([outgoing(stoppedAfter(1))], "a file that stops in its second chunk") },
   { name: "upload-that-stops-at-its-end", needs: "post", files: 1, probe: staysUnsent([outgoing(stoppedAfter(known.length))], "a file that stops after its last chunk") },

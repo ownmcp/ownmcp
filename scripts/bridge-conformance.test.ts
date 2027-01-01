@@ -263,9 +263,13 @@ describe.concurrent("a wrong bridge fails", () => {
     );
   });
 
+  const madeUp = (operation: string) => `${operation} write-1: the service did not take it, and the bridge told of it`;
+
+  const withRepeatedChanges = (after: string, operation: string) => (after === "the status 502" && operation !== "post" ? [madeUp(operation)] : []);
+
   test("if it deletes for everyone and answers that it refused", async () => {
     const denying = writing((writes) => ({ delete: (request) => (request.scope === "self" ? writes.delete(request) : Effect.as(writes.delete(request), unsupported(request))) }));
-    expect(await probed(denying, "E-mail")).toEqual(ends.flatMap((after, at) => (at === 1 ? [] : [`delete answered "Rejected" after ${after}, and only ${at === 0 ? "Submitted" : "Unknown"} is right`])).toSpliced(1, 0, "delete write-1: the service refused it, and the bridge told of it"));
+    expect(await probed(denying, "E-mail")).toEqual(ends.flatMap((after, at) => (at === 1 ? [] : [`delete answered "Rejected" after ${after}, and only ${at === 0 ? "Submitted" : "Unknown"} is right`])).toSpliced(1, 0, madeUp("delete")));
   });
 
   test("on the ids of the platform that its author names first", async () => {
@@ -295,7 +299,7 @@ describe.concurrent("a wrong bridge fails", () => {
 
   test("if its library repeats a request after a cut connection or a server error", async () => {
     const after = ["the status 502", "a cut connection"];
-    const problems = ["post", "edit", "delete"].flatMap((operation) => after.flatMap((ending) => [`${operation} answered "Submitted" after ${ending}, and only Unknown is right`, `${operation} reached the service 2 times after ${ending}, and a bridge sends once`]));
+    const problems = ["post", "edit", "delete"].flatMap((operation) => after.flatMap((ending) => [`${operation} answered "Submitted" after ${ending}, and only Unknown is right`, `${operation} reached the service 2 times after ${ending}, and a bridge sends once`, ...withRepeatedChanges(ending, operation)]));
     expect(await probed(retrying(({ status }) => status >= 500), "Signal")).toEqual(problems);
   });
 
@@ -307,7 +311,7 @@ describe.concurrent("a wrong bridge fails", () => {
 
   test("if it repeats a lost write 50 ms later, on a platform whose cases have no lost write", async () => {
     const problems = await probed(repeating((outcome) => outcome === "Unknown", Duration.millis(50)), "Signal");
-    expect(problems).toEqual(["post", "edit", "delete"].flatMap((operation) => ends.slice(2).map((after) => `${operation} reached the service 2 times after ${after}, and a bridge sends once`)));
+    expect(problems).toEqual(["post", "edit", "delete"].flatMap((operation) => ends.slice(2).flatMap((after) => [`${operation} reached the service 2 times after ${after}, and a bridge sends once`, ...withRepeatedChanges(after, operation)])));
   });
 
   test("if it repeats an accepted write 20 ms later", async () => {
@@ -502,6 +506,7 @@ describe.concurrent("a wrong bridge fails", () => {
 
   test.each([
     ["history", ["history pages", "pushed history"], "older-messages-in-pages and older-messages-as-later-events"],
+    ["edit", ["edit times", "edits without a time"], "own-edit and own-edit-without-a-time"],
     ["deliveries", ["connection"], "connection-lost-and-back"],
   ] as const)("if its file names %s and its author leaves the cases out", async (name, without, ids) => {
     const { lines, failures } = await reportOf({ ...defaultCandidate, without }, [suiteOf("Signal")]);

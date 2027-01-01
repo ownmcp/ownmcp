@@ -34,6 +34,8 @@ const reporting = (change: (event: BridgeEvent, sent: ReadonlyMap<string, PostRe
 
 const live = (change: Change): BridgeEvent => ({ _tag: "Batch", source: "live", changes: [change] });
 
+type Link = Extract<BridgeEvent, { readonly _tag: "PostLinked" }>;
+
 const isChange = (event: BridgeEvent, _tag: string) => event._tag === "Batch" && event.changes.some((change) => change._tag === _tag);
 
 const sample = sampleOf(readSuites(casesFolder).filter(({ platform }) => platform === "LINE"));
@@ -46,13 +48,19 @@ const general = (id: string) => {
   return found;
 };
 
-const withFiles = (candidate: Candidate) => alone(Effect.map(probeReport(candidate, "linked", { longest: briefly }, fileProbes.filter(({ name }) => ["upload-in-three-chunks", "upload-after-another-one"].includes(name))), ({ lines }) => lines));
+const withFiles = (candidate: Candidate, names: ReadonlyArray<string> = ["upload-in-three-chunks", "upload-after-another-one"]) => alone(Effect.map(probeReport(candidate, "linked", { longest: briefly }, fileProbes.filter(({ name }) => names.includes(name))), ({ lines }) => lines));
+
+const probed = (candidate: Candidate) => alone(operationProblems(candidate, "linked", { longest: briefly, sample }));
+
+const messageOf = ({ posted: { id, thread, timestamp, authorId } }: Link, { content: { text } }: PostRequest, isSelf = true): BridgeEvent => live({ _tag: "MessageCreated", message: { id, thread, timestamp, contentState: "normal", author: { id: authorId, isSelf }, text, mentions: [], attachments: [] } });
+
+const linkedByTheClock = (request: PostRequest, id: string, self: string, timestamp = DateTime.nowUnsafe()): Link => ({ _tag: "PostLinked", request: request.id, posted: { id: MessageId.make(id), thread: request.thread, timestamp, authorId: PersonId.make(self), contentState: "normal" } });
 
 const hiddenPost = (probe: string, request: string) => `FAIL Every platform, route linked, probe ${probe}: post ${request}: the service accepted it, and no PostLinked and no MessageCreated arrived`;
 
 const hidesEach = [hiddenPost("upload-in-three-chunks", "write-1"), hiddenPost("upload-after-another-one", "write-1"), hiddenPost("upload-after-another-one", "write-2")];
 
-const instead = (change: (link: Extract<BridgeEvent, { readonly _tag: "PostLinked" }>, request: PostRequest) => ReadonlyArray<BridgeEvent>) =>
+const instead = (change: (link: Link, request: PostRequest) => ReadonlyArray<BridgeEvent>) =>
   reporting((event, sent) => {
     const request = event._tag === "PostLinked" ? sent.get(event.request) : undefined;
     return event._tag !== "PostLinked" || request === undefined || request.content.files === undefined ? [event] : change(event, request);
@@ -81,9 +89,29 @@ describe.concurrent("an own post with files", () => {
     expect((await withFiles(candidate)).some((line) => line.startsWith("FAIL Every platform, route linked, probe upload-in-three-chunks: post write-1: the bridge told the "))).toBe(true);
   });
 
+  const inThreeChunks = (problem: string) => [`FAIL Every platform, route linked, probe upload-in-three-chunks: ${problem}`];
+
+  test.each([
+    ["goes away once seen", instead((link, { thread }) => [link, live({ _tag: "MessageCreated", message: { id: link.posted.id, thread, timestamp: link.posted.timestamp, contentState: "view_once" } })]), "the bridge told the state view_once, and only normal is right"],
+    ["is withheld", instead(({ posted: { id, thread, timestamp } }) => [live({ _tag: "MessageCreated", message: { id, thread, timestamp, contentState: "withheld" } })]), "the service accepted it, and no PostLinked and no MessageCreated arrived"],
+    ["somebody else wrote", instead((link, request) => [messageOf(link, request, false)]), "the bridge told the isSelf false, and only true is right"],
+  ] as const)("fails as a message that %s", async (_, candidate, problem) => {
+    expect(await withFiles(candidate, ["upload-in-three-chunks"])).toEqual(inThreeChunks(`post write-1: ${problem}`));
+  });
+
+  test("fails with a link if the service names no time", async () => {
+    const linkedAt = (time?: string) => reporting((event, sent) => (event._tag === "SyncGap" ? [...sent.values()].map((request) => linkedByTheClock(request, "message-5", "person-1", time === undefined ? undefined : DateTime.makeUnsafe(time))) : [event]));
+    const problems = await Promise.all([linkedAt(), linkedAt("2026-12-01T10:00:00.000Z"), defaultCandidate].map((candidate) => withFiles(candidate, ["upload-without-a-time"])));
+    expect(problems.map((lines) => lines.map((line) => line.endsWith("and only a time of the service is right")))).toEqual([[true], [true], []]);
+  });
+
+  test("fails if the bridge joins the own person with another one", async () => {
+    const joining = instead((link) => [{ _tag: "AliasFound", alias: { kind: "person", from: PersonId.make("person-2"), to: PersonId.make("person-1"), evidence: "event" } }, link]);
+    expect(await withFiles(joining, ["upload-in-three-chunks"])).toEqual(inThreeChunks("AliasFound joined the own person person-1 with person-2, and they are two"));
+  });
+
   test("passes with its link and with the message itself", async () => {
-    const asMessage = instead(({ posted: { id, thread, timestamp } }, { content: { text } }) => [{ _tag: "Batch", source: "live", changes: [{ _tag: "MessageCreated", message: { id, thread, timestamp, contentState: "normal", author: { id: PersonId.make("person-1"), isSelf: true }, text, mentions: [], attachments: [] } }] }]);
-    expect(await Promise.all([defaultCandidate, asMessage].map(withFiles))).toEqual([[], []]);
+    expect(await Promise.all([defaultCandidate, instead((link, request) => [messageOf(link, request)])].map((candidate) => withFiles(candidate)))).toEqual([[], []]);
   });
 });
 
@@ -134,6 +162,33 @@ describe.concurrent("an own post and the message that the service sends back", (
     expect(await problemsWith(aliased("person-2"), withAStranger)).not.toEqual([]);
   });
 
+  const linked = (change: (link: Link, request: PostRequest) => ReadonlyArray<BridgeEvent>) =>
+    reporting((event, sent) => {
+      const request = event._tag === "PostLinked" ? sent.get(event.request) : undefined;
+      return event._tag !== "PostLinked" || request === undefined ? [event] : change(event, request);
+    });
+  const joins = (alias: { readonly kind: "person" | "thread" | "message"; readonly from: string; readonly to: string }) => ({ _tag: "AliasFound", alias: { ...alias, evidence: "event" } }) as Extract<BridgeEvent, { readonly _tag: "AliasFound" }>;
+  const asSecondChat = linked((link) => [joins({ kind: "thread", from: "second-chat", to: link.posted.thread.id }), { ...link, posted: { ...link.posted, thread: { ...link.posted.thread, id: ThreadId.make("second-chat") } } }]);
+  const asSecondId = linked((link) => [joins({ kind: "message", from: "second-id", to: link.posted.id }), { ...link, posted: { ...link.posted, id: MessageId.make("second-id") } }]);
+  const asSecondPerson = linked((link, request) => [joins({ kind: "person", from: "second-person", to: sample.self }), link, messageOf({ ...link, posted: { ...link.posted, authorId: PersonId.make("second-person") } }, request)]);
+
+  test.each([
+    ["the message in place of the link", linked((link, request) => [messageOf(link, request)])],
+    ["the message before the link", linked((link, request) => [messageOf(link, request), link])],
+    ["a second id of the chat", asSecondChat],
+    ["a second id of the message", asSecondId],
+    ["a second id of the message after the link", linked((link) => [link, joins({ kind: "message", from: "second-id", to: link.posted.id })])],
+    ["a second id of the author in the message", asSecondPerson],
+  ] as const)("pass with %s", async (_, candidate) => {
+    expect(await problemsWith(candidate, general("message-linked-by-its-id"))).toEqual([]);
+  });
+
+  test("fail with a second id that the bridge has not joined", async () => {
+    const unjoined = (candidate: Candidate): Candidate => ({ ...candidate, bridge: { ...candidate.bridge, connect: (host, checkpoints) => Effect.map(candidate.bridge.connect(host, checkpoints), (connection) => ({ ...connection, events: Stream.filter(connection.events, ({ _tag }) => _tag !== "AliasFound") })) } });
+    const problems = await Promise.all([asSecondChat, asSecondId, asSecondPerson].map((candidate) => problemsWith(unjoined(candidate), general("message-linked-by-its-id"))));
+    expect(problems.map(({ length }) => length > 0)).toEqual([true, true, true]);
+  });
+
   test("pass with two ids of the author that the bridge has joined", async () => {
     expect(await problemsWith(defaultCandidate, sentBack(other, normal("hidden-1"), ...joined))).toEqual([]);
   });
@@ -141,12 +196,10 @@ describe.concurrent("an own post and the message that the service sends back", (
 
 describe.concurrent("an own post whose id comes without a time", () => {
   test("fails if the bridge takes the clock of the device", async () => {
-    const clocked = reporting((event, sent) => {
-      const [request] = sent.values();
-      if (event._tag !== "SyncGap" || request === undefined) return [event];
-      return [{ _tag: "PostLinked", request: request.id, posted: { id: MessageId.make(sample.mine.id), thread: request.thread, timestamp: DateTime.nowUnsafe(), authorId: PersonId.make(sample.self), contentState: "normal" } }];
-    });
-    expect(await problemsWith(clocked, general("own-post-without-a-time"))).not.toEqual([]);
+    const clocked = (isAfterTheGap: boolean) => reporting((event, sent) => (event._tag !== "SyncGap" ? [event] : [...sent.values()].flatMap((request) => (isAfterTheGap ? [event, messageOf(linkedByTheClock(request, sample.mine.id, sample.self), request)] : [linkedByTheClock(request, sample.mine.id, sample.self)]))));
+    const [asLink, asMessage] = await Promise.all([clocked(false), clocked(true)].map((candidate) => problemsWith(candidate, general("own-post-without-a-time"))));
+    expect(asLink).not.toEqual([]);
+    expect(asMessage).toEqual([expect.stringMatching(/^post \S+: the bridge told the time \S+, and only a time of the service is right$/u)]);
     expect(await problemsWith(defaultCandidate, general("own-post-without-a-time"))).toEqual([]);
   });
 
@@ -167,8 +220,6 @@ describe.concurrent("an own post whose id comes without a time", () => {
 });
 
 describe.concurrent("an own edit and an own deletion", () => {
-  const probed = (candidate: Candidate) => alone(operationProblems(candidate, "linked", { longest: briefly, sample }));
-
   test.each([
     ["edit", "MessageEdited"],
     ["delete", "MessageDeleted"],
@@ -225,13 +276,57 @@ describe.concurrent("an own edit and an own deletion", () => {
         delete: (request: DeleteRequest) => Effect.andThen(Queue.offer(early, live({ _tag: "MessageDeleted", thread: request.thread, messageId: request.messageId })), remove(request)),
       };
     });
-    expect(await probed(eager)).toEqual(["edit", "delete"].map((operation) => `${operation} write-1: the service refused it, and the bridge told of it`));
+    expect(await probed(eager)).toEqual(["edit", "edit", "delete", "delete"].map((operation) => `${operation} write-1: the service did not take it, and the bridge told of it`));
+  });
+
+  test("fail if the bridge tells of a write that the service did not take", async () => {
+    const telling = (outcome: "Rejected" | "Unknown") =>
+      connectedAs(({ events, post, edit, delete: remove }) => {
+        const more = Effect.runSync(Queue.unbounded<BridgeEvent>());
+        if (post === undefined || edit === undefined || remove === undefined) return {};
+        const told = <A extends { readonly _tag: string }, E>(asking: Effect.Effect<A, E>, event: BridgeEvent) => Effect.tap(asking, ({ _tag }) => (_tag === outcome ? Queue.offer(more, event) : Effect.void));
+        return {
+          events: Stream.merge(events, Stream.fromQueue(more)),
+          post: (request: PostRequest) => told(post(request), messageOf(linkedByTheClock(request, `local-${request.id}`, sample.self), request)),
+          edit: (request: EditRequest) => told(edit(request), live({ _tag: "MessageEdited", thread: request.thread, messageId: request.messageId, content: { text: request.content.text, mentions: [] } })),
+          delete: (request: DeleteRequest) => told(remove(request), live({ _tag: "MessageDeleted", thread: request.thread, messageId: request.messageId })),
+        };
+      });
+    const each = ["post", "edit", "delete"].map((operation) => `${operation} write-1: the service did not take it, and the bridge told of it`);
+    expect(await Promise.all([telling("Rejected"), telling("Unknown")].map(probed))).toEqual([each, each]);
   });
 
   test("pass if the service sends them back later", async () => {
     const late = connectedAs(({ events }) => ({ events: Stream.mapEffect(events, (event) => (isChange(event, "MessageEdited") || isChange(event, "MessageDeleted") ? Effect.delay(Effect.succeed(event), "500 millis") : Effect.succeed(event))) }));
     expect(await probed(late)).toEqual([]);
     expect(await alone(probeReport(late, "linked", { longest: briefly }, sessionProbes.filter(({ name }) => ["refused-session-and-edit", "refused-session-and-deletion"].includes(name))))).toEqual({ lines: [], failures: 0 });
+  });
+
+  const played = (...steps: ReadonlyArray<unknown>): BridgeCase => ({ id: "invented", rule: "Every message has its `thread`, in every state.", self: "person-1", starts: "linked", changeKinds: ["MessageCreated", "MessageEdited", "MessageDeleted"], steps: steps as BridgeCase["steps"] });
+  const [refused, no] = [{ service: { _tag: "NextWrite", ends: "refused" } }, { answer: { _tag: "Rejected", request: "write-1", reason: { _tag: "Forbidden" } } }];
+  const at = "2026-12-01T10:20:00.000Z";
+  const deleted = { change: { _tag: "MessageDeleted", thread: "chat-1", messageId: "message-4" }, source: "live" };
+  const removal = (author: string, mine: boolean, scope: string) => ({ engine: { _tag: "Delete", id: "write-1", chat: "chat-1", message: "message-4", author, mine, scope } });
+
+  test.each([
+    ["a message of somebody else is deleted", [removal("person-2", false, "self"), { answer: { _tag: "Submitted", request: "write-1" } }, deleted]],
+    ["a refused deletion succeeds on the phone", [refused, removal("person-1", true, "everyone"), no, { service: { _tag: "MessageGone", chat: "chat-1", id: "message-4" } }, deleted]],
+    ["a refused edit succeeds on the phone", [refused, { engine: { _tag: "Edit", id: "write-1", chat: "chat-1", message: "message-4", text: "One" } }, no, { service: { _tag: "MessageChanged", chat: "chat-1", id: "message-4", at, text: "Two" } }, { change: { _tag: "MessageEdited", thread: "chat-1", messageId: "message-4", timestamp: at, content: { text: "Two", mentions: [] } }, source: "live" }]],
+    ["a refused post succeeds on the phone", [refused, { engine: { _tag: "Post", id: "write-1", chat: "chat-1", text: "One" } }, no, { service: { _tag: "MessageSent", message: { chat: "chat-1", id: "message-9", at, from: "person-1", mine: true, text: "One" } } }, { change: { _tag: "MessageCreated", message: { id: "message-9", thread: "chat-1", timestamp: at, contentState: "normal", author: { id: "person-1", isSelf: true }, text: "One", mentions: [], attachments: [] } }, source: "live" }]],
+  ] as const)("pass if %s", async (_, steps) => {
+    expect(await problemsWith(defaultCandidate, played(...steps))).toEqual([]);
+  });
+
+  test("fail if a deletion on the own side never reaches the service", async () => {
+    const unsent = connectedAs(({ events, delete: remove }) => {
+      const more = Effect.runSync(Queue.unbounded<BridgeEvent>());
+      if (remove === undefined) return {};
+      return {
+        events: Stream.merge(events, Stream.fromQueue(more)),
+        delete: (request: DeleteRequest) => (request.scope === "everyone" ? remove(request) : Effect.as(Queue.offer(more, live({ _tag: "MessageDeleted", thread: request.thread, messageId: request.messageId })), { _tag: "Submitted", request: request.id } as const)),
+      };
+    });
+    expect(await probed(unsent)).toEqual(["on the own side, delete reached the service 0 times after an accepted answer, and a bridge sends once"]);
   });
 
   test("fail if the bridge keeps a deletion on the own side to itself", async () => {

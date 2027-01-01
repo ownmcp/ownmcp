@@ -18,19 +18,23 @@ const hasOutcome = Schema.is(Schema.Struct({ json: Schema.Struct({ _tag: Schema.
 
 const outcomeOf = (answer: Answered): OwnWrite["outcome"] => (hasOutcome(answer) ? answer.json._tag : "Unknown");
 
+const untaken: ReadonlyArray<NextWrite["ends"]> = ["refused", "paused", "unavailable"];
+
 const saidOf = ({ id, at, hides, until }: NextWrite) => ({ message: id, ...(at === undefined ? {} : { at }), ...(hides === undefined ? {} : { expires: until === undefined ? {} : { until } }) });
 
 export const watchedWrites = (engine: Engine, stage: Stage, self: string, problemsOf: (change: Change) => ReadonlyArray<string>): Watched => {
-  const writes: Array<OwnWrite> = [];
+  let writes: ReadonlyArray<OwnWrite> = [];
   let next: NextWrite | undefined;
-  const watching = (operation: OwnWrite["operation"], { id, thread, messageId }: { readonly id: string; readonly thread: { readonly id: string }; readonly messageId?: string }, asking: Effect.Effect<Answered>) =>
+  const heard = () => engine.known.events(engine.binding).length;
+  const watching = (operation: OwnWrite["operation"], { id, thread, messageId, authorId }: { readonly id: string; readonly thread: { readonly id: string }; readonly messageId?: string; readonly authorId?: string | null }, asking: Effect.Effect<Answered>) =>
     Effect.suspend(() => {
-      const after = engine.known.events(engine.binding).length;
+      const [after, began] = [heard(), Date.now()];
       return Effect.tap(asking, (answer) =>
         Effect.sync(() => {
           const said = operation === "post" && next !== undefined ? saidOf(next) : { message: messageId };
+          const isUntaken = next !== undefined && untaken.includes(next.ends);
           next = undefined;
-          writes.push({ operation, request: id, outcome: outcomeOf(answer), self, thread: thread.id, after, ...said });
+          writes = [...writes, { operation, request: id, outcome: outcomeOf(answer), self, thread: thread.id, after, began, isUntaken, ...(authorId === undefined ? {} : { author: authorId }), ...said }];
         }),
       );
     });
@@ -49,6 +53,7 @@ export const watchedWrites = (engine: Engine, stage: Stage, self: string, proble
       play: (happening) =>
         Effect.suspend(() => {
           if (happening._tag === "NextWrite") next = happening;
+          else if (happening._tag !== "NextLookup") writes = writes.map((write) => ({ until: heard(), ...write }));
           return stage.play(happening);
         }),
     },

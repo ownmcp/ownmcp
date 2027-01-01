@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Duration, Effect, Option, Queue, type Schema } from "effect";
 import type { Answered, Observed } from "../apps/engine/test/bridge/harness.ts";
-import { withWantedAuthor } from "../apps/engine/test/bridge/own-writes.ts";
+import { withWantedIds } from "../apps/engine/test/bridge/own-writes.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { type Asked, isObject, judged, lateAfter, type NamedProbe } from "./bridge-conformance-files.ts";
 import { withinTurns } from "../fixtures/chat/time.ts";
@@ -26,7 +26,7 @@ const posted = (asked: Asked, id: string, ends: "accepted" | "lost", place: { re
 
 const addressOf = ({ engine, sample }: Asked, { id, at }: { readonly id: string; readonly at: string }): Schema.JsonObject => ({ id, thread: { ...engine.address(sample.chat) }, timestamp: at, authorId: sample.self, contentState: "normal" });
 
-const isThePost = ({ engine }: Asked, answer: Answered, wanted: Schema.Json) => "json" in answer && isDeepStrictEqual(withWantedAuthor(engine, wanted, answer.json), wanted);
+const isThePost = ({ engine }: Asked, answer: Answered, wanted: Schema.Json) => "json" in answer && isDeepStrictEqual(withWantedIds(engine, wanted, answer.json), wanted);
 
 const lookedUp = (asked: Asked, id: string, when: string, isRight: (answer: Answered) => boolean, right: string) =>
   Effect.gen(function* () {
