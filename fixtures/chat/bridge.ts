@@ -33,6 +33,10 @@ const renewalLimit = Duration.seconds(30);
 
 const renewalAfterTheEnd = Duration.seconds(3);
 
+const firstPause = Duration.millis(20);
+
+const longestPause = Duration.seconds(1);
+
 const readOnly = ["history", "fetchMessage", "download", "getThread"] as const;
 
 const covered = capabilities.reads.flatMap((read) => read.covered);
@@ -355,6 +359,8 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       return checkpoint;
     };
 
+    let pause = firstPause;
+
     const listen = Effect.gen(function* () {
       const given = token;
       const { frames, send } = yield* opened(host, { token: given, after, signsIn: false }, origin);
@@ -363,6 +369,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         if (Option.isNone(taken)) return "lost" as const;
         const frame = taken.value;
         if ("welcome" in frame) {
+          pause = firstPause;
           yield* host.store.transact([renewalKey], () => (renewing === undefined ? { remove: [renewalKey], result: undefined } : { result: undefined }));
           yield* reportHealth("ready");
           if (after !== null && after.numbering !== frame.numbering) {
@@ -392,7 +399,8 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       yield* Deferred.await(begun);
       while ((yield* listen) === "lost") {
         yield* reportHealth("disconnected", ["ready"]);
-        yield* Effect.sleep("20 millis");
+        yield* Effect.sleep(pause);
+        pause = Duration.min(Duration.times(pause, 2), longestPause);
       }
     }).pipe(Effect.catch((error) => Effect.die(error)), Effect.forkScoped);
 
