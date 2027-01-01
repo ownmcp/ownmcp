@@ -80,11 +80,11 @@ const replying = (reply: Partial<SessionReply>) => answering({ kind: "reply", re
 
 describe("a tool that reads a page", () => {
   const cases: ReadonlyArray<readonly [string, ReplayCase, ReadonlyArray<number>]> = [
-    ["reads the page of its input", caseOf("search_people", { words: "ai", limit: 25 }, { result: shown("Found") }, [found("keywords=ai&start=0")]), [25]],
-    ["asks for the value of a filter first", caseOf("search_people", { words: "ai", knows: "pat" }, { result: { ...shown("Found"), ignoredFilters: ["knows"] } }, [member("urn:person:p-7"), found("keywords=ai&knows=%5B%22p-7%22%5D&start=0")]), [10]],
+    ["reads the page of its input", caseOf("search_people", { words: "ai", limit: 25 }, { result: shown("Found") }, [found("keywords=ai&start=0")]), [0]],
+    ["asks for the value of a filter first", caseOf("search_people", { words: "ai", knows: "pat" }, { result: { ...shown("Found"), ignoredFilters: ["knows"] } }, [member("urn:person:p-7"), found("keywords=ai&knows=%5B%22p-7%22%5D&start=0")]), [0]],
     ["opens no page after a lookup of another kind", caseOf("search_people", { words: "ai", knows: "pat" }, { error: "UpstreamChanged" }, [member("urn:company:7")]), []],
-    ["answers an empty page as an empty text", caseOf("search_people", { words: "ai" }, { result: shown("") }, [{ page: { url: `${site}/search/people/?keywords=ai&start=0` }, absent: true }]), [10]],
-    ["names a page that changed", caseOf("search_people", { words: "ai" }, { error: "UpstreamChanged" }, [{ page: { url: `${site}/search/people/?keywords=ai&start=0` }, failed: "UpstreamChanged" }]), [10]],
+    ["answers an empty page as an empty text", caseOf("search_people", { words: "ai" }, { result: shown("") }, [{ page: { url: `${site}/search/people/?keywords=ai&start=0` }, absent: true }]), [0]],
+    ["names a page that changed", caseOf("search_people", { words: "ai" }, { error: "UpstreamChanged" }, [{ page: { url: `${site}/search/people/?keywords=ai&start=0` }, failed: "UpstreamChanged" }]), [0]],
     ["refuses a continuation that it never gave", caseOf("search_people", { words: "ai", continuation: "search:3" }, { error: "InputInvalid" }, []), []],
   ];
 
