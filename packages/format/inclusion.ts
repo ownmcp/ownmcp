@@ -71,9 +71,16 @@ const spareName = (taken: (name: string) => boolean, index = -1): string => {
 
 const targetOf = (reference: string, definitions: JsonObject): Json => own(definitions, JsonPointer.unescapeToken(reference.slice("#/$defs/".length))) ?? false;
 
+export const admitsNothing = (schema: Json | undefined): boolean => {
+  if (schema === false) return true;
+  const refused = isObject(schema) && Object.keys(schema).length === 1 ? own(schema, "not") : undefined;
+  return isObject(refused) && Object.keys(refused).length === 0;
+};
+
 export const resolve = (schema: Json, definitions: JsonObject): Json => {
   const reference = isObject(schema) ? own(schema, "$ref") : undefined;
-  return typeof reference === "string" ? resolve(targetOf(reference, definitions), definitions) : schema;
+  if (typeof reference === "string") return resolve(targetOf(reference, definitions), definitions);
+  return admitsNothing(schema) ? false : schema;
 };
 
 export const defaultOf = (schema: Json, definitions: JsonObject): Json | undefined => {

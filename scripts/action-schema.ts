@@ -2,7 +2,7 @@ import { $ } from "bun";
 import { type JsonSchema, JsonPointer, Schema, SchemaAST } from "effect";
 import type { Rpc } from "effect/rpc";
 import { actions, audienceOf, effectOf, mcpOf } from "../packages/actions/registry.ts";
-import { type Gap, within } from "../packages/format/inclusion.ts";
+import { admitsNothing, type Gap, within } from "../packages/format/inclusion.ts";
 import type { Json } from "../packages/format/source.ts";
 
 type JsonObject = { readonly [name: string]: Json };
@@ -195,7 +195,7 @@ const members = (base: Json | undefined, candidate: Json | undefined) => [...new
 
 const target = (schema: Json | undefined, definitions: JsonObject, seen: ReadonlySet<string> = new Set()): Json | undefined => {
   const reference = at(schema, "$ref");
-  if (typeof reference !== "string" || !reference.startsWith("#/$defs/") || seen.has(reference)) return schema;
+  if (typeof reference !== "string" || !reference.startsWith("#/$defs/") || seen.has(reference)) return admitsNothing(schema) ? false : schema;
   return target(at(definitions, JsonPointer.unescapeToken(reference.slice("#/$defs/".length))), definitions, new Set([...seen, reference]));
 };
 
@@ -206,13 +206,14 @@ const listAt = (schema: JsonObject, name: string): ReadonlyArray<Json> => {
   return Array.isArray(value) ? value : [];
 };
 
-const dropped = ({ side }: Scope, base: JsonObject, candidate: JsonObject, path: ReadonlyArray<string>): ReadonlyArray<string> => {
-  if (side === "input") return [];
+const dropped = (scope: Scope, base: JsonObject, candidate: JsonObject, path: ReadonlyArray<string>): ReadonlyArray<string> => {
+  if (scope.side === "input") return [];
   const required = new Set(listAt(base, "required"));
   const kept = at(candidate, "properties");
   return members(at(base, "properties"), undefined)
-    .filter((name) => !required.has(name) && !(isObject(kept) && Object.hasOwn(kept, name)))
-    .map((name) => `the candidate drops the output field /${side}${pointer([...path, "properties", name])}`);
+    .filter((name) => !required.has(name) && target(at(at(base, "properties"), name), scope.base) !== false)
+    .filter((name) => !(isObject(kept) && Object.hasOwn(kept, name)) || target(at(kept, name), scope.candidate) === false)
+    .map((name) => `the candidate drops the output field /${scope.side}${pointer([...path, "properties", name])}`);
 };
 
 const fieldAt = (alternative: Json, name: string, definitions: JsonObject) => target(at(at(target(alternative, definitions), "properties"), name), definitions);
@@ -250,7 +251,7 @@ const unreadChanges = (scope: Scope, before: Json | undefined, after: Json | und
   if (references.some((reference) => reference !== undefined) && visited.has(key)) return [];
   const seen = new Set([...visited, key]);
   const [base, candidate] = [target(before, scope.base), target(after, scope.candidate)];
-  if (base === undefined || candidate === undefined) return [];
+  if (base === undefined || candidate === undefined || (scope.side === "input" ? base : candidate) === false) return [];
   if (Bun.deepEquals(base, candidate, true) && (scope.sameDefinitions || !hasReference(base))) return [];
   const inconclusiveHere = (keywords: ReadonlyArray<string>) => [`the comparison is inconclusive at /${scope.side}${pointer(path)}: the comparator does not read ${keywords.join(", ")}`];
   if (!isObject(base) || !isObject(candidate)) {
