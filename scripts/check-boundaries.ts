@@ -35,6 +35,7 @@ const developmentTracer = "effect/devtools";
 const developmentSources = new Set(["apps/engine/src/development.ts", "apps/engine/src/development-allowlist.ts"]);
 const builtinNames = new Set(["builtinModules", "isBuiltin"]);
 const unreadLoads: readonly { readonly file: string; readonly reason: string }[] = [
+  { file: "apps/engine/src/bridge/folder-bridge.ts", reason: "It loads a bridge from a folder of its developer, for an engine that started with --dev." },
   { file: "apps/engine/src/bridge/resolution.ts", reason: "It keeps each require of a bridge library inside the checked tree." },
   { file: "apps/engine/test/bridge/worker-entry.ts", reason: "It loads the library of a test from the tree that the test wrote." },
 ];
@@ -104,7 +105,7 @@ export const line: Line = {
     "apps/engine": {
       imports: {
         ...workspace("actions", "bridge-sdk", "browser", "contracts", "core", "format", "front", "icu", "mirror", "protocol", "views"),
-        ...effect("", "ai", "cli", "crypto", "devtools", "http", "net", "persistence", "process", "reactivity", "rpc", "socket", "sql"),
+        ...effect("", "ai", "chat", "cli", "crypto", "devtools", "http", "net", "persistence", "process", "reactivity", "rpc", "socket", "sql"),
         "@effect/platform-bun/BunHttpServer": "4.2.0",
         "@effect/platform-bun/BunServices": "4.2.0",
         "clockworktz/tzdb": "1.0.2",

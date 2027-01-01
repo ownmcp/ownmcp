@@ -1,11 +1,26 @@
+const kibi = 1024;
+const mebi = 1024 * kibi;
+
 export const limits = {
-  frameBytes: 1024 * 1024,
-  pieceBytes: 512 * 1024,
+  frameBytes: mebi,
+  messageBytes: 64 * mebi,
+  pieceBytes: 512 * kibi,
+  piecesAtOnce: 4,
+  eventsAtOnce: 64,
+  eventBytes: 4 * mebi,
+  callsAtOnce: 32,
+  callBytes: 8 * mebi,
+  busyMillis: 2_000,
   readyMillis: 30_000,
   lockMillis: 10_000,
+  settleMillis: 1_000,
+  lastAnswersMillis: 500,
   cleanEndMillis: 5_000,
   hardEndMillis: 5_000,
   drainMillis: 1_000,
+  startsAtOnce: 6,
+  startsWithinMillis: 600_000,
+  restartMillis: 1_000,
 };
 
 export type WorkerLimits = Pick<typeof limits, "readyMillis" | "lockMillis" | "cleanEndMillis" | "hardEndMillis">;

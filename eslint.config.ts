@@ -40,7 +40,7 @@ export default defineConfig(
   },
   {
     files: ["apps/engine/src/**", "packages/**"],
-    ignores: ["**/*.test.ts"],
+    ignores: ["**/*.test.ts", "apps/engine/src/bridge/folder-bridge.ts"],
     rules: {
       "no-restricted-syntax": [
         "error",

@@ -7,12 +7,13 @@ import { scratch } from "../../test/harness.ts";
 import { bridge } from "../../test/bridge/library.ts";
 import { appOf, engineWith, isAlive, linesOf, opened, outcomeOf, placeOf, settled, workerProgram } from "../../test/bridge/worker.ts";
 import type { RunningWorker } from "./supervisor.ts";
-import { encodeFrame } from "./wire.ts";
+import { engineFrame, workerFrame } from "./wire.ts";
+import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 
 const quiet = "export default () => null;";
 const canary = "canary-of-a-message";
 
-const counted = (starts: string) => ({ program: { ...workerProgram, args: [...workerProgram.args, starts] } });
+const counted = (starts: string) => ({ program: { ...workerProgram, args: [...workerProgram.args, JSON.stringify({ starts })] } });
 const lastOf = async (result: RunningWorker | string) => (typeof result === "string" ? result : { end: await Effect.runPromise(result.end), isAlive: isAlive(result.pid) });
 
 describe("the start of a worker", () => {
@@ -44,7 +45,7 @@ export default ({ binding, wasm, found }) => ({
     const { wasm, folder, variables, ...rest } = Schema.decodeUnknownSync(Told)(told());
     const needed = new Set(["systemdrive", "systemroot", "windir", "__cf_user_text_encoding"]);
     expect({ ...rest, wasm: new Map(wasm).get("large.wasm"), variables: variables.filter((name) => !needed.has(name.toLowerCase())) }).toEqual({
-      binding: { account: "a", route: "r", generation: 1 },
+      binding: { account: "a", route: "linked", generation: 1 },
       found: [],
       args: ["bridge-worker"],
       wasm: hash(module),
@@ -74,7 +75,7 @@ export default ({ binding, wasm, found }) => ({
     ["fails later in its start", `export default () => new Promise((_, reject) => setTimeout(reject, 20, new Error("${canary}")));`, "library"],
     ["fails outside of its start", `setTimeout(() => { throw new Error("${canary}"); }, 20); export default () => new Promise(() => {});`, "library"],
     ["leaves a rejection of its start alone", `Promise.reject(new Error("${canary}")); export default () => new Promise(() => {});`, "library"],
-    ["says that it ended before it was ready", `import { writeSync } from "node:fs"; writeSync(1, Buffer.from("${Buffer.from(encodeFrame({ _tag: "Ended" })).toString("base64")}", "base64")); export default () => new Promise(() => {});`, "broken frame"],
+    ["says that it ended before it was ready", `import { writeSync } from "node:fs"; writeSync(1, Buffer.from("${Buffer.from(workerFrame({ _tag: "Ended" })).toString("base64")}", "base64")); export default () => new Promise(() => {});`, "broken frame"],
     ["ends its process", "process.exit(3);", "exited"],
     ["ends its process and leaves another one on its pipes", `import { spawn } from "node:child_process"; spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" }); process.exit(3);`, "exited"],
     ["ends its process and leaves one of another group on its pipes", `import { spawn } from "node:child_process"; spawn(process.execPath, ["-e", "setTimeout(() => {}, 6000)"], { stdio: "inherit", detached: true }); process.exit(3);`, "exited"],
@@ -88,6 +89,11 @@ export default ({ binding, wasm, found }) => ({
     const pids = linesOf(starts).map(Number);
     expect({ result, started: pids.length, alive: pids.filter(isAlive) }).toEqual({ result: reason, started: 1, alive: [] });
     await close();
+  }, 60_000);
+
+  test("without a program of its own runs the engine from its source, which has no such bridge", async () => {
+    const { worker: { program, ...worker } } = await placeOf([appOf(quiet)]);
+    expect({ outcome: await outcomeOf(worker), program: program?.args.length }).toEqual({ outcome: "unknown bridge", program: 3 });
   }, 60_000);
 
   test("a program that is absent gives a fixed reason", async () => {
@@ -104,11 +110,11 @@ export default ({ binding, wasm, found }) => ({
 
 describe("a broken frame from the engine", () => {
   const start = (size: number) =>
-    encodeFrame({ _tag: "Start", id: bridge, root: "/", placements: [], binding: { account: "a", route: "r", generation: 1 }, folders: { directory: "/", assets: "/" }, lockMillis: 0, wasm: [{ placement: "node_modules/app", member: "a.wasm", size }] });
+    engineFrame({ _tag: "Start", id: bridge, root: "/", placements: [], binding: { account: "a", route: RouteId.make("r"), generation: 1 }, folders: { directory: "/", assets: "/" }, lockMillis: 0, wasm: [{ placement: "node_modules/app", member: "a.wasm", size }] });
   const cases: readonly (readonly [string, readonly Uint8Array[]])[] = [
     ["a text", [Buffer.from(canary)]],
-    ["an end before the start", [encodeFrame({ _tag: "End" })]],
-    ["more WASM bytes than named", [start(2), encodeFrame({ _tag: "Piece", bytes: new Uint8Array(3) })]],
+    ["an end before the start", [engineFrame({ _tag: "End" })]],
+    ["more WASM bytes than named", [start(2), engineFrame({ _tag: "Piece", bytes: new Uint8Array(3) })]],
   ];
   test.each(cases)("%s ends the worker with one fixed answer", async (_, frames) => {
     const child = Bun.spawn([workerProgram.executable, ...workerProgram.args], { cwd: scratch("worker"), env: {}, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
@@ -117,7 +123,7 @@ describe("a broken frame from the engine", () => {
     const timer = setTimeout(() => child.kill("SIGKILL"), 20_000);
     const [output, errors] = await Promise.all([child.stdout.bytes(), child.stderr.text(), child.exited]);
     clearTimeout(timer);
-    expect({ output: Buffer.from(output).toString(), errors }).toEqual({ output: Buffer.from(encodeFrame({ _tag: "Failed", reason: "broken frame" })).toString(), errors: "" });
+    expect({ output: Buffer.from(output).toString(), errors }).toEqual({ output: Buffer.from(workerFrame({ _tag: "Failed", reason: "broken frame" })).toString(), errors: "" });
   }, 60_000);
 });
 
@@ -143,7 +149,7 @@ export const close = async () => { await speak(); return "closed"; };`;
     const { engine, started, stop } = await engineWith([appOf(speaking)]);
     const { pid } = await started;
     await stop();
-    expect({ output: await engine.output(), isGone: await settled(() => !isAlive(pid)) }).toEqual({ output: `${JSON.stringify({ pid })}\n`, isGone: true });
+    expect({ output: await engine.output(), isGone: await settled(() => !isAlive(pid)) }).toEqual({ output: `${JSON.stringify({ pid })}\nbridge worker of account a started 0\nbridge worker of account a is ready 0\n`, isGone: true });
   }, 60_000);
 
   test("straight to the pipe before the start is done is a broken frame", async () => {

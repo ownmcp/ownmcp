@@ -2,10 +2,10 @@ import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Data, Effect, Exit, Result, Scope } from "effect";
-import type { Target } from "../version.ts";
+import type { Build } from "../version.ts";
 import { lockedMembers } from "./fingerprint.ts";
 import { codeOf, type Generations } from "./generation.ts";
-import { type BridgeLock, type Placement, placementsOf } from "./lock.ts";
+import { type LockedBridges, type Placement, placementsOf } from "./lock.ts";
 
 export type IncompatibleReason = "not in the lock" | "not fetched" | "archive" | "missing file" | "changed file" | "added file" | "unreadable file";
 
@@ -73,7 +73,7 @@ export const checkedInPlace = (generations: Generations, folder: string, placeme
     return yield* isInPlace ? checkedTree(folder, placements) : Effect.fail(incompatible("missing file"));
   });
 
-export type BridgeOptions = { readonly generations: Generations; readonly lock: BridgeLock; readonly target: Target };
+export type BridgeOptions = { readonly generations: Generations; readonly lock: LockedBridges; readonly target: Build["target"] };
 
 export const loadLibrary = ({ generations, lock, target }: BridgeOptions, id: string): Effect.Effect<Library, Incompatible, Scope.Scope> =>
   Effect.gen(function* () {
