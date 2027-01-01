@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { Effect, Option } from "effect";
+import { Duration, Effect, Option, Result } from "effect";
 import { TestClock } from "effect/testing";
 import { type ConnectEngine, connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
@@ -32,6 +32,20 @@ describe("the sign-ins of one bridge", () => {
         const third = yield* start({ integration: "relay", site: north });
         const running = yield* connects.running;
         expect({ apart: first.attempt !== second.attempt, joined: third === first.attempt, sites: [first.run.site, second.run.site], running: running.map(({ site }) => site) }).toEqual({ apart: true, joined: true, sites: [north, south], running: [north, south] });
+      }),
+    );
+  });
+
+  test("at a site that asks to wait are held back there, and open at another site", () => {
+    const bridge = scriptedBridge();
+    return withBridges("accounts-site-limit", { relay: bridge }, ({ begins, connects, word }) =>
+      Effect.gen(function* () {
+        const { attempt, run } = yield* begins(bridge, { integration: "relay", site: north });
+        run.ends({ _tag: "Unproven", reason: "RateLimited", retryAfter: Duration.seconds(90) });
+        yield* word(attempt, "Cooldown");
+        const held = yield* Effect.flip(connects.start({ integration: "relay", site: north }));
+        const other = yield* begins(bridge, { integration: "relay", site: south });
+        expect({ held: held._tag, runs: bridge.runs.map(({ site }) => site), other: other.run.site }).toEqual({ held: "Cooldown", runs: [north, south], other: south });
       }),
     );
   });
@@ -171,6 +185,31 @@ describe("an assistant", () => {
         yield* word(later.attempt, "refused");
         const person = yield* begins(bridge, { integration: "relay" });
         expect({ again, runs, attempts: new Set([expired, refused, later, person].map(({ attempt }) => attempt)).size }).toEqual({ again: { state: "refused", attempt: refused.attempt }, runs: 2, attempts: 4 });
+      }),
+    );
+  });
+
+  test.each([
+    ["another assistant", "GrantDenied", 0],
+    ["the person", "opening", 1],
+  ] as const)("without the right to the proven account stays refused for 600 seconds, and after an attempt of %s its next start ends with %s", (whose, word, more) => {
+    const bridge = scriptedBridge({ accounts: "several" });
+    return withBridges("accounts-denied", { relay: bridge }, ({ beginsFor, begins, connected, connects, word: reads }) =>
+      Effect.gen(function* () {
+        const account = yield* connected(bridge, { integration: "relay" }, "ann");
+        yield* TestClock.adjust(1_000);
+        const guest = guestWith("work", []);
+        const denied = yield* beginsFor(bridge, guest, { integration: "relay" });
+        denied.run.ends({ _tag: "Proven", identity: { authority: "relay.example", subject: "ann" } });
+        yield* reads(denied.attempt, "GrantDenied");
+        yield* TestClock.adjust(1_000);
+        const between = yield* whose === "the person" ? begins(bridge, { integration: "relay" }) : beginsFor(bridge, guestWith("home", [account]), { integration: "relay" });
+        between.run.ends({ _tag: "WaitEnded", cause: "expired" });
+        yield* reads(between.attempt, "expired");
+        const before = bridge.runs.length;
+        const next = yield* Effect.result(connects.startFor(guest, { integration: "relay" }));
+        yield* more > 0 ? until(Effect.sync(() => bridge.runs.length > before)) : settled;
+        expect({ next: wordOf(Result.isSuccess(next) ? next.success : next.failure), runs: bridge.runs.length - before }).toEqual({ next: word, runs: more });
       }),
     );
   });

@@ -212,7 +212,7 @@ export const mirrorMigrations = {
     "CREATE INDEX entity_scope ON entity (scope, kind) WHERE class = 'log' AND removed_at IS NULL",
     "CREATE INDEX entity_author ON entity (attribution ->> '$.author.id') WHERE kind = 'message' AND class = 'log' AND removed_at IS NULL AND attribution ->> '$.author.id' IS NOT NULL",
   ),
-  "0011_bridge_session": run("CREATE TABLE bridge_session (kind TEXT NOT NULL CHECK (kind IN ('format', 'site', 'key')), name TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (kind, name), CHECK (kind = 'key' OR name = ''))"),
+  "0011_bridge_session": run("CREATE TABLE bridge_session (kind TEXT NOT NULL CHECK (kind IN ('format', 'site', 'folder', 'key')), name TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (kind, name), CHECK (kind = 'key' OR name = ''))"),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";

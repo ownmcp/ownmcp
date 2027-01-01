@@ -1,6 +1,8 @@
 import { type SessionStoreError, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
-import type { HeldState, StateMigration } from "@ownmcp.dev/bridge-sdk/state-format";
+import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
+import type { HeldState, StateMigration, StateVersion } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Data, Effect, type Scope } from "effect";
+import { limits } from "./limits.ts";
 import type { Health } from "./remote.ts";
 
 export type SessionChanges = { readonly set: HeldState; readonly remove: ReadonlyArray<string> };
@@ -15,12 +17,22 @@ export type SessionKeeper = {
   readonly replace: (steps: ReadonlyArray<StateMigration>, next: HeldState, isCurrent: () => boolean) => Effect.Effect<void, SessionStoreError>;
 };
 
+export type SignedSession = { readonly format: StateVersion; readonly site: SiteAddress | undefined; readonly folder: string; readonly held: HeldState };
+
+const encoder = new TextEncoder();
+
+const bytesIn = (held: HeldState) => [...held].reduce((sum, [name, value]) => sum + encoder.encode(name).length + value.length, 0);
+
+const tooLarge = Effect.die(new Error("The session of a sign-in is too large."));
+
 export const memoryKeeper = (saved: HeldState = new Map()) => {
   let held = saved;
   const change = (next: () => HeldState, isCurrent: () => boolean) =>
     Effect.suspend(() => {
       if (!isCurrent()) return Effect.fail(new WriterRetired());
-      held = next();
+      const changed = next();
+      if (bytesIn(changed) > limits.sessionBytes) return tooLarge;
+      held = changed;
       return Effect.void;
     });
   const keeper: SessionKeeper = {
@@ -31,4 +43,18 @@ export const memoryKeeper = (saved: HeldState = new Map()) => {
     replace: (_, next, isCurrent) => change(() => next, isCurrent),
   };
   return { keeper, held: () => held };
+};
+
+export const copyingKeeper = (saved: SessionKeeper) => {
+  const { keeper, held } = memoryKeeper();
+  const copied = Effect.gen(function* () {
+    const steps = yield* saved.opened;
+    yield* keeper.replace(steps, yield* saved.read(yield* saved.names("")), () => true);
+    return steps;
+  });
+  const opened = Effect.scoped(copied).pipe(
+    Effect.catchDefect(() => Effect.as(Effect.logWarning("The saved session of an account could not be read, so its sign-in begins without it."), [])),
+    Effect.orElseSucceed((): ReadonlyArray<StateMigration> => []),
+  );
+  return { keeper: { ...keeper, opened } satisfies SessionKeeper, held };
 };
