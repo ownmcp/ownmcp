@@ -1,6 +1,6 @@
 import { type Effect, type Redacted, Schema } from "effect";
-import { isAtPlace, isLink, isWebAddress, networkAddress } from "./address.ts";
-import { AppScheme, type SignInPlaces, type SiteAddress } from "./capabilities.ts";
+import { isAppScheme, isAtPlace, isLink, isWebAddress, networkAddress } from "./address.ts";
+import { type SignInPlaces, SignInScheme, type SiteAddress } from "./capabilities.ts";
 import { ProvenIdentity } from "./identity.ts";
 
 const Id = Schema.NonEmptyString;
@@ -39,7 +39,7 @@ const asked = { place: StepPlace, fields: Schema.NonEmptyArray(InputField), refu
 const offered = {
   Input: asked,
   Unlock: asked,
-  Browser: { place: StepPlace, address: WebAddress, scheme: AppScheme },
+  Browser: { place: StepPlace, address: WebAddress, scheme: SignInScheme },
   OAuth: { place: StepPlace, address: WebAddress },
   Display: {
     place: StepPlace,
@@ -56,11 +56,17 @@ export type OfferedStep = typeof OfferedStep.Type;
 export const allowsStep = ({ pages, schemes }: SignInPlaces, step: OfferedStep, site?: SiteAddress): boolean => {
   const opens = (address: string) => {
     const url = networkAddress(address);
-    return url === undefined ? schemes.includes(new URL(address).protocol.slice(0, -1)) : pages.some((page) => isAtPlace(url, page, site));
+    if (url !== undefined) return pages.some((page) => isAtPlace(url, page, site));
+    const scheme = new URL(address).protocol.slice(0, -1);
+    return isAppScheme(scheme) && schemes.includes(scheme);
+  };
+  const isUnderSite = (address: string) => {
+    const url = networkAddress(address);
+    return url !== undefined && isAtPlace(url, "site", site);
   };
   switch (step._tag) {
     case "Browser":
-      return opens(step.address) && schemes.includes(step.scheme);
+      return opens(step.address) && schemes.includes(step.scheme) && (step.scheme !== "site" || isUnderSite(step.address));
     case "OAuth":
       return opens(step.address);
     case "Display":
