@@ -12,6 +12,7 @@ import { Cause, DateTime, Deferred, Duration, Effect, Fiber, Option, Queue, type
 import capabilities from "./capabilities.json";
 import { type Happening, type Mark, Sent } from "./happening.ts";
 import { callOrigin, clientHeader, digestHeader, type Hello, namedAddress, Pushed, sizeHeader, socketOrigin, Welcome } from "./service.ts";
+import { withinTurns } from "./time.ts";
 
 const platform = capabilities.descriptor.platform;
 
@@ -324,7 +325,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
 
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
-        yield* Effect.timeoutOption(settled, renewalAfterTheEnd);
+        yield* withinTurns(settled, renewalAfterTheEnd);
         if (renewing !== undefined) yield* Fiber.interrupt(renewing);
       }),
     );

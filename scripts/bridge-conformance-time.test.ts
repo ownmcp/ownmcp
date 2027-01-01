@@ -5,7 +5,7 @@ import defaultCandidate from "../fixtures/chat/candidate.ts";
 import type { BridgeCase, Candidate } from "../fixtures/chat/case.ts";
 import type { Bridge } from "../packages/bridge-sdk/index.ts";
 import { resendWatch, runCase } from "./bridge-conformance.ts";
-import { turnsOf, withinTurns } from "./bridge-conformance-time.ts";
+import { turnsOf, withinTurns } from "../fixtures/chat/time.ts";
 
 const longest = Duration.seconds(1);
 

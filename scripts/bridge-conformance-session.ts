@@ -3,7 +3,7 @@ import type { Observed } from "../apps/engine/test/bridge/harness.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import { type Call, calls, hasAnswered, stopped, withPatience } from "./bridge-conformance-calls.ts";
 import { apart, type Asked, isObject, isSoon, judged, type Judged, lateAfter, type NamedProbe } from "./bridge-conformance-files.ts";
-import { withinTurns } from "./bridge-conformance-time.ts";
+import { withinTurns } from "../fixtures/chat/time.ts";
 
 const stateIn = (seen: Observed) => ("json" in seen && isObject(seen.json) && seen.json["_tag"] === "Health" ? String(seen.json["state"]) : undefined);
 
