@@ -193,6 +193,22 @@ const lackIn = ({ found, known, pending, deletion }: Pick<Model, "found" | "know
   return known === null || account === null || state === null || !removable(state) ? null : accountLack(known, account);
 };
 
+const signsInNow = ({ found, known, pending, deletion }: Pick<Model, "found" | "known" | "pending" | "deletion">) => {
+  const { account, state } = seenBy({ found, pending, deletion });
+  const signIn = account === null || known === null || state === "removing" || state === "deleting" ? null : signInFor(known, targetOf(account));
+  return signIn !== null && isRunning(signIn);
+};
+
+const isStopped = (model: Pick<Model, "found" | "known" | "pending" | "deletion">) => {
+  const { state } = seenBy(model);
+  return signsInNow(model) || (state !== null && needsPerson(state));
+};
+
+const hasSwitch = (model: Pick<Model, "found" | "known" | "pending" | "deletion" | "stores">) => {
+  const { state } = seenBy(model);
+  return state !== null && removable(state) && !isStopped(model) && lackIn(model) === null && accountsOpen(model.stores);
+};
+
 const standing = (refusal: Model["refusal"], { account }: Found) => (refusal !== null && account !== null && unmet(refusal.change, account.state) ? refusal : null);
 
 const targetOf = ({ selector, integration }: NonNullable<Found["account"]>): Target => ({ integration, account: selector });
@@ -267,7 +283,7 @@ export const AccountNoDeps = Html.component({
       if (seen.state === null) return next.found === null || focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
       const unused = !removable(seen.state);
       const lack = lackIn(next);
-      const left = { use: (unused && seenBy($.model).state !== seen.state) || lackIn($.model)?._tag !== lack?._tag, limits: unused || lack !== null || !limitsOpen(next.stores), times: unused || lack !== null || !areOpen(next.stores, "settings"), hint: unused || lack !== null || !accountsOpen(next.stores), more: offersOf(next).length === 0, again: stepIn(seen, heldBy(next)) !== stepIn(seenBy($.model), heldBy($.model)), details: seen.state === "deleting" };
+      const left = { use: (unused && seenBy($.model).state !== seen.state) || lackIn($.model)?._tag !== lack?._tag || (hasSwitch($.model) && !hasSwitch(next)), limits: unused || lack !== null || !limitsOpen(next.stores), times: unused || lack !== null || !areOpen(next.stores, "settings"), hint: unused || lack !== null || !accountsOpen(next.stores), more: offersOf(next).length === 0, again: stepIn(seen, heldBy(next)) !== stepIn(seenBy($.model), heldBy($.model)), details: seen.state === "deleting" };
       return Object.entries(left).some(([part, gone]) => part === focused && gone) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
     };
     const show = (read: Found, focused: string | null, change: Partial<Model>) => {
@@ -386,8 +402,7 @@ export const AccountNoDeps = Html.component({
     const shut = waiting !== null || !areOpen(stores, "accounts");
     const offers = offersOf(model);
     const use = state === null ? null : inUse(state);
-    const signIn = account === null || known === null ? null : signInFor(known, targetOf(account));
-    const signsIn = signIn !== null && isRunning(signIn) && state !== "removing" && state !== "deleting";
+    const signsIn = signsInNow(model);
     const lack = lackIn(model);
     const connecting = account === null || known === null || state === null || (tells(seen) && !signsIn) ? null : signInRow(h, known, account, state, { waits: waiting !== null, lack });
     const connected = account !== null && state !== null && removable(state);
@@ -417,7 +432,9 @@ export const AccountNoDeps = Html.component({
                 ? lackRow(h, lack, site?.label ?? account.integration, { known, linked, waits: waiting !== null })
                 : state === "removing"
                 ? row(h).key("removing").children(texts(h).children(h.p.class("text-sm leading-5 font-medium").children(accountCopy.removing), status(h).children(late ? accountCopy.removingLate : accountCopy.removingSoon)))
-                : use === null
+                : connecting !== null && isStopped(model)
+                  ? null
+                : use === null || !hasSwitch(model)
                   ? row(h).key("unusable").children(h.p.class("text-sm leading-5 font-medium").children(accountCopy.unusable))
                   : row(h).key("usable").children(
                       texts(h).children(h.label.attr("for", "account-use").class("text-sm leading-5 font-medium").children(accountCopy.use), status(h).children(pending === "pause" ? accountCopy.ending : null)),

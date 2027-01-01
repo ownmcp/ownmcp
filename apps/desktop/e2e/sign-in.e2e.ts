@@ -1432,15 +1432,15 @@ test.describe("the page of one account", () => {
     return { ...shown, panel, use: page.getByRole("switch", { name: "Assistants and apps can use this account" }) };
   };
 
-  for (const [state, text, button, switches] of [
-    ["signedOut", "You are signed out of LinkedInSign in again so that assistants and apps can reach LinkedIn.", "Sign in again", 1],
-    ["checkpoint", "LinkedIn wants to confirm that it is youConfirm it in OwnMCP so that assistants and apps can reach LinkedIn.", "Open LinkedIn", 1],
-    ["disconnected", "Assistants and apps cannot use this account", "Connect again", 0],
+  for (const [state, text, button] of [
+    ["signedOut", "You are signed out of LinkedInSign in again so that assistants and apps can reach LinkedIn.", "Sign in again"],
+    ["checkpoint", "LinkedIn wants to confirm that it is youConfirm it in OwnMCP so that assistants and apps can reach LinkedIn.", "Open LinkedIn"],
+    ["disconnected", "Assistants and apps cannot use this account", "Connect again"],
   ] as const) {
-    test(`has the sentence and the button for ${state} above the switch`, async ({ page }) => {
+    test(`has the sentence and the button for ${state} in place of the switch`, async ({ page }) => {
       const { panel, use, dialog, press } = await own(page, state);
       await expect(panel.locator("[data-sign-in]")).toHaveText(`${text}${button}`);
-      await expect(use).toHaveCount(switches);
+      await expect(use).toHaveCount(0);
       await panel.getByRole("button", { name: button }).click();
       await press("Sign in").click();
       await expect.poll(async () => (await calls(page)).starts).toHaveLength(1);
@@ -1449,10 +1449,23 @@ test.describe("the page of one account", () => {
       await expect(panel.getByRole("button", { name: "Continue" })).toBeFocused();
       await expect(panel).toContainText("Signing in to LinkedIn");
       await expect(page.locator("[data-location] [data-slot=badge]")).toHaveText("Signing in");
+      await expect(use).toHaveCount(0);
       await move(page, closedEarly);
       await expect(panel).toContainText(`Sign-in to LinkedIn did not finish${early}Try again`);
     });
   }
+
+  test("hides the switch during a sign-in and shows the earlier pause after it", async ({ page }) => {
+    const { panel, use } = await own(page, "paused");
+    await expect(use).not.toBeChecked();
+    await startedElsewhere(page, { integration: "linkedin", account: "linkedin-1" });
+    await reread(page);
+    await expect(panel).toContainText("Signing in to LinkedIn");
+    await expect(use).toHaveCount(0);
+    await move(page, closedEarly);
+    await expect(use).not.toBeChecked();
+    expect(await page.evaluate(() => window.ownmcpShell.resumes)).toEqual([]);
+  });
 
   test("leaves the focus on Connect again when the accounts are read again", async ({ page }) => {
     const { panel } = await own(page, "disconnected");
