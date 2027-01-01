@@ -14,6 +14,7 @@
     "mine": { "id": "3A00000000000216", "at": "2026-12-01T10:15:00.000Z" },
     "later": { "id": "3A00000000000221", "at": "2026-12-01T10:20:00.000Z" }
   },
+  "reactionsPerPerson": "one",
   "cases": [
     {
       "id": "code-replaced-twice",
@@ -155,6 +156,8 @@
           },
           "source": "live"
         },
+        { "service": { "_tag": "SameAs", "kind": "person", "old": "100000000000001@lid", "now": "12025550101@s.whatsapp.net", "learned": "session" } },
+        { "event": { "_tag": "AliasFound", "alias": { "kind": "person", "from": "100000000000001@lid", "to": "12025550101@s.whatsapp.net", "evidence": "session" } } },
         { "service": { "_tag": "SameAs", "kind": "thread", "old": "12025550101@s.whatsapp.net", "now": "100000000000001@lid", "learned": "session" } },
         { "event": { "_tag": "AliasFound", "alias": { "kind": "thread", "from": "12025550101@s.whatsapp.net", "to": "100000000000001@lid", "evidence": "session" } } },
         { "engine": { "_tag": "OwnChat" } },
@@ -234,7 +237,7 @@
       "changeKinds": ["MessageCreated"],
       "steps": [
         { "service": { "_tag": "FileHeld", "id": "file-1", "host": "media-invented-1", "outside": true, "content": "An invented drawing" } },
-        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000051", "at": "2026-12-01T10:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "A drawing on another server", "files": [{ "id": "file-1" }] } } },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000051", "at": "2026-12-01T10:00:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "text": "A drawing on another server", "files": [{ "id": "file-1", "size": 19 }] } } },
         {
           "change": {
             "_tag": "MessageCreated",
@@ -246,7 +249,7 @@
               "author": { "id": "12025550102@s.whatsapp.net", "isSelf": false },
               "text": "A drawing on another server",
               "mentions": [],
-              "attachments": [{ "id": "file-1" }]
+              "attachments": [{ "id": "file-1", "size": 19 }]
             }
           },
           "source": "live"
