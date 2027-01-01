@@ -2,51 +2,61 @@ import { CoreType, coreVersion, resemblingCoreTypes } from "@ownmcp.dev/contract
 import { pointerOf } from "@ownmcp.dev/contracts/errors";
 import { Period } from "@ownmcp.dev/contracts/settings";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
+import { inputIssuesOf, normalizeOrigin, originReason, pathIssueOf, placeholders, queryTemplates } from "./address-check.ts";
 import { BrandColor, logoFile } from "./brand.ts";
+import { otherFields, Press, PressTask, WriteTask } from "./change.ts";
 import { coreGaps } from "./conformance.ts";
 import { type Located, within } from "./inclusion.ts";
+import { Invalidates, PageOperation, PageTask, SectionsTask } from "./page.ts";
 import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
 import { caseRepeats, sameJson } from "./request.ts";
-import { hostileSlotValues, routeOf } from "./route.ts";
+import { chargeIssuesOf, checkPages, checkTasks } from "./page-check.ts";
 import { bodyOf, compileSelector, type Field, type Projection, select, type Selector } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
+import { toolSchemasOf } from "./tool-schema.ts";
+import { Count, InputOperand, InputSlot, Name, Positive, QueryEntry, ToolName } from "./values.ts";
 import { checkStyleSheet, compileTemplate, ViewRejected } from "./view.ts";
+
+export { normalizeOrigin } from "./address-check.ts";
 
 export const formatName = "ownmcp.recipe";
 export const formatVersion = 1;
 export const reservedInputNames: ReadonlyArray<string> = ["intentId", "repeatOf", "fresh"];
 const reservedToolPrefix = "ownmcp_";
 
-const Name = Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_]{0,63}$/u));
-const ToolName = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,63}$/u));
 const RecipeId = Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u));
 const HeaderName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/u));
-const Positive = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-export const RoleName = Schema.Literals(["operation", "lookup", "read", "list", "detail", "live", "token", "write"]);
+const RequestRole = Schema.Literals(["operation", "lookup", "read", "list", "detail", "live", "token", "write"]);
+export const RoleName = Schema.Literals([...RequestRole.literals, "page", "press"]);
 export type RoleName = typeof RoleName.Type;
 
-const InputValue = Schema.Struct({ from: Schema.Literal("input"), field: Schema.String });
-const RoleValue = Schema.Struct({ from: Schema.Literal("role"), role: RoleName, field: Schema.String });
+const RoleValue = Schema.Struct({ from: Schema.Literal("role"), role: RequestRole, field: Schema.String });
 const BindingValue = Schema.Struct({ from: Schema.Literal("binding"), value: Schema.Literal("subject") });
 
-const Slot = Schema.Union([InputValue, Schema.Struct({ from: Schema.Literal("auth"), value: Name }), RoleValue, BindingValue]).pipe(Schema.toTaggedUnion("from"));
+const UniqueValue = Schema.Struct({
+  from: Schema.Literal("unique"),
+  as: Schema.Literals(["uuid", "bytes"]).annotate({ description: "A new value for each change, by which the site can drop a second copy. uuid is a UUID, bytes is a string of 16 characters with the codes 0 to 255." }),
+});
 
-export const Operand = Schema.Union([InputValue, RoleValue, BindingValue, Schema.Struct({ from: Schema.Literal("const"), value: Schema.Json })]).pipe(Schema.toTaggedUnion("from"));
+const Slot = Schema.Union([InputSlot, UniqueValue, Schema.Struct({ from: Schema.Literal("auth"), value: Name }), RoleValue, BindingValue]).pipe(Schema.toTaggedUnion("from"));
+
+export const Operand = Schema.Union([InputOperand, RoleValue, BindingValue, Schema.Struct({ from: Schema.Literal("unique"), slot: Name }), Schema.Struct({ from: Schema.Literal("const"), value: Schema.Json })]).pipe(Schema.toTaggedUnion("from"));
 export type Operand = typeof Operand.Type;
 
 export const HttpStatus = Schema.Union([Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })), Schema.Literal(999)]);
 
-export const WriteOutcome = Schema.Literals(["committed", "unknown", "zeroEffect"]);
+export const WriteOutcome = Schema.Literals(["committed", "unknown", "zeroEffect", "refused"]);
 export type WriteOutcome = typeof WriteOutcome.Type;
 
 const Predicate = Schema.Struct({
   status: Schema.Union([HttpStatus, Schema.NonEmptyArray(HttpStatus)]),
   equal: Schema.optionalKey(Schema.Record(Schema.String, Operand)),
+  among: Schema.optionalKey(Schema.String.annotate({ description: "A list of the reply. The pointers of equal then start at its one element that has all of them." })),
+  empty: Schema.optionalKey(Schema.Literal(true).annotate({ description: "The reply has no body. The result of the operation is then an empty object." })),
   outcome: WriteOutcome.annotate({
     description:
-      "zeroEffect states that the site never applied a write for this token. Chrome can send a write twice, so the reply to a used token must match no zeroEffect outcome. A reply with status 401 or with the mismatch status of the condition is always unknown, because the sign-in can change between the two requests. The two limits are a site that answers the second request with a rate limit before it checks the token, and a site that reports a sign-out with another status than 401.",
+      "zeroEffect states that the site never applied a write for this token. Chrome can send a write twice, so the reply to a used token must match no zeroEffect outcome. A reply with status 401 or with the mismatch status of the condition is always unknown, because the sign-in can change between the two requests. The two limits are a site that answers the second request with a rate limit before it checks the token, and a site that reports a sign-out with another status than 401. refused states that the site turned the change down and did nothing. It needs no comparison and takes a 4xx status other than 401, 408, 409, 425 and 429. Use it only if the site gives a repeated change the same reply as the first one.",
   }),
 });
 export type Predicate = typeof Predicate.Type;
@@ -67,8 +77,6 @@ const RequestBody = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("form"), fields: Schema.Record(Schema.String, Schema.String) }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 
-const QueryEntry = Schema.Union([Schema.Struct({ name: Schema.NonEmptyString, value: Schema.String }), Schema.Struct({ name: Schema.NonEmptyString, tuple: Schema.Record(Name, Schema.String) })]);
-
 const Request = Schema.Struct({
   query: Schema.optionalKey(Schema.Array(QueryEntry)),
   headers: Schema.optionalKey(Schema.Record(HeaderName, Schema.String)),
@@ -84,13 +92,19 @@ export const Paging = Schema.Union([
 ]).pipe(Schema.toTaggedUnion("kind"));
 export type Paging = typeof Paging.Type;
 
+const JoinedText = Schema.Struct({
+  join: Schema.NonEmptyArray(Schema.String).annotate({ description: "Texts that are joined with a space, such as a first and a last name. A missing part is left out." }),
+});
+type JoinedText = typeof JoinedText.Type;
+const isJoinedText = Schema.is(JoinedText);
+
 type ListProjection = {
   readonly each: string;
-  readonly fields: { readonly [name: string]: string | ListProjection };
+  readonly fields: { readonly [name: string]: string | JoinedText | ListProjection };
 };
 const ListProjection: Schema.Codec<ListProjection> = Schema.Struct({
   each: Schema.String,
-  fields: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.suspend((): Schema.Codec<ListProjection> => ListProjection)])),
+  fields: Schema.Record(Schema.String, Schema.Union([Schema.String, JoinedText, Schema.suspend((): Schema.Codec<ListProjection> => ListProjection)])),
 }).annotate({ identifier: "ListProjection" });
 const isListProjection = Schema.is(ListProjection);
 
@@ -101,18 +115,25 @@ export const Operation = Schema.Struct({
   input: Schema.Json,
   request: Schema.optionalKey(Request),
   paging: Schema.optionalKey(Paging),
-  projection: Schema.Union([Schema.String, ListProjection, Schema.Record(Schema.String, Schema.Union([Schema.String, ListProjection]))]),
+  projection: Schema.Union([Schema.String, ListProjection, Schema.Record(Schema.String, Schema.Union([Schema.String, JoinedText, ListProjection]))]),
   output: Schema.Struct({ schema: Schema.Json, entity: Schema.optionalKey(Name) }),
   effect: Schema.Literals(["read", "write"]),
   class: Name,
+  furtherClasses: Schema.optionalKey(Schema.NonEmptyArray(Name)),
   weight: Positive,
   route: Name,
   batchElement: Schema.optionalKey(Schema.Boolean),
   cache: Schema.optionalKey(Schema.Struct({ maxAge: Count })),
-  invalidates: Schema.optionalKey(Schema.Array(Schema.Struct({ entity: Name, key: Schema.String }))),
+  invalidates: Schema.optionalKey(Invalidates),
   subject: Schema.optionalKey(Schema.String),
   outcomes: Schema.optionalKey(Schema.NonEmptyArray(Predicate)),
-  condition: Schema.optionalKey(Schema.Struct({ provider: Schema.NonEmptyString, mismatch: HttpStatus })),
+  condition: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ provider: Schema.NonEmptyString, mismatch: HttpStatus }),
+      Schema.Literal("exclusive_session").annotate({ description: "The site has no status for a change by another account. The engine sends the change only in a browser that no other program signs in to, right after it has checked the account." }),
+    ]),
+  ),
+  repeatable: Schema.optionalKey(Schema.Literal(true).annotate({ description: "A second equal change leaves the site as the first one did, so an equal call is sent again at once." })),
   evidence: Schema.optionalKey(Evidence),
   rows: Schema.optionalKey(Schema.Array(Schema.Struct({ pointer: Schema.String, entity: Name }))),
 });
@@ -124,6 +145,10 @@ export const Task = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("listPaged"), list: Name }),
   Schema.Struct({ kind: Schema.Literal("listThenDetail"), list: Name, detail: Name, cap: Positive }),
   Schema.Struct({ kind: Schema.Literal("tokenThenWrite"), live: Name, token: Name, write: Name }),
+  PageTask,
+  SectionsTask,
+  WriteTask,
+  PressTask,
 ]).pipe(Schema.toTaggedUnion("kind"));
 export type Task = typeof Task.Type;
 
@@ -131,10 +156,20 @@ const Tool = Schema.Struct({
   description: Schema.NonEmptyString,
   group: Schema.optionalKey(Schema.NonEmptyString),
   task: Task,
+  given: Schema.optionalKey(Schema.Struct({ field: Schema.String, task: Task }).annotate({ description: "The task that runs if the call sets this input field. Both tasks read, and the result of this one fits the result of the other." })),
   inputDependent: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   aliases: Schema.optionalKey(Schema.Record(Name, Schema.String)),
+  addresses: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.String.check(Schema.isPattern(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^/?#{}\\\s]+)*\/\{id\}$/u))).annotate({
+      description: "Input fields that also take a web address, such as example.com/people/{id}. The address of the host or of a subdomain is replaced by its id.",
+    }),
+  ),
 });
 export type Tool = typeof Tool.Type;
+
+export const tasksOf = ({ task, given }: Pick<Tool, "task" | "given">): ReadonlyArray<Task> => (given === undefined ? [task] : [task, given.task]);
+
+export const taskFor = ({ task, given }: Pick<Tool, "task" | "given">, input: Json): Task => (given !== undefined && isObject(input) && Object.hasOwn(input, given.field) ? given.task : task);
 
 export const resultOperationOf = (task: Task) => (task.kind === "single" ? task.operation : task.kind === "lookupThenRead" ? task.read : undefined);
 
@@ -178,7 +213,7 @@ const Auth = Schema.Union([
 ]).pipe(Schema.toTaggedUnion("kind"));
 
 const Limits = Schema.Struct({
-  classes: Schema.Record(Name, Schema.Struct({ label: Schema.optionalKey(Schema.NonEmptyString), window: Period, recommended: Positive, maximum: Positive })),
+  classes: Schema.Record(Name, Schema.Struct({ label: Schema.optionalKey(Schema.NonEmptyString), window: Period, recommended: Positive, maximum: Positive, apartSeconds: Schema.optionalKey(Positive) })),
   routes: Schema.Record(Name, Schema.Struct({ label: Schema.optionalKey(Schema.NonEmptyString), perMinute: Positive })),
   accountPerDay: Positive,
 });
@@ -193,9 +228,12 @@ export const RecipeDocument = Schema.Struct({
   logo: Schema.Literal(logoFile),
   brandColor: BrandColor,
   operations: Schema.Record(Name, Operation),
+  pages: Schema.optionalKey(Schema.Record(Name, PageOperation)),
+  presses: Schema.optionalKey(Schema.Record(Name, Press)),
   tools: Schema.Record(ToolName, Tool),
   entities: Schema.optionalKey(Schema.Record(Name, Entity)),
   auth: Auth,
+  notFound: Schema.optionalKey(Schema.NonEmptyArray(LocationMarker)),
   limits: Limits,
   views: Schema.optionalKey(Schema.Record(Name, View)),
   events: Schema.optionalKey(Schema.Never.annotate({ message: "events is reserved in format version 1" })),
@@ -209,6 +247,20 @@ export interface CompiledOperation {
   readonly input: AuthorSchema;
   readonly output: AuthorSchema;
   readonly projection: Projection;
+}
+
+export interface CompiledPage {
+  readonly id: string;
+  readonly origin: string;
+  readonly declaration: PageOperation;
+  readonly input: AuthorSchema;
+}
+
+export interface CompiledPress {
+  readonly id: string;
+  readonly origin: string;
+  readonly declaration: Press;
+  readonly input: AuthorSchema;
 }
 
 export interface Hint {
@@ -226,6 +278,8 @@ export interface AuthOrigin {
 export interface CompiledRecipe {
   readonly document: RecipeDocument;
   readonly operations: ReadonlyMap<string, CompiledOperation>;
+  readonly pages: ReadonlyMap<string, CompiledPage>;
+  readonly presses: ReadonlyMap<string, CompiledPress>;
   readonly origins: ReadonlyMap<string, AuthOrigin>;
   readonly hints: ReadonlyArray<Hint>;
 }
@@ -247,6 +301,35 @@ export const rolesOf = (task: Task): ReadonlyArray<readonly [RoleName, string]> 
       return [["list", task.list], ["detail", task.detail]];
     case "tokenThenWrite":
       return [["live", task.live], ["token", task.token], ["write", task.write]];
+    case "write":
+      return [...(task.live === undefined ? [] : [["live", task.live.operation] as const]), ["write", task.write]];
+    case "sections":
+      return "operation" in task.head ? [["operation", task.head.operation]] : [];
+    case "page":
+      return task.lookup === undefined ? [] : [["lookup", task.lookup.operation]];
+    case "press":
+      return [];
+  }
+};
+
+export const pagesOfTask = (task: Task): ReadonlyArray<string> => (task.kind === "page" ? [task.page] : task.kind === "sections" ? [...new Set(Object.values(task.sections).map(({ page }) => page))] : []);
+
+export const changes = ({ operations, presses = {} }: RecipeDocument, task: Task): boolean =>
+  task.kind === "press" ? own(presses, task.press)?.effect === "write" : rolesOf(task).some(([, id]) => own(operations, id)?.effect === "write");
+
+const addressedId = (template: string, value: string): string | undefined => {
+  const given = /^(?:https?:\/\/)?([a-z0-9.-]+)(\/[^?#\s]*)/iu.exec(value.trim());
+  const [host = "", ...expected] = template.split("/");
+  if (given === null) return undefined;
+  const [, reached = "", path = ""] = given;
+  const name = reached.toLowerCase();
+  const segments = path.slice(1).split("/");
+  if (name !== host && !name.endsWith(`.${host}`)) return undefined;
+  if (!expected.slice(0, -1).every((segment, index) => segment === segments[index])) return undefined;
+  try {
+    return decodeURIComponent(segments[expected.length - 1] ?? "") || undefined;
+  } catch {
+    return undefined;
   }
 };
 
@@ -257,7 +340,13 @@ export const translateInput = (tool: Tool, input: Json): Result.Result<Json, "In
   const aliases = tool.aliases ?? {};
   const names = Object.keys(input).map((name) => own(aliases, name) ?? name);
   if (new Set(names).size !== names.length) return Result.fail("InputInvalid");
-  return Result.succeed(Object.fromEntries(Object.entries(input).map(([name, value]) => [own(aliases, name) ?? name, value])));
+  const addresses = tool.addresses ?? {};
+  const translated = Object.entries(input).map(([given, value]): readonly [string, Json | undefined] => {
+    const name = own(aliases, given) ?? given;
+    const template = own(addresses, name);
+    return [name, template === undefined || typeof value !== "string" ? value : (addressedId(template, value) ?? (value.includes("/") ? undefined : value))];
+  });
+  return translated.every((entry): entry is readonly [string, Json] => entry[1] !== undefined) ? Result.succeed(Object.fromEntries(translated)) : Result.fail("InputInvalid");
 };
 
 export interface Authorship {
@@ -288,7 +377,7 @@ export const statusErrorOf = ({ auth }: RecipeDocument, status: number) => {
   return status === 999 && mapped !== "Cooldown" ? "RequestDenied" : mapped;
 };
 
-export const signInMayHaveChanged = ({ condition }: Operation, status: number) => status === 401 || status === condition?.mismatch;
+export const signInMayHaveChanged = ({ condition }: Operation, status: number) => status === 401 || (condition !== undefined && condition !== "exclusive_session" && status === condition.mismatch);
 
 export const signedOutMarkersOf = ({ auth }: RecipeDocument) => (auth.kind === "browserSession" ? (auth.signedOut ?? []) : []);
 
@@ -302,14 +391,6 @@ export const redirectErrorOf = (document: RecipeDocument, sent: string, { header
   const location = redirect ?? Object.entries(headers).find(([name]) => name.toLowerCase() === "location")?.[1];
   const target = location === undefined ? null : URL.parse(location, sent);
   return target === null || target.origin !== new URL(sent).origin ? undefined : addressErrorOf(document, target);
-};
-
-export const normalizeOrigin = (origin: string): string | undefined => {
-  if (!URL.canParse(origin)) return undefined;
-  const url = new URL(origin);
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  const scheme = url.protocol === "https:" || (url.protocol === "http:" && loopback);
-  return scheme && url.username === "" && url.password === "" && url.pathname === "/" && !/[?#]/u.test(origin) ? url.origin : undefined;
 };
 
 const queryPartsOf = (request: Operation["request"]): ReadonlyArray<Json> => (request?.query ?? []).map((entry) => ("tuple" in entry ? { ...entry, tuple: Object.entries(entry.tuple) } : entry));
@@ -418,9 +499,8 @@ const resolved = (schema: Json | undefined, definitions: JsonObject): Json | und
   return current;
 };
 
-const slotValue = "slot";
-const placeholders = (template: string) => [...template.matchAll(/\{([^{}]*)\}/gu)].map(([, name = ""]) => name);
 const located = SchemaIssue.makeFormatterStandardSchemaV1();
+const unclearStatuses = new Set([401, 408, 409, 425, 429]);
 const canonicalIndex = /^(?:0|[1-9]\d*)$/u;
 
 const schemaAt = (schema: Json, path: ReadonlyArray<string>, definitions: JsonObject): Json | undefined =>
@@ -467,9 +547,13 @@ const pagingSlots = (paging: Paging | undefined): ReadonlyArray<string> => {
   }
 };
 
+const placeOf = (base: Path, task: Task, role: RoleName): Path => [...base, ...(task.kind === "sections" ? ["head", "operation"] : task.kind === "page" ? ["lookup", "operation"] : task.kind === "write" && role === "live" ? ["live", "operation"] : [role])];
+
 const outputFieldsOf = (operation: Operation, role: RoleName, task: Task): JsonObject => {
   const schema = operation.output.schema;
-  return task.kind === "listThenDetail" && role === "list" && isObject(schema) ? propertiesOf(schema["items"]) : propertiesOf(schema);
+  const listed = (task.kind === "listThenDetail" && role === "list") || (task.kind === "write" && role === "live" && task.live?.row !== undefined);
+  const fields = listed && isObject(schema) ? propertiesOf(schema["items"]) : propertiesOf(schema);
+  return task.kind === "write" && role === "live" && task.live?.others !== undefined ? { ...fields, ...Object.fromEntries(otherFields.map((name) => [name, true])) } : fields;
 };
 
 const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, Refusals> => {
@@ -556,7 +640,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     const at: Path = ["auth", "origins", key];
     const origin = normalizeOrigin(key);
     const probe = own(document.operations, declared.probe);
-    if (origin === undefined) refuse(at, "the origin is an https origin, or an http origin on a loopback host, with no path, query or credentials");
+    if (origin === undefined) refuse(at, originReason);
     else if (origins.has(origin)) refuse(at, `auth declares the origin ${origin} twice`);
     else origins.set(origin, { probe: declared.probe, derived: declared.derived ?? {} });
     if (probe === undefined) refuse([...at, "probe"], `operations declares no ${declared.probe}`);
@@ -567,14 +651,9 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   for (const [id, operation] of Object.entries(document.operations)) {
     const at = (...rest: Path): Path => ["operations", id, ...rest];
     const origin = normalizeOrigin(operation.origin);
-    if (origin === undefined) refuse(at("origin"), "the origin is an https origin, or an http origin on a loopback host, with no path, query or credentials");
-    if (!/^\/(?!\/)/u.test(operation.path) || /[\\?#]/u.test(operation.path)) refuse(at("path"), "the route template starts with exactly one / and holds no backslash, ? or #");
-    else if (origin !== undefined) {
-      const [neutral, ...hostile] = [slotValue, ...hostileSlotValues].map((value) => routeOf(origin, operation.path, () => value));
-      const foreign = [neutral, ...hostile].some((route) => route !== undefined && Result.isFailure(route) && route.failure.reason === "foreignOrigin");
-      if (foreign) refuse(at("path"), "the route template resolves outside the declared origin");
-      else if (neutral === undefined || Result.isFailure(neutral)) refuse(at("path"), "the route template does not resolve against the declared origin");
-    }
+    if (origin === undefined) refuse(at("origin"), originReason);
+    const pathIssue = pathIssueOf(origin, operation.path);
+    if (pathIssue !== undefined) refuse(at("path"), pathIssue);
     const input = authorSchema(at("input"), "call", operation.input);
     const output = authorSchema(at("output", "schema"), "output", operation.output.schema);
     const inputFields = propertiesOf(operation.input);
@@ -600,10 +679,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       else if (isObject(value)) for (const [name, item] of Object.entries(value)) placeJson([...path, name], item);
     };
     place(at("path"), operation.path, false, true);
-    (operation.request?.query ?? []).forEach((entry, index) => {
-      if ("value" in entry) place(at("request", "query", index, "value"), entry.value, false, true);
-      else for (const [name, template] of Object.entries(entry.tuple)) place(at("request", "query", index, "tuple", name), template, false, true);
-    });
+    for (const [path, template] of queryTemplates(operation.request?.query ?? [], at("request", "query"))) place(path, template, false, true);
     for (const [name, template] of Object.entries(operation.request?.headers ?? {})) place(at("request", "headers", name), template, true);
     for (const { name, reason } of caseRepeats(operation.request?.headers)) refuse(at("request", "headers", name), reason);
     const body = operation.request?.body;
@@ -611,7 +687,8 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (body?.kind === "form") for (const [name, template] of Object.entries(body.fields)) place(at("request", "body", "fields", name), template, false);
     for (const [name, slot] of Object.entries(slots)) {
       if (!placed.has(name)) refuse(at("request", "slots", name), `the slot ${name} stands in no template`);
-      if (slot.from === "input" && !Object.hasOwn(inputFields, slot.field)) refuse(at("request", "slots", name, "field"), `the input declares no field ${slot.field}`);
+      if (slot.from === "input") for (const issue of inputIssuesOf(slot, operation.input)) refuse(at("request", "slots", name, ...issue.at), issue.reason);
+      if (slot.from === "unique" && operation.effect === "read") refuse(at("request", "slots", name), "a new value for each change belongs to a write");
       if (slot.from === "auth") {
         const declaring = [...origins].filter(([, declared]) => Object.hasOwn(declared.derived, slot.value)).map(([declared]) => declared);
         if (declaring.length === 0) refuse(at("request", "slots", name, "value"), `auth declares no derived value ${slot.value}`);
@@ -641,11 +718,17 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
         const fields = Object.entries(sources).flatMap(([name, source]): ReadonlyArray<Field> => {
           const place = [...path, name];
           if (!Object.hasOwn(declared, name)) refuse(place, `the output schema declares no field ${name}`);
-          const value = typeof source === "string" ? { selector: selectorAt(place, source) } : listAt(place, source, own(declared, name));
+          const value = typeof source === "string" ? { selector: selectorAt(place, source) } : isJoinedText(source) ? joinAt(place, source, own(declared, name)) : listAt(place, source, own(declared, name));
           return value?.selector === undefined ? [] : [{ ...value, selector: value.selector, name, required: required.includes(name) }];
         });
         for (const name of required) if (!Object.hasOwn(sources, name)) refuse(path, `the projection selects no value for the required field ${name}`);
         return fields;
+      };
+      const joinAt = (path: Path, { join }: JoinedText, schema: Json | undefined) => {
+        if (schema !== undefined && !typesOf(resolved(schema, definitions) ?? null).includes("string")) refuse(path, "the output schema declares no text for these joined parts");
+        const parts = join.flatMap((fragment, index) => selectorAt([...path, "join", index], fragment) ?? []);
+        const [selector] = parts;
+        return selector === undefined ? undefined : { selector, join: parts };
       };
       const listAt = (path: Path, { each, fields }: ListProjection, schema: Json | undefined) => {
         const list = resolved(schema, definitions);
@@ -663,10 +746,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       return list?.selector && { _tag: "each", selector: list.selector, each: list.each };
     })();
 
-    const limit = own(document.limits.classes, operation.class);
-    if (limit === undefined) refuse(at("class"), `limits declares no action class ${operation.class}`);
-    else if (operation.weight > limit.maximum) refuse(at("weight"), `the weight exceeds the maximum ${limit.maximum} of the class ${operation.class}`);
-    if (!Object.hasOwn(document.limits.routes, operation.route)) refuse(at("route"), `limits declares no route ${operation.route}`);
+    for (const issue of chargeIssuesOf(document, operation)) refuse(at(...issue.at), issue.reason);
     const entity = operation.output.entity;
     if (entity !== undefined && !Object.hasOwn(entities, entity)) refuse(at("output", "entity"), `entities declares no ${entity}`);
     const keyed = (name: string, record: Json | undefined, definitions: JsonObject) => {
@@ -697,29 +777,41 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       if (!Object.hasOwn(entities, target.entity)) refuse(at("invalidates", index, "entity"), `entities declares no ${target.entity}`);
       if (!Object.hasOwn(inputFields, target.key)) refuse(at("invalidates", index, "key"), `the input declares no field ${target.key}`);
     });
+    if (operation.effect === "read" && operation.repeatable !== undefined) refuse(at("repeatable"), "a read is never held, so only a write is repeatable");
     if (operation.effect === "read" && operation.outcomes !== undefined) refuse(at("outcomes"), "a read declares no write outcomes");
     const statusesOf = (status: number | ReadonlyArray<number>) => [...new Set(typeof status === "number" ? [status] : status)].toSorted((left, right) => left - right);
     const { condition } = operation;
     if (condition !== undefined && anonymous) refuse(at("condition"), "an anonymous recipe declares no condition");
     else if (condition !== undefined && probes.has(id)) refuse(at("condition"), "the probe declares no condition");
     else if (condition !== undefined && operation.effect === "read") refuse(at("condition"), "a read declares no condition");
-    else if (condition !== undefined && !Object.values(slots).some((slot) => slot.from === "binding")) refuse(at("condition"), "the request of a conditioned write carries the binding subject in a slot");
-    if (condition !== undefined && (operation.outcomes ?? []).some(({ status, outcome }) => outcome === "committed" && statusesOf(status).includes(condition.mismatch))) {
+    else if (condition !== undefined && condition !== "exclusive_session" && !Object.values(slots).some((slot) => slot.from === "binding")) refuse(at("condition"), "the request of a conditioned write carries the binding subject in a slot");
+    if (condition !== undefined && condition !== "exclusive_session" && (operation.outcomes ?? []).some(({ status, outcome }) => outcome === "committed" && statusesOf(status).includes(condition.mismatch))) {
       refuse(at("condition", "mismatch"), `the mismatch status ${condition.mismatch} is a committed status of the operation`);
     }
     (operation.outcomes ?? []).forEach((predicate, index, predicates) => {
       const statuses = statusesOf(predicate.status);
-      const twin = predicates.slice(0, index).find((earlier) => earlier.outcome !== predicate.outcome && sameJson(statusesOf(earlier.status), statuses) && sameJson(earlier.equal ?? {}, predicate.equal ?? {}));
+      const twin = predicates.slice(0, index).find((earlier) => earlier.outcome !== predicate.outcome && sameJson(statusesOf(earlier.status), statuses) && sameJson(earlier.equal ?? {}, predicate.equal ?? {}) && earlier.among === predicate.among);
       if (twin !== undefined) refuse(at("outcomes", index), `the predicate repeats the status and comparisons of an earlier ${twin.outcome} predicate with another outcome`);
       if (predicate.outcome === "committed" && statuses.some((status) => status < 200 || status > 299)) refuse(at("outcomes", index, "status"), "a committed outcome has a 2xx status");
       const comparisons = Object.entries(predicate.equal ?? {});
       for (const [pointer, operand] of comparisons) {
         selectorAt(at("outcomes", index, "equal", pointer), pointer);
         if (operand.from === "binding" && anonymous) refuse(at("outcomes", index, "equal", pointer), "an anonymous recipe compares no reply value with the binding subject");
-        if (operand.from === "input" && !Object.hasOwn(inputFields, operand.field)) refuse(at("outcomes", index, "equal", pointer, "field"), `the input declares no field ${operand.field}`);
+        if (operand.from === "input") for (const issue of inputIssuesOf(operand, operation.input)) refuse(at("outcomes", index, "equal", pointer, ...issue.at), issue.reason);
+        if (operand.from === "unique" && own(slots, operand.slot)?.from !== "unique") refuse(at("outcomes", index, "equal", pointer, "slot"), `the request has no unique slot ${operand.slot}`);
       }
-      if (predicate.outcome !== "unknown" && comparisons.every(([, operand]) => operand.from === "const")) {
-        refuse(at("outcomes", index, "equal"), `a ${predicate.outcome} outcome compares the reply with the binding subject, the input or a role output`);
+      if (predicate.among !== undefined) selectorAt(at("outcomes", index, "among"), predicate.among);
+      if (predicate.among !== undefined && comparisons.length === 0) refuse(at("outcomes", index, "among"), "the element of a list is found by the values that equal compares");
+      if (predicate.outcome === "refused" && statuses.some((status) => status < 400 || status > 499 || unclearStatuses.has(status))) {
+        refuse(at("outcomes", index, "status"), `a refused outcome has a 4xx status other than ${[...unclearStatuses].join(", ")}`);
+      }
+      if (predicate.empty !== undefined) {
+        if (predicate.outcome !== "committed") refuse(at("outcomes", index, "empty"), "an empty reply belongs to a committed outcome");
+        if (comparisons.length > 0) refuse(at("outcomes", index, "empty"), "an empty reply holds no value to compare");
+        if (output !== undefined && Result.isFailure(Schema.decodeUnknownResult(output.codec)({}, { onExcessProperty: "error" }))) refuse(at("outcomes", index, "empty"), "the output schema accepts an empty object, the result of an empty reply");
+      }
+      if (predicate.outcome !== "unknown" && predicate.outcome !== "refused" && predicate.empty === undefined && comparisons.every(([, operand]) => operand.from === "const")) {
+        refuse(at("outcomes", index, "equal"), `a ${predicate.outcome} outcome compares the reply with the binding subject, the input, a role output or a unique slot`);
       }
     });
     const evidence = operation.evidence;
@@ -757,6 +849,8 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (origin !== undefined && input !== undefined && output !== undefined && projection !== undefined) compiled.set(id, { id, origin, declaration: operation, input, output, projection });
   }
 
+  const { pages, presses } = checkPages(document, { refuse, authorSchema });
+
   for (const [name, limit] of Object.entries(document.limits.classes)) {
     if (limit.recommended > limit.maximum) refuse(["limits", "classes", name, "recommended"], "the recommended value exceeds the maximum");
   }
@@ -781,10 +875,19 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   if (probe === undefined) refuse(["auth", "probe"], `operations declares no ${document.auth.probe}`);
   else if (probe.effect !== "read") refuse(["auth", "probe"], "the probe is a read");
 
-  for (const [tool, { task, inputDependent = [], aliases = {} }] of Object.entries(document.tools)) {
+  (document.notFound ?? []).forEach((marker, index) => void locationAt(["notFound", index, "location"], marker.location));
+  checkTasks(document, { refuse, operations: compiled });
+  const inputFieldsOf = (task: Task) =>
+    new Set([...rolesOf(task).map(([, id]) => own(document.operations, id)?.input), ...pagesOfTask(task).map((id) => own(document.pages ?? {}, id)?.input), ...(task.kind === "press" ? [own(document.presses ?? {}, task.press)?.input] : [])].flatMap((input) => Object.keys(propertiesOf(input))));
+  for (const [tool, { task, given, inputDependent = [], aliases = {}, addresses = {} }] of Object.entries(document.tools)) {
     if (tool.startsWith(reservedToolPrefix)) refuse(["tools", tool], `${tool} starts with ${reservedToolPrefix}, which is reserved for the actions of OwnMCP itself`);
-    const roles = rolesOf(task);
-    const fields = new Set(roles.flatMap(([, id]) => Object.keys(propertiesOf(own(document.operations, id)?.input))));
+    const fields = new Set(tasksOf({ task, ...(given === undefined ? {} : { given }) }).flatMap((each) => [...inputFieldsOf(each)]));
+    if (given !== undefined) {
+      if (!inputFieldsOf(given.task).has(given.field)) refuse(["tools", tool, "given", "field"], `the second task declares no input field ${given.field}`);
+      if (inputFieldsOf(task).has(given.field)) refuse(["tools", tool, "given", "field"], `the input field ${given.field} chooses the second task, so the first one takes no field of that name`);
+      if (changes(document, task) || changes(document, given.task)) refuse(["tools", tool, "given", "task"], "a tool with two tasks only reads");
+    }
+    for (const field of Object.keys(addresses)) if (!fields.has(field)) refuse(["tools", tool, "addresses", field], `the task declares no input field ${field}`);
     for (const [alias, field] of Object.entries(aliases)) {
       const at: Path = ["tools", tool, "aliases", alias];
       if (reservedInputNames.includes(alias)) refuse(at, `${alias} is a call control that the engine reserves`);
@@ -797,11 +900,16 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       if (result === undefined) refuse(at, "an input-dependent field belongs to the result of a single or lookupThenRead tool");
       else if (!Object.hasOwn(propertiesOf(result.output.schema), field)) refuse(at, `the result of ${tool} declares no field ${field}`);
     });
+  }
+  const placedTasks = Object.entries(document.tools).flatMap(([tool, { task, given }]) => [{ task, base: ["tools", tool, "task"] }, ...(given === undefined ? [] : [{ task: given.task, base: ["tools", tool, "given", "task"] }])]);
+  for (const { task, base } of placedTasks) {
+    const roles = rolesOf(task);
     const inputs = new Map<string, Array<{ readonly at: Path; readonly schema: Json; readonly definitions: JsonObject }>>();
     roles.forEach(([role, id], position) => {
-      const at: Path = ["tools", tool, "task", role];
+      const at = placeOf(base, task, role);
       const operation = own(document.operations, id);
       if (operation === undefined) return refuse(at, `operations declares no ${id}`);
+      if (role === "write" && task.kind === "tokenThenWrite" && (operation.outcomes ?? []).some(({ outcome }) => outcome === "refused")) refuse(at, `${id} sends a token that the site takes once, so a refused status may answer the second copy of the change. Compare the reply in a zeroEffect outcome`);
       const expected = role === "write" ? "write" : role === "operation" ? operation.effect : "read";
       if (operation.effect !== expected) refuse(at, `the role ${role} binds a ${expected}`);
       if (task.kind === "listPaged" && operation.paging === undefined) refuse(at, "the list of listPaged declares its paging");
@@ -826,7 +934,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     roles.forEach(([role, id]) => {
       const operation = own(document.operations, id);
       if (operation === undefined) return;
-      const at: Path = ["tools", tool, "task", role];
+      const at = placeOf(base, task, role);
       const entity = operation.output.entity === undefined ? undefined : own(entities, operation.output.entity);
       if (task.kind !== "single") {
         const refusedElsewhere = role === "live" || operation.effect === "write" || operation.paging !== undefined;
@@ -844,7 +952,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       for (const other of later) if (contractOf(other.schema, other.definitions) !== contract) refuse(other.at, `the input field ${field} differs from the field of an earlier role`);
     }
     if (task.kind === "tokenThenWrite") {
-      const at: Path = ["tools", tool, "task", "live"];
+      const at: Path = [...base, "live"];
       const live = own(document.operations, task.live);
       const write = own(document.operations, task.write);
       const target = (write?.invalidates ?? []).find(({ entity }) => entity === live?.output.entity);
@@ -912,7 +1020,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   }
 
   const [first, ...rest] = refusals;
-  return first === undefined ? Result.succeed({ document, operations: compiled, origins, hints }) : Result.fail([first, ...rest]);
+  return first === undefined ? Result.succeed({ document, operations: compiled, pages, presses, origins, hints }) : Result.fail([first, ...rest]);
 };
 
 const decodeDocument = Schema.decodeUnknownResult(RecipeDocument);
@@ -931,5 +1039,8 @@ export const validateRecipe = (bytes: Uint8Array): Result.Result<CompiledRecipe,
     const [first, ...rest] = located(decoded.failure.issue).issues.map(({ path = [], message }) => refusalAt(path.map((key) => (typeof key === "object" ? String(key.key) : String(key))), message));
     return Result.fail([first ?? refusalAt([], "the document does not match format version 1"), ...rest]);
   }
-  return checkDocument(decoded.success);
+  return Result.flatMap(checkDocument(decoded.success), (recipe) => {
+    const [first, ...rest] = Object.entries(recipe.document.tools).flatMap(([name, tool]) => Result.match(toolSchemasOf(recipe, name, tool), { onFailure: (refusals): ReadonlyArray<Refusal> => refusals, onSuccess: () => [] }));
+    return first === undefined ? Result.succeed(recipe) : Result.fail([first, ...rest]);
+  });
 };
