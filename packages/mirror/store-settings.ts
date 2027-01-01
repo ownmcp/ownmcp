@@ -13,7 +13,7 @@ const keptLogBytes = waitedPages * loggedPageBytes;
 export const settings = (journal: "wal" | "delete") => [
   { set: `PRAGMA journal_mode = ${journal.toUpperCase()}`, read: "PRAGMA journal_mode", expected: journal },
   { set: "PRAGMA synchronous = FULL", read: "PRAGMA synchronous", expected: 2 },
-  { set: `PRAGMA wal_autocheckpoint = ${mostLoggedPages}`, read: "PRAGMA wal_autocheckpoint", expected: mostLoggedPages },
+  { set: "PRAGMA wal_autocheckpoint = 0", read: "PRAGMA wal_autocheckpoint", expected: 0 },
   { set: `PRAGMA journal_size_limit = ${keptLogBytes}`, read: "PRAGMA journal_size_limit", expected: keptLogBytes },
   { set: "PRAGMA temp_store = MEMORY", read: "PRAGMA temp_store", expected: 2 },
   { set: "PRAGMA secure_delete = ON", read: "PRAGMA secure_delete", expected: 1 },
