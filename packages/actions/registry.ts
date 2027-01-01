@@ -235,7 +235,7 @@ export const settingsShow = action("settings show", {
 });
 
 export const settingsSet = action("settings set", {
-  description: "Changes the named settings of the desktop app and returns all of them: autostart opens it at login, updates lets it install a new version by itself while it is idle or at its start, which it can do on macOS and Windows only. A failure can leave the settings before it changed.",
+  description: "Changes the named settings of the desktop app and returns all of them: autostart opens it at login. updates lets it replace each integration by a newer version by itself, and install a new version of itself while it is idle or at its start, which it can do on macOS and Windows only. With updates off, an integration that works stays at its version until integration refresh. Turning updates on installs the versions that wait. A failure can leave the settings before it changed.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
@@ -487,7 +487,7 @@ export const captureDelete = action("capture delete", {
 
 export const integrationList = action("integration list", {
   description:
-    "Lists the sites of this version of ownmcp, sorted by name, each with its integration id, its name, its one-colour SVG logo and how a person signs in. With auth browserSession, account connect opens a window for the sign-in. With auth anonymous, the site needs no sign-in, and account connect refuses it. A site is in the list with and without an account. A site whose recipe ownmcp refuses is left out, and a version without sites returns an empty list.",
+    "Lists the sites of this version of ownmcp, sorted by name, each with its integration id, its name, its one-colour SVG logo and how a person signs in. With auth browserSession, account connect opens a window for the sign-in. With auth anonymous, the site needs no sign-in, and account connect refuses it. A site is in the list with and without an account. For the owner, newerVersion names a newer version of an integration that fits and waits, because updates is off in settings show or cannot be read. integration refresh installs it. A site whose recipe ownmcp refuses is left out, and a version without sites returns an empty list.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -499,7 +499,7 @@ export const integrationList = action("integration list", {
 
 export const integrationRefresh = action("integration refresh", {
   description:
-    "Asks the OwnMCP registry at registry.ownmcp.dev for new versions of the integrations now, installs what fits this version of ownmcp, and returns the version of each integration, the time of the last check that passed and why this check failed. needsNewerApp says that a newer version of an integration waits for an update of the app. The app also asks by itself, at each start and every 6 hours.",
+    "Asks the OwnMCP registry at registry.ownmcp.dev for new versions of the integrations now, installs what fits this version of ownmcp, also while updates is off in settings show, and returns the version of each integration, the time of the last check that passed and why this check failed. needsNewerApp says that a newer version of an integration waits for an update of the app. The app also asks by itself, at each start and every 6 hours.",
   effect: "write",
   audience: "owner",
   mcp: "none",

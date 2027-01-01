@@ -355,6 +355,11 @@ test("the command line names each site with its id, says which one needs no sign
   expect(integrationReport({ integrations: [{ integration: "maple", label: "Maple", logo, auth: "browserSession" }, { integration: "site-open", label: "Fixture site open", logo, auth: "anonymous" }] })).toBe("This version of OwnMCP has these sites:\n\n  Maple (maple)\n  Fixture site open (site-open), needs no sign-in");
 });
 
+test("the list of sites names each newer version that waits and the command that installs it", () => {
+  const logo = "<svg/>";
+  expect(integrationReport({ integrations: [{ integration: "maple", label: "Maple", logo, auth: "browserSession", newerVersion: "1.0.1" }, { integration: "oak", label: "Oak", logo, auth: "browserSession" }] })).toBe("This version of OwnMCP has these sites:\n\n  Maple (maple), version 1.0.1 waits\n  Oak (oak)\n\nTo install what waits, run ownmcp integration refresh.");
+});
+
 const named = Schema.decodeSync(Unlisted);
 
 describe("what the command line says about a missing store", () => {

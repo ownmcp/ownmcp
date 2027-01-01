@@ -206,7 +206,7 @@ export const captureReport = ({ deletion, owners }: CaptureDeletion, { account, 
 };
 
 export const integrationReport = ({ integrations }: IntegrationList) =>
-  integrations.length === 0 ? "This version of OwnMCP has no sites." : paragraphs("This version of OwnMCP has these sites:", integrations.map(({ integration, label, auth }) => `  ${label} (${integration})${auth === "anonymous" ? ", needs no sign-in" : ""}`).join("\n"));
+  integrations.length === 0 ? "This version of OwnMCP has no sites." : paragraphs("This version of OwnMCP has these sites:", integrations.map(({ integration, label, auth, newerVersion }) => `  ${label} (${integration})${auth === "anonymous" ? ", needs no sign-in" : ""}${newerVersion === undefined ? "" : `, version ${newerVersion} waits`}`).join("\n"), ...(integrations.some(({ newerVersion }) => newerVersion !== undefined) ? ["To install what waits, run ownmcp integration refresh."] : []));
 
 const listedAs = <Text>(texts: { readonly [name: string]: Text }, name: string) => (Object.hasOwn(texts, name) ? texts[name] : undefined);
 

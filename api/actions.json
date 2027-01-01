@@ -4150,6 +4150,9 @@
                     "browserSession",
                     "anonymous"
                   ]
+                },
+                "newerVersion": {
+                  "type": "string"
                 }
               },
               "required": [
