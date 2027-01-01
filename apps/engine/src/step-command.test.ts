@@ -74,6 +74,8 @@ const settingOf = async (label: string, clock?: ReturnType<typeof heldClock>) =>
 
 type Setting = Awaited<ReturnType<typeof settingOf>>;
 
+type Begun = Awaited<ReturnType<Setting["begins"]>>;
+
 const program = await compiledCommand();
 
 const command = (...args: ReadonlyArray<string>) => [program, "cli", "account", "connect", ...args];
@@ -209,6 +211,34 @@ describe("a follow that names its step", () => {
     );
     expect([...setting.engine.logs, ...setting.engine.replies].filter((line) => line.includes("c4nary"))).toEqual([]);
   }, 240_000);
+
+  test("ends with the code of a sign-in that has ended, also when it ends while the person types, and hands over no value", async () => {
+    const { env, begins, engine } = await settingOf("steps-ended");
+    const refuses = ({ run }: Begun) => run.ends({ _tag: "Unproven", reason: "Unauthenticated" });
+    const ends = { connected: ({ run }: Begun) => run.ends(proven), refused: refuses, cancelled: ({ attempt }: Begun) => engine.cancel(attempt) };
+    const isOver = async ({ attempt }: Begun) => {
+      for (let reply = await engine.follow(attempt); "state" in reply && (reply.state === "step" || reply.state === "checking"); reply = await engine.follow(attempt)) await Bun.sleep(20);
+    };
+    const follows = ({ attempt, step }: Begun) => Bun.spawn(command("--form", "follow", "--attempt", attempt, "--step", step, "--json"), { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+    const typed = async (child: ReturnType<typeof follows>, { run }: Begun) => {
+      void child.stdin.write("Ada\n");
+      void child.stdin.end();
+      const [exit, reply] = await Promise.all([child.exited, new Response(child.stdout).json()]);
+      return [exit, reply, run.answers];
+    };
+    const ended = Object.values(ends).map(async (end) => {
+      const begun = await begins(nameStep);
+      await end(begun);
+      await isOver(begun);
+      return typed(follows(begun), begun);
+    });
+    const during = await begins(nameStep);
+    const child = follows(during);
+    await Bun.sleep(2_000);
+    refuses(during);
+    await isOver(during);
+    expect({ ended: await Promise.all(ended), during: await typed(child, during) }).toMatchObject({ ended: [[0, { state: "connected" }, []], [4, { state: "refused" }, []], [5, { state: "cancelled" }, []]], during: [4, { state: "refused" }, []] });
+  }, 60_000);
 
   test("loses a race for the step with an error, and the bridge gets one value", async () => {
     const { env, begins } = await settingOf("steps-race");

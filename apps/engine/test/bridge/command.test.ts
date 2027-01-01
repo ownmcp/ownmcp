@@ -99,7 +99,7 @@ describe("the compiled command and a bridge in its worker", () => {
       "cancel of an ended attempt": over("cancelled", 5),
       "connected": takes("connected", 0),
       "R3 connected": over("connected", 0),
-      "R3 connected, step named": failed("InputInvalid"),
+      "R3 connected, step named": over("connected", 0),
       "refused": takes("refused", 4),
       "R3 refused": over("refused", 4),
       "R3 expired": over("expired", 3),
@@ -139,7 +139,7 @@ describe("the compiled command and a bridge in its worker", () => {
     expect(window.seen).toEqual(waits);
   }, 60_000);
 
-  test("F8a: two follows of one step give the bridge one value", async () => {
+  test("F8a: two follows of one step give the bridge the value of the quick one, and the slow one reads the end", async () => {
     const { env, reaches, got } = await openedPlace();
     const { attempt, step } = await reaches("name/relay.example/race");
     const command = [program, "cli", "account", "connect", ...named(attempt, step), "--json"];
@@ -149,7 +149,7 @@ describe("the compiled command and a bridge in its worker", () => {
     void slow.stdin.write("Bob\n");
     void slow.stdin.end();
     const [exit, answer] = await Promise.all([slow.exited, new Response(slow.stdout).json()]);
-    expect({ quick: quick.exit, exit, answer, got: got() }).toEqual({ quick: 0, exit: 1, answer: { error: expect.objectContaining({ _tag: "InputInvalid" }) }, got: [ada] });
+    expect({ quick: quick.exit, exit, answer, got: got() }).toEqual({ quick: 0, exit: 0, answer: expect.objectContaining({ state: "connected", attempt }), got: [ada] });
   }, 60_000);
 
   test("F4, F6 and F7: an engine that is not there or not safe", async () => {
