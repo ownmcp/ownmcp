@@ -1,4 +1,4 @@
-import { DateTime } from "effect";
+import { DateTime, Redacted } from "effect";
 import type { Sample } from "../fixtures/chat/case.ts";
 import type { BridgeEvent, Change } from "../packages/bridge-sdk/connect.ts";
 import type { Mention } from "../packages/bridge-sdk/message.ts";
@@ -43,9 +43,9 @@ const aChat = { wrong: (_, { sample }) => [sample.other] } satisfies Answer;
 
 const aRequest = { wrong: () => ["write-9"] } satisfies Answer;
 
-const aTime = { wrong: () => [atAnInstant("2001-01-01T00:00:00.000Z"), DateTime.nowUnsafe()] } satisfies Answer;
+const aTime = { wrong: () => [atAnInstant("2001-01-01T00:00:00.000Z"), DateTime.nowUnsafe(), DateTime.add(DateTime.nowUnsafe(), { hours: 8 })] } satisfies Answer;
 
-const theClock = { wrong: () => [DateTime.nowUnsafe()] } satisfies Answer;
+const theClock = { wrong: () => [DateTime.nowUnsafe(), DateTime.add(DateTime.nowUnsafe(), { hours: 8 })] } satisfies Answer;
 
 const anEnd = { wrong: (right) => [atAnInstant("2001-01-01T00:00:00.000Z"), ...(right === undefined ? [] : [undefined])] } satisfies Answer;
 
@@ -62,10 +62,12 @@ const mentions = {
   },
 } satisfies Answer;
 
+const key = "https://media.invented.example/1?key=secret";
+
 const files = {
   wrong: (right) => {
     const held = right as ReadonlyArray<{ readonly size: number }>;
-    return held.length === 0 ? [[{ id: "file-9" }]] : [[], ...(held.length > 1 ? [held.slice(1)] : []), held.map((file) => ({ ...file, size: file.size + 1 })), held.map((file) => ({ ...file, name: "another.txt" }))];
+    return held.length === 0 ? [[{ id: "file-9" }]] : [[], ...(held.length > 1 ? [held.slice(1)] : []), held.map((file) => ({ ...file, size: file.size + 1 })), held.map((file) => ({ ...file, name: "another.txt" })), held.map((file) => ({ ...file, contentType: "image/png" })), held.map((file) => ({ ...file, id: key, locator: Redacted.make(key) })), ...(held.length > 1 ? [held.map((file) => ({ ...file, id: "file-9" }))] : [])];
   },
 } satisfies Answer;
 
@@ -77,22 +79,30 @@ export const contractLines = {
   once: "The engine keeps one message per id.",
   joined: "`AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.",
   state: "`PostUpdated` has the state for each recipient.",
-  occurrence: "`occurrence` is the provider's id of one event.",
+  occurrence: "`occurrence` is the provider's id of one event. It is unique in the whole account",
   author: "Without `authorId` the change applies to whoever wrote the message.",
-  overlap: "Posts can overlap in one connection: a second one can start while the files of the first one still move.",
+  source: "An event of a write has the source `live` or `repair`.",
+  evidence: "`evidence` says how the bridge learned it, and no rule depends on it.",
+  named: "`name` and `isBot` of an author come from the provider, or are left out.",
+  reference: "`reference` is the provider's name for the write, and no rule depends on it.",
+  twice: "An event of a write may arrive twice.",
+  overlap: "A bridge can also send them one after the other.",
+  learned: "After an `Unknown` the bridge reports the events of the write once it learns that the provider took it, still without a second send.",
+  link: "`PostLinked` names the message",
+  noFiles: "An own edit has the text and the mentions of its request, and `attachments` missing or empty.",
+  recipient: "With `accepted`, `recipient` is missing or a person of the chat.",
+  parts: "A bridge leaves out a file's `name`, `contentType` or `size` if the provider gives none.",
   signedOut: "The provider has ended the session.",
 } as const;
 
 export const unruledFor = (what: string) => `The contract has no rule for ${what}, and the check names it as not judged.`;
-
-const unruled = { later: "the contract has no rule for it" } satisfies Answer;
 
 const ofTheService = { later: "it describes the service, and the check compares it in the cases alone" } satisfies Answer;
 
 const ofTheConnection = { later: "it describes the connection, and the check compares it in the cases alone" } satisfies Answer;
 
 export const fields: { readonly [Name in Field]: Answer } = {
-  "Batch.source": unruled,
+  "Batch.source": { wrong: () => ["history"] },
   "Batch.request": aHistoryRequest,
   "Batch.changes": { later: "the check plays no batch with two changes of a write" },
   "Batch.checkpoint.scope": ofTheConnection,
@@ -119,7 +129,7 @@ export const fields: { readonly [Name in Field]: Answer } = {
   "AliasFound.alias.kind": { cells: "joins " },
   "AliasFound.alias.from": { cells: "joins " },
   "AliasFound.alias.to": { cells: "joins " },
-  "AliasFound.alias.evidence": unruled,
+  "AliasFound.alias.evidence": { free: contractLines.evidence },
   "PostLinked.request": aRequest,
   "PostLinked.posted.id": aMessage,
   "PostLinked.posted.thread.platform": aPlatform,
@@ -137,7 +147,7 @@ export const fields: { readonly [Name in Field]: Answer } = {
   "PostUpdated.update.upTo": { wrong: () => [true] },
   "PostUpdated.update.state": { wrong: () => ["refused", "delivered", "read"] },
   "PostUpdated.update.recipient": aPerson,
-  "PostUpdated.update.timestamp": unruled,
+  "PostUpdated.update.timestamp": theClock,
   "MessageCreated.occurrence": { cells: "gives two events one occurrence" },
   "MessageCreated.timestamp": aTime,
   "MessageCreated.message.id": aMessage,
@@ -149,15 +159,15 @@ export const fields: { readonly [Name in Field]: Answer } = {
   "MessageCreated.message.expiresAt": anEnd,
   "MessageCreated.message.authorId": aPerson,
   "MessageCreated.message.author.id": aPersonOrNull,
-  "MessageCreated.message.author.name": unruled,
-  "MessageCreated.message.author.isBot": unruled,
+  "MessageCreated.message.author.name": { free: contractLines.named },
+  "MessageCreated.message.author.isBot": { free: contractLines.named },
   "MessageCreated.message.author.isSelf": { wrong: () => [false, null] },
   "MessageCreated.message.text": aText,
   "MessageCreated.message.mentions": mentions,
   "MessageCreated.message.replyTo": { wrong: (_, { sample }) => [{ messageId: sample.one.id }] },
   "MessageCreated.message.attachments": files,
   "MessageEdited.occurrence": ofTheMessage,
-  "MessageEdited.timestamp": theClock,
+  "MessageEdited.timestamp": aTime,
   "MessageEdited.authorId": aPerson,
   "MessageEdited.thread.platform": aPlatform,
   "MessageEdited.thread.account": anAccount,
@@ -167,7 +177,7 @@ export const fields: { readonly [Name in Field]: Answer } = {
   "MessageEdited.content.mentions": mentions,
   "MessageEdited.content.attachments": { wrong: () => [[{ id: "file-9" }]] },
   "MessageDeleted.occurrence": ofTheMessage,
-  "MessageDeleted.timestamp": theClock,
+  "MessageDeleted.timestamp": aTime,
   "MessageDeleted.authorId": aPerson,
   "MessageDeleted.thread.platform": aPlatform,
   "MessageDeleted.thread.account": anAccount,
@@ -232,7 +242,7 @@ export const fields: { readonly [Name in Field]: Answer } = {
   "RowRemoved.entity": ofTheService,
   "RowRemoved.key": ofTheService,
   "Submitted.request": aRequest,
-  "Submitted.reference": unruled,
+  "Submitted.reference": { free: contractLines.reference },
   "Rejected.request": aRequest,
   "Rejected.reason": { later: "the check compares the kind of the answer, and the reason in the cases alone" },
   "Unknown.request": aRequest,
@@ -255,7 +265,14 @@ export const axes: Readonly<Record<string, Answer>> = {
   "two writes at once": { cells: "gives each of two writes the event of the other one" },
   "one occurrence for two events": { cells: "gives two events one occurrence" },
   "the message of the second of two posts at once": { later: "the service names the first message alone" },
-  "the same event twice": unruled,
+  "one occurrence in two chats": { cells: "counts its events in each chat" },
+  "the same event twice": { free: contractLines.twice },
+  "the files in an edit by somebody else": ofTheService,
+  "an occurrence of an own event that the provider did not give": { later: "the check does not know the ids that the provider gives to events" },
+  "a join of two ids that nobody named": { later: "a bridge can know people and chats that the check did not name" },
+  "a join that comes after the first event with the second id": { later: "the cases refuse it, and the probes do not look at the order" },
+  "a bridge that names no author at all": { later: "the cases expect an author, and each platform of fixtures/conformance names one, while a service such as ntfy has none" },
+  "the time of an own edit or deletion by a candidate without `edits without a time`": { later: "the check does not know the time that the service gives" },
   "the gap of a post without a time": { cells: "tells no gap for a post without a time" },
   "the states ready, disconnected, rate_limited and incompatible": ofTheConnection,
   "a SyncGap that nothing caused": ofTheConnection,

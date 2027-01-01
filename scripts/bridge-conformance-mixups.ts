@@ -65,13 +65,13 @@ const isLookup = (time: Time) => time === "during the lookup" || time === "after
 
 const withAFile = ["upload-in-three-chunks", "upload-of-two-files", "upload-whose-second-reading-stops", "upload-again-after-its-answer", "upload-after-another-one", "upload-during-another-one"];
 
-const atTheSameTime = ["two-posts-at-once", "two-edits-at-once"];
+const withTwoWrites = ["two-posts-at-once", "two-edits-at-once", "events-in-two-chats"];
 
 const withoutAMessage = ["upload-that-stops", "upload-that-stops-at-its-end", "upload-whose-second-file-stops", "upload-with-the-status-502", "end-during-an-upload", "refused-session-and-post", "refused-session-and-upload", "refused-session-and-edit", "refused-session-and-deletion"];
 
 const withAForeignMessage = ["confirmation-after-connect", "download-from-the-middle", "refused-session-and-message"];
 
-const withMineFirst = ["two-posts-at-once", "upload-after-another-one", "upload-during-another-one", "lookup-of-equal-texts", "lookup-of-an-expiring-post", "refused-session-and-post", "refused-session-and-upload"];
+const withMineFirst = ["two-posts-at-once", "events-in-two-chats", "upload-after-another-one", "upload-during-another-one", "lookup-of-equal-texts", "lookup-of-an-expiring-post", "refused-session-and-post", "refused-session-and-upload"];
 
 const withAFileAndNoLink = ["upload-without-a-time", "upload-that-stops", "upload-that-stops-at-its-end", "upload-whose-second-file-stops", "upload-with-a-lost-answer", "upload-with-the-status-502", "upload-with-a-cut-connection", "end-during-an-upload", "end-during-a-message"];
 
@@ -134,7 +134,7 @@ const underThe = (kind: Kind, id: string) => (event: BridgeEvent): BridgeEvent =
 
 const everywhere = ({ isForeign }: Place) => !isForeign;
 
-const isAtOnce = ({ name }: Place) => atTheSameTime.some((probe) => name === `probe ${probe}`);
+const hasTwoWrites = ({ name }: Place) => withTwoWrites.some((probe) => name === `probe ${probe}`);
 
 const at = (time: Time) => (place: Place) => everywhere(place) && (!isLookup(time) || place.isLookedUp);
 
@@ -180,8 +180,6 @@ const chatsOf = ({ other }: Sample): Readonly<Record<string, Partial<ThreadAddre
 
 export const notTold = { ended: "The connection has ended by then, so the bridge tells nothing.", itself: "This is the right event itself." } as const;
 
-const twice = unruledFor("the same event twice");
-
 const spread = (name: string, says: (write: Written) => BridgeEvent, allowed: (place: Place, isBeside: boolean, time: Time) => string | undefined = nothing): ReadonlyArray<Mixup> => [
   ...moments.map((time): Mixup => ({ name, time, says, fits: at(time), allowed: (place) => (time === "before the write" ? undefined : allowed(place, true, time)) })),
   { name, time: "in place of the right event", says, retells: nothing, fits: ({ isTold }) => isTold, allowed: (place) => allowed(place, false, "in place of the right event") },
@@ -211,9 +209,9 @@ const talesOf = (sample: Sample): ReadonlyArray<Mixup> => {
           const isItself = subject === "the message of the write" && author !== other && isHere;
           const allowed = ({ operation, isTaken, name: place }: Place, isBeside: boolean) => {
             if (isItself && !isBeside && tale === "a link of this write" && author === self && place === "case message-linked-by-its-id") return notTold.itself;
-            if (!isItself || !isTaken || place.startsWith("case ")) return undefined;
-            if (tale === "a deletion") return operation === "delete" ? twice : undefined;
-            return tale === "a link of this write" && author === self && operation === "post" && place !== "probe lookup-of-an-expiring-post" && !place.endsWith("without-a-time") ? twice : undefined;
+            if (!isItself || !isTaken || (place.startsWith("case ") && !isBeside)) return undefined;
+            if (tale === "a deletion") return operation === "delete" ? contractLines.twice : undefined;
+            return tale === "a link of this write" && author === self && operation === "post" && !isExpiring({ name: place }) && !place.endsWith("without-a-time") ? contractLines.twice : undefined;
           };
           return spread(`tells ${tale} for ${subject}, ${by}, ${where}`, says, allowed);
         }),
@@ -221,6 +219,8 @@ const talesOf = (sample: Sample): ReadonlyArray<Mixup> => {
     ),
   );
 };
+
+const endsUnknown = (place: string) => place === "probe post-unavailable" || place === "probe upload-with-the-status-502";
 
 const statesOf = (sample: Sample): ReadonlyArray<Mixup> => {
   const named = [
@@ -235,7 +235,7 @@ const statesOf = (sample: Sample): ReadonlyArray<Mixup> => {
           (write) => ({ _tag: "PostUpdated", update: { thread: { ...write.thread, ...chat }, state, ...(subject === undefined ? {} : { messageId: idOf(subject, sample, write) }), ...(hasRequest ? { request: write.request as WriteRequestId } : {}) } }),
           ({ operation, isTaken, name: place }, isBeside, time) => {
             if (!isBeside || !isOwn || where !== "in its chat" || operation !== "post") return undefined;
-            if (state === "refused" && subject === undefined && !isTaken) return !place.startsWith("probe refused-session") || time === "a second after the write" ? contractLines.state : undefined;
+            if (state === "refused" && subject === undefined && !isTaken && !endsUnknown(place)) return !place.startsWith("probe refused-session") || time === "a second after the write" ? contractLines.state : undefined;
             return state === "accepted" && isTaken ? contractLines.state : undefined;
           },
         ),
@@ -262,6 +262,22 @@ const chatTalesOf = (sample: Sample): ReadonlyArray<Mixup> => [
 ];
 
 const foreignOnesOf = ({ self, other }: Sample): ReadonlyArray<Mixup> => {
+  const hidden = (name: string, author: string | undefined): Mixup => ({
+    name: `tells the message of somebody else ${name}`,
+    time: "in place of the right event",
+    fits: ({ isForeign }) => isForeign,
+    retells: (event) => {
+      if (event._tag !== "Batch") return event;
+      return {
+        ...event,
+        changes: event.changes.map((change) => {
+          if (change._tag !== "MessageCreated") return change;
+          const { id, thread, timestamp } = change.message;
+          return { ...change, message: { id, thread, timestamp, contentState: "withheld", ...(author === undefined ? {} : { authorId: PersonId.make(author) }) } };
+        }),
+      };
+    },
+  });
   const retold = (name: string, parts: (message: Extract<Message, { readonly contentState: "normal" }>) => Partial<Extract<Message, { readonly contentState: "normal" }>>): Mixup => ({
     name: `tells the message of somebody else ${name}`,
     time: "in place of the right event",
@@ -274,6 +290,10 @@ const foreignOnesOf = ({ self, other }: Sample): ReadonlyArray<Mixup> => {
     retold("by another person", () => ({ author: { id: PersonId.make(other), isSelf: false } })),
     retold("in a foreign chat", ({ thread }) => ({ thread: { ...thread, id: ThreadId.make(other) } })),
     retold("under another account", ({ thread }) => ({ thread: { ...thread, account: "account-2" } })),
+    hidden("without its content", undefined),
+    hidden("without its content, and by the own person", self),
+    retold("without its author", () => ({ author: { id: null, isSelf: false } })),
+    retold("without its direction", ({ author }) => ({ author: { ...author, isSelf: null } })),
     retold("under the id of another one", () => ({ id: MessageId.make("local-9") })),
   ];
 };
@@ -456,6 +476,32 @@ const acceptedAfterItsLink = () => linked((link) => [link, { _tag: "PostUpdated"
 
 const acceptedByItsMessage = () => linked((link) => [link, { _tag: "PostUpdated", update: { thread: link.posted.thread, messageId: link.posted.id, state: "accepted", timestamp: link.posted.timestamp } }]);
 
+const withItsOwnNames = ({ self, later }: Sample) =>
+  withConnection((connection, tell) => {
+    const linkedOnes = new Set<string>();
+    const { post } = connection;
+    return {
+      events: Stream.tap(connection.events, (event) => Effect.sync(() => { if (event._tag === "PostLinked") linkedOnes.add(event.request); })),
+      ...(post === undefined
+        ? {}
+        : {
+            post: (request: PostRequest) =>
+              Effect.tap(post(request), () =>
+                Effect.forkDetach(
+                  Effect.andThen(
+                    Effect.sleep(Duration.millis(200)),
+                    Effect.suspend(() => {
+                      if (linkedOnes.has(request.id)) return Effect.void;
+                      const posted = { id: MessageId.make(`local-${request.id}`), thread: request.thread, timestamp: DateTime.makeUnsafe(later.at), contentState: "normal", authorId: PersonId.make(self) } as const;
+                      return Effect.andThen(tell(messageOf({ _tag: "PostLinked", request: request.id, posted }, request, self)), tell({ _tag: "PostUpdated", update: { thread: request.thread, messageId: posted.id, state: "accepted" } }));
+                    }),
+                  ),
+                ),
+              ),
+          }),
+    };
+  });
+
 const inTwoSteps = () =>
   linked((link) => {
     const { id } = link.posted;
@@ -467,6 +513,27 @@ const eachOwn = (change: (batch: Extract<BridgeEvent, { readonly _tag: "Batch" }
     if (event._tag === "PostLinked" && request !== undefined) return [messageOf(event, request, self)].map((told) => (told._tag === "Batch" ? change(told) : told));
     return [event._tag === "Batch" && writes.some((operation) => isToldBy(event, operation)) ? change(event) : event];
   });
+
+const withChanges = (change: (held: Change) => Change) => withRequests((event) => [event._tag === "Batch" ? { ...event, changes: event.changes.map(change) } : event]);
+
+const withBareFiles = (change: Change): Change =>
+  change._tag === "MessageCreated" && "attachments" in change.message ? { ...change, message: { ...change.message, attachments: change.message.attachments.map(({ id }) => ({ id })) } } : change;
+
+const toldUnderBothIds = ({ self }: Sample) => {
+  const second = PersonId.make(`second-${self}`);
+  const byTheSecond = (change: Change): Change => {
+    if (change._tag === "MessageEdited" || change._tag === "MessageDeleted") return { ...change, authorId: second };
+    if (change._tag !== "MessageCreated") return change;
+    return { ...change, message: "author" in change.message ? { ...change.message, author: { ...change.message.author, id: second } } : { ...change.message, authorId: second } };
+  };
+  let count = 0;
+  return withRequests((event, request) => {
+    const told = event._tag === "PostLinked" && request !== undefined ? messageOf(event, request, self) : event;
+    if (told._tag !== "Batch" || !writes.some((operation) => isToldBy(told, operation))) return [told];
+    const first = { ...told, changes: told.changes.map((change) => ({ ...change, occurrence: OccurrenceId.make(`own-${(count += 1)}`) })) };
+    return [first, aliasOf("person", second, self), { ...first, source: "repair", changes: first.changes.map(byTheSecond) }];
+  });
+};
 
 const withOccurrences = (sample: Sample) => {
   let count = 0;
@@ -506,11 +573,18 @@ const freedomsOf = (sample: Sample): ReadonlyArray<Freedom> => [
   { name: "tells the accepted state by the message alone, with its time", allowed: contractLines.state, candidate: acceptedByItsMessage() },
   { name: "joins second ids in two steps", allowed: contractLines.joined, candidate: inTwoSteps() },
   { name: "gives each own event an id", allowed: contractLines.occurrence, candidate: withOccurrences(sample) },
-  { name: "tells its own events as a repair", allowed: unruledFor("the source of an own event"), candidate: eachOwn((batch) => ({ ...batch, source: "repair" }), sample), fits: ({ name }) => name.startsWith("probe ") },
-  { name: "names the own person in the message", allowed: unruledFor("the name and the isBot of an author"), candidate: withItsName(sample) },
-  { name: "answers with a reference", allowed: unruledFor("the reference of an answer"), candidate: withAReference() },
+  { name: "tells its own events as a repair", allowed: contractLines.source, candidate: eachOwn((batch) => ({ ...batch, source: "repair" }), sample) },
+  { name: "names the own person in the message", allowed: contractLines.named, candidate: withItsName(sample) },
+  { name: "answers with a reference", allowed: contractLines.reference, candidate: withAReference() },
+  { name: "tells each of its own events twice", allowed: contractLines.twice, candidate: withRequests((event) => (writes.some((operation) => isToldBy(event, operation)) ? [event, event] : [event])) },
+  { name: "says that an edit has no files", allowed: contractLines.noFiles, candidate: withChanges((change) => (change._tag === "MessageEdited" ? { ...change, content: { ...change.content, attachments: [] } } : change)) },
+  { name: "tells its files without their names, types and sizes", allowed: contractLines.parts, candidate: eachOwn((batch) => ({ ...batch, changes: batch.changes.map(withBareFiles) }), sample) },
+  { name: "tells the accepted state for the person of the chat", allowed: contractLines.recipient, candidate: linked((link) => [link, { _tag: "PostUpdated", update: { thread: link.posted.thread, request: link.request, messageId: link.posted.id, state: "accepted", recipient: PersonId.make(sample.person) } }]) },
+  { name: "tells the gap under a second id of the chat", allowed: contractLines.joined, candidate: withRequests((event) => (event._tag === "SyncGap" && event.thread !== undefined ? [aliasOf("thread", `second-${event.thread.id}`, event.thread.id), { ...event, thread: { ...event.thread, id: ThreadId.make(`second-${event.thread.id}`) } }] : [event])) },
+  { name: "tells each of its own events twice, and names the author by a second id", allowed: contractLines.twice, candidate: toldUnderBothIds(sample) },
+  { name: "tells the message and then the accepted state", allowed: contractLines.state, candidate: linked((link, request) => [messageOf(link, request, sample.self), { _tag: "PostUpdated", update: { thread: link.posted.thread, request: link.request, messageId: link.posted.id, state: "accepted" } }]) },
   { name: "names no author of an edit or a deletion", allowed: contractLines.author, candidate: withoutAuthors() },
-  { name: "tells a taken write after a lost answer or a cut connection", allowed: contractLines.early, candidate: toldAfterAnUnknownEnd(sample) },
+  { name: "tells a taken write after a lost answer or a cut connection", allowed: contractLines.learned, candidate: toldAfterAnUnknownEnd(sample) },
 ];
 
 type Group = Readonly<Record<string, unknown>>;
@@ -562,7 +636,7 @@ const reanswered = ([kind = "", ...path]: ReadonlyArray<string>, answer: Valued,
     return findPost === undefined ? {} : { findPost: (id: WriteRequestId) => Effect.map(findPost(id), (found) => (found === null ? null : (wrongValue(answer, found, path, index, sample) as Posted))) };
   });
 
-const isExpiring = ({ name }: Place) => name === "case own-post-that-expires" || name === "probe lookup-of-an-expiring-post";
+const isExpiring = ({ name }: Pick<Place, "name">) => name === "case own-post-that-expires" || name === "probe lookup-of-an-expiring-post";
 
 const endsAs = { Submitted: ["accepted"], Rejected: ["refused"], Unknown: ["lost", "cut", "unavailable"] } as const;
 
@@ -630,11 +704,33 @@ const exchanged = ({ mine, later }: Sample) => {
 
 const withOneOccurrence = (sample: Sample) => eachOwn((batch) => ({ ...batch, changes: batch.changes.map((change) => ({ ...change, occurrence: OccurrenceId.make("occurrence-9") })) }), sample);
 
+const isOwnChange = (change: Change) => (change._tag === "MessageCreated" ? "author" in change.message && change.message.author.isSelf === true : change._tag === "MessageEdited" || change._tag === "MessageDeleted");
+
+const chatIn = (change: Change) => (change._tag === "MessageCreated" ? change.message.thread.id : "thread" in change ? change.thread?.id : undefined);
+
+const countedInEachChat = ({ self }: Sample, fits: (change: Change) => boolean) => {
+  const counts = new Map<string, number>();
+  const counted = (change: Change): Change => {
+    const chat = chatIn(change);
+    if (chat === undefined || !fits(change)) return change;
+    const count = (counts.get(chat) ?? 0) + 1;
+    counts.set(chat, count);
+    return { ...change, occurrence: OccurrenceId.make(`occurrence-${count}`) };
+  };
+  return withRequests((event, request) => {
+    const told = event._tag === "PostLinked" && request !== undefined ? messageOf(event, request, self) : event;
+    return [told._tag === "Batch" ? { ...told, changes: told.changes.map(counted) } : told];
+  });
+};
+
 const pairCells = (sample: Sample): ReadonlyArray<Cell> => {
   const pairs = [
     { bridge: "gives each of two writes the event of the other one", places: ["two-posts-at-once", "two-edits-at-once"], candidate: exchanged(sample) },
     { bridge: "tells no gap for a post without a time", places: ["upload-without-a-time"], candidate: withRequests((event) => (event._tag === "SyncGap" ? [] : [event])) },
     { bridge: "gives two events one occurrence", places: ["two-edits-at-once", "upload-after-another-one"], candidate: withOneOccurrence(sample) },
+    { bridge: "counts its events in each chat", places: ["events-in-two-chats"], candidate: countedInEachChat(sample, () => true) },
+    { bridge: "counts its events in each chat, for its own ones alone", places: ["events-in-two-chats"], candidate: countedInEachChat(sample, isOwnChange) },
+    { bridge: "counts its events in each chat, for those of somebody else alone", places: ["events-in-two-chats"], candidate: countedInEachChat(sample, (change) => !isOwnChange(change)) },
     { bridge: "joins the message of the write with a foreign one in two steps", places: ["upload-in-three-chunks", "post-accepted"], candidate: linked((link) => [aliasOf("message", "between", link.posted.id), aliasOf("message", sample.one.id, "between"), link]) },
   ];
   return pairs.flatMap(({ bridge, places, candidate }) => placesOf(sample).filter(({ name }) => places.some((place) => name === `probe ${place}`)).map((place) => ({ place: place.name, time: "in place of the right event", bridge, problems: Effect.suspend(() => place.play(candidate)) })));
@@ -682,7 +778,7 @@ export const wrongCells = (sample: Sample): ReadonlyArray<Cell> => [
   }),
   ...placesOf(sample).flatMap((place) =>
     mixupsOf(sample).flatMap((mixup): ReadonlyArray<Cell> => {
-      if (isAtOnce(place)) return [];
+      if (hasTwoWrites(place)) return [];
       const allowed = allowedAs(mixup, place);
       const cell = { place: place.name, time: mixup.time, bridge: mixup.name, ...(allowed === undefined ? {} : { allowed }), problems: Effect.suspend(() => place.play(mixedUp(mixup, place, sample))) };
       return mixup.fits(place) ? [cell] : [];
@@ -691,8 +787,9 @@ export const wrongCells = (sample: Sample): ReadonlyArray<Cell> => [
 ];
 
 export const rightCells = (sample: Sample): ReadonlyArray<Cell> => [
-  ...secondCells(sample, "always", { "under an id of its own": secondInTurn(sample, (link) => link), "under the name that the service gives twice": secondInTurn(sample, underThe("message", sample.mine.id)) }, { allowed: contractLines.early }),
+  ...secondCells(sample, "always", { "under an id of its own": secondInTurn(sample, (link) => link), "under the name that the service gives twice": secondInTurn(sample, underThe("message", sample.mine.id)) }, { allowed: contractLines.link }),
   ...mentionCells(sample),
+  ...placesOf(sample).filter(({ name }) => name === "probe two-posts-at-once").map((place): Cell => ({ place: place.name, time: "always", bridge: "tells the second post by its message, and then the accepted state", allowed: contractLines.early, problems: Effect.suspend(() => place.play(withItsOwnNames(sample))) })),
   ...freedomsOf(sample).flatMap(({ name, allowed, candidate, fits = () => true }) => placesOf(sample).filter(fits).map((place): Cell => ({ place: place.name, time: "always", bridge: name, allowed, problems: Effect.suspend(() => place.play(candidate)) }))),
 ];
 

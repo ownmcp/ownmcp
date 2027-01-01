@@ -68,14 +68,15 @@ A sign-in stays valid after a restart. `connect` opens the saved session without
 
 ## Events
 
-- `Batch` has changes in the order in which they arrived. Its source is `live`, `repair` or `history`.
+- `Batch` has changes in the order in which they arrived. Its source is `live`, `repair` or `history`. An event of a write has the source `live` or `repair`.
 - `checkpoint` names a place from which the provider can repeat everything after it. The engine saves the changes and the checkpoint together. `after` is the checkpoint before it, or null at the start of an epoch.
 - A bridge without such a place declares `acknowledged_early` and sends no checkpoint.
 - `SyncGap` says that changes can be missing. It has a range only if both ends are known.
-- `occurrence` is the provider's id of one event. A bridge leaves it out if the provider has none. Two equal reactions with a removal between them are three events.
-- `AliasFound` says that two ids are the same person, thread or message. Both ids stay valid.
+- `occurrence` is the provider's id of one event. It is unique in the whole account: if the provider's id is unique only in its chat, the bridge puts the chat's id in front. A bridge leaves `occurrence` out if the provider has none. Two equal reactions with a removal between them are three events.
+- `AliasFound` says that two ids are the same person, thread or message. Both ids stay valid. `evidence` says how the bridge learned it, and no rule depends on it.
 - `capabilities` in `ThreadInfo` names the operations that this thread allows. If it is missing, the thread allows every operation that `capabilities.json` names. `findPost` names no thread, so this list does not count for it.
 - `isSelf` of an author or a person comes from the direction of the message or from the id of the account, never from a name. It is null if neither is known. A mention always has it, because a mention has an id.
+- `name` and `isBot` of an author come from the provider, or are left out.
 - A `MessageEdited` has the new content. Its `timestamp` is the time of the edit.
 - `authorId` in `MessageEdited` and `MessageDeleted` is the author of the message. Without `authorId` the change applies to whoever wrote the message. A bridge whose message ids are unique only per sender has to set it.
 - `authorId` in an `expiring`, `view_once` or `withheld` message is its author. A bridge names it if the provider names it, and leaves it out otherwise.
@@ -132,16 +133,19 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - `Rejected` needs a proof that nothing was sent. A lost or unreadable answer is `Unknown`. So is an error of the server, such as the status 502, even if its reason says `retry`. The engine refuses a `Rejected` with `PlatformUnavailable`, with `InvalidResponse`, or with `Transport` without `retry: "retry"`.
 - A bridge sends once. It turns off the retries of its library.
 - `DeleteRequest` has the author of the message as far as OwnMCP knows it, because a provider can ask for it. Both fields are null if OwnMCP does not know it.
-- `Submitted` says that the provider took the write. Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient. With `upTo` the state holds for all earlier messages of the thread too.
+- `Submitted` says that the provider took the write. Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient. With `upTo` the state holds for all earlier messages of the thread too. `reference` is the provider's name for the write, and no rule depends on it.
+- `timestamp` in `PostUpdated` is the provider's, never the device's, or is left out. With `accepted`, `recipient` is missing or a person of the chat.
 - If the answer to a post names the message, the bridge reports `PostLinked` or its `MessageCreated` before `Submitted`, otherwise once it knows the id.
 - `Posted` has the time, `authorId` and `contentState` of the provider, the same as in `MessageCreated`, and never the clock of the device. `authorId` may also be an id that an `AliasFound` joins with that author. It is null only if the bridge names no author in any change.
 - Without a time from the provider, the bridge reports a `live` `SyncGap` for the chat in place of `PostLinked`, and `findPost` fails.
 - `contentState` of `Posted` is `expiring` for a message that goes away by itself, with `expiresAt` if the provider gives the time.
 - OwnMCP saves a message sent with `post` itself. If an operation of the bridge itself sends a message, the bridge reports its `MessageCreated`.
-- If the provider does not report an own edit or deletion back, the bridge reports `MessageEdited` or `MessageDeleted` before `Submitted`. An own edit has no `timestamp` if the provider gives none.
+- If the provider does not report an own edit or deletion back, the bridge reports `MessageEdited` or `MessageDeleted` before `Submitted`. An own edit has no `timestamp` if the provider gives none. The same holds for an own deletion. An own edit has the text and the mentions of its request, and `attachments` missing or empty.
+- After an `Unknown` the bridge reports the events of the write once it learns that the provider took it, still without a second send.
 - A write ends with its connection. One that has not left answers `Rejected` with `Transport` and `retry: "retry"`, and one that may have left answers `Unknown`.
 - A bridge links a message to a write by an id, never by equal text, author or time.
 - The message of a write may also arrive as `MessageCreated`, with the id that `PostLinked` names, before or after it. The engine keeps one message per id.
+- An event of a write may arrive twice.
 
 ### Look up a post
 
@@ -158,7 +162,7 @@ When the outcome of a post is unknown, the engine can ask the provider whether t
 
 The bytes of a file move as a stream in both directions, so neither side holds a whole file in memory. Only a post has files: an `EditRequest` with `files` is refused.
 
-The files of one message or row have different ids.
+The files of one message or row have different ids. A bridge leaves out a file's `name`, `contentType` or `size` if the provider gives none.
 
 ### Locator
 
@@ -191,7 +195,7 @@ The files of one message or row have different ids.
 - A bridge sends the message only after a reading of each file that ended without `FileStopped`. The check comes with the end of the reading, so a bridge waits for it after the last byte too.
 - After a `FileStopped` before the message, the bridge answers `Rejected` with `Transport` and `retry: "retry"`. Once the message may have left, a lost answer is `Unknown`, as for every write.
 - The engine never sends a post again under the same id. When the outcome of a post is unknown, the engine may ask `findPost` for its id, on this connection or a later one. If the bridge does not declare `findPost`, the outcome stays unknown.
-- Posts can overlap in one connection: a second one can start while the files of the first one still move. Each has its own id, its own files and its own outcome.
+- Posts can overlap in one connection: a second one can start while the files of the first one still move. Each has its own id, its own files and its own outcome. A bridge can also send them one after the other.
 - A bridge guards against a second message too. If a post with files comes again under the same id within one connection, the bridge answers with the outcome that it knows and sends nothing. A `Rejected` proves that nothing was sent, so after it the bridge can answer the same or send. A bridge does not save these ids.
 
 ## Session store

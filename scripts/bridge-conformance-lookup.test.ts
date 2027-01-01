@@ -13,7 +13,7 @@ import { lookupProbes } from "./bridge-conformance-lookup.ts";
 
 const briefly = Duration.seconds(10);
 
-const places = Semaphore.makeUnsafe(6);
+const places = Semaphore.makeUnsafe(16);
 
 const candidateWith = (parts: Partial<Bridge>): Candidate => ({ ...defaultCandidate, bridge: { ...chatBridge, ...parts } });
 

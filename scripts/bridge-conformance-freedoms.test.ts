@@ -7,9 +7,11 @@ const sample = sampleOf(readSuites(casesFolder).filter(({ platform }) => platfor
 
 const oneIn = 3;
 
+const places = ["probe upload-during-another-one", "probe two-posts-at-once", "probe events-in-two-chats"];
+
 test("the check passes each bridge that uses what the contract leaves open", async () => {
   const cells = rightCells(sample);
-  const chosen = [...Map.groupBy(cells, ({ bridge }) => bridge).values()].flatMap((ofOne) => ofOne.filter((_, index) => index % oneIn === 0));
+  const chosen = [...Map.groupBy(cells, ({ bridge }) => bridge).values()].flatMap((ofOne) => ofOne.filter(({ place }, index) => index % oneIn === 0 || places.includes(place)));
   expect(chosen.length).toBeGreaterThan(300);
   expect((await Effect.runPromise(judgedCells(chosen))).filter(({ isRight }) => !isRight)).toEqual([]);
 });

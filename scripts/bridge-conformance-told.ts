@@ -1,8 +1,10 @@
+import { Redacted } from "effect";
 import type { Engine } from "../apps/engine/test/bridge/harness.ts";
-import { isAt, isSame, type Told } from "../apps/engine/test/bridge/own-writes.ts";
+import { isAt, isOneEvent, isSame, partsOf, type Told, toldIn } from "../apps/engine/test/bridge/own-writes.ts";
 import { messagesOf } from "../fixtures/chat/case.ts";
 import type { Happening } from "../fixtures/chat/happening.ts";
 import type { BridgeEvent, Change } from "../packages/bridge-sdk/connect.ts";
+import type { BridgeAttachment } from "../packages/bridge-sdk/media.ts";
 import type { Message } from "../packages/bridge-sdk/message.ts";
 
 export interface Played {
@@ -23,9 +25,11 @@ const playedAs = <Kind extends Happening["_tag"]>({ played }: Causes, kind: Kind
 const isBy = ({ engine }: Causes, who: string | undefined, told: string | null | undefined) => who === undefined || told === undefined || told === null || isSame(engine, "person", who, told);
 
 const isSent = (causes: Causes, message: Message) =>
-  causes.played.flatMap(messagesOf).some(({ id, chat, from, mine }) => {
+  causes.played.flatMap(messagesOf).some(({ id, chat, from, mine, hides }) => {
     if (!isSame(causes.engine, "message", id, message.id) || !isAt(causes.engine, chat, message.thread)) return false;
-    return !("author" in message) || (isBy(causes, from, message.author.id) && (mine === undefined || message.author.isSelf === null || message.author.isSelf === mine));
+    if ((message.contentState === "normal") !== (hides === undefined)) return false;
+    if (!("author" in message)) return message.authorId === undefined || isBy(causes, from, message.authorId);
+    return (from === undefined || isSame(causes.engine, "person", from, message.author.id ?? undefined)) && (mine === undefined || message.author.isSelf === mine);
   });
 
 const isReacted = (causes: Causes, { messageId, thread, userId }: Extract<Change, { readonly _tag: "ReactionAdded" | "ReactionRemoved" }>) =>
@@ -79,3 +83,29 @@ const nameOf = ({ event, change }: Told) => {
 export const causedBy = (engine: Engine, self: string, played: ReadonlyArray<Played>) => (told: Told) => isOfTheService(told, { engine, self, played: played.filter(({ after }) => after <= told.place).map(({ happening }) => happening) });
 
 export const uncaused = (told: Told) => `the bridge told ${nameOf(told)}, and neither a write nor the service did that`;
+
+const placeOf = (told: Told) => {
+  const chat = told.change === undefined ? undefined : partsOf(told.change).find(([kind]) => kind === "thread")?.[1];
+  return `${nameOf(told)}${chat == null ? "" : ` in ${chat}`}`;
+};
+
+export const sharedOccurrences = (engine: Engine): ReadonlyArray<string> =>
+  [...Map.groupBy(toldIn(engine), ({ change }) => change?.occurrence)].flatMap(([occurrence, [first, ...others]]) => {
+    const second = occurrence === undefined ? undefined : others.find(({ change }) => first?.change !== undefined && change !== undefined && !isOneEvent(engine, first.change, change));
+    return first === undefined || second === undefined ? [] : [`the bridge told the occurrence ${occurrence} for ${placeOf(first)} and for ${placeOf(second)}, and only one event is right`];
+  });
+
+const filesOf = (change: Change): ReadonlyArray<BridgeAttachment> => {
+  if (change._tag === "MessageCreated") return "attachments" in change.message ? change.message.attachments : [];
+  if (change._tag === "MessageEdited") return change.content.attachments ?? [];
+  return change._tag === "RowObserved" ? (change.attachments ?? []) : [];
+};
+
+export const shownLocators = (engine: Engine): ReadonlyArray<string> =>
+  toldIn(engine).flatMap(({ change }) =>
+    (change === undefined ? [] : filesOf(change)).flatMap(({ id, name, locator }) => {
+      const hidden = locator === undefined ? undefined : Redacted.value(locator);
+      const shown = Object.entries({ occurrence: change?.occurrence, id, name }).filter(([, value]) => hidden !== undefined && value?.includes(hidden) === true);
+      return shown.map(([field]) => `the bridge told the locator of a file in its ${field}, and only ${field === "occurrence" ? "the id of the event" : `the ${field} of the file`} is right`);
+    }),
+  );

@@ -4,7 +4,7 @@ import { isSame, toldIn } from "../apps/engine/test/bridge/own-writes.ts";
 import { turnsOf, withinTurns } from "../fixtures/chat/time.ts";
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
-import { type Asked, judged, lateAfter, type NamedProbe, wrongCount, wrongOutcome } from "./bridge-conformance-files.ts";
+import { type Asked, isSoon, judged, lateAfter, type NamedProbe, wrongCount, wrongOutcome } from "./bridge-conformance-files.ts";
 
 const postsAtOnce = (asked: Asked) =>
   Effect.gen(function* () {
@@ -41,6 +41,26 @@ const editsAtOnce = (asked: Asked) =>
     return judged([...answers.flatMap((answer) => wrongOutcome(Option.getOrElse(answer, (): Answered => ({ refused: lateAfter(longest) })), "one of two edits at once", "Submitted")), ...wrongCount(asked, 2, "two edits at once")]);
   });
 
+const inTwoChats = (asked: Asked) =>
+  Effect.gen(function* () {
+    const { engine, stage, sample, longest, offers } = asked;
+    const { chat, person, other, one, two, mine, later } = sample;
+    const sent = [{ chat, from: person, ...one }, { chat: other, from: other, ...two }];
+    yield* Effect.forEach(sent, (message) => stage.play({ _tag: "MessageSent", message: { ...message, mine: false, text: "An invented text in its chat" } }));
+    const isTold = (id: string) => toldIn(engine).some(({ change }) => change?._tag === "MessageCreated" && isSame(engine, "message", id, change.message.id));
+    yield* isSoon(() => sent.every(({ id }) => isTold(id)), longest);
+    const own = (["post", "edit"] as const).filter((operation) => offers({ needs: operation }) && !engine.lacking().includes(operation)).flatMap((operation) => [{ operation, to: chat, message: mine }, { operation, to: other, message: later }]);
+    const answers = yield* Effect.forEach(own, ({ operation, to, message }, index) =>
+      Effect.gen(function* () {
+        const request = { id: WriteRequestId.make(`write-${index + 1}`), thread: engine.address(to), content: { text: `The invented text ${index + 1}` } };
+        yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...(operation === "post" ? message : {}) });
+        const answer = yield* withinTurns(operation === "post" ? engine.post(request) : engine.edit({ ...request, messageId: MessageId.make(message.id) }), longest);
+        return wrongOutcome(Option.getOrElse(answer, (): Answered => ({ refused: lateAfter(longest) })), `the ${operation} in the chat ${to}`, "Submitted");
+      }),
+    );
+    return judged([...sent.filter(({ id }) => !isTold(id)).map(({ id }) => `two chats at once: no MessageCreated of ${id} arrived`), ...answers.flat()]);
+  });
+
 const mentioning = (operation: "post" | "edit") => (asked: Asked) =>
   Effect.gen(function* () {
     const { engine, stage, sample, longest, isWithout } = asked;
@@ -55,6 +75,7 @@ const mentioning = (operation: "post" | "edit") => (asked: Asked) =>
 export const writeProbes: ReadonlyArray<NamedProbe> = [
   { name: "two-posts-at-once", needs: "post", probe: postsAtOnce },
   { name: "two-edits-at-once", needs: "edit", probe: editsAtOnce },
+  { name: "events-in-two-chats", brings: "MessageCreated", probe: inTwoChats },
   { name: "post-with-a-mention", needs: "post", probe: mentioning("post") },
   { name: "edit-with-a-mention", needs: "edit", probe: mentioning("edit") },
 ];

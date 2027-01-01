@@ -1,13 +1,13 @@
 import { type Duration, Effect, Fiber, Schema } from "effect";
 import type { Answered, Engine } from "../apps/engine/test/bridge/harness.ts";
 import { hiddenWrites, isOfAWrite, type Judging, type OwnWrite, type SentFile, toldIn, writeProblems } from "../apps/engine/test/bridge/own-writes.ts";
-import type { Sample, Stage } from "../fixtures/chat/case.ts";
+import type { Feature, Sample, Stage } from "../fixtures/chat/case.ts";
 import { type Happening, isTaking } from "../fixtures/chat/happening.ts";
 import { turnsOf } from "../fixtures/chat/time.ts";
 import type { Change } from "../packages/bridge-sdk/connect.ts";
 import type { Mention } from "../packages/bridge-sdk/message.ts";
 import { isSoon } from "./bridge-conformance-files.ts";
-import { causedBy, type Played, uncaused } from "./bridge-conformance-told.ts";
+import { causedBy, type Played, sharedOccurrences, shownLocators, uncaused } from "./bridge-conformance-told.ts";
 
 export interface WatchedStage extends Stage {
   readonly playUnnamed: Stage["play"];
@@ -40,11 +40,11 @@ const outcomeOf = (answer: Answered): OwnWrite["outcome"] => (hasOutcome(answer)
 
 const saidOf = ({ id, at, hides, until }: NextWrite) => ({ message: id, ...(at === undefined ? {} : { at }), ...(hides === undefined ? {} : { expires: until === undefined ? {} : { until } }) });
 
-const contentOf = ({ content }: Asking) => (content === undefined ? {} : { text: content.text, mentions: content.mentions ?? [], files: (content.files ?? []).map(({ name, size }) => ({ name, size })) });
+const contentOf = ({ content }: Asking) => (content === undefined ? {} : { text: content.text, mentions: content.mentions ?? [], files: (content.files ?? []).map(({ name, size, contentType }) => ({ name, size, ...(contentType === undefined ? {} : { contentType }) })) });
 
 const refusesAll: ReadonlyArray<string> = ["kept", "lost", "held"];
 
-export const watchedWrites = (engine: Engine, stage: Stage, self: string, watch: Duration.Duration, problemsOf: (change: Change) => ReadonlyArray<string>, sample?: Sample): Watched => {
+export const watchedWrites = (engine: Engine, stage: Stage, self: string, watch: Duration.Duration, problemsOf: (change: Change) => ReadonlyArray<string>, without: ReadonlyArray<Feature> = [], sample?: Sample): Watched => {
   let writes: ReadonlyArray<OwnWrite> = [];
   let next: NextWrite | undefined;
   let played: ReadonlyArray<Played> = [];
@@ -52,7 +52,7 @@ export const watchedWrites = (engine: Engine, stage: Stage, self: string, watch:
   let isRefusing = false;
   let resting: Fiber.Fiber<void> | undefined;
   const heard = () => engine.known.events(engine.binding).length;
-  const judging = (): Judging => ({ problemsOf, isOfTheService: causedBy(engine, self, played), ...(sample === undefined ? {} : { strangers: [sample.one, sample.two, sample.three].map(({ id }) => id), recipients: [sample.person] }) });
+  const judging = (): Judging => ({ problemsOf, isWithout: (feature) => without.includes(feature), isOfTheService: causedBy(engine, self, played), ...(sample === undefined ? {} : { strangers: [sample.one, sample.two, sample.three].map(({ id }) => id), recipients: [sample.person] }) });
   const rest = Effect.suspend(() => {
     const before = resting;
     return Effect.andThen(before === undefined ? Effect.void : Fiber.interrupt(before), Effect.map(Effect.forkDetach(turnsOf(watch)), (fiber) => void (resting = fiber)));
@@ -101,7 +101,7 @@ export const watchedWrites = (engine: Engine, stage: Stage, self: string, watch:
         }),
     },
     rested: Effect.suspend(() => (resting === undefined ? Effect.void : Effect.asVoid(Fiber.await(resting)))),
-    problems: (limit) => Effect.map(isSoon(() => hiddenWrites(engine, writes, judging()).length === 0, limit), () => [...misnamed, ...writeProblems(engine, writes, judging())]),
+    problems: (limit) => Effect.map(isSoon(() => hiddenWrites(engine, writes, judging()).length === 0, limit), () => [...misnamed, ...writeProblems(engine, writes, judging()), ...sharedOccurrences(engine), ...shownLocators(engine)]),
     extras: () => {
       const held = judging();
       return toldIn(engine).filter((told) => held.isOfTheService?.(told) !== true && !isOfAWrite(engine, writes, told, held)).map(uncaused);

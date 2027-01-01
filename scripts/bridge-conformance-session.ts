@@ -84,6 +84,9 @@ const duringARenewal = (probe: (asked: Asked, call: Call) => Effect.Effect<Judge
     return untaken.length > 0 ? judged(untaken) : yield* probe(asked, call);
   });
 
+const wrongEnds = ({ engine }: Asked, when: string) =>
+  Effect.map(Queue.clear(engine.events), (seen) => (seen.some((one) => stateIn(one) === "signed_out") ? [`${when}: the bridge reported signed_out, and the provider gave a new token`] : []));
+
 const answersBoth = (asked: Asked, { ask }: Call) =>
   Effect.gen(function* () {
     const { engine, stage, longest } = asked;
@@ -97,8 +100,7 @@ const answersBoth = (asked: Asked, { ask }: Call) =>
     const answered = early + again.filter(hasAnswered).length;
     if (answered === 2 && stage.count("renewals") === 0) return judged([], [withoutARenewal]);
     yield* Effect.sleep(answersAfter);
-    const isSignedOut = (yield* Queue.clear(engine.events)).some((seen) => stateIn(seen) === "signed_out");
-    return judged([...(answered === 2 ? [] : [`${when}: ${answered} of them answered, and only 2 is right`]), ...wrongRenewals(asked, when), ...(isSignedOut ? [`${when}: the bridge reported signed_out, and the provider gave a new token`] : [])]);
+    return judged([...(answered === 2 ? [] : [`${when}: ${answered} of them answered, and only 2 is right`]), ...wrongRenewals(asked, when), ...(yield* wrongEnds(asked, when))]);
   }).pipe(Effect.scoped);
 
 const goesOnWithoutItsCall = (asked: Asked, { ask }: Call) =>
@@ -113,7 +115,7 @@ const goesOnWithoutItsCall = (asked: Asked, { ask }: Call) =>
     yield* stage.play({ _tag: "RenewalAnswered" });
     const isAnswered = hasAnswered(yield* withPatience(asked, ask(asked, "write-3"))) || hasAnswered(yield* withPatience(asked, ask(asked, "write-4")));
     yield* turnsOf(asked.resendWatch);
-    const problems = [...(isAnswered ? [] : [`${when}: the next call has no answer with the new token`]), ...wrongRenewals(asked, when), ...(yield* stopped(asked, when))];
+    const problems = [...(isAnswered ? yield* wrongEnds(asked, when) : [`${when}: the next call has no answer with the new token`]), ...wrongRenewals(asked, when), ...(yield* stopped(asked, when))];
     return judged(problems.length > 0 ? problems : yield* afterARestart(asked, when));
   }).pipe(Effect.scoped);
 

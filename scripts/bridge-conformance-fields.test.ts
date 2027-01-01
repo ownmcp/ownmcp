@@ -39,7 +39,7 @@ describe("the list of the fields", () => {
     const printed = unjudgedLines().join("\n");
     const open = answers.filter(([, answer]) => "later" in answer).map(([name]) => name);
     expect(open.filter((name) => !printed.includes(name))).toEqual([]);
-    expect(printed).toContain("AliasFound.alias.evidence");
+    expect(printed).toContain("Batch.checkpoint.scope");
   });
 
   test("has each kind of event", () => {

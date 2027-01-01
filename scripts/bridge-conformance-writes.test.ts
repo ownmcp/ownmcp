@@ -14,7 +14,7 @@ import { casesFolder, generalCases, operationProblems, probeReport, readSuites, 
 
 const briefly = Duration.seconds(10);
 
-const places = Semaphore.makeUnsafe(6);
+const places = Semaphore.makeUnsafe(16);
 
 const alone = <A>(run: Effect.Effect<A>) => Effect.runPromise(Semaphore.withPermit(places, run));
 
@@ -292,6 +292,14 @@ describe.concurrent("an own edit and an own deletion", () => {
   test("fail if the bridge tells of a message that no write names", async () => {
     const more = reporting((event) => (isChange(event, "MessageDeleted") ? [event, live({ _tag: "MessageDeleted", messageId: MessageId.make(sample.one.id) })] : [event]));
     expect(await probed(more)).toEqual(Array.from({ length: 2 }, () => `the bridge told MessageDeleted of ${sample.one.id}, and neither a write nor the service did that`));
+  });
+
+  test("pass with the clock of a service that stamps them, and fail if the candidate does not say so", async () => {
+    const stamped = retold((change) => ({ ...change, timestamp: DateTime.nowUnsafe() }));
+    expect(await probed({ ...stamped, without: ["edits without a time"] })).toEqual([]);
+    const unsaid = await probed(stamped);
+    expect(unsaid).toHaveLength(3);
+    expect(unsaid.filter((line) => !/^(?:edit|delete) write-1: the bridge told the time \S+, and only nothing is right$/u.test(line))).toEqual([]);
   });
 
   test.each([["own-edit"], ["own-edit-without-a-time"]])("fail with the clock of the device in %s", async (id) => {

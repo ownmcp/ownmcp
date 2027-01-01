@@ -163,7 +163,7 @@ describe.concurrent("a candidate for a platform", () => {
   });
 
   test("fails if its file names an address of the invented service", async () => {
-    const { lines } = await reportOf({ ...ofItsOwn, bridge: { ...ofItsOwn.bridge, capabilities: { ...ofItsOwn.bridge.capabilities, requests: [...ofItsOwn.bridge.capabilities.requests, ...capabilities.requests.slice(0, 2)] } } });
+    const { lines } = await reportOf({ ...ofItsOwn, without: ["pushed history"], bridge: { ...ofItsOwn.bridge, capabilities: { ...ofItsOwn.bridge.capabilities, requests: [...ofItsOwn.bridge.capabilities.requests, ...capabilities.requests.slice(0, 2)] } } });
     expect(lines.filter((line) => line.startsWith("FAIL"))).toEqual(["FAIL requests in capabilities.json names wss://chat.invented.example and wss://*.chat.invented.example, which is the invented service and no part of a platform"]);
   });
 });

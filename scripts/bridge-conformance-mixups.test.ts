@@ -40,6 +40,12 @@ describe.concurrent("the check", () => {
     ["case message-linked-by-its-id", "tells that the write alone is accepted, in its chat"],
     ["probe post-refused", "tells that the write alone is refused, in its chat"],
     ...["a foreign message", "a foreign chat", "a foreign person"].map((name) => ["probe upload-during-another-one", `sends one post after another, and tells the second under ${name}`] as const),
+    ["probe two-posts-at-once", "gives each of two writes the event of the other one"],
+    ["probe two-edits-at-once", "gives each of two writes the event of the other one"],
+    ["probe two-edits-at-once", "gives two events one occurrence"],
+    ["probe refused-session-and-post", "tells the state signed_out"],
+    ["probe refused-session-and-post", "tells a link of this write for a message that nobody has, by the own person, in its chat"],
+    ["probe upload-with-the-status-502", "tells that the write alone is refused, in its chat"],
     ["probe edit-accepted", "tells an edit for the message of the write, by the own person, in its chat"],
     ["probe edit-refused", "tells an edit for the message of the write, by the own person, in its chat"],
   ])("judges rightly in the %s a bridge that %s", async (place, bridge) => {

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { Duration, Effect, Semaphore, Stream } from "effect";
+import { Deferred, Duration, Effect, Semaphore, Stream } from "effect";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
 import type { Candidate } from "../fixtures/chat/case.ts";
-import type { Connection } from "../packages/bridge-sdk/connect.ts";
+import type { BridgeEvent, Connection } from "../packages/bridge-sdk/connect.ts";
 import { type Bridge, ChatError, type Host } from "../packages/bridge-sdk/index.ts";
 import type { WriteOutcome } from "../packages/bridge-sdk/post.ts";
 import { probeReport } from "./bridge-conformance.ts";
@@ -12,7 +12,7 @@ import { withinTurns } from "../fixtures/chat/time.ts";
 
 const longest = Duration.seconds(8);
 
-const places = Semaphore.makeUnsafe(4);
+const places = Semaphore.makeUnsafe(16);
 
 const candidateWith = (parts: Partial<Bridge>): Candidate => ({ ...defaultCandidate, bridge: { ...chatBridge, ...parts } });
 
@@ -99,6 +99,22 @@ describe.concurrent("the end of a session", () => {
     const calm = candidateWith({ connect: (host, checkpoints) => Effect.map(chatBridge.connect(host, checkpoints), (connection) => ({ ...connection, events: Stream.filter(connection.events, (event) => event._tag !== "Health" || event.state !== "signed_out") })) });
     expect(refusals).toHaveLength(9);
     expect(await reportOf(calm, ...refusals)).toEqual({ lines: refusals.map((name) => `FAIL ${labelled(name)}: the provider refused a call with the saved session after a lost renewal, and the bridge did not report signed_out within 8 s`), failures: 9 });
+  });
+
+  test("fails for a bridge that reports it during a renewal that gives a new token", async () => {
+    const early = candidateWith({
+      connect: (host, checkpoints) =>
+        Effect.gen(function* () {
+          const { history, ...connection } = yield* chatBridge.connect(host, checkpoints);
+          const ended = yield* Deferred.make<void>();
+          return {
+            ...connection,
+            events: Stream.merge(connection.events, Stream.map(Stream.fromEffect(Deferred.await(ended)), (): BridgeEvent => ({ _tag: "Health", state: "signed_out" }))),
+            ...(history === undefined ? {} : { history: (request) => Effect.onInterrupt(history(request), () => Deferred.succeed(ended, undefined)) }),
+          } satisfies Connection;
+        }),
+    });
+    expect(await reportOf(early, oneCall)).toEqual({ lines: [`FAIL ${labelled(oneCall)}: ${interruption}: the bridge reported signed_out, and the provider gave a new token`], failures: 1 });
   });
 
   test("fails for a bridge that asks for a second renewal after the refusal", async () => {

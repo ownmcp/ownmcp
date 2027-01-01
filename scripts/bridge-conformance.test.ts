@@ -51,7 +51,7 @@ const generalOf = (platform: string, id: string): BridgeCase => {
 
 const probed = (candidate: Candidate, platform: string, route = "linked") => alone(operationProblems(candidate, route, { longest: briefly, sample: sampleOf([suiteOf(platform)]) }));
 
-const places = Semaphore.makeUnsafe(6);
+const places = Semaphore.makeUnsafe(16);
 
 const alone = <A>(run: Effect.Effect<A>) => Effect.runPromise(Semaphore.withPermit(places, run));
 
@@ -285,8 +285,7 @@ describe.concurrent("a wrong bridge fails", () => {
       return lines.filter((line) => line.startsWith("FAIL route linked: post after an accepted answer: "));
     };
     const expected = (platform: string) => [`FAIL route linked: post after an accepted answer: sent.chat: expected "${sampleOf([suiteOf(platform)]).chat}", got "chat-other"`];
-    expect(await chatOf({ ...astray, behind: "local server", platforms: ["X", "Discord"] })).toEqual(expected("X"));
-    expect(await chatOf(astray, ["X", "Discord"])).toEqual(expected("X"));
+    expect(await Promise.all([chatOf({ ...astray, behind: "local server", platforms: ["X", "Discord"] }), chatOf(astray, ["X", "Discord"])])).toEqual([expected("X"), expected("X")]);
     expect(expected("X")).not.toEqual(expected("Discord"));
   });
 
@@ -572,8 +571,7 @@ describe.concurrent("the removal of an old reaction", () => {
 
   test("reaches the own and the general cases of such a platform alone", async () => {
     const failedIn = async (platform: string) => (await reportOf(once, [suiteOf(platform)])).lines.filter((line) => line.startsWith("FAIL")).map((line) => line.replace(/, a reading.*/u, ""));
-    expect(await failedIn("WhatsApp")).toEqual([]);
-    expect(await failedIn("Signal")).toEqual(["FAIL Every platform, route linked, case reaction-taken-back-and-repeated"]);
+    expect(await Promise.all(["WhatsApp", "Signal"].map(failedIn))).toEqual([[], ["FAIL Every platform, route linked, case reaction-taken-back-and-repeated"]]);
   });
 
   test.each([
@@ -624,7 +622,7 @@ describe.concurrent("an alias before the first ready", () => {
 describe.concurrent("a right bridge passes", () => {
   test("on the ids of every platform", async () => {
     const cases = suites.flatMap((suite) => (suite.cases.sample === undefined ? [] : generalCases(suite.cases.sample).map((bridgeCase) => ({ platform: suite.platform, bridgeCase }))));
-    const verdicts = await alone(Effect.forEach(cases, ({ platform, bridgeCase }) => Effect.map(runCase(defaultCandidate, bridgeCase, "linked", briefly), ({ problems }) => ({ name: `${platform}, ${bridgeCase.id}`, problems })), { concurrency: 12 }));
+    const verdicts = await alone(Effect.forEach(cases, ({ platform, bridgeCase }) => Effect.map(runCase(defaultCandidate, bridgeCase, "linked", briefly), ({ problems }) => ({ name: `${platform}, ${bridgeCase.id}`, problems })), { concurrency: 32 }));
     expect(verdicts).toHaveLength(9 * 17);
     expect(verdicts.filter(({ problems }) => problems.length > 0)).toEqual([]);
   });
@@ -1222,7 +1220,7 @@ describe.concurrent("the command", () => {
   test("exits with 0 if every case passes and with 1 for a platform that has no case or is unknown", async () => {
     const seen = await Promise.all([run("--platform", "LINE"), run("--platform", "Elsewhere"), run("--platform", "Moodle")].map(async (child) => ({ exitCode: await child.exited, lines: (await new Response(child.stdout).text()).trim().split("\n") })));
     const isOpen = (line: string) => line.startsWith("not judged: ");
-    expect(seen.map(({ lines }) => lines.some((line) => isOpen(line) && line.includes("PostUpdated.update.timestamp")))).toEqual([true, true, true]);
+    expect(seen.map(({ lines }) => lines.some((line) => isOpen(line) && line.includes("Batch.checkpoint.value")))).toEqual([true, true, true]);
     expect(seen.map(({ exitCode, lines }) => ({ exitCode, last: lines.filter((line) => !isOpen(line)) }))).toEqual([
       { exitCode: 0, last: ["LINE, route linked: 7 of 7 cases pass, 7 with current evidence", shared, moodle, behindAll(24)] },
       { exitCode: 1, last: ["REFUSED the contract names no platform Elsewhere", "No case ran."] },
