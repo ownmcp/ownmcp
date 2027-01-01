@@ -14,7 +14,7 @@ import { assistantsUnloaded } from "./registration-words.ts";
 import { dailySpentUntil, dataOf, journalIsNew, LostStore, type Notice, noticeOf, ownLimitsGone, sameLost, signInAgain, startedOf, stateOf, type Stores, subjectOf, usedText } from "./stores.ts";
 import { followStores, RenewStores, Shared, sharedStores, tryStores } from "./stores-run.ts";
 import { Button } from "./ui/button.ts";
-import { DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, Dialog, type DialogParts, DialogTitle } from "./ui/dialog.ts";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle, LeaveButton } from "./ui/dialog.ts";
 import { InfoIcon } from "./ui/icons.ts";
 
 const copy = {
@@ -192,18 +192,17 @@ const WithoutContent = <Msg>(h: Html.H<Msg>, dialog: DialogParts, { lost, used, 
   return DialogContent(
     h,
     dialog,
-    { closeLabel: copy.close },
+    {
+      closeLabel: copy.close,
+      label: title,
+      warning: sentTwice ? bold(h, copy.second) : null,
+      footer: DialogFooter(h, { apart: true }).children(
+        LeaveButton(h, dialog, copy.cancel),
+        Button(h, { size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onStart }).children(copy.start(lost.length)),
+      ),
+    },
     DialogHeader(h).class("pr-6").children(DialogTitle(h, dialog).class("leading-5").children(title), DialogDescription(h, dialog).class("leading-5 text-pretty").children(about)),
-    DialogBody(
-      h,
-      { key: "facts", label: title },
-      factList(h, [[copy.lost, told.lost], ...(limits ? [[copy.limits, used] as const] : []), ...(then === null ? [] : [[copy.then, then] as const]), [copy.stays, told.stays]]),
-    ),
-    h.div.class("contents").children(sentTwice ? bold(h, copy.second) : null),
-    DialogFooter(h).children(
-      Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.cancel),
-      Button(h, { size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onStart }).children(copy.start(lost.length)),
-    ),
+    factList(h, [[copy.lost, told.lost], ...(limits ? [[copy.limits, used] as const] : []), ...(then === null ? [] : [[copy.then, then] as const]), [copy.stays, told.stays]]),
   );
 };
 
@@ -220,37 +219,34 @@ const GuidedContent = <Msg>(
   return DialogContent(
     h,
     dialog,
-    { closeLabel: copy.close },
+    {
+      closeLabel: copy.close,
+      label: title,
+      footer: DialogFooter(h, { apart: true }).children(
+        LeaveButton(h, dialog, copy.close),
+        guide === null ? null : Button(h, { size: "sm", onPress: onCopy(guide) }).children(copied === true ? steps.copied : steps.copy),
+      ),
+    },
     DialogHeader(h).class("pr-6").children(DialogTitle(h, dialog).class("leading-5").children(title), DialogDescription(h, dialog).class("leading-5 text-pretty").children(removes ? damaged.about : fresh.about)),
-    DialogBody(
-      h,
-      { key: "facts", label: title },
-      h.div.class("flex flex-col gap-6").children(
-        removes
-          ? null
-          : factList(h, [
-              [copy.lost, fresh.lost],
-              [copy.stays, fresh.stays(sites)],
-            ]),
-        bold(h, removes ? damaged.only(lost.length) : copy.second),
-        h.ol.attr("role", "list").class("flex flex-col gap-2.5 leading-5").children(
-          listed.map(({ text, after }, at) =>
-            h.li.key(text).class("grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-2").children(
-              h.span.class("font-medium tabular-nums").children(`${at + 1}.`),
-              h.div.class("text-muted-foreground flex min-w-0 flex-col gap-2").children(
-                h.p.class("text-pretty").children(text),
-                guide === null || at > 0 ? null : h.p.attr("data-slot", "guide-path").class("selectable bg-muted text-foreground rounded-md px-2.5 py-2 text-xs leading-4 wrap-anywhere").children(...foldersOf(guide).flatMap((folder) => [folder, h.wbr])),
-                guide === null || at > 0 ? null : h.p.attr("role", "status").class(copied === false ? "text-xs leading-4" : "sr-only").children(copied === null ? null : copied ? steps.copied : steps.uncopied),
-                after === undefined ? null : h.p.class("text-foreground text-pretty").children(after),
-              ),
-            ),
+    removes
+      ? null
+      : factList(h, [
+          [copy.lost, fresh.lost],
+          [copy.stays, fresh.stays(sites)],
+        ]),
+    bold(h, removes ? damaged.only(lost.length) : copy.second),
+    h.ol.attr("role", "list").class("flex flex-col gap-2.5 leading-5").children(
+      listed.map(({ text, after }, at) =>
+        h.li.key(text).class("grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-2").children(
+          h.span.class("font-medium tabular-nums").children(`${at + 1}.`),
+          h.div.class("text-muted-foreground flex min-w-0 flex-col gap-2").children(
+            h.p.class("text-pretty").children(text),
+            guide === null || at > 0 ? null : h.p.attr("data-slot", "guide-path").class("selectable bg-muted text-foreground rounded-md px-2.5 py-2 text-xs leading-4 wrap-anywhere").children(...foldersOf(guide).flatMap((folder) => [folder, h.wbr])),
+            guide === null || at > 0 ? null : h.p.attr("role", "status").class(copied === false ? "text-xs leading-4" : "sr-only").children(copied === null ? null : copied ? steps.copied : steps.uncopied),
+            after === undefined ? null : h.p.class("text-foreground text-pretty").children(after),
           ),
         ),
       ),
-    ),
-    DialogFooter(h).children(
-      Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.close),
-      guide === null ? null : Button(h, { size: "sm", onPress: onCopy(guide) }).children(copied === true ? steps.copied : steps.copy),
     ),
   );
 };

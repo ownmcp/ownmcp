@@ -6,7 +6,7 @@ import { connectCopy } from "./connect-copy.ts";
 import { CircleMinusIcon } from "./icons.ts";
 import { Logo } from "./logo.ts";
 import { Button } from "./ui/button.ts";
-import { DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
+import { DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle, LeaveButton } from "./ui/dialog.ts";
 import { DropdownMenu } from "./ui/dropdown-menu.ts";
 import { Icon } from "./ui/icon.ts";
 import { MoreHorizontalIcon, RefreshCcwIcon } from "./ui/icons.ts";
@@ -41,21 +41,20 @@ export const RemovalContent = <Msg>(
   DialogContent(
     h,
     dialog,
-    { closeLabel: accountCopy.close },
-    h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
-    DialogHeader(h).children(DialogTitle(h, dialog).children(accountCopy.removeTitle), DialogDescription(h, dialog).children(site === null ? label : accountCopy.removeWhich(label, site.label))),
-    DialogBody(
-      h,
-      { key: "facts", label: accountCopy.removeTitle },
-      h.dl.class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 leading-5").children(
-        h.dt.class("font-medium").children(accountCopy.ends),
-        h.dd.class("text-muted-foreground").children(accountCopy.endsText),
-        h.dt.class("font-medium").children(accountCopy.stays),
-        h.dd.class("text-muted-foreground").children(accountCopy.staysText),
+    {
+      closeLabel: accountCopy.close,
+      label: accountCopy.removeTitle,
+      logo: h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
+      footer: DialogFooter(h, { apart: true }).children(
+        LeaveButton(h, dialog, accountCopy.cancel),
+        Button(h, { size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onRemove }).children(accountCopy.remove),
       ),
-    ),
-    DialogFooter(h).children(
-      Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(accountCopy.cancel),
-      Button(h, { size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onRemove }).children(accountCopy.remove),
+    },
+    DialogHeader(h).children(DialogTitle(h, dialog).children(accountCopy.removeTitle), DialogDescription(h, dialog).children(site === null ? label : accountCopy.removeWhich(label, site.label))),
+    h.dl.class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 leading-5").children(
+      h.dt.class("font-medium").children(accountCopy.ends),
+      h.dd.class("text-muted-foreground").children(accountCopy.endsText),
+      h.dt.class("font-medium").children(accountCopy.stays),
+      h.dd.class("text-muted-foreground").children(accountCopy.staysText),
     ),
   );
