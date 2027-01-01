@@ -792,7 +792,8 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const checked = ({ held, step }: { readonly held: Held; readonly step: string }) => Effect.andThen(Effect.interruptible(Effect.timeoutOption(another(held, "checking", step), followWithin)), seen(held));
+  const checked = ({ held, step }: { readonly held: Held; readonly step: string }) =>
+    Effect.andThen(Effect.interruptible(Effect.timeoutOption(Effect.andThen(another(held, "checking", step), another(held, "checking", undefined)), followWithin)), seen(held));
 
   const answer: PersonSteps["answer"] = (attempt, step, values) => Effect.flatMap(handedOver(attempt, step, values), checked);
 
