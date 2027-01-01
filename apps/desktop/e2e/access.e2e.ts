@@ -307,6 +307,7 @@ for (const width of [1120, 390]) {
         }),
       );
       expect(gaps).toEqual(Array.from({ length: 3 }, () => ({ down: 0, apart: 1 })));
+      await expect(page.getByRole("listbox")).toHaveCount(0);
       const marked = await columns();
       await page.getByRole("button", { name: "Save" }).click();
       await expect(fresh).toHaveCount(0);
