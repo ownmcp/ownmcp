@@ -13,6 +13,8 @@ const planFile = "plan.json";
 
 const takenFile = "taken";
 
+export const goOnFile = "go-on";
+
 const Plan = Schema.Struct({ rule: Schema.Literals(["checkpointed", "acknowledged_early"]), messages: Schema.Int, connects: Schema.Literals(["well", "quietly", "never", "too late"]) });
 
 export type Plan = typeof Plan.Type;
@@ -78,6 +80,15 @@ export const reportingBridge = (mark: string): Bridge => ({
           }),
         operations: {
           echo: { effect: "read", run: Effect.succeed },
+          wait: {
+            effect: "read",
+            run: (input) =>
+              Effect.gen(function* () {
+                noted(`waits ${binding.account}`);
+                while (!existsSync(path.join(directory, goOnFile))) yield* Effect.sleep("20 millis");
+                return input;
+              }),
+          },
           tell: {
             effect: "read",
             run: (input) =>
