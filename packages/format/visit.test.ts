@@ -108,10 +108,12 @@ describe("a tool that searches a page", () => {
     expect(await failuresOf(caseOf("search_people", { words: "ai" }, { result: { text: "Found", links: [], cut: true, unsettled: true, ageSeconds: 0 } }, [exchange]))).toEqual([]);
   });
 
-  test("wants the entries of the input, else the default, at most what the page allows", () => {
+  test("wants the entries of the input, else the default, at most what the page allows, and the whole page of a list with pages", () => {
     const search = people([["pages", "search", "input", "properties", "limit", "default"], 15]).document.pages?.["search"];
     if (search === undefined) throw new Error("The example has no search.");
-    expect([wantedEntries(search, { limit: 25 }), wantedEntries(search, {}), wantedEntries(search, { limit: 900 })]).toEqual([25, 15, 50]);
+    const { paging, ...single } = search;
+    const wanted = (page: Parameters<typeof wantedEntries>[0]) => [{ limit: 25 }, {}, { limit: 900 }, { limit: 5 }].map((input) => wantedEntries(page, input));
+    expect([paging === undefined, search.page.entries?.perLoad, wanted(single), wanted(search)]).toEqual([false, 10, [25, 15, 50, 5], [25, 15, 50, 10]]);
   });
 });
 
