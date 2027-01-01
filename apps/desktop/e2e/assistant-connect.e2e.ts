@@ -415,6 +415,7 @@ test.describe("a connect that the person finishes", () => {
 
   for (const [name, reason, way, place] of [
     ["fills a new file", "missing_directory", "Copy the text and save it as /home/alex/.claude.json. If there is an empty file with this name already, use that one.", "whole_file"],
+    ["adds the servers to a file that has settings alone", "existing_file", "Copy the text. Open /home/alex/.claude.json and paste the text right after the first {. Leave everything else in the file as it is.", "start_of_file"],
     ["adds an entry beside other servers", "existing_file", "Copy the text. Open /home/alex/.claude.json, find mcpServers and paste the text right after the { that follows it. Leave everything else in the file as it is.", "start_of_servers"],
     ["adds an entry", "existing_file", "Copy the text and add it to /home/alex/.claude.json. Leave everything else in the file as it is. If there is no such file yet, create it."],
     ["replaces an entry", "replacement", "Copy the text and put it in place of mcpServers.ownmcp in /home/alex/.claude.json."],
