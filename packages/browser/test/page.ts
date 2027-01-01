@@ -18,6 +18,8 @@ const Created = Schema.Struct({ targetId: Schema.String });
 
 const place: { readonly background: true; readonly hidden?: true; readonly newWindow?: true } = process.platform === "darwin" ? { background: true, hidden: true } : { background: true, newWindow: true };
 
+const Listed = Schema.Struct({ targetInfos: Schema.Array(Schema.Unknown) });
+
 const isTrue = Schema.is(Schema.Struct({ result: Schema.Struct({ value: Schema.Literal(true) }) }));
 
 const made = new Set<string>();
@@ -319,6 +321,7 @@ describe("a page that is read", () => {
     ["presses the one button for more until it has the most entries", "", "read", 2],
     ["presses nothing outside of the list", `</main><aside>${wrong()}</aside><main>`, "read", 2],
     ["presses nothing that cannot be seen", wrong(`style="display:none"`), "read", 2],
+    ["presses nothing that is hidden in its place", wrong(`style="visibility:hidden"`), "read", 2],
     ["presses nothing that has no size", wrong(`style="width:0;height:0;padding:0;border:0;overflow:hidden"`), "read", 2],
     ["presses nothing when two buttons fit", wrong(), "changed", 0],
     ["presses nothing that lies under another part of the page", `<div style="position:fixed;inset:0" onclick="fetch('/wrong')"></div>`, "changed", 0],
@@ -677,6 +680,29 @@ describe("a page that is read", () => {
     };
     expect(await opening(late)).toEqual({ tabs: 2, stillReading: true, label: "read", after: 0, other: [] });
   }, 40_000);
+
+  test("ends without waiting for a tab that Chrome keeps for itself", async () => {
+    let asked = 0;
+    const own = { targetId: "CHROME-ITSELF", type: "other" };
+    const crowded: Generation = {
+      ...browser,
+      call: (method, ...rest) =>
+        method === "Target.getTargets"
+          ? Effect.flatMap(Effect.flatMap(browser.call(method, ...rest), Schema.decodeUnknownEffect(Listed)).pipe(Effect.orDie), ({ targetInfos }) => Effect.sync(() => ({ targetInfos: (asked += 1) > 1 ? [...targetInfos, own] : targetInfos })))
+          : browser.call(method, ...rest),
+    };
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const site = yield* servedBy({ "/": "<main>Ada</main>" });
+          const reading = Effect.scoped(Effect.flatMap(readerAt(crowded, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/`))));
+          const found = yield* Effect.timeoutOption(reading, Duration.seconds(8));
+          return [Option.getOrUndefined(Option.map(found, textIn)), asked > 1];
+        }),
+      ),
+    );
+    expect(seen).toEqual(["Ada", true]);
+  }, 30_000);
 
   test("loads nothing ahead of a click, neither on its site nor elsewhere", async () => {
     const seen = await Effect.runPromise(
