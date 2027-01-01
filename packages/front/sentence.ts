@@ -59,6 +59,7 @@ const viewSentences: Sentences = {
   EventHistoryExpired: assistantKnows,
   EventRangeUnavailable: assistantKnows,
   AssistantOutdated: () => "This assistant's connection to OwnMCP is not up to date, so it gets no stored data. Nothing was changed. Quit the assistant and open it again.",
+  AttemptActive: assistantKnows,
 };
 
 const written = <T extends Tag>(error: Extract<ToolResultError, { readonly _tag: T }>) => {

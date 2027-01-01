@@ -122,6 +122,7 @@ export const CatalogError = Schema.Union([
     BrowserMissing: { reason: Schema.Literals(["absent", "version", "channel"]) },
     ReceiptUnavailable: {},
     EventHistoryExpired: HistoryRestart,
+    AttemptActive: { attempt: Schema.optionalKey(Schema.String) },
   }),
 ]);
 
@@ -358,6 +359,12 @@ export const catalog = {
     code: "event_range_unavailable",
     summary: "OwnMCP does not hold the events right after this position. Take a new snapshot of this account, then read the events from the position of that snapshot.",
     next: correctInput,
+  },
+  AttemptActive: {
+    code: "attempt_active",
+    summary: "Another sign-in for this site or account was already running, so this start opened none. Its attempt id opens none later either.",
+    details: ({ attempt }) => engineText(attempt === undefined ? "A start without attempt returns the running sign-in." : `Attempt ${attempt} was running. Read it with account connect and the form follow.`),
+    next: checkOutcome,
   },
 } as const satisfies Entries;
 

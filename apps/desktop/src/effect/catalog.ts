@@ -228,6 +228,7 @@ const texts: Texts = {
   AccountIdentityUnverified: () => 'OwnMCP could not match this sign-in to an account, so it did not connect your account. Select "Try again", and if this keeps happening, only an OwnMCP update can fix it.',
   AccountLimitReached: () => "This version of OwnMCP connects one account per site, and one is already connected. Remove your current account first to connect another: your messages stay on your device.",
   BrowserMissing: ({ reason }) => browserTexts[reason],
+  AttemptActive: () => "Another sign-in for this site or account is already running. Finish or cancel that one first.",
   ReceiptUnavailable: () => "This sign-in is over, and OwnMCP no longer has the result. Check the list of accounts to see if yours is connected, and start again if not.",
   EventHistoryExpired: () => "This place in the history of your account no longer works, so start from the beginning.",
   EventRangeUnavailable: () => "OwnMCP does not have what happened right after this place in the history of your account, so start from the beginning.",
