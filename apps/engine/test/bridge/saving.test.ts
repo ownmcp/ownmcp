@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
+import { MessageId } from "@ownmcp.dev/bridge-sdk/identity";
 import { Effect, Latch, Result } from "effect";
 import type { BridgeNews, Intake } from "../../src/bridge/intake-commit.ts";
-import { deleted, edited, text } from "./changes.ts";
+import { concealed, created, deleted, edited, text } from "./changes.ts";
 import { endsBefore, scratch } from "./folder.ts";
 import { batch, page, question, step } from "./intake-desk.ts";
 import { notes, plans, type ReportingEngine, reportingEngine, type ReportingOptions, reportingPlace } from "./reporting.ts";
@@ -44,6 +45,13 @@ const withHeldPage = () => {
 
 const asksPage = ({ use }: ReportingEngine) => use(({ history }) => (history === undefined ? Effect.die(new Error("no history")) : Effect.result(history(question("q1")))));
 
+const readsById = ({ use }: ReportingEngine, id: string) =>
+  use(({ fetchMessage }) =>
+    fetchMessage === undefined
+      ? Effect.die(new Error("no read by id"))
+      : Effect.match(fetchMessage(question("q1").thread, MessageId.make(id)), { onSuccess: (message) => (message.contentState === "normal" ? message.text : message.contentState), onFailure: (failure) => ("reason" in failure ? failure.reason._tag : failure._tag) }),
+  );
+
 const shownIn = (answer: Awaited<ReturnType<typeof asksPage>>) => {
   if (Result.isFailure(answer)) return "reason" in answer.failure ? answer.failure.reason._tag : answer.failure._tag;
   return answer.success._tag === "Page" ? answer.success.rows.map((message) => (message.contentState === "normal" ? `${message.id} ${message.text}` : message.id)) : answer.success._tag;
@@ -69,6 +77,19 @@ describe("a message that the person deleted", () => {
     open();
     await Promise.all([answer, told]);
     expect({ isSent, held: await running.held() }).toEqual({ isSent: true, held: ['two@garden "Kept"'] });
+  }, 60_000);
+});
+
+describe("a message that the bridge still has is not found by its id", () => {
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<BridgeNews>]> = [
+    ["when the person deleted it", [batch([created(text("one", "First"))]), batch([deleted("one")])]],
+    ["when it could be opened once", [batch([concealed("one", "view_once")])]],
+  ];
+  test.each(cases)("%s", async (_, events) => {
+    const running = await (await placeWith()).engine();
+    await running.prepares(page([text("one", "First"), text("two", "Second")]));
+    await running.tell(...events);
+    expect([await readsById(running, "one"), await readsById(running, "two")]).toEqual(["NotFound", "Second"]);
   }, 60_000);
 });
 
