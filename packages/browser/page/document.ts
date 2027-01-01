@@ -69,8 +69,9 @@ export const barOf = (wanted: { readonly within: string; readonly button: string
   const bar = document.querySelector(wanted.within);
   const numbersIn = (elements: Iterable<Found>) => [...elements].flatMap((element) => (/^\s*\d+\s*$/u.test(element.textContent ?? "") ? [Number(element.textContent)] : []));
   const isSeen = (element: Found) => element.checkVisibility({ visibilityProperty: true });
-  if (bar === null) return { last: 0, goesOn: false, shown: [] };
-  return { last: Math.max(0, ...numbersIn(bar.querySelectorAll("*"))), goesOn: /(?:\u2026|\.\.\.)\D*$/u.test(bar.textContent ?? ""), shown: numbersIn([...bar.querySelectorAll(wanted.button)].filter(isSeen)) };
+  const shown = bar === null ? [] : numbersIn([...bar.querySelectorAll(wanted.button)].filter(isSeen));
+  if (bar === null || (shown.length === 0 && !isSeen(bar))) return { last: 0, goesOn: false, shown };
+  return { last: Math.max(0, ...numbersIn(bar.querySelectorAll("*"))), goesOn: /(?:\u2026|\.\.\.)\D*$/u.test(bar.textContent ?? ""), shown };
 };
 
 export type Way = { readonly atEnd: boolean; readonly height: number; readonly top: number };

@@ -771,6 +771,13 @@
                               "enum": [
                                 true
                               ]
+                            },
+                            "further": {
+                              "type": "boolean",
+                              "enum": [
+                                true
+                              ],
+                              "description": "The bar of page numbers shows that a page comes after this one."
                             }
                           },
                           "required": [

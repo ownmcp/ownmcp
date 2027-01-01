@@ -119,6 +119,7 @@ export const PageRead = Schema.Struct({
   entries: Count,
   kept: Schema.optionalKey(Schema.Array(Schema.String)),
   unsettled: Schema.optionalKey(Schema.Literal(true)),
+  further: Schema.optionalKey(Schema.Literal(true).annotate({ description: "The bar of page numbers shows that a page comes after this one." })),
 });
 export type PageRead = typeof PageRead.Type;
 

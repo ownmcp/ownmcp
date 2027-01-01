@@ -272,6 +272,7 @@ export const ReplayCase: Schema.Struct<{
             readonly entries: Schema.Int;
             readonly kept: Schema.optionalKey<Schema.$Array<Schema.String>>;
             readonly unsettled: Schema.optionalKey<Schema.Literal<true>>;
+            readonly further: Schema.optionalKey<Schema.Literal<true>>;
         }>;
     }>, Schema.Struct<{
         readonly page: Schema.Struct<{
@@ -432,6 +433,7 @@ export const ReplayCases: Schema.Struct<{
                 readonly entries: Schema.Int;
                 readonly kept: Schema.optionalKey<Schema.$Array<Schema.String>>;
                 readonly unsettled: Schema.optionalKey<Schema.Literal<true>>;
+                readonly further: Schema.optionalKey<Schema.Literal<true>>;
             }>;
         }>, Schema.Struct<{
             readonly page: Schema.Struct<{

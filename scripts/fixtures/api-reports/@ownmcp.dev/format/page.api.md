@@ -270,6 +270,7 @@ export const PageRead: Schema.Struct<{
     readonly entries: Schema.Int;
     readonly kept: Schema.optionalKey<Schema.$Array<Schema.String>>;
     readonly unsettled: Schema.optionalKey<Schema.Literal<true>>;
+    readonly further: Schema.optionalKey<Schema.Literal<true>>;
 }>;
 
 // @public (undocumented)

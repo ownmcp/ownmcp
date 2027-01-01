@@ -270,6 +270,13 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
       unsettled ||= !state.quiet || (begun.entries > 0 && state.first !== begun.first) || (state.entries < wanted && (!isWhole || state.empty > 0));
     }
 
+    let further = false;
+    if (pager !== undefined) {
+      const { last, goesOn } = yield* asked(barOf, { within: pager.within, button: numbered }, Bar);
+      further = last > pager.number || (last > 0 && goesOn);
+      unsettled ||= last === 0 && entries !== undefined && state.entries + state.empty >= entries.perLoad;
+    }
+
     yield* drawn;
     const read = yield* ask(extract, page, Extracted);
     if (read === undefined) return yield* lost;
@@ -295,6 +302,7 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
         entries: state.entries + state.empty,
         ...(page.kept === undefined ? {} : { kept: page.kept.filter((name) => sent.has(name)) }),
         ...(unsettled ? { unsettled } : {}),
+        ...(further ? { further } : {}),
       },
     } satisfies PageFound;
   }).pipe(Effect.catchTag("Ended", ({ found }) => Effect.succeed(found)));

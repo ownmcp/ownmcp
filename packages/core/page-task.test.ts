@@ -36,7 +36,7 @@ const site = "https://people.example";
 const shown = (text: string) => ({ text, links: [], ageSeconds: 0 });
 const readAs = (landing: string, entries = 3, kept: ReadonlyArray<string> = []) => ({ landing, fields: {}, entries, kept, regions: { main: { text: "Found", links: [] } } });
 const found = (query: string, entries?: number, kept?: ReadonlyArray<string>) => ({ page: { url: `${site}/search/people/?${query}` }, read: readAs("/search/people/", entries, kept) });
-const tracked = (entries: number, number?: number) => ({ page: { url: `${site}/tracker/`, ...(number === undefined ? {} : { number }) }, read: readAs("/tracker/", entries) });
+const tracked = (entries: number, further: boolean, number?: number) => ({ page: { url: `${site}/tracker/`, ...(number === undefined ? {} : { number }) }, read: { ...readAs("/tracker/", entries), ...(further ? { further } : {}) } });
 const member = (urn: string) => ({ request: { method: "GET" as const, url: `${site}/api/people/pat` }, reply: { status: 200, json: { urn } } });
 
 const classOf = (result: Result.Result<Json, Parameters<typeof toToolResult>[0]>) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta].class });
@@ -95,8 +95,8 @@ describe("a tool that reads a page", () => {
 
   test.each([
     ["by address", "search_people", { words: "ai" }, [found("keywords=ai&start=0", 10), found("keywords=ai&start=25", 4)]],
-    ["by the numbers below the list", "list_tracked", {}, [tracked(10), tracked(9, 2)]],
-  ] as const)("goes on to the next page %s, and ends after a page that is not full", async (_name, tool, input, exchanges) => {
+    ["by the numbers below the list", "list_tracked", {}, [tracked(9, true), tracked(10, false, 2)]],
+  ] as const)("goes on to the next page %s, and ends after the last one", async (_name, tool, input, exchanges) => {
     const origin = recorded(caseOf(tool, input, { result: null }, exchanges));
     const { outcomes } = await calledOn(origin.executor, [{ tool, input }, (before) => ({ tool, input: { ...input, continuation: (before as { readonly continuation: string }).continuation } })]);
     expect({ outcomes, strays: origin.strays() }).toEqual({ outcomes: [{ result: { ...shown("Found"), continuation: expect.any(String) } }, { result: shown("Found") }], strays: [] });

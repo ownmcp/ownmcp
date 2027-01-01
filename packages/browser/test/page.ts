@@ -574,6 +574,25 @@ describe("a page that is read", () => {
 
   const pages = `<main><p>Page 1</p><nav><button onclick="location.hash = this.textContent; document.querySelector('p').textContent = 'Page ' + this.textContent">1</button><button onclick="document.querySelector('p').textContent = 'Page 2'">2</button><button>12</button></nav></main>`;
 
+  test.each<[string, number, string, string, true | undefined, true | undefined]>([
+    ["offers a further page when its bar shows a higher number", 1, "end=27&bar=short", "Post 1", true, undefined],
+    ["ends at the last number of its bar, full as it is", 9, "end=27&bar=short", "Post 25", undefined, undefined],
+    ["ends when its bar has one number", 1, "end=3", "Post 1", undefined, undefined],
+    ["ends without a bar when it is not full", 1, "end=2&bar=none", "Post 1", undefined, undefined],
+    ["ends without a bar when it is full, and says that more may be there", 1, "end=3&bar=none", "Post 1", undefined, true],
+  ])("a page of results %s", async (_, number, query, text, further, unsettled) => {
+    const seen = await pageAt(number, query);
+    expect([mainOf(seen)?.includes(text), pageOf(seen)?.further, pageOf(seen)?.unsettled]).toEqual([true, further, unsettled]);
+  }, 30_000);
+
+  test.each([
+    ["goes on after its last number", `<nav><button>1</button><span>\u2026</span></nav>`, true, undefined],
+    ["cannot be seen", `<nav style="display:none"><button>1</button><button>2</button></nav>`, undefined, true],
+  ] as const)("a page of results whose bar %s says whether there are more", async (_, bar, further, unsettled) => {
+    const seen = await read({ "/": `<main><p>Ada</p>${bar}</main>` }, { ...whole, entries: { select: "p", perLoad: 1, most: 1 } }, { pager: { within: "nav", number: 1 } });
+    expect([pageOf(seen)?.further, pageOf(seen)?.unsettled]).toEqual([further, unsettled]);
+  }, 30_000);
+
   test("opens the page of results whose number stands in the bar, and gives none for a number above the last", async () => {
     const at = (number: number) => read({ "/": pages }, { regions: { main: { select: "p", characters: 100 } } }, { pager: { within: "nav", number } });
     expect([mainOf(await at(1)), mainOf(await at(2)), mainOf(await at(13)), mainOf(await at(3))]).toEqual(["Page 1", "Page 2", "absent", "changed"]);
