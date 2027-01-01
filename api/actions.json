@@ -2024,6 +2024,7 @@
                               "type": "string",
                               "enum": [
                                 "whole_file",
+                                "start_of_file",
                                 "start_of_servers"
                               ]
                             },
@@ -2538,6 +2539,7 @@
                     "type": "string",
                     "enum": [
                       "whole_file",
+                      "start_of_file",
                       "start_of_servers"
                     ]
                   },
@@ -2637,6 +2639,7 @@
                     "type": "string",
                     "enum": [
                       "whole_file",
+                      "start_of_file",
                       "start_of_servers"
                     ]
                   },
@@ -3343,6 +3346,7 @@
                     "type": "string",
                     "enum": [
                       "whole_file",
+                      "start_of_file",
                       "start_of_servers"
                     ]
                   },
@@ -3424,6 +3428,7 @@
                           "type": "string",
                           "enum": [
                             "whole_file",
+                            "start_of_file",
                             "start_of_servers"
                           ]
                         },
@@ -3707,6 +3712,7 @@
                     "type": "string",
                     "enum": [
                       "whole_file",
+                      "start_of_file",
                       "start_of_servers"
                     ]
                   },
@@ -3785,6 +3791,7 @@
                           "type": "string",
                           "enum": [
                             "whole_file",
+                            "start_of_file",
                             "start_of_servers"
                           ]
                         },

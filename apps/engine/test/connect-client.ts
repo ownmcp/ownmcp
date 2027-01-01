@@ -1350,14 +1350,15 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
     const followed = (text: string | undefined, { entry, place }: { readonly entry: string; readonly place?: string }) => {
       if (place === "whole_file") return entry;
       const before = text ?? "";
-      const start = before.indexOf("{", before.indexOf('"mcpServers"')) + 1;
-      return place === "start_of_servers" ? `${before.slice(0, start)}\n${entry}${before.slice(start)}` : before;
+      const start = before.indexOf("{", place === "start_of_file" ? 0 : before.indexOf('"mcpServers"')) + 1;
+      return place !== undefined ? `${before.slice(0, start)}\n${entry}${before.slice(start)}` : before;
     };
 
     test.each([
       ["no file", undefined, [], JSON.parse],
       ["an empty file", "", [], JSON.parse],
       ["a file without a setting", "{}\n", [], JSON.parse],
+      ["a file with settings alone", '{ "theme": "dark" }\n', [], JSON.parse],
       ["a file without a server", '{ "mcpServers": {} }\n', [], JSON.parse],
       ["a file with another server", '{ "mcpServers": { "other": { "command": "x" } } }\n', ["other"], JSON.parse],
       ...noted.map(([name, text]) => [name, text(""), ["other"], Bun.JSONC.parse] as const),
@@ -1365,11 +1366,13 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       const { where, file } = placed("vendor-by-hand", "antigravity-cli", { text: () => before });
       const outcome = await connectIn(where, "antigravity-desktop", { qualifies: () => Effect.succeed(false) });
       write(file, followed(bytesOf(file), Object(field(outcome, "step"))));
-      const servers = Object(Object(parse(bytesOf(file) ?? "")).mcpServers);
-      expect({ state: stateOf(outcome), servers: Object.keys(servers).sort(), own: servers.ownmcp }).toEqual({
+      const { mcpServers, ...settings } = Object(parse(bytesOf(file) ?? ""));
+      const servers = Object(mcpServers);
+      expect({ state: stateOf(outcome), servers: Object.keys(servers).sort(), own: servers.ownmcp, settings }).toEqual({
         state: "client_managed",
         servers: [...others, "ownmcp"].sort(),
         own: expectedEntry(where, definition("antigravity-desktop")),
+        settings: before?.includes('"theme"') === true ? { theme: "dark" } : {},
       });
     });
 

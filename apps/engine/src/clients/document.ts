@@ -10,7 +10,9 @@ export type Fingerprints = { readonly [name: string]: string };
 
 export type Form = "plain" | "inline" | "extended" | "commented";
 
-export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form; readonly blank: boolean } | { readonly _tag: "Invalid"; readonly reason: Invalid };
+export type Room = "file" | "settings" | "servers";
+
+export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form; readonly room: Room } | { readonly _tag: "Invalid"; readonly reason: Invalid };
 
 const isObject = (value: unknown): value is { readonly [key: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -179,7 +181,7 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
     entry: entryIn(format, decoded.value),
     others: { ...fingerprintsOf(entries, `${table}.`), ...(format.format === "json" ? {} : fingerprintsOf(settings)) },
     noted: format.format === "toml" && noteAbove.test(text),
-    blank: Object.keys(decoded.value).length === 0,
+    room: Object.keys(decoded.value).length === 0 ? "file" : table in decoded.value ? "servers" : "settings",
     form: format.format === "toml" ? formOf(text, servers) : text.trim() === "" || parsedJson(text).ok ? "plain" : "commented",
   };
 };
@@ -224,7 +226,11 @@ const tomlValue = (value: Json): string => (Array.isArray(value) ? `[${value.map
 
 export const argumentsText = (args: ReadonlyArray<string>) => `[${args.map((argument) => JSON.stringify(argument)).join(", ")}]\n`;
 
-export const memberText = ({ key: [, alias] }: Format, entry: { readonly [name: string]: Json }, more: boolean) => `${JSON.stringify(alias)}: ${JSON.stringify(entry, null, 2)}${more ? "," : ""}\n`;
+const memberText = (name: string, value: Json, more: boolean) => `${JSON.stringify(name)}: ${JSON.stringify(value, null, 2)}${more ? "," : ""}\n`;
+
+export const serverText = ({ key: [, alias] }: Format, entry: { readonly [name: string]: Json }, more: boolean) => memberText(alias, entry, more);
+
+export const serversText = ({ key: [table, alias] }: Format, entry: { readonly [name: string]: Json }) => memberText(table, { [alias]: entry }, true);
 
 export const entryText = (format: Format, entry: { readonly [name: string]: Json }) => {
   const [table, alias] = format.key;

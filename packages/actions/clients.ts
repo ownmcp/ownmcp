@@ -528,7 +528,7 @@ export const Step = Schema.Struct({
   kind: Schema.Literals(["add", "remove"]),
   key: Schema.String,
   entry: Schema.optionalKey(Schema.String),
-  place: Schema.optionalKey(Schema.Literals(["whole_file", "start_of_servers"])),
+  place: Schema.optionalKey(Schema.Literals(["whole_file", "start_of_file", "start_of_servers"])),
   commandBefore: Schema.optionalKey(Schema.Array(Schema.String)),
   command: Schema.optionalKey(Schema.Array(Schema.String)),
   after: Schema.String,

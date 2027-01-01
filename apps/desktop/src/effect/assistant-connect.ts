@@ -54,6 +54,7 @@ const copy = {
   replace: (key: string, file: string) => `Copy the text and put it in place of ${key} in ${file}.`,
   add: (file: string) => `Copy the text and add it to ${file}. Leave everything else in the file as it is. If there is no such file yet, create it.`,
   create: (file: string) => `Copy the text and save it as ${file}. If there is an empty file with this name already, use that one.`,
+  begin: (file: string) => `Copy the text. Open ${file} and paste the text right after the first {. Leave everything else in the file as it is.`,
   insert: (servers: string, file: string) => `Copy the text. Open ${file}, find ${servers} and paste the text right after the { that follows it. Leave everything else in the file as it is.`,
   notices: "OwnMCP notices when you are done.",
   install: (name: string) => `Install OwnMCP in ${name}`,
@@ -165,6 +166,7 @@ const wayOf = ({ step: { command, key, place }, reason, destination }: Step) => 
   if (command !== undefined) return copy.paste;
   if (reason === "replacement") return copy.replace(key, destination);
   if (place === "whole_file") return copy.create(destination);
+  if (place === "start_of_file") return copy.begin(destination);
   return place === "start_of_servers" ? copy.insert(key.split(".")[0] ?? key, destination) : copy.add(destination);
 };
 
