@@ -2,6 +2,8 @@ const documentSchemes = new Set(["about", "blob", "data", "file", "javascript"])
 
 const webSchemes = new Set(["ftp", "http", "https", "ws", "wss"]);
 
+const decidedBySite = "site";
+
 const schemeOf = (value: string) => (URL.canParse(value) ? new URL(value).protocol.slice(0, -1) : undefined);
 
 export const networkAddress = (value: string) => {
@@ -10,7 +12,7 @@ export const networkAddress = (value: string) => {
   return ["http:", "https:", "ws:", "wss:"].includes(url.protocol) && url.username === "" && url.password === "" ? url : undefined;
 };
 
-export const isAppScheme = (value: string) => /^[a-z][a-z0-9+.-]*$/u.test(value) && !documentSchemes.has(value) && !webSchemes.has(value);
+export const isAppScheme = (value: string) => /^[a-z][a-z0-9+.-]*$/u.test(value) && value !== decidedBySite && !documentSchemes.has(value) && !webSchemes.has(value);
 
 export const isWebAddress = (value: string) => ["http:", "https:"].includes(networkAddress(value)?.protocol ?? "");
 

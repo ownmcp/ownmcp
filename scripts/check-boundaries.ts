@@ -102,8 +102,8 @@ export const line: Line = {
   layers: {
     "apps/engine": {
       imports: {
-        ...workspace("actions", "browser", "contracts", "core", "format", "front", "icu", "mirror", "protocol", "views"),
-        ...effect("", "ai", "cli", "crypto", "devtools", "http", "net", "persistence", "process", "reactivity", "rpc", "socket", "sql"),
+        ...workspace("actions", "bridge-sdk", "browser", "contracts", "core", "format", "front", "icu", "mirror", "protocol", "views"),
+        ...effect("", "ai", "chat", "cli", "crypto", "devtools", "http", "net", "persistence", "process", "reactivity", "rpc", "socket", "sql"),
         "@effect/platform-bun/BunHttpServer": "4.2.0",
         "@effect/platform-bun/BunServices": "4.2.0",
         "clockworktz/tzdb": "1.0.2",
@@ -124,7 +124,7 @@ export const line: Line = {
     "packages/bridge-sdk": { ...none, imports: effect("", "chat") },
     "packages/browser": {
       ...none,
-      imports: { ...workspace("contracts", "core"), ...effect("", "process") },
+      imports: { ...workspace("bridge-sdk", "contracts", "core"), ...effect("", "process") },
       builtins: ["bun:ffi", "node:child_process", "node:fs", "node:os", "node:path"],
       fileBuiltins: { "node:crypto": ["packages/browser/authoring/marks.ts"] },
     },

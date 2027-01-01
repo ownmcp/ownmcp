@@ -3,9 +3,10 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, PubSub } from "effect";
 import { holdersOf, processTable } from "../processes.ts";
 import { type Layout, legacyLayout } from "../profile.ts";
+import type { Event, Generation } from "../supervisor.ts";
 import { removeOnceReleased } from "./removal.ts";
 
 export const standIn = path.join(import.meta.dir, "stand-in.ts");
@@ -84,3 +85,9 @@ export const withEnvironment = async <A>(values: Readonly<Record<string, string>
     }
   }
 };
+
+export const hearsAll = ({ events }: Pick<Generation, "events">, hears: (event: Event) => void) =>
+  Effect.gen(function* () {
+    const heard = yield* events;
+    yield* Effect.addFinalizer(() => Effect.map(PubSub.takeUpTo(heard, Number.POSITIVE_INFINITY), (all) => all.forEach(hears)));
+  });
