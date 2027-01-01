@@ -15,11 +15,13 @@ export const openFilesOf = (file: string) =>
 
 export const outlasting = () => {
   const proving = Promise.withResolvers<void>();
+  const open = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const gone = Promise.withResolvers<void>();
   const worker = () => {
     const own = storeWorker();
     own.addEventListener("close", () => gone.resolve());
+    own.addEventListener("message", () => open.resolve());
     const send = own.postMessage.bind(own);
     return Object.assign(own, {
       postMessage: (request: Request, transfer: Array<Bun.Transferable>) => {
@@ -29,5 +31,5 @@ export const outlasting = () => {
       },
     });
   };
-  return { worker, proving: proving.promise, release: release.resolve, gone: gone.promise };
+  return { worker, proving: proving.promise, open: open.promise, release: release.resolve, gone: gone.promise };
 };
