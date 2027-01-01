@@ -260,6 +260,59 @@ test.describe("the section", () => {
     await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this accountConnect again");
   });
 
+  test("leaves with its account when its own answer comes before the list of accounts, and focus goes to the sentence", async ({ page }) => {
+    const { only, section } = await open(page, schedules.open);
+    await only.focus();
+    await settle(page);
+    await set(page, { holding: ["account list"] });
+    await reread(page);
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await enroll(page, [alex("disconnected")]);
+    await set(page, { holding: [] });
+    await release(page);
+    await expect(section).toHaveCount(0);
+    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this accountConnect again");
+  });
+
+  test("takes no change and keeps the focus while the account is gone and the list does not load, and the page says so", async ({ page }) => {
+    const { only, section } = await open(page, schedules.open);
+    await only.focus();
+    await settle(page);
+    await enroll(page, [alex("disconnected")]);
+    await set(page, { accountsFailing: { _tag: "StoreLocked" } });
+    await reread(page);
+    await expect(page.getByRole("alert")).toHaveCount(1);
+    await expect(only).toHaveAttribute("aria-readonly", "true");
+    await page.keyboard.press("Space");
+    await settle(page);
+    expect(await sent(page)).toEqual([]);
+    await expect(only).toBeChecked();
+    await expect(only).toBeFocused();
+    await set(page, { accountsFailing: null });
+    await reread(page);
+    await expect(section).toHaveCount(0);
+    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this accountConnect again");
+  });
+
+  test("says that a change did not finish when the account is gone, and takes no second one until the list of accounts loads", async ({ page }) => {
+    const { only, section } = await open(page, schedules.open);
+    await settle(page);
+    await enroll(page, [alex("disconnected")]);
+    await change(page, { refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "No account of this name is connected on this device." }], paths: ["/account"] } });
+    await set(page, { accountsFailing: { _tag: "StoreLocked" } });
+    await only.press("Space");
+    await expect(section.getByRole("alert")).toContainText("Changing the active times did not finish.");
+    await expect(page.getByRole("alert")).toHaveCount(2);
+    await only.press("Space");
+    await settle(page);
+    expect(await sent(page)).toHaveLength(1);
+    await expect(only).toBeFocused();
+    await set(page, { accountsFailing: null });
+    await reread(page);
+    await expect(section).toHaveCount(0);
+    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this accountConnect again");
+  });
+
   test("says in one line that the times did not load", async ({ page }) => {
     const { section, rows } = await open(page, { ...schedules.open, unread: { _tag: "StoreLocked" } });
     await expect(section).toHaveText("Active timesThe active times of this account did not load. OwnMCP cannot open your data. Quit OwnMCP and open it again.");
