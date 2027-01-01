@@ -113,8 +113,8 @@ export const withBridges = <R>(installation: string, enrolment: Layer.Layer<Acco
           if (!locked.has(bridge) && !folderBridges.has(bridge)) return undefined;
           const found = yield* declaredOf(bridge);
           const intake = savedIntake({ borrow, journal, account: { platform: found?.descriptor.platform ?? bridge, id: account, capabilities: found ?? undeclared } });
-          const isStanding = !paused && (found?.deliveries.length ?? 0) > 0;
-          return { ...placeOf(bridge, folder), intake, isStanding, keeper: found === undefined ? withoutFormat : savedKeeper({ borrow, account, folder, formats: found.state }) };
+          const isStanding = (found?.deliveries.length ?? 0) > 0;
+          return { ...placeOf(bridge, folder), intake, isStanding, isPaused: paused, keeper: found === undefined ? withoutFormat : savedKeeper({ borrow, account, folder, formats: found.state }) };
         });
 
       const pool = yield* Scope.provide(
