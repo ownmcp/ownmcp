@@ -48,7 +48,7 @@ const general = (id: string) => {
 
 const withFiles = (candidate: Candidate) => alone(Effect.map(probeReport(candidate, "linked", { longest: briefly }, fileProbes.filter(({ name }) => ["upload-in-three-chunks", "upload-after-another-one"].includes(name))), ({ lines }) => lines));
 
-const hiddenPost = (probe: string, request: string) => `FAIL Every platform, route linked, probe ${probe}: post ${request}: the service accepted it, and no PostLinked, no SyncGap of its chat and no MessageCreated arrived`;
+const hiddenPost = (probe: string, request: string) => `FAIL Every platform, route linked, probe ${probe}: post ${request}: the service accepted it, and no PostLinked and no MessageCreated arrived`;
 
 const hidesEach = [hiddenPost("upload-in-three-chunks", "write-1"), hiddenPost("upload-after-another-one", "write-1"), hiddenPost("upload-after-another-one", "write-2")];
 
@@ -63,9 +63,8 @@ describe.concurrent("an own post with files", () => {
     expect((await withFiles(instead(() => []))).toSorted()).toEqual(hidesEach.toSorted());
   });
 
-  test("fails if the bridge reports a gap of another kind or of another chat", async () => {
-    expect(await withFiles(instead((_, { thread }) => [{ _tag: "SyncGap", source: "live", changeKinds: ["ReactionAdded"], thread }]))).toHaveLength(3);
-    expect(await withFiles(instead((_, { thread }) => [{ _tag: "SyncGap", source: "live", changeKinds: ["MessageCreated"], thread: { ...thread, id: ThreadId.make("chat-other") } }]))).toHaveLength(3);
+  test("fails if the bridge reports a gap of its chat alone, although the service named the time", async () => {
+    expect((await withFiles(instead((_, { thread }) => [{ _tag: "SyncGap", source: "live", changeKinds: ["MessageCreated"], thread }]))).toSorted()).toEqual(hidesEach.toSorted());
   });
 
   const linked = (wrong: (thread: PostRequest["thread"]) => Partial<Posted>) => instead((link, { thread }) => [{ ...link, posted: { ...link.posted, ...wrong(thread) } }]);
@@ -82,10 +81,9 @@ describe.concurrent("an own post with files", () => {
     expect((await withFiles(candidate)).some((line) => line.startsWith("FAIL Every platform, route linked, probe upload-in-three-chunks: post write-1: the bridge told the "))).toBe(true);
   });
 
-  test("passes with its link, with a gap of its chat and with the message itself", async () => {
+  test("passes with its link and with the message itself", async () => {
     const asMessage = instead(({ posted: { id, thread, timestamp } }, { content: { text } }) => [{ _tag: "Batch", source: "live", changes: [{ _tag: "MessageCreated", message: { id, thread, timestamp, contentState: "normal", author: { id: PersonId.make("person-1"), isSelf: true }, text, mentions: [], attachments: [] } }] }]);
-    const asGap = instead((_, { thread }) => [{ _tag: "SyncGap", source: "live", changeKinds: ["MessageCreated"], thread }]);
-    expect(await Promise.all([defaultCandidate, asMessage, asGap].map(withFiles))).toEqual([[], [], []]);
+    expect(await Promise.all([defaultCandidate, asMessage].map(withFiles))).toEqual([[], []]);
   });
 });
 

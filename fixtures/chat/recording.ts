@@ -4,7 +4,7 @@ import { BatchSource, BridgeEvent, HealthState } from "@ownmcp.dev/bridge-sdk/co
 import { HistoryAnswer, More } from "@ownmcp.dev/bridge-sdk/history";
 import { ThreadKind } from "@ownmcp.dev/bridge-sdk/identity";
 import { Mention } from "@ownmcp.dev/bridge-sdk/message";
-import { PostUpdate, WriteOutcome } from "@ownmcp.dev/bridge-sdk/post";
+import { Posted, PostUpdate, WriteOutcome } from "@ownmcp.dev/bridge-sdk/post";
 import { Option, Schema } from "effect";
 import type { ChatError } from "effect/chat";
 import type { CaseStep } from "./case.ts";
@@ -103,7 +103,7 @@ export const eventRule = fields({
   until: "kind",
   symptom: "kind",
   alias: fields({ kind: codes("thread", "person", "message"), from: "id", to: "id", evidence }),
-  posted: fields({ id: "id", thread: "id", timestamp: "kind" }),
+  posted: fields({ id: "id", thread: "id", timestamp: "kind", authorId: "id", contentState: codes(...Posted.fields.contentState.literals), expiresAt: "kind" }),
   update: fields({ thread: "id", request: "id", messageId: "id", upTo: "kind", state: codes(...PostUpdate.fields.state.literals), recipient: "id", timestamp: "kind" }),
 });
 

@@ -19,7 +19,7 @@ export interface OwnWrite {
 
 type Reader = Pick<Engine, "known" | "binding">;
 
-const wanted = { post: "PostLinked, no SyncGap of its chat and no MessageCreated", edit: "MessageEdited", delete: "MessageDeleted" } as const;
+const wanted = { post: "PostLinked and no MessageCreated", edit: "MessageEdited", delete: "MessageDeleted" } as const;
 
 const changesIn = (event: BridgeEvent): ReadonlyArray<Change> => (event._tag === "Batch" ? event.changes : []);
 
@@ -33,13 +33,12 @@ const postsTold = (reader: Reader, { request, message }: OwnWrite, event: Bridge
 const changesTold = (reader: Reader, { operation, message }: OwnWrite, event: BridgeEvent) =>
   changesIn(event).flatMap((change) => ((operation === "edit" && change._tag === "MessageEdited") || (operation === "delete" && change._tag === "MessageDeleted") ? (isSame(reader, "message", message, change.messageId) ? [change] : []) : []));
 
-const isGap = (reader: Reader, { thread }: OwnWrite, event: BridgeEvent) => event._tag === "SyncGap" && isSame(reader, "thread", thread, event.thread?.id) && event.changeKinds.includes("MessageCreated");
+const isTold = (reader: Reader, write: OwnWrite) => heardAfter(reader, write).some((event) => (write.operation === "post" ? postsTold(reader, write, event) : changesTold(reader, write, event)).length > 0);
 
-const isTold = (reader: Reader, write: OwnWrite) =>
-  heardAfter(reader, write).some((event) => (write.operation === "post" ? postsTold(reader, write, event).length > 0 || (write.outcome !== "Rejected" && isGap(reader, write, event)) : changesTold(reader, write, event).length > 0));
+const isNamed = ({ operation, message, at }: OwnWrite) => message !== undefined && (operation !== "post" || at !== undefined);
 
 export const hiddenWrites = (reader: Reader, writes: ReadonlyArray<OwnWrite>): ReadonlyArray<string> =>
-  writes.filter((write) => write.outcome === "Submitted" && write.message !== undefined && !isTold(reader, write)).map(({ operation, request }) => `${operation} ${request}: the service accepted it, and no ${wanted[operation]} arrived`);
+  writes.filter((write) => write.outcome === "Submitted" && isNamed(write) && !isTold(reader, write)).map(({ operation, request }) => `${operation} ${request}: the service accepted it, and no ${wanted[operation]} arrived`);
 
 const inventedWrites = (reader: Reader, writes: ReadonlyArray<OwnWrite>): ReadonlyArray<string> =>
   writes

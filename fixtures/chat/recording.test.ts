@@ -218,6 +218,7 @@ describe("the recorder", () => {
     const { recorder, held, pass } = sitting();
     pass(100);
     held.event(eventOf({ _tag: "Batch", source: "live", checkpoint: { scope: marks.key, epoch: marks.key, after: null, value: marks.key }, changes: [message(marks.id, marks.phone, marks.name)] }));
+    held.event(eventOf({ _tag: "PostLinked", request: marks.id, posted: { id: marks.id, thread: address(marks.phone), timestamp: marks.day, authorId: marks.phone, contentState: "expiring", expiresAt: marks.day } }));
     held.step(OfferedStep.cases.Display.make({ place: { device: "other_device", destination: marks.name, action: marks.name, outcome: marks.name }, code: { qr: marks.address, text: marks.phone }, open: marks.address }));
     held.answer(Schema.decodeUnknownSync(HistoryAnswer)({ _tag: "Page", rows: [], reached: marks.id, more: "no" }));
     expect(leaksIn(recorder.text())).toEqual([]);
@@ -236,6 +237,7 @@ describe("the recorder", () => {
             source: "live",
             repeatable: true,
           },
+          { at: 14, event: { _tag: "PostLinked", request: "id 2", posted: { id: "id 2", thread: "id 1", timestamp: "text", authorId: "id 1", contentState: "expiring", expiresAt: "text" } } },
           { at: 14, step: { _tag: "Display", place: "object", code: { qr: "text", text: "text" }, open: "text" } },
           { at: 14, answer: { _tag: "Page", rows: [], reached: "text", more: "no" } },
         ],
