@@ -285,6 +285,20 @@ for (const width of [1120, 390]) {
       await expect(fresh).toHaveCount(0);
     });
 
+    test("the list of Writes stays open after a click in a scrolled page", async ({ page }) => {
+      await page.setViewportSize({ width, height: 480 });
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan-consulting");
+      const level = section(page, "write").locator("[data-slot=select-trigger]");
+      await level.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await settle(page);
+      const place = await level.boundingBox();
+      await level.click({ delay: 60 });
+      await settle(page);
+      expect(await level.boundingBox()).toEqual(place);
+      await page.getByRole("option", { name: "Allowed", exact: true }).click();
+      await expect(level).toHaveText("Allowed");
+    });
+
     test("New stands before Writes and leaves every row as it is", async ({ page }) => {
       await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan-consulting", { more: [longest] });
       const list = section(page, "write").locator("[data-action]");
