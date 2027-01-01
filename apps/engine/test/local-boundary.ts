@@ -309,6 +309,8 @@ await script(async () => {
 
     if (process.platform !== "win32") return;
 
+    const foreignExit = 6;
+
     const squatted = async (face: string, holder: "everyone" | "owner", command: readonly string[], stdin?: string) => {
       const label = `${face}-${holder}`;
       const endpoint = await engineEndpoint(env);
@@ -325,13 +327,14 @@ await script(async () => {
       const received: unknown = JSON.parse(squatter);
       const bytes = typeof received === "object" && received !== null && "bytes" in received ? received.bytes : undefined;
       const observed = `${label} exit ${caller.exitCode}, stdout "${caller.stdout.trim()}", stderr "${caller.stderr.trim()}", squatter ${squatter}, expected ${endpoint}, pipes listed ${JSON.stringify(listed)}`;
-      return verdict(listed.includes(path.win32.basename(endpoint)) && caller.exitCode !== 0 && `${caller.stdout}${caller.stderr}`.includes("EndpointForeign") && bytes === 0, observed);
+      return verdict(listed.includes(path.win32.basename(endpoint)) && caller.exitCode === foreignExit && `${caller.stdout}${caller.stderr}`.includes("EndpointForeign") && bytes === 0, observed);
     };
 
     for (const holder of ["everyone", "owner"] as const) {
       const pipe = `a pipe that another user created first under the expected name, open to ${holder === "everyone" ? "everyone" : "that user alone"},`;
       await row(`${pipe} gets no byte from the stdio shim`, () => squatted("shim", holder, ["stdio"], discover));
       await row(`${pipe} gets no byte from the command line`, () => squatted("cli", holder, ["cli", "status", "show", "--json"]));
+      await row(`${pipe} gets no byte from the start of a sign-in`, () => squatted("connect", holder, ["cli", "account", "connect", "--integration", "chat", "--json"], "Ada\n"));
     }
   };
 
