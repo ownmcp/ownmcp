@@ -22,9 +22,9 @@ test("Settings shows its rows in order with their text, running and stopped", as
       heading: "This device",
       rows: [
         ["Open at login", "OwnMCP starts with your Mac and waits in the menu bar", ""],
+        ["OwnMCP 0.1.0"],
         [desktopCopy.title, desktopCopy.subtitle],
         [storageCopy.title, storageCopy.subtitle],
-        ["OwnMCP 0.1.0"],
       ],
     },
     { heading: "Connections", rows: [["Private network", "Off"], ["Connection details", "The last attempt on your private network"]] },
@@ -37,9 +37,9 @@ test("Settings shows its rows in order with their text, running and stopped", as
       heading: "This device",
       rows: [
         ["Open at login", "OwnMCP starts with your Mac and waits in the menu bar", ""],
+        ["OwnMCP 0.1.0", "The engine stopped at 14:10", "Restart engine"],
         [desktopCopy.title, desktopCopy.subtitle],
         [storageCopy.title, storageCopy.subtitle],
-        ["OwnMCP 0.1.0", "The engine stopped at 14:10", "Restart engine"],
       ],
     },
     { heading: "Connections", rows: [["Private network"], ["Connection details", "The last attempt on your private network"]] },
