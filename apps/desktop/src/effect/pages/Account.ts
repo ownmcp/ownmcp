@@ -18,6 +18,8 @@ import { CopyButton, CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, seenIn, stepIn, stoppedLine, tells, withActivity } from "../deletion.ts";
 import { choiceFor, heldIn, HeldContent, holdsFiles, isUndecided, namesFiles, storedChoice, turnsToDelete, uncheckedText } from "../deletion-files.ts";
 import { DeleteData, Deletion, deletionOf, filesOf, FilesRead, FolderNote, hasRecordings, OpenFolder, readFiles, storedBytes } from "../deletion-run.ts";
+import { Halted, halted } from "../halts.ts";
+import { followHalt } from "../halts-run.ts";
 import { Hint } from "../hint.ts";
 import { AtSignIcon } from "../icons.ts";
 import { lackWords, noteOf } from "../integration-copy.ts";
@@ -82,6 +84,7 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedCopyLink: {},
   CopiedLink: { done: Schema.Boolean },
   Focused: {},
+  SawHalts: { halted: Halted },
   SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)), focused: Part },
 });
 
@@ -111,6 +114,7 @@ const Model = Schema.Struct({
   copied: Schema.NullOr(Schema.Boolean),
   linked: Schema.NullOr(Schema.Boolean),
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
+  halted: Halted,
 });
 
 type Model = typeof Model.Type;
@@ -256,7 +260,7 @@ export const AccountNoDeps = Html.component({
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, linked: null, deletion: null, bytes: null, recordings: null, files: { step: "reading" as const }, keeps: false, folder: null, shows: false, leaves: false, armed: true, unchecked: false, stores: null }),
+  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, linked: null, deletion: null, bytes: null, recordings: null, files: { step: "reading" as const }, keeps: false, folder: null, shows: false, leaves: false, armed: true, unchecked: false, stores: null, halted: {} }),
   update: ($, message) => {
     const { found: before, unread, refusal, pending } = $.model;
     const refocused = (focused: string | null, change: Partial<Model>) => {
@@ -358,12 +362,15 @@ export const AccountNoDeps = Html.component({
       ClickedCopyLink: () => $.evolve({ linked: null }).run(CopyNewestLink.pipe(Command.map((done) => AccountMessage.CopiedLink({ done })))),
       CopiedLink: ({ done }) => $.evolve({ linked: done }),
       Focused: () => $,
+      SawHalts: ({ halted }) => $.evolve({ halted }),
       SawStores: ({ stores, focused }) => refocused(focused, { stores }),
     });
   },
   subscriptions: ({ props: { selector, asking, entry }, model }) => [
     Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => AccountMessage.SawStores({ stores, focused: focusedPart() }))),
     Subscription.make(`deletion ${selector}`, Stream.map(deletionOf(selector), (deletion) => AccountMessage.ChangedDeletion({ deletion, focused: focusedPart() }))),
+    Subscription.make(`follow halt ${selector}`, followHalt(selector)),
+    Subscription.make("halts", Stream.map(halted, (halted) => AccountMessage.SawHalts({ halted }))),
     ...(asking && entry !== "remove" ? [Subscription.make(`size ${selector}`, Stream.map(Stream.fromEffect(storedBytes(selector)), (bytes) => AccountMessage.Sized({ bytes })))] : []),
     ...((asking && entry !== "remove") || engineDeletes(seenBy(model)) ? [Subscription.make(`recordings ${selector} ${asking}`, Stream.map(Stream.concat(Stream.make(null), Stream.fromEffect(hasRecordings(selector))), (recordings) => AccountMessage.Recorded({ recordings })))] : []),
     ...((asking && entry !== "remove") || engineDeletes(seenBy(model)) ? [Subscription.make(`files ${selector} ${asking}`, Stream.map(filesOf(selector), (files) => AccountMessage.ReadFiles({ files, focused: focusedPart() })))] : []),
@@ -402,7 +409,7 @@ export const AccountNoDeps = Html.component({
           : h.div.key("head").class("flex items-center gap-3").children(
               h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
               texts(h).children(
-                h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), lack === null || signsIn ? StateBadge(h, signsIn ? "signingIn" : state, { available: accountsOpen(stores) }) : LackBadge(h, lack)),
+                h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), lack === null || signsIn ? StateBadge(h, signsIn ? "signingIn" : state, { available: accountsOpen(stores), halt: model.halted[account.selector] }) : LackBadge(h, lack)),
                 site === null ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(account.label),
               ),
             ),

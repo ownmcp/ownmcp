@@ -6,13 +6,14 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { readAccess, stdio } from "../access/contract.ts";
-import { wordOf } from "../account-state.ts";
 import { readInTurn } from "../accounts.ts";
 import { anyOf } from "../assistant-dialog.ts";
 import { nameOf, offeredPrograms } from "../assistant-programs.ts";
-import { SiteLogo, UsedSite, usedSites } from "../assistant-sites.ts";
+import { SiteLogo, siteName, siteRuns, siteWord, UsedSite, usedSites } from "../assistant-sites.ts";
 import { isListed, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine } from "../assistant-state.ts";
 import { failureText, places } from "../catalog.ts";
+import { Halted, halted } from "../halts.ts";
+import { followHalts } from "../halts-run.ts";
 import { ProgramLogo } from "../logo.ts";
 import { afterRemoval, Older, OlderButton, OlderDialog, olderIn, toggled } from "../registration-older.ts";
 import { readRegistrations, Removal, RemoveRegistrations, Unread } from "../registration-reads.ts";
@@ -46,6 +47,7 @@ const AssistantsMessage = UiSchema.TaggedEnum({
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   ReadRemote: { remote: Remote, failure: Schema.NullOr(Schema.String), at: Schema.Number },
   FailedRemote: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
+  SawHalts: { halted: Halted },
   ChangedUnseen: { unseen: Schema.Array(Schema.String) },
   ChangedTip: { tip: Schema.String, open: Schema.Boolean },
   ClickedConnect: {},
@@ -117,8 +119,8 @@ const tipOf = (id: string, { integration }: UsedSite) => `${id}/${integration}`;
 
 const remoteIn = (remote: Remote | null) => (remote !== null && "rows" in remote ? remote.rows : []);
 
-const keptTip = (tip: string | null, rows: Rows, remote: Remote | null) =>
-  [...rows, ...remoteIn(remote)].some((row) => (row.sites ?? []).some((site) => site.state !== "active" && tipOf(idOf(row), site) === tip)) ? tip : null;
+const keptTip = (tip: string | null, rows: Rows, remote: Remote | null, halted: Halted) =>
+  [...rows, ...remoteIn(remote)].some((row) => (row.sites ?? []).some((site) => !siteRuns(site, halted) && tipOf(idOf(row), site) === tip)) ? tip : null;
 
 const fitting = (count: number, beside: number) => (count <= beside + 1 ? count : beside);
 
@@ -133,6 +135,7 @@ export const AssistantsNoDeps = Html.component({
     remote: Schema.NullOr(Remote),
     remoteFailure: Schema.NullOr(Schema.String),
     unseen: Schema.Array(Schema.String),
+    halted: Halted,
     removals: Schema.Number,
     now: Schema.Number,
     tip: Schema.NullOr(Schema.String),
@@ -142,24 +145,25 @@ export const AssistantsNoDeps = Html.component({
   message: AssistantsMessage,
   events: AssistantsEvents,
 }).make({
-  init: () => ({ rows: null, failure: null, remote: null, remoteFailure: null, unseen: [], removals: 0, now: 0, tip: null, older: null, asksOlder: false }),
+  init: () => ({ rows: null, failure: null, remote: null, remoteFailure: null, unseen: [], halted: {}, removals: 0, now: 0, tip: null, older: null, asksOlder: false }),
   update: ($, message) => {
     const { rows: listed, remote: others, tip: shownTip, older } = $.model;
     return AssistantsMessage.match(message, {
       Read: ({ rows: read, failure, at }) => {
         const rows = withKept(read, listed ?? []);
-        const evolved = $.evolve({ rows, failure, now: at, tip: keptTip(shownTip, rows, others) });
+        const evolved = $.evolve({ rows, failure, now: at, tip: keptTip(shownTip, rows, others, $.model.halted) });
         return rows.length === 0 && others === null ? evolved : evolved.emit(AssistantsEvents.Listed({ any: !isEmpty(rows, others) }));
       },
       Failed: ({ failure, at }) => $.evolve({ failure, now: at }),
       ReadRemote: ({ remote: read, failure, at }) => {
         const remote = "rows" in read ? { rows: withKept(read.rows, remoteIn(others)) } : read;
-        return $.evolve({ remote, remoteFailure: failure, now: at, tip: keptTip(shownTip, listed ?? [], remote) }).emit(AssistantsEvents.Listed({ any: !isEmpty(listed ?? [], remote) }));
+        return $.evolve({ remote, remoteFailure: failure, now: at, tip: keptTip(shownTip, listed ?? [], remote, $.model.halted) }).emit(AssistantsEvents.Listed({ any: !isEmpty(listed ?? [], remote) }));
       },
       FailedRemote: ({ failure, at }) => {
         const evolved = $.evolve({ remoteFailure: failure, now: at });
         return failure === null ? evolved : evolved.emit(AssistantsEvents.Listed({ any: !isEmpty(listed ?? [], others) }));
       },
+      SawHalts: ({ halted }) => $.evolve({ halted, tip: keptTip(shownTip, listed ?? [], others, halted) }),
       ChangedUnseen: ({ unseen }) => $.evolve({ unseen }),
       ChangedTip: ({ tip, open }) => (open ? $.evolve({ tip }) : tip === shownTip ? $.evolve({ tip: null }) : $),
       ClickedConnect: () => $.emit(AssistantsEvents.AskedConnect()),
@@ -190,6 +194,8 @@ export const AssistantsNoDeps = Html.component({
     });
   },
   subscriptions: ({ props: { every }, model: { rows, removals } }) => [
+    Subscription.make("follow halts", followHalts),
+    Subscription.make("halts", Stream.map(halted, (halted) => AssistantsMessage.SawHalts({ halted }))),
     Subscription.make("unseen", Stream.map(unseen, (unseen) => AssistantsMessage.ChangedUnseen({ unseen }))),
     Subscription.make(
       `profiles ${every}`,
@@ -205,7 +211,7 @@ export const AssistantsNoDeps = Html.component({
         ]),
   ],
   view: (h, model) => {
-    const { rows, remote, now, older } = model;
+    const { rows, remote, now, older, halted } = model;
     const { waiting } = h.props;
     const icons = (id: string, sites: ReadonlyArray<UsedSite>, href: string) => {
       const narrow = fitting(sites.length, 5);
@@ -215,16 +221,16 @@ export const AssistantsNoDeps = Html.component({
         ...sites.slice(0, wide).map((site, index) => {
           const tip = tipOf(id, site);
           return h.span.key(site.integration).class(index < narrow ? "flex" : "hidden @2xl:flex").children(
-            site.state === "active"
-              ? h.span.class("pointer-events-none flex").attrs({ role: "img", "aria-label": site.label }).children(SiteLogo(h, site))
+            siteRuns(site, halted)
+              ? h.span.class("pointer-events-none flex").attrs({ role: "img", "aria-label": siteName(site, halted) }).children(SiteLogo(h, site, halted))
               : Tooltip(h, {
                   key: tip,
                   open: model.tip === tip,
-                  text: wordOf(site.state),
+                  text: siteWord(site, halted),
                   trigger: h.a
                     .class("focus-visible:ring-ring/50 relative flex rounded-xs outline-none focus-visible:ring-3")
-                    .attrs({ href, "aria-label": `${site.label}, ${wordOf(site.state).toLowerCase()}` })
-                    .children(SiteLogo(h, site)),
+                    .attrs({ href, "aria-label": siteName(site, halted) })
+                    .children(SiteLogo(h, site, halted)),
                   onOpenChange: (open) => AssistantsMessage.ChangedTip({ tip, open }),
                 }),
           );

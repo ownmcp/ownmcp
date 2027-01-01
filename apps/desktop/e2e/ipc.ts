@@ -54,7 +54,7 @@ type Kept = "remaining" | ReclaimReceipt["skipped"][number]["reason"];
 
 type Stored = { readonly shown: StorageShown | null; readonly unread: CatalogError | null; readonly keeps: Readonly<Record<string, Kept>>; readonly refusals: Readonly<Record<string, CatalogError>> };
 
-type Limit = Pick<LimitRow, "key" | "name" | "label" | "window" | "configured" | "maximum" | "spentReason"> & { readonly resetAt?: string };
+type Limit = Pick<LimitRow, "key" | "name" | "label" | "window" | "configured" | "maximum" | "spentReason"> & { readonly resetAt?: string; readonly spent?: number };
 
 type Store = typeof CheckedStore.Encoded;
 
@@ -113,6 +113,8 @@ export type MockedShell = {
   pause: Answered;
   disconnect: Answered;
   limits: Limited;
+  ownLimits: Readonly<Record<string, Limited>>;
+  ownSchedules: Readonly<Record<string, Scheduled>>;
   schedule: Scheduled;
   deletion: Deleting;
   files: SavedFiles;
@@ -329,16 +331,16 @@ const unknownAccount = (account: string): CatalogError => ({
 const enrolled = (account: unknown) => window.ownmcpShell.access.accounts.some(({ selector, state }) => selector === account && (state === "active" || state === "paused" || state === "checkpoint" || state === "signedOut"));
 
 const limitedOf = (account: unknown): { readonly refused: CatalogError } | Limited => {
-  const { access, limits, whyAbsent } = window.ownmcpShell;
+  const { access, limits, ownLimits, whyAbsent } = window.ownmcpShell;
   if (!enrolled(account)) return { refused: unknownAccount(String(account)) };
-  return access.accounts.some(({ selector, integration }) => selector === account && !Object.hasOwn(access.integrations, integration)) ? { refused: whyAbsent } : limits;
+  return access.accounts.some(({ selector, integration }) => selector === account && !Object.hasOwn(access.integrations, integration)) ? { refused: whyAbsent } : (ownLimits[String(account)] ?? limits);
 };
 
 const shownLimits = (account: unknown): unknown => {
   const held = limitedOf(account);
   if (!("rows" in held)) return held;
   if (held.unread !== null) return { refused: held.unread };
-  return { account, limits: held.rows.map((row) => ({ ...row, effective: row.configured.limit, shared: false, spent: 0, remaining: row.configured.limit, scope: "install", resetAt: row.resetAt ?? null })) };
+  return { account, limits: held.rows.map((row) => ({ ...row, effective: row.configured.limit, shared: false, spent: row.spent ?? 0, remaining: Math.max(0, row.configured.limit - (row.spent ?? 0)), scope: "install", resetAt: row.resetAt ?? null })) };
 };
 
 const isLimitSetting = (payload: unknown): payload is LimitSetting => typeof payload === "object" && payload !== null && "key" in payload && "limit" in payload && "expectedRevision" in payload;
@@ -361,7 +363,7 @@ const setLimit = (payload: unknown): (typeof LimitChange.Encoded) | { readonly r
 
 const shownSchedule = (account: unknown): (typeof ScheduleShown.Encoded) | { readonly refused: CatalogError } => {
   if (!enrolled(account)) return { refused: unknownAccount(String(account)) };
-  const { on, rules, closedDates, revision, from, unread } = window.ownmcpShell.schedule;
+  const { on, rules, closedDates, revision, from, unread } = window.ownmcpShell.ownSchedules[String(account)] ?? window.ownmcpShell.schedule;
   if (unread !== null) return { refused: unread };
   return { account: String(account), on, closedDates, rules, revision, from, until: new Date(Date.parse(from) + 604_800_000).toISOString() };
 };
@@ -855,6 +857,8 @@ window.ownmcpShell = {
     refused: null,
   },
   schedule: { on: true, rules: [], closedDates: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
+  ownLimits: {},
+  ownSchedules: {},
   deletion: { state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
   files: { folder: "/home/alex/OwnMCP/linkedin-1", files: 0, bytes: 0, others: "none", choice: null, deletion: null },
   filesFailing: null,
