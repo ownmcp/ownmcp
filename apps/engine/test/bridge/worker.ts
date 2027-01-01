@@ -6,11 +6,12 @@ import { memoryKeeper } from "../../src/bridge/session.ts";
 import { type RunningWorker, startWorker, type WorkerOptions } from "../../src/bridge/supervisor.ts";
 import { workerMode } from "../../src/bridge/wire.ts";
 import { scratch, type Environment } from "../harness.ts";
+import { intakeWith } from "./intakes.ts";
 import { answering, bridge, fetched, optionsOf, type Package, type Release, releaseOf } from "./library.ts";
 
 export const workerProgram = { executable: process.execPath, args: ["--no-install", path.join(import.meta.dir, "worker-entry.ts"), workerMode] };
 
-export type EntryOptions = { readonly starts?: string; readonly bridge?: "chat" | "person" | "probe" | "script" | "signing"; readonly service?: string; readonly mark?: string };
+export type EntryOptions = { readonly starts?: string; readonly bridge?: "chat" | "person" | "probe" | "reporting" | "script" | "signing"; readonly service?: string; readonly mark?: string };
 
 export const programWith = (options: EntryOptions) => ({ ...workerProgram, args: [...workerProgram.args, JSON.stringify(options)] });
 
@@ -37,6 +38,7 @@ export const placeAt = (installation: string, { lock }: Pick<Release, "lock">, o
     id: bridge,
     binding: { account: "a", route: RouteId.make("linked"), generation: 1 },
     keeper: memoryKeeper().keeper,
+    intake: intakeWith(),
     folders: { directory, assets: path.join(installation, "assets") },
     workingFolders: path.join(installation, "working"),
     program: workerProgram,

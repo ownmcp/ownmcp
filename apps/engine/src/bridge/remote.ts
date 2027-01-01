@@ -8,13 +8,13 @@ import { ChatError } from "effect/chat";
 import { type CallFailure, type Offers, type Operation, type OperationName, operations } from "./calls.ts";
 import { decoded, failed, notSent, uncertain } from "./failures.ts";
 import { makeFlow } from "./flow.ts";
+import type { Intake, IntakeRefused } from "./intake-commit.ts";
 import { limits } from "./limits.ts";
 import type { SessionKeeper } from "./session.ts";
 import { engineFrame, type FromEngine, type FromWorker, packed, unpacked } from "./wire.ts";
 
 export type BridgeCalls = Omit<Connection, "events">;
 export type Health = Extract<BridgeEvent, { readonly _tag: "Health" }>;
-export type BridgeNews = Exclude<BridgeEvent, Health>;
 export type Parcel = () => Uint8Array | undefined;
 export type Sent = Exclude<FromWorker, { readonly _tag: "Ready" | "Ended" | "Failed" | "Offer" | "Withdrawn" | "Proven" | "Unproven" | "Site" }>;
 
@@ -23,12 +23,14 @@ export type RemoteOptions = {
   readonly keeper: SessionKeeper;
   readonly steps: ReadonlyArray<StateMigration>;
   readonly hears: (health: Health) => void;
-  readonly takes: (news: BridgeNews) => Effect.Effect<void>;
+  readonly intake: Intake;
 };
 
 class Lost extends Data.TaggedError("Lost")<{}> {}
 
-type Waiting = { readonly answer: Deferred.Deferred<Schema.Json, CallFailure | Lost>; readonly files: ReadonlyArray<OutgoingFile>; readonly size: number; hasLeft: boolean; isAnswered: boolean };
+type Settled<Output> = Effect.Effect<Output, CallFailure | Lost>;
+type Waiting = { readonly settle: (outcome: Effect.Effect<Schema.Json, CallFailure>) => Effect.Effect<void, IntakeRefused>; readonly lose: () => void; readonly givenUp: Effect.Effect<void>; readonly files: ReadonlyArray<OutgoingFile>; readonly size: number; hasLeft: boolean; isAnswered: boolean };
+type Kept<Output> = { readonly before?: Effect.Effect<void, IntakeRefused>; readonly after: (output: Output) => Effect.Effect<Output, CallFailure | IntakeRefused>; readonly givenUp?: Effect.Effect<void> };
 type Reply = Extract<FromWorker, { readonly _tag: "Answer" | "Refusal" | "Event" }>;
 type Question = Extract<FromWorker, { readonly _tag: "Read" | "List" | "Save" | "Convert" }>;
 
@@ -36,7 +38,7 @@ const envelopeBytes = 1024;
 
 const isBridgeFailure = (failure: CallFailure): failure is BridgeFailure => !(failure instanceof DownloadStopped || failure instanceof FileStopped);
 
-export const makeRemote = ({ platform, keeper, steps, hears, takes }: RemoteOptions, post: (parcel: Parcel) => void, sessionFailed: Effect.Effect<void>) =>
+export const makeRemote = ({ platform, keeper, steps, hears, intake }: RemoteOptions, post: (parcel: Parcel) => void, sessionFailed: Effect.Effect<void>, intakeFailed: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const replies = yield* Queue.unbounded<Reply, Cause.Done>();
@@ -48,72 +50,84 @@ export const makeRemote = ({ platform, keeper, steps, hears, takes }: RemoteOpti
     let isEnding = false;
     const retired = Deferred.makeUnsafe<void>();
     const isRetired = () => Deferred.isDoneUnsafe(retired);
+    const isCurrent = () => !isRetired();
     const send = (message: FromEngine) => post(() => engineFrame(message));
     const flow = makeFlow(send);
 
     const isFull = () => calls.size >= limits.callsAtOnce || bytes >= limits.callBytes;
 
-    const withdrawn = (call: number) => {
-      const waiting = calls.get(call);
-      if (waiting === undefined) return;
-      calls.delete(call);
-      bytes -= waiting.size;
-      if (waiting.hasLeft && !waiting.isAnswered) send({ _tag: "Cancel", call });
-    };
-
-    const entered = (operation: OperationName, input: Schema.Json, files: ReadonlyArray<OutgoingFile> = []) =>
-      Effect.map(
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            const call = (lastCall += 1);
-            const size = Buffer.byteLength(JSON.stringify(input));
-            const waiting: Waiting = { answer: Deferred.makeUnsafe(), files, size, hasLeft: false, isAnswered: false };
-            if (isOver || isEnding || isFull() || size > limits.messageBytes - envelopeBytes) {
-              Deferred.doneUnsafe(waiting.answer, Effect.fail(new Lost()));
-              return { call, waiting };
-            }
-            calls.set(call, waiting);
-            bytes += size;
-            post(() => {
-              if (!calls.has(call)) return undefined;
-              waiting.hasLeft = true;
-              return engineFrame({ _tag: "Call", call, operation, input });
-            });
-            return { call, waiting };
-          }),
-          ({ call }) => Effect.sync(() => withdrawn(call)),
-        ),
-        ({ call, waiting }) => ({ call, waiting }),
-      );
+    const withdrawn = (call: number) =>
+      Effect.suspend(() => {
+        const waiting = calls.get(call);
+        if (waiting === undefined) return Effect.void;
+        calls.delete(call);
+        bytes -= waiting.size;
+        if (waiting.isAnswered) return Effect.void;
+        if (waiting.hasLeft) send({ _tag: "Cancel", call });
+        return waiting.givenUp;
+      });
 
     const lost = (op: string) => failed(platform, op, new ChatError.Transport({ retry: "retry" }));
 
-    const jsonOf = <Input>({ input }: Pick<Operation<Input, unknown>, "input">, value: Input) => Effect.orDie(Effect.fromResult(Schema.encodeResult(input)(value)));
+    const entered = <Input, Output>(operation: OperationName, { input, output }: Operation<Input, Output>, value: Input, files: ReadonlyArray<OutgoingFile> = [], { before = Effect.void, after = Effect.succeed, givenUp = Effect.void }: Partial<Kept<Output>> = {}) =>
+      Effect.gen(function* () {
+        const json = yield* Effect.orDie(Effect.fromResult(Schema.encodeResult(input)(value)));
+        const size = Buffer.byteLength(JSON.stringify(json));
+        const answer = Deferred.makeUnsafe<Output, CallFailure | Lost>();
+        const lose = () => void Deferred.doneUnsafe(answer, Effect.fail(new Lost()));
+        const given = (outcome: Effect.Effect<Schema.Json, CallFailure>): Effect.Effect<Output, CallFailure | IntakeRefused | Lost> =>
+          Effect.flatMap(outcome, (held) => Effect.mapError(decoded(output, held), () => new Lost())).pipe(
+            Effect.tapError(() => givenUp),
+            Effect.flatMap(after),
+          );
+        const settle: Waiting["settle"] = (outcome) =>
+          Effect.matchEffect(given(outcome), {
+            onSuccess: (shown) => Effect.asVoid(Deferred.succeed(answer, shown)),
+            onFailure: (failure) => (failure._tag === "IntakeRefused" ? Effect.fail(failure) : Effect.asVoid(Deferred.fail(answer, failure))),
+          });
+        const waiting: Waiting = { settle, lose, givenUp, files, size, hasLeft: false, isAnswered: false };
+        const call = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const number = (lastCall += 1);
+            if (isOver || isEnding || isFull() || size > limits.messageBytes - envelopeBytes) lose();
+            else {
+              calls.set(number, waiting);
+              bytes += size;
+            }
+            return number;
+          }),
+          withdrawn,
+        );
+        if (calls.has(call)) {
+          const leave = () =>
+            post(() => {
+              if (!calls.has(call)) return undefined;
+              waiting.hasLeft = true;
+              return engineFrame({ _tag: "Call", call, operation, input: json });
+            });
+          yield* Effect.match(before, { onFailure: lose, onSuccess: leave });
+        }
+        return { call, waiting, answer: Deferred.await(answer) };
+      });
 
-    const answerTo = <Output>(op: string, { output }: Pick<Operation<never, Output>, "output">, { answer }: Waiting): Effect.Effect<Output, CallFailure> =>
-      Effect.flatMap(Deferred.await(answer), (json) => decoded(output, json)).pipe(Effect.catchTag(["Lost", "SchemaError"], () => Effect.fail(lost(op))));
+    const answerTo = <Output>(op: string, answer: Settled<Output>): Effect.Effect<Output, CallFailure> => Effect.catchTag(answer, "Lost", () => Effect.fail(lost(op)));
 
-    const asked = <Input, Output>(operation: OperationName, schemas: Operation<Input, Output>, value: Input, op: string = operation): Effect.Effect<Output, BridgeFailure> =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const { waiting } = yield* entered(operation, yield* jsonOf(schemas, value));
-          return yield* answerTo(op, schemas, waiting);
-        }),
-      ).pipe(Effect.catch((failure) => Effect.fail(isBridgeFailure(failure) ? failure : lost(op))));
+    const asked = <Input, Output>(operation: OperationName, schemas: Operation<Input, Output>, value: Input, op: string = operation, kept?: Kept<Output>): Effect.Effect<Output, BridgeFailure> =>
+      Effect.scoped(Effect.flatMap(entered(operation, schemas, value, [], kept), ({ answer }) => answerTo(op, answer))).pipe(Effect.catch((failure) => Effect.fail(isBridgeFailure(failure) ? failure : lost(op))));
 
     const written = <Input extends { readonly id: WriteRequestId }>(operation: OperationName, schemas: Operation<Input, WriteOutcome>, value: Input, files?: ReadonlyArray<OutgoingFile>): Effect.Effect<WriteOutcome> =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { waiting } = yield* entered(operation, yield* jsonOf(schemas, value), files);
-          return yield* Effect.catch(answerTo(operation, schemas, waiting), () => Effect.succeed(waiting.hasLeft ? uncertain(value.id) : notSent(value.id)));
+          const { waiting, answer } = yield* entered(operation, schemas, value, files);
+          return yield* Effect.catch(answer, () => Effect.succeed(waiting.hasLeft ? uncertain(value.id) : notSent(value.id)));
         }),
       );
 
     const download: NonNullable<Connection["download"]> = (request) =>
       Effect.gen(function* () {
-        const { call, waiting } = yield* entered("download", yield* jsonOf(operations.download, request));
+        const { call, answer } = yield* entered("download", operations.download, request);
         const content = yield* flow.take(call);
-        const head: Omit<Download, "content"> = yield* answerTo("download", operations.download, waiting);
+        const head: Omit<Download, "content"> = yield* answerTo("download", answer);
         return { ...head, content };
       }).pipe(Effect.catch((failure) => Effect.fail(isDownloadFailure(failure) ? failure : lost("download"))), Effect.map(({ content, ...head }) => ({ ...head, content: Stream.mapError(content, (failure) => (isDownloadFailure(failure) ? failure : lost("download"))) })));
 
@@ -121,7 +135,12 @@ export const makeRemote = ({ platform, keeper, steps, hears, takes }: RemoteOpti
       effect === "read" ? { effect, run: (input) => asked("ownRead", operations.ownRead, { name, input }, name) } : { effect, run: (input, id) => written("ownWrite", operations.ownWrite, { name, input, id }) };
 
     const chat: Required<Omit<BridgeCalls, "operations">> = {
-      history: (request) => asked("history", operations.history, request),
+      history: (request) =>
+        asked("history", operations.history, request, "history", {
+          before: intake.asks(request, isCurrent),
+          after: (answer) => Effect.flatMap(intake.answers(request, answer, isCurrent), (shown) => (shown === undefined ? Effect.fail(lost("history")) : Effect.succeed(shown))),
+          givenUp: Effect.ignore(intake.answers(request, undefined, isCurrent)),
+        }),
       post: (request) => {
         const { files = [], ...content } = request.content;
         const named = files.map(({ name, contentType, size, sha256 }) => ({ name, contentType, size, sha256 }));
@@ -129,7 +148,14 @@ export const makeRemote = ({ platform, keeper, steps, hears, takes }: RemoteOpti
       },
       edit: (request) => written("edit", operations.edit, request),
       delete: (request) => written("delete", operations.delete, request),
-      fetchMessage: (thread, messageId) => asked("fetchMessage", operations.fetchMessage, { thread, messageId }),
+      fetchMessage: (thread, messageId) =>
+        asked("fetchMessage", operations.fetchMessage, { thread, messageId }, "fetchMessage", {
+          after: (message) =>
+            Effect.matchEffect(intake.shows(message), {
+              onSuccess: (shown) => (shown === undefined ? Effect.fail(failed(platform, "fetchMessage", new ChatError.NotFound({}))) : Effect.succeed(shown)),
+              onFailure: () => Effect.fail(lost("fetchMessage")),
+            }),
+        }),
       download,
       getThread: (thread) => asked("getThread", operations.getThread, thread),
       findPost: (id) => asked("findPost", operations.findPost, id),
@@ -141,24 +167,28 @@ export const makeRemote = ({ platform, keeper, steps, hears, takes }: RemoteOpti
     });
 
     const settled = (call: number, outcome: Effect.Effect<Schema.Json, CallFailure>) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         const waiting = calls.get(call);
-        if (waiting === undefined) return;
+        if (waiting === undefined) return Effect.void;
         waiting.isAnswered = true;
-        Deferred.doneUnsafe(waiting.answer, outcome);
+        return waiting.settle(outcome);
       });
+
+    const handled = (reply: Reply) => {
+      if (reply._tag === "Answer") return settled(reply.call, Effect.succeed(reply.answer));
+      if (reply._tag === "Refusal") return settled(reply.call, Effect.fail(reply.failure));
+      const { event } = reply;
+      return event._tag === "Health" ? Effect.void : Effect.andThen(intake.takes(event, isCurrent), Effect.sync(() => send({ _tag: "Confirm" })));
+    };
+
+    const failing = (after: Effect.Effect<void>) => Effect.catchCause((cause: Cause.Cause<unknown>) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : after));
 
     const replying = Effect.gen(function* () {
       for (;;) {
         const reply = yield* Queue.take(replies);
-        if (reply._tag === "Answer") yield* settled(reply.call, Effect.succeed(reply.answer));
-        else if (reply._tag === "Refusal") yield* settled(reply.call, Effect.fail(reply.failure));
-        else if (reply.event._tag !== "Health") {
-          yield* Effect.catchCause(takes(reply.event), () => Effect.void);
-          send({ _tag: "Confirm" });
-        }
+        yield* Effect.catchTag(handled(reply), "IntakeRefused", (refused) => (isRetired() ? Effect.void : Effect.fail(refused)));
       }
-    }).pipe(Effect.ignore);
+    }).pipe(Effect.catchTag("IntakeRefused", () => intakeFailed), Effect.ignore, failing(intakeFailed));
 
     const answerOf = (question: Question) => {
       const { ask } = question;
@@ -182,7 +212,7 @@ export const makeRemote = ({ platform, keeper, steps, hears, takes }: RemoteOpti
         const frame = engineFrame(yield* Effect.catch(reply, (failure) => Effect.succeed<FromEngine>({ _tag: "Refused", ask, failure })));
         post(() => frame);
       }
-    }).pipe(Effect.ignore, Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : sessionFailed)));
+    }).pipe(Effect.ignore, failing(sessionFailed));
 
     const working = [yield* Effect.forkScoped(replying), yield* Effect.forkScoped(keeping)];
 
@@ -222,7 +252,7 @@ export const makeRemote = ({ platform, keeper, steps, hears, takes }: RemoteOpti
       lose: Effect.sync(() => {
         isOver = true;
         flow.lose(lost("download"));
-        for (const { answer } of calls.values()) Deferred.doneUnsafe(answer, Effect.fail(new Lost()));
+        for (const { lose } of calls.values()) lose();
       }),
     };
   });

@@ -1,6 +1,7 @@
 import { SiteAnswer } from "@ownmcp.dev/bridge-sdk";
 import { LoginAttemptId, OfferedStep, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
 import { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
+import { Checkpoint } from "@ownmcp.dev/bridge-sdk/connect";
 import { Binding, ProvenIdentity } from "@ownmcp.dev/bridge-sdk/identity";
 import { StateMigration } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Data, Result, Schema } from "effect";
@@ -34,7 +35,7 @@ export type Entries = typeof Entries.Type;
 
 const serves = { binding: Binding, folders: Folders, site: Schema.optionalKey(SiteAddress), steps: Schema.Array(StateMigration), lockMillis: Schema.Int };
 
-export const Purpose = Schema.TaggedUnion({ Connect: serves, SignIn: { ...serves, attempt: LoginAttemptId }, CheckSites: { assets: Name } });
+export const Purpose = Schema.TaggedUnion({ Connect: { ...serves, checkpoints: Schema.Array(Checkpoint) }, SignIn: { ...serves, attempt: LoginAttemptId }, CheckSites: { assets: Name } });
 export type Purpose = typeof Purpose.Type;
 
 const Hidden = Schema.RedactedFromValue(Schema.String);

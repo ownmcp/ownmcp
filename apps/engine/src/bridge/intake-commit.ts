@@ -3,7 +3,6 @@ import type { BridgeEvent, Change, Checkpoint } from "@ownmcp.dev/bridge-sdk/con
 import type { HistoryAnswer, HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
 import type { Alias, Coverage } from "@ownmcp.dev/bridge-sdk/identity";
 import type { Message } from "@ownmcp.dev/bridge-sdk/message";
-import type { Journal } from "@ownmcp.dev/core/journal";
 import { scopeFenceOf } from "@ownmcp.dev/core/mirror-answers";
 import { type Batch, checkpoint as savedCheckpoint, type SourceGap } from "@ownmcp.dev/mirror/changelog";
 import { largeDeletion } from "@ownmcp.dev/mirror/generation";
@@ -33,7 +32,7 @@ export interface IntakeOptions {
   readonly account: Account & { readonly capabilities: Pick<Capabilities, "deliveries"> };
   readonly mirror: Mirror;
   readonly sql: SqlClient.SqlClient;
-  readonly journal: Pick<Journal, "fenceOf">;
+  readonly journal: { readonly fenceOf: (account: string, entity: string) => Effect.Effect<number, unknown> };
   readonly partSize?: number;
   readonly betweenParts?: Effect.Effect<void>;
 }

@@ -8,16 +8,17 @@ import type { Binding } from "@ownmcp.dev/bridge-sdk/identity";
 import type { StateMigration } from "@ownmcp.dev/bridge-sdk/state-format";
 import { Data, Deferred, Duration, Effect, Exit, Queue, Result, Scope, Semaphore } from "effect";
 import type { RunningSignIn, SourceEnd } from "../sign-in-steps.ts";
+import { type Intake, IntakeRefused } from "./intake-commit.ts";
 import { limits as standard, type WorkerLimits } from "./limits.ts";
 import { type BridgeOptions, type Incompatible, type Library, loadLibrary } from "./loader.ts";
 import { placementsOf } from "./lock.ts";
-import { type BridgeCalls, type BridgeNews, type Health, makeRemote, type Parcel, type Remote, type Sent } from "./remote.ts";
+import { type BridgeCalls, type Health, makeRemote, type Parcel, type Remote, type Sent } from "./remote.ts";
 import { memoryKeeper, type SessionKeeper } from "./session.ts";
 import { makeOffers } from "./signing.ts";
 import { engineFrame, type Folders, type FromEngine, FromWorker, makeDecoder, type Purpose, type ServiceFailure, type WorkerFault, workerMode } from "./wire.ts";
 import { startProcess, type WorkerProcess } from "./worker-process.ts";
 
-export type WorkerEnd = "ended" | "not started" | "too late" | "exited" | WorkerFault;
+export type WorkerEnd = "ended" | "not started" | "too late" | "exited" | "intake" | WorkerFault;
 
 export class WorkerFailed extends Data.TaggedError("WorkerFailed")<{ readonly reason: WorkerEnd }> {}
 
@@ -32,7 +33,7 @@ export type ProcessOptions = {
 
 type AccountOptions = ProcessOptions & { readonly binding: Binding; readonly folders: Folders; readonly site?: SiteAddress; readonly keeper: SessionKeeper; readonly steps?: ReadonlyArray<StateMigration> };
 
-export type WorkerOptions = AccountOptions & { readonly hears?: (health: Health) => void; readonly takes?: (news: BridgeNews) => Effect.Effect<void> };
+export type WorkerOptions = AccountOptions & { readonly intake: Intake; readonly hears?: (health: Health) => void };
 
 export type SignInOptions = AccountOptions & { readonly attempt: LoginAttemptId };
 
@@ -86,6 +87,12 @@ const heardTags: ReadonlySet<FromWorker["_tag"]> = new Set<Heard["_tag"]>(["Read
 
 const isSent = (frame: Sent | Heard): frame is Sent => !heardTags.has(frame._tag);
 
+const noIntake = Effect.fail(new IntakeRefused({ reason: "replaced" }));
+
+const nothingTaken: Intake = { begins: noIntake, takes: () => noIntake, asks: () => noIntake, answers: () => noIntake, shows: () => noIntake, neverConnected: Effect.void };
+
+const unreadEnds: ReadonlySet<WorkerEnd> = new Set<WorkerEnd>(["broken frame", "session"]);
+
 const endOf = (worker: WorkerProcess, isEnding: () => boolean, { hear, isSettled }: Talk, receive: (frame: Sent) => Effect.Effect<void>): Effect.Effect<WorkerEnd> =>
   Effect.gen(function* () {
     const { push, end } = makeDecoder(FromWorker);
@@ -108,16 +115,20 @@ const endOf = (worker: WorkerProcess, isEnding: () => boolean, { hear, isSettled
 
 const exitOf = ({ exited, kill }: WorkerProcess): Effect.Effect<WorkerEnd> => exited.pipe(Effect.andThen(kill), Effect.andThen(Effect.sleep(Duration.millis(standard.drainMillis))), Effect.as("exited"));
 
+const notStarted = (name: string, reason: string) => Effect.logInfo(`${name} did not start: ${reason}`);
+
 type Line = { readonly post: (parcel: Parcel) => void; readonly remote: Remote; readonly told: (fact: string) => Effect.Effect<void> };
 
-type Work = Pick<WorkerOptions, "keeper" | "steps" | "hears" | "takes"> & { readonly name: string; readonly purpose: Purpose; readonly settlesWithin: number };
+type Work = Pick<WorkerOptions, "keeper" | "steps" | "hears" | "intake"> & { readonly name: string; readonly purpose: Purpose; readonly settlesWithin: number };
 
-const started = <T extends Talk>(options: ProcessOptions, limits: WorkerLimits, { name, purpose, settlesWithin, keeper, steps = [], hears = () => undefined, takes = () => Effect.void }: Work, talkOver: (line: Line) => T) =>
+const started = <T extends Talk>(options: ProcessOptions, limits: WorkerLimits, { name, purpose, settlesWithin, keeper, steps = [], hears = () => undefined, intake }: Work, talkOver: (line: Line) => T) =>
   Effect.gen(function* () {
     const told = (fact: string) => Effect.logInfo(`${name} ${fact}`);
     let hasStarted = false;
+    let isReceiving = false;
     const ended = yield* Effect.acquireRelease(Deferred.make<WorkerEnd>(), (end) =>
       Effect.gen(function* () {
+        if (!isReceiving) yield* intake.neverConnected;
         yield* Deferred.succeed(end, "exited");
         if (hasStarted) yield* told(`ended: ${yield* Deferred.await(end)}`);
       }),
@@ -127,23 +138,26 @@ const started = <T extends Talk>(options: ProcessOptions, limits: WorkerLimits, 
       const directory = yield* emptyFolder(options.workingFolders);
       const worker = yield* Effect.mapError(startProcess({ ...(options.program ?? ownProgram()), directory, hardEndMillis: limits.hardEndMillis }), () => failed("not started"));
       return { library, worker };
-    }).pipe(Effect.tapError(({ reason }) => told(`did not start: ${reason}`)));
+    }).pipe(Effect.tapError(({ reason }) => notStarted(name, reason)));
     hasStarted = true;
     yield* told("started");
     const outbox = yield* Queue.unbounded<Parcel>();
     const post = (parcel: Parcel) => void Queue.offerUnsafe(outbox, parcel);
     let isEnding = false;
     const broken = yield* Deferred.make<WorkerEnd>();
-    const remote = yield* makeRemote({ platform: options.id, keeper, steps, hears, takes }, post, Effect.asVoid(Deferred.succeed(broken, "session")));
+    const remote = yield* makeRemote({ platform: options.id, keeper, steps, hears, intake }, post, Effect.asVoid(Deferred.succeed(broken, "session")), Effect.asVoid(Deferred.succeed(broken, "intake")));
     const talk = talkOver({ post, remote, told });
-    const receiving = endOf(worker, () => isEnding, talk, remote.receive);
+    let hasConnected = true;
+    const receiving = Effect.tap(endOf(worker, () => isEnding, talk, remote.receive), (end) => Effect.sync(() => void (hasConnected = talk.isSettled() || unreadEnds.has(end))));
     const tooLate = Effect.sleep(Duration.millis(settlesWithin)).pipe(Effect.andThen(Effect.suspend(() => (isEnding || talk.isSettled() ? Effect.never : Effect.succeed<WorkerEnd>("too late")))));
+    isReceiving = true;
     yield* Effect.forkScoped(
       Effect.gen(function* () {
         const end = yield* Effect.raceAllFirst([receiving, exitOf(worker), Deferred.await(broken), tooLate]);
         yield* worker.kill;
         yield* worker.exited;
         yield* remote.lose;
+        if (!hasConnected) yield* intake.neverConnected;
         yield* Deferred.succeed(ended, end);
       }),
     );
@@ -177,7 +191,10 @@ export const startWorker = (options: WorkerOptions): Effect.Effect<RunningWorker
   Effect.gen(function* () {
     const limits = limitsOf(options);
     const ready = Deferred.makeUnsafe<BridgeCalls>();
-    const work = { ...options, name: `bridge worker of account ${options.binding.account}`, purpose: { _tag: "Connect" as const, ...serves(options, limits) }, settlesWithin: limits.readyMillis };
+    const { intake } = options;
+    const name = `bridge worker of account ${options.binding.account}`;
+    const checkpoints = yield* Effect.mapError(intake.begins, () => failed("intake")).pipe(Effect.tapError(({ reason }) => notStarted(name, reason)));
+    const work = { ...options, name, purpose: { _tag: "Connect" as const, ...serves(options, limits), checkpoints }, settlesWithin: limits.readyMillis };
     const { pid, end, remote } = yield* inOwnScope(
       started(options, limits, work, ({ remote: { connectionOf }, told }) => ({
         isSettled: () => Deferred.isDoneUnsafe(ready),
@@ -197,7 +214,7 @@ export const startSignIn = (options: SignInOptions): Effect.Effect<RunningSignIn
     const limits = limitsOf(options);
     const offers = makeOffers();
     let proof: SourceEnd | undefined;
-    const work = { keeper: options.keeper, steps: options.steps ?? [], name: `sign-in worker of account ${options.binding.account}`, purpose: { _tag: "SignIn" as const, ...serves(options, limits), attempt: options.attempt }, settlesWithin: limits.readyMillis + standard.cleanEndMillis };
+    const work = { intake: nothingTaken, keeper: options.keeper, steps: options.steps ?? [], name: `sign-in worker of account ${options.binding.account}`, purpose: { _tag: "SignIn" as const, ...serves(options, limits), attempt: options.attempt }, settlesWithin: limits.readyMillis + standard.cleanEndMillis };
     const { end, isOver, remote, talk } = yield* inOwnScope(
       started(options, limits, work, ({ post }) => ({
         post,
@@ -235,7 +252,7 @@ export const startSiteCheck = (options: SiteCheckOptions): Effect.Effect<Running
     let waiting: Deferred.Deferred<SiteAnswer, SiteUnchecked> | undefined;
     let hasAnswered = false;
     const oneAtATime = yield* Semaphore.make(1);
-    const work = { keeper: memoryKeeper().keeper, name: `site check of ${options.id}`, purpose: { _tag: "CheckSites" as const, assets: options.assets }, settlesWithin: limits.siteMillis };
+    const work = { intake: nothingTaken, keeper: memoryKeeper().keeper, name: `site check of ${options.id}`, purpose: { _tag: "CheckSites" as const, assets: options.assets }, settlesWithin: limits.siteMillis };
     const { end, stop, talk } = yield* inOwnScope(
       started(options, limits, work, ({ post }) => ({
         post,

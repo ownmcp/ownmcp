@@ -8,20 +8,20 @@ import { FolderKept } from "../dispatch.ts";
 import { leaveWithin } from "../running-calls.ts";
 import type { RunningSignIn } from "../sign-in-steps.ts";
 import { isAdmitted } from "./admitted.ts";
+import type { Intake } from "./intake-commit.ts";
 import { limits as standard } from "./limits.ts";
-import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
+import type { BridgeCalls, Health } from "./remote.ts";
 import type { SessionKeeper } from "./session.ts";
 import { type RunningSiteCheck, type RunningWorker, startSignIn, startSiteCheck, startWorker, type WorkerEnd, WorkerFailed, type WorkerOptions } from "./supervisor.ts";
 import type { Folders } from "./wire.ts";
 
-export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; readonly folders: Folders; readonly keeper: SessionKeeper; readonly site?: SiteAddress; readonly development?: string };
+export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; readonly folders: Folders; readonly keeper: SessionKeeper; readonly intake: Intake; readonly site?: SiteAddress; readonly development?: string };
 
 export type PoolOptions = Pick<WorkerOptions, "library" | "workingFolders" | "program" | "limits"> & {
   readonly accountOf: (account: string) => Effect.Effect<BridgeAccount | undefined>;
   readonly admits?: (bridge: string) => boolean;
   readonly isStopped?: (bridge: string) => boolean;
   readonly isDevelopment?: boolean;
-  readonly takes?: (binding: Binding, news: BridgeNews) => Effect.Effect<void>;
   readonly restartMillis?: number;
 };
 
@@ -57,7 +57,7 @@ const verdictOf = (end: WorkerEnd): Verdict => {
 
 const stateOf = (found: Health["state"] | Reason, until?: number): Health => ({ _tag: "Health", ...(typeof found === "string" ? { state: found } : found), ...(until === undefined ? {} : { until: DateTime.makeUnsafe(until) }) });
 
-export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => false, isDevelopment = false, takes = () => Effect.void, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
+export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => false, isDevelopment = false, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
   Effect.gen(function* () {
     const accounts = new Map<string, Held>();
     const underWay = new Set<Fiber.Fiber<unknown, unknown>>();
@@ -120,7 +120,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       Effect.gen(function* () {
         const plan = yield* accountOf(account);
         if (plan === undefined) return "disconnected";
-        const { bridge: id, folders, keeper, site, development } = plan;
+        const { bridge: id, folders, keeper, intake, site, development } = plan;
         slot.bridge = id;
         if (!isOffered(id, development)) return "incompatible";
         if (isStopped(id)) return "disconnected";
@@ -136,7 +136,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           held.health = health;
         };
         held.health = stateOf("disconnected");
-        const start = startWorker({ ...options, id, binding, folders, keeper, steps: session.success, ...(site === undefined ? {} : { site }), ...(development === undefined ? {} : { development }), hears, takes: (news) => takes(binding, news) });
+        const start = startWorker({ ...options, id, binding, folders, keeper, intake, steps: session.success, ...(site === undefined ? {} : { site }), ...(development === undefined ? {} : { development }), hears });
         const worker = yield* Effect.result(Scope.provide(start, slot.scope));
         if (Result.isFailure(worker)) return worker.failure instanceof WorkerFailed ? verdictOf(worker.failure.reason) : "incompatible";
         slot.worker = worker.success;
@@ -275,7 +275,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         return Effect.flatMap(Effect.acquireRelease(taken, released), ({ mine, earlier }) => (mine === undefined ? Effect.andThen(earlier.over.await, signInOf(account, mayRun)) : Effect.as(left(account, false), mine)));
       });
 
-    const signIn = (account: string, attempt: LoginAttemptId, { bridge: id, route, folders, keeper, site, development }: BridgeAccount): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> =>
+    const signIn = (account: string, attempt: LoginAttemptId, { bridge: id, route, folders, keeper, site, development }: Omit<BridgeAccount, "intake">): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> =>
       Effect.gen(function* () {
         const held = heldOf(account);
         const { retirements } = held;
