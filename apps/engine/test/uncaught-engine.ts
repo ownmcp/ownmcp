@@ -18,11 +18,13 @@ export const refusedDuringWrite = "The engine refuses a new connection while a w
 
 export const Break = Schema.Struct({ how: Schema.Literals(["exception", "rejection", "socket", "pipe"]), after: Schema.Array(Schema.Number) });
 
+const connectionsOfAnAssistant = 2;
+
 const servers: net.Server[] = [];
 
 const breaking = (how: typeof Break.Type.how) => () => {
   if (how === "socket") return servers.forEach((server) => void server.emit("error", new RangeError("broken")));
-  if (how === "pipe") return failNextPipes();
+  if (how === "pipe") return failNextPipes(connectionsOfAnAssistant - 1);
   if (how === "rejection") return void Promise.reject(new RangeError("broken"));
   throw new RangeError("broken");
 };

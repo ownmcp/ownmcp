@@ -4,6 +4,7 @@ import type { WhileOpen } from "@ownmcp.dev/core/dispatcher";
 import { AccountPaused, type ConnectionReplaced } from "@ownmcp.dev/core/executor";
 import { Context, Duration, Effect, Exit, Fiber, Result, Semaphore } from "effect";
 import { type Absent, AccountRegistry, unreadRegistry } from "./accounts.ts";
+import { EventAuthority } from "./events/authority.ts";
 import { during, idleTurn, quietWithin, type Turn } from "./turn.ts";
 
 type AccountTurn = Turn & { closed: boolean; readonly changing: Semaphore.Semaphore };
@@ -27,7 +28,9 @@ const noEnds: Ends = { rest: () => Effect.void, retire: () => Effect.void, fork:
 
 const accepted = (exit: Exit.Exit<Step | Absent, CatalogError>) => Exit.isSuccess(exit) && (exit.value._tag === "Moved" || exit.value._tag === "Unchanged");
 
-export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, retire, fork }: Ends): AccountTurns => {
+const isUnknown = (exit: Exit.Exit<Step | Absent, CatalogError>) => Exit.isFailure(exit) && exit.cause.reasons.some((reason) => reason._tag === "Fail" && reason.error._tag === "OutcomeUnknown");
+
+export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, retire, fork }: Ends, authority = Context.get(Context.empty(), EventAuthority)): AccountTurns => {
   const turns = new Map<string, AccountTurn>();
   const turnOf = (account: string) => {
     const known = turns.get(account);
@@ -40,13 +43,14 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
     Effect.suspend(() => {
       const before = turn.closed;
       if (event !== "Resume") turn.closed = true;
-      return Effect.onExit(apply(account, { _tag: event }), (exit) =>
+      const applied = Effect.onExit(apply(account, { _tag: event }), (exit) =>
         Effect.sync(() => {
           turn.closed = accepted(exit) ? event !== "Resume" : before;
         }),
       );
+      return event === "Resume" ? applied : authority.change<Step | Absent, CatalogError>([account], (exit) => (accepted(exit) || isUnknown(exit) ? [{ _tag: event === "Pause" ? "Paused" : "Ended", account }] : []))(applied);
     });
-  const changing = (account: string, turn: AccountTurn, event: "Pause" | "Resume") => turn.changing.withPermit(Effect.uninterruptible(marked(account, turn, event)));
+  const changing = (account: string, turn: AccountTurn, event: "Pause" | "Resume", after: Effect.Effect<unknown>) => turn.changing.withPermit(Effect.uninterruptible(Effect.tap(marked(account, turn, event), after)));
   return {
     whileOpen: (account, open) => <A, E, R>(work: Effect.Effect<A, E, R>) =>
       Effect.flatMap(Effect.result(open), (stored): Effect.Effect<A, E | AccountPaused | ConnectionReplaced, R> => {
@@ -56,12 +60,13 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
     pause: (account) =>
       Effect.suspend(() => {
         const turn = turnOf(account);
-        return Effect.tap(changing(account, turn, "Pause"), () => Effect.andThen(fork(Effect.andThen(turn.quiet.await, rest(account))), Effect.timeoutOption(turn.quiet.await, quietWithin)));
+        const resting = fork(Effect.andThen(turn.quiet.await, rest(account)));
+        return Effect.tap(changing(account, turn, "Pause", resting), Effect.timeoutOption(turn.quiet.await, quietWithin));
       }),
     resume: (account) =>
       Effect.suspend(() => {
         const turn = turnOf(account);
-        return Effect.tap(changing(account, turn, "Resume"), () => (turn.closed ? Effect.void : Effect.asVoid(turn.quiet.release)));
+        return changing(account, turn, "Resume", Effect.suspend(() => (turn.closed ? Effect.void : turn.quiet.release)));
       }),
     inTurn: (account, work) => Effect.suspend(() => turnOf(account).changing.withPermit(work)),
     disconnect: (account) =>

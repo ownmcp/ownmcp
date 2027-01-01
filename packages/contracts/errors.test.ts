@@ -37,6 +37,7 @@ describe("the error catalog", () => {
       DesktopAppNotRunning: "desktop_app_not_running",
       InstallationUnavailable: "installation_unavailable",
       AssistantDisconnected: "assistant_disconnected",
+      AssistantOutdated: "assistant_outdated",
       AccountPaused: "account_paused",
       AccountDisconnected: "account_disconnected",
       AccountRequired: "account_required",
@@ -72,6 +73,8 @@ describe("the error catalog", () => {
       AccountLimitReached: "account_limit_reached",
       BrowserMissing: "browser_missing",
       ReceiptUnavailable: "receipt_unavailable",
+      EventHistoryExpired: "event_history_expired",
+      EventRangeUnavailable: "event_range_unavailable",
     });
   });
 });
@@ -212,13 +215,18 @@ describe("the advice of a refusal by grant, scope, pause or limit", () => {
 
 describe("the error metadata", () => {
   const codes = Object.values(catalog).map(({ code }) => code);
+  const details = new Map<string, Schema.Json>([
+    ["InputInvalid", { paths: [] }],
+    ["EventHistoryExpired", { restartFrom: "p1" }],
+    ["EventRangeUnavailable", { reason: "log_retired", logGeneration: 1 }],
+  ]);
   const pairs = Object.keys(catalog).flatMap((errorClass) =>
-    codes.map((code) => ({ class: errorClass, code, nextAction: { kind: "ask_the_user" }, ...(errorClass === "InputInvalid" ? { details: { paths: [] } } : {}) })),
+    codes.map((code) => ({ class: errorClass, code, nextAction: { kind: "ask_the_user" }, ...(details.has(errorClass) ? { details: details.get(errorClass) } : {}) })),
   );
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(55 * 55);
+    expect(pairs).toHaveLength(58 * 58);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable" && errorClass !== "AssistantDisconnected")
@@ -233,6 +241,51 @@ describe("the error metadata", () => {
       withoutDetails: false,
       paths: [true, true, false, false, false],
     });
+  });
+});
+
+describe("a position that no longer gives the next events", () => {
+  const gap = { after: "p44", sourceExtent: { through: "p50" }, resumeAfterGap: "p51" };
+  const shapes: ReadonlyArray<readonly [ToolResultError, Schema.Json]> = [
+    [{ _tag: "EventHistoryExpired", restartFrom: "p50" }, { restartFrom: "p50" }],
+    [{ _tag: "EventRangeUnavailable", reason: "source_gap", gap }, { reason: "source_gap", gap }],
+    [{ _tag: "EventRangeUnavailable", reason: "source_gap", gap: { after: "p44", sourceExtent: "unknown" } }, { reason: "source_gap", gap: { after: "p44", sourceExtent: "unknown" } }],
+    [{ _tag: "EventRangeUnavailable", reason: "log_retired", logGeneration: 3 }, { reason: "log_retired", logGeneration: 3 }],
+  ];
+  const label = 'Engine diagnostic: "Recovery: ';
+  const recoveries = (error: ToolResultError) =>
+    lines(error)
+      .filter((line) => line.includes("Recovery") || line.includes("{"))
+      .map((line): unknown => (line.startsWith(label) ? JSON.parse(String(JSON.parse(line.slice("Engine diagnostic: ".length))).slice("Recovery: ".length)) : line));
+
+  test.each(shapes)("answers %o with its way on under details and as the one line with fields", (error, details) => {
+    const meta = toToolResult(error)._meta[errorMeta];
+    expect<unknown>(meta).toEqual({ class: error._tag, code: catalog[error._tag].code, nextAction: { kind: "correct_input" }, details });
+    expect(Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta, { onExcessProperty: "error" }))).toBe(true);
+    expect(recoveries(error)).toEqual([details]);
+    expect(lines(error).at(-1)).toBe("Engine advice: Correct the input, then call again.");
+  });
+
+  test("keeps a field that the class does not carry out of the metadata and out of the text", () => {
+    const retired = { _tag: "EventRangeUnavailable", reason: "log_retired", logGeneration: 3, gap } as const;
+    const closed = { _tag: "EventHistoryExpired", restartFrom: "p50", logGeneration: 3 } as const;
+    expect([retired, closed].map((error) => ({ details: toToolResult(error)._meta[errorMeta], text: recoveries(error) }))).toEqual([
+      { details: { class: "EventRangeUnavailable", code: "event_range_unavailable", nextAction: { kind: "correct_input" }, details: { reason: "log_retired", logGeneration: 3 } }, text: [{ reason: "log_retired", logGeneration: 3 }] },
+      { details: { class: "EventHistoryExpired", code: "event_history_expired", nextAction: { kind: "correct_input" }, details: { restartFrom: "p50" } }, text: [{ restartFrom: "p50" }] },
+    ]);
+  });
+
+  test("refuses metadata without the way on, and one that mixes the two reasons", () => {
+    const accepts = (errorClass: "EventHistoryExpired" | "EventRangeUnavailable", details?: Schema.Json) =>
+      Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)({ class: errorClass, code: catalog[errorClass].code, nextAction: { kind: "correct_input" }, ...(details === undefined ? {} : { details }) }, { onExcessProperty: "error" }));
+    expect({
+      bare: accepts("EventHistoryExpired"),
+      noRestart: accepts("EventHistoryExpired", {}),
+      bareRange: accepts("EventRangeUnavailable"),
+      retiredWithGap: accepts("EventRangeUnavailable", { reason: "log_retired", logGeneration: 3, gap }),
+      gapWithGeneration: accepts("EventRangeUnavailable", { reason: "source_gap", logGeneration: 3, gap }),
+      generationZero: accepts("EventRangeUnavailable", { reason: "log_retired", logGeneration: 0 }),
+    }).toEqual({ bare: false, noRestart: false, bareRange: false, retiredWithGap: false, gapWithGeneration: false, generationZero: false });
   });
 });
 

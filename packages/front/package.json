@@ -9,6 +9,7 @@
   },
   "exports": {
     "./server": "./server.ts",
+    "./leaving": "./leaving.ts",
     "./lines": "./lines.ts"
   },
   "dependencies": {

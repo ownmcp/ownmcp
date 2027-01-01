@@ -5,7 +5,7 @@ import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { type Dispatcher, makeDispatcher, type ReadBinding, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { type Executor, ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
-import { authorize, type CurrentTool, idOf, isWrite, type Resource, scopeOf } from "@ownmcp.dev/core/grant";
+import { authorize, type CurrentTool, idOf, isWrite, owner as ownerPrincipal, principalOf, type Resource, scopeOf } from "@ownmcp.dev/core/grant";
 import { type Journal, journalMigrations, makeJournal } from "@ownmcp.dev/core/journal";
 import type { Schedule } from "@ownmcp.dev/core/schedule";
 import type { ReadTool } from "@ownmcp.dev/core/tool";
@@ -18,13 +18,14 @@ import { always, fixture, jsonRole, limitsOf, send, session, site, writeBinding 
 import { runAt, start, withSql } from "../../../packages/core/test/journal-store.ts";
 import { makeOrigin } from "../../../packages/core/test/origin.ts";
 import { scratch } from "../test/harness.ts";
+import { fixtureRecipe, integration } from "../test/platform-engine.ts";
 import { actionTools, layerActionsFor, platformToolOf } from "./actions.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { productToolNames } from "./product.ts";
 import { regranted } from "../test/grants.ts";
-import { connectionFor, fencedFor, principalFor } from "./policy.ts";
+import { connectionFor, fencedFor, openKinds, principalFor, sees } from "./policy.ts";
 import { type ActionCaller, actingAs, actionCaller, type Caller, closedGrant, desktop, freshGrant, owner, Principal, Profiles, stdio } from "./profiles.ts";
 
 type Holds<T extends true> = T;
@@ -346,6 +347,41 @@ describe("the policy of a caller", () => {
         }),
     );
     expect(observed).toEqual({ inProof: true, inReply: true, log: ["proof", "message.send", "reply", "setter"], mutations: 1, outcome: { error: "OutcomeUnknown" } });
+  });
+});
+
+describe("the kinds that a caller may read in an account", () => {
+  const siteTools = Object.entries(fixtureRecipe.document.tools).map(([name, { task }]): CurrentTool => ({ name, effect: task.kind === "tokenThenWrite" ? "write" : "read", integration }));
+  const reads = siteTools.flatMap(({ name, effect }) => (effect === "read" ? [name] : []));
+  const site: ReadonlyArray<Resource> = [{ kind: "account", account: "a", integration }];
+  const principal = Result.getOrThrow(principalOf(stdio(defaultProfile)));
+  const heldBy = (level: "read" | "none", exceptions: ReadonlyArray<string>) =>
+    ({ accounts: site, tools: siteTools, principal, grant: { ...opened, entries: [{ kind: "account", account: "a", integration, level, exceptions }] } }) as const;
+  const kindsOf = ({ open, closed }: ReturnType<typeof openKinds>) => ({ open, closed });
+  const withOnly = (...tools: ReadonlyArray<string>) => kindsOf(openKinds(heldBy("read", reads.filter((name) => !tools.includes(name))), "a", fixtureRecipe));
+
+  test.each([
+    ["every read tool", reads, ["conversation", "message"], []],
+    ["one tool that returns a conversation with its messages", ["read_conversation"], ["conversation", "message"], []],
+    ["one tool that returns the details of a list", ["list_conversation_details"], ["conversation", "message"], []],
+    ["a tool that returns messages alone", ["list_messages"], ["message"], ["conversation"]],
+    ["a tool that lists conversations, which hold messages elsewhere", ["list_conversations"], [], ["conversation", "message"]],
+    ["a tool that returns neither", ["whoami"], [], ["conversation", "message"]],
+  ])("with %s", (_, tools, open, closed) => {
+    expect(withOnly(...tools)).toEqual({ open, closed });
+  });
+
+  test("are all open to the owner, and none without a right and for an account of another integration", () => {
+    const all = { open: ["conversation", "message"], closed: [] };
+    expect({
+      owner: kindsOf(openKinds({ accounts: site, tools: siteTools, principal: ownerPrincipal }, "a", fixtureRecipe)),
+      none: kindsOf(openKinds(heldBy("none", []), "a", fixtureRecipe)),
+      elsewhere: kindsOf(openKinds({ ...heldBy("read", []), accounts: [{ kind: "account", account: "a", integration: "other" }] }, "a", fixtureRecipe)),
+    }).toEqual({ owner: all, none: { open: [], closed: ["conversation", "message"] }, elsewhere: { open: [], closed: [] } });
+  });
+
+  test("belong to an account that the caller sees at any level above none", () => {
+    expect([sees(heldBy("read", reads), "a"), sees(heldBy("none", []), "a"), sees(heldBy("read", []), "b")]).toEqual([true, false, false]);
   });
 });
 
@@ -673,6 +709,8 @@ const validInputs: { readonly [tool: string]: Schema.Json } = {
   ownmcp_limit_show: { account: session.account },
   ownmcp_limit_set: { account: session.account, key: "day", limit: 1, expectedRevision: "r" },
   ownmcp_activity_list: { account: session.account },
+  ownmcp_event_read: { account: session.account, after: "p1" },
+  ownmcp_feed_snapshot: { account: session.account },
   ownmcp_storage_reclaim: { selections: ["AAAAAAAAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA"] },
 };
 

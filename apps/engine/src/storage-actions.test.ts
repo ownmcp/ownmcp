@@ -19,7 +19,7 @@ import { accountFilesOver } from "./account-erasers.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { Installed } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
-import { Mirror, type StartedMirror, openFence, storageAt } from "./daemon.ts";
+import { Mirror, type StartedMirror, openFence, positionSecret, storageAt } from "./daemon.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
 
@@ -59,7 +59,7 @@ const startedAt = (root: string) =>
     const captures = yield* makeCaptures({ directory: mirrorLayout(root).captures, fence, growth: yield* volumeGrowth([root]) });
     const absent = () => Effect.die(new Error("No account is deleted here."));
     const files = accountFilesOver({ erase: absent, abandon: absent, survey: absent, tidy: absent }, fence);
-    return { _tag: "Started", fence, handles, wakes: yield* makeWakes, storage, captures, files, accounts: rows.map((row) => row.account), refused: [] } satisfies StartedMirror;
+    return { _tag: "Started", fence, handles, wakes: yield* makeWakes, positionSecret: yield* positionSecret, storage, captures, files, accounts: rows.map((row) => row.account), refused: [] } satisfies StartedMirror;
   });
 
 const mcp = (name: string, input: Schema.Json, caller: ActionCaller = actingAs("default")) =>

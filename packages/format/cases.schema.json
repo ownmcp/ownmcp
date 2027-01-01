@@ -108,6 +108,7 @@
                           "DesktopAppNotRunning",
                           "InstallationUnavailable",
                           "AssistantDisconnected",
+                          "AssistantOutdated",
                           "AccountPaused",
                           "AccountDisconnected",
                           "AccountRequired",
@@ -140,7 +141,9 @@
                           "AccountIdentityUnverified",
                           "AccountLimitReached",
                           "BrowserMissing",
-                          "ReceiptUnavailable"
+                          "ReceiptUnavailable",
+                          "EventHistoryExpired",
+                          "EventRangeUnavailable"
                         ]
                       },
                       "write": {
@@ -247,6 +250,7 @@
                                 "DesktopAppNotRunning",
                                 "InstallationUnavailable",
                                 "AssistantDisconnected",
+                                "AssistantOutdated",
                                 "AccountPaused",
                                 "AccountDisconnected",
                                 "AccountRequired",
@@ -279,7 +283,9 @@
                                 "AccountIdentityUnverified",
                                 "AccountLimitReached",
                                 "BrowserMissing",
-                                "ReceiptUnavailable"
+                                "ReceiptUnavailable",
+                                "EventHistoryExpired",
+                                "EventRangeUnavailable"
                               ]
                             },
                             "write": {
