@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 import type { Grant, Level } from "@ownmcp.dev/contracts/grant";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
-import { Cause, type Clock, Effect, Exit, Layer, Logger, ManagedRuntime, Result, Schema, SubscriptionRef } from "effect";
+import { type Clock, Effect, Layer, Logger, ManagedRuntime, Result, Schema, SubscriptionRef } from "effect";
 import { recipeSource } from "../../../../fixtures/site/ports.ts";
 import { type CsrfOptions, FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Operation } from "../../../../fixtures/site/state.ts";
@@ -285,7 +285,7 @@ const engineAt = async (root: string, { accounts, clock, intercept, stores, home
     rmSync(directory, { recursive: true, force: true });
   };
   try {
-    await Promise.race([daemon.announced, daemon.exit.then((exit) => Promise.reject(new Error(`The daemon ended before it listened: ${Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "no failure"}`)))]);
+    await daemon.announced;
     await grantOver(target, everyAccount, accounts);
     const client = await mcpAt(target, "default");
     return {

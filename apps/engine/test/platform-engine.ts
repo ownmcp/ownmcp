@@ -18,7 +18,7 @@ import type { LockCause } from "@ownmcp.dev/mirror/gate";
 import type { Observation } from "@ownmcp.dev/mirror/mirror";
 import { Unicode } from "@ownmcp.dev/mirror/unicode";
 import { preface } from "@ownmcp.dev/protocol/interface";
-import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
+import { Cause, Clock, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { AccountRegistry, AccountSource, type Enrolled, type Integration, type Known, Recipes, unreadRegistry } from "../src/accounts.ts";
 import { Candidates, layerCandidates } from "../src/candidates.ts";
@@ -257,6 +257,8 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
     ).pipe(Effect.provide(logger), (program) => (clock === undefined ? program : Effect.provideService(program, Clock.Clock, clock))),
   );
   const exit = Effect.runPromise(Fiber.await(fiber));
+  announced.promise.catch(() => undefined);
+  void exit.then((ended) => announced.reject(new Error(`The daemon ended before it listened: ${Exit.isFailure(ended) ? Cause.pretty(ended.cause) : "no failure"}\n${logs.join("\n")}`)));
   const stop = async () => {
     await stdin.writable.close();
     return exit;

@@ -49,8 +49,37 @@ const outcome = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? e
 
 const loginctl = () => Bun.spawnSync(["loginctl", "show-user", String(process.getuid?.()), "--property", "RuntimePath", "--value"]).stdout.toString().trim();
 
-const run = async (args: readonly string[], env: Record<string, string>, input?: string) => {
-  const child = Bun.spawn([process.execPath, entry, ...args], { env, stdin: input === undefined ? "ignore" : new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe" });
+type Program = readonly string[];
+
+const program: Program = [process.execPath, entry];
+
+const programFor = (runtime: string): Program => {
+  const preload = path.join(scratch("reported-runtime"), "preload.ts");
+  fs.writeFileSync(
+    preload,
+    `import { readFileSync } from "node:fs";
+import { plugin } from "bun";
+void plugin({
+  name: "reported-runtime",
+  setup: (build) => build.onLoad({ filter: /[/]linux[/]login\\.ts$/ }, ({ path }) => {
+    const source = readFileSync(path, "utf8");
+    const own = source.replace("export const loginRuntimePath =", "const reportedRuntimePath =");
+    if (own === source) throw new Error(path + " no longer looks up the runtime directory by this name.");
+    return { loader: "ts", contents: own + \`
+export const loginRuntimePath = (...given: Parameters<typeof reportedRuntimePath>): Lookup => {
+  const lookup = reportedRuntimePath(...given);
+  return lookup.found && lookup.path === ${JSON.stringify(loginctl())} ? { found: true, path: ${JSON.stringify(runtime)} } : lookup;
+};
+\` };
+  }),
+});
+`,
+  );
+  return [process.execPath, "--preload", preload, entry];
+};
+
+const run = async (args: readonly string[], env: Record<string, string>, input?: string, started: Program = program) => {
+  const child = Bun.spawn([...started, ...args], { env, stdin: input === undefined ? "ignore" : new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe" });
   children.push(child);
   const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
   return { stdout, stderr, exitCode };
@@ -103,7 +132,9 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
 
   test("brings a daemon with its own data and runtime variables, and a stdio shim and a command from stripped environments, to one live socket, and the data stays where the daemon put it", async () => {
     const data = scratch("rendezvous-data");
-    const daemon = Bun.spawn([process.execPath, entry, "daemon"], {
+    const runtime = runtimeIn("/dev/shm");
+    const own = programFor(runtime);
+    const daemon = Bun.spawn([...own, "daemon"], {
       env: { PATH: process.env.PATH ?? "", HOME: scratch("rendezvous-home"), XDG_DATA_HOME: data, XDG_RUNTIME_DIR: "/nonexistent/daemon" },
       stdin: "ignore",
       stdout: "ignore",
@@ -117,12 +148,12 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
       if (read.done) break;
       log += read.value;
     }
-    const socket = path.join(loginctl(), "dev.ownmcp.desktop", "engine.sock");
+    const socket = path.join(runtime, "dev.ownmcp.desktop", "engine.sock");
     if (!log.includes(`listening on ${socket}`)) throw new Error(`The spawned daemon does not listen on ${socket}: ${log}`);
     const foreignBus = { DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/nonexistent/system_bus_socket" };
-    const doctor = await run(["doctor"], {});
-    const shim = await run(stdioIn({ XDG_DATA_HOME: data }), foreignBus, requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]));
-    const group = await run(["cli", "client", "group", "--id", "default", "--desktopControl", "false", "--json"], { ...foreignBus, XDG_DATA_HOME: "/nonexistent/caller", XDG_RUNTIME_DIR: "/nonexistent/caller" });
+    const doctor = await run(["doctor"], {}, undefined, own);
+    const shim = await run(stdioIn({ XDG_DATA_HOME: data }), foreignBus, requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]), own);
+    const group = await run(["cli", "client", "group", "--id", "default", "--desktopControl", "false", "--json"], { ...foreignBus, XDG_DATA_HOME: "/nonexistent/caller", XDG_RUNTIME_DIR: "/nonexistent/caller" }, undefined, own);
     expect({
       doctor: [doctor.exitCode, doctor.stdout.includes(`engine: answering, ${version}`), doctor.stdout.includes(socket)],
       shim: [shim.exitCode, shim.stdout.includes(JSON.stringify({ structuredContent: { version } }).slice(1, -1))],
@@ -161,14 +192,13 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
   });
 
   test("ends the stdio shim and the daemon with EndpointUnsafe on a private directory with mode 755, before the shim starts the desktop app", async () => {
-    const directory = path.join(loginctl(), "dev.ownmcp.desktop");
-    const before = await run(["doctor"], {});
-    if (!before.stdout.includes("engine: not answering")) throw new Error(`doctor found no free endpoint: ${before.stdout}`);
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const runtime = runtimeIn("/dev/shm");
+    const own = programFor(runtime);
+    const directory = path.join(runtime, "dev.ownmcp.desktop");
+    fs.mkdirSync(directory);
     fs.chmodSync(directory, 0o755);
-    const shim = await run(["stdio"], { HOME: scratch("unsafe-home") }, requestLines(["server/discover"])).finally(() => fs.chmodSync(directory, 0o700));
-    fs.chmodSync(directory, 0o755);
-    const daemon = await run(["daemon"], {}).finally(() => fs.chmodSync(directory, 0o700));
+    const shim = await run(["stdio"], { HOME: scratch("unsafe-home") }, requestLines(["server/discover"]), own);
+    const daemon = await run(["daemon"], {}, undefined, own);
     expect({
       shim: [shim.exitCode, shim.stdout, shim.stderr.includes(`EndpointUnsafe: ${directory} has mode 755, not 700`), shim.stderr.includes("Starting OwnMCP.")],
       daemon: [daemon.exitCode, daemon.stderr.includes("EndpointUnsafe"), daemon.stderr.includes("listening")],
