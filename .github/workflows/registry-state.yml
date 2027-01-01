@@ -18,12 +18,12 @@ defaults:
     shell: bash
 
 jobs:
-  verify:
-    name: registry verify
+  released:
+    name: released
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      ADDRESS: ${{ inputs.address || 'https://registry.ownmcp.dev/1/' }}
+    timeout-minutes: 5
+    outputs:
+      released: ${{ steps.released.outputs.released }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,7 +33,23 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.5.0
-      - name: Install the pinned Rust toolchain
+      - name: Find out whether a version is released
+        id: released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun --no-install release/updates/state.ts released | tee -a "$GITHUB_OUTPUT"
+
+  verify:
+    name: registry verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ADDRESS: ${{ inputs.address || 'https://registry.ownmcp.dev/1/' }}
+    steps:
+      - *checkout
+      - *bun
+      - &rust
+        name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
       - name: Build the reader of the desktop app
         working-directory: apps/desktop
@@ -75,4 +91,44 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ needs.verify.result }}
-        run: bun --no-install scripts/registry-state.ts "$RESULT"
+        run: bun --no-install scripts/registry-state.ts registry "$RESULT"
+
+  updates_verify:
+    name: updates verify
+    needs: released
+    if: ${{ !cancelled() && needs.released.outputs.released != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *bun
+      - *rust
+      - name: Build the reader of the desktop app
+        working-directory: apps/desktop
+        run: cargo build --locked -p ownmcp-trust --example select
+      - name: Read each update package from the public address as a new device
+        run: bun --no-install release/updates/state.ts read apps/desktop/target/debug/examples/select
+      - name: Fail when timestamp.json is older than three days or another file ends within 120 days
+        if: ${{ !cancelled() }}
+        run: bun --no-install release/updates/state.ts dates
+
+  updates_report:
+    name: updates report
+    needs: updates_verify
+    if: ${{ !cancelled() && needs.updates_verify.result != 'skipped' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: updates report
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - *checkout
+      - *bun
+      - name: Open or close the issue on the public update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.updates_verify.result }}
+        run: bun --no-install scripts/registry-state.ts updates "$RESULT"

@@ -21,7 +21,7 @@ An agent starts [`publish.yml`](../.github/workflows/publish.yml) twice for a ve
 
 Stop it at once, then tell the owner:
 
-1. If the release of that version still runs, cancel it, because the stop waits for it: `gh run cancel <run> --repo ownmcp/ownmcp`
+1. Cancel the release of that version and each `refresh.yml`, running or waiting, because the stop waits for them: `gh run cancel <run> --repo ownmcp/ownmcp`
 2. Offer the last good version:
 
    ```sh
@@ -85,6 +85,19 @@ Without this warning, a later offer of the broken version needs no yes. Put it a
 > [!WARNING]
 > Do not install OwnMCP <version>. Install OwnMCP <good version>.
 ```
+
+## When the feed is red
+
+[`refresh.yml`](../.github/workflows/refresh.yml) signs a new `timestamp.json` each day. [`registry-state.yml`](../.github/workflows/registry-state.yml) reads the public address each day, and a red check opens the issue `The public update feed`. Both start on their own with the first released version. Apps refuse the feed 14 days after the last refresh and keep running.
+
+| Red | Next step |
+| --- | --- |
+| Any job of `refresh.yml` | `gh workflow run refresh.yml --repo ownmcp/ownmcp --ref main`. If the message names another step, follow it. |
+| The public address offers no feed, in any job | Start `refresh.yml` again. If this repeats, compare the website's redirects with [Addresses](#addresses). If they are right, rerun the failed jobs of the release that has not reached the apps. If there is none, start `publish.yml` with `offer` and the last good version. |
+| `updates verify`, `timestamp.json` is too old | Read the last run of `refresh.yml`. If no run started, enable both workflows, since GitHub pauses them after 60 quiet days: `gh workflow enable refresh.yml --repo ownmcp/ownmcp && gh workflow enable registry-state.yml --repo ownmcp/ownmcp`. |
+| `updates verify`, another file ends within 120 days | Follow [New keys](#new-keys) without `--root` and `--online`. |
+| `updates verify`, a package or its signature | Start `publish.yml` with `offer` and the current version. |
+| `updates verify`, a root that `main` does not hold | Put its file back into `release/tuf/roots`. If no `renew updates` made it, the root key is stolen: tell the owner at once. |
 
 ## New keys
 

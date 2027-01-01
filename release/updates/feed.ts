@@ -243,7 +243,7 @@ export const follow = async (served: string, next: string, trust: Trust): Promis
   return "news";
 };
 
-export const checkDeploy = async (served: string, from: string, trust: Trust) => {
+export const feedsFor = async (served: string, from: string, trust: Trust) => {
   const feed = await wholeFeed(served, trust);
   const read = publicReader(from);
   await refuseForeignRoot(read, trust, "The public address");
@@ -252,8 +252,10 @@ export const checkDeploy = async (served: string, from: string, trust: Trust) =>
     return undefined;
   });
   if (open !== undefined && isOlder(feed, open)) throw new Error("The branch served holds an older feed than the public address.");
-  return feed.version;
+  return { feed, open };
 };
+
+export const checkDeploy = async (served: string, from: string, trust: Trust) => (await feedsFor(served, from, trust)).feed.version;
 
 const secret = (name: string) => {
   const value = process.env[name];
