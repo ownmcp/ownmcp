@@ -16,6 +16,7 @@
     "./document": "./document.ts",
     "./evidence": "./evidence.ts",
     "./json": "./json.ts",
+    "./page": "./page.ts",
     "./profile": "./profile.ts",
     "./registry": "./registry.ts",
     "./replay": "./replay.ts",
