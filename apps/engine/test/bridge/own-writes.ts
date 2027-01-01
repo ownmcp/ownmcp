@@ -51,21 +51,31 @@ const isInvented = (reader: Reader, write: OwnWrite, taken: ReadonlyArray<OwnWri
     .some((event) => (write.operation === "post" ? event._tag === "PostLinked" && event.request === write.request : changesTold(reader, write, event).some(({ messageId }) => !isOfAnother(messageId))));
 };
 
-const isOfSomebodyElse = (reader: Reader, self: string, message: Message) => ("author" in message ? message.author.isSelf === false : message.authorId !== undefined && !isSame(reader, "person", self, message.authorId));
-
 const operations = { MessageCreated: "post", MessageEdited: "edit", MessageDeleted: "delete" } as const;
+
+export interface Sent {
+  readonly operation: OwnWrite["operation"];
+  readonly message: string;
+  readonly after: number;
+}
 
 const isOfAWrite = (change: Change): change is Extract<Change, { readonly _tag: keyof typeof operations }> => change._tag in operations;
 
-export const extraChanges = (reader: Reader, writes: ReadonlyArray<OwnWrite>): ReadonlyArray<string> => {
-  const [first, last] = [writes[0], writes.at(-1)];
-  if (first === undefined || last === undefined) return [];
-  const told = reader.known.events(reader.binding).slice(first.after, last.until).flatMap(changesIn).filter(isOfAWrite);
-  return told.flatMap((change) => {
-    const id = change._tag === "MessageCreated" ? change.message.id : change.messageId;
-    const isWritten = writes.some((write) => write.operation === operations[change._tag] && (write.operation !== "post" || isTaken(write)) && (write.message === undefined || isSame(reader, "message", write.message, id)));
-    const isForeign = change._tag === "MessageCreated" && isOfSomebodyElse(reader, first.self, change.message);
-    return isWritten || isForeign ? [] : [`the bridge told ${change._tag} of ${id}, and no write did that`];
+const isOfAnUnnamedPost = (reader: Reader, { operation, message, thread }: OwnWrite, change: Change) =>
+  operation === "post" && message === undefined && change._tag === "MessageCreated" && isSame(reader, "thread", thread, change.message.thread.id) && (!("author" in change.message) || change.message.author.isSelf !== false);
+
+export const extraEvents = (reader: Reader, writes: ReadonlyArray<OwnWrite>, sent: ReadonlyArray<Sent>): ReadonlyArray<string> => {
+  const made = [...sent, ...writes.filter((write) => write.operation !== "post" || isTaken(write))];
+  return reader.known.events(reader.binding).flatMap((event, place) => {
+    const hasBegun = ({ after }: { readonly after: number }) => after <= place;
+    if (event._tag === "PostLinked") return writes.filter(hasBegun).some(({ operation, request }) => operation === "post" && request === event.request) ? [] : [`the bridge told PostLinked of ${event.request}, and no post had that id`];
+    return changesIn(event)
+      .filter(isOfAWrite)
+      .flatMap((change) => {
+        const id = change._tag === "MessageCreated" ? change.message.id : change.messageId;
+        const isMade = made.filter(hasBegun).some(({ operation, message }) => operation === operations[change._tag] && isSame(reader, "message", message, id));
+        return isMade || writes.filter(hasBegun).filter(isTaken).some((write) => isOfAnUnnamedPost(reader, write, change)) ? [] : [`the bridge told ${change._tag} of ${id}, and neither a write nor the service did that`];
+      });
   });
 };
 

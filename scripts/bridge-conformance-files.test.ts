@@ -474,7 +474,7 @@ describe.concurrent("a file that moves through a bridge", () => {
     });
     const at = "the same request after a lost answer";
     expect(await reportOf(defaultCandidate, name)).toEqual(right);
-    expect(await reportOf(forgetful, name)).toEqual(failing(name, `${at}: ${submitted}, and only Unknown is right`, `${at}: the service has 2 messages, and only 1 is right`));
+    expect(await reportOf(forgetful, name)).toEqual(failing(name, `${at}: ${submitted}, and only Unknown is right`, `${at}: the service has 2 messages, and only 1 is right`, "post write-1: the service accepted it, and no PostLinked and no MessageCreated arrived"));
   });
 });
 

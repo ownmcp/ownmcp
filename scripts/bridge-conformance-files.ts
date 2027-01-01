@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Deferred, Duration, Effect, Fiber, Option, Queue, Schedule, Schema, Stream } from "effect";
 import { type Answered, digestOf, type Downloaded, type Engine, type HeldPart, isOffered, type Refused } from "../apps/engine/test/bridge/harness.ts";
 import type { Feature, Sample, SentFile, Stage, Write } from "../fixtures/chat/case.ts";
+import { isTaking } from "../fixtures/chat/happening.ts";
 import type { Capabilities, ChangeKind, ChatOperation } from "../packages/bridge-sdk/capabilities.ts";
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
 import { BridgeAttachment, FileStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
@@ -338,6 +339,7 @@ const staysUnsent = (files: ReadonlyArray<OutgoingFile>, when: string) => (asked
 const readsAgain = (asked: Asked) =>
   Effect.gen(function* () {
     let readings = 0;
+    yield* asked.stage.play({ _tag: "NextWrite", ends: "accepted", ...asked.sample.later });
     const files = [outgoing(Stream.suspend(() => streamOf((readings += 1) === 1 ? known : altered)))];
     const answer = yield* posted(asked, files);
     const when = "a file whose second reading stops";
@@ -347,7 +349,7 @@ const readsAgain = (asked: Asked) =>
 
 const isSentOnce = (ends: "accepted" | "lost" | "unavailable" | "cut", outcome: "Submitted" | "Unknown", first: string) => (asked: Asked) =>
   Effect.gen(function* () {
-    yield* asked.stage.play({ _tag: "NextWrite", ends });
+    yield* asked.stage.play({ _tag: "NextWrite", ends, ...(isTaking(ends) ? asked.sample.later : {}) });
     const wrong = yield* Effect.forEach([first, `the same request after ${first}`], (when) => Effect.map(posted(asked, [outgoing()]), (answer) => [...wrongOutcome(answer, when, outcome), ...wrongCount(asked, 1, when)]));
     return judged(wrong.flat());
   });
@@ -398,16 +400,25 @@ const sendsAnotherDuring = (asked: Asked) =>
   Effect.gen(function* () {
     const { stage, sample, longest, resendWatch } = asked;
     const [reached, going] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
-    const waiting = Stream.drain(Stream.fromEffect(Effect.andThen(Deferred.succeed(reached, undefined), Effect.andThen(withinTurns(Deferred.await(going), longest), Deferred.succeed(going, undefined)))));
+    const isMine = stage.play({ _tag: "NextWrite", ends: "accepted", ...sample.mine });
+    const waiting = Stream.drain(
+      Stream.fromEffect(
+        Effect.gen(function* () {
+          yield* Deferred.succeed(reached, undefined);
+          if (Option.isNone(yield* withinTurns(Deferred.await(going), longest))) yield* isMine;
+          yield* Deferred.succeed(going, undefined);
+        }),
+      ),
+    );
     const content = Stream.concat(Stream.take(streamOf(known), 1), Stream.concat(waiting, Stream.drop(streamOf(known), 1)));
     const overtaken = { id: "write-1", said: text, file: outgoing(content), when: "a post that another one overtakes" };
     const overtaking = { id: "write-2", said: "Another invented text with a file", file: outgoing(streamOf(changed), changed), when: "a post during the upload of another one" };
-    yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...sample.mine });
+    yield* isMine;
     const sent = yield* Effect.forkScoped(sentAs(asked, overtaken, overtaking));
     yield* Effect.raceFirst(Deferred.await(reached), Effect.asVoid(Fiber.await(sent)));
     yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...sample.later });
     const second = yield* sentAs(asked, overtaking, overtaken);
-    yield* stage.play({ _tag: "NextWrite", ends: "accepted", ...sample.mine });
+    yield* isMine;
     yield* Deferred.succeed(going, undefined);
     const first = yield* Fiber.join(sent);
     yield* turnsOf(resendWatch);

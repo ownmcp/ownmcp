@@ -44,7 +44,7 @@ const endsAMessage = (asked: Asked) =>
   Effect.gen(function* () {
     const { engine, stage, longest } = asked;
     const when = "an end while a message waits for its answer";
-    yield* stage.play({ _tag: "NextWrite", ends: "held" });
+    yield* stage.play({ _tag: "NextWrite", ends: "held", ...asked.sample.later });
     const posting = yield* apart(engine.post({ ...written(asked), content: { text } }));
     if (!(yield* isSoon(() => stage.count("writes") > 0, longest))) return judged([`${when}: no message reached the service within ${Duration.toSeconds(longest)} s`]);
     if (Option.isSome(yield* withinTurns(Fiber.join(posting), early))) return judged([], ["the write ended before the connection, although the service holds its answer after NextWrite with held"]);

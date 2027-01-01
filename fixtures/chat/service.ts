@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { Duration, Effect, Schema, type Scope } from "effect";
 import type { Write } from "./case.ts";
-import { Happening, type Sent } from "./happening.ts";
+import { Happening, isTaking, type Sent } from "./happening.ts";
 
 export const socketOrigin = "wss://chat.invented.example";
 
@@ -167,7 +167,7 @@ export const startService = ({ token: firstToken = null, domain = inventedDomain
       lastWrite = { operation, chat, ...(message === undefined ? {} : { message }), ...(text === undefined ? {} : { text }), ...(scope === undefined ? {} : { scope }), ...(named === undefined ? {} : { files: named.map(sentFile) }) };
       const { ends, id, at, reference, hides, until } = nextWrite;
       const told = { ...(at === undefined ? {} : { at }), ...(hides === undefined ? {} : { hides }), ...(until === undefined ? {} : { until }) };
-      if (operation === "post" && ["accepted", "lost", "cut", "held"].includes(ends)) posts.set(key, { chat, ...(id === undefined ? { id: `posted-${posts.size + 1}`, at: sentAt } : { id }), ...told });
+      if (operation === "post" && isTaking(ends)) posts.set(key, { chat, ...(id === undefined ? { id: `posted-${posts.size + 1}`, at: sentAt } : { id }), ...told });
       nextWrite = { _tag: "NextWrite", ends: "accepted" };
       if (ends === "refused") return new Response("", { status: 403 });
       if (ends === "paused") return new Response("", { status: 429, headers: { "retry-after": "30" } });

@@ -127,7 +127,7 @@ describe.concurrent("an own post with files", () => {
 
   test("fails with a second message that the service does not have", async () => {
     const twice = instead((link, request) => [messageOf({ ...link, posted: { ...link.posted, id: MessageId.make("local-1") } }, request), link]);
-    expect(await withFiles(twice, ["upload-in-three-chunks"])).toEqual(inThreeChunks("the bridge told MessageCreated of local-1, and no write did that"));
+    expect(await withFiles(twice, ["upload-in-three-chunks"])).toEqual(inThreeChunks("the bridge told MessageCreated of local-1, and neither a write nor the service did that"));
   });
 
   test("passes during another one if the bridge names each message at the start of its post", async () => {
@@ -272,7 +272,7 @@ describe.concurrent("an own edit and an own deletion", () => {
 
   test("fail with another message in the change", async () => {
     const astray = reporting((event) => (event._tag === "Batch" ? [{ ...event, changes: event.changes.map((change) => (change._tag === "MessageDeleted" ? { ...change, messageId: MessageId.make("message-other") } : change)) }] : [event]));
-    expect(await probed(astray)).toEqual(Array.from({ length: 2 }, () => ["delete write-1: the service accepted it, and no MessageDeleted arrived", "the bridge told MessageDeleted of message-other, and no write did that"]).flat());
+    expect(await probed(astray)).toEqual(Array.from({ length: 2 }, () => ["delete write-1: the service accepted it, and no MessageDeleted arrived", "the bridge told MessageDeleted of message-other, and neither a write nor the service did that"]).flat());
   });
 
   type Told = Extract<Change, { readonly _tag: "MessageEdited" | "MessageDeleted" }>;
@@ -290,7 +290,7 @@ describe.concurrent("an own edit and an own deletion", () => {
 
   test("fail if the bridge tells of a message that no write names", async () => {
     const more = reporting((event) => (isChange(event, "MessageDeleted") ? [event, live({ _tag: "MessageDeleted", messageId: MessageId.make(sample.one.id) })] : [event]));
-    expect(await probed(more)).toEqual(Array.from({ length: 2 }, () => `the bridge told MessageDeleted of ${sample.one.id}, and no write did that`));
+    expect(await probed(more)).toEqual(Array.from({ length: 2 }, () => `the bridge told MessageDeleted of ${sample.one.id}, and neither a write nor the service did that`));
   });
 
   test.each([["own-edit"], ["own-edit-without-a-time"]])("fail with the clock of the device in %s", async (id) => {
@@ -346,8 +346,9 @@ describe.concurrent("an own edit and an own deletion", () => {
           delete: (request: DeleteRequest) => told(remove(request), live({ _tag: "MessageDeleted", thread: request.thread, messageId: request.messageId })),
         };
       });
-    const each = ["the bridge told MessageCreated of local-write-1, and no write did that", ...["edit", "delete"].map((operation) => `${operation} write-1: the service did not take it, and the bridge told of it`)];
-    expect(await Promise.all([telling("Rejected"), telling("Rejected", null), telling("Unknown")].map(probed))).toEqual([each, each, each]);
+    const ghosts = (count: number) => Array.from({ length: count }, () => "the bridge told MessageCreated of local-write-1, and neither a write nor the service did that");
+    const changes = ["edit", "delete"].map((operation) => `${operation} write-1: the service did not take it, and the bridge told of it`);
+    expect(await Promise.all([telling("Rejected"), telling("Rejected", null), telling("Unknown")].map(probed))).toEqual([[...ghosts(1), ...changes], [...ghosts(1), ...changes], [...ghosts(3), ...changes]]);
   });
 
   test("pass if the service sends them back later", async () => {

@@ -68,3 +68,9 @@ export const Happening = Schema.TaggedUnion({
 }).annotate({ identifier: "Happening" });
 
 export type Happening = typeof Happening.Type;
+
+type Ending = Extract<Happening, { readonly _tag: "NextWrite" }>["ends"];
+
+const taking: ReadonlyArray<Ending> = ["accepted", "lost", "cut", "held"];
+
+export const isTaking = (ends: Ending) => taking.includes(ends);
