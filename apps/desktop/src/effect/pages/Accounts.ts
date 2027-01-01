@@ -277,13 +277,13 @@ export const AccountsNoDeps = Html.component({
           const title = site?.label ?? account?.label ?? target.integration;
           const name = [
             h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
-            h.div.class("flex min-w-0 grow flex-col gap-1 @2xl:flex-row @2xl:items-center @2xl:gap-3").children(
+            h.div.class("flex min-w-0 grow flex-col gap-1 @xl:flex-row @xl:items-center @xl:gap-3").children(
               h.div.class("flex min-w-0 grow flex-col").children(
                 h.p.class("truncate text-sm leading-5 font-medium").children(title),
                 title === label ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
               ),
               h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
-              h.div.class("flex shrink-0 @2xl:w-32").children(lack === null || state === "removing" || state === "signingIn" ? StateBadge(h, state, { available: accountsOpen(stores), halt: account === null ? null : halted[account.selector] }) : LackBadge(h, lack)),
+              h.div.class("flex shrink-0 @xl:w-32").children(lack === null || state === "removing" || state === "signingIn" ? StateBadge(h, state, { available: accountsOpen(stores), halt: account === null ? null : halted[account.selector] }) : LackBadge(h, lack)),
             ),
           ];
           const nameClass = "flex min-w-0 grow items-center gap-3";
@@ -312,8 +312,8 @@ export const AccountsNoDeps = Html.component({
           return h.li.key(rowName(target)).attr("data-account", rowName(target)).class("relative flex flex-col gap-1 px-4 py-2.5").children(
             h.div.class("flex min-h-11 items-center gap-3").children(
               account === null ? h.div.class(nameClass).children(...name) : linked(account.selector),
-              h.div.class("flex shrink-0 flex-col-reverse items-end gap-1 self-start @2xl:flex-row @2xl:items-center @2xl:gap-3 @2xl:self-auto").children(
-                h.div.attrs({ "data-part": "step", "data-sign-in": rowName(target) }).class("flex justify-end @2xl:min-w-30").children(
+              h.div.class("flex shrink-0 flex-col-reverse items-end gap-1 self-start @xl:flex-row @xl:items-center @xl:gap-3 @xl:self-auto").children(
+                h.div.attrs({ "data-part": "step", "data-sign-in": rowName(target) }).class("flex justify-end @xl:min-w-30").children(
                   next === null
                     ? null
                     : h.span.class("relative").children(
@@ -327,7 +327,7 @@ export const AccountsNoDeps = Html.component({
                           .children(next.word),
                       ),
                 ),
-                h.div.attr("data-part", "more").class("relative @2xl:w-8").children(account !== null ? more(account) : over ? cross("icon-sm", connectCopy.forget) : null),
+                h.div.attr("data-part", "more").class("relative @xl:w-8").children(account !== null ? more(account) : over ? cross("icon-sm", connectCopy.forget) : null),
               ),
             ),
             about === null
