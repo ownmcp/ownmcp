@@ -50,7 +50,7 @@ const updatesAt = (site: ReturnType<typeof serve>) => new URL("/updates/", site.
 export type Reader = (store: string, from: string, ...request: readonly string[]) => Promise<string>;
 export type Reading = { readonly read: Reader; readonly trust: Trust; readonly files: string; readonly manifest: Manifest };
 
-const readerOf =
+export const readerOf =
   (program: string, root: string): Reader =>
   async (store, from, ...request) => {
     const run = Bun.spawn([program, store, root, from, ...request], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
