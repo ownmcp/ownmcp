@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result, Schema } from "effect";
 import { type CompiledRecipe, validateRecipe } from "./document.ts";
-import { answerDigest, compareVersions, nameCheck, RecipeVersion, type Registry, registrySizeLimit, signInCheck, signInDigest, validateRegistry, withdrawnBy } from "./registry.ts";
+import { answerDigest, compareVersions, nameCheck, pageDigest, RecipeVersion, type Registry, registrySizeLimit, signInCheck, signInDigest, validateRegistry, withdrawnBy } from "./registry.ts";
+import { type Edit as PeopleEdit, people } from "./test/people.ts";
 
 type Node = { [name: string]: unknown };
 type Edit = (document: Node) => void;
@@ -390,4 +391,15 @@ test("both checks pass for every change that keeps the names, the limits and the
     return changes.length === 0 ? [] : [{ change, changes }];
   });
   expect(refused).toEqual([]);
+});
+
+test("pageDigest changes with what a page reads and where, and stays with its class and its age", () => {
+  const digestOf = (...edits: ReadonlyArray<PeopleEdit>) => {
+    const page = people(...edits).pages.get("skills");
+    if (page === undefined) throw new Error("The example has no page skills.");
+    return pageDigest(page);
+  };
+  const same = digestOf();
+  expect([digestOf([["pages", "skills", "weight"], 2]), digestOf([["pages", "skills", "class"], "own"])]).toEqual([same, same]);
+  expect([digestOf([["pages", "skills", "page", "regions", "main", "characters"], 7]), digestOf([["pages", "skills", "path"], "/in/{person}/skills/"])]).not.toContain(same);
 });
