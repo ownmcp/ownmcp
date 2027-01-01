@@ -3,7 +3,7 @@ import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Deferred, Effect, Logger } from "effect";
-import { SqlClient } from "effect/sql";
+import { SqlClient, SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import type { AtCommitPoint } from "./generation.ts";
 import { type Mirror, type MirrorOptions, mirrorMigrations } from "./mirror.ts";
@@ -13,10 +13,11 @@ import { open, openWithThread, type StoreOptions } from "./store.ts";
 import { storeWorker } from "./store-thread.ts";
 import type { Answer, Request } from "./store-worker.ts";
 import { batch, change } from "./test/changelog-support.ts";
-import { columnsWith, mirrorAt, runMirror } from "./test/mirror-support.ts";
+import { columnsWith, mirrorAt, runMirror, unicode } from "./test/mirror-support.ts";
 import type { Misreading } from "./test/misread-worker.ts";
 import { openFilesOf, outlasting } from "./test/outlasting.ts";
 import { keyOf, optionsOf, scratch } from "./test/support.ts";
+import { Unicode, type UnicodeService } from "./unicode.ts";
 
 const secret = "\u{F0001}\u{F0002}\u{F0003}";
 
@@ -341,6 +342,65 @@ describe("a cleaning that waits for its proof", () => {
     });
   });
 
+  const full = new SqlError.SqlError({ reason: new SqlError.UnknownError({ cause: Object.assign(new Error(`database or disk is full near ${secret}`), { code: 13, osErrno: 28 }), message: secret }) });
+
+  const failures: Readonly<Record<string, readonly [failure: Partial<MirrorOptions>, warning: string]>> = {
+    "a damaged index": [{ proven: () => Effect.succeed({ _tag: "Proven", isSound: false }) }, "The rebuilt search index of a store did not pass its check, so the store leaves it unused."],
+    "a full disk": [{ atCommitPoint: () => Effect.fail(full) }, "The store could not finish the cleaning of its search index: SqlError, SQLite code 13."],
+    "a defect": [{ proven: () => Effect.die(new RangeError(secret)) }, "The store could not finish the cleaning of its search index: RangeError."],
+  };
+
+  test.each(Object.keys(failures))("warns once in each round that ends with %s, without a word of a message, and says that deleted text is left until a later round has removed it", async (name) => {
+    await scratch(async (directory) => {
+      const file = await template(directory);
+      const [failure, warning] = failures[name] ?? [{}, ""];
+      const warnings: Array<unknown> = [];
+      const listening = Logger.layer([Logger.make(({ message }) => void warnings.push(message))]);
+      let isFailing = true;
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { proven = () => Effect.succeed(sound), atCommitPoint = () => Effect.void } = failure;
+          const { mirror, sql } = yield* opened(file, { proven: (slot) => (isFailing ? proven(slot) : Effect.succeed(sound)), atCommitPoint: (point, slot) => (isFailing ? atCommitPoint(point, slot) : Effect.void) });
+          yield* mirror.cleaned;
+          const before = mirror.hasRest();
+          yield* removed(mirror);
+          const rounds: Array<readonly [number, boolean | undefined]> = [];
+          for (const [round, pause] of [[1, 0], [2, 30], [3, 60]] as const) {
+            yield* TestClock.adjust(`${pause} seconds`);
+            for (let turn = 0; turn < 20_000 && warnings.length < round; turn += 1) yield* inTurn;
+            for (let turn = 0; turn < 20; turn += 1) yield* inTurn;
+            rounds.push([warnings.length, mirror.hasRest()]);
+          }
+          isFailing = false;
+          yield* TestClock.adjust("2 minutes");
+          yield* Effect.raceFirst(mirror.cleaned, Effect.forEach(Array.from({ length: 20_000 }), () => inTurn, { discard: true }));
+          return { before, rounds, after: mirror.hasRest(), words: yield* columnsWith(sql, secret) };
+        }).pipe(Effect.provide(listening)),
+      );
+      expect({ outcome, warnings }).toEqual({ outcome: { before: false, rounds: [[1, true], [2, true], [3, true]], after: false, words: [] }, warnings: [[warning], [warning], [warning]] });
+    });
+  });
+
+  test.each([
+    ["with deleted text in it", true],
+    ["without deleted text", false],
+  ])("says that deleted text is left after a start under other ICU data whose proof cannot run, for an index %s", async (_, isLeft) => {
+    await scratch(async (directory) => {
+      const file = await template(directory);
+      const newer: UnicodeService = { ...unicode, info: { ...unicode.info, versions: { ...unicode.info.versions, data: "99.0" } } };
+      const stopping = () => Effect.never;
+      if (isLeft) await runMirror(Effect.flatMap(opened(file, { proven: stopping }), ({ mirror }) => removed(mirror)));
+      const rest = await runMirror(
+        Effect.gen(function* () {
+          const { mirror } = yield* opened(file, { proven: () => Effect.succeed({ _tag: "Failed" }) });
+          for (let turn = 0; turn < 2_000 && mirror.hasRest() === undefined; turn += 1) yield* inTurn;
+          return mirror.hasRest();
+        }).pipe(Effect.provideService(Unicode, newer)),
+      );
+      expect(rest).toBe(isLeft);
+    });
+  });
+
   test("keeps serving the old index while no thread can prove the new one, tries once, and is done at the next start", async () => {
     await scratch(async (directory) => {
       const file = await template(directory);
@@ -355,7 +415,7 @@ describe("a cleaning that waits for its proof", () => {
           while (proofs === 0) yield* inTurn;
           yield* mirror.commit(batch([change(bodyOf("new"), { id: "new" }), change(null, { id: "stay1", at: 9 })]));
           for (let turn = 0; turn < 20; turn += 1) yield* Effect.andThen(TestClock.adjust("1 hour"), inTurn);
-          return { hits: yield* found(mirror), state: yield* state(sql), proofs };
+          return { hits: yield* found(mirror), state: yield* state(sql), proofs, rest: mirror.hasRest() };
         }).pipe(Effect.provide(listening)),
       );
       const after = await runMirror(
@@ -363,11 +423,11 @@ describe("a cleaning that waits for its proof", () => {
           const { mirror, sql } = yield* opened(file);
           yield* mirror.cleaned;
           yield* searchChecked(sql);
-          return { hits: yield* found(mirror), words: yield* columnsWith(sql, secret), state: yield* state(sql) };
+          return { hits: yield* found(mirror), words: yield* columnsWith(sql, secret), state: yield* state(sql), rest: mirror.hasRest() };
         }),
       );
       const hits = [...kept.filter((id) => id !== "stay1"), turned, "new"].toSorted();
-      expect({ during, warnings: warnings.length, after }).toEqual({ during: { hits, state: ["a validated", "b building"], proofs: 1 }, warnings: 1, after: { hits, words: [], state: ["b validated"] } });
+      expect({ during, warnings: warnings.length, after }).toEqual({ during: { hits, state: ["a validated", "b building"], proofs: 1, rest: true }, warnings: 1, after: { hits, words: [], state: ["b validated"], rest: false } });
     });
   });
 });
