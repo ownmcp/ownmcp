@@ -6,7 +6,7 @@ import type { PoolOptions } from "./pool.ts";
 
 export type Declared = Pick<Capabilities, "accounts" | "deliveries" | "descriptor" | "messageIds" | "operations" | "signIn" | "state">;
 
-export type OwnBridges = Pick<BridgeOptions, "lock" | "target"> & Pick<PoolOptions, "admits" | "program"> & { readonly declared: Readonly<Record<string, Declared>> };
+export type OwnBridges = Pick<BridgeOptions, "lock" | "target"> & Pick<PoolOptions, "admits" | "program" | "restartMillis"> & { readonly declared: Readonly<Record<string, Declared>> };
 
 export const ownBridges: OwnBridges = { lock: { mappings: [] }, target: build.target, declared: {} };
 
