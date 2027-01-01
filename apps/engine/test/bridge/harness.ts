@@ -4,7 +4,7 @@ import { allowsStep, LoginAttemptId, OfferedStep, type SignIn, type StepAnswer, 
 import { allowsRequest, type ChatOperation, type SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { BridgeEvent, type BridgeFailure, type Change, type Checkpoint, type Connection, ThreadInfo } from "@ownmcp.dev/bridge-sdk/connect";
 import { HistoryAnswer, type HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
-import { type Binding, type PersonId, ProvenIdentity, RouteId, type ThreadAddress, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import { type Alias, type Binding, type PersonId, ProvenIdentity, RouteId, type ThreadAddress, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { type Download, type DownloadRequest, DownloadStopped, FileStopped, type OutgoingFile } from "@ownmcp.dev/bridge-sdk/media";
 import { Mention, Message, validMentions } from "@ownmcp.dev/bridge-sdk/message";
 import { type DeleteRequest, type EditRequest, Posted, type PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
@@ -112,13 +112,24 @@ export interface Known {
   readonly reactions: (binding: AccountRoute) => ReadonlyArray<string>;
   readonly ownChat: (binding: AccountRoute, subject: string) => ReadonlyArray<string> | undefined;
   readonly messages: (binding: AccountRoute) => ReadonlyArray<ReadonlyArray<string>>;
+  readonly events: (binding: AccountRoute) => ReadonlyArray<BridgeEvent>;
+  readonly isSame: (binding: AccountRoute, kind: Alias["kind"], one: string, other: string) => boolean;
+}
+
+interface Held {
+  readonly people: Array<Set<string>>;
+  readonly threads: Array<Set<string>>;
+  readonly reactions: Set<string>;
+  readonly messages: Map<string, { readonly thread: string; readonly id: string; readonly occurrences: Set<string> }>;
+  readonly sameMessages: Array<Set<string>>;
+  readonly events: Array<BridgeEvent>;
 }
 
 export const openKnown = (): Known => {
-  const accounts = new Map<string, { readonly people: Array<Set<string>>; readonly threads: Array<Set<string>>; readonly reactions: Set<string>; readonly messages: Map<string, { readonly thread: string; readonly id: string; readonly occurrences: Set<string> }>; readonly sameMessages: Array<Set<string>> }>();
+  const accounts = new Map<string, Held>();
   const heldAt = ({ account, route }: AccountRoute) => {
     const key = at(account, route);
-    const held = accounts.get(key) ?? { people: [], threads: [], reactions: new Set(), messages: new Map(), sameMessages: [] };
+    const held: Held = accounts.get(key) ?? { people: [], threads: [], reactions: new Set(), messages: new Map(), sameMessages: [], events: [] };
     accounts.set(key, held);
     return held;
   };
@@ -157,13 +168,16 @@ export const openKnown = (): Known => {
       default:
     }
   };
+  const groupsOf = (binding: AccountRoute, kind: Alias["kind"]) => {
+    const { people, threads, sameMessages } = heldAt(binding);
+    return { person: people, thread: threads, message: sameMessages }[kind];
+  };
   const sorted = (groups: ReadonlyArray<ReadonlySet<string>>) => groups.map((group) => [...group].toSorted()).toSorted((a, b) => (a[0] ?? "").localeCompare(b[0] ?? ""));
   return {
     take: (binding, event) => {
+      heldAt(binding).events.push(event);
       if (event._tag === "Batch") for (const change of event.changes) seen(binding, change);
-      if (event._tag !== "AliasFound") return;
-      const { people, threads, sameMessages } = heldAt(binding);
-      join({ person: people, thread: threads, message: sameMessages }[event.alias.kind], event.alias.from, event.alias.to);
+      if (event._tag === "AliasFound") join(groupsOf(binding, event.alias.kind), event.alias.from, event.alias.to);
     },
     people: (binding) => sorted(heldAt(binding).people),
     reactions: (binding) => [...heldAt(binding).reactions].toSorted(),
@@ -180,6 +194,8 @@ export const openKnown = (): Known => {
       }
       return [...joined.values()].map(({ ids, occurrences }) => [...ids, ...occurrences]);
     },
+    events: (binding) => heldAt(binding).events,
+    isSame: (binding, kind, one, other) => one === other || groupsOf(binding, kind).some((ids) => ids.has(one) && ids.has(other)),
   };
 };
 

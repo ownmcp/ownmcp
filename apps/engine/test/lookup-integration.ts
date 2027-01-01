@@ -27,7 +27,7 @@ const Asked = Schema.Struct({ request: Schema.String });
 
 type Ends = "accepted" | "lost" | "dropped";
 
-const postedOf = ({ account, chat, id, at }: Message): Posted => ({ id: MessageId.make(id), thread: { platform: "lookup", account, id: ThreadId.make(chat) }, timestamp: DateTime.makeUnsafe(at) });
+const postedOf = ({ account, chat, id, at }: Message): Posted => ({ id: MessageId.make(id), thread: { platform: "lookup", account, id: ThreadId.make(chat) }, timestamp: DateTime.makeUnsafe(at), authorId: null, contentState: "normal" });
 
 export const foundOf = ({ request, account, chat, id, at }: Message) => ({ request, id, thread: { platform: "lookup", account, id: chat }, timestamp: at });
 

@@ -81,7 +81,7 @@ A sign-in stays valid after a restart. `connect` opens the saved session without
 - `authorId` in an `expiring`, `view_once` or `withheld` message is its author. A bridge names it if the provider names it, and leaves it out otherwise.
 - A `ReactionRemoved` without `emoji` removes every reaction of that person to the message.
 - If a platform allows one reaction for each person, the bridge reports `ReactionRemoved` without `emoji` before each new one, in the same batch and with an `occurrence` of its own.
-- `ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it. Both hold for the messages up to `lastMessageAt`, or up to `timestamp` if it is missing. A message of exactly that time belongs to them, and a later one stays. A bridge names at least one of the two times, as the provider gives it, and never the time at which the change arrived. If both are missing, the engine deletes nothing and records a gap for the chat: a change that arrives late or twice would otherwise delete messages sent after it. `keepsStarred` says that the person kept the starred messages of an emptied chat. The engine then deletes only what it knows to be without a star, and records a gap if it does not know.
+- `ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it. Both hold for the messages up to `lastMessageAt`, or up to `timestamp` if it is missing. A message of exactly that time belongs to them, and a later one stays. A bridge names at least one of the two times, as the provider gives it, and never the time at which the change arrived. If both are missing, the engine deletes nothing and records a gap for the chat: a change that arrives late or twice would otherwise delete messages sent after it. `keepsStarred` says that the person kept the starred messages of an emptied chat. The engine then deletes only what it knows to be without a star, and records a gap if it does not know. A change with `keepsStarred` needs an `occurrence`, because no saved time shows a repetition.
 - For both, the engine deletes its copy of these messages: the text, the files and the entries in the search. It keeps a marker without content. The marker holds against history that arrives later too: an old page does not bring the messages back.
 - `RowRemoved` takes back a `RowObserved` with the same `entity` and `key`.
 
@@ -95,7 +95,7 @@ The engine refuses a deletion without a thread from any other bridge. If it find
 
 ### Health
 
-The bridge reports a lost connection, because only it knows whether the phone or the provider is away. It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back. After each refused attempt the bridge waits longer, up to a limit that it chooses, and it starts over once the provider has accepted the connection. The engine reports one thing itself: that the worker has ended.
+The bridge reports a lost connection, because only it knows whether the phone or the provider is away. It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back. After each refused or lost attempt the bridge waits longer, up to a limit that it chooses, and it starts over once the provider has accepted the connection. If the provider names a time, the bridge tries no earlier. The engine reports one thing itself: that the worker has ended.
 
 | State | Meaning |
 | --- | --- |
@@ -133,6 +133,12 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - A bridge sends once. It turns off the retries of its library.
 - `DeleteRequest` has the author of the message as far as OwnMCP knows it, because a provider can ask for it. Both fields are null if OwnMCP does not know it.
 - `Submitted` says that the provider took the write. Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient. With `upTo` the state holds for all earlier messages of the thread too.
+- If the answer to a post names the message, the bridge reports `PostLinked` before `Submitted`, otherwise once it knows the id.
+- `Posted` has the time, `authorId` and `contentState` of the provider, the same as in `MessageCreated`, and never the clock of the device. `authorId` may also be an id that an `AliasFound` joins with that author. It is null only if the bridge names no author in any change.
+- Without a time from the provider, the bridge reports a `SyncGap` for the chat in place of `PostLinked`, and `findPost` fails.
+- `contentState` of `Posted` is `expiring` for a message that goes away by itself, with `expiresAt` if the provider gives the time.
+- OwnMCP saves a message sent with `post` itself. If an operation of the bridge itself sends a message, the bridge reports its `MessageCreated`.
+- If the provider does not report an own edit or deletion back, the bridge reports `MessageEdited` or `MessageDeleted` before `Submitted`.
 - A write ends with its connection. One that has not left answers `Rejected` with `Transport` and `retry: "retry"`, and one that may have left answers `Unknown`.
 - A bridge links a message to a write by an id, never by equal text, author or time.
 - The message of a write may also arrive as `MessageCreated`, with the id that `PostLinked` names, before or after it. The engine keeps one message per id.

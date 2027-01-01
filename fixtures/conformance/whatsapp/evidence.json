@@ -222,7 +222,7 @@
       "id": "whatsapp-chat-emptied",
       "suite": "cases.json",
       "case": "chat-emptied",
-      "caseSha256": "80ea14646c7f4bf853680b9556fc20042b8bf37dd2958a937ecbfa5087d31c79",
+      "caseSha256": "c9be68e5fc8088f8bd87b99b2e8932a152f2a446cb06765779211930db3f783a",
       "expectation": {
         "basis": "`ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it.",
         "sha256": "d5f13b079e1d2aeb5d09651f96140d08066985dbac56f95097c7745cfb6f9da6"
@@ -357,10 +357,10 @@
       "id": "whatsapp-receipts-per-recipient",
       "suite": "cases.json",
       "case": "receipts-per-recipient",
-      "caseSha256": "52dd64b249ef378e2900f4657b0626086c863b1cfef41e2280a5fac0b2a7f796",
+      "caseSha256": "0db4c15e39bb1bf38814684e5a9b634ab097c25d6075138a8fa2980e3394d154",
       "expectation": {
         "basis": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
-        "sha256": "039ff3701edc9651d69abd10e5c7a65e40829de5ba101543e7b3325c6d82e051"
+        "sha256": "17c8d32e17d794aa223375f888816d2ba52534a4356e8c30f862c35b4316d623"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",

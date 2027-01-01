@@ -68,10 +68,10 @@
       "id": "imessage-receipt-of-one-address",
       "suite": "cases.json",
       "case": "receipt-of-one-address",
-      "caseSha256": "ba7cb9c5383114b83f4f8ac6e25850652466e57344898b0a3493ac18c3cf1770",
+      "caseSha256": "62d267d08df32465493182b2ca11066f9014a57cd7e92371893f9cce7d2636aa",
       "expectation": {
         "basis": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
-        "sha256": "8bc94457ec58b936e54c77390fca663166423d71b13bdbc135503017566cfacb"
+        "sha256": "16013d45190656872bca2b05f6190f7ea8880778cdab4ff11a71f31134f6ed03"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",

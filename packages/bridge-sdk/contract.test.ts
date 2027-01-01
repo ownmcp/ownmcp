@@ -5,7 +5,7 @@ import { BridgeEvent } from "./connect.ts";
 import { HistoryAnswer, HistoryRequest } from "./history.ts";
 import { ChatError } from "./index.ts";
 import { DownloadRequest } from "./media.ts";
-import { DeleteRequest, EditRequest, PostUpdate, WriteOutcome } from "./post.ts";
+import { DeleteRequest, EditRequest, Posted, PostUpdate, WriteOutcome } from "./post.ts";
 
 const at = "2026-12-01T10:00:00.000Z";
 
@@ -80,7 +80,8 @@ describe("what crosses between the engine and a bridge comes back unchanged from
     ["a course with a file and its locator", BridgeEvent, update({ _tag: "RowObserved", entity: "course", key: "42", row: { name: "Algorithms" }, attachments: [{ id: "file-1", locator: "invented-key" }] })],
     ["an edit with a file and its locator", BridgeEvent, update({ _tag: "MessageEdited", thread, messageId: "message-1", content: { text: "new", mentions: [], attachments: [{ id: "file-1", locator: "invented-key" }] } })],
     ["a second id of one person", BridgeEvent, { _tag: "AliasFound", alias: { kind: "person", from: "phone-1", to: "lid-1", evidence: "event" } }],
-    ["the message of a write", BridgeEvent, { _tag: "PostLinked", request: "write-1", posted: { id: "message-1", thread, timestamp: at } }],
+    ["the message of a write", BridgeEvent, { _tag: "PostLinked", request: "write-1", posted: { id: "message-1", thread, timestamp: at, authorId: "person-1", contentState: "normal" } }],
+    ["the message of a write that goes away by itself, from a provider without authors", BridgeEvent, { _tag: "PostLinked", request: "write-1", posted: { id: "message-1", thread, timestamp: at, authorId: null, contentState: "expiring", expiresAt: at } }],
   ] as ReadonlyArray<readonly [string, Known, unknown]>)("%s", (_, schema, value) => {
     expect(returned(schema, value)).toEqual(value);
   });
@@ -121,6 +122,8 @@ describe("the contract refuses", () => {
     ...["about", "blob", "data", "file", "ftp", "http", "https", "javascript", "ws", "wss", "https://school.example"].map((scheme) => [`the app scheme ${scheme}`, LoginAttempt, step({ _tag: "Browser", place, address: "https://school.example/launch", scheme })] as const),
     ["the rest of a file from byte 0 on", DownloadRequest, { source: { entity: "course", key: "42" }, attachment: { id: "file-1" }, maxBytes: 100, resume: { from: 0, version: "v1" } }],
     ["the rest of a file without its version", DownloadRequest, { source: { entity: "course", key: "42" }, attachment: { id: "file-1" }, maxBytes: 100, resume: { from: 40 } }],
+    ["the message of a write without a word on its author", Posted, { id: "message-1", thread, timestamp: at, contentState: "normal" }],
+    ["the message of a write without its state", Posted, { id: "message-1", thread, timestamp: at, authorId: "person-1" }],
     ["a history request for no message", HistoryRequest, { id: "history-1", thread, direction: "backward", limit: 0 }],
   ] as ReadonlyArray<readonly [string, Known, unknown]>)("%s", (_, schema, value) => {
     expect(accepts(schema, value)).toBe(false);

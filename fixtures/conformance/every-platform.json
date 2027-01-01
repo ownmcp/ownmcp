@@ -91,9 +91,49 @@
         { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "$mine", "at": "$mine.at" } },
         { "engine": { "_tag": "Post", "id": "write-1", "chat": "$chat", "text": "The key is under the pot" } },
         { "answer": { "_tag": "Submitted", "request": "write-1" } },
-        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "$mine", "thread": "$chat", "timestamp": "$mine.at" } } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "$mine", "thread": "$chat", "timestamp": "$mine.at", "authorId": "$self", "contentState": "normal" } } },
         { "service": { "_tag": "MessageSent", "message": { "chat": "$chat", "id": "$later", "at": "$later.at", "from": "$self", "mine": true, "text": "The key is under the pot" } } },
         { "change": { "_tag": "MessageCreated", "message": { "id": "$later", "thread": "$chat", "timestamp": "$later.at", "contentState": "normal", "author": { "id": "$self", "isSelf": true }, "text": "The key is under the pot", "mentions": [], "attachments": [] } }, "source": "live" }
+      ]
+    },
+    {
+      "id": "own-post-that-expires",
+      "rule": "`contentState` of `Posted` is `expiring` for a message that goes away by itself, with `expiresAt` if the provider gives the time.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": [],
+      "needs": { "has": ["expiring posts"] },
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "$mine", "at": "$mine.at", "hides": "timer", "until": "$later.at" } },
+        { "engine": { "_tag": "Post", "id": "write-1", "chat": "$chat", "text": "The key is gone by tomorrow" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1" } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "$mine", "thread": "$chat", "timestamp": "$mine.at", "authorId": "$self", "contentState": "expiring", "expiresAt": "$later.at" } } }
+      ]
+    },
+    {
+      "id": "own-post-without-a-time",
+      "rule": "Without a time from the provider, the bridge reports a `SyncGap` for the chat in place of `PostLinked`, and `findPost` fails.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "$mine" } },
+        { "engine": { "_tag": "Post", "id": "write-1", "chat": "$chat", "text": "The key is under the pot" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1" } },
+        { "event": { "_tag": "SyncGap", "source": "live", "changeKinds": ["MessageCreated"], "thread": "$chat" } }
+      ]
+    },
+    {
+      "id": "own-edit",
+      "rule": "If the provider does not report an own edit or deletion back, the bridge reports `MessageEdited` or `MessageDeleted` before `Submitted`.",
+      "self": "$self",
+      "starts": "linked",
+      "changeKinds": ["MessageEdited"],
+      "steps": [
+        { "service": { "_tag": "NextWrite", "ends": "accepted", "at": "$later.at" } },
+        { "engine": { "_tag": "Edit", "id": "write-1", "chat": "$chat", "message": "$mine", "text": "The key is under the other pot" } },
+        { "answer": { "_tag": "Submitted", "request": "write-1" } },
+        { "change": { "_tag": "MessageEdited", "timestamp": "$later.at", "thread": "$chat", "messageId": "$mine", "content": { "text": "The key is under the other pot", "mentions": [] } }, "source": "live" }
       ]
     },
     {

@@ -112,7 +112,7 @@ describe("a check of a post to a chat", () => {
   });
 
   test("leaves a post unclear when the bridge names a message of another account", async () => {
-    const posted = { id: MessageId.make("m-1"), thread: { platform: "invented", account: "d", id: ThreadId.make(room) }, timestamp: DateTime.makeUnsafe(at(1)) };
+    const posted = { id: MessageId.make("m-1"), thread: { platform: "invented", account: "d", id: ThreadId.make(room) }, timestamp: DateTime.makeUnsafe(at(1)), authorId: null, contentState: "normal" as const };
     const { play, send, check, show } = await started(finding(), (connection) => ({ ...connection, findPost: () => Effect.succeed(posted) }));
     await play({ _tag: "NextWrite", ends: "lost", id: "m-1", at: at(1) });
     expect({ sent: await send("i-1"), checked: await check("i-1"), shown: await show("i-1") }).toEqual({ sent: "OutcomeUnknown", checked: maybe, shown: maybe });

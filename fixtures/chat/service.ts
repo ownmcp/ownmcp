@@ -128,7 +128,7 @@ export const startService = ({ token: firstToken = null, domain = inventedDomain
     const held = new Map<string, Case<"HistoryHeld">>();
     const files = new Map<string, Case<"FileHeld">>();
     const uploads = new Map<string, Uint8Array>();
-    const posts = new Map<string, { readonly id: string; readonly chat: string; readonly at: string }>();
+    const posts = new Map<string, Pick<Case<"NextWrite">, "at" | "hides" | "until"> & { readonly id: string; readonly chat: string }>();
     const answers = new Map<string, Schema.Json>();
 
     const push = (happening: Happening, again = false) => {
@@ -165,14 +165,15 @@ export const startService = ({ token: firstToken = null, domain = inventedDomain
     const write = (body: unknown, operation: Write["operation"]) => {
       const { key, chat, id: message, text, scope, files: named } = decodeWrite(body);
       lastWrite = { operation, chat, ...(message === undefined ? {} : { message }), ...(text === undefined ? {} : { text }), ...(scope === undefined ? {} : { scope }), ...(named === undefined ? {} : { files: named.map(sentFile) }) };
-      const { ends, id, at, reference } = nextWrite;
-      if (operation === "post" && ["accepted", "lost", "cut", "held"].includes(ends)) posts.set(key, { id: id ?? `posted-${posts.size + 1}`, chat, at: at ?? sentAt });
+      const { ends, id, at, reference, hides, until } = nextWrite;
+      const told = { ...(at === undefined ? {} : { at }), ...(hides === undefined ? {} : { hides }), ...(until === undefined ? {} : { until }) };
+      if (operation === "post" && ["accepted", "lost", "cut", "held"].includes(ends)) posts.set(key, { chat, ...(id === undefined ? { id: `posted-${posts.size + 1}`, at: sentAt } : { id }), ...told });
       nextWrite = { _tag: "NextWrite", ends: "accepted" };
       if (ends === "refused") return new Response("", { status: 403 });
       if (ends === "paused") return new Response("", { status: 429, headers: { "retry-after": "30" } });
       if (ends === "lost") return unreadable();
       if (ends === "unavailable") return new Response("", { status: 502 });
-      return Response.json({ ...(id === undefined ? {} : { id }), ...(at === undefined ? {} : { at }), ...(reference === undefined ? {} : { reference }) });
+      return Response.json({ ...told, ...(id === undefined ? {} : { id }), ...(reference === undefined ? {} : { reference }) });
     };
 
     const takeWrite = async (request: Request, operation: Write["operation"]) => {

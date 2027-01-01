@@ -243,9 +243,15 @@ const eventOf = (known: Known, happening: Happening, again: boolean, checkpoint?
 
 const Older = Schema.Union([Schema.Struct({ later: Schema.Literal(true) }), Schema.Struct({ messages: Schema.Array(Sent), reached: Schema.NullOr(Schema.String), more: Schema.Boolean, starts: Schema.optionalKey(Schema.String) })]);
 
-const Accepted = Schema.Struct({ id: Schema.optionalKey(Schema.String), at: Schema.optionalKey(Schema.String), reference: Schema.optionalKey(Schema.String) });
+const vanishing = { hides: Schema.optionalKey(Schema.Literal("timer")), until: Schema.optionalKey(Schema.DateTimeUtcFromString) };
 
-const Held = Schema.NullOr(Schema.Struct({ id: Schema.String, chat: Schema.String, at: Schema.DateTimeUtcFromString }));
+const Accepted = Schema.Struct({ id: Schema.optionalKey(Schema.String), at: Schema.optionalKey(Schema.String), reference: Schema.optionalKey(Schema.String), ...vanishing });
+
+type Accepted = typeof Accepted.Type;
+
+const Held = Schema.NullOr(Schema.Struct({ id: Schema.String, chat: Schema.String, at: Schema.DateTimeUtcFromString, ...vanishing }));
+
+const live = (change: Change): BridgeEvent => ({ _tag: "Batch", source: "live", changes: [change] });
 
 const reasonOf = (response: Response): ChatError.ChatErrorReason => {
   if (response.status === 401) return new ChatError.Unauthenticated({});
@@ -424,7 +430,25 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         };
       });
 
-    const write = (path: string, id: WriteRequestId, thread: ThreadAddress, body: Schema.JsonObject): Effect.Effect<WriteOutcome> =>
+    const postedOf = (id: string, thread: ThreadAddress, timestamp: Posted["timestamp"], { hides, until }: Pick<Accepted, "hides" | "until">): Posted => ({
+      id: MessageId.make(id),
+      thread,
+      timestamp,
+      authorId: PersonId.make(person),
+      contentState: hides === "timer" ? "expiring" : "normal",
+      ...(until === undefined ? {} : { expiresAt: until }),
+    });
+
+    const linkOf =
+      (request: WriteRequestId, thread: ThreadAddress) =>
+      (accepted: Accepted): BridgeEvent | undefined => {
+        const { id, at } = accepted;
+        if (id === undefined) return undefined;
+        if (at === undefined) return { _tag: "SyncGap", source: "live", changeKinds: ["MessageCreated"], thread };
+        return { _tag: "PostLinked", request, posted: postedOf(id, thread, instant(at), accepted) };
+      };
+
+    const write = (path: string, id: WriteRequestId, thread: ThreadAddress, body: Schema.JsonObject, eventFor: (accepted: Accepted) => BridgeEvent | undefined): Effect.Effect<WriteOutcome> =>
       Effect.suspend(() => {
         let mayHaveLeft = false;
         const send = (given: string) =>
@@ -438,14 +462,15 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
           if (reason?._tag === "InvalidResponse") return { _tag: "Unknown", request: id } as const;
           if (reason !== undefined) return { _tag: "Rejected", request: id, reason } as const;
           const accepted = Schema.decodeUnknownSync(Accepted)(yield* Effect.tryPromise((): Promise<unknown> => response.json()));
-          if (accepted.id !== undefined && accepted.at !== undefined) yield* report({ _tag: "PostLinked", request: id, posted: { id: MessageId.make(accepted.id), thread, timestamp: instant(accepted.at) } });
+          const event = eventFor(accepted);
+          if (event !== undefined) yield* report(event);
           return { _tag: "Submitted", request: id, ...(accepted.reference === undefined ? {} : { reference: accepted.reference }) } as const;
         });
         return whileOpen(notSent, answered).pipe(Effect.catchCause(() => Effect.succeed(mayHaveLeft ? ({ _tag: "Unknown", request: id } as const) : ({ _tag: "Rejected", request: id, reason: notSent() } as const))));
       });
 
     const findPost = (id: WriteRequestId): Effect.Effect<Posted | null, BridgeFailure> =>
-      Effect.map(read("findPost", Held, `/post?key=${encodeURIComponent(id)}`), (held) => (held === null ? null : { id: MessageId.make(held.id), thread: addressIn(host, held.chat), timestamp: held.at }));
+      Effect.map(read("findPost", Held, `/post?key=${encodeURIComponent(id)}`), (held) => (held === null ? null : postedOf(held.id, addressIn(host, held.chat), held.at, held)));
 
     const uploaded = (upload: string, { content }: OutgoingFile) => {
       let from = 0;
@@ -464,14 +489,14 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     const sendWithFiles = ({ id, thread, content: { text } }: PostRequest, files: ReadonlyArray<OutgoingFile>): Effect.Effect<WriteOutcome> =>
       whileOpen(notSent, Effect.forEach(files, (file, index) => Effect.as(uploaded(`${id}-${index}`, file), { upload: `${id}-${index}`, name: file.name, contentType: file.contentType }))).pipe(
         Effect.catchTag("FileStopped", () => Effect.fail(notSent())),
-        Effect.flatMap((named) => write("/send", id, thread, { text, files: named })),
+        Effect.flatMap((named) => write("/send", id, thread, { text, files: named }, linkOf(id, thread))),
         Effect.catch((reason) => Effect.succeed({ _tag: "Rejected", request: id, reason } as const)),
       );
 
     const post = (request: PostRequest): Effect.Effect<WriteOutcome> =>
       Effect.suspend(() => {
         const { id, thread, content: { text, files = [] } } = request;
-        if (files.length === 0) return write("/send", id, thread, { text });
+        if (files.length === 0) return write("/send", id, thread, { text }, linkOf(id, thread));
         const earlier = withFiles.get(id);
         if (earlier !== undefined) return Effect.succeed(earlier);
         withFiles.set(id, { _tag: "Unknown", request: id });
@@ -506,8 +531,8 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       events: Stream.unwrap(Effect.as(Deferred.succeed(begun, undefined), Stream.fromQueue(events))),
       history,
       post,
-      edit: ({ id, thread, messageId, content }) => write("/edit", id, thread, { id: messageId, text: content.text }),
-      delete: ({ id, thread, messageId, scope }) => write("/delete", id, thread, { id: messageId, scope }),
+      edit: ({ id, thread, messageId, content: { text } }) => write("/edit", id, thread, { id: messageId, text }, (accepted) => live({ _tag: "MessageEdited", ...occurred(accepted), thread, messageId, authorId: PersonId.make(person), content: { text, mentions: [] } })),
+      delete: ({ id, thread, messageId, authorId, scope }) => write("/delete", id, thread, { id: messageId, scope }, (accepted) => live({ _tag: "MessageDeleted", ...occurred(accepted), thread, messageId, ...(authorId === null ? {} : { authorId }) })),
       fetchMessage: (_, messageId) => Effect.map(read("fetchMessage", Sent, `/message?id=${encodeURIComponent(messageId)}`), (sent) => messageOf(known, sent)),
       download,
       getThread: ({ id }) => Effect.map(read("getThread", ChatSeen, `/chat?id=${encodeURIComponent(id)}`), (chat) => threadOf(known, { _tag: "ChatSeen", ...chat })),

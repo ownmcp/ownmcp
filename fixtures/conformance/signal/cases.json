@@ -54,7 +54,7 @@
         { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "at": "2026-12-01T10:00:00.000Z" } },
         { "engine": { "_tag": "Post", "id": "write-1", "chat": "group:aW52ZW50ZWQ=", "text": "The seeds are here now" } },
         { "answer": { "_tag": "Submitted", "request": "write-1" } },
-        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "thread": "group:aW52ZW50ZWQ=", "timestamp": "2026-12-01T10:00:00.000Z" } } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "thread": "group:aW52ZW50ZWQ=", "timestamp": "2026-12-01T10:00:00.000Z", "authorId": "00000000-0000-4000-8000-00000000000a", "contentState": "normal" } } },
         { "service": { "_tag": "MessageSent", "message": { "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000b/1796119200000", "at": "2026-12-01T10:00:00.000Z", "from": "00000000-0000-4000-8000-00000000000b", "mine": false, "text": "The seeds are here now" } } },
         {
           "change": {
@@ -104,7 +104,7 @@
         { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "at": "2026-12-01T10:00:00.000Z" } },
         { "engine": { "_tag": "Post", "id": "write-1", "chat": "group:aW52ZW50ZWQ=", "text": "The seeds are here now" } },
         { "answer": { "_tag": "Submitted", "request": "write-1" } },
-        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "thread": "group:aW52ZW50ZWQ=", "timestamp": "2026-12-01T10:00:00.000Z" } } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "thread": "group:aW52ZW50ZWQ=", "timestamp": "2026-12-01T10:00:00.000Z", "authorId": "00000000-0000-4000-8000-00000000000a", "contentState": "normal" } } },
         { "service": { "_tag": "Receipt", "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "who": "00000000-0000-4000-8000-00000000000b", "state": "delivered", "at": "2026-12-01T10:00:01.000Z" } },
         { "event": { "_tag": "PostUpdated", "update": { "thread": "group:aW52ZW50ZWQ=", "messageId": "00000000-0000-4000-8000-00000000000a/1796119200000", "state": "delivered", "recipient": "00000000-0000-4000-8000-00000000000b", "timestamp": "2026-12-01T10:00:01.000Z" } } },
         { "service": { "_tag": "Receipt", "chat": "group:aW52ZW50ZWQ=", "id": "00000000-0000-4000-8000-00000000000a/1796119200000", "who": "00000000-0000-4000-8000-00000000000c", "state": "delivered", "at": "2026-12-01T10:00:09.000Z" } },

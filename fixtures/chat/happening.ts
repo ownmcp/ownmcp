@@ -61,7 +61,7 @@ export const Happening = Schema.TaggedUnion({
   Paused: { until: Schema.optionalKey(At) },
   TokenEnds: { next: Id, answer: Schema.Literals(["given", "late", "lost", "held", "kept"]), unsaid: Schema.optionalKey(Schema.Literal(true)) },
   RenewalAnswered: {},
-  NextWrite: { ends: Schema.Literals(["accepted", "refused", "paused", "lost", "unavailable", "cut", "held"]), id: Schema.optionalKey(Id), at: Schema.optionalKey(At), reference: Schema.optionalKey(Id) },
+  NextWrite: { ends: Schema.Literals(["accepted", "refused", "paused", "lost", "unavailable", "cut", "held"]), id: Schema.optionalKey(Id), at: Schema.optionalKey(At), reference: Schema.optionalKey(Id), hides: Schema.optionalKey(Schema.Literal("timer")), until: Schema.optionalKey(At) },
   NextLookup: { ends: Schema.Literals(["lost", "unavailable", "cut"]) },
   FileHeld: { id: Id, host: Id, outside: Schema.optionalKey(Schema.Literal(true)), content: Schema.String, version: Schema.optionalKey(Id), sends: Schema.optionalKey(Schema.Int), unstated: Schema.optionalKey(Schema.Literal(true)), stalls: Schema.optionalKey(Schema.Literal(true)) },
   AnswerHeld: { operation: Id, answer: Schema.Json },

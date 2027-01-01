@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Duration, Effect, Option, Queue, type Schema } from "effect";
 import type { Answered, Observed } from "../apps/engine/test/bridge/harness.ts";
+import { withWantedAuthor } from "../apps/engine/test/bridge/own-writes.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { type Asked, isObject, judged, lateAfter, type NamedProbe } from "./bridge-conformance-files.ts";
 import { withinTurns } from "../fixtures/chat/time.ts";
@@ -15,7 +16,7 @@ const post = (asked: Asked, id: string) => withPatience(asked, asked.engine.post
 
 const outcomeOf = (answer: Answered) => ("json" in answer && isObject(answer.json) ? answer.json["_tag"] : undefined);
 
-const posted = (asked: Asked, id: string, ends: "accepted" | "lost", place: { readonly id: string; readonly at: string }) =>
+const posted = (asked: Asked, id: string, ends: "accepted" | "lost", place: { readonly id: string; readonly at?: string }) =>
   Effect.gen(function* () {
     yield* asked.stage.play({ _tag: "NextWrite", ends, ...place });
     const answer = yield* post(asked, id);
@@ -23,7 +24,9 @@ const posted = (asked: Asked, id: string, ends: "accepted" | "lost", place: { re
     return outcomeOf(answer) === wanted ? [] : [`the post ${id} answered ${shown(answer)}, and only ${wanted} is right`];
   });
 
-const addressOf = ({ engine, sample }: Asked, { id, at }: { readonly id: string; readonly at: string }): Schema.Json => ({ id, thread: { ...engine.address(sample.chat) }, timestamp: at });
+const addressOf = ({ engine, sample }: Asked, { id, at }: { readonly id: string; readonly at: string }): Schema.Json => ({ id, thread: { ...engine.address(sample.chat) }, timestamp: at, authorId: sample.self, contentState: "normal" });
+
+const isThePost = ({ engine }: Asked, answer: Answered, wanted: Schema.Json) => "json" in answer && isDeepStrictEqual(withWantedAuthor(engine, wanted, answer.json), wanted);
 
 const lookedUp = (asked: Asked, id: string, when: string, isRight: (answer: Answered) => boolean, right: string) =>
   Effect.gen(function* () {
@@ -35,7 +38,7 @@ const lookedUp = (asked: Asked, id: string, when: string, isRight: (answer: Answ
 
 const finds = (asked: Asked, id: string, when: string, place: { readonly id: string; readonly at: string }) => {
   const wanted = addressOf(asked, place);
-  return lookedUp(asked, id, when, (answer) => "json" in answer && isDeepStrictEqual(answer.json, wanted), JSON.stringify(wanted));
+  return lookedUp(asked, id, when, (answer) => isThePost(asked, answer, wanted), JSON.stringify(wanted));
 };
 
 const messages = ({ stage }: Asked, wanted: number, when: string) => (stage.count("writes") === wanted ? [] : [`${when}: the service has ${stage.count("writes")} messages, and only ${wanted} is right`]);
@@ -62,7 +65,7 @@ const findsLater = (asked: Asked) =>
     if (Option.isNone(connected)) return judged([`the next connection: ${lateAfter(asked.longest)}`]);
     if (connected.value !== undefined) return judged([`the next connection ended with ${shown(connected.value)}`]);
     const wanted = addressOf(asked, later);
-    const early = yield* lookedUp(asked, "write-1", "a post whose answer was lost, right after the next connect", (answer) => "refused" in answer || ("json" in answer && isDeepStrictEqual(answer.json, wanted)), `a failure or ${JSON.stringify(wanted)}`);
+    const early = yield* lookedUp(asked, "write-1", "a post whose answer was lost, right after the next connect", (answer) => "refused" in answer || isThePost(asked, answer, wanted), `a failure or ${JSON.stringify(wanted)}`);
     if (!(yield* untilReady(asked))) return judged([...early, `the next connection reported no ready within ${Duration.toSeconds(asked.longest)} s`]);
     const when = "a post whose answer was lost, in the next connection";
     return judged([...early, ...(yield* finds(asked, "write-1", when, later)), ...messages(asked, 1, when)]);
@@ -96,9 +99,16 @@ const failsAloud = (asked: Asked) =>
     if (sent.length > 0) return judged(sent);
     const wanted = addressOf(asked, later);
     const wrong = yield* Effect.forEach(failures, ({ ends, when }) =>
-      Effect.andThen(asked.stage.play({ _tag: "NextLookup", ends }), lookedUp(asked, "write-1", when, (answer) => "refused" in answer || ("json" in answer && isDeepStrictEqual(answer.json, wanted)), "a failure")),
+      Effect.andThen(asked.stage.play({ _tag: "NextLookup", ends }), lookedUp(asked, "write-1", when, (answer) => "refused" in answer || isThePost(asked, answer, wanted), "a failure")),
     );
     return judged(wrong.flat());
+  });
+
+const failsWithoutATime = (asked: Asked) =>
+  Effect.gen(function* () {
+    const sent = yield* posted(asked, "write-1", "lost", { id: asked.sample.later.id });
+    if (sent.length > 0) return judged(sent);
+    return judged(yield* lookedUp(asked, "write-1", "a post without a time", (answer) => "refused" in answer, "a failure"));
   });
 
 export const lookupProbes: ReadonlyArray<NamedProbe> = [
@@ -108,4 +118,5 @@ export const lookupProbes: ReadonlyArray<NamedProbe> = [
   { name: "lookup-of-equal-texts", needs: "findPost", probe: tellsApart },
   { name: "lookup-of-an-unknown-id", needs: "findPost", probe: findsNone },
   { name: "lookup-that-fails", needs: "findPost", probe: failsAloud },
+  { name: "lookup-without-a-time", needs: "findPost", probe: failsWithoutATime },
 ];

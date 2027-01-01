@@ -285,6 +285,9 @@ export const BridgeEvent: Schema.TaggedUnion<{
                 readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
             }>;
             readonly timestamp: Schema.DateTimeUtcFromString;
+            readonly authorId: Schema.NullOr<Schema.brand<Schema.NonEmptyString, "PersonId">>;
+            readonly contentState: Schema.Literals<readonly ["normal", "expiring"]>;
+            readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
         }>;
     }>;
     readonly PostUpdated: Schema.TaggedStruct<"PostUpdated", {

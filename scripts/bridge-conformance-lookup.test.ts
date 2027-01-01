@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { Duration, Effect, Option, Semaphore, Stream } from "effect";
+import { DateTime, Duration, Effect, Option, Semaphore, Stream } from "effect";
 import { digestOf, engineWith, firstOf } from "../apps/engine/test/bridge/harness.ts";
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
 import type { Candidate } from "../fixtures/chat/case.ts";
 import type { Connection } from "../packages/bridge-sdk/connect.ts";
+import { MessageId, PersonId } from "../packages/bridge-sdk/identity.ts";
 import { type Bridge, ChatError } from "../packages/bridge-sdk/index.ts";
 import { type PostRequest, WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { probeReport } from "./bridge-conformance.ts";
@@ -28,7 +29,7 @@ const failing = (name: string, ...problems: ReadonlyArray<string>) => ({ lines: 
 
 const right = { lines: [], failures: 0 };
 
-const addressed = (id: string, minute: string) => JSON.stringify({ id, thread: { platform: "invented", account: "account-1", id: "chat-1" }, timestamp: `2026-12-01T10:${minute}:00.000Z` });
+const addressed = (id: string, minute: string) => JSON.stringify({ id, thread: { platform: "invented", account: "account-1", id: "chat-1" }, timestamp: `2026-12-01T10:${minute}:00.000Z`, authorId: "person-1", contentState: "normal" });
 
 const nullBeforeReady = `a post whose answer was lost, right after the next connect: findPost answered null, and only a failure or ${addressed("message-5", "20")} is right`;
 
@@ -137,6 +138,32 @@ describe.concurrent("the lookup of a post", () => {
     });
     expect(await reportOf(defaultCandidate, name)).toEqual(right);
     expect(await reportOf(calm, name)).toEqual(failing(name, ...["the status 502", "a cut connection", "an answer that nobody can read"].map((when) => `${when}: findPost answered null, and only a failure is right`)));
+  });
+
+  test("fails for a post without a time, and the clock of the device is wrong there", async () => {
+    const name = "lookup-without-a-time";
+    const clocked = looking(({ post, findPost }) => {
+      const sent = new Map<WriteRequestId, PostRequest>();
+      return {
+        post: (request) => Effect.andThen(Effect.sync(() => sent.set(request.id, request)), post(request)),
+        findPost: (id) =>
+          Effect.catch(findPost(id), (failure) => {
+            const request = sent.get(id);
+            return request === undefined ? Effect.fail(failure) : Effect.succeed({ id: MessageId.make("message-5"), thread: request.thread, timestamp: DateTime.nowUnsafe(), authorId: PersonId.make("person-1"), contentState: "normal" as const });
+          }),
+      };
+    });
+    expect(await reportOf(defaultCandidate, name)).toEqual(right);
+    expect((await reportOf(clocked, name)).lines.join("\n")).toMatch(/a post without a time: findPost answered \{.*\}, and only a failure is right$/u);
+  });
+
+  test.each([
+    ["author", { authorId: PersonId.make("person-2") }],
+    ["state", { contentState: "expiring" }],
+  ] as const)("fails with another %s than the service has", async (_, wrong) => {
+    const name = "lookup-of-an-accepted-post";
+    const changed = looking(({ findPost }) => ({ findPost: (id) => Effect.map(findPost(id), (found) => (found === null ? null : { ...found, ...wrong })) }));
+    expect((await reportOf(changed, name)).failures).toBe(1);
   });
 
   test("is named in the report if the file of a bridge leaves it out", async () => {

@@ -8,6 +8,7 @@ import { chatBridge } from "../fixtures/chat/bridge.ts";
 import { sessionAt } from "../fixtures/chat/candidate.ts";
 import type { Happening, Sent } from "../fixtures/chat/happening.ts";
 import { inventedDomain } from "../fixtures/chat/service.ts";
+import { withWantedAuthor } from "../apps/engine/test/bridge/own-writes.ts";
 import { type ChatOperation, ChatOperation as ChatOperations, Capabilities, rowEntities } from "../packages/bridge-sdk/capabilities.ts";
 import { HistoryRequest } from "../packages/bridge-sdk/history.ts";
 import { type Bridge, defineBridge } from "../packages/bridge-sdk/index.ts";
@@ -28,6 +29,7 @@ import { lookupProbes } from "./bridge-conformance-lookup.ts";
 import { type HeldRecordings, isObservation, type Listed, observationProblems, readListing, readRecordings, uncounted } from "./bridge-conformance-recordings.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
 import { turnsOf, withinTurns } from "../fixtures/chat/time.ts";
+import { watchedWrites } from "./bridge-conformance-writes.ts";
 
 const root = path.resolve(import.meta.dir, "..");
 
@@ -281,6 +283,7 @@ const kindProblems = (change: Schema.JsonObject, isRepeatable: boolean, capabili
     ...(rules.length > 0 && isRepeatable && !rules.some(({ delivery }) => delivery === "checkpointed") ? [`${kind} arrived with a checkpoint, and deliveries declares it as acknowledged_early`] : []),
     ...(kind === "MessageDeleted" && change["thread"] === undefined && capabilities.messageIds !== "account" ? ["MessageDeleted arrived without its thread, and messageIds does not say that an id is unique in the whole account"] : []),
     ...((kind === "ThreadCleared" || kind === "ThreadDeleted") && change["lastMessageAt"] === undefined && change["timestamp"] === undefined ? [`${kind} arrived without lastMessageAt and timestamp, and OwnMCP then deletes nothing`] : []),
+    ...(kind === "ThreadCleared" && change["keepsStarred"] === true && change["occurrence"] === undefined ? ["ThreadCleared arrived with keepsStarred and without an occurrence, and OwnMCP then cannot see a repetition"] : []),
     ...(kind === "RowObserved" && !rowEntities(capabilities).some((declared) => declared === entity) ? [`a row of the kind ${String(entity)} arrived, and no operation returns ${String(entity)} as a kind of the bridge itself`] : []),
   ];
 };
@@ -466,8 +469,8 @@ const hasOneReaction = (suites: ReadonlyArray<Suite>) => suites.length > 0 && su
 
 const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: BridgeCase, route: string, { within }: Waits, isOneReaction: boolean, at: (place: string) => void) =>
   Effect.gen(function* () {
-    const stage = yield* staged({ ...bridgeCase, route });
-    const engine = yield* engineWith({ bridge, account: "account-1", route, reach: stage.reach, session: stage.session });
+    const given = yield* staged({ ...bridgeCase, route });
+    const { engine, stage, problems: ownProblems } = watchedWrites(yield* engineWith({ bridge, account: "account-1", route, reach: given.reach, session: given.session }), given);
     const { capabilities } = bridge;
     const texts = textsOf(bridgeCase);
     const answers: Array<Answered> = [];
@@ -587,8 +590,9 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         const { operation } = wanted;
         const before = stage.count("writes");
         if (action._tag === "Post" && nextWrite?.id !== undefined && nextWrite.at !== undefined) {
-          const message = { id: nextWrite.id, thread: action.chat, timestamp: nextWrite.at, contentState: "normal", author: { id: bridgeCase.self, isSelf: true }, text: action.text, mentions: [], attachments: [] };
-          posted.push({ _tag: "MessageCreated", message });
+          const { id, at: timestamp, hides, until } = nextWrite;
+          const content = hides === "timer" ? { contentState: "expiring", ...(until === undefined ? {} : { expiresAt: until }) } : { contentState: "normal", author: { id: bridgeCase.self, isSelf: true }, text: action.text, mentions: [], attachments: [] };
+          posted.push({ _tag: "MessageCreated", message: { id, thread: action.chat, timestamp, ...content } });
         }
         nextWrite = undefined;
         const answer = yield* within(askedWith(engine, action), () => `${operation} did not answer`);
@@ -655,6 +659,11 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
       }
     };
 
+    const withOwnAuthor = (step: CaseStep, arrived: Arrived): Arrived => {
+      if (!("event" in arrived) || arrived.event["posted"] === undefined || !("event" in step) || !isObject(step.event)) return arrived;
+      return { event: { ...arrived.event, posted: withWantedAuthor(engine, step.event["posted"], arrived.event["posted"]) } };
+    };
+
     const nextAnswer = Effect.suspend(() => {
       const held = answers.shift();
       if (held !== undefined) return Effect.succeed(held);
@@ -683,7 +692,7 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
         if (typeof old === "string") replaced.add(old);
         const arrived = old === undefined ? first : waiting.shift();
         if (arrived === undefined) return;
-        yield* compare(...comparableArrival(step, arrived, capabilities), "arrived");
+        yield* compare(...comparableArrival(step, withOwnAuthor(step, arrived), capabilities), "arrived");
       });
 
     if (bridgeCase.starts === "linked") yield* connected.pipe(Effect.mapError(({ problems, end }) => new CaseEnded(problems.map((problem) => `${beforeAll}: ${problem}`), end)));
@@ -694,11 +703,12 @@ const playedCase = ({ stage: staged }: Candidate, bridge: Bridge, bridgeCase: Br
     }
     at("after the last step");
     yield* writes > 0 || renewals !== undefined ? turnsOf(resendWatch) : settled;
+    const own = yield* ownProblems(closingTime);
     const sent = stage.count("writes");
     const renewed = stage.count("renewals");
     yield* within(engine.stop, theEnd);
     const left = [...(yield* unexpected), ...(yield* Queue.clear(engine.steps)), ...answers];
-    const problems = [...(sent === writes ? [] : [`the case asked for ${writes} writes, and ${sent} reached the service`]), ...(renewals === undefined || renewals === renewed ? [] : [`the case counted ${renewals} renewals, and there were ${renewed} at its end`]), ...(left.length === 0 ? [] : [`the case expects nothing more, and there was ${left.map(nameOf).join(", ")}`]), ...(yield* stillOpen(stage))];
+    const problems = [...own, ...(sent === writes ? [] : [`the case asked for ${writes} writes, and ${sent} reached the service`]), ...(renewals === undefined || renewals === renewed ? [] : [`the case counted ${renewals} renewals, and there were ${renewed} at its end`]), ...(left.length === 0 ? [] : [`the case expects nothing more, and there was ${left.map(nameOf).join(", ")}`]), ...(yield* stillOpen(stage))];
     if (problems.length > 0) return yield* ended(...problems);
   }).pipe(Effect.scoped);
 
@@ -872,9 +882,11 @@ const probing = ({ bridge, stage: staged }: Candidate, route: string, { longest 
     const connected = yield* within(engine.connect, () => "connect did not end");
     if (connected !== undefined) return [`connect ended with ${JSON.stringify(connected)}`];
     yield* Effect.option(within(firstOf(engine), () => "no event arrived after connect"));
-    const problems = yield* trial(engine, stage, within);
+    const watched = watchedWrites(engine, stage);
+    const problems = yield* trial(watched.engine, watched.stage, within);
+    const own = yield* watched.problems(resendWatch);
     yield* within(engine.stop, theEnd);
-    return problems;
+    return [...problems, ...own];
   }).pipe(Effect.scoped, Effect.catch(({ problems }) => Effect.succeed(problems)), Effect.catchCause((cause) => Effect.succeed([Cause.pretty(cause)])));
   return limited(run, longest, (late) => [`${last()}, and the probe ${name} ${late}`]);
 };

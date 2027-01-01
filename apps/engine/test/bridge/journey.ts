@@ -3,8 +3,10 @@ import { Effect, Queue, Redacted, Schema } from "effect";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import { type Service, startService } from "../../../../fixtures/chat/service.ts";
 import { HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
+import { MessageId, PersonId } from "@ownmcp.dev/bridge-sdk/identity";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { type Answered, type Engine, engineWith, firstOf, type Observed } from "./harness.ts";
+import { clashingLinks, hiddenWrites } from "./own-writes.ts";
 
 export const Rows = Schema.Array(Schema.Struct({ name: Schema.String, passed: Schema.Boolean, observed: Schema.String }));
 
@@ -85,6 +87,23 @@ const written = (engine: Engine, service: Service) =>
     ];
   });
 
+const told = (engine: Engine, service: Service) =>
+  Effect.gen(function* () {
+    const [thread, id] = [engine.address(chat), "message-3"];
+    const [at, text] = ["2026-12-01T12:00:00.000Z", "An invented text of one's own"];
+    const after = engine.known.events(engine.binding).length;
+    const own = { thread: chat, message: id, after };
+    yield* service.play({ _tag: "NextWrite", ends: "accepted", id, at });
+    yield* engine.post({ id: WriteRequestId.make("write-2"), thread, content: { text } });
+    yield* service.play({ _tag: "MessageSent", message: { chat, id, at, from: person, mine: true, text } });
+    yield* engine.edit({ id: WriteRequestId.make("write-3"), thread, messageId: MessageId.make(id), content: { text: "A corrected text" } });
+    yield* engine.delete({ id: WriteRequestId.make("write-4"), thread, messageId: MessageId.make(id), authorId: PersonId.make(person), isSelf: true, scope: "everyone" });
+    for (let arrived = 0; arrived < 4; arrived += 1) yield* nextOf(engine.events);
+    const hidden = hiddenWrites(engine, [{ ...own, operation: "post", request: "write-2" }, { ...own, operation: "edit", request: "write-3" }, { ...own, operation: "delete", request: "write-4" }]);
+    const clashing = clashingLinks(engine);
+    return [judged("the bridge tells of an own post, an own edit and an own deletion", hidden.length === 0, hidden), judged("the link to a post agrees with the message that the service sends back", clashing.length === 0, clashing)];
+  });
+
 const journey = Effect.gen(function* () {
   const service = yield* startService();
   let open = 0;
@@ -95,7 +114,7 @@ const journey = Effect.gen(function* () {
     yield* engine.connect;
     yield* firstOf(engine);
     open = service.open();
-    return [...first, ...(yield* read(engine, service)), ...(yield* written(engine, service))];
+    return [...first, ...(yield* read(engine, service)), ...(yield* written(engine, service)), ...(yield* told(engine, service))];
   }).pipe(Effect.scoped);
   yield* closedAgain(service);
   const left = service.open();
