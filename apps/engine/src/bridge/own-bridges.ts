@@ -1,12 +1,14 @@
-import type { StateFormats } from "@ownmcp.dev/bridge-sdk/state-format";
+import type { Capabilities } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { Context } from "effect";
 import { build } from "../version.ts";
 import type { BridgeOptions } from "./loader.ts";
 import type { PoolOptions } from "./pool.ts";
 
-export type OwnBridges = Pick<BridgeOptions, "lock" | "target"> & Pick<PoolOptions, "admits" | "program"> & { readonly formats: Readonly<Record<string, StateFormats>> };
+export type Declared = Pick<Capabilities, "accounts" | "signIn" | "state">;
 
-export const ownBridges: OwnBridges = { lock: { mappings: [] }, target: build.target, formats: {} };
+export type OwnBridges = Pick<BridgeOptions, "lock" | "target"> & Pick<PoolOptions, "admits" | "program"> & { readonly declared: Readonly<Record<string, Declared>> };
+
+export const ownBridges: OwnBridges = { lock: { mappings: [] }, target: build.target, declared: {} };
 
 export const OwnBridges = Context.Reference<OwnBridges>("ownmcp/engine/OwnBridges", { defaultValue: () => ownBridges });
 

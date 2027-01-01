@@ -50,7 +50,9 @@ describe("a window of a step that takes two seconds to close", () => {
         const waiting = [wordOf(yield* follow(again)), bridge.runs.length, [...order]];
         yield* TestClock.adjust(2_000);
         yield* until(Effect.sync(() => bridge.runs.length === 2));
-        expect({ waiting, order }).toEqual({ waiting: ["opening", 1, ["source opens", "window 0 opens"]], order: ["source opens", "window 0 opens", "window 0 closes", "source closes", "source opens"] });
+        const isPublished = word === "connected";
+        const ended = isPublished ? ["source closes", "window 0 closes"] : ["window 0 closes", "source closes"];
+        expect({ waiting, order }).toEqual({ waiting: ["opening", 1, ["source opens", "window 0 opens", ...(isPublished ? ["source closes"] : [])]], order: ["source opens", "window 0 opens", ...ended, "source opens"] });
       }),
     ),
   );

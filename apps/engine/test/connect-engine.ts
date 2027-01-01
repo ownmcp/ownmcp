@@ -218,7 +218,7 @@ export const connectEngineAt = async (root: string, browser: Lease, { chromes = 
   const target = home === undefined ? testEndpoint(endpointIn) : childTarget(home);
   const fromRegistry = layerRegistryRecipes(root).pipe(Layer.provide(Layer.mergeAll(line === undefined ? Layer.empty : Layer.succeed(RegistryLine)(line), bridges === undefined ? Layer.empty : Layer.succeed(Bridges)(bridges), shell === undefined ? Layer.empty : Layer.succeed(ShellControl)(shell))));
   const enrolment = enrolmentWith(browser, chromes, recipes, shell === undefined ? undefined : fromRegistry);
-  const daemon = runDaemon(platformAt(root, fixture).place, target, undefined, sources === undefined ? enrolment : Layer.merge(enrolment, Layer.succeed(SignInSources)(sources)), clock, follower, shell);
+  const daemon = runDaemon(platformAt(root, fixture).place, target, undefined, enrolment, clock, follower, shell, undefined, undefined, sources === undefined ? undefined : Layer.succeed(SignInSources)(sources));
   await daemon.announced;
   let stopping: Promise<unknown> | undefined;
   const replies: Array<string> = [];

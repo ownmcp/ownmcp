@@ -20,12 +20,14 @@ import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import { cannotOpen, creationLimitOf, diagnosed, writeLimitIn } from "@ownmcp.dev/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp.dev/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
-import { Cause, Context, Effect, Exit, Fiber, Latch, Layer, Option, Result, Schema, Scope, Semaphore } from "effect";
+import { Cause, Context, Effect, Exit, Fiber, Latch, Layer, Option, Redacted, Result, Schema, Scope, Semaphore } from "effect";
 import { type SqlClient, SqlError } from "effect/sql";
 import { bridgeAccounts, type Deletions, deletionsAt, type ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { WriteHistory, type Written, WriteJournal, WrittenTools } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
+import type { SignedSession } from "./bridge/session.ts";
+import { sessionWritten } from "./bridge/session-store.ts";
 import { Bridges } from "./bridge/stops.ts";
 import { described, hasAccounts, isNewer, isStorageFull, isStoreMissing, type JournalServices, layerMirror, lossOf, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror, type StoreClosed, storeLockedBy, storeMissing } from "./daemon.ts";
 import { journalFile, mirrorLayout, registryFile, settingsFile } from "./mirror-layout.ts";
@@ -67,6 +69,7 @@ export class DeviceStores extends Context.Service<
     readonly create: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly admit: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly connect: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
+    readonly saveSession: (account: string, generation: string, session: Redacted.Redacted<SignedSession>) => Effect.Effect<void, CatalogError>;
     readonly remove: (row: Unnamed) => Effect.Effect<void, CatalogError>;
     readonly retire: (account: string) => Effect.Effect<void>;
     readonly endSession: (account: string) => Effect.Effect<void, CatalogError>;
@@ -592,6 +595,7 @@ export const layerPlatform = (place: MirrorPlace) =>
           }),
         admit: (account, generation) => alone(({ handles }) => Effect.mapError(handles.admit(account, generation), storeLockedBy)),
         connect: (account, generation) => alone(({ handles }) => Effect.andThen(handles.admit(account, generation), handles.connect(account, generation)).pipe(Effect.catchDefect(Effect.fail), Effect.catch(refusedAs(mirrorStore(account), fileOf(account, generation))))),
+        saveSession: (account, generation, session) => alone(({ handles }) => sessionWritten(handles.borrow, account, Redacted.value(session)).pipe(Effect.catchDefect(Effect.fail), Effect.catch(refusedAs(mirrorStore(account), fileOf(account, generation))))),
         remove: ({ store, generation }) =>
           alone(() => {
             if (store === null || generation === null) return Effect.void;
