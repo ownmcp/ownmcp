@@ -167,7 +167,7 @@ test.describe("while the private network says nothing", () => {
 
   test("the page of one site of an assistant on this device names the assistant", async ({ page }) => {
     await open(page, [], { holding: [whole], path: "/assistant/claude-code/linkedin" });
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Code / LinkedIn");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("LinkedIn");
   });
 
   test("Activity loads", async ({ page }) => {
@@ -338,7 +338,7 @@ test.describe("the page of an assistant on the private network", () => {
       if (linkedin !== undefined) window.ownmcpShell.access = { ...access, integrations: { ...access.integrations, linkedin: { ...linkedin, actions: [{ name: "read_inbox", effect: "read", origins: ["https://www.linkedin.com"], entities: [{ id: "conversation" }] }] } } };
     });
     await main.locator("[data-account] a").click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Code (ownmcp) / LinkedIn");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("LinkedIn");
     await expect(main.getByText("This assistant can look things up. Nothing changes on LinkedIn.", { exact: true })).toBeVisible();
     await main.getByRole("checkbox", { name: /read.inbox/i }).click();
     await main.getByRole("button", { name: "Save", exact: true }).click();

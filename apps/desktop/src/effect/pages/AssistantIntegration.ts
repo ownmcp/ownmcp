@@ -52,7 +52,7 @@ const IntegrationMessage = UiSchema.TaggedEnum({
 });
 
 const IntegrationEvents = UiSchema.TaggedEnum({
-  Named: { label: Schema.NullOr(Schema.String) },
+  Named: { holder: Schema.NullOr(Schema.String), label: Schema.NullOr(Schema.String) },
 });
 
 class SaveIntegration extends Command.Service<SaveIntegration>()("ownmcp/SaveIntegration", {
@@ -136,7 +136,7 @@ export const AssistantIntegrationNoDeps = Html.component({
     const holder = $.model.profile ?? $.model.registration;
     const named = (held: ClientProfile | ClientRegistration | null, next: AccessView | null) => {
       const title = titleOf(held);
-      return IntegrationEvents.Named({ label: title === null ? null : `${title} / ${label(next) ?? integration}` });
+      return IntegrationEvents.Named({ holder: title, label: title === null ? null : (label(next) ?? integration) });
     };
     const edit = (change: (draft: Draft, accounts: ReadonlyArray<Account>) => Draft) =>
       access === null ? $ : $.evolve({ access: { ...access, draft: change(access.draft, ownAccounts(access.accounts, integration)) } });
