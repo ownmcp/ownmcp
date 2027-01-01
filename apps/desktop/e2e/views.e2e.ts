@@ -772,18 +772,23 @@ for (const { name, path, tags, content } of pages) {
 }
 
 for (const { name, path, tags, content } of pages.filter(({ tags }) => tags.some((tag) => tag === "client list") && tags.length > 1)) {
+  const facts = tags.filter((tag) => tag === "limit show" || tag === "schedule show");
+  const own = tags.filter((tag) => tag !== "limit show" && tag !== "schedule show");
+
   test(`${name} shows no failure when the engine pauses between its two reads`, async ({ page }) => {
     await page.goto(path);
     await running(page);
     await expect(content(page)).toBeVisible();
     await settle(page);
-    const { refused } = await reads(page, tags);
-    await page.evaluate((tags) => (window.ownmcpShell.holding = tags), tags);
+    await expect.poll(async () => (await reads(page, facts)).read).toEqual(facts.map(() => 2));
+    const { refused } = await reads(page, own);
+    await page.evaluate((tags) => (window.ownmcpShell.holding = tags), own);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
+    await expect.poll(async () => (await reads(page, facts)).read).toEqual(facts.map(() => 4));
     await enter(page, "paused");
     await page.evaluate(() => window.ownmcpShell.release());
-    await expect.poll(async () => (await reads(page, tags)).refused).toBeGreaterThan(refused);
+    await expect.poll(async () => (await reads(page, own)).refused).toBeGreaterThan(refused);
     await settle(page);
     await expect(line(page).or(page.getByRole("alert"))).toHaveCount(0);
     await expect(content(page)).toBeVisible();
