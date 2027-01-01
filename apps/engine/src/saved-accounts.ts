@@ -41,7 +41,7 @@ export type Published = Confirmed | { readonly _tag: "AlreadyConnected"; readonl
 export class SavedAccounts extends Context.Service<
   SavedAccounts,
   {
-    readonly prepare: (integration: string, site?: string) => Effect.Effect<Prepared, CatalogError>;
+    readonly prepare: (integration: string, site?: string, attempt?: string) => Effect.Effect<Prepared, CatalogError>;
     readonly publish: (prepared: Prepared, person: Person, limit: AccountLimit, label?: string, signedIn?: SignedIn) => Effect.Effect<Published, CatalogError>;
     readonly confirm: (account: string, connection: number, limit: AccountLimit, person?: Person) => Effect.Effect<Confirmed, CatalogError>;
     readonly abandon: (attempt: string) => Effect.Effect<void, CatalogError>;
@@ -254,13 +254,12 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
 
       const abandon = (attempt: string) => owing(abandoned(attempt), abandoned(attempt));
 
-      const prepare = (integration: string, site?: string) =>
+      const prepare = (integration: string, site?: string, attempt: string = Bun.randomUUIDv7()) =>
         Effect.uninterruptible(
           Effect.gen(function* () {
             yield* registry.known;
             yield* stores.ensure;
             yield* repaid;
-            const attempt = Bun.randomUUIDv7();
             const folder = freshSelector();
             const written = Effect.andThen(fence.use((held) => held.proposed(attempt, folder, firstGeneration)), Effect.mapError(stores.create(folder, firstGeneration), withoutFolder));
             yield* Effect.onError(written, () => Effect.ignore(abandon(attempt)));

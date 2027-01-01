@@ -12,7 +12,7 @@ export const AccountConnectRequest: Schema.Union<readonly [Schema.Struct<{
     readonly label: Schema.optionalKey<Schema.decodeTo<Schema.String, Schema.String, never, never>>;
     readonly account: Schema.optionalKey<Schema.Never>;
     readonly form: Schema.optionalKey<Schema.Literal<"start">>;
-    readonly attempt: Schema.optionalKey<Schema.Never>;
+    readonly attempt: Schema.optionalKey<Schema.String>;
     readonly state: Schema.optionalKey<Schema.Never>;
     readonly step: Schema.optionalKey<Schema.Never>;
 }>, Schema.Struct<{
@@ -20,7 +20,7 @@ export const AccountConnectRequest: Schema.Union<readonly [Schema.Struct<{
     readonly integration: Schema.optionalKey<Schema.Never>;
     readonly label: Schema.optionalKey<Schema.Never>;
     readonly form: Schema.optionalKey<Schema.Literal<"start">>;
-    readonly attempt: Schema.optionalKey<Schema.Never>;
+    readonly attempt: Schema.optionalKey<Schema.String>;
     readonly state: Schema.optionalKey<Schema.Never>;
     readonly step: Schema.optionalKey<Schema.Never>;
 }>, Schema.Struct<{

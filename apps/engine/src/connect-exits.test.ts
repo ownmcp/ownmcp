@@ -101,4 +101,18 @@ describe("ownmcp account connect", () => {
       closed: { exitCode: 1, output: { error: { _tag: "DesktopAppNotRunning", code: "desktop_app_not_running" } } },
     });
   });
+
+  test("ends the same start again with the code of the sign-in, and a second attempt beside it with 1", async () => {
+    const [root, home] = [scratch("exits-again-root"), scratch("exits-again-home")];
+    const engine = await connectEngineAt(root, scriptedBrowser(root), { home });
+    engines.push(engine);
+    const [mine, other] = [Bun.randomUUIDv7(), Bun.randomUUIDv7()];
+    const command = (...args: ReadonlyArray<string>) => cliChild(childEnvironment(home), ["account", "connect", ...args]);
+    const starts = (named: string) => command("--integration", integration, "--attempt", named);
+    const seen = [await starts(mine), await starts(mine), await starts(other), await command("--form", "cancel", "--attempt", mine), await starts(mine), await starts(other)];
+    const waits = () => ({ exitCode: 6, output: { state: "waiting", attempt: mine } });
+    const cancelled = () => ({ exitCode: 5, output: { state: "cancelled", attempt: mine, by: "caller" } });
+    const refused = () => ({ exitCode: 1, output: { error: { _tag: "AttemptActive", code: "attempt_active" } } });
+    expect(seen).toMatchObject([waits(), waits(), refused(), cancelled(), cancelled(), refused()]);
+  });
 });

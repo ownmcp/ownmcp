@@ -105,12 +105,12 @@ export const connectAccount = (request: AccountConnectRequest) =>
     const principal = yield* Principal;
     const guest = principal._tag === "Owner" ? undefined : yield* guestFor(principal);
     if (request.form === "follow") return yield* (guest === undefined ? connects.follow(request.attempt, request.state, request.step) : connects.followFor(guest, request.attempt, request.state, request.step));
-    if (request.attempt !== undefined) {
+    if (request.integration === undefined && request.account === undefined) {
       if (guest !== undefined) return yield* Effect.fail(grantDenied);
       return yield* (request.form === "present" ? connects.present(request.attempt, request.step) : connects.cancel(request.attempt));
     }
     const target = request.account === undefined ? { integration: request.integration, label: request.label } : { account: request.account };
-    return yield* (guest === undefined ? connects.start(target) : connects.startFor(guest, target));
+    return yield* (guest === undefined ? connects.start(target, request.attempt) : connects.startFor(guest, target, request.attempt));
   });
 
 const ownerAlone = Effect.flatMap(Principal, ({ _tag }) => (_tag === "Owner" ? Effect.void : Effect.fail(grantDenied)));
