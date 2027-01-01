@@ -98,6 +98,8 @@ Telegram shows why. Private chats and basic groups share one count of messages, 
 
 The engine refuses a deletion without a thread from any other bridge. If it finds two messages with the id, it deletes neither and records a gap.
 
+Up to three letters in a row from a message deleted on its own can stay in the encrypted search index, and no search finds them.
+
 ### Health
 
 The bridge reports a lost connection, because only it knows whether the phone or the provider is away. It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back. The engine reports one thing itself: that the worker has ended.
