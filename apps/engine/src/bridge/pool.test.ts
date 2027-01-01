@@ -1,0 +1,609 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
+import { DateTime, Duration, Effect, Fiber, type Schema } from "effect";
+import { pooled } from "../../test/bridge/pooled.ts";
+import { bridge, registryOf } from "../../test/bridge/library.ts";
+import { isAlive, settled } from "../../test/bridge/worker.ts";
+import { scratch } from "../../test/harness.ts";
+import { fileFence } from "../fence-file.ts";
+import { bridges } from "./bridges.ts";
+import { isAdmitted } from "./admitted.ts";
+import { fetchLibrary } from "./intake.ts";
+import type { BridgeAccount, PoolOptions } from "./pool.ts";
+import type { BridgeCalls, Health } from "./remote.ts";
+import { bridgeStops } from "./stops.ts";
+
+const read = (name: string, input: Schema.Json = 1) => ({ operations }: BridgeCalls) => {
+  const own = operations?.[name];
+  return own?.effect === "read" ? own.run(input) : Effect.die(new Error(`no read ${name}`));
+};
+const post = (text: string, account = "a") => ({ post: send }: BridgeCalls) => send?.({ id: WriteRequestId.make(text), thread: { platform: "probe", account, id: ThreadId.make("t") }, content: { text } }) ?? Effect.die(new Error("no post"));
+const failureOf = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A, E>) => Effect.runPromise(Effect.match(call, { onSuccess: () => "answered", onFailure: ({ _tag }) => _tag }));
+
+describe("the worker of an account", () => {
+  test("starts once for two first calls, and stays for the next one", async () => {
+    const { use, starts, healthOf } = await pooled();
+    const before = await healthOf("a");
+    const answers = await Effect.runPromise(Effect.all([use("a", read("echo", 1)), use("a", read("echo", 2))], { concurrency: "unbounded" }));
+    expect({ before, answers, later: await Effect.runPromise(use("a", read("echo", 3))), starts: starts("a"), health: await healthOf("a") }).toEqual({ before: { state: "disconnected", isDue: false }, answers: [1, 2], later: 3, starts: 1, health: { state: "ready", isDue: false } });
+  }, 30_000);
+
+  test("starts 6 times in all when it ends at each start, and the other account answers meanwhile", async () => {
+    const { use, plant, starts, healthOf } = await pooled();
+    plant("a", "crash");
+    expect(await failureOf(use("a", read("echo")))).toBe("SessionUnavailable");
+    const during = { health: await healthOf("a"), other: await Effect.runPromise(use("b", read("echo", 1))) };
+    expect(during).toEqual({ health: { state: "disconnected", isDue: true }, other: 1 });
+    await settled(() => starts("a") === 6, 20_000);
+    await Bun.sleep(1_500);
+    expect({ starts: starts("a"), health: await healthOf("a"), next: await failureOf(use("a", read("echo"))), after: starts("a"), other: starts("b") }).toEqual({ starts: 6, health: { state: "disconnected", isDue: false }, next: "SessionUnavailable", after: 6, other: 1 });
+  }, 60_000);
+
+  test("comes back after a crash without sending the write again", async () => {
+    const { use, starts, notes } = await pooled();
+    const sent = await Effect.runPromise(use("a", post("exit")));
+    await settled(() => starts("a") === 2);
+    const answer = await Effect.runPromise(use("a", read("echo", 1)));
+    expect({ sent: sent._tag, answer, notes: notes().filter((note) => note.startsWith("sent")) }).toEqual({ sent: "Unknown", answer: 1, notes: ["sent exit"] });
+  }, 30_000);
+
+  test("hands over what its bridge reports before anyone calls it", async () => {
+    const taken: string[] = [];
+    const { use, plant, healthOf } = await pooled({ takes: ({ account }, { _tag }) => Effect.sync(() => void taken.push(`${account} ${_tag}`)) });
+    plant("a", "speaks-first");
+    await Effect.runPromise(use("a", () => Effect.void));
+    await settled(() => taken.length > 0);
+    await Bun.sleep(100);
+    expect({ taken, health: await healthOf("a") }).toEqual({ taken: ["a Batch"], health: { state: "rate_limited", isDue: true } });
+  });
+
+  test("that is signed out starts no more by itself", async () => {
+    const { use, plant, starts, healthOf } = await pooled();
+    plant("a", "signed-out");
+    expect(await failureOf(use("a", read("echo")))).toBe("SessionUnavailable");
+    await Bun.sleep(300);
+    expect({ starts: starts("a"), health: await healthOf("a") }).toEqual({ starts: 1, health: { state: "signed_out", isDue: false } });
+  }, 30_000);
+
+  test("starts again after a renewal, however often it was signed out before", async () => {
+    const { pool, use, plant, starts, healthOf, directoryOf } = await pooled();
+    plant("a", "signed-out");
+    for (let count = 1; count <= 7; count += 1) await failureOf(use("a", read("echo")));
+    const before = { starts: starts("a"), health: (await healthOf("a")).state };
+    rmSync(path.join(directoryOf("a"), "signed-out"));
+    await Effect.runPromise(pool.renew(["a"]));
+    expect({ before, answer: await Effect.runPromise(use("a", read("echo", 1))) }).toEqual({ before: { starts: 6, health: "signed_out" }, answer: 1 });
+  }, 30_000);
+
+  test("is busy while its limit of calls waits for the start", async () => {
+    const { pool, use } = await pooled();
+    const calls = Array.from({ length: 32 }, () => Effect.runPromise(use("a", read("echo", 1))));
+    const during = pool.busy("a") !== undefined;
+    await Promise.all(calls);
+    expect({ during, after: pool.busy("a") }).toEqual({ during: true, after: undefined });
+  }, 30_000);
+
+  test("whose settings cannot be read once starts with the next call", async () => {
+    let isBroken = true;
+    const { use } = await pooled({}, (account) => {
+      if (isBroken) throw new Error("disk");
+      return account;
+    });
+    const first = await failureOf(use("a", read("echo")));
+    isBroken = false;
+    expect({ first, next: await Effect.runPromise(use("a", read("echo", 1))) }).toEqual({ first: "SessionUnavailable", next: 1 });
+  }, 30_000);
+
+  test("names when the next start is due", async () => {
+    const { use, plant, pool } = await pooled({ restartMillis: 60_000 });
+    plant("a", "crash");
+    const from = Date.now();
+    await failureOf(use("a", read("echo")));
+    const { until } = await Effect.runPromise(pool.health("a"));
+    const wait = until === undefined ? 0 : DateTime.toEpochMillis(until) - from;
+    expect({ isAbout: wait > 55_000 && wait < 90_000, next: await failureOf(use("a", read("echo"))) }).toEqual({ isAbout: true, next: "SessionUnavailable" });
+  }, 30_000);
+});
+
+describe("a bridge that may not run", () => {
+  const cases: readonly (readonly [string, Partial<PoolOptions>, (account: BridgeAccount) => BridgeAccount, Health["state"]])[] = [
+    ["outside of the fixed list", { admits: isAdmitted }, (account) => account, "incompatible"],
+    ["that the lock lacks", { admits: () => true }, (account) => ({ ...account, bridge: "other" }), "incompatible"],
+    ["from a folder without the switch", {}, (account) => ({ ...account, development: "/nowhere" }), "incompatible"],
+    ["that is withdrawn", { isStopped: () => true }, (account) => account, "disconnected"],
+  ];
+  test.each(cases)("%s starts no process", async (_, options, change, state) => {
+    const { use, pids, healthOf } = await pooled(options, change);
+    expect({ next: await failureOf(use("a", read("echo"))), pids: pids(), health: await healthOf("a") }).toEqual({ next: "SessionUnavailable", pids: [], health: { state, isDue: false } });
+  }, 30_000);
+
+  test("is in no list of the engine", () => {
+    expect(Object.keys(bridges).filter((id) => !isAdmitted(id))).toEqual([]);
+  });
+
+  test("from a folder runs with the switch", async () => {
+    const folder = scratch("folder-bridge");
+    writeFileSync(path.join(folder, "bridge.ts"), `import { probeBridge } from ${JSON.stringify(path.join(import.meta.dir, "../../test/bridge/probe-bridge.ts"))};\nexport default probeBridge("");\n`);
+    const { use } = await pooled({ isDevelopment: true }, (account) => ({ ...account, development: folder }));
+    expect(await Effect.runPromise(use("a", read("echo", 7)))).toBe(7);
+  }, 30_000);
+});
+
+describe("the library of a running worker", () => {
+  test("is checked once for a start and five calls", async () => {
+    const { pool, use, place, healthOf } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const [tree] = await Effect.runPromise(place.worker.library.generations.trees(bridge));
+    writeFileSync(path.join(tree?.folder ?? "", "node_modules", "app", "index.js"), "changed");
+    const answers = [];
+    for (const number of [1, 2, 3, 4, 5]) answers.push(await Effect.runPromise(use("a", read("echo", number))));
+    await Effect.runPromise(pool.retire("a"));
+    expect({ answers, next: await failureOf(use("a", read("echo"))), health: await healthOf("a") }).toEqual({ answers: [1, 2, 3, 4, 5], next: "SessionUnavailable", health: { state: "incompatible", isDue: false } });
+  }, 30_000);
+
+  test("stays when a new tree is published, and the next start takes the new one", async () => {
+    const { pool, use, place, starts } = await pooled();
+    const { library } = place.worker;
+    const held = async () => (await Effect.runPromise(library.generations.trees(bridge))).map(({ state, leases }) => `${state} ${leases}`).toSorted();
+    await Effect.runPromise(use("a", read("echo")));
+    const { registry, stop } = registryOf(place.release.archives);
+    await Effect.runPromise(fetchLibrary({ ...library, registry }, bridge));
+    await stop();
+    const during = { answer: await Effect.runPromise(use("a", read("echo", 2))), starts: starts("a"), trees: await held() };
+    await Effect.runPromise(pool.renew(["a"]));
+    expect({ during, next: await Effect.runPromise(use("a", read("echo", 3))), trees: await held() }).toEqual({ during: { answer: 2, starts: 1, trees: ["selected 0", "unselected 1"] }, next: 3, trees: ["selected 1", "unselected 0"] });
+  }, 30_000);
+});
+
+describe("a private folder that another process holds", () => {
+  test("starts no bridge until it is free", async () => {
+    const { use, directoryOf, starts, healthOf } = await pooled({ limits: { lockMillis: 100 }, restartMillis: 300 });
+    const during = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* fileFence(path.join(directoryOf("a"), "writer.lock"));
+          return yield* Effect.promise(async () => ({ next: await failureOf(use("a", read("echo"))), starts: starts("a"), health: await healthOf("a") }));
+        }),
+      ),
+    );
+    await settled(() => starts("a") === 1);
+    expect({ during, later: await Effect.runPromise(use("a", read("echo", 1))), starts: starts("a") }).toEqual({ during: { next: "SessionUnavailable", starts: 0, health: { state: "disconnected", isDue: true } }, later: 1, starts: 1 });
+  }, 30_000);
+});
+
+describe("the withdrawal of a running bridge", () => {
+  const withdrawable = async () => {
+    const stops = bridgeStops([]);
+    return { stops, ...(await pooled({ isStopped: stops.isStopped })) };
+  };
+
+  test("sends nothing from the moment of the stop, before its worker has ended", async () => {
+    const { stops, use, notes, pids } = await withdrawable();
+    await Effect.runPromise(use("a", read("echo")));
+    stops.set([bridge]);
+    expect({ next: await failureOf(use("a", post("late"))), sent: notes().filter((note) => note.startsWith("sent")), alive: pids().filter(isAlive).length }).toEqual({ next: "SessionUnavailable", sent: [], alive: 1 });
+  }, 30_000);
+
+  test("answers a call that left before, ends the worker, and runs again once the stop is gone", async () => {
+    const { stops, pool, use, notes, pids, starts } = await withdrawable();
+    const program = Effect.gen(function* () {
+      yield* use("a", read("echo"));
+      const slow = yield* Effect.forkChild(use("a", read("slow", 5)), { startImmediately: true });
+      yield* Effect.sleep(Duration.millis(100));
+      yield* pool.renew(["a"], () => stops.set([bridge]));
+      return yield* Fiber.join(slow);
+    });
+    const before = await Effect.runPromise(program);
+    const during = { next: await failureOf(use("a", post("late"))), alive: pids().filter(isAlive), starts: starts("a"), sent: notes().filter((note) => note.startsWith("sent")) };
+    stops.set([]);
+    expect({ before, during, back: await Effect.runPromise(use("a", read("echo", 6))), starts: starts("a") }).toEqual({ before: 5, during: { next: "SessionUnavailable", alive: [], starts: 1, sent: [] }, back: 6, starts: 2 });
+  }, 30_000);
+});
+
+describe("the log of a worker", () => {
+  const canary = "canary-of-a-message";
+
+  test("names its start and its end, and no message, key, exception or account folder", async () => {
+    const { pool, use, starts, logs } = await pooled();
+    await Effect.runPromise(use("a", post(canary)));
+    await Effect.runPromise(use("a", read("add", { key: canary, add: canary })));
+    await Effect.runPromise(use("a", read("flood", { events: 1, bytes: 1 })));
+    await failureOf(use("a", read("throws")));
+    await failureOf(use("a", read("exit")));
+    await settled(() => starts("a") === 2 && logs.length === 5);
+    await Effect.runPromise(pool.retire("a"));
+    expect(logs).toEqual(["started", "is ready", "ended: exited", "started", "is ready", "ended: ended"].map((fact) => `bridge worker of account a ${fact}`));
+  }, 30_000);
+
+  test("names why no process started", async () => {
+    const { use, logs, place } = await pooled();
+    const [tree] = await Effect.runPromise(place.worker.library.generations.trees(bridge));
+    writeFileSync(path.join(tree?.folder ?? "", "node_modules", "app", "index.js"), canary);
+    await failureOf(use("a", read("echo")));
+    expect(logs).toEqual(["bridge worker of account a did not start: changed file"]);
+  }, 30_000);
+});
+
+describe("the end of the worker of an account", () => {
+  test("by a renewal lets the running call answer, saves until the end, and the next call starts anew", async () => {
+    const { pool, use, starts, notes, sessionOf } = await pooled();
+    const program = Effect.gen(function* () {
+      yield* use("a", read("echo"));
+      const slow = yield* Effect.forkChild(use("a", read("slow", 5)), { startImmediately: true });
+      yield* Effect.sleep(Duration.millis(100));
+      yield* pool.renew(["a"]);
+      return yield* Fiber.join(slow);
+    });
+    const answer = await Effect.runPromise(program);
+    const ended = notes().filter((note) => note.startsWith("end"));
+    expect({ answer, ended, kept: [...sessionOf("a").keys()], next: await Effect.runPromise(use("a", read("echo", 1))), starts: starts("a") }).toEqual({ answer: 5, ended: ["end Success"], kept: ["end"], next: 1, starts: 2 });
+  }, 30_000);
+
+  test.each(["a renewal", "the end of the engine"])("by %s during the start saves a token that is renewed there", async (kind) => {
+    const { pool, use, close, plant, notes, sessionOf } = await pooled();
+    plant("a", "renews");
+    const call = Effect.runFork(Effect.exit(use("a", read("echo"))));
+    await settled(() => notes().includes("renewal sent"));
+    await (kind === "a renewal" ? Effect.runPromise(pool.renew(["a"])) : close());
+    const kept = new TextDecoder().decode(sessionOf("a").get("token"));
+    await Effect.runPromise(Fiber.interrupt(call));
+    expect(kept).toBe("new");
+  }, 30_000);
+
+  test("during the start saves a renewed token after the limit of the start", async () => {
+    const { pool, use, plant, notes, logs, sessionOf } = await pooled({ limits: { readyMillis: 3_900, cleanEndMillis: 20_000 } });
+    for (const name of ["renews", "slow-renewal"]) plant("a", name);
+    const call = Effect.runFork(Effect.exit(use("a", read("echo"))));
+    await settled(() => notes().includes("renewal sent"));
+    await Effect.runPromise(pool.renew(["a"]));
+    const kept = new TextDecoder().decode(sessionOf("a").get("token"));
+    await Effect.runPromise(Fiber.interrupt(call));
+    expect({ kept, log: logs.slice(0, 2) }).toEqual({ kept: "new", log: ["bridge worker of account a started", "bridge worker of account a ended: ended"] });
+  }, 30_000);
+
+  test("by a renewal during the start answers both calls that wait", async () => {
+    const { pool, use, plant, starts } = await pooled();
+    plant("a", "slow-start");
+    const calls = [1, 2].map((input) => Effect.runPromise(use("a", read("echo", input))));
+    await settled(() => starts("a") === 1);
+    await Effect.runPromise(pool.renew(["a"]));
+    expect({ answers: await Promise.all(calls), starts: starts("a") }).toEqual({ answers: [1, 2], starts: 2 });
+  }, 30_000);
+
+  test("by a disconnect is soon while its private folder is held", async () => {
+    const { pool, use, directoryOf, logs } = await pooled();
+    const ms = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* fileFence(path.join(directoryOf("a"), "writer.lock"));
+          return yield* Effect.promise(async () => {
+            const call = failureOf(use("a", read("echo")));
+            await settled(() => logs.length === 1);
+            await Bun.sleep(1_500);
+            const from = performance.now();
+            await Effect.runPromise(pool.retire("a"));
+            await call;
+            return performance.now() - from;
+          });
+        }),
+      ),
+    );
+    expect(ms).toBeLessThan(3_000);
+  }, 30_000);
+
+  test("answers a call that waits for the start when the engine ends", async () => {
+    const { use, close, plant, starts } = await pooled();
+    plant("a", "slow-start");
+    const call = failureOf(use("a", read("echo")));
+    await settled(() => starts("a") === 1);
+    await close();
+    expect(await call).toBe("SessionUnavailable");
+  }, 30_000);
+
+  test("by a renewal leaves no second worker when the first one crashes meanwhile", async () => {
+    const { pool, use, pids } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const holding = Effect.runFork(use("a", (connection) => Effect.andThen(Effect.exit(read("hang")(connection)), Effect.sleep("1 second"))));
+    await settled(() => pool.busy("a") === undefined);
+    const renewing = Effect.runPromise(pool.renew(["a"]));
+    for (const pid of pids()) process.kill(pid, "SIGKILL");
+    await renewing;
+    await Effect.runPromise(Fiber.await(holding));
+    expect({ alive: pids().filter(isAlive).length, started: pids().length, next: await Effect.runPromise(use("a", read("echo", 1))) }).toEqual({ alive: 0, started: 1, next: 1 });
+  }, 30_000);
+
+  test("by a disconnect cuts a renewal short, and saves nothing more", async () => {
+    const { pool, use, sessionOf } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const hanging = Effect.runFork(Effect.exit(use("a", read("hang"))));
+    await Bun.sleep(100);
+    const renewing = Effect.runPromise(pool.renew(["a"], () => {}, Duration.seconds(20)));
+    const from = performance.now();
+    await Effect.runPromise(pool.retire("a"));
+    const isSoon = performance.now() - from < 6_000;
+    await renewing;
+    await Effect.runPromise(Fiber.await(hanging));
+    expect({ isSoon, kept: sessionOf("a").size }).toEqual({ isSoon: true, kept: 0 });
+  }, 40_000);
+
+  test("by a disconnect starts nothing for a call that waited", async () => {
+    const { pool, use, plant, starts } = await pooled();
+    plant("a", "slow-start");
+    const call = failureOf(use("a", read("echo")));
+    await settled(() => starts("a") === 1);
+    await Effect.runPromise(pool.retire("a"));
+    expect({ call: await call, starts: starts("a") }).toEqual({ call: "SessionUnavailable", starts: 1 });
+  }, 30_000);
+
+  test("by a crash takes its events and saves before the next worker starts", async () => {
+    const taken: number[] = [];
+    let saves = 0;
+    const { use, starts, pids, notes, sessionOf } = await pooled({ takes: ({ generation }) => Effect.andThen(Effect.sleep("100 millis"), Effect.sync(() => void taken.push(generation))) }, (account) => ({
+      ...account,
+      keeper: { ...account.keeper, save: (change, isCurrent) => Effect.andThen(Effect.sleep((saves += 1) === 1 ? "1500 millis" : "0 millis"), account.keeper.save(change, isCurrent)) },
+    }));
+    await Effect.runPromise(use("a", read("echo")));
+    const calls = [read("add", { key: "token", add: "old" }), read("flood", { events: 20, bytes: 1 })].map((call) => Effect.runFork(Effect.exit(use("a", call))));
+    await settled(() => saves === 1 && notes().includes("left 0"));
+    for (const pid of pids()) process.kill(pid, "SIGKILL");
+    await settled(() => starts("a") === 2);
+    const before = taken.length;
+    await Effect.runPromise(use("a", read("add", { key: "token", add: "-new" })));
+    await Bun.sleep(1_800);
+    for (const call of calls) await Effect.runPromise(Fiber.await(call));
+    expect({ token: new TextDecoder().decode(sessionOf("a").get("token")), before, late: taken.length - before }).toEqual({ token: "old-new", before: 20, late: 0 });
+  }, 30_000);
+
+  test("by a pause right after a crash names no new start", async () => {
+    let taken = 0;
+    const { pool, use, pids, starts, healthOf } = await pooled({ restartMillis: 300, takes: () => Effect.andThen(Effect.sleep("100 millis"), Effect.sync(() => (taken += 1))) });
+    await Effect.runPromise(use("a", read("echo")));
+    const call = Effect.runFork(Effect.exit(use("a", read("flood", { events: 20, bytes: 1 }))));
+    await settled(() => taken > 0);
+    for (const pid of pids()) process.kill(pid, "SIGKILL");
+    await Effect.runPromise(Fiber.await(call));
+    const before = await healthOf("a");
+    const resting = Effect.runPromise(pool.rest("a"));
+    const during = await healthOf("a");
+    await resting;
+    await Bun.sleep(900);
+    expect({ before, during, starts: starts("a") }).toEqual({ before: { state: "disconnected", isDue: true }, during: { state: "disconnected", isDue: false }, starts: 1 });
+  }, 30_000);
+
+  test("by a crash during a renewal names no new start", async () => {
+    const taking = Promise.withResolvers<void>();
+    let hasTaken = false;
+    const { pool, use, pids, starts, healthOf } = await pooled({ takes: () => Effect.andThen(Effect.sync(() => (hasTaken = true)), Effect.promise(() => taking.promise)) });
+    const betweenTwoCalls = Effect.runFork(use("a", () => Effect.never));
+    const call = failureOf(use("a", read("flood", { events: 1, bytes: 1 })));
+    await settled(() => hasTaken);
+    const renewing = Effect.runPromise(pool.renew(["a"], () => {}, Duration.seconds(20)));
+    for (const pid of pids()) process.kill(pid, "SIGKILL");
+    const failure = await call;
+    const isDue: boolean[] = [];
+    for (let look = 0; look < 20; look += 1) {
+      isDue.push((await healthOf("a")).isDue);
+      await Bun.sleep(20);
+    }
+    taking.resolve();
+    await renewing;
+    await Effect.runPromise(Fiber.interrupt(betweenTwoCalls));
+    expect({ failure, isDue: isDue.includes(true), after: await healthOf("a"), starts: starts("a") }).toEqual({ failure: "ChatError", isDue: false, after: { state: "disconnected", isDue: false }, starts: 1 });
+  }, 30_000);
+
+  test.each(["retire", "forget"] as const)("by %s right after a crash saves and takes nothing more", async (how) => {
+    let taken = 0;
+    let saves = 0;
+    const { pool, use, pids, healthOf, sessionOf } = await pooled({ restartMillis: 60_000, takes: () => Effect.andThen(Effect.sleep("100 millis"), Effect.sync(() => (taken += 1))) }, (account) => ({
+      ...account,
+      keeper: { ...account.keeper, save: (change, isCurrent) => Effect.andThen(Effect.andThen(Effect.sync(() => (saves += 1)), Effect.sleep("1 second")), account.keeper.save(change, isCurrent)) },
+    }));
+    await Effect.runPromise(use("a", read("echo")));
+    const calls = [read("add", { key: "token", add: "old" }), read("flood", { events: 40, bytes: 1 })].map((call) => Effect.runFork(Effect.exit(use("a", call))));
+    await settled(() => saves === 1 && taken > 0);
+    for (const pid of pids()) process.kill(pid, "SIGKILL");
+    for (const call of calls) await Effect.runPromise(Fiber.await(call));
+    const health = await healthOf("a");
+    const next = await failureOf(use("a", read("echo")));
+    await Effect.runPromise(pool[how]("a"));
+    const before = taken;
+    await Bun.sleep(1_500);
+    expect({ health, next, isCut: before < 40, kept: sessionOf("a").size, late: taken - before }).toEqual({ health: { state: "disconnected", isDue: true }, next: "SessionUnavailable", isCut: true, kept: 0, late: 0 });
+  }, 30_000);
+
+  test("by a crash keeps a change that the engine is saving", async () => {
+    let saves = 0;
+    const { use, starts, pids, sessionOf } = await pooled({}, (account) => ({
+      ...account,
+      keeper: { ...account.keeper, save: (change, isCurrent) => Effect.andThen(Effect.andThen(Effect.sync(() => (saves += 1)), Effect.sleep("500 millis")), account.keeper.save(change, isCurrent)) },
+    }));
+    await Effect.runPromise(use("a", read("echo")));
+    const call = Effect.runFork(Effect.exit(use("a", read("add", { key: "token", add: "new" }))));
+    await settled(() => saves === 1);
+    for (const pid of pids()) process.kill(pid, "SIGKILL");
+    await settled(() => starts("a") === 2);
+    await Effect.runPromise(Fiber.await(call));
+    expect(new TextDecoder().decode(sessionOf("a").get("token"))).toBe("new");
+  }, 30_000);
+
+  test.each([
+    ["renew", ["token", "end"]],
+    ["rest", ["token", "end"]],
+    ["retire", ["token"]],
+  ] as const)("by %s is over before the engine has ended", async (how, kept) => {
+    const { pool, use, close, notes, pids, sessionOf } = await pooled();
+    await Effect.runPromise(use("a", read("add", { key: "token", add: "new" })));
+    const leaving = Effect.runPromise(how === "renew" ? pool.renew(["a"]) : pool[how]("a"));
+    await Bun.sleep(50);
+    await close();
+    const seen = { alive: pids().filter(isAlive), ends: notes().filter((note) => note.startsWith("end")).length, kept: [...sessionOf("a").keys()] };
+    await leaving;
+    expect(seen).toEqual({ alive: [], ends: 1, kept: [...kept] });
+  }, 30_000);
+
+  test("by a removal takes the private folder before the engine has ended", async () => {
+    const { pool, use, close, directoryOf, pids } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const forgetting = Effect.runPromise(pool.forget("a"));
+    await Bun.sleep(50);
+    await close();
+    const seen = { folder: existsSync(directoryOf("a")), alive: pids().filter(isAlive) };
+    await forgetting;
+    expect(seen).toEqual({ folder: false, alive: [] });
+  }, 30_000);
+
+  test("by a removal takes the private folder although its caller left", async () => {
+    const { pool, use, close, plant, directoryOf, pids } = await pooled();
+    plant("a", "slow-end");
+    await Effect.runPromise(use("a", read("echo")));
+    const forgetting = Effect.runFork(pool.forget("a"));
+    await Bun.sleep(100);
+    const before = existsSync(directoryOf("a"));
+    await Effect.runPromise(Fiber.interrupt(forgetting));
+    await close();
+    expect({ before, after: existsSync(directoryOf("a")), alive: pids().filter(isAlive) }).toEqual({ before: true, after: false, alive: [] });
+  }, 30_000);
+
+  test("by a renewal that waits for a call is soon when the engine ends", async () => {
+    const { pool, use, close, pids } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const hanging = failureOf(use("a", read("hang")));
+    await Bun.sleep(100);
+    const renewing = Effect.runPromise(pool.renew(["a"], () => {}, Duration.seconds(20)));
+    const from = performance.now();
+    await close();
+    const seen = { isSoon: performance.now() - from < 6_000, alive: pids().filter(isAlive) };
+    await renewing;
+    expect({ ...seen, call: await hanging }).toEqual({ isSoon: true, alive: [], call: "ChatError" });
+  }, 40_000);
+
+  test("answers a first call that arrives as the engine ends", async () => {
+    const { use, close } = await pooled();
+    const call = failureOf(use("a", read("echo")));
+    await close();
+    expect(await Promise.race([call, Bun.sleep(5_000).then(() => "no answer")])).toBe("SessionUnavailable");
+  }, 30_000);
+
+  test("by a renewal during the start saves a renewed token before the engine has ended", async () => {
+    const { pool, use, close, plant, notes, sessionOf } = await pooled();
+    plant("a", "renews");
+    const call = Effect.runFork(Effect.exit(use("a", read("echo"))));
+    await settled(() => notes().includes("renewal sent"));
+    const renewing = Effect.runPromise(pool.renew(["a"]));
+    await Bun.sleep(50);
+    await close();
+    const kept = new TextDecoder().decode(sessionOf("a").get("token"));
+    await renewing;
+    await Effect.runPromise(Fiber.interrupt(call));
+    expect(kept).toBe("new");
+  }, 30_000);
+
+  test("by the end of the engine sends no write of a caller that has its connection already", async () => {
+    const { use, close, plant, notes } = await pooled();
+    plant("a", "slow-end");
+    let isReady = false;
+    let write = () => {};
+    const written = new Promise<void>((resolve) => (write = resolve));
+    const sending = Effect.runPromise(use("a", (connection) => Effect.andThen(Effect.sync(() => (isReady = true)), Effect.andThen(Effect.promise(() => written), post("late")(connection)))));
+    await settled(() => isReady);
+    const closing = close();
+    await Bun.sleep(200);
+    write();
+    const { _tag } = await sending;
+    await closing;
+    expect({ _tag, sent: notes().filter((note) => note.startsWith("sent")) }).toEqual({ _tag: "Rejected", sent: [] });
+  }, 30_000);
+
+  test("answers every caller while the engine ends, and sends nothing more", async () => {
+    const accounts = ["a", "b", "c"];
+    const { pool, use, close, plant, notes, pids } = await pooled();
+    for (const account of accounts) plant(account, "slow-end");
+    await Effect.runPromise(Effect.forEach(accounts, (account) => use(account, read("echo")), { concurrency: "unbounded" }));
+    const closing = close();
+    await Bun.sleep(200);
+    const during = await failureOf(use("a", post("late")));
+    await Effect.runPromise(Effect.all([pool.retire("a"), pool.renew(["b"]), pool.rest("c")], { concurrency: "unbounded" }));
+    const alive = pids().filter(isAlive);
+    const after = await Promise.all(accounts.map((account) => failureOf(use(account, read("echo")))));
+    await Effect.runPromise(Effect.forEach(accounts, pool.retire, { concurrency: "unbounded" }));
+    await closing;
+    expect({ during, alive, after, sent: notes().filter((note) => note.startsWith("sent")) }).toEqual({ during: "SessionUnavailable", alive: [], after: ["SessionUnavailable", "SessionUnavailable", "SessionUnavailable"], sent: [] });
+  }, 30_000);
+
+  test("by a renewal waits no longer than its limit for a call", async () => {
+    const { pool, use, healthOf } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const program = Effect.gen(function* () {
+      const hanging = yield* Effect.forkChild(Effect.flip(use("a", read("hang"))), { startImmediately: true });
+      yield* pool.renew(["a"], () => {}, Duration.millis(200));
+      return yield* Fiber.join(hanging);
+    });
+    expect({ lost: (await Effect.runPromise(program))._tag, health: await healthOf("a") }).toEqual({ lost: "ChatError", health: { state: "disconnected", isDue: false } });
+  }, 30_000);
+
+  test("by a disconnect saves nothing more, and refuses a call meanwhile", async () => {
+    const { pool, use, notes, sessionOf, pids, healthOf } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const retiring = Effect.runPromise(pool.retire("a"));
+    const during = await failureOf(use("a", read("echo")));
+    await retiring;
+    expect({ during, ended: notes().filter((note) => note.startsWith("end")), kept: sessionOf("a").size, alive: pids().filter(isAlive), health: await healthOf("a") }).toEqual({ during: "SessionUnavailable", ended: ["end Failure"], kept: 0, alive: [], health: { state: "disconnected", isDue: false } });
+  }, 30_000);
+
+  test("by a pause leaves a worker with a new call alone", async () => {
+    const { pool, use, pids } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const program = Effect.gen(function* () {
+      const hanging = yield* Effect.forkChild(use("a", read("hang")), { startImmediately: true });
+      yield* Effect.sleep(Duration.millis(50));
+      yield* pool.rest("a");
+      const during = pids().filter(isAlive).length;
+      yield* Fiber.interrupt(hanging);
+      yield* pool.rest("a");
+      return { during, after: pids().filter(isAlive).length };
+    });
+    expect(await Effect.runPromise(program)).toEqual({ during: 1, after: 0 });
+  }, 30_000);
+
+  test("by a pause leaves a start alone that a call waits for", async () => {
+    const { pool, use, plant, starts } = await pooled();
+    plant("a", "slow-start");
+    const call = Effect.runPromise(use("a", read("echo", 1)));
+    await settled(() => starts("a") === 1);
+    await Effect.runPromise(pool.rest("a"));
+    expect({ answer: await call, starts: starts("a") }).toEqual({ answer: 1, starts: 1 });
+  }, 30_000);
+
+  test.each(["retire", "rest"] as const)("by %s ends a new start that is due", async (how) => {
+    const { pool, use, plant, starts, healthOf, directoryOf } = await pooled({ restartMillis: 400 });
+    plant("a", "crash");
+    await failureOf(use("a", read("echo")));
+    await Effect.runPromise(pool[how]("a"));
+    const health = await healthOf("a");
+    rmSync(path.join(directoryOf("a"), "crash"));
+    await Bun.sleep(1_500);
+    expect({ starts: starts("a"), health }).toEqual({ starts: 1, health: { state: "disconnected", isDue: false } });
+  }, 30_000);
+
+  test("by a removal takes the private folder with it", async () => {
+    const { pool, use, directoryOf, pids } = await pooled();
+    await Effect.runPromise(use("a", read("echo")));
+    const forgetting = Effect.runPromise(pool.forget("a"));
+    const during = await failureOf(use("a", read("echo")));
+    await forgetting;
+    expect({ during, folder: existsSync(directoryOf("a")), alive: pids().filter(isAlive) }).toEqual({ during: "SessionUnavailable", folder: false, alive: [] });
+  }, 30_000);
+
+  test("by the end of the engine runs side by side for 5 accounts", async () => {
+    const accounts = ["a", "b", "c", "d", "e"];
+    const { use, close, plant, pids, notes } = await pooled();
+    for (const account of accounts) plant(account, "slow-end");
+    await Effect.runPromise(Effect.forEach(accounts, (account) => use(account, read("echo")), { concurrency: "unbounded" }));
+    const from = performance.now();
+    await close();
+    expect({ alive: pids().filter(isAlive), ended: notes().filter((note) => note === "end Success").length, isSoon: performance.now() - from < 6_000 }).toEqual({ alive: [], ended: 5, isSoon: true });
+  }, 60_000);
+});
