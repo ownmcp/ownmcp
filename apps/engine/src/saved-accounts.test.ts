@@ -303,7 +303,7 @@ describe("a registry that cannot be read", () => {
     expect({ failure: await failureOf(engine, engine.saved.prepare(integration)), fence: existsSync(path.dirname(mirrorLayout(root).fence)) }).toEqual({ failure: "StoreRefused", fence: false });
   });
 
-  test("ends a publication with StoreRefused when the answer of the registry is lost, and keeps its row until the registry can tell", async () => {
+  test("ends a publication with OutcomeUnknown when the answer of the registry is lost, and keeps its row until the registry can tell", async () => {
     const root = scratch("saved-lost");
     let lost = false;
     const engine = await started(root, {
@@ -318,7 +318,34 @@ describe("a registry that cannot be read", () => {
     const kept = (await engine.rows()).candidates.map(({ account, number }) => ({ account, number }));
     lost = false;
     await engine.settle(prepared.account);
-    expect({ failure, kept, status: await engine.statusOf(prepared.account), left: (await engine.rows()).candidates }).toEqual({ failure: "StoreRefused", kept: [{ account: prepared.account, number: 0 }], status: "ready", left: [] });
+    expect({ failure, kept, status: await engine.statusOf(prepared.account), left: (await engine.rows()).candidates }).toEqual({ failure: "OutcomeUnknown", kept: [{ account: prepared.account, number: 0 }], status: "ready", left: [] });
+  });
+});
+
+describe("a repair whose account is connected, but whose store opens late", () => {
+  const openedLate = async (label: string, between: (engine: Engine, account: string) => Promise<void>) => {
+    const root = scratch(label);
+    let isLate = false;
+    const engine = await started(root, { stores: (held) => ({ ...held, connect: (...given) => (isLate ? Effect.fail<CatalogError>({ _tag: "StoreLocked" }) : held.connect(...given)) }) });
+    const account = await connect(root, engine, "ann");
+    await engine.disconnect(account);
+    isLate = true;
+    const { _tag: answer } = await engine.run(engine.saved.confirm(account, 2, "several"));
+    isLate = false;
+    const early = await engine.statusOf(account);
+    await between(engine, account);
+    await engine.settle(account);
+    return { answer, early: early === "ready", ready: (await engine.statusOf(account)) === "ready" };
+  };
+
+  test("is connected, and the store opens with the next turn of the account", async () => {
+    expect(await openedLate("saved-late", async () => {})).toEqual({ answer: "Connected", early: false, ready: true });
+  });
+
+  test("does not open the store of an account that was disconnected meanwhile", async () => {
+    expect(await openedLate("saved-late-gone", async (engine, account) => {
+      await engine.disconnect(account);
+    })).toEqual({ answer: "Connected", early: false, ready: false });
   });
 });
 
@@ -602,18 +629,18 @@ describe("the person of a removed account", () => {
     });
   });
 
-  test("learns the class of a store that does not open, and the account stays connected", async () => {
+  test("is connected although the store does not open, and the store opens with the next turn", async () => {
     const root = scratch("saved-unopened");
     const { engine, x } = await removedX(root);
     await engine.close();
     let refuses = true;
     const again = await started(root, { stores: (held) => ({ ...held, connect: (...given) => (refuses ? Effect.fail({ _tag: "StoreLocked" }) : held.connect(...given)) }) });
     const prepared = await prepareFor(root, again, "ann");
-    const failure = await failureOf(again, again.saved.publish(prepared, personOf("ann"), "several"));
+    const { _tag: answer } = await again.publish(prepared, "ann");
     const between = { state: (await rowOf(again, x))?.held?._tag, folder: await folderOf(again, x) };
     refuses = false;
     await again.settle(x);
-    expect({ failure, between, message: await again.messageIn(x), folders: foldersIn(root).includes(x) }).toEqual({ failure: "StoreLocked", between: { state: "Active", folder: prepared.folder }, message: markerBody(x), folders: false });
+    expect({ answer, between, message: await again.messageIn(x), folders: foldersIn(root).includes(x) }).toEqual({ answer: "Connected", between: { state: "Active", folder: prepared.folder }, message: markerBody(x), folders: false });
   });
 
   test("a repair with an old connection number changes nothing in both stores", async () => {

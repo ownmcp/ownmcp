@@ -6,6 +6,9 @@ import { DateTime, Duration, Effect, Fiber, Latch } from "effect";
 import { TestClock } from "effect/testing";
 import { connectedAs, connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
+import { fixtureRecipe, integration } from "../test/platform-engine.ts";
+import { probedBrowser } from "../test/probed-browser.ts";
+import { assistantAt, closeAll } from "../test/registered-accounts.ts";
 import { type Cut, cutting, engineAt, fenceHeld, inFenceFile, personOf, sessionOf, signIn } from "../test/saved-accounts.ts";
 import { began, codeStep, guestWith, pageStep, pinStep, type ScriptedBridge, scriptedBridge, type Seen, settled, type StepsWorld, until, withBridges, wordOf } from "../test/scripted-steps.ts";
 import { mirrorLayout, registryFile } from "./mirror-layout.ts";
@@ -547,6 +550,51 @@ describe("a locked store", () => {
     );
     expect({ seen, runs: after.runs.length }).toEqual({ seen: { locked: "StoreLocked", open: refusedEnd }, runs: 0 });
   });
+
+  test("that another program held when the engine began is opened by the same start again", async () => {
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const first = await withBridges("start-busy", { relay: before }, (world) =>
+      Effect.gen(function* () {
+        const account = yield* world.connected(before, relay, "ann");
+        yield* world.close;
+        return { root: world.root, account };
+      }),
+    );
+    const release = fenceHeld(first.root);
+    const seen = await withBridges(
+      "start-busy",
+      { relay: after },
+      (world) =>
+        Effect.gen(function* () {
+          const held = yield* world.asks({ account: first.account }, mine);
+          release();
+          const again = yield* world.asks({ account: first.account }, mine);
+          yield* until(Effect.sync(() => after.runs.length > 0));
+          return [held, again].map(wordOf);
+        }),
+      { root: first.root, at: began + 5_000 },
+    );
+    expect({ seen, runs: after.runs.length }).toEqual({ seen: ["StoreLocked", "opening"], runs: 1 });
+  });
+
+  test("tells another assistant no more about an ended sign-in than about an id that nobody used", () => {
+    const bridge = scriptedBridge();
+    const [owner, stranger] = [guestWith("default", []), guestWith("work", [])];
+    return withBridges("start-stranger", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        yield* world.beginsFor(bridge, owner, relay, mine);
+        const release = fenceHeld(world.root);
+        refuses(bridge);
+        yield* until(Effect.map(world.followsFor(owner, mine), (seen) => wordOf(seen) === "StoreLocked"));
+        const seen = yield* Effect.forEach([mine, other], (attempt) => Effect.all([world.followsFor(stranger, attempt), world.followsFor(stranger, attempt, "opening"), world.followsFor(stranger, attempt, undefined, "step")]));
+        release();
+        expect(seen).toEqual([
+          [gone, gone, gone],
+          [gone, gone, gone],
+        ]);
+      }),
+    );
+  });
 });
 
 describe("a clock that was 20 minutes ahead", () => {
@@ -905,7 +953,7 @@ describe("a cut at any write of the publication", () => {
     return { agrees: [whole, ...results].every(({ agrees }) => agrees), whole: [whole.result, whole.moves], results: new Set(results.map(({ result }) => result)) };
   };
 
-  type Step = "begins" | "connects" | "connects beside" | "disconnects";
+  type Step = "begins" | "connects" | "connects beside" | "disconnects" | "comes from a later version";
 
   const ruled = async (way: "window" | "bridge", steps: ReadonlyArray<Step>) => {
     const root = path.join(scratch("start-ruled"), "root");
@@ -920,6 +968,11 @@ describe("a cut at any write of the publication", () => {
       if (step === "begins") await engine.inFence((held) => (way === "window" ? held.startPublishing(mine, true) : Effect.asVoid(held.rejoined(mine, account, 1, personOf("ann").scope))));
       if (step === "disconnects") await engine.disconnect(account);
       if (step === "connects") await engine.run(Effect.flatMap(engine.registry.connect(account, await numberNow(), "several"), () => Effect.void));
+      if (step === "comes from a later version") {
+        const accounts = new Database(registryFile(root));
+        accounts.run("UPDATE account SET placement = 'moon'");
+        accounts.close();
+      }
       if (step === "connects beside") await engine.run(engine.saved.confirm(account, await numberNow(), "several", personOf("ann"), other));
     }
     await engine.close();
@@ -942,6 +995,11 @@ describe("a cut at any write of the publication", () => {
   ] as const)("knows of a repair that %s, in a window and at a bridge", async (_, steps, expected) => {
     expect([await ruled("window", steps), await ruled("bridge", steps)]).toMatchObject(["window", "bridge"].map(() => ({ _tag: expected, ...(expected === "Failed" ? { error: { _tag: "OutcomeUnknown" } } : {}) })));
   });
+
+  test("does not know the end of a repair in a window once a later version has changed the account", async () => {
+    expect(await ruled("window", ["begins", "connects", "comes from a later version"])).toEqual({ _tag: "Failed", error: { _tag: "OutcomeUnknown" } });
+  });
+
   test.each([
     ["a new account", "add"],
     ["an add for a connected account", "add again"],
@@ -976,6 +1034,39 @@ describe("a repair in a window that is connected, but whose end cannot be stored
     const again = await second.send({ account, attempt });
     await second.stop();
     expect({ told, again, opened: browser.windows.length - windows }).toEqual({ told: { error: "StoreLocked" }, again: { state: "connected", attempt, account }, opened: 0 });
+  }, 60_000);
+});
+
+describe("a sign-in whose account is connected, but whose store opens late", () => {
+  test("is connected, its account answers, and the end is kept", async () => {
+    const root = scratch("start-opens-late");
+    const browser = probedBrowser(root, fixtureRecipe);
+    const { windows, signsIn, closes } = browser.scripted;
+    const attempt = Bun.randomUUIDv7();
+    let [isPublished, failed] = [false, 0];
+    const fixture = writesFail((statement) => {
+      const isOpening = isPublished && failed === 0 && /^INSERT INTO lifetime /u.test(statement);
+      isPublished ||= /^UPDATE candidate SET account/u.test(statement);
+      if (isOpening) failed += 1;
+      return isOpening;
+    });
+    const recipes = new Map([[integration, fixtureRecipe]]);
+    const first = await connectEngineAt(root, browser, { fixture, recipes });
+    await first.send({ integration, attempt });
+    await first.waits(attempt);
+    signsIn("ann");
+    closes();
+    const told = await first.ends(attempt);
+    const account = (await first.list()).accounts[0]?.selector ?? "";
+    const answer = await (await assistantAt(first.target)).outcome("whoami", { account });
+    await closeAll();
+    await first.stop();
+    const opened = windows.length;
+    const second = await connectEngineAt(root, browser, { recipes });
+    const again = await second.send({ integration, attempt });
+    await second.stop();
+    const connected = { state: "connected", attempt, account } as const;
+    expect({ failed, told, answer, again, opened: windows.length - opened }).toEqual({ failed: 1, told: connected, answer: { id: "ann" }, again: connected, opened: 0 });
   }, 60_000);
 });
 
