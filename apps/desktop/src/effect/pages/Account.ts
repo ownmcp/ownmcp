@@ -432,7 +432,7 @@ export const AccountNoDeps = Html.component({
                 : use === null || !hasSwitch(model)
                   ? row(h).key("unusable").children(h.p.class("text-sm leading-5 font-medium").children(accountCopy.unusable))
                   : row(h).key("usable").children(
-                      texts(h).children(h.label.attr("for", "account-use").class("text-sm leading-5 font-medium").children(accountCopy.use), status(h).children(pending === "pause" ? accountCopy.ending : null)),
+                      texts(h).children(h.label.attr("for", "account-use").class("text-sm leading-5 font-medium").children(accountCopy.use), status(h).children(pending === "pause" ? accountCopy.ending : null), refusal === null || refusal.change === "disconnect" ? null : h.p.attr("role", "alert").class("text-destructive text-xs leading-4 text-pretty wrap-anywhere").children(refusal.text)),
                       Switch(h, {
                         props: { checked: use, readOnly: pending !== null || waiting !== null },
                         onToggle: ({ checked }) => AccountMessage.Toggled({ on: checked }),
@@ -452,7 +452,7 @@ export const AccountNoDeps = Html.component({
                 row(h).children(h.p.class("min-w-0 grow text-sm leading-5 font-medium").children(accountCopy.runsOn), h.p.class("text-muted-foreground shrink-0 text-sm leading-5").children(accountCopy.device)),
               ),
             ),
-        waitingOrFailure(h, { loaded: found !== null, waiting, failure: (explainsList(stores) ? null : unread) ?? refusal?.text ?? (unchecked && !(shows && held !== null) ? uncheckedText : stoppedLine(seen)) }),
+        waitingOrFailure(h, { loaded: found !== null, waiting, failure: (explainsList(stores) ? null : unread) ?? (refusal?.change === "disconnect" ? refusal.text : null) ?? (unchecked && !(shows && held !== null) ? uncheckedText : stoppedLine(seen)) }),
         use === null || site === null || lack !== null || !accountsOpen(stores) ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
         account === null || state === null
           ? null
