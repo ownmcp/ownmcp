@@ -32,8 +32,8 @@ describe("a value typed at a terminal", () => {
     expect({ answer, shown: screen.includes("ann@example.org"), leaked: screen.includes("c4nary") }).toEqual({ answer: { typing: true, seen: ["ann@example.org", "c4nary"] }, shown: true, leaked: false });
   });
 
-  test("a secret one that is pasted with a visible one stays off the screen", async () => {
-    const { screen, answer } = await typedIn(["now", "Address", "*Password"], [["Address:", "ann@example.org\rc4nary\r"]]);
+  test.each(["\r", "\r\n"])("a secret one that is pasted with a visible one stays off the screen, with %j between them", async (ends) => {
+    const { screen, answer } = await typedIn(["now", "Address", "*Password"], [["Address:", `ann@example.org${ends}c4nary${ends}`]]);
     expect({ answer, shown: screen.includes("ann@example.org"), leaked: screen.includes("c4nary") }).toEqual({ answer: { typing: true, seen: ["ann@example.org", "c4nary"] }, shown: true, leaked: false });
   });
 
@@ -56,6 +56,7 @@ describe("a value typed at a terminal", () => {
     ["F1 on the console of Linux", [["PIN:", "12\u001b[[A34\r"]], "1234"],
     ["a letter with Alt", [["PIN:", "12\u001bx34\r"]], "1234"],
     ["Enter inside a sequence", [["PIN:", "1234\u001b[1\r"]], "1234"],
+    ["Ctrl-D after it", [["PIN:", "12\u000434\r"]], "1234"],
     ["Ctrl-U", [["PIN:", "99\u00151234\r"]], "1234"],
   ] satisfies ReadonlyArray<readonly [string, Keys, string]>)("keeps its characters with %s", async (_, keys, seen) => {
     expect((await typedIn(["now", "*PIN"], [...keys])).answer).toEqual({ typing: true, seen: [seen] });
