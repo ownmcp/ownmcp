@@ -646,8 +646,11 @@ describe("a page that is read", () => {
     expect([seen.label, (entriesOf(seen) ?? 0) >= 50 || pageOf(seen)?.unsettled]).toEqual(["read", true]);
   }, 60_000);
 
-  test("a list of tall entries is read to its end, and is whole", async () => {
-    const seen = await inTime("by=window&height=900&ahead=300&end=23");
+  test.each([
+    ["at once", 0],
+    ["after the wheel has reached the end", 600],
+  ])("a list of tall entries that loads more %s is read to its end, and is whole", async (_, delay) => {
+    const seen = await inTime(`by=window&height=900&ahead=300&end=23&delay=${delay}`);
     expect([entriesOf(seen), pageOf(seen)?.unsettled]).toEqual([23, undefined]);
   }, 60_000);
 
