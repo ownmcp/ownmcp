@@ -1,11 +1,13 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { cpSync } from "node:fs";
+import { cpSync, existsSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DateTime, Duration, Effect, Fiber, Latch } from "effect";
 import { TestClock } from "effect/testing";
 import { scratch } from "../test/harness.ts";
-import { type Cut, cutting, engineAt, inFenceFile, personOf, signIn } from "../test/saved-accounts.ts";
+import { type Cut, cutting, engineAt, fenceHeld, inFenceFile, personOf, signIn } from "../test/saved-accounts.ts";
 import { began, codeStep, guestWith, pageStep, pinStep, type ScriptedBridge, scriptedBridge, type Seen, type StepsWorld, until, withBridges, wordOf } from "../test/scripted-steps.ts";
+import { mirrorLayout, registryFile } from "./mirror-layout.ts";
 
 const referenceAt = (time: number, number = 1) => {
   const hex = time.toString(16).padStart(12, "0");
@@ -29,6 +31,29 @@ const cutOff = (root: string) => {
   cpSync(root, copy, { recursive: true, filter: (file) => !file.endsWith("-shm") });
   return copy;
 };
+
+const refuses = (bridge: ScriptedBridge) => bridge.last().ends({ _tag: "Unproven", reason: "Unauthenticated" });
+
+const refusedEnd = { state: "refused", attempt: mine } as const;
+
+const writesFail = (isFailing: (statement: string) => boolean) => ({
+  executed: (file: string, statement: string) => {
+    if (path.basename(file) === path.basename(mirrorLayout("").fence) && /^\s*(?:INSERT|UPDATE|DELETE)\b/iu.test(statement) && isFailing(statement)) throw new Error("The write of the fence failed.");
+  },
+});
+
+const repairing = (world: StepsWorld, bridge: ScriptedBridge) =>
+  Effect.gen(function* () {
+    const account = yield* world.connected(bridge, relay, "ann");
+    yield* world.begins(bridge, { account }, mine);
+    return account;
+  });
+
+const repaired = (world: StepsWorld, bridge: ScriptedBridge, account: string) =>
+  Effect.gen(function* () {
+    const { attempt } = yield* world.begins(bridge, { account });
+    return yield* connects(world, bridge, attempt);
+  });
 
 const startsIn = (root: string) => inFenceFile(root, "SELECT attempt, result FROM sign_in_start ORDER BY attempt");
 
@@ -161,6 +186,28 @@ describe("the same start again", () => {
     );
   });
 
+  test("keeps its own end when a follow and the first start wait for the same unlock", async () => {
+    let isLocked = true;
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const root = await withBridges("start-follow", { relay: before }, (world) => Effect.as(Effect.andThen(world.begins(before, relay, other), Effect.andThen(world.cancels(other), world.close)), world.root));
+    const seen = await withBridges(
+      "start-follow",
+      { relay: after },
+      (world) =>
+        Effect.gen(function* () {
+          yield* world.follow(mine);
+          isLocked = false;
+          yield* Effect.all([world.asks(relay, mine), world.follow(mine), world.cancels(other)], { concurrency: "unbounded" });
+          yield* until(Effect.sync(() => after.runs.length > 0));
+          refuses(after);
+          yield* until(Effect.map(world.connects.running, (running) => running.length === 0));
+          return yield* world.follow(mine);
+        }),
+      { root, at: began + 5_000, fixture: { unavailable: () => isLocked, cause: "ItemLocked" } },
+    );
+    expect(seen).toEqual(refusedEnd);
+  });
+
   test("with the id of a start that chose none is refused, and the sign-in runs on", () => {
     const bridge = scriptedBridge();
     return withBridges("start-returned", { relay: bridge }, (world) =>
@@ -168,6 +215,404 @@ describe("the same start again", () => {
         const { attempt } = yield* world.begins(bridge, relay);
         const [own, foreign] = [yield* world.asks(relay, attempt), yield* world.asksFor(guestWith("first", []), relay, attempt)];
         expect({ own: refusedPath(own), foreign, runs: bridge.runs.length, still: wordOf(yield* world.follow(attempt)) }).toEqual({ own: ["/attempt"], foreign: gone, runs: 1, still: "opening" });
+      }),
+    );
+  });
+});
+
+describe("an end that cannot be stored", () => {
+  test("is not told, and is told and kept once the store can be written", async () => {
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const root = await withBridges("start-held", { relay: before }, (world) =>
+      Effect.gen(function* () {
+        const account = yield* repairing(world, before);
+        const release = fenceHeld(world.root);
+        refuses(before);
+        yield* until(Effect.map(world.follow(mine), (seen) => wordOf(seen) !== "opening"));
+        const held = yield* Effect.all([world.asks({ account }, mine), world.follow(mine), world.cancels(mine)]);
+        release();
+        const first = yield* world.asks({ account }, mine);
+        yield* repaired(world, before, account);
+        expect({ held: held.map(wordOf), first }).toEqual({ held: ["StoreLocked", "StoreLocked", "StoreLocked"], first: refusedEnd });
+        yield* world.close;
+        return { root: world.root, account };
+      }),
+    );
+    const again = await withBridges("start-held", { relay: after }, (world) => world.asks({ account: root.account }, mine), { root: root.root, at: began + 5_000 });
+    expect({ again, runs: after.runs.length }).toEqual({ again: refusedEnd, runs: 0 });
+  });
+
+  test("is stored when the engine closes, or else the restarted engine has ended the sign-in, also after a later repair", async () => {
+    const seen = async (isHeldAtClose: boolean) => {
+      const bridges = [scriptedBridge(), scriptedBridge(), scriptedBridge()] as const;
+      const first = await withBridges("start-held-close", { relay: bridges[0] }, (world) =>
+        Effect.gen(function* () {
+          const account = yield* repairing(world, bridges[0]);
+          const release = fenceHeld(world.root);
+          refuses(bridges[0]);
+          yield* until(Effect.map(world.follow(mine), (word) => wordOf(word) === "StoreLocked"));
+          if (!isHeldAtClose) release();
+          yield* world.close;
+          if (isHeldAtClose) release();
+          return { account, root: world.root };
+        }),
+      );
+      const place = { root: first.root, at: began + 5_000 };
+      const second = await withBridges("start-held-close", { relay: bridges[1] }, (world) => Effect.andThen(repaired(world, bridges[1], first.account), Effect.ensuring(world.asks({ account: first.account }, mine), world.close)), place);
+      const third = await withBridges("start-held-close", { relay: bridges[2] }, (world) => world.asks({ account: first.account }, mine), place);
+      return { second, third, runs: bridges.map(({ runs }) => runs.length) };
+    };
+    expect({ released: await seen(false), held: await seen(true) }).toEqual({ released: { second: refusedEnd, third: refusedEnd, runs: [2, 1, 0] }, held: { second: byEngine, third: byEngine, runs: [2, 1, 0] } });
+  });
+
+  test("is no longer kept 600 seconds after it, also when it is stored later", async () => {
+    let isFull = false;
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const fixture = writesFail(() => isFull);
+    const root = await withBridges(
+      "start-held-late",
+      { relay: before },
+      (world) =>
+        Effect.gen(function* () {
+          yield* world.begins(before, relay, mine);
+          isFull = true;
+          before.last().ends({ _tag: "WaitEnded", cause: "expired" });
+          yield* until(Effect.map(world.follow(mine), (seen) => wordOf(seen) !== "opening"));
+          yield* TestClock.adjust(600_001);
+          const held = yield* world.follow(mine);
+          isFull = false;
+          expect({ held: wordOf(held), later: yield* world.follow(mine), again: yield* world.asks(relay, mine) }).toEqual({ held: "StoreLocked", later: gone, again: gone });
+          yield* world.close;
+          return world.root;
+        }),
+      { fixture },
+    );
+    expect(await withBridges("start-held-late", { relay: after }, (world) => world.asks(relay, mine), { root, at: began + 600_002 })).toEqual(gone);
+  });
+
+  test.each([
+    ["connected, while the account stays connected", false, "connected"],
+    ["unknown, once the account was disconnected", true, "OutcomeUnknown"],
+  ] as const)("of a repair that connected is %s", async (_, disconnects, word) => {
+    let isPublishing = false;
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const fixture = writesFail((statement) => {
+      isPublishing ||= /^UPDATE sign_in_start SET publishing/u.test(statement);
+      return isPublishing && /^INSERT INTO sign_in_start /u.test(statement);
+    });
+    const first = await withBridges(
+      "start-held-repair",
+      { relay: before },
+      (world) =>
+        Effect.gen(function* () {
+          const account = yield* repairing(world, before);
+          before.last().ends(ann);
+          yield* until(Effect.map(world.follow(mine), (seen) => !["opening", "checking"].includes(wordOf(seen))));
+          const told = wordOf(yield* world.follow(mine));
+          if (disconnects) yield* world.disconnect(account);
+          yield* world.close;
+          return { account, told, root: world.root };
+        }),
+      { fixture },
+    );
+    const again = await withBridges("start-held-repair", { relay: after }, (world) => Effect.all([world.asks({ account: first.account }, mine), world.follow(mine)]), { root: first.root, at: began + 5_000 });
+    expect({ told: first.told, again: again.map(wordOf), runs: after.runs.length }).toEqual({ told: "StoreLocked", again: [word, word], runs: 0 });
+  });
+
+  const unreadable = (list: string) => {
+    const aside = `${list}.aside`;
+    renameSync(list, aside);
+    writeFileSync(list, "no list of accounts".repeat(100));
+    return () => renameSync(aside, list);
+  };
+
+  const placedElsewhere = (list: string) => {
+    const places = (placement: string) => {
+      using accounts = new Database(list);
+      accounts.run("UPDATE account SET placement = ?", [placement]);
+    };
+    places("elsewhere");
+    return () => places("device");
+  };
+
+  test.each([
+    ["the list of accounts can be read", unreadable, true],
+    ["this version knows the place of the account", placedElsewhere, false],
+  ] as const)("of a new account is read from the account, and not before %s", async (_, spoils, isReadAgain) => {
+    let isFull = false;
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const root = await withBridges(
+      "start-list",
+      { relay: before },
+      (world) =>
+        Effect.gen(function* () {
+          yield* world.begins(before, relay, mine);
+          isFull = true;
+          before.last().ends(ann);
+          yield* until(Effect.map(world.accounts, (accounts) => accounts.length === 1));
+          yield* until(Effect.map(world.follow(mine), (seen) => wordOf(seen) === "StoreLocked"));
+          yield* world.close;
+          return world.root;
+        }),
+      { fixture: writesFail((statement) => isFull && /^INSERT INTO sign_in_start /u.test(statement)) },
+    );
+    const mends = spoils(registryFile(root));
+    const reads = (world: StepsWorld) => Effect.map(Effect.all([world.asks(relay, mine), world.follow(mine)]), (seen) => seen.map(wordOf));
+    const place = { root, at: began + 5_000 };
+    const { unread, same } = await withBridges("start-list", { relay: after }, (world) => Effect.gen(function* () {
+      const held = yield* reads(world);
+      if (isReadAgain) mends();
+      return { unread: held, same: isReadAgain ? yield* reads(world) : undefined };
+    }), place);
+    if (!isReadAgain) mends();
+    const read = same ?? (await withBridges("start-list", { relay: after }, reads, place));
+    expect({ unread, read, runs: after.runs.length }).toEqual({ unread: ["StoreRefused", "StoreRefused"], read: ["connected", "connected"], runs: 0 });
+  });
+
+  test("is kept by itself when nobody asks for it", () => {
+    const bridge = scriptedBridge();
+    return withBridges("start-unasked", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        yield* world.begins(bridge, relay, mine);
+        refuses(bridge);
+        yield* until(Effect.sync(() => startsIn(world.root)[0]?.[1] !== null));
+        expect(startsIn(world.root).map(([attempt, result]) => [attempt, JSON.parse(String(result))._tag])).toEqual([[mine, "Refused"]]);
+      }),
+    );
+  });
+
+  test("is stored before the next sign-in begins", async () => {
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const { root, account } = await withBridges("start-held-next", { relay: before }, (world) =>
+      Effect.gen(function* () {
+        const held = yield* repairing(world, before);
+        const release = fenceHeld(world.root);
+        refuses(before);
+        yield* until(Effect.map(world.follow(mine), (seen) => wordOf(seen) === "StoreLocked"));
+        release();
+        yield* world.begins(before, { account: held });
+        return { root: cutOff(world.root), account: held };
+      }),
+    );
+    expect(await withBridges("start-held-next", { relay: after }, (world) => world.asks({ account }, mine), { root, at: began + 5_000 })).toEqual(refusedEnd);
+  });
+
+  test("is the same in this engine and after a restart when the store already knows another one", async () => {
+    let isFull = true;
+    let isPublishing = false;
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const fixture = writesFail((statement) => {
+      isPublishing ||= /^UPDATE sign_in_start SET publishing/u.test(statement);
+      return isFull && isPublishing && /^INSERT INTO sign_in_start /u.test(statement);
+    });
+    const first = await withBridges(
+      "start-known",
+      { relay: before },
+      (world) =>
+        Effect.gen(function* () {
+          const account = yield* repairing(world, before);
+          before.last().ends(ann);
+          yield* until(Effect.map(world.follow(mine), (seen) => wordOf(seen) === "StoreLocked"));
+          yield* world.disconnect(account);
+          isFull = false;
+          yield* world.settles(account);
+          const seen = yield* world.follow(mine);
+          yield* world.close;
+          return { account, seen: wordOf(seen), root: world.root };
+        }),
+      { fixture },
+    );
+    const again = await withBridges("start-known", { relay: after }, (world) => world.asks({ account: first.account }, mine), { root: first.root, at: began + 5_000 });
+    expect([first.seen, wordOf(again)]).toEqual(["OutcomeUnknown", "OutcomeUnknown"]);
+  });
+
+  test("does not open a second sign-in when the first one of a new installation is cancelled at once", async () => {
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const root = await withBridges("start-early", { relay: before }, (world) =>
+      Effect.gen(function* () {
+        const starting = yield* Effect.forkChild(world.asks(relay, mine));
+        yield* until(Effect.map(world.cancels(mine), (seen) => wordOf(seen) === "cancelled"));
+        const copy = cutOff(world.root);
+        yield* Fiber.join(starting);
+        return copy;
+      }),
+    );
+    const again = await withBridges("start-early", { relay: after }, (world) => world.asks(relay, mine), { root, at: began + 5_000 });
+    expect({ again, runs: after.runs.length }).toEqual({ again: { ...byEngine, by: "caller" }, runs: 0 });
+  });
+});
+
+describe("a start whose record cannot be written", () => {
+  test("answers with the error, opens nothing, and opens one sign-in once the store can be written", () => {
+    let isFull = false;
+    const bridge = scriptedBridge();
+    return withBridges(
+      "start-unwritten",
+      { relay: bridge },
+      (world) =>
+        Effect.gen(function* () {
+          yield* world.begins(bridge, relay);
+          refuses(bridge);
+          yield* until(Effect.map(world.connects.running, (running) => running.length === 0));
+          isFull = true;
+          const seen = [yield* world.asks(relay, mine), yield* world.asks(relay, mine)];
+          const [runs, rows] = [bridge.runs.length, startsIn(world.root)];
+          isFull = false;
+          const later = yield* world.begins(bridge, relay, mine);
+          expect({ seen: seen.map(wordOf), runs, rows, later: later.attempt, all: bridge.runs.length }).toEqual({ seen: ["StoreLocked", "StoreLocked"], runs: 1, rows: [], later: mine, all: 2 });
+        }),
+      { fixture: writesFail(() => isFull) },
+    );
+  });
+
+  test("waits for a change of the integration that begins meanwhile, and then opens one sign-in", () => {
+    const change = Latch.makeUnsafe();
+    const bridge = scriptedBridge();
+    let world: StepsWorld | undefined;
+    let isChanging = false;
+    const fixture = {
+      executed: (_: string, statement: string) => {
+        if (isChanging || world === undefined || !/^INSERT INTO sign_in_start /u.test(statement)) return;
+        isChanging = true;
+        Effect.runFork(world.connects.between("relay", change.await));
+      },
+    };
+    return withBridges(
+      "start-changes",
+      { relay: bridge },
+      (given) =>
+        Effect.gen(function* () {
+          world = given;
+          const starting = yield* Effect.forkChild(given.asks(relay, mine));
+          yield* until(Effect.sync(() => isChanging && existsSync(mirrorLayout(given.root).fence) && startsIn(given.root).length === 0));
+          const during = bridge.runs.length;
+          yield* change.open;
+          const seen = yield* Fiber.join(starting);
+          yield* until(Effect.sync(() => bridge.runs.length > 0));
+          expect({ during, seen: wordOf(seen), runs: bridge.runs.length, rows: startsIn(given.root) }).toEqual({ during: 0, seen: "opening", runs: 1, rows: [[mine, null]] });
+        }),
+      { fixture },
+    );
+  });
+});
+
+describe("a locked store", () => {
+  test.each(["asks", "follow", "cancels"] as const)("answers that it is locked, and after the unlock with the kept end: %s", async (call) => {
+    let isLocked = true;
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const root = await withBridges("start-locked", { relay: before }, (world) =>
+      Effect.gen(function* () {
+        yield* world.begins(before, relay, mine);
+        refuses(before);
+        yield* world.word(mine, "refused");
+        yield* world.close;
+        return world.root;
+      }),
+    );
+    const seen = await withBridges(
+      "start-locked",
+      { relay: after },
+      (world) =>
+        Effect.gen(function* () {
+          const reads = { asks: world.asks(relay, mine), follow: world.follow(mine), cancels: world.cancels(mine) }[call];
+          const locked = yield* reads;
+          isLocked = false;
+          return { locked: wordOf(locked), open: yield* reads };
+        }),
+      { root, at: began + 5_000, fixture: { unavailable: () => isLocked, cause: "ItemLocked" } },
+    );
+    expect({ seen, runs: after.runs.length }).toEqual({ seen: { locked: "StoreLocked", open: refusedEnd }, runs: 0 });
+  });
+});
+
+describe("a clock that was 20 minutes ahead", () => {
+  const ahead = began + 1_200_000;
+
+  test.each([
+    ["a refused new account", false, refuses, "refused"],
+    ["a connected new account", false, (bridge: ScriptedBridge) => bridge.last().ends(ann), "connected"],
+    ["a refused repair", true, refuses, "refused"],
+  ] as const)("opens no second sign-in after a restart: %s", async (_, repairs, ends, word) => {
+    const [before, between, after] = [scriptedBridge({ accounts: "several" }), scriptedBridge({ accounts: "several" }), scriptedBridge({ accounts: "several" })];
+    const { root, target } = await withBridges("start-ahead", { relay: before }, (world) =>
+      Effect.gen(function* () {
+        const given = repairs ? { account: yield* repairing(world, before) } : relay;
+        if (!repairs) yield* world.begins(before, relay, mine);
+        ends(before);
+        yield* world.word(mine, word);
+        yield* world.close;
+        return { root: world.root, target: given };
+      }),
+    );
+    await withBridges("start-ahead", { relay: between }, (world) => world.close, { root, at: ahead });
+    const cleared = startsIn(root);
+    const seen = await withBridges("start-ahead", { relay: after }, (world) => Effect.all([world.asks(target, mine), Effect.map(world.asks(target, referenceAt(began + 60_000, 2)), wordOf)]), { root, at: began + 60_000 });
+    expect({ cleared, seen }).toEqual({ cleared: [], seen: [gone, "opening"] });
+  });
+
+  test("opens no second sign-in in the same engine", () => {
+    const bridge = scriptedBridge();
+    return withBridges("start-jump", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        const account = yield* repairing(world, bridge);
+        refuses(bridge);
+        yield* world.word(mine, "refused");
+        yield* TestClock.setTime(ahead);
+        yield* world.begins(bridge, { account }, referenceAt(ahead, 2));
+        refuses(bridge);
+        yield* world.word(referenceAt(ahead, 2), "refused");
+        yield* TestClock.setTime(began + 60_000);
+        expect({ seen: yield* world.asks({ account }, mine), runs: bridge.runs.length }).toEqual({ seen: gone, runs: 3 });
+      }),
+    );
+  });
+});
+
+describe("the same attempt in capitals", () => {
+  test("is the same sign-in for a start, a follow, a code, a value and a cancel", () => {
+    const bridge = scriptedBridge();
+    const [small, large] = [referenceAt(began, 0xabcdef), referenceAt(began, 0xabcdef).toUpperCase()];
+    return withBridges("start-capitals", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        const { run } = yield* world.begins(bridge, relay, small);
+        run.offers(codeStep("1234"));
+        const code = yield* world.step(small);
+        const shown = yield* world.code(large, code);
+        run.offers(pinStep());
+        const pin = yield* world.step(small, code);
+        const answered = yield* Effect.forkChild(world.answer(large, pin, { pin: "1" }));
+        yield* until(Effect.sync(() => run.answers.length > 0));
+        const seen = [yield* world.asks(relay, large), yield* world.follow(large), yield* world.cancels(large), yield* world.asks(relay, large)];
+        yield* Fiber.join(answered);
+        expect({ shown, seen: seen.map((one) => [wordOf(one), "attempt" in one ? one.attempt : undefined]), runs: bridge.runs.length }).toEqual({ shown: { code: { qr: "1234" } }, seen: [["checking", small], ["checking", small], ["cancelled", small], ["cancelled", small]], runs: 1 });
+      }),
+    );
+  });
+});
+
+describe("another attempt of an assistant after an ended one", () => {
+  test("opens its own sign-in after a connected one", () => {
+    const bridge = scriptedBridge({ accounts: "several" });
+    return withBridges("start-after-connected", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        const guest = guestWith("first", []);
+        yield* world.beginsFor(bridge, guest, relay, mine);
+        yield* connects(world, bridge, mine);
+        const { attempt } = yield* world.beginsFor(bridge, guest, relay, other);
+        expect({ attempt, runs: bridge.runs.length }).toEqual({ attempt: other, runs: 2 });
+      }),
+    );
+  });
+
+  test("gets the refusal of a refused one, and opens nothing", () => {
+    const bridge = scriptedBridge({ accounts: "several" });
+    return withBridges("start-after-refused", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        const guest = guestWith("first", []);
+        yield* world.beginsFor(bridge, guest, relay, mine);
+        refuses(bridge);
+        yield* world.word(mine, "refused");
+        expect({ seen: yield* world.asksFor(guest, relay, other), runs: bridge.runs.length }).toEqual({ seen: refusedEnd, runs: 1 });
       }),
     );
   });
@@ -208,6 +653,17 @@ describe("a second attempt for a site or account with a running sign-in", () => 
     );
   });
 
+  test("is refused when a start without an attempt begins while its record is written", () => {
+    const bridge = scriptedBridge();
+    return withBridges("start-meanwhile", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        const seen = yield* Effect.all([world.asks(relay, mine), world.asks(relay)], { concurrency: "unbounded" });
+        yield* until(Effect.sync(() => bridge.runs.length > 0));
+        expect({ seen: seen.map(wordOf), runs: bridge.runs.length, running: (yield* world.connects.running).length }).toEqual({ seen: ["AttemptActive", "opening"], runs: 1, running: 1 });
+      }),
+    );
+  });
+
   test("names the running one only to an assistant that may follow it", () => {
     const bridge = scriptedBridge();
     return withBridges("start-rival-names", { relay: bridge }, (world) =>
@@ -216,6 +672,17 @@ describe("a second attempt for a site or account with a running sign-in", () => 
         yield* world.beginsFor(bridge, first, relay, mine);
         const seen = [yield* world.asksFor(first, relay, other), yield* world.asksFor(second, relay, referenceAt(began, 3))];
         expect(seen).toEqual([{ _tag: "AttemptActive", attempt: mine }, { _tag: "AttemptActive" }]);
+      }),
+    );
+  });
+
+  test("is kept with its account, so an assistant that no longer manages the account is refused", () => {
+    const bridge = scriptedBridge();
+    return withBridges("start-rival-rights", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        const account = yield* repairing(world, bridge);
+        const seen = [yield* world.asksFor(guestWith("first", [account]), { account }, other), yield* world.asksFor(guestWith("first", []), { account }, other)];
+        expect(seen).toEqual([{ _tag: "AttemptActive" }, { _tag: "GrantDenied" }]);
       }),
     );
   });
@@ -311,6 +778,24 @@ describe("the record of a start", () => {
     );
   });
 
+  test("leaves when the engine opens after both are over", async () => {
+    const [before, after] = [scriptedBridge(), scriptedBridge()];
+    const root = await withBridges("start-opening", { relay: before }, (world) => Effect.as(Effect.andThen(world.begins(before, relay, mine), Effect.andThen(world.cancels(mine), world.close)), world.root));
+    const kept = startsIn(root).length;
+    await withBridges("start-opening", { relay: after }, (world) => world.close, { root, at: began + 600_001 });
+    expect({ kept, left: startsIn(root).length }).toEqual({ kept: 1, left: 0 });
+  });
+
+  test("is there as soon as an assistant has its answer", () => {
+    const bridge = scriptedBridge();
+    return withBridges("start-answered-guest", { relay: bridge }, (world) =>
+      Effect.gen(function* () {
+        yield* world.asksFor(guestWith("first", []), relay, mine);
+        expect(startsIn(world.root)).toEqual([[mine, null]]);
+      }),
+    );
+  });
+
   test("is there as soon as the start has answered, and the new account is prepared under the same attempt", () => {
     const bridge = scriptedBridge();
     return withBridges("start-answered", { relay: bridge }, (world) =>
@@ -371,7 +856,7 @@ describe("a cut at any write of the publication", () => {
       const work = Effect.gen(function* () {
         yield* engine.stores.ensure;
         yield* Effect.promise(() => engine.inFence((held) => held.startAccepted({ ...row, account, number: account === null ? null : 1 })));
-        if (account !== null) return yield* Effect.asVoid(engine.saved.confirm(account, 1, "several", personOf("ann")));
+        if (account !== null) return yield* Effect.asVoid(engine.saved.confirm(account, 1, "several", personOf("ann"), mine));
         const fresh = yield* engine.saved.prepare(integration, undefined, mine);
         signIn(root, fresh.folder, "ann");
         yield* Effect.asVoid(engine.saved.publish(fresh, personOf("ann"), "several"));
@@ -390,6 +875,37 @@ describe("a cut at any write of the publication", () => {
     for (const plan of plans) results.push(await run(plan));
     return { agrees: [whole, ...results].every(({ agrees }) => agrees), whole: whole.result, results: new Set(results.map(({ result }) => result)) };
   };
+
+  test.each([
+    ["never began to connect", [], "Cancelled"],
+    ["never began to connect, while a later repair did", ["connects"], "Cancelled"],
+    ["began, but did not connect", ["begins"], "Cancelled"],
+    ["began, and the account was disconnected instead", ["begins", "disconnects"], "Cancelled"],
+    ["began, and a later repair connected", ["begins", "connects beside"], "Cancelled"],
+    ["began, and a later repair connected after a disconnect", ["begins", "disconnects", "connects beside"], "Cancelled"],
+    ["connected", ["begins", "connects"], "Connected"],
+    ["connected, and the account was disconnected later", ["begins", "connects", "disconnects"], "Failed"],
+    ["connected, and a later repair did too", ["begins", "connects", "connects beside"], "Connected"],
+  ] as const)("knows of a repair that %s", async (_, steps, expected) => {
+    const root = path.join(scratch("start-ruled"), "root");
+    const engine = await engineAt(root);
+    const prepared = await engine.run(engine.saved.prepare(integration));
+    await engine.publish(prepared, "ann");
+    const { account } = prepared;
+    const numberNow = async () => (await engine.known())[0]?.held?.connection ?? 0;
+    await engine.inFence((held) => held.startAccepted({ ...row, account, number: 1 }));
+    for (const step of steps) {
+      if (step === "begins") await engine.inFence((held) => held.startPublishing(mine, true));
+      if (step === "disconnects") await engine.disconnect(account);
+      if (step === "connects") await engine.run(Effect.flatMap(engine.registry.connect(account, await numberNow(), "several"), () => Effect.void));
+      if (step === "connects beside") await engine.run(engine.saved.confirm(account, await numberNow(), "several", personOf("ann"), other));
+    }
+    await engine.close();
+    const last = await engineAt(root);
+    const result = (await last.inFence((held) => held.start(mine)))?.result;
+    await last.close();
+    expect(result).toMatchObject({ _tag: expected, ...(expected === "Failed" ? { error: { _tag: "OutcomeUnknown" } } : {}) });
+  });
 
   test.each([["a new account", false], ["a repair", true]] as const)("answers connected if the account is connected and cancelled if not: %s", async (_, repairs) => {
     const { agrees, whole, results } = await walked(repairs);

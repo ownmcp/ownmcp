@@ -14,7 +14,7 @@ import type { Candidate } from "./candidates.ts";
 import { described, Mirror, storeLockedBy } from "./daemon.ts";
 import { AccountLease } from "./dispatch.ts";
 import { DeviceJournal, DeviceStores, FenceStore } from "./platform.ts";
-import { happened, isConnected, isDisconnected, ruledOn } from "./publication-rule.ts";
+import { happened, isConnected, isDisconnected, ruledOn, startRuledOn } from "./publication-rule.ts";
 
 export type Prepared = Candidate & { readonly attempt: string; readonly site?: string | undefined };
 
@@ -43,7 +43,7 @@ export class SavedAccounts extends Context.Service<
   {
     readonly prepare: (integration: string, site?: string, attempt?: string) => Effect.Effect<Prepared, CatalogError>;
     readonly publish: (prepared: Prepared, person: Person, limit: AccountLimit, label?: string, signedIn?: SignedIn) => Effect.Effect<Published, CatalogError>;
-    readonly confirm: (account: string, connection: number, limit: AccountLimit, person?: Person) => Effect.Effect<Confirmed, CatalogError>;
+    readonly confirm: (account: string, connection: number, limit: AccountLimit, person?: Person, start?: string) => Effect.Effect<Confirmed, CatalogError>;
     readonly abandon: (attempt: string) => Effect.Effect<void, CatalogError>;
     readonly inSettledTurn: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | CatalogError, R>;
   }
@@ -144,9 +144,12 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
         Effect.gen(function* () {
           yield* stores.resume;
           if ((yield* mirror.current)._tag === "Absent") return;
+          const starts = (yield* fence.use((held) => held.startsOpen)).filter((held) => held.account === account && held.publishing === 1);
           const row = (yield* fence.use((held) => held.candidates)).find((held) => held.account === account);
-          if (row === undefined || row.number === null) return;
+          if (starts.length === 0 && (row === undefined || row.number === null)) return;
           const rows = yield* registry.known;
+          for (const start of starts) yield* fence.use((held) => startRuledOn(held, rows, start));
+          if (row === undefined || row.number === null) return;
           const published = happened(rows, account, row.number);
           if (published === undefined) return yield* storeRefused;
           if (published && rows.some((held) => held.account === account && isConnected(held))) yield* opened(account);
@@ -232,13 +235,14 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           }
         });
 
-      const confirm = (account: string, connection: number, limit: AccountLimit, person?: Person) =>
+      const confirm = (account: string, connection: number, limit: AccountLimit, person?: Person, start?: string) =>
         inTurn(account, (left) =>
           Effect.gen(function* () {
             yield* settled(account, left);
             yield* unchanging(account);
             const row = (yield* registry.known).find((held) => held.account === account);
             if (row?.held?._tag === "Disconnected" && row.held.connection === connection) yield* created(account);
+            if (start !== undefined) yield* fence.use((held) => held.startPublishing(start, true));
             const answer = yield* committed(account, connection, yield* registry.connect(account, connection, limit));
             if (answer._tag === "Unpublished") return yield* storeRefused;
             if (answer._tag !== "Connected") return answer;
