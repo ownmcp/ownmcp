@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { Effect, Fiber, Scope } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { scratch } from "../../test/harness.ts";
 import { bridge } from "../../test/bridge/library.ts";
 import { appOf, engineWith, isAlive, linesOf, opened, outcomeOf, placeOf, settled, workerProgram } from "../../test/bridge/worker.ts";
@@ -68,15 +68,15 @@ export default ({ directory }) => new Promise((_, reject) => {
     expect({ outcomes, wasFree: existsSync(free) }).toEqual({ outcomes: ["library", "library", "library"], wasFree: false });
   }, 60_000);
 
-  test("comes with the interruption of a start, before the scope around it ends", async () => {
+  test("comes with the end of its owner while the library starts", async () => {
     const starts = path.join(scratch("marks"), "starts");
-    const { worker } = await placeOf([appOf("export default () => new Promise(() => {});")], { program: { ...workerProgram, args: [...workerProgram.args, starts] } });
+    const { worker } = await placeOf([appOf("export default () => new Promise(() => {});")], { program: { ...workerProgram, args: [...workerProgram.args, JSON.stringify({ starts })] } });
     const scope = Scope.makeUnsafe();
-    const starting = Effect.runFork(Scope.provide(startWorker(worker), scope));
+    await Effect.runPromise(Scope.provide(startWorker(worker), scope));
     await settled(() => linesOf(starts).length === 1);
     const pid = Number(linesOf(starts)[0]);
     const during = isAlive(pid);
-    await Effect.runPromise(Fiber.interrupt(starting));
+    await Effect.runPromise(Scope.close(scope, Exit.void));
     expect({ during, after: isAlive(pid) }).toEqual({ during: true, after: false });
   }, 60_000);
 
