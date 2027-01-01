@@ -794,11 +794,11 @@ test.describe("the end of a sign-in", () => {
     });
   }
 
-  test("with an integration that needs a newer OwnMCP says so, and offers the link in place of Try again", async ({ page }) => {
+  test("with an integration that needs a newer OwnMCP says so, and offers its page in place of Try again", async ({ page }) => {
     const { dialog, step } = await repairing(page);
     await move(page, { refused: { _tag: "IntegrationUnavailable", reason: "app_outdated" } });
     await expect(dialog.getByRole("status").filter({ hasText: "LinkedIn needs a newer OwnMCP" })).toHaveText("LinkedIn needs a newer OwnMCPThis device has OwnMCP 0.1.0. Get the newest version at ownmcp.dev.");
-    await expect(dialog.getByRole("button")).toHaveText(["Copy link", ""]);
+    await expect(dialog.getByRole("button")).toHaveText(["Open page", ""]);
     await expect(step("alex-morgan")).toHaveCount(0);
   });
 

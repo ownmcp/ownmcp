@@ -14,7 +14,6 @@ import { untilArmed } from "../assistant-dialog.ts";
 import { failureText, places } from "../catalog.ts";
 import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
 import { accountLack, canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
-import { CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, seenIn, stepIn, stoppedLine, tells, withActivity } from "../deletion.ts";
 import { choiceFor, heldIn, HeldContent, holdsFiles, isUndecided, namesFiles, storedChoice, turnsToDelete, uncheckedText } from "../deletion-files.ts";
 import { DeleteData, Deletion, deletionOf, filesOf, FilesRead, FolderNote, hasRecordings, OpenFolder, readFiles, storedBytes } from "../deletion-run.ts";
@@ -29,7 +28,8 @@ import { Logo } from "../logo.ts";
 import { panel, row, status, texts } from "../panel.ts";
 import { RemovalContent } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
-import { AskSignIn, CheckIntegrations, CopyNewestLink, DismissSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
+import { Reached } from "../places.ts";
+import { AskSignIn, CheckIntegrations, DismissSignIn, namedIn, openers, reachNewest, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { StoresNotice } from "../stores-notice.ts";
 import { sharedStores } from "../stores-run.ts";
 import { accountsOpen, areOpen, explainsList, hiddenOf, limitsOpen } from "../stores.ts";
@@ -79,8 +79,8 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedTryAgain: { target: Target },
   ClickedDismiss: { target: Target },
   ClickedCheck: {},
-  ClickedCopyLink: {},
-  CopiedLink: { done: Schema.Boolean },
+  ClickedNewest: {},
+  ReachedNewest: { reached: Reached },
   Focused: {},
   SawHalts: { halted: Halted },
   SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)), focused: Part },
@@ -109,7 +109,7 @@ const Model = Schema.Struct({
   leaves: Schema.Boolean,
   armed: Schema.Boolean,
   unchecked: Schema.Boolean,
-  linked: Schema.NullOr(Schema.Boolean),
+  reached: Reached,
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
   halted: Halted,
 });
@@ -251,12 +251,12 @@ const signInRow = (h: Html.H<typeof AccountMessage.Type>, known: Known, account:
   );
 };
 
-const lackRow = (h: Html.H<typeof AccountMessage.Type>, lack: Lack, site: string, { known, linked, waits }: { readonly known: Known; readonly linked: boolean | null; readonly waits: boolean }) => {
+const lackRow = (h: Html.H<typeof AccountMessage.Type>, lack: Lack, site: string, { known, reached, waits }: { readonly known: Known; readonly reached: Reached; readonly waits: boolean }) => {
   const { title, text } = lackWords(lack, site, known.version);
-  const note = noteOf(known, linked, lack._tag === "SwitchedOff" ? "switchedOff" : "failure");
+  const note = noteOf(known, reached, lack._tag === "SwitchedOff" ? "switchedOff" : "failure");
   return row(h).key("lack").children(
     texts(h).attr("role", "status").children(h.p.class("text-sm leading-5 font-medium").children(title), h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children([text, note].filter((part) => part !== null).join(" "))),
-    ...WayButtons(h, waysOf(lack), { trying: waits || known.checking, copied: linked, onCheck: AccountMessage.ClickedCheck(), onCopy: AccountMessage.ClickedCopyLink() }),
+    ...WayButtons(h, waysOf(lack), { trying: waits || known.checking, reached, onCheck: AccountMessage.ClickedCheck(), onNewest: AccountMessage.ClickedNewest() }),
   );
 };
 
@@ -273,7 +273,7 @@ export const AccountNoDeps = Html.component({
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, linked: null, deletion: null, bytes: null, recordings: null, files: { step: "reading" as const }, keeps: false, folder: null, shows: false, leaves: false, armed: true, unchecked: false, stores: null, halted: {} }),
+  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, reached: null, deletion: null, bytes: null, recordings: null, files: { step: "reading" as const }, keeps: false, folder: null, shows: false, leaves: false, armed: true, unchecked: false, stores: null, halted: {} }),
   update: ($, message) => {
     const { found: before, unread, refusal, pending } = $.model;
     const refocused = (focused: string | null, change: Partial<Model>) => {
@@ -369,9 +369,9 @@ export const AccountNoDeps = Html.component({
       ClickedContinue: ({ target }) => $.evolve({}).run(ShowSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedTryAgain: ({ target }) => $.evolve({}).run(StartSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedDismiss: ({ target }) => $.evolve({}).run(DismissSignIn.make({ target }).pipe(Command.asNoop), HtmlCommand.focus(Use, () => AccountMessage.Focused())),
-      ClickedCheck: () => $.evolve({ linked: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
-      ClickedCopyLink: () => $.evolve({ linked: null }).run(CopyNewestLink.pipe(Command.map((done) => AccountMessage.CopiedLink({ done })))),
-      CopiedLink: ({ done }) => $.evolve({ linked: done }),
+      ClickedCheck: () => $.evolve({ reached: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
+      ClickedNewest: () => $.run(reachNewest($.model.reached).pipe(Command.map((reached) => AccountMessage.ReachedNewest({ reached })))),
+      ReachedNewest: ({ reached }) => $.evolve({ reached }),
       Focused: () => $,
       SawHalts: ({ halted }) => $.evolve({ halted }),
       SawStores: ({ stores, focused }) => refocused(focused, { stores }),
@@ -394,7 +394,7 @@ export const AccountNoDeps = Html.component({
     ...(model.pending === "disconnect" && !model.late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],
   view: (h, model) => {
-    const { found, known, unread, refusal, pending, late, deletion, linked, bytes, recordings, files, keeps, folder, shows, leaves, armed, unchecked, stores } = model;
+    const { found, known, unread, refusal, pending, late, deletion, reached, bytes, recordings, files, keeps, folder, shows, leaves, armed, unchecked, stores } = model;
     const { waiting, asking, entry } = h.props;
     const seen = seenBy(model);
     const { account, state } = seen;
@@ -431,7 +431,7 @@ export const AccountNoDeps = Html.component({
               told !== null || (connecting !== null && state === "disconnected")
                 ? null
                 : lack !== null && known !== null
-                ? lackRow(h, lack, site?.label ?? account.integration, { known, linked, waits: waiting !== null })
+                ? lackRow(h, lack, site?.label ?? account.integration, { known, reached, waits: waiting !== null })
                 : state === "removing"
                 ? row(h).key("removing").children(texts(h).children(h.p.class("text-sm leading-5 font-medium").children(accountCopy.removing), status(h).children(late ? accountCopy.removingLate : accountCopy.removingSoon)))
                 : connecting !== null && isStopped(model)
@@ -477,4 +477,4 @@ export const AccountNoDeps = Html.component({
   },
 });
 
-export const Account = AccountNoDeps.pipe(Component.provide([ChangeAccount.layer, CopyText.layer, DeleteData.layer, OpenFolder.layer, ReadAgain.layer, ReadForAgain.layer]));
+export const Account = AccountNoDeps.pipe(Component.provide([ChangeAccount.layer, DeleteData.layer, OpenFolder.layer, ReadAgain.layer, ReadForAgain.layer]));

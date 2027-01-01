@@ -58,6 +58,7 @@ const answer = async (command: string, { id, incoming, listener }: Payload) => {
       return null;
     case "claude_open":
     case "claude_show":
+    case "place_open":
       return false;
     case "rpc_open": {
       const opened = await window.openEngine();

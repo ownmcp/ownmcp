@@ -97,7 +97,8 @@ fn show(folder: &Path, until: Instant, read: impl FnOnce(&Path) -> bool, open: i
 }
 
 #[cfg(target_os = "linux")]
-mod system {
+pub mod system {
+    use gtk::gio::{AppInfo, AppLaunchContext};
     use std::path::Path;
     use std::time::Instant;
     use tauri::Url;
@@ -118,6 +119,15 @@ mod system {
             .is_ok_and(|bus| Instant::now() < until && show(&bus, folder).is_ok())
     }
 
+    pub fn start(address: &str, _: Instant) -> bool {
+        let address = if Path::new(address).is_absolute() {
+            Url::from_file_path(address).ok()
+        } else {
+            Url::parse(address).ok()
+        };
+        address.is_some_and(|address| AppInfo::launch_default_for_uri(address.as_str(), AppLaunchContext::NONE).is_ok())
+    }
+
     fn show(bus: &Connection, folder: &Path) -> zbus::Result<()> {
         let address = Url::from_file_path(folder).map_err(|()| zbus::Error::Unsupported)?;
         bus.call_method(Some(SERVICE), OBJECT, Some(SERVICE), "ShowFolders", &([address.as_str()].as_slice(), ""))?;
@@ -126,7 +136,7 @@ mod system {
 }
 
 #[cfg(target_os = "macos")]
-mod system {
+pub mod system {
     use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsPackageKey};
     use std::path::Path;
     use std::process::{Command, Stdio};
@@ -152,6 +162,10 @@ mod system {
         !is_package(&folder) && ran(Command::new("/usr/bin/open").args(["-b", FINDER]).arg(folder), until)
     }
 
+    pub fn start(address: &str, until: Instant) -> bool {
+        ran(Command::new("/usr/bin/open").arg(address), until)
+    }
+
     pub fn ran(command: &mut Command, until: Instant) -> bool {
         if Instant::now() >= until {
             return false;
@@ -173,7 +187,7 @@ mod system {
 }
 
 #[cfg(windows)]
-mod system {
+pub mod system {
     use std::path::{Path, PathBuf};
     use std::time::Instant;
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
@@ -181,7 +195,7 @@ mod system {
     use windows::Win32::UI::Shell::{
         SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
     };
-    use windows::core::{HSTRING, Result, w};
+    use windows::core::{HSTRING, PCWSTR, Result, w};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     struct Apartment;
@@ -216,6 +230,27 @@ mod system {
 
     pub fn open(folder: &Path, until: Instant) -> bool {
         show(folder, until).unwrap_or(false)
+    }
+
+    pub fn start(address: &str, until: Instant) -> bool {
+        begin(&HSTRING::from(address), until).unwrap_or(false)
+    }
+
+    fn begin(address: &HSTRING, until: Instant) -> Result<bool> {
+        let _apartment = Apartment::enter()?;
+        if Instant::now() >= until {
+            return Ok(false);
+        }
+        let mut asked = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpVerb: w!("open"),
+            lpFile: PCWSTR(address.as_ptr()),
+            nShow: SW_SHOWNORMAL,
+            ..Default::default()
+        };
+        unsafe { ShellExecuteExW(&mut asked)? };
+        Ok(true)
     }
 
     fn show(folder: &Path, until: Instant) -> Result<bool> {
