@@ -9,7 +9,7 @@ import { noteOf, signedInLine, signIns, unusedForLong, usedLine } from "./regist
 import { quoted } from "./registration-view.ts";
 import { Button } from "./ui/button.ts";
 import { Checkbox } from "./ui/checkbox.ts";
-import { Dialog, DialogBody, DialogContent, DialogFooter } from "./ui/dialog.ts";
+import { ComeIntoView, Dialog, DialogContent, DialogFooter, LeaveButton } from "./ui/dialog.ts";
 
 const copy = {
   title: "Remove older sign-ins",
@@ -62,30 +62,30 @@ export const OlderDialog = <Msg>(
       return shown.children(DialogContent(
         h,
         dialog,
-        { closeLabel: copy.close, class: "max-w-[min(28rem,calc(100%-2rem))]" },
-        header(h, dialog, copy.title, h.span.children(`${signIns(entries.length)} ${entries.length === 1 ? "uses" : "use"} the name `, quoted(h, name), `. ${copy.origin}`), { class: "pr-8" }),
-        DialogBody(
-          h,
-          { key: "entries", label },
-          h.ul.attrs({ role: "list", "aria-label": label }).class(card).children(
-            entries.map((entry, index) => {
-              const box = `older-${entry.clientId}`;
-              const words = [h.span.class("text-sm leading-5 font-medium").children(usedLine(entry, at)), h.span.class("text-muted-foreground text-xs leading-4 text-pretty").children(signedInLine(entry, at))] as const;
-              const column = "flex min-w-0 grow flex-col";
-              return h.li.key(entry.clientId).class("flex min-h-14 items-center gap-3 px-3 py-2").children(
-                ...(index === 0
-                  ? [h.span.class("size-4 shrink-0"), h.span.class(column).children(...words), h.span.class("text-muted-foreground shrink-0 text-sm leading-5").children(copy.stays)]
-                  : [Checkbox(h, { key: box, props: { id: box, checked: checked.includes(entry.clientId), disabled: removing }, onToggle: () => onToggle(entry.clientId) }), h.label.attr("for", box).class(column).children(...words)]),
-              );
-            }),
+        {
+          closeLabel: copy.close,
+          label,
+          class: "max-w-[min(28rem,calc(100%-2rem))]",
+          footer: DialogFooter(h, { apart: true }).children(
+            dialog.initialFocus(LeaveButton(h, dialog, removing ? copy.close : copy.cancel)),
+            Button(h, { size: "sm", props: { disabled: removing || checked.length === 0, focusableWhenDisabled: removing }, onPress: onRemove }).children(checked.length === 0 ? copy.remove : `${copy.remove} ${signIns(checked.length)}`),
           ),
+        },
+        header(h, dialog, copy.title, h.span.children(`${signIns(entries.length)} ${entries.length === 1 ? "uses" : "use"} the name `, quoted(h, name), `. ${copy.origin}`), { class: "pr-8" }),
+        h.ul.attrs({ role: "list", "aria-label": label }).class(card).children(
+          entries.map((entry, index) => {
+            const box = `older-${entry.clientId}`;
+            const words = [h.span.class("text-sm leading-5 font-medium").children(usedLine(entry, at)), h.span.class("text-muted-foreground text-xs leading-4 text-pretty").children(signedInLine(entry, at))] as const;
+            const column = "flex min-w-0 grow flex-col";
+            return h.li.key(entry.clientId).class("flex min-h-14 items-center gap-3 px-3 py-2").children(
+              ...(index === 0
+                ? [h.span.class("size-4 shrink-0"), h.span.class(column).children(...words), h.span.class("text-muted-foreground shrink-0 text-sm leading-5").children(copy.stays)]
+                : [Checkbox(h, { key: box, props: { id: box, checked: checked.includes(entry.clientId), disabled: removing }, onToggle: () => onToggle(entry.clientId) }), h.label.attr("for", box).class(column).children(...words)]),
+            );
+          }),
         ),
         h.p.attr("role", "status").class("text-muted-foreground text-pretty").children(note),
-        failure === null ? null : failureLine(h, failure),
-        DialogFooter(h).children(
-          dialog.initialFocus(Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) })).children(removing ? copy.close : copy.cancel),
-          Button(h, { size: "sm", props: { disabled: removing || checked.length === 0, focusableWhenDisabled: removing }, onPress: onRemove }).children(checked.length === 0 ? copy.remove : `${copy.remove} ${signIns(checked.length)}`),
-        ),
+        failure === null ? null : failureLine(h, failure).onMount(ComeIntoView()),
       ));
     },
   });

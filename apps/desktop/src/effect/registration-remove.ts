@@ -8,7 +8,7 @@ import { failureLine } from "./pages/lines.ts";
 import { Removal, RemoveRegistrations } from "./registration-reads.ts";
 import { NeutralLogo, quoted } from "./registration-view.ts";
 import { Button } from "./ui/button.ts";
-import { Dialog, DialogContent, DialogFooter } from "./ui/dialog.ts";
+import { ComeIntoView, Dialog, DialogContent, DialogFooter, LeaveButton } from "./ui/dialog.ts";
 
 const copy = {
   where: "On your private network",
@@ -56,15 +56,18 @@ export const RemoveQuestion = Html.component({
           h.div.class("contents").children(DialogContent(
             h,
             dialog,
-            { closeLabel: copy.close },
-            NeutralLogo(h),
+            {
+              closeLabel: copy.close,
+              label: `${copy.remove} “${assistant}”?`,
+              logo: NeutralLogo(h),
+              footer: DialogFooter(h, { apart: true }).children(
+                LeaveButton(h, dialog, removing ? copy.close : copy.cancel),
+                Button(h, { size: "sm", props: { disabled: removing || !armed, focusableWhenDisabled: true }, onPress: RemoveMessage.ClickedRemove() }).children(copy.remove),
+              ),
+            },
             header(h, dialog, h.span.children(`${copy.remove} `, quoted(h, assistant), "?"), copy.where, { class: "wrap-anywhere" }),
-            facts(h, `${copy.remove} “${assistant}”?`, copy.facts),
-            failure === null ? null : failureLine(h, failure),
-            DialogFooter(h).children(
-              Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(removing ? copy.close : copy.cancel),
-              Button(h, { size: "sm", props: { disabled: removing || !armed, focusableWhenDisabled: true }, onPress: RemoveMessage.ClickedRemove() }).children(copy.remove),
-            ),
+            facts(h, copy.facts),
+            failure === null ? null : failureLine(h, failure).onMount(ComeIntoView()),
           )),
       });
     },

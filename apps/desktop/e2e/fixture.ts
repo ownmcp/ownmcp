@@ -39,6 +39,17 @@ export const settle = async (page: Page) => {
   await page.waitForFunction(() => document.getAnimations().length === 0);
 };
 
+export const holdMotion = (page: Page, at: number) =>
+  page.evaluate((at) => {
+    const { animate } = Element.prototype;
+    Element.prototype.animate = function (...how) {
+      const held = animate.apply(this, how);
+      held.pause();
+      held.currentTime = at;
+      return held;
+    };
+  }, at);
+
 export const pauseClock = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
 
 export const centreOf = async (place: Locator) => {

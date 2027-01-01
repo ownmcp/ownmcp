@@ -29,7 +29,7 @@ import { unreadSentence } from "./registration-words.ts";
 import { AppRoute } from "./routes.ts";
 import { Button, buttonVariants } from "./ui/button.ts";
 import { Checkbox } from "./ui/checkbox.ts";
-import { Dialog, DialogBody, DialogContent, DialogFooter, type DialogParts } from "./ui/dialog.ts";
+import { ComeIntoView, Dialog, type DialogChildren, DialogContent, DialogFooter, type DialogFrame, type DialogParts, LeaveButton } from "./ui/dialog.ts";
 import { Icon } from "./ui/icon.ts";
 import { ChevronRightIcon } from "./ui/icons.ts";
 import { cn } from "./ui/utils.ts";
@@ -317,115 +317,120 @@ export const ConnectDialogNoDeps = Html.component({
           : null,
       );
     };
+    const framed = (dialog: DialogParts, parts: Pick<DialogFrame<typeof ConnectMessage.Type>, "label" | "logo" | "footer">, ...children: DialogChildren<typeof ConnectMessage.Type>) =>
+      DialogContent(h, dialog, { closeLabel: copy.close, below: "12rem", class: "max-w-[min(28rem,calc(100%-2rem))]", ...parts }, ...children);
     const choose = (dialog: DialogParts) => {
       const rows = seen === null ? [] : rowsIn(seen);
       const refusal = refusalIn(connection);
       const failure = model.failure ?? model.routeFailure;
       const install = seen !== null && rows.every(({ state }) => state === "refused") ? h.p.key("install").class("text-muted-foreground text-sm leading-5").children(copy.installFirst(offeredPrograms.map(({ name }) => name))) : null;
-      return [
+      const shows = seen !== null || (route !== null && model.failure !== null);
+      return framed(
+        dialog,
+        { label: copy.title },
         header(h, dialog, copy.title, copy.about, { class: "pr-8" }),
-        seen === null && (route === null || model.failure === null)
-          ? null
-          : DialogBody(
-              h,
-              { key: "found", label: copy.title },
-              h.div.class("flex flex-col gap-6").children(
-                rows.length > 0 ? section("found-assistants", copy.found).children(list().children(rows.map(rowOf))) : seen === null ? null : statusLine(h, copy.none),
-                install,
-                route === null ? null : section("elsewhere-assistants", copy.elsewhere).children(list().children(elsewhereRow(route.state !== "unmeasured"))),
-              ),
-            ),
-        refusal === null ? null : failureLine(h, refusal),
-        waitingOrFailure(h, { loaded: seen !== null, waiting: h.props.waiting, failure }),
-      ];
+        !shows ? null : rows.length > 0 ? section("found-assistants", copy.found).children(list().children(rows.map(rowOf))) : seen === null ? null : statusLine(h, copy.none),
+        shows ? install : null,
+        !shows || route === null ? null : section("elsewhere-assistants", copy.elsewhere).children(list().children(elsewhereRow(route.state !== "unmeasured"))),
+        refusal === null ? null : failureLine(h, refusal).onMount(ComeIntoView()),
+        waitingOrFailure(h, { loaded: seen !== null, waiting: h.props.waiting, failure })?.onMount(ComeIntoView()) ?? null,
+      );
     };
     const arrival = (dialog: DialogParts, { registration, use: reach }: typeof Arrived.Type) => {
       const about = reach === null ? null : !reach.hasAccounts ? copy.accountNext : canAsk(reach) ? copy.nowAsk(siteIn(reach)) : null;
-      return [
-        NeutralLogo(h),
+      return framed(
+        dialog,
+        { label: registration.name, logo: NeutralLogo(h), footer: DialogFooter(h, { apart: true }).children(LeaveButton(h, dialog, copy.done)) },
         header(h, dialog, h.span.children(quoted(h, registration.name), copy.signedIn), about, { class: "leading-5 wrap-anywhere" }),
         reach?.hasAccounts === true ? useBox(h, "It", AppRoute.Registration.href({ params: { registration: registration.clientId } }), reach, { halted: model.halted }) : null,
-        DialogFooter(h).children(Button(h, { size: "sm", element: dialog.close(h.button) }).children(copy.done)),
-      ];
+      );
     };
     const there = route === null ? null : elsewhereStep(route, thisDevice);
     const setUp = (dialog: DialogParts) => {
       if (arrived !== null) return arrival(dialog, arrived);
       const text = there?.kind === "ready" ? elsewhereText(there.address, noBrowser) : null;
-      const cancel = Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.cancel);
-      return [
-        program(h, elsewhereProgram),
-        DialogBody(
-          h,
-          { key: "setUp", label: copy.stepElsewhere },
-          h.div.class("flex flex-col gap-(--dialog-gap)").children(
-            there?.kind === "closed" ? header(h, dialog, there.title, there.text) : header(h, dialog, copy.stepElsewhere, `${copy.pasteElsewhere} ${copy.notices}`),
-            text === null
-              ? null
-              : h.div.key("commands").class("flex min-h-0 flex-col gap-3").children(
-                  TextBox(h, { label: copy.stepElsewhere, text, unfolded, onToggle: ConnectMessage.ToggledText() }),
-                  h.div.class("flex items-start gap-3 rounded-[10px] border px-3 py-2.5").children(
-                    Checkbox(h, { key: "no-browser", props: { id: "no-browser", checked: noBrowser }, describedBy: noBrowser ? "no-browser-help" : undefined, onToggle: ({ checked }) => ConnectMessage.ToggledNoBrowser({ checked }) }),
-                    h.div.class("flex min-w-0 grow flex-col gap-1").children(
-                      h.label.attr("for", "no-browser").class("text-sm leading-4").children(copy.noBrowser),
-                      noBrowser ? h.p.attr("id", "no-browser-help").class("text-muted-foreground text-xs leading-4 text-pretty").children(copy.withoutBrowser) : null,
-                    ),
-                  ),
-                ),
-            text === null ? null : copyLine(h, copied),
-            there?.kind !== "ready" || model.unnoticed === null || model.unnoticed === model.routeFailure ? null : statusLine(h, model.unnoticed),
-            waitingOrFailure(h, { loaded: route !== null, waiting: h.props.waiting, failure: model.routeFailure }),
+      return framed(
+        dialog,
+        {
+          label: copy.stepElsewhere,
+          logo: program(h, elsewhereProgram),
+          footer: DialogFooter(h, { apart: true }).children(
+            LeaveButton(h, dialog, copy.cancel),
+            text !== null
+              ? CopyTextButton(h, { copied, onCopy: ConnectMessage.ClickedCopy({ text }) })
+              : there === null
+                ? null
+                : h.a.key("network").class(buttonVariants({ size: "sm" })).attr("href", AppRoute.PrivateNetwork.href()).children(copy.openNetwork),
           ),
-        ),
-        DialogFooter(h, { apart: true }).children(
-          cancel,
-          text !== null
-            ? CopyTextButton(h, { copied, onCopy: ConnectMessage.ClickedCopy({ text }) })
-            : there === null
-              ? null
-              : h.a.key("network").class(buttonVariants({ size: "sm" })).attr("href", AppRoute.PrivateNetwork.href()).children(copy.openNetwork),
-        ),
-      ];
+        },
+        there?.kind === "closed" ? header(h, dialog, there.title, there.text) : header(h, dialog, copy.stepElsewhere, `${copy.pasteElsewhere} ${copy.notices}`),
+        text === null
+          ? null
+          : h.div.key("commands").class("flex min-h-0 flex-col gap-3").children(
+              TextBox(h, { text, unfolded, onToggle: ConnectMessage.ToggledText() }),
+              h.div.class("flex items-start gap-3 rounded-[10px] border px-3 py-2.5").children(
+                Checkbox(h, { key: "no-browser", props: { id: "no-browser", checked: noBrowser }, describedBy: noBrowser ? "no-browser-help" : undefined, onToggle: ({ checked }) => ConnectMessage.ToggledNoBrowser({ checked }) }),
+                h.div.class("flex min-w-0 grow flex-col gap-1").children(
+                  h.label.attr("for", "no-browser").class("text-sm leading-4").children(copy.noBrowser),
+                  noBrowser ? h.p.attr("id", "no-browser-help").class("text-muted-foreground text-xs leading-4 text-pretty").children(copy.withoutBrowser) : null,
+                ),
+              ),
+            ),
+        text === null ? null : copyLine(h, copied),
+        there?.kind !== "ready" || model.unnoticed === null || model.unnoticed === model.routeFailure ? null : statusLine(h, model.unnoticed).onMount(ComeIntoView()),
+        waitingOrFailure(h, { loaded: route !== null, waiting: h.props.waiting, failure: model.routeFailure })?.onMount(ComeIntoView()) ?? null,
+      );
     };
     const ask = (dialog: DialogParts, { client, question, running }: Extract<Screen, { readonly kind: "ask" }>) => {
       const names = question.returning.map((id) => nameOf({ id }));
-      return [
-        program(h, client),
-        header(h, dialog, copy.ask([programOf(client).name, ...names]), copy.shared(names, question.unread.length > 0)),
-        DialogFooter(h).children(
-          Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.cancel),
-          Button(h, { size: "sm", props: { disabled: running || !armed, focusableWhenDisabled: true }, onPress: ConnectMessage.ClickedConnect({ client, confirmed: question }) }).children(running ? copy.connecting : copy.connect),
-        ),
-      ];
+      const title = copy.ask([programOf(client).name, ...names]);
+      return framed(
+        dialog,
+        {
+          label: title,
+          logo: program(h, client),
+          footer: DialogFooter(h, { apart: true }).children(
+            LeaveButton(h, dialog, copy.cancel),
+            Button(h, { size: "sm", props: { disabled: running || !armed, focusableWhenDisabled: true }, onPress: ConnectMessage.ClickedConnect({ client, confirmed: question }) }).children(running ? copy.connecting : copy.connect),
+          ),
+        },
+        header(h, dialog, title, copy.shared(names, question.unread.length > 0)),
+      );
     };
     const step = (dialog: DialogParts, { answer: { client, result } }: Extract<Screen, { readonly kind: "step" }>) => {
       const text = textOf(result.step);
-      return [
-        program(h, client),
-        header(h, dialog, copy.step(programOf(client).name), `${wayOf(result)} ${copy.notices}`),
-        TextBox(h, { label: copy.step(programOf(client).name), text, unfolded, onToggle: ConnectMessage.ToggledText() }),
+      const title = copy.step(programOf(client).name);
+      return framed(
+        dialog,
+        {
+          label: title,
+          logo: program(h, client),
+          footer: DialogFooter(h, { apart: true }).children(LeaveButton(h, dialog, copy.cancel), CopyTextButton(h, { copied, onCopy: ConnectMessage.ClickedCopy({ text }) })),
+        },
+        header(h, dialog, title, `${wayOf(result)} ${copy.notices}`),
+        TextBox(h, { text, unfolded, onToggle: ConnectMessage.ToggledText() }),
         ...sideEffects(result).map((line) => statusLine(h, line)),
         copyLine(h, copied),
-        DialogFooter(h).children(
-          Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.cancel),
-          CopyTextButton(h, { copied, onCopy: ConnectMessage.ClickedCopy({ text }) }),
-        ),
-      ];
+      );
     };
     const install = (dialog: DialogParts, { answer: { client, result, handed } }: Extract<Screen, { readonly kind: "step" }>) => {
       const { name } = programOf(client);
       const steps = h.ol.key("steps").class("text-muted-foreground flex list-decimal flex-col gap-1 pl-5 text-sm leading-5 text-pretty").children(copy.steps(name).map((text) => h.li.key(text).children(text)));
       const listed = handed !== true || unfolded;
-      return [
-        program(h, client),
+      return framed(
+        dialog,
+        {
+          label: copy.install(name),
+          logo: program(h, client),
+          footer: DialogFooter(h, { apart: true }).children(
+            LeaveButton(h, dialog, copy.cancel),
+            Button(h, { size: "sm", onPress: listed ? ConnectMessage.ClickedShowFile() : ConnectMessage.ClickedOpenAgain() }).children(listed ? copy.showFile : copy.openAgain),
+          ),
+        },
         header(h, dialog, copy.install(name), `${handed === true ? copy.asks(name) : copy.unopened(name)} ${copy.notices}`),
-        handed === true ? FoldBox(h, { label: copy.silentApp(name), name: copy.silentApp(name), unfolded, onToggle: ConnectMessage.ToggledText() }, h.div.class("px-3 py-2.5").children(steps)) : steps,
+        handed === true ? FoldBox(h, { name: copy.silentApp(name), unfolded, onToggle: ConnectMessage.ToggledText() }, h.div.class("px-3 py-2.5").children(steps)) : steps,
         ...sideEffects(result).map((line) => statusLine(h, line)),
-        DialogFooter(h).children(
-          Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.cancel),
-          Button(h, { size: "sm", onPress: listed ? ConnectMessage.ClickedShowFile() : ConnectMessage.ClickedOpenAgain() }).children(listed ? copy.showFile : copy.openAgain),
-        ),
-      ];
+      );
     };
     const outcome = (dialog: DialogParts, { kind, answer: { client, profile, result }, silent }: Extract<Screen, { readonly kind: "added" | "opened" | "read" }>) => {
       const { name } = programOf(client);
@@ -435,14 +440,14 @@ export const ConnectDialogNoDeps = Html.component({
         opened: asksNow,
         read: copy.readAbout,
       };
-      return [
-        program(h, client),
+      return framed(
+        dialog,
+        { label: copy[kind](name), logo: program(h, client), footer: DialogFooter(h, { apart: true }).children(LeaveButton(h, dialog, copy.done)) },
         header(h, dialog, copy[kind](name), about[kind]),
         useBox(h, name, AppRoute.Assistant.href({ params: { id: profile } }), use, { halted: model.halted, unread: model.unreadUse || model.failure !== null }),
         ...sideEffects(result).map((line) => statusLine(h, line)),
         silent ? statusLine(h, copy.silent(name, client)) : null,
-        DialogFooter(h).children(Button(h, { size: "sm", element: dialog.close(h.button) }).children(copy.done)),
-      ];
+      );
     };
     const content = (dialog: DialogParts) => {
       if (elsewhere) return setUp(dialog);
@@ -459,14 +464,12 @@ export const ConnectDialogNoDeps = Html.component({
           return outcome(dialog, screen);
       }
     };
-    const settingUp = elsewhere && arrived === null;
-    const wide = settingUp || (!elsewhere && screen.kind === "choose");
     return Dialog(h, {
       key: "connect",
       open: h.props.open,
       onClose: ConnectMessage.RequestedClose(),
       onClosed: ConnectMessage.Closed(),
-      view: (dialog) => h.div.class("contents").children(DialogContent(h, dialog, { closeLabel: copy.close, class: cn(wide && "max-w-[min(28rem,calc(100%-2rem))]", settingUp && "[--dialog-below:12rem]"), standing: settingUp ? "jumps" : undefined }, ...content(dialog))),
+      view: (dialog) => h.div.class("contents").children(content(dialog)),
     });
   },
 });
