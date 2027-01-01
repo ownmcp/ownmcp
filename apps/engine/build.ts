@@ -11,7 +11,7 @@ export const hostBuild = (id = process.env.OWNMCP_BUILD_ID ?? "development"): Bu
   return { target: hostTargets[`${process.platform}-${process.arch}`] ?? "development", id };
 };
 
-export const productionFlags = ["--compile-autoload-package-json", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", "--compile-exec-argv=--no-install"];
+export const productionFlags = ["--compile-autoload-package-json", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", "--compile-exec-argv=--no-install", "--trim"];
 
 export const controlFlags = ["--compile-autoload-package-json", "--compile-autoload-dotenv", "--compile-autoload-bunfig"];
 

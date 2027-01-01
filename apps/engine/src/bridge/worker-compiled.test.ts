@@ -46,6 +46,31 @@ module.exports = () => ["ws", "undici", "stray"].map((name) => tried(() => requi
     expect({ outcome: await outcomeOf(worker), told: told(), markers: linesOf(markers) }).toEqual({ outcome: "ready", told: ["locked ws", "MODULE_NOT_FOUND", "MODULE_NOT_FOUND"], markers: [] });
   }, 60_000);
 
+  test("gives a bridge the parts of Bun that no code of the engine names", async () => {
+    const body = `export default async ({ wasm }) => ({
+  http2: typeof (await import("node:http2")).connect,
+  numbers: new Intl.NumberFormat("de").format(1234.5),
+  plurals: new Intl.PluralRules("en").select(1),
+  regions: new Intl.DisplayNames("en", { type: "region" }).of("DE"),
+  serialized: (await import("node:v8")).deserialize((await import("node:v8")).serialize(42)),
+  thread: await (async () => {
+    const { Worker } = await import("node:worker_threads");
+    const worker = new Worker("require('node:worker_threads').parentPort.postMessage(42)", { eval: true });
+    const answer = await new Promise((resolve, reject) => worker.on("message", resolve).on("error", reject));
+    await worker.terminate();
+    return answer;
+  })(),
+  times: new Intl.RelativeTimeFormat("en").format(-1, "day"),
+  vm: (await import("node:vm")).runInNewContext("40 + 2"),
+  wasm: (await WebAssembly.instantiate(wasm[0].bytes)).instance.exports.answer(),
+});`;
+    const { worker, told } = await placeOf([appOf(body)], { program: { executable: binaries.worker, args: [workerMode] } });
+    expect({ outcome: await outcomeOf(worker), told: told() }).toEqual({
+      outcome: "ready",
+      told: { http2: "function", numbers: "1.234,5", plurals: "one", regions: "Germany", serialized: 42, thread: 42, times: "1 day ago", vm: 42, wasm: 42 },
+    });
+  }, 60_000);
+
   test("is a mode of the engine that its help leaves out, and it refuses a bridge that the engine lacks", async () => {
     const { worker, told } = await placeOf([appOf("export default () => null;")], { program: { executable: binaries.engine, args: [workerMode] } });
     const help = await run([binaries.engine, "--help"], { env: isolatedEnvironment() });

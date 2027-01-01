@@ -21,7 +21,7 @@ Such a program can do what you can do. It can:
 - read what a website has stored in the Chrome profile of an account
 - change the integrations that OwnMCP has loaded. OwnMCP checks their signature when it downloads them, and not again when it starts.
 - take the place of the engine. Your assistants and the app then talk to that program.
-- run its own script as the signed engine. `ownmcp-engine` is a standalone executable of Bun 1.4.5. With the environment variable `BUN_BE_BUN` set to `1`, it acts as the Bun command line instead of the engine: `BUN_BE_BUN=1 ownmcp-engine run script.ts` runs that script with every API of Bun. No build option of Bun 1.4.5 switches this off.
+- run its own script as the signed engine. `ownmcp-engine` is a standalone executable of Bun 1.5.0. The environment variable `BUN_OPTIONS` can name a script that runs before the engine: `BUN_OPTIONS="--preload ./script.ts" ownmcp-engine --version` runs that script with every API of Bun.
 
 ## What is encrypted
 
