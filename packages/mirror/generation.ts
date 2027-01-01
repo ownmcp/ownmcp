@@ -59,8 +59,10 @@ export class SearchUnavailable extends Schema.TaggedError<SearchUnavailable>()("
   detail: Schema.String,
 }) {}
 
-export type CommitPoint = "C0" | `C${number}` | `emptied ${number}` | `joined ${number}` | "before C*" | "C*";
+export type CommitPoint = "C0" | `C${number}` | `emptied ${number}` | `joined ${number}` | "before C*" | `caught up ${number}` | "C*";
 export type AtCommitPoint = (point: CommitPoint, slot: Slot) => Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>;
+type Reached = (point: CommitPoint) => Effect.Effect<void, BoundReached | SqlError.SqlError>;
+
 export type Settled = "current" | "rebuilt" | "failed" | "unproven";
 
 type Written = <A, E>(change: Effect.Effect<A, E>) => Effect.Effect<A, E | SqlError.SqlError>;
@@ -150,6 +152,8 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
 
   const oneAtATime = Semaphore.makeUnsafe(1).withPermit;
 
+  let catchingUp: Slot | undefined;
+
   const isCurrent = (row: GenerationRow) => row.state === "validated" && same(row, loaded);
 
   const stored = (slot: Slot, texts: Texts) =>
@@ -189,7 +193,7 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       let isAnyMarked = false;
       for (const slot of slots) {
         const generation = generations.find((row) => row.slot === slot);
-        if (generation !== undefined && isCurrent(generation)) yield* stored(slot, texts);
+        if (generation !== undefined && (isCurrent(generation) || slot === catchingUp)) yield* stored(slot, texts);
         else {
           yield* stored(slot, new Map([...texts.keys()].map((entry) => [entry, null])));
           const later = [...texts].flatMap(([entry, body]) => (body === null ? [] : [entry]));
@@ -206,19 +210,23 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       (rows): Texts => new Map(rows.map(({ entry, body }) => [entry, body])),
     );
 
-  const refreshed = (slot: Slot, limit: number) =>
+  const refreshed = (slot: Slot) =>
     Effect.gen(function* () {
-      const found = yield* sql<Sized>`SELECT d.entry, COALESCE(octet_length(e.text), octet_length(e.body), 0) AS bytes FROM ${sql(dirty(slot))} d LEFT JOIN entity e ON e.entry = d.entry AND e.removed_at IS NULL ORDER BY d.entry LIMIT ${limit}`;
-      const batch = limit < 0 ? found : within(found, batchBytes);
-      if (batch.length === 0) return false;
+      const found = yield* sql<Sized>`SELECT d.entry, COALESCE(octet_length(e.text), octet_length(e.body), 0) AS bytes FROM ${sql(dirty(slot))} d LEFT JOIN entity e ON e.entry = d.entry AND e.removed_at IS NULL ORDER BY d.entry LIMIT ${batchRows}`;
+      const batch = within(found, batchBytes);
+      if (batch.length === 0) return 0;
       yield* stored(slot, yield* textsOf(batch));
       yield* sql`DELETE FROM ${sql(dirty(slot))} WHERE entry IN (SELECT value FROM json_each(${JSON.stringify(batch.map(({ entry }) => entry))}))`;
-      return true;
+      return batch.length;
     });
 
   const drained = <E = never>(slot: Slot, after: Effect.Effect<void, E> = Effect.void) =>
     Effect.gen(function* () {
-      while (yield* written(refreshed(slot, batchRows))) {
+      const [waiting] = yield* sql<{ readonly texts: number }>`SELECT count(*) AS texts FROM ${sql(dirty(slot))}`;
+      for (let left = waiting?.texts ?? 0; left > 0; ) {
+        const taken = yield* written(refreshed(slot));
+        if (taken === 0) return;
+        left -= taken;
         yield* after;
         yield* Effect.yieldNow;
       }
@@ -269,13 +277,15 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       );
     });
 
-  const advanced = (slot: Slot) =>
+  const lastEntry = Effect.map(sql<{ readonly last: number | null }>`SELECT max(entry) AS last FROM entity`, ([row]) => row?.last ?? 0);
+
+  const advanced = (slot: Slot, end: number) =>
     written(
       Effect.gen(function* () {
         const [generation] = yield* sql<{ readonly cursor: number | null }>`SELECT cursor FROM search_generation WHERE slot = ${slot} AND state = 'building'`;
         if (generation === undefined || generation.cursor === null) return false;
         const { cursor } = generation;
-        const [passed] = yield* sql<{ readonly last: number | null }>`SELECT max(entry) AS last FROM (SELECT entry FROM entity WHERE entry > ${cursor} ORDER BY entry LIMIT ${passedRows})`;
+        const [passed] = yield* sql<{ readonly last: number | null }>`SELECT max(entry) AS last FROM (SELECT entry FROM entity WHERE entry > ${cursor} AND entry <= ${end} ORDER BY entry LIMIT ${passedRows})`;
         if (passed === undefined || passed.last === null) return false;
         const found = yield* sql<Sized>`SELECT entry, COALESCE(octet_length(text), octet_length(body)) AS bytes FROM entity WHERE entry > ${cursor} AND entry <= ${passed.last} AND removed_at IS NULL ORDER BY entry LIMIT ${batchRows}`;
         const batch = within(found, batchBytes);
@@ -300,12 +310,24 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
 
   const failed = (slot: Slot) => written(sql`UPDATE search_generation SET state = 'failed', cursor = NULL WHERE slot = ${slot}`);
 
+  const caughtUp = (slot: Slot, at: Reached) =>
+    Effect.gen(function* () {
+      let steps = 0;
+      const after = Effect.suspend(() => at(`caught up ${++steps}`));
+      yield* written(
+        Effect.gen(function* () {
+          if (!(yield* isMarked(sql, slot))) yield* configured(sql, slot, careful);
+          catchingUp = slot;
+        }),
+      );
+      yield* after;
+      yield* drained(slot, after);
+    });
+
   const committed = (slot: Slot, grown: Effect.Effect<void, BoundReached | SqlError.SqlError>) =>
     written(
       Effect.gen(function* () {
-        yield* refreshed(slot, -1);
         yield* grown;
-        if (!(yield* isMarked(sql, slot))) yield* configured(sql, slot, careful);
         yield* sql`UPDATE search_generation SET state = 'building', cursor = NULL WHERE state = 'validated' AND slot <> ${slot}`;
         yield* sql`UPDATE search_generation SET state = 'validated', cursor = NULL, built_at = ${yield* now} WHERE slot = ${slot}`;
       }),
@@ -347,7 +369,8 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
         if (segmentsIn(yield* structureOf(sql, slot)) >= mostSegments) yield* allJoined(joinedPages);
       });
       let batches = 0;
-      while (yield* advanced(slot)) {
+      const end = yield* lastEntry;
+      while (yield* advanced(slot, end)) {
         batches += 1;
         yield* at(`C${batches}`);
         yield* fewSegments;
@@ -367,7 +390,12 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
         yield* failed(slot);
         return "failed" as const;
       }
-      yield* committed(slot, grown);
+      yield* Effect.ensuring(
+        Effect.andThen(caughtUp(slot, at), committed(slot, grown)),
+        Effect.sync(() => {
+          catchingUp = undefined;
+        }),
+      );
       yield* reached("C*");
       return "rebuilt" as const;
     }));
