@@ -53,7 +53,7 @@ const regionSchema = {
     text: { type: "string" },
     links: { type: "array", items: { type: "object", properties: { kind: { type: "string" }, name: { type: "string" }, id: { type: "string" }, url: { type: "string" } }, required: ["kind", "name"], additionalProperties: false } },
     cut: { type: "boolean", description: "The page holds more text than this call returns." },
-    unsettled: { type: "boolean", description: "The page was still loading at the end, so text may be missing." },
+    unsettled: { type: "boolean", description: "Text may be missing: the page was not read to its end." },
     ageSeconds: { type: "integer", minimum: 0, description: "How many seconds ago OwnMCP read this text." },
   },
   required: ["text", "links", "ageSeconds"],
