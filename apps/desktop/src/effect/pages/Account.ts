@@ -15,7 +15,7 @@ import { failureText, places } from "../catalog.ts";
 import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
 import { accountLack, canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
 import { CopyText } from "../copy.ts";
-import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, seenIn, stepIn, stoppedLine, tells, withActivity } from "../deletion.ts";
+import { badgeOf, DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, seenIn, stepIn, stoppedLine, tells, withActivity } from "../deletion.ts";
 import { choiceFor, heldIn, HeldContent, holdsFiles, isUndecided, namesFiles, storedChoice, turnsToDelete, uncheckedText } from "../deletion-files.ts";
 import { DeleteData, Deletion, deletionOf, filesOf, FilesRead, FolderNote, hasRecordings, OpenFolder, readFiles, storedBytes } from "../deletion-run.ts";
 import { Halted, halted } from "../halts.ts";
@@ -419,7 +419,7 @@ export const AccountNoDeps = Html.component({
           : h.div.key("head").class("flex items-center gap-3").children(
               h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
               texts(h).children(
-                h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), lack === null || signsIn ? StateBadge(h, signsIn ? "signingIn" : state, { available: accountsOpen(stores), halt: model.halted[account.selector] }) : LackBadge(h, lack)),
+                h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), lack === null || signsIn ? StateBadge(h, signsIn ? "signingIn" : (badgeOf(seen, held) ?? state), { available: accountsOpen(stores), halt: model.halted[account.selector] }) : LackBadge(h, lack)),
                 site === null ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(account.label),
               ),
             ),

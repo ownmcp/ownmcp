@@ -89,6 +89,8 @@ export type Offer = typeof Offer.Type;
 
 export const entriesFor = (state: ShownState | null): ReadonlyArray<Entry> => (state === null ? [] : removable(state) ? ["remove", "removeAndDelete"] : state === "disconnected" ? ["delete"] : []);
 
+export const hasMenu = (state: ShownState) => entriesFor(state).length > 0;
+
 export const withActivity = (offered: ReadonlyArray<Entry>): ReadonlyArray<Offer> => (offered.length === 0 ? [] : ["activity", ...offered]);
 
 const entries = {
@@ -98,16 +100,16 @@ const entries = {
   delete: { value: "delete", label: copy.entry, icon: Trash2Icon, destructive: true },
 } as const;
 
-export const AccountPageMenu = <Msg>(
+export const AccountMenu = <Msg>(
   h: Html.H<Msg>,
-  { offers, step, onOpenChange, onSignIn, onPick }: { readonly offers: ReadonlyArray<Offer>; readonly step: RemovalStep; readonly onOpenChange: (open: boolean) => NoInfer<Msg>; readonly onSignIn: NoInfer<Msg> | null; readonly onPick: (offer: Offer) => NoInfer<Msg> },
+  { key, label, offers, step, onOpenChange, onSignIn, onPick }: { readonly key: string; readonly label: string; readonly offers: ReadonlyArray<Offer>; readonly step: RemovalStep; readonly onOpenChange: (open: boolean) => NoInfer<Msg>; readonly onSignIn: NoInfer<Msg> | null; readonly onPick: (offer: Offer) => NoInfer<Msg> },
 ) =>
   DropdownMenu(h, {
-    key: "account-menu",
+    key,
     props: { open: step === "menu", items: offers.flatMap((offer) => [entries[offer], ...(offer === "activity" && onSignIn !== null ? [signInItem] : [])]) },
     align: "end",
     class: "w-auto whitespace-nowrap",
-    trigger: (element) => Button(h, { variant: "ghost", size: "icon-sm", element }).attr("aria-label", accountCopy.more).children(Icon(h, MoreHorizontalIcon)),
+    trigger: (element) => Button(h, { variant: "ghost", size: "icon-sm", element }).attr("aria-label", label).children(Icon(h, MoreHorizontalIcon)),
     onOpenChange,
     onPick: (value) => (value === "signIn" ? (onSignIn ?? undefined) : onPick(value)),
   });
@@ -196,6 +198,8 @@ const toldIn = ({ state, deletion }: Seen, files: FilesHeld | null): Told | null
 export const tells = (seen: Seen) => toldIn(seen, null) !== null;
 
 export const stepIn = (seen: Seen, files: FilesHeld | null) => toldIn(seen, files)?.step ?? null;
+
+export const badgeOf = (seen: Seen, files: FilesHeld | null): ShownState | null => (seen.state === "deleting" && stepIn(seen, files) !== null ? "notDeleted" : seen.state);
 
 export const DeletionRow = <Msg>(
   h: Html.H<Msg>,

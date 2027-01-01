@@ -19,7 +19,7 @@ import { programOf } from "./assistant-programs.ts";
 import { listCatalog, listedIn, places } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
 import { inNeed, Target, unread } from "./connecting.ts";
-import { AccountPageMenu, Entry as AccountEntry, Offer } from "./deletion.ts";
+import { AccountMenu, Entry as AccountEntry, Offer } from "./deletion.ts";
 import { deletedLast } from "./deletion-run.ts";
 import { AtSignIcon, HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
 import { focusUnlessHeld, KeepFocus } from "./keep-focus.ts";
@@ -84,6 +84,7 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedMenu: { open: Schema.Boolean },
   PickedOffer: { offer: Offer },
   AskedEntry: { entry: AccountEntry },
+  PickedInList: { account: Schema.String, offer: Offer },
   DismissedDialog: {},
   ChoseOpenLink: {},
   Focused: {},
@@ -340,6 +341,7 @@ export const App = Html.component({
     offers: Schema.Array(Offer),
     removal: RemovalStep,
     entry: AccountEntry,
+    awaited: Schema.NullOr(AccountEntry),
     renews: Schema.NullOr(Target),
     arrivals: Schema.Number,
     sidebar: Schema.Boolean,
@@ -374,6 +376,7 @@ export const App = Html.component({
       offers: [],
       removal: "closed" as const,
       entry: "remove" as const,
+      awaited: null,
       renews: null,
       arrivals: 0,
       sidebar: $.props.sidebar,
@@ -404,7 +407,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, holder: null, naming: named(route), offers: [], renews: null, removal: "closed", choosing: false, leaves: null, asksToRemove: false, asksToLeave: $.model.toList && route._tag === "Assistants", toList: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
+        return $.evolve({ route, location, assistant: null, holder: null, naming: named(route), offers: [], renews: null, removal: "closed", choosing: false, leaves: null, asksToRemove: false, asksToLeave: $.model.toList && route._tag === "Assistants", toList: false, awaited: route._tag === "Account" ? $.model.awaited : null, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -422,13 +425,18 @@ export const App = Html.component({
       },
       NamedAssistant: ({ label, leaves }) => $.evolve({ assistant: label, naming: false, leaves }),
       NamedIntegration: ({ holder, label }) => $.evolve({ holder, assistant: label, naming: false, leaves: null }),
-      NamedAccount: ({ label, offers, renews }) => $.evolve({ assistant: label, naming: false, offers, renews, removal: offers.length > 0 && ($.model.removal === "menu" || offers.includes($.model.entry)) ? $.model.removal : "closed" }),
+      NamedAccount: ({ label, offers, renews }) =>
+        $.model.awaited !== null && offers.includes($.model.awaited)
+          ? $.evolve({ assistant: label, naming: false, offers, renews, entry: $.model.awaited, removal: "dialog", awaited: null })
+          : $.evolve({ assistant: label, naming: false, offers, renews, awaited: offers.length > 0 ? null : $.model.awaited, removal: offers.length > 0 && ($.model.removal === "menu" || offers.includes($.model.entry)) ? $.model.removal : "closed" }),
       ChangedMenu: ({ open }) => $.evolve({ removal: menuStep($.model.removal, open) }),
       PickedOffer: ({ offer }) => {
         if (offer !== "activity") return $.evolve({ entry: offer, removal: "dialog" });
         const closed = $.evolve({ removal: "closed" });
         return $.model.route._tag === "Account" ? closed.run(Router.push(AppRoute, AppRoute.AccountActivity({ params: { account: $.model.route.params.selector } })).pipe(Command.asNoop)) : closed;
       },
+      PickedInList: ({ account, offer }) =>
+        $.evolve({ awaited: offer === "activity" ? null : offer }).run(Router.push(AppRoute, offer === "activity" ? AppRoute.AccountActivity({ params: { account } }) : AppRoute.Account({ params: { selector: account } })).pipe(Command.asNoop)),
       AskedEntry: ({ entry }) => ($.model.removal === "closed" ? $.evolve({ entry, removal: "dialog" }) : $),
       DismissedDialog: () => $.evolve({ removal: "closed" }),
       PickedSignIn: ({ target }) => $.evolve({ removal: "closed" }).run(AskSignIn.make({ target, opener: openers.more(target.account ?? "") }).pipe(Command.asNoop)),
@@ -583,7 +591,9 @@ export const App = Html.component({
                 h.h1.key("heading").ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parents.length > 0 ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 && !(model.route._tag === "Accounts" && model.tellsDeleted) ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(model.route._tag === "Registration" ? h.bdi.children(title) : title),
                 model.offers.length > 0
                   ? h.div.attr("data-part", "more").class("ml-auto shrink-0").children(
-                      AccountPageMenu(h, {
+                      AccountMenu(h, {
+                        key: "account-menu",
+                        label: accountCopy.more,
                         offers: model.offers,
                         step: model.removal,
                         onOpenChange: (open) => AppMessage.ChangedMenu({ open }),
@@ -629,7 +639,7 @@ export const App = Html.component({
                   },
                   Activity: () => Activity(h, { key: "/activity", props: { waiting, account: null } }),
                   AccountActivity: ({ params }) => Activity(h, { key: location, props: { waiting, account: params.account } }),
-                  Accounts: () => Accounts(h, { key: "/accounts", props: { waiting } }),
+                  Accounts: () => Accounts(h, { key: "/accounts", props: { waiting }, onEmit: { Picked: ({ account, offer }) => AppMessage.PickedInList({ account, offer }) } }),
                   Account: ({ params }) => Account(h, {
                       key: location,
                       props: { selector: params.selector, waiting, asking: model.removal === "dialog", entry: model.entry },

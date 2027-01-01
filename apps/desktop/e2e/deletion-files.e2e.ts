@@ -822,7 +822,7 @@ test.describe("Try again", () => {
     await expect(again).toBeEnabled();
     await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "deleting")]);
     await reread(page);
-    await expect(page.locator("[data-location] [data-slot=badge]")).toHaveText("Deleting");
+    await expect(page.locator("[data-location] [data-slot=badge]")).toHaveText("Not deleted yet");
     await again.click();
     await expect(dialog).toContainText("214 saved files");
     await button("Cancel").click();
