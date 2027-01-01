@@ -6,7 +6,7 @@ import { noComments } from "./scripts/no-comments.ts";
 const portable = "This package runs in a Worker too. Use effect or a web standard API.";
 const providerNeutral = "The kernel runs any provider through Operation. Put what a recipe needs into packages/core/recipe-provider.ts.";
 const bundled = "The engine runs only the modules its bundle holds. Import a module by a literal path.";
-const inTurns = "The conformance check counts its limits and its wait for a second send in turns, so that a slow computer changes no verdict. Use turnsOf or withinTurns from bridge-conformance-time.ts.";
+const inTurns = "The conformance check counts its limits and its wait for a second send in turns, so that a slow computer changes no verdict. Use turnsOf or withinTurns from fixtures/chat/time.ts.";
 
 const ownEndpoint = "Start the engine with testEngine of apps/engine/test/platform-engine.ts, which gives it an endpoint of its own.";
 const builtins = [...new Set(builtinModules.filter((name) => !name.includes(":")).map((name) => name.replace(/\/.*/, "")))];
@@ -64,7 +64,7 @@ export default defineConfig(
   },
   {
     files: ["scripts/bridge-conformance*.ts"],
-    ignores: ["**/*.test.ts", "scripts/bridge-conformance-time.ts"],
+    ignores: ["**/*.test.ts"],
     rules: {
       "no-restricted-syntax": [
         "error",
