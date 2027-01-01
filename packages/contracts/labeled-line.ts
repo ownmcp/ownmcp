@@ -89,10 +89,15 @@ const bytesOf = (text: string) => utf8.encode(text).byteLength;
 
 const blank = /^[\s\u0085]*$/u;
 
-const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+let segmenter: Intl.Segmenter | undefined;
+
+const graphemesOf = (text: string) => {
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return Array.from(segmenter.segment(text), ({ segment }) => segment);
+};
 
 const clip = (item: Item, { bytes, characters = Number.POSITIVE_INFINITY }: Limit): Option.Option<string> => {
-  const graphemes = Array.from(segmenter.segment(item.text), ({ segment }) => segment);
+  const graphemes = graphemesOf(item.text);
   const whole = encode(item, false);
   if (graphemes.length <= characters && bytesOf(whole) <= bytes) return Option.some(whole);
   const clipped = (kept: number) => encode({ ...item, text: graphemes.slice(0, kept).join("") + mark }, true);

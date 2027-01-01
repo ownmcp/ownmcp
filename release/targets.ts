@@ -33,6 +33,7 @@ export const required: Required = {
     { member: "Contents/Resources/guides/leave-client.txt" },
     { member: "Contents/Resources/guides/start-fresh.txt" },
     { member: "Contents/Resources/guides/signed-out.txt" },
+    { member: "Contents/Resources/guides/events.txt" },
   ],
   "windows-x86_64": [
     { member: "ownmcp-new/ownmcp-desktop.exe" },
@@ -47,6 +48,7 @@ export const required: Required = {
     { member: "ownmcp-new/guides/leave-client.txt" },
     { member: "ownmcp-new/guides/start-fresh.txt" },
     { member: "ownmcp-new/guides/signed-out.txt" },
+    { member: "ownmcp-new/guides/events.txt" },
   ],
   "linux-x86_64": [
     { member: "usr/bin/ownmcp-desktop", mode: "0755" },
@@ -61,6 +63,7 @@ export const required: Required = {
     { member: "usr/lib/ownmcp/guides/leave-client.txt" },
     { member: "usr/lib/ownmcp/guides/start-fresh.txt" },
     { member: "usr/lib/ownmcp/guides/signed-out.txt" },
+    { member: "usr/lib/ownmcp/guides/events.txt" },
     gstPlugin,
     { member: "usr/share/applications/ownmcp.desktop" },
     { member: "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png" },

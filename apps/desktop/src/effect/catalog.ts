@@ -204,6 +204,7 @@ const texts: Texts = {
   DesktopAppNotRunning: () => "A part of OwnMCP is not running right now. Quit OwnMCP and open it again.",
   InstallationUnavailable: () => "This assistant is set up for another installation of OwnMCP. Connect the assistant to OwnMCP again.",
   AssistantDisconnected: () => "This assistant is disconnected from OwnMCP. Connect it again to use it.",
+  AssistantOutdated: () => "This assistant's connection to OwnMCP is not up to date, so it gets no stored data. Nothing was changed. Quit the assistant and open it again.",
   RecipeRemoved: () => "OwnMCP no longer has this integration, so nothing can run with it.",
   IntegrationUnavailable: ({ reason }) => integrationTexts[reason],
   CursorExpired: () => "This list is out of date, so start from the beginning.",
@@ -223,6 +224,8 @@ const texts: Texts = {
   AccountLimitReached: () => "This version of OwnMCP connects one account per site, and one is already connected. Remove your current account first to connect another: your messages stay on your device.",
   BrowserMissing: ({ reason }) => browserTexts[reason],
   ReceiptUnavailable: () => "This sign-in is over, and OwnMCP no longer has the result. Check the list of accounts to see if yours is connected, and start again if not.",
+  EventHistoryExpired: () => "This place in the history of your account no longer works, so start from the beginning.",
+  EventRangeUnavailable: () => "OwnMCP does not have what happened right after this place in the history of your account, so start from the beginning.",
 };
 
 const textOf = <T extends Tag>(error: Member<T>, place: Place, shown: ReadonlyArray<string>) => {

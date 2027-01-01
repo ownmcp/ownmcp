@@ -107,6 +107,8 @@ const engine = Effect.gen(function* () {
     "storage renew": () => Effect.succeed({ renewed: null, missing: [], usedLimits: [] }),
     "tailscale show": () => Effect.succeed({ on: false, state: "off", captive: "unchecked" }),
     "tailscale route": ({ on }) => Effect.succeed({ on, state: "off", captive: "unchecked" }),
+    "event read": () => Effect.fail({ _tag: "GrantDenied" as const }),
+    "feed snapshot": () => Effect.fail({ _tag: "GrantDenied" as const }),
   });
   return { handlers: Layer.merge(handlers, layerRunningWrites), asked: () => asked, writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
 });

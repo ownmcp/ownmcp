@@ -9,6 +9,7 @@ import { Cause, Clock, Context, Data, Effect, Equal, Exit, Layer, Option, Scope,
 import { type SqlClient, SqlError } from "effect/sql";
 import { Occupied } from "../../busy.ts";
 import { type BuiltServices, described, type MirrorPlace, storeLockedBy } from "../../daemon.ts";
+import { EventAuthority } from "../../events/authority.ts";
 import { registrationsFile } from "../../mirror-layout.ts";
 import { deviceAt, KeptRegistrations, noRegistrations, notRenewed, opensLater } from "../../platform.ts";
 import type { Bearer, Standing } from "../registries.ts";
@@ -96,6 +97,7 @@ const hasSignedIn = ({ rights }: rows.Registered) => rights !== undefined;
 export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.Effect<Issuer, never, Scope.Scope> =>
   Effect.gen(function* () {
     const lifetime = yield* Effect.scope;
+    const authority = yield* EventAuthority;
     const clock = yield* Clock.Clock;
     const { during } = yield* Occupied;
     const lock = Semaphore.makeUnsafe(1);
@@ -266,6 +268,9 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
       return yield* Option.match(yield* kept.creation, { onNone: () => Effect.fail(notRenewed(noRegistrations)), onSome: ({ refused }) => refused });
     });
 
+    const isHeld = (registration: Registration) => memory !== undefined && isCompared && Option.exists(heldIn(memory, registration), ({ fenced }) => !fenced);
+    const ending = <A, E>(change: Effect.Effect<A, E>) => authority.change<A, E>([], () => [{ _tag: "RegistrationsEnded", holds: isHeld }])(change);
+
     const issuer: Issuer = {
       codes: makeCodes(Effect.forkIn(during(Effect.sleep(codeLifetime)), lifetime, { startImmediately: true })),
       answers: yield* keptAnswers({ onEnd }),
@@ -273,8 +278,8 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
       onEnd,
       onArrival: heardIn(arrivals),
       names,
-      bind: (binding) => alone(boundTo(binding)),
-      checked: (binding) => alone(Effect.asVoid(Effect.andThen(Effect.andThen(provisionedOnce, boundTo(binding)), Effect.flatMap(store, reread)))),
+      bind: (binding) => ending(alone(boundTo(binding))),
+      checked: (binding) => ending(alone(Effect.asVoid(Effect.andThen(Effect.andThen(provisionedOnce, boundTo(binding)), Effect.flatMap(store, reread))))),
       registered: Effect.map(current, ({ registered }) => [...registered.values()]),
       find: (registration) => Effect.map(current, (held) => heldIn(held, registration)),
       held: (registration) => (memory === undefined || !isCompared ? Option.none() : heldIn(memory, registration)),

@@ -33,10 +33,12 @@ const witnessOf = ({ known, apply }: Registry, account: string, marked: Effect.E
       return (seen) => {
         if (row === undefined || connection === undefined) return Effect.void;
         const stored = Effect.flatMap(Clock.currentTimeMillis, (at): ReturnType<Registry["apply"]> => (isJudge(row.integration) ? apply(account, eventOf(seen, connection, at)) : Effect.succeed({ _tag: "Stale" })));
-        return Effect.matchEffect(stored, {
-          onFailure: (error) => Effect.logWarning(`What the site showed for account ${account} could not be stored: ${traceOf(error)}.`),
-          onSuccess: (step) => (step._tag === "Moved" && markOf(step.account) !== undefined ? marked : Effect.void),
-        });
+        return Effect.uninterruptible(
+          Effect.matchEffect(stored, {
+            onFailure: (error) => Effect.logWarning(`What the site showed for account ${account} could not be stored: ${traceOf(error)}.`),
+            onSuccess: (step) => (step._tag === "Moved" && markOf(step.account) !== undefined ? marked : Effect.void),
+          }),
+        );
       };
     },
   );

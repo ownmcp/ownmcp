@@ -11,6 +11,7 @@ import { AccountTurns } from "./account-turns.ts";
 import { type Absent, Installed, type Known, stateOf, type Unsaved } from "./accounts.ts";
 import { visibleTo } from "./catalog-actions.ts";
 import { Connects, type Guest, type View } from "./connect.ts";
+import { EventAuthority, named } from "./events/authority.ts";
 import { type Assistant, Principal, Profiles, stdio, Stopping } from "./profiles.ts";
 import { authorizedAmong, unknownAccount } from "./settings-actions.ts";
 import { ShellControl } from "./supervised.ts";
@@ -124,7 +125,7 @@ const erasing = ({ account, classes }: DataDeletionRequest, choice?: FilesChoice
       case "Kept":
         return yield* Effect.fail(refusedAt("The files of this account stay on this device. Nothing was changed.", "/files"));
       case "Done":
-        return { account, state: answer.state, classes: answer.classes } satisfies DataDeletion;
+        return named({ account, state: answer.state, classes: answer.classes }, (yield* EventAuthority).holding(account)) satisfies DataDeletion;
     }
   });
 
@@ -132,10 +133,11 @@ export const deleteAccountData = (request: DataDeletionRequest) => Effect.andThe
 
 const everRegistered = (account: string) => Effect.flatMap(Installed, ({ ever }) => Effect.map(ever, (rows) => rows.find((row) => row.account === account)));
 
-const withFiles = ({ account, state, classes }: DataDeletion) =>
+const withFiles = (deleted: DataDeletion) =>
   Effect.gen(function* () {
-    const { others, deletion } = yield* (yield* AccountData).filesOf(account);
-    return { account, state, classes, files: state === "erased" ? null : deletion, kept: state === "erased" && others === "some" } satisfies AccountDeletion;
+    const { others, deletion } = yield* (yield* AccountData).filesOf(deleted.account);
+    const isErased = deleted.state === "erased";
+    return { ...deleted, files: isErased ? null : deletion, kept: isErased && others === "some" } satisfies AccountDeletion;
   });
 
 export const erasedBefore = (account: string) =>
