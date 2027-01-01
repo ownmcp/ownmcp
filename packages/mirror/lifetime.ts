@@ -87,6 +87,19 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
     const closed = new Map<string, Deferred.Deferred<void>>();
     const openings = new Map<string, { readonly key: string; readonly state: StoreOpening }>();
 
+    const rests = new Map<string, { readonly generation: string; readonly isLeft: () => boolean }>();
+
+    const hasRest = (account: string, generation: string | undefined) => {
+      const last = rests.get(account);
+      return last !== undefined && last.generation === generation && last.isLeft();
+    };
+
+    const watched = (key: HandleKey, { mirror }: Lifetime) =>
+      Effect.sync(() => {
+        const before = hasRest(key.account, key.generation);
+        rests.set(key.account, { generation: key.generation, isLeft: () => mirror.hasRest() ?? before });
+      });
+
     const remembered = (key: HandleKey) => (exit: Exit.Exit<unknown, unknown>) =>
       Effect.sync(() => {
         if (!Exit.hasInterrupts(exit)) openings.set(key.account, { key: keyText(key), state: storeStateOf(exit, true) });
@@ -97,7 +110,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
         const done = yield* Deferred.make<void>();
         closed.set(keyText(key), done);
         yield* Effect.addFinalizer(() => Deferred.succeed(done, undefined));
-        return yield* Effect.onExit(options.acquire(key), remembered(key));
+        return yield* Effect.onExit(Effect.tap(options.acquire(key), (lifetime) => watched(key, lifetime)), remembered(key));
       });
 
     const holder = yield* (options.holder ?? rcmapHolder)(tracked);
@@ -304,6 +317,8 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
       return state?._tag === "Open" && last?.key === keyText({ account, generation: state.generation, epoch: state.epoch }) ? last.state : "unknown";
     };
 
+    const keepsDeletedText = (account: string) => hasRest(account, states.get(account)?.generation);
+
     const signOut = (account: string) => Effect.sync(() => void signedOut.add(account));
     const signIn = (account: string) => Effect.sync(() => void signedOut.delete(account));
     const session = (account: string) => (signedOut.has(account) ? "signed_out" : "signed_in");
@@ -315,7 +330,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
       }),
     );
 
-    return { borrow, admit, retire, admitBrowser, connect, exclusive, status, opening, signOut, signIn, session };
+    return { borrow, admit, retire, admitBrowser, connect, exclusive, status, opening, keepsDeletedText, signOut, signIn, session };
   });
 
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;

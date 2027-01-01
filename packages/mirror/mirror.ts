@@ -1,4 +1,4 @@
-import { Clock, Duration, Effect, Exit, Latch, Schema } from "effect";
+import { Cause, Clock, Duration, Effect, Exit, Latch, Schema } from "effect";
 import { SqlClient, SqlError } from "effect/sql";
 import { type Batch, type Committed, type Hidden, makeCommit, makeNumbers, type Shown } from "./changelog.ts";
 import { type Migrations, openWithThread, proverOf, type StoreOptions } from "./store.ts";
@@ -6,6 +6,7 @@ import type { Answer } from "./store-worker.ts";
 import { type AtCommitPoint, type Generation, makeGenerations, type RebuildGrowth, slotSchema, type Texts } from "./generation.ts";
 import { leavingSchema, stays } from "./leaving.ts";
 import type { StorageFull } from "./storage-authority.ts";
+import { failureOf } from "./storage-limit.ts";
 import { index, type Slot, slots } from "./slot.ts";
 import { Unicode } from "./unicode.ts";
 
@@ -395,19 +396,27 @@ export const makeMirror = (options: MirrorOptions) =>
       ),
     );
 
+    let rest: boolean | undefined;
+
+    const told = (cause: Cause.Cause<unknown>) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.as(Effect.logWarning(`The store could not finish the cleaning of its search index: ${failureOf(Cause.squash(cause))}.`), "failed" as const);
+
     yield* Effect.forkScoped(
       Effect.gen(function* () {
-        yield* Effect.exit(settled);
+        yield* Effect.catchCause(settled, told);
         let failures = 0;
         for (;;) {
           yield* work.await;
           work.closeUnsafe();
-          const outcome = yield* Effect.orElseSucceed(generations.cleaned(options.atCommitPoint), () => "failed" as const);
+          const outcome = yield* Effect.catchCause(generations.cleaned(options.atCommitPoint), told);
+          if (outcome !== "waiting") rest = outcome !== "clean" && (yield* Effect.catchCause(generations.hasRest, () => Effect.succeed(true)));
           if (outcome === "unproven") return;
           if (outcome === "clean") {
             failures = 0;
             if (!work.isOpen()) clean.openUnsafe();
-          } else if (outcome === "waiting") yield* Effect.andThen(Effect.race(work.await, Effect.sleep(retryAfter)), work.open);
+          } else if (outcome === "waiting" || outcome === "stuck") yield* Effect.andThen(Effect.race(work.await, Effect.sleep(retryAfter)), work.open);
           else {
             yield* Effect.sleep(Duration.min(Duration.times(retryAfter, 2 ** Math.min(failures, 10)), latestRetry));
             failures += 1;
@@ -636,7 +645,7 @@ export const makeMirror = (options: MirrorOptions) =>
         });
       });
 
-    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, commit, verified, covers, versions, atomically, checked, reindexed, cleaned: Effect.andThen(tidy.await, clean.await) };
+    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, commit, verified, covers, versions, atomically, checked, reindexed, hasRest: () => rest, cleaned: Effect.andThen(tidy.await, clean.await) };
   });
 
 export type Mirror = Effect.Success<ReturnType<typeof makeMirror>>;
