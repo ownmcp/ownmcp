@@ -8,7 +8,7 @@ import { type Bridge, ChatError, type Host } from "../packages/bridge-sdk/index.
 import type { WriteOutcome } from "../packages/bridge-sdk/post.ts";
 import { probeReport } from "./bridge-conformance.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
-import { withinTurns } from "./bridge-conformance-time.ts";
+import { withinTurns } from "../fixtures/chat/time.ts";
 
 const connecting = (connect: Bridge["connect"]): Candidate => ({ ...defaultCandidate, bridge: { ...chatBridge, connect } });
 

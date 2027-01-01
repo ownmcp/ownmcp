@@ -6,7 +6,7 @@ import { HistoryRequestId } from "../packages/bridge-sdk/history.ts";
 import { MessageId, PersonId } from "../packages/bridge-sdk/identity.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { apart, type Asked, besideAFile, fetched, held, isObject, known, lateAfter, outgoing, shared } from "./bridge-conformance-files.ts";
-import { withinTurns } from "./bridge-conformance-time.ts";
+import { withinTurns } from "../fixtures/chat/time.ts";
 
 const text = "An invented text of a call";
 
