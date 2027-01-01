@@ -1,7 +1,6 @@
 import type { Page } from "@playwright/test";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { startAssistant } from "../connections.ts";
 import { expect, test, type Engine } from "../fixture.ts";
 
 type Entry = { readonly type: string; readonly command: string; readonly args: ReadonlyArray<string> };
@@ -71,7 +70,7 @@ test("a device without an assistant shows that none was found and what to instal
 test.describe("with Claude Code and Codex on the device", () => {
   test.use({ accounts: { Ada: "active" }, programs: ["claude-code", "codex-cli"] });
 
-  test("a person connects Claude Code, opens it and reads an account with it, and each step shows in the dialog and in the list", async ({ page, engine }) => {
+  test("a person connects Claude Code, opens it and reads an account with it, and each step shows in the dialog and in the list", async ({ page, engine, startAssistant }) => {
     const settings = settingsOf(engine);
     await settings.write({ theme: "dark", mcpServers: { other: { command: "theirs" } } });
     const { dialog, listed, connect, press } = await open(page);
@@ -95,7 +94,7 @@ test.describe("with Claude Code and Codex on the device", () => {
     await reread(page);
     await expect(dialog).toHaveAccessibleName("Claude Code is connected");
     await expect(listed).toContainText("Used this minute");
-    assistant.close();
+    await assistant.close();
     await press("Done").click();
     await expect(dialog).toHaveCount(0);
   });
@@ -213,7 +212,7 @@ test.describe("with Claude Code and Codex on the device", () => {
     expect(await endedOn(engine)).toEqual([]);
   });
 
-  test("a person disconnects Claude Code, its running program loses the accounts, and only the entry for OwnMCP leaves its settings", async ({ page, engine }) => {
+  test("a person disconnects Claude Code, its running program loses the accounts, and only the entry for OwnMCP leaves its settings", async ({ page, engine, startAssistant }) => {
     const settings = settingsOf(engine);
     await settings.write({ theme: "dark", mcpServers: { other: { command: "theirs" } } });
     await engine.ask("client connect", { client: "claude-code" });
@@ -230,7 +229,7 @@ test.describe("with Claude Code and Codex on the device", () => {
     expect(after.mcpServers).not.toHaveProperty("ownmcp");
     expect(await endedOn(engine)).toEqual(["claude-code"]);
     expect(await assistant.call("whoami", { account }).then((answer) => JSON.stringify(answer), String)).not.toContain('"id":"Ada"');
-    assistant.close();
+    await assistant.close();
     await press("Done").click();
     await expect(listed).toHaveCount(0);
   });
