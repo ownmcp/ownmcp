@@ -13,6 +13,7 @@
     "./display": "./display.ts",
     "./errors": "./errors.ts",
     "./executor": "./executor.ts",
+    "./extension-executor": "./extension-executor.ts",
     "./job": "./job.ts",
     "./locator": "./locator.ts",
     "./processes": "./processes.ts",
@@ -23,6 +24,7 @@
   "dependencies": {
     "@ownmcp.dev/contracts": "workspace:*",
     "@ownmcp.dev/core": "workspace:*",
+    "@ownmcp.dev/protocol": "workspace:*",
     "effect": "4.2.0"
   },
   "devDependencies": {
