@@ -560,6 +560,18 @@ export const catalog: {
         readonly summary: "No sign-in of this id is running, and its result is no longer kept.";
         readonly next: () => NextAction;
     };
+    readonly AttemptActive: {
+        readonly code: "attempt_active";
+        readonly summary: "Another sign-in for this site or account was already running, so this start opened none. Its attempt id opens none later either.";
+        readonly details: (input: {
+            readonly _tag: "AttemptActive";
+            readonly attempt?: string;
+        }) => readonly {
+            readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
+            readonly text: string;
+        }[];
+        readonly next: () => NextAction;
+    };
 };
 
 // @public (undocumented)
@@ -681,6 +693,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         readonly reason: Schema.Literals<readonly ["absent", "version", "channel"]>;
     }>;
     readonly ReceiptUnavailable: Schema.TaggedStruct<"ReceiptUnavailable", {}>;
+    readonly AttemptActive: Schema.TaggedStruct<"AttemptActive", {
+        readonly attempt: Schema.optionalKey<Schema.String>;
+    }>;
     readonly DeviceBusy: Schema.TaggedStruct<"DeviceBusy", {
         until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
         untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
@@ -716,7 +731,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict", "accountDeleting", "dataDeleting"]>>;
     }>;
     readonly class: Schema.Literal<"InputInvalid">;
-    readonly code: Schema.Literal<"not_saved" | "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "device_busy" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "answer_unreadable" | "engine_stopped" | "attempt_rejected" | "attempt_open" | "redirected" | "grant_denied" | "recipe_removed" | "integration_unavailable" | "result_too_large" | "request_too_large" | "account_paused" | "account_disconnected" | "account_required" | "cursor_expired" | "setting_refused" | "storage_full" | "store_locked" | "store_missing" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "installed_command_missing" | "installed_command_failed" | "client_registration_changed" | "client_registration_busy" | "connection_ended" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable">;
+    readonly code: Schema.Literal<"not_saved" | "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "device_busy" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "answer_unreadable" | "engine_stopped" | "attempt_rejected" | "attempt_open" | "redirected" | "grant_denied" | "recipe_removed" | "integration_unavailable" | "result_too_large" | "request_too_large" | "account_paused" | "account_disconnected" | "account_required" | "cursor_expired" | "setting_refused" | "storage_full" | "store_locked" | "store_missing" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "installed_command_missing" | "installed_command_failed" | "client_registration_changed" | "client_registration_busy" | "connection_ended" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable" | "attempt_active">;
     readonly nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
     }>, Schema.Struct<{
@@ -743,8 +758,8 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
 }>, ...Schema.Struct<{
-    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved">;
-    code: Schema.Literal<"not_saved" | "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "device_busy" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "answer_unreadable" | "engine_stopped" | "attempt_rejected" | "attempt_open" | "redirected" | "grant_denied" | "recipe_removed" | "integration_unavailable" | "result_too_large" | "request_too_large" | "account_paused" | "account_disconnected" | "account_required" | "cursor_expired" | "setting_refused" | "storage_full" | "store_locked" | "store_missing" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "installed_command_missing" | "installed_command_failed" | "client_registration_changed" | "client_registration_busy" | "connection_ended" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable">;
+    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "AttemptOpen" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "RequestTooLarge" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "AttemptActive" | "DeviceBusy" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved">;
+    code: Schema.Literal<"not_saved" | "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "device_busy" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "answer_unreadable" | "engine_stopped" | "attempt_rejected" | "attempt_open" | "redirected" | "grant_denied" | "recipe_removed" | "integration_unavailable" | "result_too_large" | "request_too_large" | "account_paused" | "account_disconnected" | "account_required" | "cursor_expired" | "setting_refused" | "storage_full" | "store_locked" | "store_missing" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "installed_command_missing" | "installed_command_failed" | "client_registration_changed" | "client_registration_busy" | "connection_ended" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable" | "attempt_active">;
     nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
     }>, Schema.Struct<{
@@ -876,7 +891,7 @@ export type ToolResultError = Exclude<CatalogError, {
 export const toRefusal: (error: CatalogError) => {
     message: string;
     data: {
-        code: "not_saved" | "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "device_busy" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "answer_unreadable" | "engine_stopped" | "attempt_rejected" | "attempt_open" | "redirected" | "grant_denied" | "recipe_removed" | "integration_unavailable" | "result_too_large" | "request_too_large" | "desktop_app_not_running" | "installation_unavailable" | "assistant_disconnected" | "account_paused" | "account_disconnected" | "account_required" | "cursor_expired" | "setting_refused" | "storage_full" | "store_locked" | "store_missing" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "installed_command_missing" | "installed_command_failed" | "client_registration_changed" | "client_registration_busy" | "connection_ended" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable";
+        code: "not_saved" | "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "device_busy" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "answer_unreadable" | "engine_stopped" | "attempt_rejected" | "attempt_open" | "redirected" | "grant_denied" | "recipe_removed" | "integration_unavailable" | "result_too_large" | "request_too_large" | "desktop_app_not_running" | "installation_unavailable" | "assistant_disconnected" | "account_paused" | "account_disconnected" | "account_required" | "cursor_expired" | "setting_refused" | "storage_full" | "store_locked" | "store_missing" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "installed_command_missing" | "installed_command_failed" | "client_registration_changed" | "client_registration_busy" | "connection_ended" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable" | "attempt_active";
         nextAction: {
             readonly kind: "sign_in_again";
         } | {

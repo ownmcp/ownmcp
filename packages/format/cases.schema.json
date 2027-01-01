@@ -140,7 +140,8 @@
                           "AccountIdentityUnverified",
                           "AccountLimitReached",
                           "BrowserMissing",
-                          "ReceiptUnavailable"
+                          "ReceiptUnavailable",
+                          "AttemptActive"
                         ]
                       },
                       "write": {
@@ -279,7 +280,8 @@
                                 "AccountIdentityUnverified",
                                 "AccountLimitReached",
                                 "BrowserMissing",
-                                "ReceiptUnavailable"
+                                "ReceiptUnavailable",
+                                "AttemptActive"
                               ]
                             },
                             "write": {

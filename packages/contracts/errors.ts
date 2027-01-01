@@ -111,6 +111,7 @@ export const CatalogError = Schema.Union([
     AccountLimitReached: {},
     BrowserMissing: { reason: Schema.Literals(["absent", "version", "channel"]) },
     ReceiptUnavailable: {},
+    AttemptActive: { attempt: Schema.optionalKey(Schema.String) },
   }),
 ]);
 
@@ -337,6 +338,12 @@ export const catalog = {
   AccountLimitReached: { code: "account_limit_reached", summary: "This version connects one account per site, and one is connected.", next: askTheUser },
   BrowserMissing: { code: "browser_missing", summary: "No usable Google Chrome is on this device.", details: (error) => engineText(browserReasons[error.reason]), next: askTheUser },
   ReceiptUnavailable: { code: "receipt_unavailable", summary: "No sign-in of this id is running, and its result is no longer kept.", next: askTheUser },
+  AttemptActive: {
+    code: "attempt_active",
+    summary: "Another sign-in for this site or account was already running, so this start opened none. Its attempt id opens none later either.",
+    details: ({ attempt }) => engineText(attempt === undefined ? "A start without attempt returns the running sign-in." : `Attempt ${attempt} was running. Read it with account connect and the form follow.`),
+    next: checkOutcome,
+  },
 } as const satisfies Entries;
 
 const entries: Entries = catalog;
