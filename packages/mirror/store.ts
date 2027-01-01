@@ -387,8 +387,10 @@ const connected = (options: StoreOptions, begin: "BEGIN" | "BEGIN IMMEDIATE" = "
     const semaphore = yield* Semaphore.make(1);
     const acquirers = SqlClient.makeSqliteAcquirers({ connection: Effect.succeed(opened.connection), semaphore, isTransaction: opened.inTransaction });
     const { path: file, worker, within = {} } = options;
+    const inBackground = Effect.runForkWith(yield* Effect.context<never>());
+    const onSilent = () => void inBackground(Effect.logWarning(`The background thread of a store gives no answer. The log of the store has ${statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0} bytes.`));
     const thread = yield* Effect.acquireRelease(
-      Effect.sync(() => makeStoreThread({ addon: carrier.path, file, key, within, ...(worker === undefined ? {} : { worker }) })),
+      Effect.sync(() => makeStoreThread({ addon: carrier.path, file, key, within, onSilent, ...(worker === undefined ? {} : { worker }) })),
       ({ close }) => Effect.promise(close),
     );
     const log = begin === "BEGIN IMMEDIATE" && options.journal !== "delete" ? makeLog(opened, thread, within.waitedFor ?? limits.waitedFor) : undefined;
