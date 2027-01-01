@@ -661,14 +661,20 @@ describe("the sign-in of an account that has a worker", () => {
     expect(seen).toEqual({ waits: true, between: 0, second: "Offer", other: 4 });
   }, 60_000);
 
-  test("holds no disconnect back", async () => {
-    const { pool, start } = await signing();
-    const retired = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-      const { next } = yield* start("shows");
-      yield* next();
-      return yield* Effect.timeoutOption(pool.retire("a"), "5 seconds");
+  test.each(["retire", "forget"] as const)("ends with the account by %s, and so does a sign-in that waits for it", async (how) => {
+    const { pool, start, alive, pids, directoryOf } = await signing();
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const first = yield* Scope.fork(yield* Effect.scope);
+      const { next } = yield* Scope.provide(start("shows"), first);
+      const shown = yield* next();
+      const waiting = yield* Effect.forkScoped(Effect.exit(start("shows")));
+      yield* Effect.sleep("100 millis");
+      yield* pool[how]("a");
+      const ended = { alive: alive(), folder: existsSync(directoryOf("a")), end: (yield* next(shown._tag === "Offer" ? shown : undefined))._tag };
+      yield* Scope.close(first, Exit.void);
+      return { ...ended, waiting: (yield* Fiber.join(waiting))._tag };
     })));
-    expect(retired._tag).toBe("Some");
+    expect({ ...seen, started: pids().length }).toEqual({ alive: 0, folder: how === "retire", end: "Stopped", waiting: "Failure", started: 1 });
   }, 60_000);
 
   test("is refused for a bridge that is not admitted or is stopped, without a process", async () => {

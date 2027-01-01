@@ -2,15 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { inspect } from "node:util";
-import { LoginAttemptId, type WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
+import { LoginAttemptId, type OfferedStep, type WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
-import { Clock, Deferred, Duration, Effect, Logger, Redacted, Scope } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, Logger, Redacted, Scope } from "effect";
 import { appOf, isAlive, linesOf, outcomeOf, placeOf, programWith, settled } from "../../test/bridge/worker.ts";
 import { canaries } from "../../test/bridge/signing-bridge.ts";
 import { scratch } from "../../test/harness.ts";
 import type { RunningSignIn, SourceEnd, StepNews } from "../sign-in-steps.ts";
 import { limits } from "./limits.ts";
 import { memoryKeeper } from "./session.ts";
+import { makeSigning } from "./signing.ts";
 import { type SignInOptions, startSignIn, startSiteCheck } from "./supervisor.ts";
 
 const address = (query: string) => ({ _tag: "Address" as const, address: Redacted.make(`school-app://done?${query}`) });
@@ -87,6 +88,7 @@ describe("a sign-in in a worker of its own", () => {
     ["defect", { _tag: "Stopped" }],
     ["unread-key", { _tag: "Stopped" }],
     ["never-closes", proven],
+    ["fails-and-never-closes", { _tag: "Unproven", reason: "Unauthenticated" }],
   ];
   test.each(ends)("that ends as %s says so once its process is gone", async (script, expected) => {
     const { run, start, pids, logs } = await placed();
@@ -97,6 +99,18 @@ describe("a sign-in in a worker of its own", () => {
     }));
     expect({ end, again, alive, started: pids().length }).toEqual({ end: expected, again: expected, alive: [], started: 1 });
     expect(logs.join()).not.toContain("canary");
+  }, 60_000);
+
+  test("is over only after a save that was still on its way", async () => {
+    const { worker, run } = await placed();
+    const session = memoryKeeper();
+    const keeper = { ...session.keeper, save: (...given: Parameters<typeof session.keeper.save>) => Effect.delay(session.keeper.save(...given), "1 second") };
+    const seen = await run(Effect.gen(function* () {
+      const { next } = yield* startSignIn({ ...worker, keeper, attempt: LoginAttemptId.make("saves-beside") });
+      const end = yield* next();
+      return { end, saved: new TextDecoder().decode(session.held().get("session")) };
+    }));
+    expect(seen).toEqual({ end: proven, saved: "beside" });
   }, 60_000);
 
   const causes: readonly Exclude<WaitEnded["cause"], "replaced">[] = ["expired", "cutoff", "refused", "cancelled", "interrupted"];
@@ -219,6 +233,33 @@ describe("a sign-in in a worker of its own", () => {
   }, 60_000);
 });
 
+describe("an answer that crosses the news of the worker on its way", () => {
+  const shown: OfferedStep = { _tag: "Display", place: { device: "this_device", destination: "d", action: "a", outcome: "o" }, code: { qr: canaries.code } };
+  const late = [{ _tag: "Answered", offer: 0, answer: password }, { _tag: "WaitOver", offer: 0, cause: "expired" }] as const;
+
+  test.each(late)("as $_tag is dropped for an offer that was taken back", async (frame) => {
+    const sent: string[] = [];
+    const { signIn, receive } = makeSigning("probe", LoginAttemptId.make("a"), ({ _tag }) => void sent.push(_tag));
+    await Effect.runPromise(Effect.gen(function* () {
+      yield* Fiber.interrupt(yield* Effect.forkChild(signIn.offer(shown), { startImmediately: true }));
+      yield* receive(frame);
+    }));
+    expect(sent).toEqual(["Offer", "Withdrawn"]);
+  });
+
+  test.each(late)("as $_tag leaves the next offer open", async (frame) => {
+    const { signIn, receive } = makeSigning("probe", LoginAttemptId.make("a"), () => undefined);
+    const ends = await Effect.runPromise(Effect.gen(function* () {
+      const first = yield* Effect.forkChild(Effect.flip(signIn.offer(shown)), { startImmediately: true });
+      const second = yield* Effect.forkChild(Effect.flip(signIn.offer(shown)), { startImmediately: true });
+      yield* receive(frame);
+      yield* receive({ _tag: "WaitOver", offer: 1, cause: "cutoff" });
+      return [(yield* Fiber.join(first)).cause, (yield* Fiber.join(second)).cause];
+    }));
+    expect(ends).toEqual(["replaced", "cutoff"]);
+  });
+});
+
 describe("the check of a site in a worker", () => {
   const site = (name: string) => `https://${name}.invented.example` as SiteAddress;
 
@@ -241,15 +282,16 @@ describe("the check of a site in a worker", () => {
     expect(await run(Effect.flatMap(check, ({ ask }) => Effect.flip(ask(site("defect")))))).toMatchObject({ _tag: "WorkerFailed", reason: "library" });
   }, 60_000);
 
-  test("sends no third request after a cancel in the second one", async () => {
+  test("ends its worker by a cancel in the second request, and sends no third one", async () => {
     const { run, check, notes, pids } = await checked();
     const third = await run(Effect.gen(function* () {
       const { ask } = yield* check;
       yield* ask(site("found"));
       yield* Effect.timeoutOption(ask(site("slow")), "300 millis");
-      return yield* Effect.flip(ask(site("other")));
+      const isGone = yield* Effect.promise(() => settled(() => !pids().some(isAlive)));
+      return { isGone, end: (yield* Effect.flip(ask(site("other"))))._tag };
     }));
-    expect({ third: third._tag, notes: notes(), alive: pids().filter(isAlive) }).toEqual({ third: "WorkerFailed", notes: [`asks ${site("found")}`, `asks ${site("slow")}`], alive: [] });
+    expect({ third, notes: notes(), alive: pids().filter(isAlive) }).toEqual({ third: { isGone: true, end: "WorkerFailed" }, notes: [`asks ${site("found")}`, `asks ${site("slow")}`], alive: [] });
   }, 60_000);
 
   test.each([["the first", []], ["a later", ["found"]]])("gives %s address a limit", async (_, before) => {
