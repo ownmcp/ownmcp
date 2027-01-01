@@ -342,11 +342,12 @@ export const mirrorAcquire =
       const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
       const file = pathOf(key.account, key.generation);
       const store = { path: file, key: value, identity: key.account, generation: "retained", migrations } as const;
-      const { sql, thread } = yield* openWithThread(store);
+      const { sql, thread, whole } = yield* openWithThread(store);
       const read = yield* readOpened(store);
       const storage = { store: mirrorStore(key.account), diagnose: (cause: unknown) => diagnosed(sql, file, cause) };
       const mirror = yield* makeMirror({
         proven: proverOf(thread),
+        copied: whole,
         epoch: key.epoch,
         storage,
         ...(growth === undefined ? {} : { growth: { reserve: growth.reserve, pool: growth.poolOf(file) } }),
