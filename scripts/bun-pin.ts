@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -30,12 +30,22 @@ export const pin = (workflow: string, version: string, checksums: string): strin
     return digest === undefined || zip === undefined ? [] : [[zip, digest] as const];
   }));
   return workflow
-    .replace(/^( +BUN_PIN: ).+$/mu, `$1${version}`)
+    .replaceAll(/^( +(?:BUN_PIN|bun-version): )\d.*$/gmu, `$1${version}`)
     .replaceAll(/^( +BUN_ZIP: (\S+)\r?\n +BUN_SHA256: ).+$/gmu, (_, before: string, zip: string) => {
       const digest = digests.get(zip);
       if (digest === undefined) throw new Error(`The checksums of Bun ${version} hold no ${zip}.zip.`);
       return `${before}${digest}`;
     });
+};
+
+const folders = [path.join(".github", "workflows"), path.join("release", "registry", "workflows")];
+
+export const move = async (root: string, version: string, checksums: string): Promise<void> => {
+  const files = await Promise.all(folders.map(async (folder) => (await readdir(path.join(root, folder))).filter((name) => /\.ya?ml$/u.test(name)).map((name) => path.join(root, folder, name))));
+  const moved = await Promise.all(files.flat().map(async (file) => [file, pin(await Bun.file(file).text(), version, checksums)] as const));
+  await Promise.all(moved.map(([file, text]) => Bun.write(file, text)));
+  const manifest = path.join(root, "package.json");
+  await Bun.write(manifest, (await Bun.file(manifest).text()).replace(/("packageManager": "bun@)[^"]+/u, `$1${version}`));
 };
 
 if (import.meta.main) {
@@ -44,9 +54,5 @@ if (import.meta.main) {
   const url = `https://github.com/oven-sh/bun/releases/download/bun-v${version}/SHASUMS256.txt.asc`;
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
-  const checksums = await signedText(await response.text());
-  for (const name of ["ci.yml", "release.yml"]) {
-    const file = path.join(import.meta.dir, "..", ".github", "workflows", name);
-    await Bun.write(file, pin(await Bun.file(file).text(), version, checksums));
-  }
+  await move(path.join(import.meta.dir, ".."), version, await signedText(await response.text()));
 }
