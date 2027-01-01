@@ -1,17 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { copyFile } from "node:fs/promises";
 import path from "node:path";
-import { Deferred, Effect, Exit, Fiber } from "effect";
+import { Clock, Deferred, Duration, Effect, Exit, Fiber } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Carrier } from "./carrier.ts";
 import { type AtCommitPoint, batchRows, largeDeletion } from "./generation.ts";
-import { type Mirror, type MirrorOptions, mirrorMigrations } from "./mirror.ts";
+import { type Mirror, type MirrorOptions, mirrorMigrations, openMirror } from "./mirror.ts";
 import { search } from "./search.ts";
 import { searchChecked } from "./snapshot.ts";
 import { batch, change } from "./test/changelog-support.ts";
 import { cache, columnsWith, mirrorAt, observation, runMirror, unicode } from "./test/mirror-support.ts";
-import { carrier, scratch } from "./test/support.ts";
+import { storeWorker } from "./store-thread.ts";
+import type { Request } from "./store-worker.ts";
+import { carrier, keyOf, scratch } from "./test/support.ts";
 import { Unicode, type UnicodeService } from "./unicode.ts";
 
 const secret = "\u{F0001}\u{F0002}\u{F0003}";
@@ -264,6 +266,84 @@ describe("the words of a large deletion", () => {
       });
     });
   }
+
+  test("leave in steps that take at most half of the time", async () => {
+    await scratch(async (directory) => {
+      const file = await template(directory);
+      let now = 0;
+      let rested = 0;
+      let rests = 0;
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => now,
+        currentTimeMillis: Effect.sync(() => now),
+        currentTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
+        currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+        monotonicTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
+        monotonicTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+        sleep: (duration) =>
+          Effect.suspend(() => {
+            rests += 1;
+            rested += Duration.toMillis(duration);
+            now += Duration.toMillis(duration);
+            return Effect.yieldNow;
+          }),
+      };
+      const slow: Carrier["Service"] = {
+        ...carrier,
+        all: (statement, params) => {
+          now += 10;
+          return carrier.all(statement, params);
+        },
+      };
+      const points: Array<string> = [];
+      const share = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* Effect.provideService(opened(file, { atCommitPoint: (point) => Effect.sync(() => void points.push(point)) }), Carrier, slow);
+          yield* mirror.cleaned;
+          yield* removedAll(mirror, goes);
+          const [from, before] = [now, rested];
+          rests = 0;
+          yield* mirror.cleaned;
+          const share = (rested - before) / (now - from);
+          expect(yield* columnsWith(sql, secret)).toEqual([]);
+          return share;
+        }).pipe(Effect.provideService(Clock.Clock, clock)),
+      );
+      expect(rests).toBeGreaterThanOrEqual(points.filter((point) => !point.startsWith("before") && point !== "C0").length);
+      expect(share).toBeGreaterThan(0.45);
+    });
+  });
+
+  test("wait for the copy of a long log, while new messages go on", async () => {
+    await scratch(async (directory) => {
+      const gate = Promise.withResolvers<void>();
+      const worker = () => {
+        const own = storeWorker();
+        const send = own.postMessage.bind(own);
+        return Object.assign(own, { postMessage: (request: Request, transfer: Array<Bun.Transferable>) => void gate.promise.then(() => send(request, transfer)) });
+      };
+      const points: Array<string> = [];
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* openMirror(
+            { path: path.join(directory, "a.db"), key: keyOf(5), identity: "account", generation: "fresh", migrations: mirrorMigrations, worker, within: { waitedFor: 1 } },
+            { atCommitPoint: (point) => Effect.sync(() => void points.push(point)) },
+          );
+          yield* mirror.cleaned;
+          yield* mirror.commit(batch(names("gone", 20).map((id) => change(`harbour ${secret} ${id}`, { id }))));
+          for (let turn = 0; turn < 20; turn += 1) yield* mirror.put(observation(`large${turn}`, `${turn} `.repeat(100_000), { text: `harbour ${turn}` }));
+          yield* removedAll(mirror, names("gone", 20));
+          for (let turn = 0; turn < 50; turn += 1) yield* Effect.promise(() => new Promise<void>((resolve) => void setImmediate(resolve)));
+          yield* mirror.commit(batch([change("harbour note", { id: "new", at: 6 })]));
+          const during = { steps: points.length, hits: yield* found(mirror, "harbour note") };
+          gate.resolve();
+          yield* mirror.cleaned;
+          return { during, isDone: points.length > 0, words: yield* columnsWith(sql, secret), hits: yield* found(mirror, "harbour note") };
+        }),
+      );
+      expect(outcome).toEqual({ during: { steps: 0, hits: ["new"] }, isDone: true, words: [], hits: ["new"] });
+    });
+  });
 
   test("take no hit from a search that began before the index changed", async () => {
     await scratch(async (directory) => {
