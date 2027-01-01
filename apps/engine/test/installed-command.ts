@@ -319,9 +319,9 @@ const environmentRows = async (layout: Layout, env: Environment) => {
     return verdict(ranPreload, `${shown(ran)}, preload ran ${ranPreload}`);
   });
 
-  await row(name("the engine run directly with BUN_BE_BUN=1 acts as the Bun command line, as SECURITY.md discloses"), async () => {
-    const ran = await run([layout.engine, "--version"], { env: bunBeBun, cwd: work, timeoutMs: 30_000 });
-    return verdict(ran.stdout.trim() === Bun.version, `${shown(ran)}, Bun ${Bun.version}`);
+  await row(name("the engine run directly with BUN_BE_BUN=1 refuses, because it holds no Bun command line"), async () => {
+    const ran = await run([layout.engine, "-e", "1"], { env: bunBeBun, cwd: work, timeoutMs: 30_000 });
+    return verdict(ran.exitCode !== 0 && ran.stdout.trim() === "" && ran.stderr.includes("doesn't include the Bun command line"), shown(ran));
   });
 
   await row(name("the command removes BUN_BE_BUN before the engine starts"), async () => {
