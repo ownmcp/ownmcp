@@ -9,9 +9,9 @@ import { accountLayout, type ProcessTable, writeRecord } from "@ownmcp.dev/brows
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { removedWith } from "@ownmcp.dev/mirror/credential";
 import { makeEraser, mirrorClass } from "@ownmcp.dev/mirror/erase";
-import { Deferred, Effect, Exit, Fiber, Layer, Result } from "effect";
+import { Deferred, Duration, Effect, Exit, Fiber, Layer, Result } from "effect";
 import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
-import { scratch } from "../test/harness.ts";
+import { scratch, until } from "../test/harness.ts";
 import { fileCredentials, markerBody } from "../test/mirror-start.ts";
 import { fixtureRecipe, fixtureRecipes, integration, platformAt, recipesFrom, runDaemon, testEndpoint } from "../test/platform-engine.ts";
 import { connect, type Cut, cutting, type Engine, engineAt, foldersIn, inFenceFile, keysIn, personOf, prepareFor, type Seams, signedInAs, signIn, siteScope, storesIn } from "../test/saved-accounts.ts";
@@ -320,26 +320,44 @@ describe("a registry that cannot be read", () => {
     await engine.settle(prepared.account);
     expect({ failure, kept, status: await engine.statusOf(prepared.account), left: (await engine.rows()).candidates }).toEqual({ failure: "OutcomeUnknown", kept: [{ account: prepared.account, number: 0 }], status: "ready", left: [] });
   });
+
+  test("ends it with OutcomeUnknown when the answer is lost and a newer version has changed the account", async () => {
+    const root = scratch("saved-newer");
+    let lost = false;
+    const engine = await started(root, {
+      registry: (held) => ({
+        ...held,
+        known: Effect.map(held.known, (rows) => (lost ? rows.map((row) => ({ ...row, held: undefined })) : rows)),
+        enrol: (...given) => Effect.map(held.enrol(...given), () => ((lost = true), { _tag: "Unclear" } as const)),
+      }),
+    });
+    expect(await failureOf(engine, engine.saved.publish(await prepareFor(root, engine, "bob"), personOf("bob"), "several"))).toBe("OutcomeUnknown");
+  });
 });
 
 describe("a repair whose account is connected, but whose store opens late", () => {
-  const openedLate = async (label: string, between: (engine: Engine, account: string) => Promise<void>) => {
+  const openedLate = async (label: string, between: (engine: Engine, account: string) => Promise<void>, retry?: Duration.Duration) => {
     const root = scratch(label);
     let isLate = false;
-    const engine = await started(root, { stores: (held) => ({ ...held, connect: (...given) => (isLate ? Effect.fail<CatalogError>({ _tag: "StoreLocked" }) : held.connect(...given)) }) });
+    const engine = await started(root, { ...(retry === undefined ? {} : { retry }), stores: (held) => ({ ...held, connect: (...given) => (isLate ? Effect.fail<CatalogError>({ _tag: "StoreLocked" }) : held.connect(...given)) }) });
     const account = await connect(root, engine, "ann");
     await engine.disconnect(account);
     isLate = true;
     const { _tag: answer } = await engine.run(engine.saved.confirm(account, 2, "several"));
-    isLate = false;
     const early = await engine.statusOf(account);
+    isLate = false;
     await between(engine, account);
-    await engine.settle(account);
+    if (retry === undefined) await engine.settle(account);
     return { answer, early: early === "ready", ready: (await engine.statusOf(account)) === "ready" };
   };
 
   test("is connected, and the store opens with the next turn of the account", async () => {
     expect(await openedLate("saved-late", async () => {})).toEqual({ answer: "Connected", early: false, ready: true });
+  });
+
+  test("is connected, and the store opens by itself after a pause", async () => {
+    const opens = (engine: Engine, account: string) => until(async () => (await engine.statusOf(account)) === "ready", 5_000, "The open store");
+    expect(await openedLate("saved-late-alone", opens, Duration.millis(200))).toEqual({ answer: "Connected", early: false, ready: true });
   });
 
   test("does not open the store of an account that was disconnected meanwhile", async () => {

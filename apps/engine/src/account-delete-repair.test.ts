@@ -13,7 +13,7 @@ import { fileCredentials } from "../test/mirror-start.ts";
 import { type FixtureOptions, integration, platformAt } from "../test/platform-engine.ts";
 import { gate, grantedIn, until } from "../test/registered-accounts.ts";
 import { filledStoresIn, foldersIn, inFenceFile, keysIn, signedInAs, signIn } from "../test/saved-accounts.ts";
-import { AccountData, HeldRetry } from "./account-data.ts";
+import { AccountData } from "./account-data.ts";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects, type ConnectTarget } from "./connect.ts";
@@ -21,6 +21,7 @@ import { installationIn } from "./clients/installation.ts";
 import { platformOf } from "./engine.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { Profiles, stdio } from "./profiles.ts";
+import { HeldRetry } from "./saved-accounts.ts";
 
 const everything: ReadonlyArray<DataClass> = ["mirror", "browser"];
 

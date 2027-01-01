@@ -2,7 +2,7 @@ import { accountLayout, type ProcessTable } from "@ownmcp.dev/browser/profile";
 import { processTable } from "@ownmcp.dev/browser/processes";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Fence, Person, Removal } from "@ownmcp.dev/mirror/fence";
-import { Cause, Context, Effect, Exit, Layer, type Redacted } from "effect";
+import { Cause, Context, Duration, Effect, Exit, Latch, Layer, type Redacted } from "effect";
 import fs from "node:fs/promises";
 import { freshSelector } from "./account-registry.ts";
 import { AccountTurns } from "./account-turns.ts";
@@ -49,6 +49,8 @@ export class SavedAccounts extends Context.Service<
   }
 >()("ownmcp/engine/SavedAccounts") {}
 
+export const HeldRetry = Context.Reference<Duration.Duration>("ownmcp/engine/HeldRetry", { defaultValue: () => Duration.seconds(30) });
+
 const outcomeUnknown: CatalogError = { _tag: "OutcomeUnknown" };
 
 const storeRefused = Effect.fail<CatalogError>({ _tag: "StoreRefused" });
@@ -90,15 +92,19 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
       const stores = yield* DeviceStores;
       const journal = yield* DeviceJournal;
       const mirror = yield* Mirror;
+      const every = yield* HeldRetry;
 
       const logged = <A, E>(what: string, work: Effect.Effect<A, E>) =>
         Effect.tap(Effect.exit(work), (exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.logWarning(`${what}: ${described(Cause.squash(exit.cause))}.`)));
 
       const owed = new Set<Effect.Effect<unknown, unknown>>();
+      const isOwed = Latch.makeUnsafe(false);
 
-      const owing = <A, E>(work: Effect.Effect<A, E>, again: Effect.Effect<unknown, unknown>) => Effect.onError(work, () => Effect.sync(() => void owed.add(again)));
+      const owing = <A, E>(work: Effect.Effect<A, E>, again: Effect.Effect<unknown, unknown>) => Effect.onError(work, () => Effect.sync(() => void (owed.add(again), isOwed.openUnsafe())));
 
       const repaid = Effect.suspend(() => Effect.forEach([...owed], (again) => Effect.flatMap(Effect.exit(again), (exit) => Effect.sync(() => void (Exit.isSuccess(exit) && owed.delete(again)))), { discard: true }));
+      const settling = Effect.andThen(Effect.andThen(isOwed.await, Effect.sleep(every)), Effect.andThen(repaid, Effect.sync(() => void (owed.size === 0 && isOwed.closeUnsafe()))));
+      yield* Effect.forkScoped(Effect.forever(settling));
 
       const emptied = (folder: string) =>
         Effect.gen(function* () {
