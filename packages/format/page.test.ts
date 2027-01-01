@@ -84,6 +84,10 @@ test("a part of the second task of a tool is listed at its place", () => {
   expect(partsOf(document)).toContainEqual({ name: "page", pointer: "/tools/list_tracked/given/task" });
 });
 
+test("a second task whose result may hold more than the first is refused with the recipe", () => {
+  expect(refusedAt([["operations", "older", "output", "schema", "properties", "items"], { type: "array", items: { type: ["string", "null"] } }])).toEqual(["/tools/get_messages/given/task"]);
+});
+
 describe("the path a page ends on", () => {
   const address = "https://people.example/in/test-person/details/skills/?a=b";
 
