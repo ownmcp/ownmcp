@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Extractor, ExtractorConfig, ExtractorLogLevel, ExtractorMessageCategory } from "@microsoft/api-extractor";
+import { CompilerState, Extractor, ExtractorConfig, ExtractorLogLevel, ExtractorMessageCategory } from "@microsoft/api-extractor";
 import ts from "typescript";
 import { fragmentRoot } from "./changelog.ts";
 
@@ -56,6 +56,7 @@ type Violation =
   | { readonly kind: "install-failed"; readonly unit: string; readonly output: string }
   | { readonly kind: "packed-entry"; readonly unit: string; readonly specifier: string }
   | { readonly kind: "packed-private"; readonly unit: string; readonly specifier: string }
+  | { readonly kind: "packed-dependent"; readonly unit: string; readonly specifier: string; readonly output: string }
   | { readonly kind: "declaration-failed"; readonly unit: string; readonly specifier: string; readonly output: string }
   | { readonly kind: "declaration-changed"; readonly unit: string; readonly specifier: string; readonly removed: readonly string[]; readonly added: readonly string[] }
   | { readonly kind: "declaration-unrecorded"; readonly unit: string; readonly specifier: string }
@@ -453,8 +454,20 @@ const reportName = (entry: string) => (entry === "." ? "index" : entry.replace(/
 
 const reportSuffix = ".api.md";
 
-const emitDeclarations = (sources: string, targets: readonly string[], outDir: string, base: ts.CompilerOptions) => {
-  const program = ts.createProgram(targets, {
+const errorsOf = (diagnostics: readonly ts.Diagnostic[], directory: string) =>
+  ts
+    .formatDiagnostics(
+      diagnostics.filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error),
+      { getCanonicalFileName: (file) => file, getCurrentDirectory: () => directory, getNewLine: () => "\n" },
+    )
+    .trim();
+
+const declaresForOthers = (file: ts.SourceFile) =>
+  !file.fileName.endsWith(".json") &&
+  (!ts.isExternalModule(file) || file.statements.some((statement) => ts.isModuleDeclaration(statement) && (ts.isStringLiteral(statement.name) || statement.name.text === "global")));
+
+const typedPackage = (sources: string, targets: readonly string[], outDir: string, base: ts.CompilerOptions) => {
+  const options: ts.CompilerOptions = {
     ...base,
     noEmit: false,
     declaration: true,
@@ -463,13 +476,50 @@ const emitDeclarations = (sources: string, targets: readonly string[], outDir: s
     outDir,
     rootDir: sources,
     plugins: [],
-  });
-  const { diagnostics } = program.emit();
-  const errors = [...ts.getPreEmitDiagnostics(program), ...diagnostics].filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error);
-  return ts.formatDiagnostics(errors, { getCanonicalFileName: (file) => file, getCurrentDirectory: () => sources, getNewLine: () => "\n" }).trim();
+  };
+  const host = ts.createCompilerHost(options);
+  const parsed = new Map<string, ts.SourceFile | undefined>();
+  const parse = host.getSourceFile;
+  host.getSourceFile = (file, ...rest) => {
+    if (!parsed.has(file)) parsed.set(file, parse(file, ...rest));
+    return parsed.get(file);
+  };
+  const program = ts.createProgram(targets, options, host);
+  const resolutions = ts.createModuleResolutionCache(sources, (file) => file, options);
+  const links = new Map<string, readonly string[]>();
+  const linksOf = (file: string) => {
+    const known = links.get(file);
+    if (known !== undefined) return known;
+    const found = (program.getSourceFile(file)?.statements ?? []).flatMap((statement) => {
+      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return [];
+      if (statement.moduleSpecifier === undefined || !ts.isStringLiteral(statement.moduleSpecifier)) return [];
+      return ts.resolveModuleName(statement.moduleSpecifier.text, file, options, host, resolutions).resolvedModule?.resolvedFileName ?? [];
+    });
+    links.set(file, found);
+    return found;
+  };
+  const reachedFrom = (target: string) => {
+    const reached = new Set([target]);
+    for (const file of reached) for (const linked of linksOf(file)) reached.add(linked);
+    return reached;
+  };
+  return {
+    emitted: () => {
+      const { diagnostics } = program.emit();
+      return errorsOf([...ts.getPreEmitDiagnostics(program), ...diagnostics], sources);
+    },
+    errorsAlone: (ambientRoot: string) => {
+      const ambient = new Set(ts.createProgram([ambientRoot], options, host).getSourceFiles());
+      const shared = program.getSourceFiles().filter((file) => !ambient.has(file) && declaresForOthers(file));
+      return (target: string) => {
+        const reached = reachedFrom(target);
+        return shared.every((file) => reached.has(file.fileName)) ? "" : errorsOf(ts.getPreEmitDiagnostics(ts.createProgram([target], options, host)), sources);
+      };
+    },
+  };
 };
 
-const reportOf = (declarations: string, entryFile: string, manifest: string, folder: string, name: string, types: { readonly root: string; readonly names: readonly string[] }) => {
+const reportOf = (declarations: string, entryFile: string, manifest: string, folder: string, name: string, types: { readonly root: string; readonly names: readonly string[] }, analysed: (config: ExtractorConfig) => CompilerState) => {
   const config = ExtractorConfig.prepare({
     configObject: {
       projectFolder: declarations,
@@ -493,6 +543,7 @@ const reportOf = (declarations: string, entryFile: string, manifest: string, fol
   });
   const messages: string[] = [];
   const result = Extractor.invoke(config, {
+    compilerState: analysed(config),
     localBuild: true,
     messageCallback: (message) => {
       const reported = message.logLevel === ExtractorLogLevel.Error || message.logLevel === ExtractorLogLevel.Warning;
@@ -521,8 +572,14 @@ const declarationViolations = async ({ unit, name, consumer, installed, entries 
   const declarations = path.join(consumer, "declarations");
   await cp(installed, sources, { recursive: true, filter: (file) => !path.relative(installed, file).split(path.sep).includes("node_modules") });
   const inSources = (target: string) => path.join(sources, path.relative(installed, target));
-  const emitted = emitDeclarations(sources, [...entries.values()].map(inSources), declarations, base);
+  const typed = typedPackage(sources, [...entries.values()].map(inSources), declarations, base);
+  const emitted = typed.emitted();
+  const ambientRoot = path.join(consumer, "ambient.ts");
+  await Bun.write(ambientRoot, "export {};\n");
+  const errorsAlone = typed.errorsAlone(ambientRoot);
   const recorded = path.join(reports.directory, name);
+  let state: CompilerState | undefined;
+  const analysed = (config: ExtractorConfig) => (state ??= CompilerState.create(config));
   const violations: Violation[] = [];
   for (const [entry, target] of entries) {
     const specifier = specifierOf(name, entry);
@@ -531,10 +588,10 @@ const declarationViolations = async ({ unit, name, consumer, installed, entries 
       violations.push({ kind: "declaration-failed", unit, specifier, output: emitted === "" ? `TypeScript emitted no declaration for ${target}` : emitted });
       continue;
     }
-    const outcome = reportOf(declarations, entryFile, path.join(sources, "package.json"), path.join(consumer, "reports", reportName(entry)), reportName(entry).replaceAll("/", "-"), {
-      root: typeRoot,
-      names: base.types ?? [],
-    });
+    const alone = errorsAlone(inSources(target));
+    if (alone !== "") violations.push({ kind: "packed-dependent", unit, specifier, output: alone });
+    const folder = path.join(consumer, "reports", reportName(entry));
+    const outcome = reportOf(declarations, entryFile, path.join(sources, "package.json"), folder, reportName(entry).replaceAll("/", "-"), { root: typeRoot, names: base.types ?? [] }, analysed);
     if (!("report" in outcome)) {
       violations.push({ kind: "declaration-failed", unit, specifier, output: outcome.failure });
       continue;
@@ -1029,6 +1086,8 @@ export const describeViolation = (violation: Violation): string => {
       return `${violation.unit}: the packed package fails to install in an empty project\n${violation.output}`;
     case "packed-entry":
       return `${violation.unit}: an empty project that installs the packed package cannot import ${violation.specifier}, an entry of its exports`;
+    case "packed-dependent":
+      return `${violation.unit}: ${violation.specifier} needs types that only another entry of the package brings\n${violation.output}`;
     case "packed-private":
       return `${violation.unit}: an empty project that installs the packed package can import ${violation.specifier}, a file outside its exports`;
     case "declaration-failed":
